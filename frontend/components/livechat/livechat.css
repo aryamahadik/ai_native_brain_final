@@ -38,12 +38,18 @@
 .lc-spoiler { background: var(--text-3); color: transparent; border-radius: var(--r-xs); padding: 0 3px; cursor: pointer; }
 .lc-spoiler--shown { background: var(--fill-2); color: inherit; }
 
-/* ── @mention highlight row state (MessageItem.js `lc__msg--mention`) ───────────────── */
-.lc__msg--mention { background: var(--accent-weak); box-shadow: inset 2px 0 0 var(--accent); }
-.lc__msg--mention:hover { background: var(--accent-weak); }
+/* (`.lc__msg--mention` is defined once, with the message-row rules further down. It used to be
+   declared here TOO, with a different rail width — the later copy silently won.) */
 
 /* ── channel-row ⋯ overflow menu (Sidebars.js ChannelRow) ───────────────────────────── */
-.lc-chan-menu { position: relative; display: inline-flex; }
+/* The channel ⋯ menu is REVEALED ON HOVER, not parked on every row. Six always-visible ⋯ glyphs
+   down the rail is six pieces of chrome competing with the six channel names — and the affordance
+   is not needed until you are pointing at a row anyway. :focus-within keeps it keyboard-reachable,
+   and an OPEN menu pins it visible so it doesn't vanish from under the cursor. */
+.lc-chan-menu { position: relative; display: inline-flex; opacity: 0; transition: opacity var(--d1); }
+.lc-row:hover .lc-chan-menu,
+.lc-row:focus-within .lc-chan-menu,
+.lc-chan-menu:has(.menu) { opacity: 1; }
 .menu.lc-chan-menu__pop {
   position: absolute; top: calc(100% + 4px); right: 0; min-width: 168px; z-index: var(--z-drop, 60);
 }
@@ -91,8 +97,33 @@
    to .lc-rail so only the live-chat right rail is affected. ── */
 .lc-rail .rail-sec { padding: 12px 14px 10px; }
 .lc-rail .lc-acc[open] .lc-acc__h { margin-bottom: 8px; }
-.lc-rail .lc-about { margin: 0 0 6px; line-height: 1.5; }
+.lc-rail .lc-about { margin: 0 0 10px; line-height: 1.5; }
 .lc-rail .lc-about__row { padding: 4px 0; }
+/* The topic and its Edit control are stacked BLOCKS. They used to share a <p>, so the button
+   flowed inline with the text and — once the topic wrapped — sat in the middle of the last
+   line, which is the "overlapping / not aligned" the rail was showing. */
+.lc-about__text { margin: 0; font-size: var(--t-xs); color: var(--text-2); line-height: 1.6; }
+.lc-about__edit {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 7px;
+  padding: 3px 8px; border: 1px solid var(--hairline); border-radius: 6px;
+  background: transparent; color: var(--text-2);
+  font-size: var(--t-2xs); font-family: inherit; cursor: pointer;
+  transition: background var(--d1), border-color var(--d1), color var(--d1);
+}
+.lc-about__edit:hover { background: var(--fill); border-color: var(--frame); color: var(--text-strong); }
+
+/* ── Add member — a quiet full-width ghost row, not a solid accent bar ─────── */
+.lc-addppl { margin-bottom: 11px; }
+.lc-addppl__btn {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 32px; padding: 0 12px;
+  border: 1px dashed var(--frame); border-radius: 8px;
+  background: transparent; color: var(--text-2);
+  font-size: var(--t-xs); font-weight: 500; font-family: inherit; cursor: pointer;
+  transition: background var(--d1), border-color var(--d1), color var(--d1);
+}
+.lc-addppl__btn:hover { background: var(--fill); border-color: var(--accent-line); color: var(--text-strong); }
+.lc-addppl__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .lc-rail .lc-mem { padding: 5px 0; }
 .lc-rail .lc-addppl { margin-bottom: 8px; }
 
@@ -187,8 +218,56 @@
 /* row polish — bigger avatars, softer active/hover, 2-line preview truncation */
 .lc-inbox__body .lc-row { padding: 10px 10px; margin: 2px 6px; border-radius: 12px; gap: 12px; }
 .lc-inbox__body .lc-row:hover { background: var(--fill); }
-.lc-inbox__body .lc-row--active { background: var(--accent-weak); }
-.lc-inbox__body .lc-row--active .lc-row__name { color: var(--accent); font-weight: 600; }
+/* ACTIVE CONVERSATION — a neutral selected surface with strong ink, not an accent wash with
+   accent TEXT. The old state coloured the channel name orange, which put the app's action colour
+   on a piece of passive navigation and made the selected row shout louder than the unread badges
+   and mentions next to it. Discord and Slack both do exactly this: a lifted neutral row.
+   The accent survives as a 2px rail — enough to locate at a glance, quiet enough to ignore. */
+.lc-inbox__body .lc-row--active {
+  background: color-mix(in oklab, var(--bg), var(--text-strong) 7%);
+}
+[data-theme="dark"] .lc-inbox__body .lc-row--active { background: color-mix(in oklab, var(--bg), var(--text-strong) 11%); }
+.lc-inbox__body .lc-row--active .lc-row__name { color: var(--text-strong); font-weight: 600; }
+
+/* ── SECTION HEADERS — "Channels" / "Direct messages" / "Teammates" ──────────
+   These replaced the All/Channels/Direct segmented control. Each carries its own inline
+   "+" so creating the thing is where the thing lives (Slack's pattern), which is also why
+   the header buttons no longer have to be the only entry point. */
+.lc-inbox__group {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px 14px 5px;
+  font-size: var(--t-2xs); font-weight: 600; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.lc-inbox__group:first-child { padding-top: 8px; }
+.lc-inbox__group-add {
+  width: 20px; height: 20px; flex: none; opacity: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-3); cursor: pointer;
+  transition: opacity var(--d1), background var(--d1), color var(--d1);
+}
+.lc-inbox__group:hover .lc-inbox__group-add,
+.lc-inbox__group-add:focus-visible { opacity: 1; }
+.lc-inbox__group-add:hover { background: var(--fill-2); color: var(--text-strong); }
+
+/* ── header actions: New channel · New message ───────────────────────────────
+   Two 15px ghost glyphs on a white rail were the only way to create anything here and were
+   effectively invisible. Real tiles: a filled surface, a legible icon, a visible hover. */
+.lc-inbox__acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.lc-inbox__act {
+  width: 32px; height: 32px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--hairline); border-radius: 8px;
+  background: var(--fill); color: var(--text-2); cursor: pointer;
+  transition: background var(--d1), border-color var(--d1), color var(--d1);
+}
+.lc-inbox__act:hover { background: var(--bg); border-color: var(--frame); color: var(--text-strong); }
+.lc-inbox__act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* BOTH BUTTONS ARE IDENTICAL. One of them was accent-filled as "the primary action", which put a
+   solid orange square in the top corner of the rail — the first thing your eye landed on, for a
+   button you press occasionally. They are two equal, quiet affordances; the accent is spent on
+   state (unread, mentions, send) instead. */
+.lc-inbox__act--primary { background: var(--fill); border-color: var(--hairline); color: var(--text-2); }
 .lc-inbox__body .lc-row__name { font-size: var(--t-sm); font-weight: 500; color: var(--text-strong); }
 .lc-inbox__body .lc-row--unread .lc-row__name { font-weight: 700; }
 .lc-inbox__body .lc-row__time { font-family: var(--sans); font-size: var(--t-2xs); font-weight: 500; color: var(--text-3); }
@@ -211,94 +290,114 @@
 .lc__divider::before, .lc__divider::after { display: none; }
 .lc__divider span { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 999px; background: var(--fill); border: 1px solid var(--hairline); font-family: var(--sans); font-size: var(--t-2xs); font-weight: 500; letter-spacing: .02em; text-transform: none; color: var(--text-2); }
 
-/* MESSAGE BUBBLES
-   Every row is a flex row of [avatar-gutter · body]. When the author is me
-   (JSX adds `.lc__msg--mine`), we flip the flex direction so avatar sits right,
-   right-align the body, and paint an accent bubble. Theirs stays left with a
-   neutral bubble. Grouped consecutive messages hide the avatar (util already
-   flags this via .lc__msg--grouped). */
-.lc__msg { padding: 6px 0; margin: 0; border-radius: 0; }
-.lc__msg:hover { background: transparent; }
-.lc__msg .lc__gutter { width: 36px; }
-.lc__msg--mine { flex-direction: row-reverse; }
-.lc__msg--mine > .grow { display: flex; flex-direction: column; align-items: flex-end; }
-.lc__msg--mine .lc__mwho { flex-direction: row-reverse; }
+/* ═══ MESSAGE ROWS — Discord / Slack, not bubbles ═════════════════════════════
+   This was a WhatsApp-style bubble list: your own messages flipped to the right in a
+   lifted bubble, everyone else's sat left in another. Two consequences, both of which
+   are what "inconsistent / not aligned" looked like:
+     · nothing shared a left edge — every row started at a different x depending on who
+       sent it and how long it was, so the column had no spine;
+     · a bubble is a SURFACE, so the list carried three competing surfaces (canvas, their
+       bubble, your bubble) before a single piece of real UI had been drawn.
 
-.lc__mwho { align-items: center; gap: 8px; margin-bottom: 4px; }
-.lc__mname { font-size: var(--t-sm); font-weight: 600; color: var(--text-strong); }
-.lc__mtime { font-family: var(--sans); font-size: var(--t-2xs); color: var(--text-3); font-weight: 500; letter-spacing: 0; }
+   Discord and Slack both use ONE flat column: a fixed avatar gutter, then name · time,
+   then the text — same left edge for every message, no per-message surface at all. The
+   only background in the list is the row hover. That is what is built here.
 
-/* ── MESSAGE BUBBLES ──────────────────────────────────────────────────────────
-   Your own messages were an accent-tinted box (--accent-weak + --accent-line) — the "blue box".
-   Accent is the app's ACTION colour; spending it on every message you have ever sent makes the
-   loudest thing on screen the least meaningful one, and it fought the accent that actually means
-   something (mentions, the send button, the signal chip).
-   Both sides now use the neutral surface scale, and they are told apart the way every good chat
-   client does it — by SIDE, by the tail corner, and by one step of elevation — not by hue.
-   Everything is derived from the ROOT tokens --bg/--text-strong via color-mix, so light and dark
-   are one definition and neither can drift. (Deliberately NOT --canvas/--ink: those are alias-layer
-   vars defined only on `.app`, and an invalid var inside color-mix kills the whole declaration —
-   a bubble rendered outside that scope would silently lose its background.) */
+   Reading order in a group: first message carries avatar + name + time; the rest are bare
+   text at the same indent, with the timestamp revealed in the gutter on hover.           */
+.lc__msg {
+  display: flex; gap: 12px;
+  padding: 3px 20px; margin: 0 -20px;      /* full-bleed hover, content stays on the 20px grid */
+  border-radius: 0;
+  position: relative;
+}
+/* the row hover IS the only background in the message list */
+.lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 3.5%); }
+[data-theme="dark"] .lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 5%); }
+
+/* a new author (or a new day) opens a group — that is where the air goes */
+.lc__msg:not(.lc__msg--grouped) { margin-top: 14px; padding-top: 4px; }
+.lc__msg:not(.lc__msg--grouped):first-child { margin-top: 0; }
+
+/* the gutter is a fixed column so EVERY message body lands on the same left edge */
+.lc__msg .lc__gutter { width: 40px; flex: none; display: flex; justify-content: flex-start; }
+.lc__msg .lc__gutter .avatar { border-radius: 50%; }
+
+/* SIDE-FLIPPING REMOVED. `.lc__msg--mine` still ships in the markup (other rules and the
+   hover toolbar read it), but it must no longer move anything: your own messages belong in
+   the same column as everyone else's. */
+.lc__msg--mine { flex-direction: row; }
+.lc__msg--mine > .grow { display: block; }
+.lc__msg--mine .lc__mwho { flex-direction: row; }
+
+.lc__mwho { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+/* ONE ink for every name. The per-author hue (colorFor) put four or five arbitrary colours
+   in a single screen of a warm, near-monochrome palette — the loudest "inconsistent theme"
+   symptom. Slack does exactly this: bold ink, and let the avatar carry the identity colour. */
+.lc__mname { font-size: var(--t-sm); font-weight: 600; color: var(--text-strong) !important; letter-spacing: -.01em; }
+.lc__mname:hover { text-decoration: underline; }
+.lc__mtime { font-family: var(--sans); font-size: var(--t-2xs); color: var(--text-3); font-weight: 400; letter-spacing: 0; }
+
+/* THE MESSAGE ITSELF — plain text on the list surface. No box, no border, no bubble.
+   `width:fit-content` matters: as a full-width block its BOX ran to the end of the column even
+   for "Nice find 👏", so the hover toolbar counted as overlapping text that wasn't there — and,
+   worse, on a real long line it genuinely did. Sized to its content, the empty right-hand strip
+   the toolbar lives in is real. Wraps at 68ch, the comfortable reading measure. */
 .lc__mtext {
-  display: inline-block; max-width: min(560px, 76%);
-  padding: 10px 14px; border-radius: 16px;
-  background: var(--bg); color: var(--text);
-  border: 1px solid var(--hairline);
-  font-size: var(--t-body); line-height: 1.5; margin-top: 0; word-break: break-word;
+  display: block; width: fit-content;
+  /* 68ch is the reading measure; the `calc(100% - var(--lc-actions-w))` term RESERVES the strip
+     the hover toolbar occupies so a long line can never run underneath it (measured: without it
+     the bar covered its own first line on 3 of 10 rows). The width is a TOKEN, not a guess — the
+     bar is 9 × 28px buttons + gaps + padding at its widest (your own message, as an admin: it
+     gains Edit and Delete), which measured 244px on a normal row. `max(34ch, …)` stops a narrow
+     column — a collapsed window, or both rails open — from squeezing the text to nothing. */
+  max-width: min(68ch, max(34ch, calc(100% - var(--lc-actions-w))));
+  padding: 0; border: 0; background: transparent; border-radius: 0;
+  color: var(--text); font-size: var(--t-body); line-height: 1.5;
+  margin-top: 0; word-break: break-word;
 }
-/* MINE — one step lifted off the canvas, tail on the right. No hue. */
-.lc__msg--mine .lc__mtext {
-  background: color-mix(in oklab, var(--bg), var(--text-strong) 7%);
-  border-color: color-mix(in oklab, var(--bg), var(--text-strong) 12%);
-  color: var(--text-strong);
-  border-radius: 16px 16px 4px 16px;
-}
-/* THEIRS — sits flat on the canvas, tail on the left. */
-.lc__msg:not(.lc__msg--mine) .lc__mtext {
-  background: color-mix(in oklab, var(--bg), var(--text-strong) 3%);
-  border-color: var(--hairline);
-  border-radius: 16px 16px 16px 4px;
-}
-/* In dark the canvas is already near-black, so the same mix reads as too little separation —
-   lift both a touch more so the bubbles stay legible as distinct surfaces. */
-[data-theme="dark"] .lc__msg--mine .lc__mtext {
-  background: color-mix(in oklab, var(--bg), var(--text-strong) 13%);
-  border-color: color-mix(in oklab, var(--bg), var(--text-strong) 20%);
-}
-[data-theme="dark"] .lc__msg:not(.lc__msg--mine) .lc__mtext {
-  background: color-mix(in oklab, var(--bg), var(--text-strong) 6%);
-}
-.lc__msg--mine .lc__mtext ~ .reacts { justify-content: flex-end; }
 
-/* grouped rows collapse into a tighter version with no avatar and no header */
-.lc__msg--grouped { padding-top: 2px; padding-bottom: 2px; }
+/* grouped rows: no avatar, no header — just the text, on the same indent */
+.lc__msg--grouped { padding-top: 1px; padding-bottom: 1px; margin-top: 0; }
 .lc__msg--grouped .lc__gutter { visibility: hidden; }
-.lc__msg--mine.lc__msg--grouped .lc__gutter { visibility: hidden; }
+/* the hover timestamp that replaces the avatar, right-aligned in the gutter like Discord's */
+.lc__msg--grouped .lc__gutter { visibility: visible; justify-content: flex-end; padding-right: 2px; }
+.lc__gtime { font-family: var(--sans); font-size: 10px; color: var(--text-3); opacity: 0; margin-top: 3px; transition: opacity var(--d1); }
+.lc__msg--grouped:hover .lc__gtime { opacity: 1; }
 
-/* mention — soft accent wash under the whole row */
-.lc__msg--mention { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; margin-left: -10px; padding-right: 10px; border-radius: 8px; }
+/* mention — an accent WASH across the row, and nothing else. The 3px accent rail down the left
+   edge was one vertical line too many: the rail already carries one on the active conversation,
+   the quote block carries one, and stacked in the same column they read as stray rules rather
+   than as state. The wash is unambiguous on its own. */
+.lc__msg--mention { background: var(--accent-weak); box-shadow: none; }
+.lc__msg--mention:hover { background: color-mix(in oklab, var(--accent-weak), var(--text-strong) 3%); }
 
-/* ═══ HOVER TOOLBAR — Discord/Slack behaviour ══════════════════════════════════
-   It now lives INSIDE the content column (see MessageItem), so it always sits over its own
-   bubble's outer edge — theirs on the left, mine on the right — instead of being pinned to the
-   opposite side of the row.
+/* reactions — the pills stay, but the trailing "add reaction" stub appears on hover like
+   Discord's. Parked permanently under every reacted message it just added a dangling
+   half-pill to each row. */
+.lc__msg .reacts { margin-top: 5px; gap: 4px; }
+.lc__msg .react--add { opacity: 0; transition: opacity var(--d1); }
+.lc__msg:hover .react--add,
+.lc__msg:focus-within .react--add { opacity: 1; }
 
-   Anti-overlap, which is the part that was actually broken:
-     • messages get a real 8px vertical rhythm, so consecutive bubbles have a 16px gutter;
-     • the bar is 28px and rides ON that gutter (translateY(-50%) about the bubble's top edge),
-       so it occupies the space BETWEEN messages rather than covering the text of either;
-     • it is elevated — opaque background, hairline, shadow, z-index — so where it does graze a
-       neighbour it reads as floating above, exactly like Discord's;
-     • only the hovered row shows one, so at most one bar is ever on screen.  */
-.lc__msg { padding: 8px 0; }
-.lc__msg--grouped { padding-top: 2px; padding-bottom: 2px; }
+/* ═══ HOVER TOOLBAR — anchored to the ROW's top-right, exactly like Discord ════
+   It used to be pinned to the hovered BUBBLE's outer edge, which meant it moved side to side
+   depending on who sent the message and rode up over the previous message's text on a short
+   row. With one flat column there is one correct place for it: the row's top-right corner,
+   floating half over the row above — the position every Slack/Discord user already knows.
+   It is elevated (opaque, hairline, shadow, z-index) so where it grazes a neighbour it reads
+   as floating above rather than colliding, and only the hovered row renders one. */
 .lc__msg > .grow { position: relative; }
 
 .lc__actions {
   position: absolute;
-  top: 0;
-  transform: translateY(-50%);          /* centred on the bubble's top edge → sits in the gutter */
-  left: 0; right: auto;                 /* theirs: the bubble hugs the column's left */
+  /* INSIDE its own row, not floating up over the row above. Discord/Slack do float it, and it is
+     fine there because their toolbar clears the previous line; here the rows are tighter, and a
+     measurement of the floating version found it covering real message text on 5 of 10 rows.
+     Pinned to its own row's top-right it sits in the empty strip beside the text (which is now
+     `fit-content`, so that strip is real) and can never cover a neighbour. */
+  top: 0; transform: none;
+  left: auto; right: 0;
   display: flex; align-items: center; gap: 2px;
   padding: 2px;
   background: var(--bg);
@@ -309,6 +408,7 @@
   transition: opacity .1s ease;
   z-index: 9;
 }
+/* your own messages are in the same column now, so the toolbar does not move for them */
 .lc__msg--mine .lc__actions { left: auto; right: 0; }
 /* keyboard users get it too — :focus-within, not hover alone */
 .lc__msg:hover .lc__actions,
@@ -360,8 +460,131 @@
 }
 /* the signal-tag strip now sits inside the box too */
 .lc-tags--inbox { padding: 2px 0 8px; margin: 0; }
-.lc__composer .composer__bar { margin-top: 6px; gap: 4px; }
+/* ── COMPOSER TOOLBAR — one uniform control size, grouped by purpose ─────────
+   The bar mixed three button shapes (two icon-ghosts, one wide labelled ghost, one solid
+   accent square) plus a mono "⏎ send" hint, at three different heights. Everything is one
+   28px tile now; the only thing that differs is the send button, which is the one action. */
+.lc__composer .composer__bar { margin-top: 7px; gap: 3px; }
 .lc__composer textarea { font-size: 14px; }
+
+.lc-cbtn {
+  width: 28px; height: 28px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text-3);
+  font-family: inherit; font-size: var(--t-2xs); cursor: pointer;
+  transition: background var(--d1), color var(--d1);
+}
+.lc-cbtn:hover:not(:disabled) { background: var(--fill-2); color: var(--text-strong); }
+.lc-cbtn:disabled { opacity: .45; cursor: default; }
+.lc-cbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* grows to fit its label only while the picker is open */
+.lc-cbtn--tag.is-on { width: auto; padding: 0 9px; background: var(--accent-weak); color: var(--accent); font-weight: 500; }
+
+/* SEND — the one accent control in the bar, and quiet until there is something to send. */
+.lc-csend {
+  width: 28px; height: 28px; flex: none; margin-left: 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 7px;
+  background: var(--accent); color: var(--on-accent, #fff); cursor: pointer;
+  transition: background var(--d1), opacity var(--d1);
+}
+.lc-csend:hover:not(:disabled) { background: color-mix(in oklab, var(--accent), black 12%); }
+.lc-csend:disabled { background: var(--fill-2); color: var(--text-3); cursor: default; }
+.lc-csend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lc-cbar__lock { display: inline-flex; align-items: center; margin-right: 2px; color: var(--text-3); }
+
+/* ═══ CAPTURE AS SIGNAL — the initiative picker ═══════════════════════════════
+   Was an untitled white sheet of rows carrying a name, a product and a bare coloured
+   stage word, with the initiative CODE — the thing a PM actually cites — dropped, no
+   visible selection affordance until after a click, and no way to finish other than
+   clicking into the page. Rebuilt as a proper picker: titled header · checkbox rows ·
+   code + name · stage pill · counted footer with a Done. */
+.lc-sig__head {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 12px 14px 11px; border-bottom: 1px solid var(--hairline);
+}
+.lc-sig__head-ic {
+  width: 26px; height: 26px; flex: none; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px; background: var(--accent-weak); color: var(--accent);
+}
+.lc-sig__head-tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lc-sig__head-tx b { font-size: var(--t-sm); font-weight: 600; color: var(--text-strong); letter-spacing: -.01em; }
+.lc-sig__head-tx > span { font-size: var(--t-2xs); color: var(--text-3); line-height: 1.4; }
+
+.lc-sig__it {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%;
+  padding: 9px 14px; border: 0; background: transparent;
+  font-family: inherit; text-align: left; cursor: pointer;
+  transition: background var(--d1);
+}
+.lc-sig__it:hover { background: var(--hover); }
+.lc-sig__it:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lc-sig__it.is-on { background: var(--accent-weak); }
+
+.lc-sig__box {
+  width: 16px; height: 16px; flex: none; margin-top: 2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--frame); border-radius: 4px;
+  background: var(--bg); color: transparent;
+  transition: background var(--d1), border-color var(--d1), color var(--d1);
+}
+.lc-sig__it.is-on .lc-sig__box { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+
+.lc-sig__main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.lc-sig__top { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+/* the code is an INSTRUMENT — mono, so INI-204 and INI-1204 line up down the list */
+.lc-sig__code {
+  flex: none; font-family: var(--mono); font-size: var(--t-2xs); font-weight: 500;
+  color: var(--text-3); letter-spacing: .01em;
+}
+.lc-sig__name {
+  min-width: 0; font-size: var(--t-sm); font-weight: 500; color: var(--text-strong);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lc-sig__meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lc-sig__stage {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 1px 7px 1px 5px; border-radius: var(--r-pill);
+  background: color-mix(in oklab, var(--sg), transparent 88%);
+  color: var(--sg);
+  font-size: var(--t-2xs); font-weight: 500; text-transform: capitalize;
+}
+.lc-sig__stage > i { width: 5px; height: 5px; border-radius: 50%; background: var(--sg); flex: none; }
+.lc-sig__prod {
+  min-width: 0; font-size: var(--t-2xs); color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.lc-sig__foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 14px; border-top: 1px solid var(--hairline); background: var(--fill);
+}
+.lc-sig__count { font-size: var(--t-2xs); color: var(--text-3); }
+.lc-sig__done {
+  flex: none; height: 26px; padding: 0 13px; border: 0; border-radius: 7px;
+  background: var(--accent); color: var(--on-accent, #fff);
+  font-family: inherit; font-size: var(--t-2xs); font-weight: 500; cursor: pointer;
+  transition: background var(--d1);
+}
+.lc-sig__done:hover { background: color-mix(in oklab, var(--accent), black 12%); }
+.lc-sig__done:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── channel visibility (DetailsRail About) ────────────────────────────────────
+   One labelled switch in its own bordered block, with a line that says what the current
+   state MEANS for who can read the channel. A Public|Private segmented pair was tried and
+   dropped: the rail is ~300px and the row carries its own label, so the pair was squeezed
+   into the right-hand corner at an unreadable size — and it stated two options without
+   saying what either did. */
+.lc-vis {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin: 8px 0 2px; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: 9px; background: var(--fill);
+}
+.lc-vis__lead { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.lc-vis__l { font-size: var(--t-xs); font-weight: 500; color: var(--text-strong); }
+.lc-vis__h { font-size: var(--t-2xs); color: var(--text-3); line-height: 1.45; }
+.lc-vis .switch { flex: none; margin-top: 1px; }
 
 /* Expression picker: a contained drop-up anchored to the composer. It is absolute,
    so it never consumes message-pane layout space; its scrollable inner body carries

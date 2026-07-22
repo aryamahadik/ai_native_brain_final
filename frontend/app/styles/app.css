@@ -377,22 +377,10 @@
   background:var(--fill); box-shadow:none;
 }
 
-/* ── the two bespoke section layouts ──────────────────────────────────────────
-   Settings and Storage don't put their hero directly under .view__pad — each owns
-   a rail + main column — so they carry the same recipe on their own main column.
-   No outer margin here: their parent grid already positions the column. */
-.set-main:has(> .phead),
-.stg-main:has(> .phead){
-  padding:20px 22px 22px;
-  background:var(--over);
-  border:1px solid var(--hairline);
-  border-radius:var(--r-lg);
-}
-.set-main:has(> .phead) > .phead,
-.stg-main:has(> .phead) > .phead{ align-items:flex-start; }
-/* .set-main is a gap:22px flex column, so its hero keeps margin-bottom:0 (set by the
-   settings/billing route rule further down) and the gap supplies the air below. */
-.stg-main:has(> .phead) > .phead{ margin-bottom:18px; }
+/* (Two sections used to need a bespoke copy of this card recipe on their own main column, because
+   neither put its hero directly under .view__pad. Both are gone as of 2026-07-22: Storage dropped
+   its rail and is an ordinary .view__pad page, and Settings dropped the .phead entirely — its panes
+   are cards on the canvas, styled by `.set-shell__body > .set-main` further down.) */
 
 /* =============================================================================
    RAIL CUTS THROUGH THE TOP BAR  (Products · Initiatives · Launches · Live chat ·
@@ -418,11 +406,16 @@
    segmented control + Filter dropdown, so the 256px inset had nothing to clear. */
 .app[data-route="chat"]        .topbar,
 .app[data-route="help"]        .topbar { padding-left:256px; }
-/* Live chat has a 296px inbox rail, rather than the standard 236px contextual rail.
-   Keep the global breadcrumb after the ACTUAL rail so it never renders below it. */
-.app[data-route="livechat"] .topbar { padding-left:316px; }
-.app[data-route="pages"]       .topbar,
-.app[data-route="storage"]     .topbar { padding-left:268px; } /* pages/storage rail is 248px */
+/* LIVE CHAT HAS NO BREADCRUMB BAR (2026-07-22). It is a self-contained three-column messaging
+   workspace — Discord/Slack have no page chrome above the channel list, and here the bar only
+   ever restated the section name the master rail already highlights while stealing 74px from
+   the message column. Hiding it (rather than restyling it) also retires the 316px inset that
+   had to be kept in sync with the inbox rail's width. The columns then own the full height. */
+.app[data-route="livechat"] .topbar{ display:none; }
+.app[data-route="livechat"] .lc{ height:var(--shell-h); }
+/* Storage dropped its rail (2026-07-22) — it is a normal one-column page now, so it must NOT keep
+   the 268px inset or the breadcrumb starts a rail-width inside a page that has no rail. */
+.app[data-route="pages"]       .topbar { padding-left:268px; } /* pages rail is 248px */
 /* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col) → clear both. The list col is
    RESPONSIVE (--inbox-list-w, views.css), so the inset is computed from it: 236 rail + 20 gap + the list.
    (Was a hardcoded 624 = 236+368+20, which silently misaligned the moment the list width changed.) */
@@ -430,8 +423,13 @@
 .app[data-route="inbox"]       .topbar { padding-left:calc(20px + var(--inbox-list-w, 368px)); }
 /* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
-.app[data-route="calendar"]    .topbar { padding-left:320px; transition:padding-left .22s var(--ease, ease); }
-.app[data-route="calendar"] .main:has(.cal-side--sched) .topbar { padding-left:404px; }
+/* CALENDAR HAS NO BREADCRUMB BAR (2026-07-22), for the same reason live chat lost its: it is a
+   self-contained full-height workspace (rail + grid), the bar only restated the section name the
+   master rail already highlights, and it cost 74px off the top of the grid. Hiding it also
+   retires the two padding-left insets that had to track the rail's width (320px, and 404px while
+   the scheduling rail is open) — a pair of magic numbers that silently went stale whenever the
+   rail was resized. The columns then own the full height. */
+.app[data-route="calendar"] .topbar{ display:none; }
 /* Integrations: only the Connect/Detail views carry a rail (the Brain tab has none),
    so pad the bar only when a .subnav is actually present in the main column. */
 .app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:256px; }
@@ -450,7 +448,6 @@
 .app[data-route="livechat"]    .lc                 { overflow:visible; }
 .app[data-route="inbox"]       .split              { overflow:visible; }
 .app[data-route="chat"]        .chat               { overflow:visible; }
-.app[data-route="storage"]     .stg                { overflow:visible; }
 .app[data-route="integrations"] .ig-work           { overflow:visible; }
 .app[data-route="calendar"]    .calx-cal,
 .app[data-route="calendar"]    .cal-body           { overflow:visible; }
@@ -462,7 +459,6 @@
 .app[data-route="initiatives"] .subnav,
 .app[data-route="launches"]    .subnav,
 .app[data-route="pages"]       .subnav,
-.app[data-route="livechat"]    .subnav,
 .app[data-route="data"]        .subnav,
 .app[data-route="help"]        .subnav,
 .app[data-route="inbox"]       .subnav,
@@ -487,52 +483,38 @@
   .app[data-route="livechat"] .view{ display:flex; flex-direction:column; }
   .app[data-route="livechat"] .lc{ flex:1; height:auto; min-height:0; }
 }
+/* No bar to rise over any more, so the rail sits in normal flow at the card's full height.
+   (It used to be pulled up by -topbar-h and painted above the bar with an opaque background.) */
 .app[data-route="calendar"] .cal-body > .cal-side {
-  margin-top:calc(-1 * var(--topbar-h));
-  height:calc(var(--vh100) - 2 * var(--frame-pad));
+  height:100%;
   min-height:0;
-  position:relative;
-  z-index:calc(var(--z-sticky, 200) + 1);
-  background:var(--bg);                       /* opaque — cover the bar underneath */
+  background:var(--bg);
 }
-/* Storage rail is a CSS-grid item (not a .subnav) — align-self:start so the grid
-   doesn't stretch it, then rise the same way (it already has an opaque --fill bg). */
-.app[data-route="storage"] .stg-rail {
-  align-self:start;
-  margin-top:calc(-1 * var(--topbar-h));
-  height:var(--vh100);
-  min-height:0;
-  position:relative;
-  z-index:calc(var(--z-sticky, 200) + 1);
-}
+/* (Storage's rail rule lived here. It was `height:var(--vh100)` pulled up by `-var(--topbar-h)`
+   inside a card only `--shell-h` tall, so it overhung the card by `2*--frame-pad + 2px` and gave
+   `.main` a permanent empty scrollbar — the storage "scroll glitch". The rail is gone; so is it.) */
 
 /* narrow screens: drop the panel back into normal flow so nothing clips/overlaps */
 @media (max-width:900px){
   .app[data-route="products"]    .topbar,
   .app[data-route="launches"]    .topbar,
   .app[data-route="pages"]       .topbar,
-  .app[data-route="livechat"]    .topbar,
   .app[data-route="data"]        .topbar,
   .app[data-route="help"]        .topbar,
-  .app[data-route="storage"]     .topbar,
   .app[data-route="inbox"]       .topbar,
   .app[data-route="chat"]        .topbar,
-  .app[data-route="integrations"] .main:has(.subnav) .topbar,
-  .app[data-route="calendar"]    .topbar { padding-left:20px; }
+  .app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:20px; }
   .app[data-route="products"]    .subnav,
   .app[data-route="initiatives"] .subnav,
   .app[data-route="launches"]    .subnav,
   .app[data-route="pages"]       .subnav,
-  .app[data-route="livechat"]    .subnav,
   .app[data-route="data"]        .subnav,
   .app[data-route="help"]        .subnav,
   .app[data-route="inbox"]       .subnav,
   .app[data-route="chat"]        .subnav,
-  .app[data-route="integrations"] .subnav,
-  .app[data-route="calendar"] .cal-body > .cal-side {
+  .app[data-route="integrations"] .subnav {
     margin-top:0; height:auto !important; min-height:0;
   }
-  .app[data-route="storage"] .stg-rail{ margin-top:0; height:auto; }
 }
 
 /* Integrations is still a desktop split workspace at a high-DPI/tablet logical viewport (the
@@ -772,11 +754,10 @@
   border-radius:var(--r-pill);
 }
 
-/* The top page head ("CONTROL CENTER / Settings / <workspace>") is already spaced from the pane by
-   the .set-main flex gap; its generic .phead margin-bottom:18px DOUBLED that to ~40px (too much /
-   inconsistent). Drop it so the header sits a consistent one-gap (22px) above the content. */
-.app[data-route="settings"] .set-main > .phead,
-.app[data-route="billing"]  .set-main > .phead{ margin-bottom:0; }
+/* (The "CONTROL CENTER / Settings / <workspace>" .phead that used to sit above every pane — and
+   fight the pane's own header for the top of the page — was removed 2026-07-22. The workspace
+   identity moved into the rail; the pane's PaneHeader is now the single header, and .set-pane's
+   own --set-gap owns the spacing, so no route-scoped margin override is needed here.) */
 
 /* clickable list rows (Validate hypotheses · Decide candidates) */
 .hyplist{ border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden; }
@@ -1606,6 +1587,20 @@
 }
 .set-rail__back svg{ color:var(--text-2); transition:transform var(--d1), color var(--d1); }
 .set-rail__back:hover svg{ transform:translateX(-2px); color:var(--text-strong); }
+
+/* WHICH workspace these settings belong to. It moved here from a `.phead` that also carried a
+   "CONTROL CENTER / Settings" title above every pane's own header — two headers per pane, one of
+   them repeating this rail. */
+.set-rail__ws{
+  flex:none; display:flex; align-items:center; gap:9px;
+  margin:0 10px 12px; padding:8px 9px;
+  border-radius:var(--r-sm); background:var(--fill);
+}
+.set-rail__wslogo{ display:flex; flex:none; }
+.set-rail__wsname{
+  min-width:0; font-size:var(--t-sm); font-weight:500; color:var(--text-strong);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
 
 .set-rail__scroll{ flex:1; min-height:0; overflow-y:auto; padding:0 10px 8px; }
 .set-rail__group{ margin-bottom:10px; }

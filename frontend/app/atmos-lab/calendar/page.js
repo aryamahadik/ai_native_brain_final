@@ -10,10 +10,18 @@ import { AtmosProvider } from '../../../components/atmos-ui';
 import CalendarPage from '../../../components/calendar/CalendarPage';
 
 export default function CalendarPreview() {
+  /* Mounted inside the REAL shell chrome (.app > .main > .view). Calendar is a full-height
+     workspace whose layout depends on that chrome — most of all now that it renders no
+     breadcrumb bar, so the height it claims has to be checked against the actual card. */
   return (
     <AtmosProvider>
-      <div >
-        <CalendarPage />
+      <div className="app atmos-app" data-route="calendar" data-collapsed="0">
+        <main className="main">
+          <div className="topbar"><div className="crumb">Calendar</div><div className="topbar__slot" id="atmos-topbar-slot" /></div>
+          <div className="view">
+            <CalendarPage />
+          </div>
+        </main>
       </div>
     </AtmosProvider>
   );

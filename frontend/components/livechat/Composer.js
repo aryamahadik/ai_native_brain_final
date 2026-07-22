@@ -39,6 +39,7 @@ export default function Composer({
   // and rendered position:FIXED in a portal so it can never be clipped by the composer's overflow
   // or trapped inside the `.app{zoom}` coordinate space.
   const tagBtnRef = useRef(null);
+  const emojiBtnRef = useRef(null);
   const [tagPos, setTagPos] = useState(null);
   useEffect(() => {
     if (!tagModal) { setTagPos(null); return undefined; }
@@ -332,30 +333,45 @@ export default function Composer({
 
         <textarea ref={taRef} rows={1} value={text} placeholder={cooldown > 0 ? `Slowmode — wait ${cooldown}s` : (placeholder || 'Message')}
           onChange={onChange} onKeyDown={onKeyDown} disabled={disabled} />
-        <div className="composer__bar">
-          <button className="btn btn--icon btn--ghost btn--sm" title="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={16} /></button>
+        {/* One toolbar, grouped by PURPOSE: everything that inserts something into the message
+            sits together on the left (attach · mention · emoji), and the two things that ACT on
+            the message sit together on the right (capture · send). It used to be attach/mention
+            on the left, the wordy "Capture as signal" button next to them, then a "⏎ send" mono
+            hint, then emoji, then send — five different jobs interleaved in one strip, which is
+            what made it read as cluttered. */}
+        <div className="composer__bar lc-cbar">
+          <button className="lc-cbtn" title="Attach a file" aria-label="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={17} /></button>
           <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
-          <button className="btn btn--icon btn--ghost btn--sm" title="Mention someone" disabled={disabled} onClick={() => {
+          <button className="lc-cbtn" title="Mention someone" aria-label="Mention someone" disabled={disabled} onClick={() => {
             const el = taRef.current;
             if (!el) return;
             const caret = el.selectionStart != null ? el.selectionStart : text.length;
             const next = text.slice(0, caret) + '@' + text.slice(caret);
             setText(next);
             requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret + 1, caret + 1); updateAutocomplete(next, caret + 1); });
-          }}><Icon name="at" size={16} /></button>
-          <button ref={tagBtnRef} className={`btn btn--sm btn--ghost${tagModal ? ' is-on' : ''}`}
-            title="Attach this message to an initiative as a signal"
-            aria-haspopup="listbox" aria-expanded={tagModal}
-            disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
-            <Icon name="spark" size={13} />Capture as signal
-          </button>
+          }}><Icon name="at" size={17} /></button>
+          <button ref={emojiBtnRef} className={`lc-cbtn${picker ? ' is-on' : ''}`} title="Emoji · GIF · Sticker"
+            aria-label="Emoji, GIF or sticker" aria-expanded={picker}
+            onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={18} /></button>
+
           <span className="grow" />
-          {e2ee && <span className="faint" title="End-to-end encrypted" style={{ marginRight: 4 }}><Icon name="lock" size={14} /></span>}
-          <span className="faint mono" style={{ fontSize: 9 }}>⏎ send</span>
-          <button className="btn btn--icon btn--ghost btn--sm" title="Emoji · GIF · Sticker" onClick={() => setPicker((p) => !p)} disabled={disabled}><Icon name="smiley" size={18} /></button>
-          <button className="btn btn--icon btn--accent btn--sm" title="Send" onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}><Icon name="send" size={16} /></button>
+
+          {e2ee && <span className="lc-cbar__lock faint" title="End-to-end encrypted"><Icon name="lock" size={14} /></span>}
+          {/* icon-only until it is toggled ON, where the label confirms what you turned on. The
+              permanent "Capture as signal" text was the widest thing in the bar for a feature
+              used occasionally. */}
+          <button ref={tagBtnRef} className={`lc-cbtn lc-cbtn--tag${tagModal ? ' is-on' : ''}`}
+            title="Attach this message to an initiative as a signal"
+            aria-haspopup="listbox" aria-expanded={tagModal} aria-label="Capture as signal"
+            disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
+            <Icon name="spark" size={16} />{tagModal && <span>Capture as signal</span>}
+          </button>
+          <button className="lc-csend" title="Send message (Enter)" aria-label="Send message"
+            onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}>
+            <Icon name="send" size={16} />
+          </button>
         </div>
-        {picker && <ExpressionPicker mode="full" onPick={onPickExpression} onClose={() => setPicker(false)} />}
+        {picker && <ExpressionPicker mode="full" triggerRef={emojiBtnRef} onPick={onPickExpression} onClose={() => setPicker(false)} />}
       </div>
 
       {/* CAPTURE AS SIGNAL — an anchored dropdown, not a modal.
@@ -384,6 +400,16 @@ export default function Composer({
             }}
             onMouseDown={(e) => e.stopPropagation()}
           >
+            {/* A titled header. The panel used to open straight onto a bare search field, so it
+                gave no account of itself — you had to already know that "capture as signal" means
+                "file this message against an initiative for the AI to reason over". */}
+            <div className="lc-sig__head">
+              <span className="lc-sig__head-ic"><Icon name="spark" size={14} /></span>
+              <span className="lc-sig__head-tx">
+                <b>Capture as signal</b>
+                <span>File this message against an initiative</span>
+              </span>
+            </div>
             <div className="lc-pop__search">
               <Icon name="search" size={14} />
               <input
@@ -410,30 +436,48 @@ export default function Composer({
                 </div>
               ) : tagModalOptions.map((i) => {
                 const on = tags.some((t) => t.id === i.id);
-                const stage = i.stage || i.type || 'identify';
-                const stageColor = STAGE_COLORS[String(stage).toLowerCase()] || STAGE_COLORS.identify;
+                const stage = String(i.stage || i.type || 'identify').toLowerCase();
+                const stageColor = STAGE_COLORS[stage] || STAGE_COLORS.identify;
+                const product = i.product_name || i.product_id;
                 return (
                   <button key={i.id} type="button" role="option" aria-selected={on}
-                    className={`lc-pop__it${on ? ' lc-pop__it--on' : ''}`} onClick={() => toggleTag(i)}>
-                    <span className="lc-pop__ic" style={{ color: stageColor }}><Icon name="target" size={14} /></span>
-                    <span className="lc-pop__main">
-                      <span className="lc-pop__name">{i.name}</span>
-                      <span className="lc-pop__sub">
-                        {(i.product_name || i.product_id) ? <span className="mono">{i.product_name || i.product_id}</span> : null}
-                        <span className="lc-pop__stage" style={{ color: stageColor }}>{stage}</span>
+                    className={`lc-sig__it${on ? ' is-on' : ''}`} onClick={() => toggleTag(i)}>
+                    {/* the CHECKBOX is the affordance — this is a multi-select, and a row that
+                        only reveals its state after you click it reads as a menu, not a picker */}
+                    <span className="lc-sig__box" aria-hidden="true">{on ? <Icon name="check" size={12} /> : null}</span>
+                    <span className="lc-sig__main">
+                      <span className="lc-sig__top">
+                        {/* the initiative CODE, which the old row dropped entirely — it is the
+                            identifier a PM actually refers to (INI-204), and the reason to show
+                            a code at all is that names are long and get truncated */}
+                        {i.human_id ? <span className="lc-sig__code">{i.human_id}</span> : null}
+                        <span className="lc-sig__name">{i.name}</span>
+                      </span>
+                      <span className="lc-sig__meta">
+                        {/* stage as a real PILL with its dot, not a bare coloured word that read
+                            as a hyperlink and disagreed in weight from row to row */}
+                        <span className="lc-sig__stage" style={{ '--sg': stageColor }}>
+                          <i /><span>{stage}</span>
+                        </span>
+                        {product ? <span className="lc-sig__prod">{product}</span> : null}
                       </span>
                     </span>
-                    <span className="lc-pop__ck">{on ? <Icon name="check" size={13} /> : null}</span>
                   </button>
                 );
               })}
             </div>
 
-            {tags.length > 0 && (
-              <div className="lc-pop__foot">
-                {tags.length} attached — click again to remove
-              </div>
-            )}
+            {/* A real footer: what is attached, and a way to finish. The old one was a single line
+                of grey text ("3 attached — click again to remove") with no way out except clicking
+                into the page, which is why the flow felt unfinished. */}
+            <div className="lc-sig__foot">
+              <span className="lc-sig__count">
+                {tags.length
+                  ? `${tags.length} initiative${tags.length === 1 ? '' : 's'} attached`
+                  : 'Select one or more initiatives'}
+              </span>
+              <button type="button" className="lc-sig__done" onClick={closeTagModal}>Done</button>
+            </div>
           </div>
         </>,
         document.body,

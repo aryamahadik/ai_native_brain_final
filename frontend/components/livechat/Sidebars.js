@@ -16,17 +16,10 @@ function previewLine(p, rosterMap, isChannel) {
   return who + (p.text || 'No messages yet');
 }
 
-const TABS = [
-  { id: 'all',     label: 'All' },
-  { id: 'channels', label: 'Channels' },
-  { id: 'direct',  label: 'Direct' },
-];
-
 export default function ChatNav({
   workspaceName, categories, channels, rooms, previews = {}, unread, presence, rosterMap, me,
   activeKey, isAdmin, onSelectChannel, onSelectRoom, onNewConversation, onCreateChannel, onDeleteChannel,
 }) {
-  const [tab, setTab] = useState('all');
   const [q, setQ] = useState('');
   const [menuFor, setMenuFor] = useState(null);
   useEffect(() => {
@@ -113,38 +106,60 @@ export default function ChatNav({
   (rooms || []).forEach((r) => { if (r.kind === 'dm') { const p = roomPeerId(r, me); if (p) roomPeerIds.add(p); } });
   const fresh = Object.values(rosterMap).filter((x) => x.id && x.id !== me && !roomPeerIds.has(x.id));
 
-  // ── build a unified item list sorted by activity, filtered by tab + query ────
-  const items = useMemo(() => {
-    const ql = q.trim().toLowerCase();
-    const matchesQ = (name) => !ql || String(name || '').toLowerCase().includes(ql);
-    const sortKey = (m) => new Date(m || 0).getTime() || 0;
-    const list = [];
-    if (tab === 'all' || tab === 'channels') {
-      channels.forEach((c) => {
-        if (!matchesQ(c.name)) return;
-        const p = previews[`channel:${c.id}`];
-        list.push({ kind: 'channel', row: c, ts: sortKey(p ? p.created_at : c.last_message_at) });
-      });
-    }
-    if (tab === 'all' || tab === 'direct') {
-      (rooms || []).forEach((r) => {
-        const title = roomTitle(r, rosterMap, me);
-        if (!matchesQ(title)) return;
-        const p = previews[`room:${r.id}`];
-        list.push({ kind: 'room', row: r, ts: sortKey(p ? p.created_at : r.last_message_at) });
-      });
-    }
-    return list.sort((a, b) => b.ts - a.ts);
-  }, [tab, q, channels, rooms, previews, rosterMap, me]);
+  /* ── TWO NAMED SECTIONS, NOT A FILTER ────────────────────────────────────────
+     This was an All / Channels / Direct segmented control over one merged, activity-sorted
+     list. It had to go for two reasons:
+       · it read as broken — the "All" tab's number is the UNREAD count, so with nothing
+         unread the default tab permanently said "All 0" next to a list of conversations;
+       · a filter is the wrong instrument. Channels and DMs are different KINDS of thing, not
+         two views of one thing, and hiding one to see the other costs a click every time.
+     Discord and Slack both list them as separate labelled groups in one scroll. So do we now.
+     The search box still filters BOTH groups, which is the only filtering this rail needs. */
+  const ql = q.trim().toLowerCase();
+  const matchesQ = (name) => !ql || String(name || '').toLowerCase().includes(ql);
+  const sortKey = (m) => new Date(m || 0).getTime() || 0;
 
-  const totalUnread = Object.values(unread || {}).reduce((s, x) => s + (x?.unread || 0), 0);
-  // Each tab shows its own count, exactly like Inbox's All/Unread/Archived. `all` shows unread
-  // (the number you act on); the others show how many conversations that tab holds.
-  const TAB_COUNT = {
-    all: totalUnread > 99 ? '99+' : totalUnread,
-    channels: (channels || []).length,
-    direct: (rooms || []).length,
-  };
+  /* CHANNELS ARE GROUPED BY THEIR REAL CATEGORIES. `categories` has always been fetched and
+     passed into this rail and was then simply never read — every channel rendered in one flat
+     list, so the Product / Engineering grouping an admin sets up when creating a channel had no
+     effect anywhere in the UI. Channels with no category fall into a trailing "Channels" group. */
+  const channelGroups = useMemo(() => {
+    const hit = (channels || []).filter((c) => matchesQ(c.name));
+    const by = new Map();
+    hit.forEach((c) => {
+      const k = c.category_id || '';
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push({ row: c, ts: sortKey((previews[`channel:${c.id}`] || {}).created_at || c.last_message_at) });
+    });
+    by.forEach((v) => v.sort((a, b) => b.ts - a.ts));
+    const ordered = (categories || [])
+      .slice().sort((a, b) => (a.position || 0) - (b.position || 0))
+      .filter((cat) => by.has(cat.id))
+      .map((cat) => ({ id: cat.id, label: cat.name, items: by.get(cat.id) }));
+    if (by.has('')) ordered.push({ id: '', label: 'Channels', items: by.get('') });
+    return ordered;
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [channels, categories, previews, ql]);
+
+  /* DIRECT MESSAGES GET THE SAME TREATMENT — the "category" a DM actually has is its KIND.
+     A 1:1 conversation and a group thread are different things and Discord/Slack separate them,
+     so they are two labelled groups rather than one mixed list. This is derived from data that
+     already exists (`room.kind`); no new schema, nothing invented. */
+  const roomGroups = useMemo(() => {
+    const hit = (rooms || [])
+      .filter((r) => matchesQ(roomTitle(r, rosterMap, me)))
+      .map((r) => ({ row: r, ts: sortKey((previews[`room:${r.id}`] || {}).created_at || r.last_message_at) }))
+      .sort((a, b) => b.ts - a.ts);
+    const dms = hit.filter((x) => x.row.kind !== 'group');
+    const groups = hit.filter((x) => x.row.kind === 'group');
+    const out = [];
+    if (dms.length) out.push({ id: 'dm', label: 'Direct messages', items: dms, add: true });
+    if (groups.length) out.push({ id: 'group', label: 'Groups', items: groups, add: true });
+    return out;
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [rooms, previews, rosterMap, me, ql]);
+
+  const nothing = !channelGroups.length && !roomGroups.length;
 
   return (
     <div className="subnav subnav--lc lc-inbox" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -154,9 +169,22 @@ export default function ChatNav({
             <span className="lc-inbox__eyebrow">{(workspaceName || 'Team').toUpperCase()}</span>
             <span className="lc-inbox__t">Your Inbox</span>
           </div>
-          <div className="row gap1">
-            {isAdmin && <IconButton variant="ghost" size="sm" title="New channel" icon={<Icon name="hashplus" size={15} />} onClick={() => onCreateChannel()} />}
-            <IconButton variant="ghost" size="sm" title="New message" icon={<Icon name="compose" size={15} />} onClick={onNewConversation} />
+          {/* These were two 15px ghost glyphs on a white rail — the only way to create anything
+              here, and all but invisible. They are real buttons now: a filled tile, a tooltip,
+              and the SIMPLEST glyph that says the thing — a plain `#` for a channel and a plain
+              pencil for a message. (Was `hashplus`/`compose`: compound two-path drawings that
+              at 18px resolved into an unreadable smudge.) */}
+          <div className="lc-inbox__acts">
+            {isAdmin && (
+              <button type="button" className="lc-inbox__act" title="New channel" aria-label="New channel"
+                onClick={() => onCreateChannel()}>
+                <Icon name="hash" size={18} />
+              </button>
+            )}
+            <button type="button" className="lc-inbox__act lc-inbox__act--primary" title="New message" aria-label="New message"
+              onClick={onNewConversation}>
+              <Icon name="edit" size={17} />
+            </button>
           </div>
         </div>
         {/* Search + tabs are the INBOX's own controls (`.nxl-search` / `.nxl-seg`, inbox.css),
@@ -177,34 +205,48 @@ export default function ChatNav({
             </button>
           ) : null}
         </div>
-        <div className="nxl-seg" role="tablist" aria-label="View">
-          {TABS.map((t) => (
-            <button
-              key={t.id} role="tab" type="button"
-              aria-selected={tab === t.id}
-              className={`nxl-seg__item${tab === t.id ? ' nxl-seg__item--on' : ''}`}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-              <span className={`nxl-seg__n${t.id === 'all' && totalUnread ? ' nxl-seg__n--accent' : ''}`}>
-                {TAB_COUNT[t.id]}
-              </span>
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="lc-inbox__body">
-        {items.length === 0 && (
+        {nothing && (
           <div className="lc-inbox__empty">
-            {q ? `No matches for "${q}".` : tab === 'channels' ? 'No channels yet.' : 'No conversations yet.'}
+            {q ? `No matches for "${q}".` : 'No conversations yet.'}
           </div>
         )}
-        {items.map(({ kind, row }) => kind === 'channel' ? ChannelRow(row) : RoomRow(row))}
 
-        {tab !== 'channels' && fresh.length > 0 && !q && (
+        {channelGroups.map((g) => (
+          <React.Fragment key={`cat-${g.id}`}>
+            <div className="lc-inbox__group">
+              <span>{g.label}</span>
+              {isAdmin && (
+                /* creating INTO the category you clicked from, so a new channel lands where you
+                   were looking instead of always at the top level */
+                <button type="button" className="lc-inbox__group-add" title={`New channel in ${g.label}`}
+                  aria-label={`New channel in ${g.label}`} onClick={() => onCreateChannel(g.id || '')}>
+                  <Icon name="plus" size={13} />
+                </button>
+              )}
+            </div>
+            {g.items.map(({ row }) => ChannelRow(row))}
+          </React.Fragment>
+        ))}
+
+        {roomGroups.map((g) => (
+          <React.Fragment key={`room-${g.id}`}>
+            <div className="lc-inbox__group">
+              <span>{g.label}</span>
+              <button type="button" className="lc-inbox__group-add" title="New message"
+                aria-label="New message" onClick={onNewConversation}>
+                <Icon name="plus" size={13} />
+              </button>
+            </div>
+            {g.items.map(({ row }) => RoomRow(row))}
+          </React.Fragment>
+        ))}
+
+        {fresh.length > 0 && !q && (
           <>
-            <div className="lc-inbox__group">Teammates</div>
+            <div className="lc-inbox__group"><span>Teammates</span></div>
             {fresh.map((u) => (
               <div key={u.id} className="lc-row" onClick={() => onSelectRoom({ _peer: u.id })}>
                 <span className="lc-row__av">

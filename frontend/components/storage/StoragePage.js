@@ -7,8 +7,8 @@ import {
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
-import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner, useMenu } from '@/components/atmos-ui';
-import { TopBarSearch } from '@/components/common/SectionFilter';
+import { Button, IconButton, Icon, Select, Tabs, EmptyState as AtmosEmpty, Spinner, useMenu } from '@/components/atmos-ui';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import UserAvatar from '@/components/UserAvatar';
 import FileViewer from './FileViewer';
 import './storage.css';
@@ -98,7 +98,8 @@ function FileGlyph({ kind, ext, size = 40 }) {
   );
 }
 
-// smart-view → atmos Icon name
+// The four scopes. These used to be rows in the left rail; they are now the page's tab strip —
+// primary navigation belongs on the page, not hidden behind a control.
 const SMART_VIEWS = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'all', label: 'All files', icon: 'layers' },
@@ -106,6 +107,18 @@ const SMART_VIEWS = [
   { id: 'starred', label: 'Starred', icon: 'star' },
 ];
 const SMART_IDS = ['home', 'all', 'recent', 'starred'];
+
+// file_kind values the backend actually stores (storage/store.py) — offered as a filter row.
+// `source` options are derived from LIVE usage stats instead of being hardcoded, so the list only
+// ever shows sources this workspace really has.
+const KIND_OPTS = [
+  { value: 'all', label: 'Any kind' },
+  { value: 'pdf', label: 'PDF' }, { value: 'doc', label: 'Document' },
+  { value: 'sheet', label: 'Spreadsheet' }, { value: 'slides', label: 'Slides' },
+  { value: 'image', label: 'Image' }, { value: 'video', label: 'Video' },
+  { value: 'audio', label: 'Audio' }, { value: 'archive', label: 'Archive' },
+  { value: 'code', label: 'Code' }, { value: 'file', label: 'Other' },
+];
 const SORTS = [
   { id: 'recent', label: 'Recent first' },
   { id: 'oldest', label: 'Oldest first' },
@@ -128,6 +141,11 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('recent');
+  // Source / kind filters. The backend has supported both since day one (storage/store.py
+  // list_items) and storageApi already forwarded them — no UI ever set them. The capacity strip's
+  // legend and the header Filter control both drive `source`, so they stay in lockstep.
+  const [source, setSource] = useState('all');
+  const [kind, setKind] = useState('all');
   const [layout, setLayout] = useState(() => {
     try {
       const saved = localStorage.getItem('atmos_storage_layout');
@@ -140,13 +158,12 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
   // Report the open file UP so the shell keeps /storage/:id in the URL (inbound is the openFileId prop).
   useEffect(() => { onOpenChange?.(viewing?.id || null); }, [viewing, onOpenChange]);
-  // {id, surface:'tree'|'tile'} — SURFACE-AWARE on purpose. A bare id was the rename bug: a root
-  // folder renders in BOTH the tree rail and the tile grid at Home, so one id mounted TWO autoFocus
-  // inputs in a single commit. React focuses them in tree order, the tile stole focus from the tree
-  // input, the tree input's onBlur fired -> commitRename -> state cleared -> both unmounted before
-  // a keystroke landed. Scoping by surface guarantees exactly ONE input exists.
+  // A bare folder id again — and it is SAFE now. The old value was {id, surface} because a root
+  // folder rendered in BOTH the tree rail and the tile grid, so one id mounted TWO autoFocus inputs
+  // in a single commit; they stole focus from each other and the blur handler committed/cancelled
+  // before a keystroke landed. Removing the rail removes the second surface, so a folder can only
+  // ever have one rename input. (If a second surface is ever added back, re-scope this.)
   const [renaming, setRenaming] = useState(null);
-  const [expanded, setExpanded] = useState(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const debRef = useRef(null);
@@ -164,9 +181,12 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   // previous render" pattern) re-renders before the browser paints, so the wrong rows never show.
   // `loading` MUST flip here too: a cleared list with loading=false falls straight through to the
   // EMPTY state, which would just trade one wrong screen ("no files") for another for that second.
-  const [loadedView, setLoadedView] = useState(view);
-  if (loadedView !== view) {
-    setLoadedView(view);
+  // The key is view+filters, not just view: switching the source/kind filter changes the result set
+  // exactly like navigating does, so it needs the same stale-rows guard.
+  const locKey = `${view} ${source} ${kind}`;
+  const [loadedView, setLoadedView] = useState(locKey);
+  if (loadedView !== locKey) {
+    setLoadedView(locKey);
     setRows([]);
     setTotal(0);
     setHasMore(false);
@@ -245,6 +265,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     const req = ++reqRef.current;
     setLoading(true);
     const opts = { page: p, pageSize: 60, sort, q };
+    if (source !== 'all') opts.source = source;
+    if (kind !== 'all') opts.fileKind = kind;
     if (view === 'home') opts.folderId = '__root__';      // Home: loose files only — never files inside a folder
     else if (view === 'starred') opts.starred = true;
     else if (isFolderView) opts.folderId = view;
@@ -257,10 +279,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     setPage(res.page || p);
     setRows((prev) => (append ? [...prev, ...(res.rows || [])] : (res.rows || [])));
     setLoading(false);
-  }, [view, sort, q, isFolderView]);
+  }, [view, sort, q, source, kind, isFolderView]);
 
   useEffect(() => { loadFolders(); loadUsage(); }, [loadFolders, loadUsage]);
-  useEffect(() => { loadRows(1, false); /* eslint-disable-next-line */ }, [view, sort]);
+  useEffect(() => { loadRows(1, false); /* eslint-disable-next-line */ }, [view, sort, source, kind]);
   // "Latest files" is a dashboard affordance, NOT a filter surface — it must stay newest-first
   // regardless of the table's sort/search, so it fetches independently instead of slicing `rows`.
   // Guard matches the RENDER gate (isHome && !q) so we never fetch for a hidden strip — typing in
@@ -462,91 +484,87 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const usedGb = usage ? usage.used_gb : 0;
   const pct = usage ? Math.min(usage.pct || 0, 100) : 0;
 
+  // The inspector is an overlay drawer now, so it needs the overlay contract: Esc dismisses it.
+  // (The scrim handles the click-away half.)
+  useEffect(() => {
+    if (!selected) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setSelected(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
+
+  // Source filter options come from the LIVE usage breakdown, so the control only ever offers
+  // sources this workspace actually has (plus whatever is currently selected, so a filter can
+  // always be cleared even if its last file just went away).
+  const sourceOpts = useMemo(() => {
+    const by = (usage && usage.stats && usage.stats.by_source) || {};
+    const entries = Object.entries(by).sort((a, b) => (b[1].count || 0) - (a[1].count || 0));
+    const opts = entries.map(([s, v]) => ({ value: s, label: srcMeta(s).label, count: v.count }));
+    if (source !== 'all' && !opts.some((o) => o.value === source)) {
+      opts.push({ value: source, label: srcMeta(source).label });
+    }
+    return [{ value: 'all', label: 'Any source' }, ...opts];
+  }, [usage, source]);
+
+  const heading = currentFolder?.name || SMART_VIEWS.find((v) => v.id === view)?.label || 'Storage';
+  const filtered = source !== 'all' || kind !== 'all';
+
   return (
-    <div className="view stg" onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+    <div className="view__pad view__pad--wide stg"
+         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
          onDrop={onDrop}>
-      {/* ── LEFT RAIL ── */}
-      <aside className="stg-rail">
-        <div className="stg-rail__head">
-          <span className="eyebrow">STORAGE</span>
+      {/* Search lives in the breadcrumb bar — same as every other section. */}
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search files…" ariaLabel="Search files" />
+
+      <div className="phead">
+        <div className="phead__title">
+          <div className="eyebrow">STORAGE</div>
+          <h1>{heading}</h1>
+          <div className="phead__sub">
+            <span>{countLabel}</span>
+            {usage ? <><span>·</span><span>{capacityLine(usage)}</span></> : null}
+          </div>
+        </div>
+        <div className="row gap2">
+          <SectionFilter
+            ariaLabel="Filter files"
+            rows={[
+              { key: 'source', label: 'Source', value: source, onChange: setSource, options: sourceOpts },
+              { key: 'kind', label: 'File kind', value: kind, onChange: setKind, options: KIND_OPTS },
+            ]}
+            onReset={() => { setSource('all'); setKind('all'); setQ(''); }}
+          />
+          <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
+          <div className="seg seg--box" role="tablist" aria-label="Layout">
+            <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List" aria-label="List layout"><Icon name="layers" size={15} /></button>
+            <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid" aria-label="Grid layout"><Icon name="grid" size={15} /></button>
+          </div>
+          {canManageFolders && <Button size="sm" variant="ghost" icon="plus" onClick={onNewFolder}>Folder</Button>}
           <Button size="sm" icon="upload" onClick={() => fileInputRef.current && fileInputRef.current.click()}>Upload</Button>
         </div>
+      </div>
 
-        <nav className="stg-nav">
-          {SMART_VIEWS.map((v) => (
-            <button key={v.id} className={`stg-nav__i${view === v.id ? ' stg-nav__i--active' : ''}`} onClick={() => { setView(v.id); setSelected(null); }}>
-              <Icon name={v.icon} size={16} /><span>{v.label}</span>
-            </button>
-          ))}
-        </nav>
+      {/* CAPACITY — the rail's quota block, re-cut as a full-width strip. The legend segments are
+          real filter buttons now (the rail's were decorative), which is what the extra width buys. */}
+      <CapacityStrip usage={usage} pct={pct} usedGb={usedGb} totalGb={totalGb}
+                     source={source} onPickSource={setSource} />
 
-        <div className="stg-rail__sub">
-          <span>Folders</span>
-          {canManageFolders && <IconButton variant="ghost" size="sm" icon="plus" title="New folder" onClick={onNewFolder} />}
-        </div>
-        <div className="stg-tree">
-          <FolderTree nodes={childFolders('')} folders={folders} childFolders={childFolders}
-                      expanded={expanded} setExpanded={setExpanded} active={view}
-                      onOpen={onOpenFolder} onDelete={onDeleteFolder} rows={rows}
-                      renamingId={renaming?.surface === 'tree' ? renaming.id : null}
-                      onStartRename={(id) => setRenaming({ id, surface: 'tree' })}
-                      onRename={commitRename} onCancelRename={cancelRename} canManage={canManageFolders} />
-          {!folders.length && <div className="faint" style={{ fontSize: 'var(--t-2xs)', padding: '4px 10px' }}>Folders appear as files arrive.</div>}
-        </div>
+      {/* SCOPE — the rail's four smart views, now the page's tab strip. */}
+      <Tabs
+        className="stg-scope"
+        value={SMART_IDS.includes(view) ? view : ''}
+        onChange={(v) => { setView(v); setSelected(null); }}
+        tabs={SMART_VIEWS.map((v) => ({ value: v.id, label: v.label }))}
+      />
 
-        {/* quota meter pinned to the rail bottom. A MEMBER sees only how much THEY uploaded (no plan
-            limit — that's a workspace/owner concern); an admin/owner sees the whole workspace usage
-            against the plan limit + the breakdown. */}
-        <div className="stg-quota">
-          <div className="stg-quota__head">
-            <span className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{usedGb < 1 ? fmtBytes(usage ? usage.used_bytes : 0) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`}</span>
-            <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>
-              {usage && usage.can_view_all
-                ? (usage.unlimited ? 'Unlimited' : (totalGb != null ? `of ${totalGb} GB` : ''))
-                : 'you’ve uploaded'}
-            </span>
-          </div>
-          {usage && usage.can_view_all && !usage.unlimited && (
-            <div className="bar" style={{ marginTop: 8 }}>
-              <SegBar usage={usage} pct={pct} />
-            </div>
-          )}
-          {usage && usage.can_view_all && (
-            <div className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginTop: 8 }}>
-              {usage.plan ? `${usage.plan} plan` : 'Storage'}
-              {usage.over_bytes > 0 ? <span style={{ color: 'var(--danger)' }}> · {usage.over_gb} GB over{usage.overage_per_gb ? ` ($${usage.overage_cost})` : ''}</span> : null}
-            </div>
-          )}
-          {usage && usage.can_view_all && <StatLegend usage={usage} />}
-        </div>
-      </aside>
-
-      {/* ── MAIN ── */}
-      {/* Search moved to the breadcrumb bar (2026-07-21) — same as every other section. */}
-      <TopBarSearch value={q} onChange={setQ} placeholder="Search files…" ariaLabel="Search files" />
-      <main className="stg-main">
-        <header className="phead stg-head">
-          {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
-          <div className="stg-head__bar">
-            <span style={{ flex: 1 }} />
-            {/* Count sits on the RIGHT with the toolbar controls. It names folders AND files:
-                `total` is the FILE count for this location, so at Home with 3 folders and no loose
-                files the old "0 items" read as "this place is empty" while 3 folders sat below it. */}
-            <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{countLabel}</span>
-            <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
-            <div className="seg seg--box" role="tablist">
-              <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>
-              <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid"><Icon name="grid" size={15} /></button>
-            </div>
-            {canManageFolders && <Button size="sm" icon="plus" onClick={onNewFolder}>Folder</Button>}
-          </div>
-        </header>
-
-        <div className="view__pad stg-body">
-          {/* FOLDERS — tile grid (grid mode) OR compact rows (list mode), so the layout toggle
-              visibly reorganizes Home even when there are no loose files. */}
-          {subFolders.length > 0 && (
+      {/* Inside a folder the h1 above names it, and the breadcrumb bar carries the way back up
+          (setShellNav supplies both the trail and a labelled Back), so the body needs no header. */}
+      <div className="stg-body">
+        {/* FOLDERS — tile grid (grid mode) OR compact rows (list mode), so the layout toggle
+            visibly reorganizes Home even when there are no loose files. Hidden while a source/kind
+            filter is on: those filter FILES, so leaving folders up would imply they were filtered too. */}
+        {subFolders.length > 0 && !filtered && (
             <section className="stg-section">
               <h3 className="stg-section__h">Folders <span className="mono faint">{subFolders.length}</span></h3>
               {layout === 'list' ? (
@@ -563,8 +581,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                     <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
                                 active={!!selected && selected.__folder && selected.id === f.id}
                                 onSelect={() => onSelectFolder(f)} onCtx={(e) => onCtx(e, f, true)}
-                                renaming={renaming?.surface === 'tile' && renaming.id === f.id}
-                                onStartRename={() => setRenaming({ id: f.id, surface: 'tile' })}
+                                renaming={renaming === f.id}
+                                onStartRename={() => setRenaming(f.id)}
                                 onRename={(name) => commitRename(f.id, name)}
                                 onCancelRename={cancelRename} canManage={canManageFolders} />
                   ))}
@@ -573,9 +591,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
             </section>
           )}
 
-          {/* LATEST FILES — Home only, and only when not searching (a search must show results,
-              not a dashboard strip). Deliberately overlaps the list below, as the reference does. */}
-          {isHome && !q && latest.length > 0 && (
+          {/* LATEST FILES — Home only, and only when neither searching nor filtering (both must show
+              results, not a dashboard strip). Deliberately overlaps the list below. */}
+          {isHome && !q && !filtered && latest.length > 0 && (
             <section className="stg-section">
               <h3 className="stg-section__h">Latest files</h3>
               {layout === 'list' ? (
@@ -605,11 +623,13 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           {loading && !rows.length ? (
             <div className="ptile-grid">{Array.from({ length: 8 }).map((_, i) => <span key={i} className="skel" style={{ height: 130, display: 'block' }} />)}</div>
           ) : !rows.length ? (
-            subFolders.length ? null
-              : <StorageEmpty view={view} onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
+            (subFolders.length && !filtered) ? null
+              : <StorageEmpty view={view} q={q} filtered={filtered}
+                              onClear={() => { setSource('all'); setKind('all'); setQ(''); }}
+                              onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
           ) : (
             <section className="stg-section">
-              {subFolders.length > 0 && <h3 className="stg-section__h">Files <span className="mono faint">{total}</span></h3>}
+              {(subFolders.length > 0 && !filtered) && <h3 className="stg-section__h">Files <span className="mono faint">{total}</span></h3>}
               {layout === 'grid' ? (
                 <div className="ptile-grid">
                   {rows.map((it) => (
@@ -643,10 +663,11 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
               </Button>
             </div>
           )}
-        </div>
-      </main>
+      </div>
 
-      {/* ── INSPECTOR DRAWER — folder XOR file (never both) ── */}
+      {/* ── INSPECTOR — a right-hand drawer over the page (it used to be a third grid column).
+             Click the scrim or Esc to dismiss; folder XOR file, never both. ── */}
+      {selected && <div className="stg-scrim" onClick={() => setSelected(null)} aria-hidden="true" />}
       {selected && selected.__folder && (
         <FolderInspector f={selected} canManage={canManageFolders}
                          onClose={() => setSelected(null)}
@@ -708,74 +729,86 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   );
 }
 
-// ── folder tree (recursive) ──
-function FolderTree({ nodes, folders, childFolders, expanded, setExpanded, active, onOpen, onDelete, renamingId, onStartRename, onRename, onCancelRename, canManage, depth = 0 }) {
-  return nodes.map((f) => {
-    const kids = childFolders(f.id);
-    const isOpen = expanded.has(f.id);
-    const renaming = renamingId === f.id;
-    const toggle = (e) => { e.stopPropagation(); setExpanded((s) => { const n = new Set(s); n.has(f.id) ? n.delete(f.id) : n.add(f.id); return n; }); };
-    return (
-      <div key={f.id}>
-        {/* No onDoubleClick-to-rename: a double-click always dispatches click first, so it
-            navigated INTO the folder (clearing the search) and *then* started a rename. The
-            pencil is the discoverable affordance. */}
-        <div className={`stg-tree__row${active === f.id ? ' stg-tree__row--active' : ''}`} style={{ paddingLeft: 10 + depth * 14 }}
-             onClick={() => !renaming && onOpen(f.id)}>
-          <button className="stg-tree__caret" onClick={kids.length ? toggle : undefined}>
-            {kids.length ? <Icon name={isOpen ? 'chevDown' : 'chevRight'} size={13} /> : null}
-          </button>
-          <FolderGlyph size={15} />
-          {renaming ? (
-            <RenameInput className="stg-tree__input" value={f.name}
-                         onCommit={(v) => onRename(f.id, v)} onCancel={onCancelRename} />
-          ) : (
-            <span className="stg-tree__name">{f.name}</span>
-          )}
-          {canManage && <>
-            <button className="stg-tree__act" title="Rename" aria-label={`Rename ${f.name}`}
-                    onClick={(e) => { e.stopPropagation(); onStartRename(f.id); }}><Icon name="edit" size={13} /></button>
-            <button className="stg-tree__act" title="Delete folder" aria-label={`Delete ${f.name}`}
-                    onClick={(e) => { e.stopPropagation(); onDelete(f); }}><Icon name="trash" size={13} /></button>
-          </>}
-        </div>
-        {isOpen && kids.length > 0 && (
-          <FolderTree nodes={kids} folders={folders} childFolders={childFolders} expanded={expanded}
-                      setExpanded={setExpanded} active={active} onOpen={onOpen} onDelete={onDelete}
-                      renamingId={renamingId} onStartRename={onStartRename} onRename={onRename}
-                      onCancelRename={onCancelRename} canManage={canManage} depth={depth + 1} />
-        )}
-      </div>
-    );
-  });
+// The one-line capacity summary that rides in .phead__sub. A member (no can_view_all) only ever
+// sees their OWN uploaded total — the plan limit is a workspace concern, so it is not shown to them.
+function capacityLine(usage) {
+  const used = usage.used_gb < 1 ? fmtBytes(usage.used_bytes) : `${usage.used_gb.toFixed(usage.used_gb < 10 ? 2 : 0)} GB`;
+  if (!usage.can_view_all) return `${used} uploaded by you`;
+  if (usage.unlimited) return `${used} used · unlimited`;
+  return usage.included_gb != null ? `${used} of ${usage.included_gb} GB` : `${used} used`;
 }
 
-// ── segmented quota bar (by source) ──
-function SegBar({ usage, pct }) {
-  const bySource = (usage && usage.stats && usage.stats.by_source) || {};
-  const total = (usage && usage.limit_bytes) || (usage && usage.used_bytes) || 1;
+/* ── CAPACITY STRIP ───────────────────────────────────────────────────────────
+   The rail's quota block, re-cut full width. Same grounded numbers (nothing new is
+   invented) but the horizontal room turns the by-source legend from a static list
+   into the file-source FILTER — the backend has always supported `source`, it just
+   had nowhere to be driven from. Members without `can_view_all` see only their own
+   uploaded total, so for them the strip is a single line with no plan bar.        */
+function CapacityStrip({ usage, pct, usedGb, totalGb, source, onPickSource }) {
+  if (!usage) return <div className="stg-cap stg-cap--load"><span className="skel" style={{ height: 14, width: 180, display: 'block' }} /></div>;
+
+  const bySource = (usage.stats && usage.stats.by_source) || {};
   const segs = Object.entries(bySource).sort((a, b) => b[1].bytes - a[1].bytes);
-  if (!segs.length) return <div className="bar__fill" style={{ width: `${pct}%`, background: 'var(--accent)' }} />;
+  const barTotal = usage.limit_bytes || usage.used_bytes || 1;
+  const showBar = usage.can_view_all && !usage.unlimited;
+  const used = usedGb < 1 ? fmtBytes(usage.used_bytes) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`;
+
   return (
-    <div className="stg-segbar">
-      {segs.map(([s, v]) => (
-        <i key={s} style={{ width: `${Math.max(1.5, (v.bytes / total) * 100)}%`, background: srcMeta(s).color }}
-           title={`${srcMeta(s).label} · ${fmtBytes(v.bytes)}`} />
-      ))}
+    <div className="stg-cap">
+      <div className="stg-cap__lead">
+        <span className="stg-cap__used num">{used}</span>
+        <span className="stg-cap__of">
+          {usage.can_view_all
+            ? (usage.unlimited ? 'used · unlimited' : (totalGb != null ? `of ${totalGb} GB` : 'used'))
+            : 'uploaded by you'}
+        </span>
+        {usage.can_view_all && usage.plan ? <span className="chip">{usage.plan}</span> : null}
+        {usage.over_bytes > 0 ? (
+          <span className="chip stg-cap__over">
+            {usage.over_gb} GB over{usage.overage_per_gb ? ` · $${usage.overage_cost}` : ''}
+          </span>
+        ) : null}
+      </div>
+
+      {showBar && (
+        <div className="stg-cap__bar" role="img"
+             aria-label={`${_pctText(pct)}% of the plan's included storage used`}>
+          {segs.length ? segs.map(([s, v]) => (
+            <i key={s} style={{ width: `${Math.max(1.5, (v.bytes / barTotal) * 100)}%`, background: srcMeta(s).color }}
+               title={`${srcMeta(s).label} · ${fmtBytes(v.bytes)}`} />
+          )) : <i style={{ width: `${pct}%`, background: 'var(--accent)' }} />}
+        </div>
+      )}
+
+      {segs.length > 0 && (
+        <div className="stg-cap__legend">
+          {segs.map(([s, v]) => {
+            const on = source === s;
+            return (
+              <button key={s} type="button" aria-pressed={on}
+                      className={`stg-cap__key${on ? ' stg-cap__key--on' : ''}`}
+                      title={`${on ? 'Clear' : 'Show only'} ${srcMeta(s).label} · ${fmtBytes(v.bytes)}`}
+                      onClick={() => onPickSource(on ? 'all' : s)}>
+                <i style={{ background: srcMeta(s).color }} />
+                <span>{srcMeta(s).label}</span>
+                <b className="num">{v.count}</b>
+              </button>
+            );
+          })}
+          {source !== 'all' && (
+            <button type="button" className="stg-cap__clear" onClick={() => onPickSource('all')}>Clear</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-function StatLegend({ usage }) {
-  const bySource = (usage && usage.stats && usage.stats.by_source) || {};
-  const segs = Object.entries(bySource).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 5);
-  if (!segs.length) return null;
-  return (
-    <ul className="stg-legend">
-      {segs.map(([s, v]) => (
-        <li key={s}><i style={{ background: srcMeta(s).color }} /><span>{srcMeta(s).label}</span><b className="mono">{v.count}</b></li>
-      ))}
-    </ul>
-  );
+// A few MB against a big plan is a real, non-zero amount — never round it to a flat "0".
+function _pctText(p) {
+  const n = Number(p) || 0;
+  if (n <= 0) return '0';
+  if (n < 0.1) return '<0.1';
+  return String(n < 10 ? Math.round(n * 10) / 10 : Math.round(n));
 }
 
 // ── ONE inline-rename input, shared by the tree rail and the tile grid ────────
@@ -829,10 +862,12 @@ function FolderGlyph({ size = 64, className = '' }) {
 function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, onStartRename, onRename, onCancelRename, canManage }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    // single-click OPENS/navigates the folder (the desktop convention here). Right-click opens the
-    // context menu (Information / Rename / Delete); the Information pane no longer opens on a plain click.
+    // SINGLE-click opens the folder. It used to need a double-click because the left rail's tree was
+    // the single-click path; with the rail gone these tiles are the only way in, so a hidden
+    // double-click would leave folders looking inert. Right-click still opens the context menu
+    // (Information / Rename / Delete).
     <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`}
-         onDoubleClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
+         onClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       {canManage && (
@@ -859,7 +894,8 @@ function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, on
 function FolderRow({ f, active, onOpen, onCtx }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onDoubleClick={onOpen} onContextMenu={onCtx}
+    // single-click opens — see the note on FolderTile
+    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onClick={onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name}
          onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <FolderGlyph size={22} />
@@ -1035,14 +1071,31 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
 }
 
 // ── empty state (atmos EmptyState) ──
-function StorageEmpty({ view, onUpload, onNavigate }) {
+// "Nothing matched" and "nothing exists" are different situations and get different copy + actions:
+// offering "Upload a file" when a filter simply excluded everything sends the user the wrong way.
+function StorageEmpty({ view, q, filtered, onClear, onUpload, onNavigate }) {
+  if (q || filtered) {
+    return (
+      <AtmosEmpty icon="search" title="No files match">
+        <p>
+          {q ? <>Nothing here matches “{q}”{filtered ? ' with the current filters' : ''}.</>
+             : 'No files match the current filters.'}
+        </p>
+        <div className="row gap2" style={{ marginTop: 12, justifyContent: 'center' }}>
+          <Button variant="ghost" icon="x" onClick={onClear}>Clear filters</Button>
+        </div>
+      </AtmosEmpty>
+    );
+  }
   return (
     <AtmosEmpty
       icon="layers"
       title={view === 'starred' ? 'No starred files yet' : 'Your storage is empty'}
     >
-      <p>Files land here automatically as you work — meeting recordings, files added to initiatives and pages,
-        exported reports, chat attachments, and web scrapes all appear in their own folders. You can also add files directly.</p>
+      <p>{view === 'starred'
+        ? 'Star a file from its card or the right-click menu and it will show up here.'
+        : `Files land here automatically as you work — meeting recordings, files added to initiatives and pages,
+           exported reports, chat attachments, and web scrapes all appear in their own folders. You can also add files directly.`}</p>
       <div className="row gap2" style={{ marginTop: 12, justifyContent: 'center' }}>
         <Button icon="upload" onClick={onUpload}>Upload a file</Button>
         {onNavigate && <Button variant="ghost" iconRight="arrowR" onClick={() => onNavigate('initiatives')}>Go to Initiatives</Button>}

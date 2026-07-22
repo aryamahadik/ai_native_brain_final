@@ -6,7 +6,7 @@ import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import { ChannelImagePicker } from './modals';
 import { listPins, listConversationFiles, fileUrl, updateChannel, updateRoom } from '@/lib/livechatApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { FileBadge, IconButton, Button, Badge } from '@/components/atmos-ui';
+import { FileBadge, IconButton, Button, Badge, Switch } from '@/components/atmos-ui';
 
 /* Slack-style details rail: collapsible sections over the open conversation.
    Channel → About · Members · Pinned · Shared files. DM → Profile · Pinned · Shared files.
@@ -26,9 +26,18 @@ function catOf(ext) {
 }
 function extOf(name) { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
 
+/* A collapsible rail section. `open` is the INITIAL state only.
+   It used to be passed straight through to <details open={open}> — which in React is a
+   CONTROLLED attribute, so every re-render re-asserted it. Collapsing About or Members held
+   for a moment and then sprang back open on the next render (a presence tick, a new message,
+   a rail resize — constantly), which is why they read as permanently stuck open. Holding the
+   state here and syncing from `onToggle` makes the disclosure actually work, and remembers
+   the user's choice for as long as the rail is mounted. */
 function Section({ title, count, open, children }) {
+  const [isOpen, setIsOpen] = useState(!!open);
   return (
-    <details className="rail-sec lc-acc" open={open}>
+    <details className="rail-sec lc-acc" open={isOpen}
+      onToggle={(e) => setIsOpen(e.currentTarget.open)}>
       <summary className="rail-sec__h lc-acc__h">
         <span className="eyebrow">{title}</span>
         <span className="row gap2">
@@ -103,10 +112,14 @@ function AddPeople({ candidates, onAdd, label = 'Add member' }) {
   const [picked, setPicked] = useState(() => new Set());
   const toggle = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
-    <div className="lc-addppl" style={{ marginBottom: 11 }}>
-      <Button size="sm" pill icon={<Icon name="plus" size={14} />} variant="accent"
-        style={{ width: '100%', justifyContent: 'center' }}
-        onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>{label}</Button>
+    // A full-width SOLID ACCENT bar for a secondary action was the single loudest thing on the
+    // screen — louder than the send button, the mentions, and the active channel, all of which
+    // actually mean something. It is a quiet ghost row now; accent stays for state, not chrome.
+    <div className="lc-addppl">
+      <button type="button" className="lc-addppl__btn"
+        onClick={() => { setOpen((o) => !o); setPicked(new Set()); }}>
+        <Icon name="plus" size={14} /><span>{label}</span>
+      </button>
       {open && (
         <div className="card card--pad" style={{ marginTop: 6 }}>
           {!candidates.length && <div className="faint" style={{ fontSize: 'var(--t-xs)', padding: '4px 0' }}>Everyone in the workspace is already in this channel.</div>}
@@ -188,6 +201,7 @@ export default function DetailsRail({
   const [files, setFiles] = useState([]);
   const [topicDraft, setTopicDraft] = useState(null);   // null = not editing
   const [photoDraft, setPhotoDraft] = useState(null);
+  const [visBusy, setVisBusy] = useState(false);
 
   const scope = view.kind === 'room' ? 'room' : 'channel';
   const isDM = view.kind === 'room' && view.room && view.room.kind === 'dm';
@@ -225,6 +239,38 @@ export default function DetailsRail({
       setPhotoDraft(null);
       toast('Channel image updated', { type: 'success' });
     } catch (e) { toast(e.message || 'Could not update image', { type: 'error' }); }
+  };
+
+  /* Flip a channel between public and private.
+     THE FOOTGUN: `list_channels` shows a private channel only to its `member_ids` (plus
+     platform admins). A public channel has no member list — everyone can see it — so turning
+     one private with `member_ids` untouched would hand it an EMPTY list and make it vanish for
+     every regular member, including whoever is reading it right now. So going private seeds the
+     membership with the people who could already see it (the current roster), which preserves
+     access and leaves the manager to remove people deliberately. Going public just clears the
+     restriction. Confirmed first, because it changes who can read the history. */
+  const setVisibility = async (makePrivate) => {
+    if (!channel || !!channel.is_private === !!makePrivate) return;
+    const ok = await confirmDialog(
+      makePrivate
+        ? `#${channel.name} becomes invite-only. Everyone currently in the workspace stays a member — you can remove people below.`
+        : `#${channel.name} becomes visible to everyone in the workspace, including its history.`,
+      { title: makePrivate ? 'Make channel private?' : 'Make channel public?',
+        confirmLabel: makePrivate ? 'Make private' : 'Make public' });
+    if (!ok) return;
+    setVisBusy(true);
+    try {
+      const patch = makePrivate
+        ? { is_private: true,
+            member_ids: (channel.member_ids || []).length
+              ? channel.member_ids
+              : (roster || []).map((r) => r.id) }
+        : { is_private: false };
+      const ch = await updateChannel(channel.id, patch);
+      onChannelUpdated && onChannelUpdated(ch);
+      toast(makePrivate ? 'Channel is now private' : 'Channel is now public', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not change visibility', { type: 'error' }); }
+    finally { setVisBusy(false); }
   };
 
   const addChannelMembers = async (ids) => {
@@ -349,14 +395,19 @@ export default function DetailsRail({
         )}
         <Section title="ABOUT" open>
           {topicDraft == null ? (
-            <p className="lc-about">
-              {channel && channel.topic ? channel.topic : <span className="faint">No topic yet.</span>}
+            /* The edit button used to be a child of the <p>, so it flowed INLINE with the topic
+               and — the moment the topic wrapped — landed in the middle of the last line instead
+               of at a predictable place. It is its own block under the text now. */
+            <div className="lc-about">
+              <p className="lc-about__text">
+                {channel && channel.topic ? channel.topic : <span className="faint">No topic yet.</span>}
+              </p>
               {canManageChannel && (
-                <button className="btn btn--ghost btn--sm" style={{ marginLeft: 6 }} onClick={() => setTopicDraft((channel && channel.topic) || '')}>
-                  <Icon name="edit" size={12} /> edit
+                <button className="lc-about__edit" onClick={() => setTopicDraft((channel && channel.topic) || '')}>
+                  <Icon name="edit" size={12} /> Edit topic
                 </button>
               )}
-            </p>
+            </div>
           ) : (
             <div className="row gap2" style={{ marginBottom: 8 }}>
               <input className="field" style={{ flex: 1 }} autoFocus value={topicDraft} placeholder="What is this channel about?"
@@ -365,8 +416,39 @@ export default function DetailsRail({
               <Button variant="accent" size="sm" onClick={saveTopic}>Save</Button>
             </div>
           )}
-          <div className="lc-about__row"><span className="faint">Created</span><span>{fmtShort(createdAt) || '—'}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
-          <div className="lc-about__row"><span className="faint">Visibility</span><span>{channel && channel.is_private ? 'Private' : 'Public'}</span></div>
+          {/* The row is dropped entirely when there is no date — an em-dash placeholder reads as
+              "--" (the app-wide placeholder sweep removed those), and a label with nothing next
+              to it is worse than no row. */}
+          {fmtShort(createdAt) && (
+            <div className="lc-about__row"><span className="faint">Created</span><span>{fmtShort(createdAt)}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
+          )}
+          {/* VISIBILITY IS EDITABLE. It used to be plain read-only text: the backend has always
+              accepted `is_private` on update_channel, but nothing in the UI could send it, so a
+              channel's visibility was fixed at creation forever.
+
+              A SWITCH, not a Public|Private segmented pair. The rail is ~300px wide and this row
+              also carries its label, so two side-by-side buttons were squeezed into a corner and
+              read as cramped. A switch is one control, states what it does in words, and has room
+              for the line that actually matters — WHO can see the channel as a result. */}
+          {canManageChannel ? (
+            <div className="lc-vis">
+              <div className="lc-vis__lead">
+                <span className="lc-vis__l">Private channel</span>
+                <span className="lc-vis__h">
+                  {channel && channel.is_private
+                    ? 'Only invited members can find it or read its history.'
+                    : 'Everyone in the workspace can find it and read its history.'}
+                </span>
+              </div>
+              <Switch checked={!!(channel && channel.is_private)} disabled={visBusy}
+                onChange={(v) => setVisibility(v)} aria-label="Private channel" />
+            </div>
+          ) : (
+            <div className="lc-about__row">
+              <span className="faint">Visibility</span>
+              <span>{channel && channel.is_private ? 'Private' : 'Public'}</span>
+            </div>
+          )}
           {channel && channel.slowmode > 0 && <div className="lc-about__row"><span className="faint">Slowmode</span><span>{channel.slowmode}s</span></div>}
           {canManageChannel && (
             photoDraft == null ? (

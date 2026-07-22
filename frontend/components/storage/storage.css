@@ -6,7 +6,18 @@
    All classes namespaced to .stg / .stg-* so nothing here leaks cross-section.
    ============================================================================ */
 
-/* ── shell: file-tree rail · main browser · inspector drawer ─────────────── */
+/* ── shell: ONE scrolling column (2026-07-22) ─────────────────────────────────
+   Storage used to be a 3-track CSS grid (248px tree rail · browser · 320px inspector)
+   where the browser column carried its OWN `overflow-y:auto`. That produced the scroll
+   glitch: `.main` (the shell card) is already a scrollport, so the page had TWO nested
+   ones, and the rail — pulled up by `-var(--topbar-h)` and sized `var(--vh100)` — ran
+   `2*--frame-pad + 2px` PAST the bottom of a card that is only `--shell-h` tall, giving
+   `.main` a permanent few-pixel phantom scrollbar with nothing in it.
+
+   The rail is gone (its four scopes are the page's tab strip, its quota block is the
+   full-width capacity strip, its tree is the folder tiles + the shell breadcrumb), so
+   this is now an ordinary `.view__pad` page: `.main` owns the one and only scrollport,
+   and no child is taller than the card. Both halves of the glitch go with it.          */
 .stg{
   /* THE folder colour — ONE source of truth for every folder glyph + tile ground.
      Bound to --accent DELIBERATELY: Settings → Appearance lets the user pick any of 34
@@ -24,18 +35,7 @@
   /* --r-lg (4px) matches the .ptile file cards sitting right beside the folder tiles; the house
      is deliberately boxy ("sharp boxes, no capsules") and two radii side by side reads as drift. */
   --stg-tile-r:var(--r-lg);
-
-  display:grid;
-  grid-template-columns:248px minmax(0,1fr);
-  align-items:stretch;
-  /* the app shell (.app height:var(--vh100); .main flex-col overflow-auto) makes
-     .view a flex child of indefinite height — pin to the viewport so the grid
-     tracks (rail + main) get a definite height instead of collapsing. TopBar ≈ 52px. */
-  height:100%;
-  min-height:calc(var(--shell-h) - var(--topbar-h));
-  position:relative;
 }
-.stg:has(.stg-inspector){ grid-template-columns:248px minmax(0,1fr) 320px; }
 
 /* The ONE legitimate theme rule in this file: a folder's back tab reads as "behind" by being
    DARKER on a light canvas, but on the near-black dark canvas darker = invisible, so it steps
@@ -111,118 +111,63 @@
 }
 .stg-frow__sub{ flex:none; font-size:var(--t-2xs); color:var(--text-3); }
 
-/* ── LEFT RAIL (subnav-style) ────────────────────────────────────────────── */
-.stg-rail{
-  display:flex; flex-direction:column;
-  border-right:1px solid var(--hairline);
-  background:var(--bg);              /* match every other section rail (.subnav / .cal-side) */
-  min-height:0;
-  overflow:hidden;
+/* ── CAPACITY STRIP ──────────────────────────────────────────────────────────
+   The rail's quota block re-cut full width: total · plan · segmented by-source bar ·
+   a legend whose keys are the SOURCE FILTER (the rail's were decorative swatches).
+   One boxed band so it reads as a status header, not as another content card.     */
+.stg-cap{
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px;
+  padding:12px 16px; margin-bottom:16px;
+  border:1px solid var(--hairline); border-radius:var(--r);
+  background:var(--fill);
 }
-.stg-rail__head{
-  display:flex; align-items:center; justify-content:space-between; gap:10px;
-  padding:16px 16px 12px;
-  border-bottom:1px solid var(--hairline);
-}
-.stg-rail__head .eyebrow{ margin:0; }
+.stg-cap--load{ min-height:44px; }
+.stg-cap__lead{ display:flex; align-items:baseline; gap:8px; flex:none; }
+.stg-cap__used{ font-size:var(--t-lg); font-weight:500; color:var(--text-strong); letter-spacing:-.01em; }
+.stg-cap__of{ font-size:var(--t-xs); color:var(--text-3); }
+.stg-cap__lead .chip{ align-self:center; }
+.stg-cap__over{ --chip-fg:var(--danger); color:var(--danger); }
 
-.stg-nav{ display:flex; flex-direction:column; gap:1px; padding:10px 10px 4px; }
-.stg-nav__i{
-  display:flex; align-items:center; gap:10px;
-  width:100%; padding:7px 10px; border-radius:var(--r);
-  font-size:var(--t-body); font-weight:500; color:var(--text-2);
-  transition:background var(--d1), color var(--d1);
-}
-.stg-nav__i > span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.stg-nav__i:hover{ background:var(--hover-2); color:var(--text); }
-.stg-nav__i--active{ background:var(--accent-weak); color:var(--accent); }
-.stg-nav__i--active :where(svg,.i){ color:var(--accent); }
-.stg-nav__i > svg{ flex:none; }
-
-.stg-rail__sub{
-  display:flex; align-items:center; justify-content:space-between; gap:8px;
-  padding:12px 12px 4px 16px; margin-top:4px;
-  font-size:var(--t-2xs); font-weight:600; letter-spacing:.09em; text-transform:uppercase;
-  color:var(--text-3);
-}
-
-/* ── FOLDER TREE ─────────────────────────────────────────────────────────── */
-.stg-tree{ flex:1 1 auto; min-height:0; overflow-y:auto; padding:2px 8px 8px; }
-.stg-tree__row{
-  display:flex; align-items:center; gap:6px;
-  padding:5px 6px; border-radius:var(--r-sm);
-  font-size:var(--t-sm); color:var(--text-2); cursor:pointer;
-  transition:background var(--d1), color var(--d1);
-}
-.stg-tree__row:hover{ background:var(--hover-2); color:var(--text); }
-.stg-tree__row:hover .stg-tree__act,
-.stg-tree__row:focus-within .stg-tree__act{ opacity:1; }
-.stg-tree__row--active{ background:var(--accent-weak); color:var(--accent); font-weight:500; }
-.stg-tree__row--active :where(svg,.i){ color:var(--accent); }
-.stg-tree__caret{
-  flex:none; width:16px; height:16px;
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-3); border-radius:var(--r-xs);
-}
-.stg-tree__caret:hover{ color:var(--text); background:var(--hover-2); }
-.stg-tree__name{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-/* the folder glyph must never shrink when the name is long (flex was squashing the SVG). */
-.stg-tree__row > svg{ flex:none; }
-.stg-tree__input{ flex:1 1 auto; min-width:0; height:24px; padding:2px 6px; font-size:var(--t-sm); }
-.stg-tree__act{
-  flex:none; width:22px; height:22px; opacity:0;
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-3); border-radius:var(--r-sm);
-  transition:opacity var(--d1), color var(--d1), background var(--d1);
-}
-.stg-tree__act:hover{ color:var(--text); background:var(--over); }
-
-/* ── QUOTA METER (pinned to rail bottom) ─────────────────────────────────── */
-.stg-quota{
-  flex:none;
-  padding:14px 16px 16px;
-  border-top:1px solid var(--hairline);
-  background:transparent;              /* match the rail (--bg) — was --fill, a lighter box that stood out */
-}
-.stg-quota__head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
-.stg-quota__head .strong{ color:var(--text-strong); }
-
-/* segmented usage bar — by source */
-.stg-segbar{
-  display:flex; width:100%; height:8px; gap:1.5px;
+/* the bar takes the leftover width, so the strip stays one line on a wide card */
+.stg-cap__bar{
+  flex:1 1 200px; min-width:140px;
+  display:flex; height:8px; gap:1.5px;
   border-radius:var(--r-pill); overflow:hidden;
   background:var(--fill-2);
 }
-.stg-segbar > i{ display:block; height:100%; min-width:2px; }
-.stg-segbar > i:first-child{ border-top-left-radius:var(--r-pill); border-bottom-left-radius:var(--r-pill); }
-.stg-segbar > i:last-child{ border-top-right-radius:var(--r-pill); border-bottom-right-radius:var(--r-pill); }
+.stg-cap__bar > i{ display:block; height:100%; min-width:2px; }
 
-/* by-source legend */
-.stg-legend{ list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
-.stg-legend li{ display:flex; align-items:center; gap:8px; font-size:var(--t-2xs); color:var(--text-2); }
-.stg-legend li i{ flex:none; width:6px; height:6px; border-radius:50%; opacity:.7; }
-.stg-legend li span{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.stg-legend li b{ font-family:var(--mono); font-weight:500; color:var(--text-3); }
-
-/* ── MAIN BROWSER ────────────────────────────────────────────────────────── */
-.stg-main{ display:flex; flex-direction:column; min-width:0; min-height:0; overflow-y:auto; }
-
-.stg-head{
-  display:block; align-items:stretch; margin:0;
-  padding:9px 28px; position:sticky; top:0; z-index:2;
-  background:var(--bg); border-bottom:1px solid var(--hairline);
+.stg-cap__legend{ display:flex; align-items:center; flex-wrap:wrap; gap:4px; flex:none; }
+.stg-cap__key{
+  display:inline-flex; align-items:center; gap:6px;
+  padding:3px 9px; border-radius:var(--r-pill);
+  border:1px solid transparent; background:transparent;
+  font-size:var(--t-2xs); color:var(--text-2); cursor:pointer;
+  transition:background var(--d1), border-color var(--d1), color var(--d1);
 }
-/* one compact row — breadcrumb · count · search · sort · layout · Folder */
-.stg-head__bar{ display:flex; align-items:center; gap:10px; margin-top:0; }
-.stg-search{ flex:none; width:min(240px,30%); }
-.stg-search .input{ height:30px; }
+.stg-cap__key:hover{ background:var(--hover-2); color:var(--text); }
+.stg-cap__key:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+/* the ON state is the only place the strip carries weight — it is the active filter */
+.stg-cap__key--on{
+  background:var(--over); border-color:var(--frame); color:var(--text-strong); font-weight:500;
+}
+.stg-cap__key > i{ flex:none; width:6px; height:6px; border-radius:50%; opacity:.85; }
+.stg-cap__key > b{ font-weight:500; color:var(--text-3); }
+.stg-cap__key--on > b{ color:var(--text-2); }
+.stg-cap__clear{
+  padding:3px 9px; border-radius:var(--r-pill);
+  font-size:var(--t-2xs); color:var(--text-3); cursor:pointer; background:transparent; border:0;
+  transition:color var(--d1);
+}
+.stg-cap__clear:hover{ color:var(--accent); }
 
+/* ── SCOPE TABS (Home · All files · Recent · Starred) ───────────────────────── */
+.stg-scope{ margin-bottom:18px; }
 
-/* body */
-.stg-body{ padding:20px 28px 64px; max-width:none; flex:1 1 auto; }
-/* when the ONLY child is the empty state, center it in the full body height (it is horizontally
-   centered on its own but was top-aligned) */
-.stg-body:has(> .empty){ display:flex; align-items:center; justify-content:center; }
+/* ── BODY ────────────────────────────────────────────────────────────────── */
+.stg-body{ min-width:0; }
+/* when the ONLY child is the empty state, give it real height instead of a squashed band */
+.stg-body:has(> .empty){ display:flex; align-items:center; justify-content:center; min-height:320px; }
 .stg-section{ margin-bottom:26px; }
 .stg-section:last-child{ margin-bottom:0; }
 .stg-section__h{
@@ -353,14 +298,26 @@
 .stg-tbl__acts a:hover{ background:var(--over); color:var(--text); }
 .stg-tbl__acts button:last-child:hover{ color:var(--danger); }
 
-/* ── INSPECTOR DRAWER (right rail .drail) ────────────────────────────────── */
+/* ── INSPECTOR (right-hand overlay drawer) ───────────────────────────────────
+   Was the grid's third column. With the page on one column it becomes a real drawer
+   over the app — which is also what it already became under 1100px, so this is the
+   same behaviour at every width instead of a layout that changes shape mid-way.     */
+.stg-scrim{
+  position:fixed; inset:0; z-index:calc(var(--z-drawer, 40) - 1);
+  background:color-mix(in oklab, var(--ink), transparent 78%);
+  animation:fade var(--d2) var(--ease);
+}
 .stg .stg-inspector{
-  position:static; top:auto; gap:0;
-  min-height:0; overflow-y:auto;
+  position:fixed; top:0; right:0; bottom:0; width:min(360px,88vw);
+  z-index:var(--z-drawer, 40);
+  gap:0; min-height:0; overflow-y:auto;
   border-left:1px solid var(--hairline);
   background:var(--bg);
   padding:16px 18px 24px;
+  box-shadow:-16px 0 44px rgba(28,23,15,.14);
+  animation:stg-drawer-in var(--d2) var(--ease);
 }
+@keyframes stg-drawer-in{ from{ transform:translateX(14px); opacity:.4; } }
 .stg-inspector .drail__head{
   display:flex; align-items:center; justify-content:space-between; gap:10px;
   margin-bottom:14px;
@@ -486,18 +443,10 @@
 }
 
 /* ── RESPONSIVE ──────────────────────────────────────────────────────────── */
-@media (max-width:1100px){
-  .stg:has(.stg-inspector){ grid-template-columns:248px minmax(0,1fr); }
-  .stg-inspector{
-    position:fixed; top:0; right:0; bottom:0; width:min(340px,86vw);
-    z-index:var(--z-drawer, 40);
-    box-shadow:-16px 0 44px rgba(28,23,15,.14);
-  }
-}
 @media (max-width:820px){
-  .stg,
-  .stg:has(.stg-inspector){ grid-template-columns:1fr; }
-  .stg-rail{ display:none; }
+  /* the capacity strip stacks rather than squeezing the bar to nothing */
+  .stg-cap{ flex-direction:column; align-items:flex-start; gap:10px; }
+  .stg-cap__bar{ width:100%; flex:none; }
   .stg-tbl__head,
   .stg-tbl__row{ grid-template-columns:minmax(0,2fr) 96px 128px; }
   .stg-tbl__head span:nth-child(2),

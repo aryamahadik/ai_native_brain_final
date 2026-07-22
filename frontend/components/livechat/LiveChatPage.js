@@ -1,6 +1,12 @@
 'use client';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import './livechat.css';
+// The inbox rail reuses inbox.css's `.nxl-search` / `.nxl-seg` controls (Sidebars.js) so the two
+// inboxes match by construction. That dependency used to be IMPLICIT — it only worked because
+// AppShell happens to import InboxPage statically into the same bundle, so anywhere live chat
+// mounted without it (a preview route, or a future code-split) the search box fell back to a raw
+// unstyled browser input. Declare what we use.
+import '@/components/inbox/inbox.css';
 import api from '@/lib/livechatApi';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
 import ChatNav from './Sidebars';

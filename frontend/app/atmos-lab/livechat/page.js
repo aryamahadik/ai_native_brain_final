@@ -1,10 +1,9 @@
 'use client';
-// /atmos-lab/livechat — ungated preview of the re-skinned Live chat screen so it can be
-// eyeballed against the app3 Slack reference without signing in. Renders the REAL
-// LiveChatPage inside an AtmosProvider (for the atmos overlays: Menu/Modal/PersonCard).
-// NOTE: LiveChatPage bootstraps from the authed /api/livechat/* backend, so ungated it
-// resolves to the atmos EmptyState "Chat unavailable" state — which still exercises the
-// atmos scope + states. The full three-column Slack layout renders for an authed session.
+// /atmos-lab/livechat — ungated preview of the Live chat screen, mounted inside the REAL shell
+// chrome (.app > .main > .view) so the layout it is judged on is the layout the app ships.
+// LiveChatPage bootstraps from the authed /api/livechat/* backend, so ungated it resolves to the
+// "Chat unavailable" state; the CDP driver in the scratchpad injects `mock-livechat.js` (stubbed
+// fetch + WebSocket) to render the populated three-column layout for visual review.
 import React from 'react';
 import { AtmosProvider } from '../../../components/atmos-ui';
 import LiveChatPage from '../../../components/livechat/LiveChatPage';
@@ -12,8 +11,13 @@ import LiveChatPage from '../../../components/livechat/LiveChatPage';
 export default function LiveChatPreview() {
   return (
     <AtmosProvider>
-      <div >
-        <LiveChatPage user={{ name: 'Preview User' }} workspaceName="Vernais Preview" />
+      <div className="app atmos-app" data-route="livechat" data-collapsed="0">
+        <main className="main">
+          <div className="topbar"><div className="crumb">Live chat</div><div className="topbar__slot" id="atmos-topbar-slot" /></div>
+          <div className="view">
+            <LiveChatPage user={{ name: 'Preview User' }} workspaceName="Acme Capital · Diligence" />
+          </div>
+        </main>
       </div>
     </AtmosProvider>
   );

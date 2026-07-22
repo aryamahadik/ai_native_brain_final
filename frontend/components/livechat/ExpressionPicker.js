@@ -27,17 +27,26 @@ const PICKER_TAB = {
   lineHeight: 1,
 };
 
-export default function ExpressionPicker({ mode = 'full', onPick, onClose, anchorStyle }) {
+export default function ExpressionPicker({ mode = 'full', onPick, onClose, anchorStyle, triggerRef }) {
   const [tab, setTab] = useState('emoji');
   const ref = useRef(null);
 
   useEffect(() => {
-    const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose && onClose(); };
+    /* The click-away must IGNORE the button that opened the picker. It didn't, and that is why
+       clicking the emoji icon a second time never closed it: `mousedown` on the trigger ran this
+       handler and closed the picker, then the trigger's own `click` fired `setPicker(p => !p)` on
+       the now-false state and opened it straight back up. Excluding the trigger lets its toggle
+       be the single source of truth. */
+    const onDoc = (e) => {
+      if (ref.current && ref.current.contains(e.target)) return;
+      if (triggerRef && triggerRef.current && triggerRef.current.contains(e.target)) return;
+      onClose && onClose();
+    };
     const onEsc = (e) => { if (e.key === 'Escape') onClose && onClose(); };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onEsc);
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onEsc); };
-  }, [onClose]);
+  }, [onClose, triggerRef]);
 
   return (
     <div className="lc-picker card" ref={ref}
@@ -46,8 +55,15 @@ export default function ExpressionPicker({ mode = 'full', onPick, onClose, ancho
         // render the picker off-canvas, visually tearing the whole Live Chat layout.
         // Default to a bounded drop-up; reaction pickers can still pass their own
         // `anchorStyle` (also a drop-up) without changing behavior.
-        position: 'absolute', bottom: 'calc(100% + 8px)', top: 'auto', right: 0, left: 'auto',
-        width: 'min(360px, calc(100vw - 32px))', height: 'min(380px, calc(100vh - 144px))',
+        // LEFT-anchored: the emoji button sits in the composer's LEFT control group (attach ·
+        // mention · emoji), but this was still pinned `right:0` from when the button lived on the
+        // far right — so the panel opened at the opposite end of the bar from the icon that
+        // summoned it. A reaction picker still passes its own `anchorStyle` and is unaffected.
+        position: 'absolute', bottom: 'calc(100% + 8px)', top: 'auto', left: 0, right: 'auto',
+        // 360×380 was most of the message column — a picker that covered the conversation you
+        // were reacting to. Slack's is ~300×320 and Discord's ~320×380; this sits with them, and
+        // the grid below reflows to it (the emoji cells are auto-fill, not a fixed column count).
+        width: 'min(304px, calc(100vw - 32px))', height: 'min(324px, calc(100vh - 160px))',
         display: 'flex', flexDirection: 'column', boxShadow: 'var(--shadow-pop)', zIndex: 120, overflow: 'hidden',
         ...anchorStyle,
       }}

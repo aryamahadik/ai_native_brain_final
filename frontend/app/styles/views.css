@@ -990,7 +990,7 @@
 .lc-pin__t{ font-size:var(--t-xs); color:var(--text-2); line-height:1.5; }
 
 /* ============================= CALENDAR =================================== */
-.cal{ display:flex; flex-direction:column; height:calc(var(--shell-h) - var(--topbar-h)); }
+.cal{ display:flex; flex-direction:column; height:var(--shell-h); }
 .cal__grid{ flex:1; overflow:auto; }
 .calgrid{ display:grid; grid-template-columns:52px repeat(5,1fr); border-top:1px solid var(--hairline); min-width:680px; }
 .calgrid__corner{ border-right:1px solid var(--hairline); }
@@ -1093,8 +1093,10 @@
 .set-aside{ position:sticky; top:24px; display:flex; flex-direction:column; gap:14px; }
 .set-main{ display:flex; flex-direction:column; gap:22px; min-width:0; }
 
-/* account-at-a-glance card */
-.set-id{ border:1px solid var(--border); border-radius:var(--r-lg); background:var(--over); box-shadow:var(--shadow-sm); padding:18px; }
+/* account-at-a-glance card — SAME shape as .set-sec on purpose. It used to be padding:18px +
+   --r-lg while every card under it was 24/26/26 + --r-xl, so the first card in the Profile pane
+   had visibly tighter insets and tighter corners than the rest of the column. */
+.set-id{ border:1px solid var(--border); border-radius:var(--r-xl); background:var(--over); box-shadow:var(--shadow-sm); padding:24px 26px 26px; }
 .set-id__top{ display:flex; align-items:center; gap:13px; padding-bottom:16px; border-bottom:1px solid var(--hairline); }
 .set-id__who{ display:flex; flex-direction:column; min-width:0; }
 .set-id__name{ font-size:var(--t-lg); font-weight:500; letter-spacing:-.02em; color:var(--text-strong); }
@@ -1113,15 +1115,51 @@
 .set-id__chip{ display:inline-flex; align-items:center; gap:5px; font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.02em; color:var(--text-2); background:var(--fill); border:1px solid var(--hairline); border-radius:var(--r-pill); padding:3px 9px; }
 .set-id__chip--off{ color:var(--text-3); }
 
+/* ── THE SETTINGS LAYOUT PRIMITIVES ───────────────────────────────────────────
+   Pane > PaneHeader + Section(s); Row inside a Section; Duo for a card pair. Every
+   measurement in the section lives in this block. The panes used to set their own
+   spacing inline (three heading sizes, two card paddings, a card pair borrowing the
+   form-field grid), which is where the drift between panes came from — so the JSX
+   primitives in SettingsPage.js deliberately take no style prop.
+   --set-gap is the ONE vertical rhythm: header→card and card→card are the same.  */
+.set-pane{ --set-gap:22px; display:flex; flex-direction:column; gap:var(--set-gap); min-width:0; }
+
+/* pane header — the single h1 of a pane (the workspace identity lives in the rail) */
+.set-phead{ display:flex; flex-direction:column; }
+.set-phead__t{ font-size:var(--t-h2); font-weight:500; letter-spacing:-.025em; color:var(--text-strong); margin:7px 0 0; }
+.set-phead__d{ font-size:var(--t-sm); color:var(--text-2); line-height:1.5; margin:8px 0 0; max-width:58ch; }
+
 /* form sections */
-.set-sec{ padding:26px 28px 28px; border:1px solid var(--border); border-radius:var(--r-xl); background:var(--over); box-shadow:var(--shadow-sm); }
+.set-sec{ padding:24px 26px 26px; border:1px solid var(--border); border-radius:var(--r-xl); background:var(--over); box-shadow:var(--shadow-sm); }
 /* No rule under the heading — the whitespace separates it. (Was border-bottom.) */
 .set-sec__head{ padding-bottom:0; margin-bottom:16px; }
-.set-sec__head h3{ font-size:var(--t-subtitle); letter-spacing:-.02em; }
+/* h2 now (it sits under the pane's h1) — sized by token, not by three different inline rules */
+.set-sec__t, .set-sec__head h3{ font-size:var(--t-subtitle); font-weight:500; letter-spacing:-.02em; color:var(--text-strong); margin:0; }
 .set-sec__desc{ font-size:var(--t-sm); color:var(--text-2); margin-top:4px; line-height:1.5; }
+.set-sec--danger{ border-color:var(--danger-weak); }
+.set-sec--danger .set-sec__t{ color:var(--danger); }
+/* the card's action strip — was an inline margin/padding/border triple on every footer */
+.set-sec__foot{ margin-top:16px; padding-top:14px; border-top:1px solid var(--hairline); }
+
+/* A PAIR OF CARDS. Distinct from .set-2col (the form-FIELD grid) on purpose: it uses the
+   pane's own gap so a pair sits on the same rhythm as the stacked cards around it, and
+   `stretch` keeps the two cards the same height so their bottom edges line up. */
+.set-duo{ display:grid; grid-template-columns:1fr 1fr; gap:var(--set-gap,22px); align-items:stretch; }
+.set-duo > .set-sec{ min-width:0; }
+
+/* the form-FIELD grid — two controls on one line INSIDE a card */
+/* An EmptyState nested INSIDE a card must not outrank the card's own title: the shared `.empty h3`
+   is 20px while a `.set-sec` title is 17px, so an empty pane read as if the placeholder were the
+   heading. Step it down to the card-title size (only when nested — a full-pane EmptyState keeps
+   its normal weight). Same for the tall 64px pad, which doubles the card's own padding. */
+.set-sec .empty{ padding:22px 16px; }
+.set-sec .empty h3{ font-size:var(--t-subtitle); }
+
 .set-2col{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; align-items:start; }
 .set-2col + .field{ margin-top:0; }
 .set-sec .field + .field, .set-sec .field + .set-2col{ margin-top:14px; }
+/* a set-2col as the LAST thing in a card must not add a bottom margin on top of the card padding */
+.set-sec > .set-2col:last-child{ margin-bottom:0; }
 /* inside the 2-col grid the two fields are ADJACENT siblings — kill the stacked-field top margin so
    "New email" and "Current password" sit on the same line, not one nudged ~14px lower. */
 .set-2col .field + .field{ margin-top:0; }
@@ -1132,6 +1170,32 @@
 .set-row{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:9px 0; }
 .set-row:first-child{ padding-top:0; }
 .set-row:last-child{ padding-bottom:0; }
+/* the label/control anatomy — was rebuilt inline on every Row, so the label size and the
+   label→help gap drifted from pane to pane */
+.set-row__lead{ display:flex; flex-direction:column; gap:3px; min-width:0; }
+.set-row__l{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); }
+.set-row__h{ font-size:var(--t-xs); color:var(--text-3); line-height:1.45; }
+.set-row__ctl{ flex:none; display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+/* A row holding a real form CONTROL gets a fixed control column, so every input in a pane lines
+   up on the same right-hand edge instead of sitting at its intrinsic width with a wide dead gap
+   between it and its label. Rows holding a Switch / chip / plain value keep hugging their content. */
+.set-row__ctl:has(> :where(input,textarea,.input,.textarea,.sel,.select)){ flex:0 1 320px; min-width:0; }
+.set-row__ctl > :where(input,textarea,.input,.textarea){ width:100%; }
+/* `stack` = wide control (textarea, full-width Select) sits UNDER its label */
+.set-row--stack{ flex-direction:column; align-items:stretch; gap:8px; }
+.set-row--stack > .set-row__lead,
+.set-row--stack > .set-row__ctl{ width:100%; flex:none; }
+/* a stacked row's control is full-bleed, so its input must fill it rather than sit at its
+   intrinsic width (this is why a stacked textarea used to be narrower than the card) */
+.set-row--stack .set-row__ctl > :where(input,textarea,.input,.textarea){ width:100%; }
+/* The three type sizes the panes actually use. They were 33 separate
+   `style={{fontSize:'var(--t-…)'}}` props — the same three values written out over and over, which
+   is how a pane ends up half a step off its neighbour. Named for what they MEAN, so the next pane
+   reaches for the meaning rather than re-picking a size. */
+.set-val{ font-size:var(--t-sm); }     /* a value shown against a Row label */
+.set-note{ font-size:var(--t-xs); }    /* supporting / explanatory copy */
+.set-meta{ font-size:var(--t-2xs); }   /* small metadata (ids, timestamps, slugs) */
+
 .set-dev{ display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; flex:none; border-radius:var(--r); background:var(--fill); border:1px solid var(--hairline); color:var(--text-2); }
 .set-cur-tag{ font-family:var(--mono); font-size:var(--t-2xs); text-transform:uppercase; letter-spacing:.08em; color:var(--success); background:var(--success-weak); border-radius:var(--r-pill); padding:3px 9px; }
 .set-danger{ display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:18px; padding:14px 16px; border:1px solid var(--danger-weak); border-radius:var(--r); background:var(--danger-weak); }
@@ -1143,7 +1207,13 @@
 .savebar__t{ font-size:var(--t-xs); color:var(--on-panel); margin-right:4px; }
 .savebar .btn--pill:not(.btn--accent){ background:transparent; border-color:var(--on-panel-3); color:var(--on-panel); }
 .savebar .btn--pill:not(.btn--accent):hover{ border-color:var(--on-panel-2); background:rgba(255,255,255,.06); }
-@media (max-width:980px){ .set-grid{ grid-template-columns:1fr; } .set-aside{ position:static; } .set-2col{ grid-template-columns:1fr; } }
+@media (max-width:980px){
+  .set-grid{ grid-template-columns:1fr; }
+  .set-aside{ position:static; }
+  /* both grids collapse together — a card pair that stayed 50/50 while the fields under it
+     stacked was the narrow-screen half of the same inconsistency */
+  .set-2col, .set-duo{ grid-template-columns:1fr; }
+}
 
 /* color theme swatches */
 .cgrid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
@@ -1235,7 +1305,10 @@
 .bill__box-head .eyebrow{ margin-bottom:0; }
 
 /* plan — the hero card (distinct weight from the calm boxes) */
-.bill__plan{ border:1px solid var(--frame); border-radius:var(--r-lg); background:var(--over); overflow:hidden; box-shadow:var(--shadow-sm); }
+/* --r-xl + --border to match .set-sec. The plan hero is the FIRST card in the Plan & usage pane,
+   directly above `.set-sec` usage cards, and it used to carry a tighter corner (--r-lg) and a
+   heavier frame (--frame) — two card shapes in one column, the same drift .set-id had. */
+.bill__plan{ border:1px solid var(--border); border-radius:var(--r-xl); background:var(--over); overflow:hidden; box-shadow:var(--shadow-sm); }
 .bill__plan-head{ display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding:20px 22px 18px; background:linear-gradient(180deg, var(--fill) 0%, var(--over) 100%); }
 .bill__plan-id{ display:flex; flex-direction:column; }
 .bill__tier{ font-size:25px; font-weight:500; letter-spacing:-.03em; color:var(--text-strong); line-height:1; }
@@ -1586,7 +1659,7 @@
 .subnav--cal .cal-side{ border-right:0; height:100%; flex:1 1 auto; background:transparent; }
 /* keep every round element a true circle regardless of flex/grid stretching */
 .cal-av,.cal-mini-cell,.cal-tg-date,.cal-cell-num,.cal-mw-av,.cal-dot,.cal-legend-dot,.cal-chip-dot,.cal-mw-dot{ aspect-ratio:1; flex:0 0 auto; }
-.calx-cal{ height:calc(var(--shell-h) - var(--topbar-h)); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
+.calx-cal{ height:var(--shell-h); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
 .cal-toolbar{ display:flex; align-items:center; gap:12px; padding:9px 18px; border-bottom:1px solid var(--hairline); flex:0 0 auto; }
 .cal-toolbar-sp{ flex:1 1 auto; }
 

@@ -29,8 +29,11 @@ export default function SettingsPreview() {
   const [theme, setTheme] = useState('dark');
   return (
     <AtmosProvider>
-      <div >
+      <div className="app atmos-app app--settings" data-route="settings">
         <SettingsPage
+          /* `standalone` is what AppShell passes, so the preview must too — without it this
+             renders the SubnavShell fallback, i.e. a layout the app never actually shows. */
+          standalone
           session={MOCK_SESSION}
           initialCategory="profile"
           theme={theme}
