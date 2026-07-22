@@ -5,11 +5,10 @@
 // (Events / People / Last activity with vline dividers), a search box, the flat tbl--card
 // table [medallion / Actor / Action / Type / When], and a right-slide Drawer detail.
 //
-// CONSISTENCY: the type FILTER is rendered the sibling way — a clean atmos-ui `Select`
-// dropdown beside the search box (TeamPage pairs Search + Select), NOT a cluttered inline
-// Chip-pill row. The search box is hand-rolled as the dummy's `.search`/`.input` so it can
-// carry a clear affordance (the Search primitive has none). All real backend data wiring is
-// preserved (paged getActivity, debounced search, live auto-refresh, real BrandLogo/
+// CONSISTENCY (2026-07-21): the type FILTER is the shared <SectionFilter> dropdown in the
+// header's top-right and the search sits in the breadcrumb bar via <TopBarSearch> — the same
+// anatomy as Initiatives, replacing the old inline search + Select row. All real backend data
+// wiring is preserved (paged getActivity, debounced search, live auto-refresh, real BrandLogo/
 // UserAvatar, meta chips, full drawer detail).
 //
 // Static markup → real atmosphor classes (phead, tbl/tbl--card, mono, faint, role-pill…).
@@ -20,8 +19,9 @@ import { downloadBlob } from '@/lib/tableExport';
 import { resolveSlug } from '@/lib/integrationLogos';
 import UserAvatar from '@/components/UserAvatar';
 import {
-  Button, IconButton, Chip, Icon, BrandLogo, Select, Spinner, Skeleton, EmptyState, Drawer,
+  Button, IconButton, Chip, Icon, BrandLogo, Spinner, Skeleton, EmptyState, Drawer,
 } from '@/components/atmos-ui';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 
 // ── category & action presentation ───────────────────────────────────────────
 // Minimal + premium: monochrome atmos line icons — NO rainbow tints. The only real color comes
@@ -297,11 +297,16 @@ export default function ActivityLog() {
 
   return (
     <>
+      {/* Search moved to the breadcrumb bar and the type filter into the header Filter
+          dropdown — the same anatomy as Initiatives. */}
+      <TopBarSearch value={q} onChange={setQ}
+                    placeholder="Search activity — people, actions, details…"
+                    ariaLabel="Search activity" />
       <div className="view__pad view__pad--wide" style={{ paddingLeft: 0, paddingRight: 0 }}>
         {/* page header */}
         {/* 30px side gutter matches every other child in this view (the pad itself is
             zero-padded); the bottom pad keeps the page-panel's hero divider off the text. */}
-        <div className="phead" style={{ padding: '0 30px 14px' }}>
+        <div className="phead" style={{ padding: '0 30px' }}>
           <div className="phead__title">
             <div className="eyebrow">AUDIT</div>
             <h1>Activity log</h1>
@@ -313,6 +318,12 @@ export default function ActivityLog() {
             </div>
           </div>
           <div className="row gap2">
+            <SectionFilter
+              ariaLabel="Filter activity"
+              rows={[{ key: 'cat', label: 'Type', value: cat, onChange: setCat,
+                options: catOptions.map((o) => ({ value: o.value, label: o.label })) }]}
+              onReset={() => { setCat('all'); setQ(''); }}
+            />
             <IconButton
               variant="ghost" size="sm"
               icon={refreshing ? <Spinner size={14} /> : 'refresh'}
@@ -321,39 +332,6 @@ export default function ActivityLog() {
               onClick={() => load()}
             />
             <Button icon="upload" disabled={exporting} onClick={doExport} title="Export the activity log as JSON (honors the active filter)">{exporting ? 'Exporting…' : 'Export log'}</Button>
-          </div>
-        </div>
-
-        <div style={{ padding: '0 30px' }}>
-          {/* search + type filter — sibling-consistent (search box + Select dropdown, no pill row) */}
-          <div className="row gap2 wrap" style={{ marginBottom: 12, alignItems: 'center' }}>
-            <span className="search" style={{ width: 320, position: 'relative' }}>
-              <Icon name="search" size={14} />
-              <input
-                className="input"
-                placeholder="Search activity — people, actions, details…"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-              {q && (
-                <button
-                  className="btn btn--icon btn--ghost btn--sm"
-                  title="Clear search"
-                  aria-label="Clear search"
-                  onClick={() => setQ('')}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              )}
-            </span>
-            <Select
-              value={cat}
-              options={catOptions}
-              onChange={setCat}
-              icon="filter"
-              width={200}
-              aria-label="Filter by type"
-            />
           </div>
         </div>
 

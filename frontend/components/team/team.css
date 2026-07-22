@@ -12,7 +12,7 @@
 .split[data-team] > .split__main {
   min-height: 0;
   overflow-y: auto;
-  height: calc(var(--vh100) - var(--topbar-h));
+  height: calc(var(--shell-h) - var(--topbar-h));
 }
 
 @media (max-width: 900px) {
@@ -67,7 +67,9 @@
 }
 .tm-page .tm-tile {
   border: 1px solid var(--hairline);
-  border-radius: var(--r-sm, 6px);
+  /* --r-lg to match .card everywhere else (dashboard tiles, panels). --r-sm read visibly
+     sharper than every neighbouring surface. */
+  border-radius: var(--r-lg);
   background: var(--over);
   padding: 14px 16px;
 }
@@ -94,7 +96,7 @@
   justify-content: space-between;
   gap: 20px;
   border: 1px solid var(--hairline);
-  border-radius: var(--r-sm, 6px);
+  border-radius: var(--r-lg);
   background: var(--over);
   padding: 16px 18px;
   margin-bottom: 22px;
@@ -361,3 +363,9 @@
    white-on-white, matching how nested .card surfaces behave in the panel. */
 .split[data-team] .tm-tile,
 .split[data-team] .tm-plan { background: var(--fill); border-color: transparent; }
+
+/* No section rule between the stat tiles and what follows. `.block > .block__head`'s border-top
+   is the app-wide between-sections separator, but Team has only two or three short sections and
+   the header itself carries no divider — so the line read as an isolated stray rule under the
+   tiles rather than as structure. */
+.split[data-team] .block > .block__head { border-top: 0; padding-top: 0; }

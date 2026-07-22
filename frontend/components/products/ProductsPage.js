@@ -41,7 +41,7 @@ import {
   Tabs,
   EmptyState, Skeleton, Icon, BrandLogo, Ladder,
 } from '@/components/atmos-ui';
-import SectionFilter from '@/components/common/SectionFilter';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import './products.css';
 
 // Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
@@ -189,6 +189,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
   const [modal, setModal] = useState(false);         // New-product modal
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [q, setQ] = useState('');
   const [filter, setFilter] = useState({ type: 'all' });  // catalog rail: all | health:<h> | owner:<name>
 
   useEffect(() => {
@@ -261,11 +262,16 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
   const atRiskCount = (products || []).filter((p) => (p.health || 'healthy') === 'at_risk').length;
 
   const shown = useMemo(() => {
-    const list = products || [];
-    if (filter.type === 'health') return list.filter((p) => (p.health || 'healthy') === filter.value);
-    if (filter.type === 'owner') return list.filter((p) => (p.owner || '').trim() === filter.value);
+    let list = products || [];
+    if (filter.type === 'health') list = list.filter((p) => (p.health || 'healthy') === filter.value);
+    else if (filter.type === 'owner') list = list.filter((p) => (p.owner || '').trim() === filter.value);
+    const needle = q.trim().toLowerCase();
+    if (needle) {
+      list = list.filter((p) => `${p.name || ''} ${p.owner || ''} ${p.description || ''}`
+        .toLowerCase().includes(needle));
+    }
     return list;
-  }, [products, filter]);
+  }, [products, filter, q]);
 
   const selected = useMemo(() => (products || []).find((p) => p.id === sel) || null, [products, sel]);
   const isActive = (type, value) => filter.type === type && (value === undefined || filter.value === value);
@@ -337,6 +343,7 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 
   return (
     <div className="split" style={{ flex: 1, minHeight: 0 }}>
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search products…" ariaLabel="Search products" />
       <div className="view">
         <div className="view__pad view__pad--wide">
           {!products ? (

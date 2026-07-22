@@ -24,12 +24,13 @@ const RELATION = {
   contradicts: { label: 'contradicts', color: 'var(--danger)' },
   neither:     { label: 'related',     color: 'var(--text-3)' },
 };
+/* icon names, not emoji — see components/initiatives/signalIcons.js */
 const SRC = {
-  chat:       { icon: '💬', label: 'Live chat' },
-  transcript: { icon: '🎙️', label: 'Meeting' },
-  meeting:    { icon: '🎙️', label: 'Meeting' },
-  file:       { icon: '📄', label: 'File' },
-  page:       { icon: '📃', label: 'Page' },
+  chat:       { icon: 'inbox', label: 'Live chat' },
+  transcript: { icon: 'mic',   label: 'Meeting' },
+  meeting:    { icon: 'mic',   label: 'Meeting' },
+  file:       { icon: 'file',  label: 'File' },
+  page:       { icon: 'file',  label: 'Page' },
 };
 
 function reviewRouteLabel(a, fallback = 'this solution') {
@@ -135,7 +136,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
     <div className="att-row-wrap">
       <div className="att-row" onClick={() => setOpen(!open)} role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <span className="att-row__lead" aria-hidden="true">{src.icon}</span>
+        <span className="att-row__lead" aria-hidden="true"><Icon name={src.icon} size={14} /></span>
         <div className="att-row__main">
           <div className="att-row__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
           <div className="tag-group" style={{ ...xs, flexWrap: 'wrap' }}>
@@ -183,7 +184,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         <div className="col gap1" style={{ margin: '0 0 10px', marginLeft: IND }}>
           {a.members.map((m, mi) => (
             <div className="row gap2 faint" style={xs} key={mi}>
-              <span aria-hidden="true">{src.icon}</span>
+              <span aria-hidden="true" className="row"><Icon name={src.icon} size={14} /></span>
               <span>{m.label}</span>
               {m.count > 1 && <span className="mono">×{m.count}</span>}
             </div>

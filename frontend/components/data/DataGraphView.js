@@ -454,18 +454,10 @@ export default function DataGraphView({
               : <b>{data.nodes.length.toLocaleString()}</b>}
             <span className="ghud-unit">nodes</span>
           </span>
-          <div className="ghud-search">
-            <Icon name="search" size={14} />
-            <input
-              value={toolbarSearchValue}
-              onChange={(e) => onToolbarSearchChange?.(e.target.value)}
-              placeholder="Search graph…"
-              aria-label="Search graph"
-            />
-            {toolbarSearchValue && (
-              <button type="button" onClick={onToolbarClearSearch} aria-label="Clear graph search"><Icon name="x" size={13} /></button>
-            )}
-          </div>
+          {/* The graph's own search was REMOVED (2026-07-21). Data has ONE universal search in the
+              breadcrumb bar that scopes Nodes, Graph and Scrapes alike — a second field floating
+              over the canvas meant two inputs for one value. The props still arrive (the parent
+              drives `search`), they just no longer render a duplicate control. */}
         </div>
         {/* HIDDEN, NOT UNMOUNTED, until the layout is solved. The canvas must stay mounted so ForceGraph
             ingests the data and the pre-layout can pin it — but showing it mid-solve is exactly the

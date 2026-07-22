@@ -5,7 +5,7 @@ import { lockMeasure, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { Icon, Button, Chip, Skeleton, EmptyState } from '@/components/atmos-ui';
-import SectionFilter from '@/components/common/SectionFilter';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import MeasureGraphCard from './MeasureGraphCard';
 
 const IMPACT_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
@@ -16,6 +16,7 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [filters, setFilters] = useState({ outcome: 'all', product: 'all', owner: 'all', impact: 'all' });
+  const [q, setQ] = useState('');
 
   const load = useCallback((silent = false) => {
     if (!silent) { setData(null); setError(null); }
@@ -38,15 +39,19 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
   }, [filters]);
 
   // The main grid depends on the outcome lane; candidates get their own lane / trailing strip.
+  const needle = q.trim().toLowerCase();
+  const matchQ = (m) => !needle
+    || `${m.label || ''} ${m.initiative_name || ''} ${m.product || ''}`.toLowerCase().includes(needle);
   const shownTracked = useMemo(() => metrics.filter((m) => {
     if (!matchFacet(m)) return false;
+    if (!matchQ(m)) return false;
     if (filters.outcome === 'good') return m.good === true;
     if (filters.outcome === 'bad') return m.good === false;
     if (filters.outcome === 'awaiting') return m.good === null || m.good === undefined;
     return true; // 'all'
-  }), [metrics, filters.outcome, matchFacet]);
+  }), [metrics, filters.outcome, matchFacet, needle]); // eslint-disable-line
 
-  const shownCandidates = useMemo(() => candidates.filter(matchFacet), [candidates, matchFacet]);
+  const shownCandidates = useMemo(() => candidates.filter((c) => matchFacet(c) && matchQ(c)), [candidates, matchFacet, needle]); // eslint-disable-line
 
   const toInit = (m) => ({
     id: m.initiative_id, name: m.initiative_name, human_id: m.human_id,
@@ -101,6 +106,7 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
 
   return (
     <div className="row">
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search launches…" ariaLabel="Search launches" />
 
       <div className="view">
         <div className="view__pad view__pad--wide">

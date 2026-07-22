@@ -50,6 +50,7 @@ export function TopBarSearch({ value, onChange, placeholder = 'Search…', ariaL
 
 export default function SectionFilter({
   rows = [],       // [{ key, label, value, options:[{value,label,count}], onChange, allValue='all' }]
+                   //   multi:true → `value` is an ARRAY, options toggle, submenu stays open
   toggles = [],    // [{ key, label, checked, onChange }]
   onReset,
   ariaLabel = 'Filter',
@@ -67,8 +68,11 @@ export default function SectionFilter({
   // shared Menu uses; then fixed + raw rect coords agree.
   const { host } = useAtmos();
 
-  const isOn = (r) => r.value !== (r.allValue ?? 'all');
-  const active = rows.filter(isOn).length + toggles.filter((t) => t.checked).length;
+  const isOn = (r) => (r.multi ? (r.value || []).length > 0 : r.value !== (r.allValue ?? 'all'));
+  /* A multi row contributes ONE per selected value, not one per row — otherwise picking six
+     sources still reads "1" on the badge and the count stops meaning anything. */
+  const active = rows.reduce((n, r) => n + (r.multi ? (r.value || []).length : (isOn(r) ? 1 : 0)), 0)
+    + toggles.filter((t) => t.checked).length;
 
   const place = () => {
     const r = btnRef.current?.getBoundingClientRect();
@@ -80,11 +84,19 @@ export default function SectionFilter({
     setOpen(true);
   };
 
-  // Close on outside click / Escape; dismiss on scroll or resize.
+  // Close on outside click / Escape. Scrolling RE-ANCHORS the panel instead of closing it.
   //
   // ANY click inside `#atmos-overlay-root` counts as INSIDE — every atmos-ui portalled overlay
   // lives there, including our own submenu. Without that whitelist, clicking an option closed the
   // whole popover before the value could commit.
+  //
+  // SCROLL: this panel is `position:fixed`, anchored to the trigger's rect, so it does NOT travel
+  // with the page. The old handler therefore just closed on any scroll — which meant a long
+  // submenu (Data lists all 18 sources) shut itself the moment you scrolled it. Now:
+  //   · a scroll INSIDE the popover/submenu is ignored entirely (that is the list scrolling)
+  //   · a page scroll re-anchors both panels to the trigger, so they track it
+  //   · only when the trigger leaves the viewport does the panel close, because there is
+  //     nothing left to anchor to
   useEffect(() => {
     if (!open) return undefined;
     const overlayHost = typeof document !== 'undefined'
@@ -100,16 +112,38 @@ export default function SectionFilter({
       if (sub) { setSub(null); return; }   // close the submenu first
       setOpen(false);
     };
-    const dismiss = () => { setOpen(false); setSub(null); };
+    const onScroll = (e) => {
+      // the panel's own lists scroll freely — never treat that as a page scroll
+      if (e.target instanceof Node) {
+        if (popRef.current?.contains(e.target)) return;
+        if (overlayHost?.contains(e.target)) return;
+      }
+      const r = btnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const offscreen = r.bottom < 0 || r.top > window.innerHeight;
+      if (offscreen) { setOpen(false); setSub(null); return; }
+      setPos({ top: r.bottom + 6, left: Math.max(8, r.right - POP_W) });
+      // keep an open submenu glued to its row
+      if (sub) {
+        const rr = rowRefs.current[sub]?.getBoundingClientRect();
+        if (rr) {
+          const gap = 6;
+          const roomRight = window.innerWidth - rr.right;
+          const left = roomRight >= SUB_W + 16 ? rr.right + gap : rr.left - SUB_W - gap;
+          setSubPos({ top: rr.top, left: Math.max(8, left) });
+        }
+      }
+    };
+    const onResize = () => { setOpen(false); setSub(null); };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', dismiss, true);
-    window.addEventListener('resize', dismiss);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', dismiss, true);
-      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
     };
   }, [open, sub]);
 
@@ -126,13 +160,19 @@ export default function SectionFilter({
   };
 
   const reset = () => {
-    rows.forEach((r) => r.onChange(r.allValue ?? 'all'));
+    rows.forEach((r) => (r.multi ? r.onClear?.() : r.onChange(r.allValue ?? 'all')));
     toggles.forEach((t) => { if (t.checked) t.onChange(false); });
     onReset?.();
     setSub(null);
   };
 
-  const labelFor = (r) => r.options.find((o) => o.value === r.value)?.label ?? r.options[0]?.label ?? '';
+  const labelFor = (r) => {
+    if (!r.multi) return r.options.find((o) => o.value === r.value)?.label ?? r.options[0]?.label ?? '';
+    const sel = r.value || [];
+    if (sel.length === 0) return r.emptyLabel || 'Any';
+    if (sel.length === 1) return r.options.find((o) => o.value === sel[0])?.label ?? sel[0];
+    return `${sel.length} selected`;
+  };
 
   const popTree = (
     <div ref={popRef} className="iv-filterpop atmos-ui" role="dialog" aria-label={ariaLabel}
@@ -182,21 +222,25 @@ export default function SectionFilter({
   const subTree = subRow && (
     <div className="iv-filterpop__sub atmos-ui" role="menu"
          style={{ position: 'fixed', top: subPos.top, left: subPos.left }}>
-      {subRow.options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          className={`iv-filterpop__opt${subRow.value === o.value ? ' is-sel' : ''}`}
-          onClick={() => { subRow.onChange(o.value); setSub(null); }}
-        >
-          <span>{o.label}</span>
-          {/* the rail used to show a count next to every scope — keep it */}
-          {o.count != null && subRow.value !== o.value && (
-            <span className="iv-filterpop__n">{o.count}</span>
-          )}
-          {subRow.value === o.value && <Icon name="check" size={13} />}
-        </button>
-      ))}
+      {subRow.options.map((o) => {
+        const sel = subRow.multi
+          ? (subRow.value || []).includes(o.value)
+          : subRow.value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            className={`iv-filterpop__opt${sel ? ' is-sel' : ''}`}
+            /* MULTI keeps the submenu OPEN — picking 5 sources should be 5 clicks, not
+               5 round-trips back through the parent row. SINGLE closes on commit. */
+            onClick={() => { subRow.onChange(o.value); if (!subRow.multi) setSub(null); }}
+          >
+            <span>{o.label}</span>
+            {o.count != null && !sel && <span className="iv-filterpop__n">{o.count}</span>}
+            {sel && <Icon name="check" size={13} />}
+          </button>
+        );
+      })}
     </div>
   );
 

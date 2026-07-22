@@ -16,7 +16,7 @@ import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
   Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
 } from '@/components/atmos-ui';
-import SectionFilter from '@/components/common/SectionFilter';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 
 const fmt = (n) => (n == null ? '' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
@@ -117,14 +117,17 @@ function scopeItems(items, cat) {
 
 // ── landing: ALL integrations (connecting is the primary flow), grouped by
 //    category, scoped by the subnav's category filter — with an "Add" button ──
-function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain, cats = [], onCat }) {
+function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain, cats = [], onCat, q, onQ }) {
   const connected = items.filter(isConnected);
-  const visible = scopeItems(items, cat);
+  const needle = (q || '').trim().toLowerCase();
+  const visible = scopeItems(items, cat).filter((it) => !needle
+    || `${it.name || ''} ${it.slug || ''} ${it.category || ''}`.toLowerCase().includes(needle));
   const groups = groupByCategory(visible,
     (a, b) => (isConnected(b) - isConnected(a)) || a.name.localeCompare(b.name));
 
   return (
     <div className="view__pad view__pad--wide fade-in grow">
+      <TopBarSearch value={q || ''} onChange={onQ} placeholder="Search integrations…" ariaLabel="Search integrations" />
       <div className="phead">
         <div className="phead__title">
           <div className="eyebrow">SETUP</div>
@@ -882,7 +885,8 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
   }, [deepLink]);
   // Report the open integration slug UP so the shell keeps /integrations/:slug in the URL.
   useEffect(() => { onOpenChange?.(openSlug || null); }, [openSlug, onOpenChange]);
-  const [cat, setCat] = useState('all');           // subnav category filter
+  const [cat, setCat] = useState('all');           // header Filter dropdown category
+  const [igQ, setIgQ] = useState('');              // breadcrumb-bar search over the catalog
   const [pickerOpen, setPickerOpen] = useState(false);
   // shared atmos-ui toast — keeps the existing call sites' `(msg, 'ok'|'err'|'warn')` shape
   const atmosToast = useToast();
@@ -939,7 +943,7 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
           {/* The catalog's "SETUP · Categories" rail was removed (2026-07-21) — every row was a
               category FILTER, so it is now the header Filter dropdown, like Initiatives. The
               DETAIL views keep their rail: that one is tab navigation, not filters. */}
-          <Catalog items={catalog.integrations} cat={cat} cats={cats} onCat={setCat} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
+          <Catalog items={catalog.integrations} cat={cat} cats={cats} onCat={setCat} q={igQ} onQ={setIgQ} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
                    onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>
       )}

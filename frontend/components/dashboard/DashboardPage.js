@@ -6,6 +6,7 @@ import { toast } from '@/lib/notify';
 import {
   Button, IconButton, Search, BrandLogo, Skeleton, Icon,
 } from '@/components/atmos-ui';
+import GlobalSearch from '@/components/common/GlobalSearch';
 import UserAvatar from '@/components/UserAvatar';
 
 // ── Stage-mix bar tint: ONE accent (the top / most-important stage) + neutral for the rest,
@@ -36,7 +37,7 @@ function relTime(iso) {
 
 const RANGES = [['7d', '7d'], ['30d', '30d'], ['qtd', 'QTD']];
 
-export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
+export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOpenEntity }) {
   const [range, setRange] = useState('7d');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -88,6 +89,9 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative }) {
 
   return (
     <div className="view__pad view__pad--wide">
+      {/* Universal search — the dashboard is the app's front door, so its breadcrumb-bar search
+          spans EVERY entity rather than filtering this one page. */}
+      <GlobalSearch onOpenEntity={onOpenEntity} onNavigate={onNavigate} />
       {/* ── Header ── */}
       <div className="phead">
         <div className="phead__title">

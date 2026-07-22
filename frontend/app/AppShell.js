@@ -723,6 +723,8 @@ export default function AppShell() {
       return (
         <div className="app atmos-app app--settings" data-route={activeSection}
              data-collapsed="0" style={{ '--zoom': String(zoom) }}>
+          {/* No transition loader here — settings opens instantly (the loader was tried and
+              removed 2026-07-21: it made a local nav change feel slower than it is). */}
           {content}
         </div>
       );
@@ -820,6 +822,7 @@ export default function AppShell() {
         key={activeWorkspaceId}
         user={session?.user}
         onNavigate={navigateTo}
+        onOpenEntity={openEntity}
         onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );

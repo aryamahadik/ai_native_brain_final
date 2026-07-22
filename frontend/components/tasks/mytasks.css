@@ -19,7 +19,7 @@
 .app[data-route="tasks"] .split { overflow: visible; }
 /* Zero .dbody's own padding (24/30/28) — the inner .view__pad already supplies the
    universal page margin, so keeping both double-inset the section. */
-.split[data-tasks] > .dbody { min-height: 0; overflow-y: auto; height: calc(var(--vh100) - var(--topbar-h)); padding: 0; }
+.split[data-tasks] > .dbody { min-height: 0; overflow-y: auto; height: calc(var(--shell-h) - var(--topbar-h)); padding: 0; }
 
 @media (max-width: 820px) {
   .split[data-tasks] { flex-direction: column; }

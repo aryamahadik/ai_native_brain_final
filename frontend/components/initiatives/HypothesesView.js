@@ -114,13 +114,14 @@ const ATT_TAG = {
   file: "FILE",
   page: "STATEMENT",
 };
+/* icon names, not emoji — see ./signalIcons.js */
 const ATT_GLYPH = {
-  meeting: "🎙️",
-  transcript: "🎙️",
-  message: "💬",
-  statement: "📊",
-  file: "📄",
-  page: "📃",
+  meeting: "mic",
+  transcript: "mic",
+  message: "inbox",
+  statement: "chart",
+  file: "file",
+  page: "file",
 };
 
 function sigToAttached(sig) {
@@ -166,7 +167,7 @@ function attLead(att) {
   if (slug && att.by === "Vernais") return <BrandLogo slug={slug} name={att.label} size={22} />;
   return (
     <span aria-hidden="true" className="att-row__lead">
-      {ATT_GLYPH[att.type] || "💬"}
+      <Icon name={ATT_GLYPH[att.type] || "inbox"} size={14} />
     </span>
   );
 }
@@ -1051,7 +1052,7 @@ function UnrelatedSection({ unrelated, iid, canEdit = true, onEvidenceMarked }) 
 
   if (!unrelated || unrelated.length === 0) return null;
 
-  const SRC_GLYPH = { transcript: '🎙️', file: '📄', page: '📃' };
+  const SRC_GLYPH = { transcript: 'mic', file: 'file', page: 'file' };   // icon names, not emoji
   const SRC_LABEL = { transcript: 'Meeting', file: 'File', page: 'Page' };
 
   const doMark = async (sig) => {
@@ -1108,7 +1109,7 @@ function UnrelatedSection({ unrelated, iid, canEdit = true, onEvidenceMarked }) 
           </p>
           {unrelated.map((sig) => {
             const isExp = expandedId === sig.id;
-            const glyph = SRC_GLYPH[sig.source] || '💬';
+            const glyph = SRC_GLYPH[sig.source] || 'inbox';
             const label = SRC_LABEL[sig.source] || 'Chat';
             const score = typeof sig.relation_score === 'number' ? sig.relation_score : null;
             const isMarked = localMarked[sig.id] || sig.marked;
@@ -1122,7 +1123,7 @@ function UnrelatedSection({ unrelated, iid, canEdit = true, onEvidenceMarked }) 
                     style={{ cursor: "pointer", flex: 1, minWidth: 0 }}
                   >
                     <span className="row gap2">
-                      <span aria-hidden="true">{glyph}</span>
+                      <span aria-hidden="true" className="row"><Icon name={glyph} size={14} /></span>
                       <span className="hcard__t" style={{ fontSize: "var(--t-sm)" }}>{sig.label}</span>
                     </span>
                   </span>
@@ -1236,7 +1237,7 @@ function CorCard({
           ? "Moderate relationship · corroborate before anchoring"
           : "Weak signal · directional only";
   const srcIcon =
-    { page: "📃", file: "📄", transcript: "🎙️" }[sig.source] || "💬";
+    { page: "file", file: "file", transcript: "mic" }[sig.source] || "inbox";   // icon names
   const srcLabel =
     { page: "Page", file: "File", transcript: "Meeting" }[sig.source] || "Chat";
   const target =
@@ -1262,7 +1263,7 @@ function CorCard({
     <div className={`corr-item iv-cor ${open ? "open" : ""}`}>
       {/* collapsed header: quote → relates-to → meta, with a bordered R pill on the right */}
       <div className="iv-cor__head" role="button" tabIndex={0} onClick={onToggle} aria-expanded={open}>
-        <span className="iv-cor__glyph" aria-hidden="true">{srcIcon}</span>
+        <span className="iv-cor__glyph" aria-hidden="true"><Icon name={srcIcon} size={14} /></span>
         <div className="iv-cor__mid">
           <div className="iv-cor__quote">{sig.label}</div>
           <div className="iv-cor__rel">

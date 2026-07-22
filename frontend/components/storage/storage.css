@@ -32,7 +32,7 @@
      .view a flex child of indefinite height — pin to the viewport so the grid
      tracks (rail + main) get a definite height instead of collapsing. TopBar ≈ 52px. */
   height:100%;
-  min-height:calc(var(--vh100, 100vh) - var(--topbar-h));
+  min-height:calc(var(--shell-h) - var(--topbar-h));
   position:relative;
 }
 .stg:has(.stg-inspector){ grid-template-columns:248px minmax(0,1fr) 320px; }

@@ -21,8 +21,8 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-// Calm seat-budget meter — segmented pips for small plans, a slim bar for large,
-// a chip for unlimited. Never an alarming full-width red strip (the old bug).
+// Calm seat-budget meter. UNUSED since the plan card was removed (2026-07-21) — kept because it
+// is the only seat-visualisation component and the Settings-embedded Team may want it back.
 function SeatMeter({ used, limit }) {
   if (limit == null) {
     return <Chip mono accent><Icon name="bolt" size={12} /> Unlimited seats</Chip>;
@@ -239,9 +239,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const seatOptions = seatTypes.map((s) => ({ value: s.key, label: s.label }));
 
   // segmented seat-usage bar cells (for the plan card)
-  const segCells = (seatLimit != null && seatLimit <= 20)
-    ? Array.from({ length: Math.max(seatLimit, seatUsed) }, (_, i) => (i < Math.min(seatUsed, seatLimit) ? 'used' : (i < seatUsed ? 'over' : 'free')))
-    : null;
 
   // Only surface a filter row when it has members (or is the active pick) — 'All members'
   // is always shown. Mirrors DataSubnav, which hides empty facets rather than parking dead "0" rows.
@@ -260,9 +257,22 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
             the subnav rail head. Only the strapline adapts: a viewer manages nothing. */}
         <h1>Team</h1>
         <div className="phead__sub">
-          {readOnly
-            ? <>Everyone with access to <b>{wsName}</b>.</>
-            : <>Manage who has access to <b>{wsName}</b> — roles, permissions, and what each person can do.</>}
+          {/* The plan + seat usage moved HERE as a quiet caption (2026-07-21). It used to be a
+              full-width "Growth / 50 seats · Full AI chat + investigations" card that repeated the
+              Seats-used tile and hung a divider under itself. */}
+          <>Everyone with access to <b>{wsName}</b>.</>
+          {!readOnly && (data.plan || data.seats) && (
+            <>
+              <span>·</span>
+              <span>
+                <b className="strong">{data.plan?.name || 'Workspace plan'}</b>
+                {' · '}
+                {seatLimit == null
+                  ? <>{seatUsed} seats used</>
+                  : <>{seatUsed} of {seatLimit} {seatLimit === 1 ? 'seat' : 'seats'} used</>}
+              </span>
+            </>
+          )}
         </div>
       </div>
       {/* Filter + Invite, same anatomy and the same STANDARD outlined button register as
@@ -276,6 +286,9 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
             options: shownFilters.map((f) => ({ value: f.key, label: f.label, count: f.count })) }]}
           onReset={() => { setFilter('all'); setQ(''); }}
         />
+        {atCapacity && !membersLocked && (
+          <Button icon="arrowR" onClick={upgrade}>Upgrade to add seats</Button>
+        )}
         {canInvite && !membersLocked && (
           <Button icon="link" onClick={focusInvite}>Invite member</Button>
         )}
@@ -326,45 +339,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         </div>
       )}
 
-      {/* PLAN card with segmented seat-usage bar */}
-      {(data.plan || data.seats) && (
-        <div className="tm-plan">
-          <div>
-            <div className="tm-plan__name">
-              {data.plan?.name || 'Workspace plan'}
-              {membersLocked && <Chip mono>Single seat</Chip>}
-            </div>
-            <div className="tm-plan__desc">
-              {seatLimit == null
-                ? 'Unlimited seats'
-                : `${seatLimit} ${seatLimit === 1 ? 'seat' : 'seats'} · `}
-              {seatTypes.find((s) => s.key === 'chat')?.desc || 'Full AI chat + investigations'}
-            </div>
-          </div>
-          <div className="tm-plan__right">
-            {segCells ? (
-              <div className="tm-segbar" aria-hidden="true">
-                {segCells.map((k, i) => (
-                  <span key={i} className={`tm-seg${k === 'used' ? ' is-used' : k === 'over' ? ' is-over' : ''}`} />
-                ))}
-              </div>
-            ) : (
-              <SeatMeter used={seatUsed} limit={seatLimit} />
-            )}
-            <div className="tm-plan__usage">
-              {seatLimit == null
-                ? <><b>{seatUsed}</b> used</>
-                : <><b>{seatUsed} of {seatLimit}</b> {seatLimit === 1 ? 'seat' : 'seats'} used</>}
-            </div>
-            {(membersLocked || atCapacity) && (
-              <Button variant="ghost" size="sm" iconRight="arrowR" onClick={upgrade}>
-                {membersLocked ? 'Upgrade to add teammates' : 'Upgrade to add seats'}
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
+      {/* (The PLAN card was removed — its plan name + seat usage are now the header caption,
+          and its Upgrade action moved to the header action row where the other buttons live.) */}
       {/* Invite — gated upgrade panel on single-seat plans (invite modal is triggered by the header button) */}
       {canInvite && membersLocked && (
         <div className="block">
@@ -698,7 +674,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   // ── Standalone — the canonical shell subnav left rail (Data / My-tasks pattern) ──
   return (
     <div className={pageCls}>
-      <div className="split" data-team style={{ minHeight: 'calc(var(--vh100) - var(--topbar-h))', overflow: 'visible' }}>
+      <div className="split" data-team style={{ minHeight: 'calc(var(--shell-h) - var(--topbar-h))', overflow: 'visible' }}>
         <div className="split__main">
           <div className="view__pad view__pad--wide">
             {tmHead}

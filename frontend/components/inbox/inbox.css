@@ -39,7 +39,12 @@
 .nxi{ position:relative; display:flex; gap:11px; padding:11px 14px; background:var(--bg); cursor:pointer; touch-action:pan-y; user-select:none; transition:background var(--d1); }
 .nxi:hover{ background:var(--hover-2); }
 .nxi--unread{ background:color-mix(in srgb, var(--accent-weak) 20%, var(--bg)); }
-.nxi--active{ background:var(--accent-weak); }
+/* SELECTED row uses the app's standard selected fill (--fill-2 — the same treatment as
+   .nav-item--active and every other selected surface), not an accent tint. An accent-coloured
+   row competed with the unread tint right beside it and read as a different kind of state. */
+.nxi--active,
+.nxi--active.nxi--unread{ background:var(--fill-2); }
+.nxi--active:hover{ background:var(--fill-2); }
 
 /* lead visual — avatar / brand logo / type medallion + overlaid type badge */
 .nxi-lead{ position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; margin-top:1px; }

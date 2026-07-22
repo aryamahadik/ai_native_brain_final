@@ -55,14 +55,13 @@ const NAV = [
   { group: 'Workspace', items: [
     { id: 'workspace',     label: 'General',           icon: 'grid' },
     { id: 'permissions',   label: 'Members & permissions', icon: 'users' },
-    { id: 'workflows',     label: 'Workflows',         icon: 'layers' },
-    { id: 'codebase',      label: 'Codebase',          icon: 'layers' },
+    { id: 'workflows',     label: 'Workflows',         icon: 'share' },
+    { id: 'codebase',      label: 'Codebase',          icon: 'file' },
     { id: 'invitations',   label: 'Invitations',       icon: 'link' },
     { id: 'billing',       label: 'Plan & usage',      icon: 'card' },
   ] },
   { group: 'Preferences', items: [
     { id: 'appearance',    label: 'Appearance',        icon: 'moon' },
-    { id: 'memory',        label: 'Memory',            icon: 'spark' },
   ] },
 ];
 const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
@@ -233,7 +232,6 @@ export default function SettingsPage({
             )}
             {cat === 'security' && <SecurityPane user={user} notify={notify} onLogout={onLogout} />}
             {cat === 'notifications' && <NotificationsPane notify={notify} />}
-            {cat === 'memory' && <MemoryPane notify={notify} />}
             {cat === 'workspace' && (
               <WorkspacePane session={session} applyPayload={applyPayload} notify={notify}
                 onSwitchWorkspace={onSwitchWorkspace} onAddWorkspace={onAddWorkspace}

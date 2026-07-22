@@ -2701,7 +2701,8 @@ function IdentifyTab({ data, onOpenCluster }) {
 }
 
 // Signal-source → display, ONE source of truth (chat tag · meeting transcript · uploaded file · tagged page).
-const SIG_GLYPH = { chat: "💬", transcript: "🎙️", file: "📄", page: "📃" };
+/* icon names, not emoji — see ./signalIcons.js */
+const SIG_GLYPH = { chat: "inbox", transcript: "mic", file: "file", page: "file" };
 const SIG_NOUN = {
   chat: "Live-chat message",
   transcript: "Meeting transcript",
@@ -2714,7 +2715,7 @@ const SIG_ROUTE = {
   file: "File",
   page: "Page",
 };
-const sigGlyph = (s) => SIG_GLYPH[s] || "💬";
+const sigGlyph = (s) => SIG_GLYPH[s] || "inbox";
 const sigNoun = (s) => SIG_NOUN[s] || "Live-chat message";
 const sigRoute = (s) => SIG_ROUTE[s] || "Chat";
 
@@ -2826,7 +2827,7 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
           <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
               <span className="iv-srcmix-item" key={i} title={`${m.label} ${m.count}`}>
-                <span aria-hidden="true">{m.glyph}</span>
+                <span aria-hidden="true" className="row"><Ic k={m.glyph} size={14} /></span>
                 <b>{m.count}</b>
               </span>
             ))}
@@ -2908,7 +2909,7 @@ function EvidenceSignalRow({ sig }) {
   return (
     <div className="iv-tsx-row">
       <span className="iv-tsx-ic" aria-hidden="true">
-        {glyph}
+        <Ic k={glyph} size={14} />
       </span>
       <span className="iv-tsx-meat">
         <span className="iv-tsx-title">
@@ -3715,7 +3716,7 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                         className="iv-cor-logo iv-cor-logo--init"
                         aria-hidden="true"
                       >
-                        {sigGlyph(r.source)}
+                        <Ic k={sigGlyph(r.source)} size={14} />
                       </span>
                       <div className="iv-rc-sigmain">
                         <div className="iv-rc-label">{r.label}</div>
@@ -4344,7 +4345,7 @@ function ValidateNodePanel({ node, graph, onClear }) {
       <div className="iv-vpanel-name">
         {node.live ? (
           <span className="iv-vlive-ic" aria-hidden="true">
-            {sigGlyph(node.source)}
+            <Ic k={sigGlyph(node.source)} size={14} />
           </span>
         ) : (
           node.kind === "signal" && (

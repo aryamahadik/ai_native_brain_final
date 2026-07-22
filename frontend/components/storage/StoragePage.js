@@ -8,6 +8,7 @@ import {
 import { toast, confirmDialog } from '@/lib/notify';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import { Button, IconButton, Icon, Select, Search, EmptyState as AtmosEmpty, Spinner, useMenu } from '@/components/atmos-ui';
+import { TopBarSearch } from '@/components/common/SectionFilter';
 import UserAvatar from '@/components/UserAvatar';
 import FileViewer from './FileViewer';
 import './storage.css';
@@ -522,6 +523,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
       </aside>
 
       {/* ── MAIN ── */}
+      {/* Search moved to the breadcrumb bar (2026-07-21) — same as every other section. */}
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search files…" ariaLabel="Search files" />
       <main className="stg-main">
         <header className="phead stg-head">
           {/* single compact row: breadcrumb · count · search · sort · layout · Folder */}
@@ -531,7 +534,6 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                 `total` is the FILE count for this location, so at Home with 3 folders and no loose
                 files the old "0 items" read as "this place is empty" while 3 folders sat below it. */}
             <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{countLabel}</span>
-            <Search className="stg-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" />
             <Select value={sort} options={SORT_OPTS} onChange={setSort} sm search={false} />
             <div className="seg seg--box" role="tablist">
               <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List"><Icon name="layers" size={15} /></button>

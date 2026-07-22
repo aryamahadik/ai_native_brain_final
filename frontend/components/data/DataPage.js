@@ -5,11 +5,11 @@ import dynamic from 'next/dynamic';
 import { getDataFacets, getDataRows, getGraph, getGraphNode, getScrapedData } from '@/lib/dataApi';
 import { safeHref } from '@/lib/safeHref';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
-import DataSubnav from './DataSubnav';
 import DataBrandLogo from './DataBrandLogo';
 import {
-  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, useMenu,
+  Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, useMenu, SegmentedControl,
 } from '@/components/atmos-ui';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import { exportMenuItems, columnsFromRows } from '@/lib/tableExport';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
@@ -23,7 +23,7 @@ const DataGraphView = dynamic(() => import('./DataGraphView'), {
 });
 import {
   enrichRow, emptyPmFilters, passesPmFilters, buildFilterDefs, sourceSlugByName,
-  pmTypeMeta,
+  pmTypeMeta, facetCountFor,
 } from './dataPmMeta';
 import NodeDetailBody from './NodeDetailBody';
 import './validationGraph.css';
@@ -363,6 +363,25 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
 
   const filterDefs = buildFilterDefs(Object.keys(slugByName), facets, integName);
 
+  /* The rail rendered every filter group EXPANDED, which is why Data looked like it had
+     "a lot of stuff" — it is really just two multi-select groups. Each becomes one dropdown
+     row whose submenu carries the same live, intersection-aware counts the rail showed
+     (facetCountFor), so nothing is lost by collapsing it. */
+  const dataFilterRows = filterDefs.map((def) => ({
+    key: def.key,
+    label: def.title,
+    multi: true,
+    emptyLabel: def.key === 'source' ? 'All sources' : 'All types',
+    value: pmFilters[def.key] || [],
+    onChange: (v) => togglePmFilter(def.key, v),
+    onClear: () => { setPmFilters((prev) => ({ ...prev, [def.key]: [] })); setPage(1); },
+    options: def.opts.map((o) => ({
+      value: o[0],
+      label: o[1],
+      count: facetCountFor(enrichedPool, def, o[0], pmFilters, searchQ, facets, slugByName),
+    })),
+  }));
+
   const activeChips = [];
   filterDefs.forEach((def) => {
     (pmFilters[def.key] || []).forEach((v) => {
@@ -371,28 +390,94 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     });
   });
 
+  /* The header is shared by ALL THREE views (2026-07-21). It used to live only inside the table
+     branch, so switching to the Validation graph took the Nodes/Graph/Scrapes switch, Sort, Filter
+     and Export off screen with no way back except the browser. Extracted so the graph renders
+     under the same header. */
+  const dataHeader = (
+            <div className="phead">
+              <div className="phead__title">
+                <div className="eyebrow">{isNodeSection ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
+                <h1>Data</h1>
+                {isNodeSection ? (
+                  <div className="phead__sub">
+                    <span className="num">{fmtNum(nodesTotal)}</span>
+                    {/* "nodes", not "validated nodes" — the KG has no validated/unvalidated
+                        distinction, so the old label named a property this number never carried. */}
+                    <span>nodes</span>
+                    <span>·</span>
+                    <span>{fmtNum(sourceCount)} sources</span>
+                  </div>
+                ) : (
+                  <div className="phead__sub">
+                    <span>External web crawls</span>
+                    {scraped?.query && <span>· &ldquo;{scraped.query}&rdquo;</span>}
+                    {scraped?.source === 'knowledge_graph' && <span>· persisted in this workspace</span>}
+                    {scraped?.runCount > 1 && <span>· {fmtNum(scraped.runCount)} runs</span>}
+                  </div>
+                )}
+              </div>
+              <div className="phead__actions row gap2">
+                <SegmentedControl
+                  box
+                  value={sectionTab}
+                  onChange={(t) => { setSectionTab(t); setPage(1); }}
+                  options={[
+                    { value: 'nodes', label: 'Nodes', icon: 'db' },
+                    { value: 'graph', label: 'Graph', icon: 'share' },
+                    { value: 'scrapes', label: 'Scrapes', icon: 'layers' },
+                  ]}
+                />
+                {sectionTab === 'nodes' && (
+                  <Select
+                    sm
+                    value={sort}
+                    onChange={(v) => { setSort(v); setPage(1); }}
+                    options={SORTS.map((so) => ({ value: so.id, label: `Sort · ${so.label}` }))}
+                    width={186}
+                    aria-label="Sort"
+                  />
+                )}
+                {isNodeSection && (
+                  <SectionFilter
+                    ariaLabel="Filter data"
+                    rows={dataFilterRows}
+                    onReset={clearPmFilters}
+                  />
+                )}
+                <Button icon="upload"
+                  title={`Export ${total.toLocaleString()} ${isNodeSection ? 'node' : 'scrape'}${total === 1 ? '' : 's'} — narrow with filters first, then export exactly that set (up to 5,000 rows)`}
+                  onClick={(e) => {
+                    const rows = isNodeSection ? filteredNodes : scrapedFiltered;
+                    const cols = isNodeSection ? DATA_EXPORT_COLUMNS : columnsFromRows(rows, ['__raw']);
+                    openExportMenu(e.currentTarget, exportMenuItems(() => rows, cols, isNodeSection ? 'atmos-data' : 'atmos-scrapes'));
+                  }}>Export</Button>
+                {sectionTab === 'scrapes' && (
+                  <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
+                )}
+              </div>
+            </div>
+  );
+
   return (
-    <div className="split" style={{ height: 'calc(var(--vh100, 100vh) - var(--topbar-h))' }}>
-        <DataSubnav
-          sectionTab={sectionTab}
-          onSectionTab={(t) => { setSectionTab(t); setPage(1); }}
-          nodesCount={nodesTotal}
-          scrapesCount={scrapedCount}
-          pmFilters={pmFilters}
-          onTogglePmFilter={togglePmFilter}
-          onClearPmFilters={clearPmFilters}
-          enrichedPool={enrichedPool}
-          searchQ={searchQ}
-          facets={facets}
-          integNameFn={integName}
-          scrapeTargets={scrapeTargets}
-          scrapeTarget={scrapeTarget}
-          onScrapeTarget={(t) => { setScrapeTarget(t); setPage(1); }}
-        />
+    <div className="split" style={{ height: 'calc(var(--shell-h) - var(--topbar-h))' }}>
+      <TopBarSearch
+        value={searchInput}
+        onChange={setSearchInput}
+        placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
+        ariaLabel="Search data"
+      />
+      {/* The "KNOWLEDGE · Section · Filters" left rail was removed (2026-07-21): the Section
+          rows are a VIEW SWITCH (now a segmented control in the header) and everything under
+          Filters is a filter (now the header Filter dropdown, multi-select per group). Search
+          moved to the breadcrumb bar. Same anatomy as Initiatives. */}
 
       <div className="split__main">
         {isGraphView ? (
-          <div className="data-graph-fullscreen">
+          /* Graph gets the SAME header, then the canvas fills the rest of the column. */
+          <div className="view__pad view__pad--wide data-graph-pad">
+            {dataHeader}
+            <div className="data-graph-fullscreen">
             <DataGraphView
               integrations={graphIntegrations}
               nodeTypes={graphNodeTypes}
@@ -406,9 +491,11 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
               onToolbarClearSearch={() => setSearchInput('')}
               embedDetail
             />
+            </div>
           </div>
         ) : (
         <div className="view__pad view__pad--wide" style={{ paddingBottom: 0 }}>
+          {dataHeader}
           {scopeLabel && isNodeSection && (
             <div className="ctxbar" style={{ marginBottom: 10 }}>
               <span className="row gap2">
@@ -434,79 +521,21 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
             </div>
           )}
 
-          <div className="phead">
-            <div className="phead__title">
-              <div className="eyebrow">{isNodeSection ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
-              <h1>Data</h1>
-              {isNodeSection ? (
-                <div className="phead__sub">
-                  <span className="num">{fmtNum(nodesTotal)}</span>
-                  {/* "nodes", not "validated nodes" — the KG has no validated/unvalidated
-                      distinction, so the old label named a property this number never carried. */}
-                  <span>nodes</span>
-                  <span>·</span>
-                  <span>{fmtNum(sourceCount)} sources</span>
-                </div>
-              ) : (
-                <div className="phead__sub">
-                  <span>External web crawls</span>
-                  {scraped?.query && <span>· &ldquo;{scraped.query}&rdquo;</span>}
-                  {scraped?.source === 'knowledge_graph' && <span>· persisted in this workspace</span>}
-                  {scraped?.runCount > 1 && <span>· {fmtNum(scraped.runCount)} runs</span>}
-                </div>
-              )}
+
+          {/* Search → breadcrumb bar · Sort + Filter → the header. Only the live result count
+              is left, so this is NOT a .filterbar any more — that class carries a border-bottom
+              and 10/12px padding, which with a single right-aligned number read as an empty band
+              with a stray rule under it. A plain right-aligned caption is the whole content. */}
+          {/* Only shown when the set is actually NARROWED. Unfiltered it read "4,851 of 4,851" —
+              a restatement of the header's own "4,851 nodes" — and its right-aligned row left a
+              tall empty band under the title. Tightened to 6px too. */}
+          {total !== (isNodeSection ? enrichedPool.length : scrapedCount) && (
+            <div className="row" style={{ justifyContent: 'flex-end', margin: '0 0 6px' }}>
+              <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
+                {fmtNum(total)} of {isNodeSection ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
+              </span>
             </div>
-            <div className="phead__actions row gap2">
-              <Button icon="upload"
-                title={`Export ${total.toLocaleString()} ${isNodeSection ? 'node' : 'scrape'}${total === 1 ? '' : 's'} — narrow with filters first, then export exactly that set (up to 5,000 rows)`}
-                onClick={(e) => {
-                  const rows = isNodeSection ? filteredNodes : scrapedFiltered;
-                  const cols = isNodeSection ? DATA_EXPORT_COLUMNS : columnsFromRows(rows, ['__raw']);
-                  openExportMenu(e.currentTarget, exportMenuItems(() => rows, cols, isNodeSection ? 'atmos-data' : 'atmos-scrapes'));
-                }}>Export</Button>
-              {sectionTab === 'scrapes' && (
-                <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
-              )}
-            </div>
-          </div>
-
-          <div className="filterbar">
-            <div className="search grow" style={{ maxWidth: 300, position: 'relative' }}>
-              <Icon name="search" size={14} />
-              <input
-                className="input"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder={sectionTab === 'scrapes' ? 'Search scrapes…' : 'Search nodes, tags, steward…'}
-                aria-label="Search data"
-              />
-              {searchInput
-                ? <IconButton variant="ghost" size="sm" icon="x" onClick={() => setSearchInput('')} aria-label="Clear" style={{ marginLeft: -4 }} />
-                : null}
-            </div>
-
-            {pmActiveCount > 0 && isNodeSection && (
-              <Button variant="ghost" size="sm" icon="x" onClick={clearPmFilters} style={{ whiteSpace: 'nowrap' }}>Clear {pmActiveCount}</Button>
-            )}
-
-            {sectionTab === 'nodes' && (
-              <div className="row gap2" style={{ alignItems: 'center' }}>
-                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Sort</span>
-                <Select
-                  sm
-                  value={sort}
-                  onChange={(v) => { setSort(v); setPage(1); }}
-                  options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
-                  width={168}
-                  aria-label="Sort"
-                />
-              </div>
-            )}
-
-            <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>
-              {fmtNum(total)} of {isNodeSection ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
-            </span>
-          </div>
+          )}
 
           {activeChips.length > 0 && (
             <div className="row gap2" style={{ flexWrap: 'wrap', margin: '0 0 8px' }}>

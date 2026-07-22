@@ -295,6 +295,9 @@ export default function MyTasksPage({ onOpenTask }) {
     </div>
   );
 
+  /* The Table view was removed from the switch (2026-07-21). `view` is local state that only
+     ever starts at 'board' and is set by the segmented control, so this branch is now
+     unreachable — the <Table> component is kept intact so restoring it is a one-line change. */
   const body = view === 'list' ? <List /> : view === 'table' ? <Table /> : <Board />;
 
   /* KPI accent colours (mirror the reference KPI_COLOR). */
@@ -317,7 +320,7 @@ export default function MyTasksPage({ onOpenTask }) {
   };
 
   return (
-    <div className="split" data-tasks style={{ minHeight: 'calc(var(--vh100) - var(--topbar-h))', overflow: 'visible' }}>
+    <div className="split" data-tasks style={{ minHeight: 'calc(var(--shell-h) - var(--topbar-h))', overflow: 'visible' }}>
       {/* The "MINE / By initiative" left rail was removed (2026-07-21) — every entry in it was a
           FILTER, and filters now live in the header's Filter dropdown (Initiative row), exactly
           like Initiatives. The task search moved to the breadcrumb bar for the same reason. */}
@@ -339,6 +342,15 @@ export default function MyTasksPage({ onOpenTask }) {
               </div>
             </div>
             <div className="row gap2">
+              <SegmentedControl
+                box
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'board', label: 'Board', icon: 'grid' },
+                  { value: 'list', label: 'List', icon: 'card' },
+                ]}
+              />
               <SectionFilter
                 ariaLabel="Filter tasks"
                 rows={[
@@ -370,26 +382,10 @@ export default function MyTasksPage({ onOpenTask }) {
             </div>
           </div>
 
+          {/* The whole toolbar row is gone (2026-07-21): filters → the header Filter dropdown,
+              search → the breadcrumb bar, and the Board/List/Table switch → the header's
+              top-right beside Filter. Nothing was left on the row to justify it. */}
           <div className="actx mt-actx" style={{ flex: 1, minHeight: 0 }}>
-            <div className="mt-head">
-              <div className="actx-top">
-                <div className="actx-views">
-                  <SegmentedControl
-                    box
-                    value={view}
-                    onChange={setView}
-                    options={[
-                      { value: 'board', label: 'Board', icon: 'grid' },
-                      { value: 'list', label: 'List', icon: 'card' },
-                      { value: 'table', label: 'Table', icon: 'db' },
-                    ]}
-                  />
-                </div>
-                {/* The inline filter chips + search moved to the header Filter dropdown and the
-                    breadcrumb bar respectively; only the view switch stays on this row. */}
-              </div>
-            </div>
-
             <div className="actx-body">
               {body}
             </div>

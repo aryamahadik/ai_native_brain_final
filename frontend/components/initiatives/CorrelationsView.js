@@ -222,7 +222,13 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdi
   const pending = !sig.correlation_done;
   const band = BAND_COLOR[scoreBand(score ?? 0)];
   const verdict = VERDICT[scoreVerdict(score ?? 0)] || VERDICT.weak;
-  const srcIcon = sig.source === 'page' ? '📃' : sig.source === 'file' ? '📄' : sig.source === 'transcript' ? '🎙️' : '💬';
+  /* Real atmos line icons, not emoji (2026-07-21). The emoji rendered inconsistently across
+     platforms — often as a blank/tofu box, which is the "signal card has no icons" report — and
+     clashed with the monochrome icon language every other surface uses. */
+  const srcIcon = sig.source === 'page' ? 'file'
+    : sig.source === 'file' ? 'file'
+    : sig.source === 'transcript' ? 'mic'
+    : 'inbox';
   const srcLabel = sig.source === 'page' ? 'Page' : sig.source === 'file' ? 'File' : sig.source === 'transcript' ? 'Meeting' : 'Chat';
   const target = sig.target_label || (sig.target_hid ? `Hypothesis ${sig.target_hid}` : 'This initiative’s problem');
   const strength = score != null ? Math.min(1, score / 10) : 0;
@@ -238,7 +244,9 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdi
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="row gap2 wrap" style={{ fontSize: 'var(--t-sm)' }}>
             <span className="row gap2">
-              <span aria-hidden="true">{srcIcon}</span>
+              <span aria-hidden="true" className="row" style={{ color: 'var(--text-3)' }}>
+                <Icon name={srcIcon} size={14} />
+              </span>
               <span className="strong">{sig.label}</span>
               <span className="chip chip--mono">{isNoise ? 'NOISE' : (SRC_TYPE_TAG[sig.source] || 'STATEMENT')}</span>
             </span>
@@ -303,7 +311,9 @@ function SignalCard({ sig, open, onToggle, onMark, marking, uncorrelated, canEdi
             <span className="row gap2 faint" style={xs}>
               <span className="metric__label">Source</span>
               <span className="row gap1">
-                <span aria-hidden="true">{srcIcon}</span>
+                <span aria-hidden="true" className="row" style={{ color: 'var(--text-3)' }}>
+                <Icon name={srcIcon} size={14} />
+              </span>
                 {sig.source === 'page' ? 'Tagged page' : sig.source === 'file' ? 'File upload' : sig.source === 'transcript' ? 'Meeting' : 'Live chat'}
               </span>
             </span>

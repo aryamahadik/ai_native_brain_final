@@ -9,7 +9,7 @@
    and the content scrolls separately — never the whole page. The split gets its bound
    two ways: self-layout sections render .split directly under .app (stretched to
    --vh100 via `style={{flex:1,minHeight:0}}`); bare sections give .split an explicit
-   `style={{height:'calc(var(--vh100) - var(--topbar-h))'}}` (below the 52px topbar). Either way
+   `style={{height:'calc(var(--shell-h) - var(--topbar-h))'}}` (below the 52px topbar). Either way
    `overflow:hidden` here clips, and the flex children below own the scroll. */
 .split{ display:flex; min-height:0; overflow:hidden; }
 .split__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow-y:auto; }
@@ -88,7 +88,7 @@
 .src-row:hover svg:last-child{ opacity:1; }
 
 /* ============================= CHAT ======================================== */
-.chat{ display:flex; height:calc(var(--vh100) - var(--topbar-h)); min-height:0; }
+.chat{ display:flex; height:calc(var(--shell-h) - var(--topbar-h)); min-height:0; }
 .chat__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
 /* no bottom padding reserve needed — the STICKY composer (below) occupies its own space in normal
    flow, so the scroll area never needs a guessed/measured clearance amount. */
@@ -749,7 +749,7 @@
 .ntag--danger{ color:var(--danger); }
 
 /* inbox shell — list + reading pane are TWO independent scroll regions */
-.inbox-split{ height:calc(var(--vh100) - var(--topbar-h)); overflow:hidden; }
+.inbox-split{ height:calc(var(--shell-h) - var(--topbar-h)); overflow:hidden; }
 /* The notification list WIDTH is ONE variable so the TopBar's left inset (app.css) tracks it in step —
    they were independently hardcoded (368 here / 624 = 236+368+20 there), so changing one broke the other.
    RESPONSIVE: the full 368px when there's room (a wide screen is unchanged), shrinking on a smaller one so
@@ -838,7 +838,7 @@
 
 /* ============================= LIVE CHAT ================================== */
 .subnav--lc{ width:236px; }
-.lc{ display:flex; height:calc(var(--vh100) - var(--topbar-h)); min-height:0; }
+.lc{ display:flex; height:calc(var(--shell-h) - var(--topbar-h)); min-height:0; }
 .lc__main{ flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; position:relative; }
 /* Discord-style "jump to latest" pill — floats above the composer, shown when scrolled up. */
 /* "Back to bottom" — a quiet, premium pill centred just above the composer (it was a loud solid
@@ -990,7 +990,7 @@
 .lc-pin__t{ font-size:var(--t-xs); color:var(--text-2); line-height:1.5; }
 
 /* ============================= CALENDAR =================================== */
-.cal{ display:flex; flex-direction:column; height:calc(var(--vh100) - var(--topbar-h)); }
+.cal{ display:flex; flex-direction:column; height:calc(var(--shell-h) - var(--topbar-h)); }
 .cal__grid{ flex:1; overflow:auto; }
 .calgrid{ display:grid; grid-template-columns:52px repeat(5,1fr); border-top:1px solid var(--hairline); min-width:680px; }
 .calgrid__corner{ border-right:1px solid var(--hairline); }
@@ -1050,7 +1050,11 @@
 /* hero (Signals) — accent medallion + accent value + a subtle accent border (no glow) */
 .dkpi--hero{ border-color:color-mix(in srgb,var(--accent) 30%,var(--border)); }
 .dkpi--hero:hover{ border-color:color-mix(in srgb,var(--accent) 46%,var(--border)); }
-.dkpi--hero .dkpi__ico{ background:var(--accent); color:var(--on-accent); }
+/* The glyph is the ACCENT itself, not --on-accent. The 2026-07-19 "no-colored-box sweep" forces
+   `.dkpi__ico{ background:transparent !important }`, so an --on-accent (WHITE in light mode) glyph
+   was left white-on-white — the Signals card simply had no visible icon. A colored glyph on no box
+   is exactly what that sweep intends. */
+.dkpi--hero .dkpi__ico{ color:var(--accent); }
 .dkpi--hero .dkpi__v{ color:var(--accent); }
 /* danger (Escalations > 0) — danger medallion + value + a subtle danger border (no glow) */
 .dkpi--danger{ border-color:color-mix(in srgb,var(--danger) 28%,var(--border)); }
@@ -1582,7 +1586,7 @@
 .subnav--cal .cal-side{ border-right:0; height:100%; flex:1 1 auto; background:transparent; }
 /* keep every round element a true circle regardless of flex/grid stretching */
 .cal-av,.cal-mini-cell,.cal-tg-date,.cal-cell-num,.cal-mw-av,.cal-dot,.cal-legend-dot,.cal-chip-dot,.cal-mw-dot{ aspect-ratio:1; flex:0 0 auto; }
-.calx-cal{ height:calc(var(--vh100) - var(--topbar-h)); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
+.calx-cal{ height:calc(var(--shell-h) - var(--topbar-h)); display:flex; flex-direction:column; min-height:0; background:var(--bg); }
 .cal-toolbar{ display:flex; align-items:center; gap:12px; padding:9px 18px; border-bottom:1px solid var(--hairline); flex:0 0 auto; }
 .cal-toolbar-sp{ flex:1 1 auto; }
 
