@@ -23,7 +23,6 @@ import FilesView from "./FilesView";
 import MeasureView from "./MeasureView";
 import DiscussionTab from "./DiscussionTab";
 import ActivityTab from "./ActivityTab";
-import InitiativeSidebar from "./InitiativeSidebar";
 import ActTab from "@/components/act/ActTab";
 import { openDataFilter, dataLinkProps, hasDataFilter, allSignalIds, clusterNodeIds, kgSignalIds } from "./dataLink";
 import {
@@ -43,7 +42,10 @@ import {
   Input,
   useMenu,
   useAtmos,
+  PhaseNav,
 } from "@/components/atmos-ui";
+import SectionFilter from "@/components/common/SectionFilter";
+import ArcMeter from "./ArcMeter";
 import { confirmDialog, toast } from "@/lib/notify";
 import { clearShellNav, setShellNav } from "@/lib/shellNav";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
@@ -209,6 +211,10 @@ const IMPACT_META = {
 };
 // The PM flow: Identify → Validate → Decide → Act → Measure.
 const STAGES = ["identify", "validate", "decide", "act", "measure"];
+/* The same five phases as TAB keys. `STAGES` is the DATA vocabulary (what `initiative.stage`
+   holds and what `normStage` returns); the detail view's tab switch tests the CAPITALIZED form
+   (`tab === "Identify"`). Index-aligned with STAGES, so `STAGES.indexOf(stage)` indexes both. */
+const PHASE_TABS = ["Identify", "Validate", "Decide", "Act", "Measure"];
 const STAGE_META = {
   identify: { label: "Identify", color: "#5b6ee1" },
   validate: { label: "Validate", color: "#0e8a9b" },
@@ -1293,7 +1299,7 @@ function LIThead() {
 /* Portals a section-owned control into the breadcrumb bar's right-hand slot (#atmos-topbar-slot).
    The slot only exists while TopBar is mounted, so this renders nothing if the bar is absent
    (e.g. a self-layout section) instead of throwing. */
-function TopBarSearch({ value, onChange }) {
+function TopBarSearch({ value, onChange, placeholder = "Search initiatives…" }) {
   const [slot, setSlot] = useState(null);
   useEffect(() => {
     // The bar mounts in the same commit as the page, so resolve the node after paint.
@@ -1305,10 +1311,10 @@ function TopBarSearch({ value, onChange }) {
       <Ic k="search" size={14} />
       <input
         className="input"
-        placeholder="Search initiatives…"
+        placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        aria-label="Search initiatives"
+        aria-label={placeholder}
       />
     </div>,
     slot,
@@ -1973,6 +1979,10 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
+  // ONE universal search for the whole initiative (breadcrumb-bar slot, like My tasks).
+  // It filters whatever stage is open — clusters, hypotheses, solutions, tasks, files —
+  // replacing the per-stage search inputs that each stage used to grow.
+  const [search, setSearch] = useState("");
   const [openCluster, setOpenCluster] = useState(null); // expanded cluster → its records table
   // Child views (hypothesis, solution and file readers) publish their leaf
   // route here. The fixed shell breadcrumb remains the one navigation system.
@@ -2062,7 +2072,15 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     // The tab itself becomes a real breadcrumb while a detail is open.  That gives
     // the user both paths in the fixed top bar: click the tab to return to its list,
     // or use the explicit "Back to all hypotheses/solutions/files" action.
-    const tabCrumb = { label: tab, ...(nestedNav ? { onClick: () => setNestedNav(null) } : {}) };
+    // CLICKING THE CRUMB MUST CLOSE THE CHILD VIEW, not just clear the trail: the open
+    // solution/hypothesis lives in DecideView/HypothesesView state (detailId/hypDetail),
+    // reachable only through the back handler each child publishes. The old handler
+    // called setNestedNav(null) alone — the crumb "did nothing" because the child view
+    // stayed open and immediately re-published its trail.
+    const tabCrumb = {
+      label: tab,
+      ...(nestedNav ? { onClick: () => { nestedNav.back?.onClick?.(); setNestedNav(null); } } : {}),
+    };
     setShellNav({
       section: 'initiatives',
       trail: [{ label: data?.name || 'Initiative' }, ...(openCluster ? [] : [tabCrumb]), ...detailTrail],
@@ -2086,16 +2104,15 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
 
   return (
     <div className="atmos-ui iv-page iv-detail iv-detail--sidebar">
+      <TopBarSearch value={search} onChange={setSearch} placeholder="Search this initiative…" />
       <div className="iv-detail-shell">
-        <InitiativeSidebar
-          activeTab={tab}
-          onTabChange={onTabChange}
-          initiativeName={data?.name || "Initiative"}
-          stageIdx={STAGES.indexOf(normStage(data?.stage))}
-          complete={['shipped', 'rolled_back'].includes(data?.lifecycle_status)}
-          conf={(data?.confidence_pct || 0) / 100}
-          signals={data?.signals_total || data?.signals || 0}
-        />
+        {/* The 236px left rail is GONE (2026-07-22). It listed seven destinations under three
+            group headings — Workspace›Overview, Workflow›the five phases, Attachments›Files —
+            i.e. a whole column of navigation for ONE record, repeating the initiative's name
+            and confidence that the header states directly below it.
+            The five phases are a PIPELINE, not a menu, so they are a numbered stepper now
+            (PhaseNav — the component that already exists for exactly this and was unused here),
+            with the two plain views flanking it. See InitiativeNav below. */}
         <div className="iv-detail-main">
           {err ? (
             <div className="iv-error" role="alert">
@@ -2110,7 +2127,16 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : openCluster ? (
             <>
-              <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+              {/* ONE CARD: identity · vitals · phase nav. The header used to be a bare band with a
+                  hairline under it while every panel below sat on a rounded surface, so the page
+                  opened on the one element that wasn't on the grid — the same thing that was wrong
+                  on the integration detail, fixed the same way. */}
+              <div className="iv-dhcard">
+                <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+                <InitiativeNav tab={tab} onTab={onTabChange}
+                  stageIdx={STAGES.indexOf(normStage(data.stage))}
+                  complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              </div>
               <ClusterRecordsView
                 iid={id}
                 cluster={openCluster}
@@ -2139,19 +2165,29 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : (
             <>
-              <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+              {/* ONE CARD: identity · vitals · phase nav. The header used to be a bare band with a
+                  hairline under it while every panel below sat on a rounded surface, so the page
+                  opened on the one element that wasn't on the grid — the same thing that was wrong
+                  on the integration detail, fixed the same way. */}
+              <div className="iv-dhcard">
+                <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+                <InitiativeNav tab={tab} onTab={onTabChange}
+                  stageIdx={STAGES.indexOf(normStage(data.stage))}
+                  complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              </div>
               <div className="iv-detail-body">
                 {tab === "Overview" && (
                   <OverviewTab data={data} members={members} onGoToTab={onTabChange} />
                 )}
                 {tab === "Identify" && (
-                  <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} />
+                  <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} search={search} />
                 )}
-                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} initialHypId={dynamicInitHypId || initialHypId} onOpenHypChange={setOpenEntityId} onInitiativeUpdated={publishInitiative} />}
+                {tab === "Validate" && <ValidateTab data={data} canEdit={canEdit} onNavigateDetail={setNestedNav} initialHypId={dynamicInitHypId || initialHypId} onOpenHypChange={setOpenEntityId} onInitiativeUpdated={publishInitiative} search={search} />}
                 {tab === "Decide" && (
                   <DecideView
                     iid={id}
                     initiative={data}
+                    search={search}
                     onGoToAct={() => onTabChange("Act")}
                     canEdit={canEdit}
                     onNavigateDetail={setNestedNav}
@@ -2165,6 +2201,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <ActTab
                     data={data}
                     members={members}
+                    search={search}
                     selectedTaskId={initialTaskId}
                     onOpenTaskChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
@@ -2179,7 +2216,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <DiscussionTab iid={id} initiative={data} />
                 )}
                 {tab === "Files" && (
-                  <FilesView iid={id} onInitiativeUpdated={publishInitiative} onReload={reload} onNavigateDetail={setNestedNav} />
+                  <FilesView iid={id} onInitiativeUpdated={publishInitiative} onReload={reload} onNavigateDetail={setNestedNav} search={search} />
                 )}
                 {tab === "Activity" && (
                   <ActivityTab iid={id} initiative={data} />
@@ -2213,6 +2250,56 @@ function DhLadder({ stageIdx, complete = false }) {
         <i key={idx} className={complete || idx < stageIdx ? "done" : idx === stageIdx ? "cur" : ""} />
       ))}
     </span>
+  );
+}
+
+/* ── THE INITIATIVE NAV ────────────────────────────────────────────────────────
+   Replaces the left rail. One row, three parts, because the destinations are three
+   different KINDS of thing and the rail flattened them into one undifferentiated list:
+
+     Overview          a view of the whole record
+     the five phases   a sequential PIPELINE with real progress — a stepper, not a menu
+     Files             the attachments view
+
+   PhaseNav carries the numbering and the done/current states the rail was faking with
+   "✓" and "•" text badges, so the progress is now legible at a glance instead of being
+   two glyphs in a sidebar. */
+function InitiativeNav({ tab, onTab, stageIdx, complete }) {
+  /* TWO VOCABULARIES, and they are not the same list.
+       STAGES  — the DATA stage, lowercase: "identify" … (what `initiative.stage` holds)
+       PHASE_TABS — the TAB key, capitalized: "Identify" … (what `tab === "Identify"` tests)
+     Driving this off STAGES rendered the labels lowercase AND handed onTab("identify"),
+     which matches no branch — so every phase section silently rendered nothing. The tab key
+     is the label and the value; the lowercase stage is only ever used to compute progress. */
+  const phases = PHASE_TABS.map((label, i) => ({
+    value: label,
+    label,
+    num: i + 1,
+    done: complete || i < stageIdx,
+    state: tab === label ? 'active' : (complete || i < stageIdx) ? 'done' : i === stageIdx ? 'current' : '',
+  }));
+  return (
+    <nav className="iv-nav" aria-label="Initiative">
+      <button type="button" className={`iv-nav__view${tab === 'Overview' ? ' is-on' : ''}`}
+        aria-current={tab === 'Overview' ? 'page' : undefined} onClick={() => onTab('Overview')}>
+        <AtmosIcon name="home" size={14} /><span>Overview</span>
+      </button>
+      <span className="iv-nav__sep" aria-hidden="true" />
+      <PhaseNav className="iv-nav__phases" phases={phases} value={tab} onChange={onTab} />
+      <span className="iv-nav__sep" aria-hidden="true" />
+      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Files' ? ' is-on' : ''}`} title="Files"
+        aria-current={tab === 'Files' ? 'page' : undefined} onClick={() => onTab('Files')}>
+        <AtmosIcon name="file" size={14} /><span>Files</span>
+      </button>
+      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Discussion' ? ' is-on' : ''}`} title="Discussion"
+        aria-current={tab === 'Discussion' ? 'page' : undefined} onClick={() => onTab('Discussion')}>
+        <AtmosIcon name="inbox" size={14} /><span>Discussion</span>
+      </button>
+      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Activity' ? ' is-on' : ''}`} title="Activity"
+        aria-current={tab === 'Activity' ? 'page' : undefined} onClick={() => onTab('Activity')}>
+        <AtmosIcon name="activity" size={14} /><span>Activity</span>
+      </button>
+    </nav>
   );
 }
 
@@ -2252,15 +2339,22 @@ function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
   };
   const iniCode =
     it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
+  const stageMeta = STAGE_META[normStage(it.stage)] || STAGE_META.identify;
   return (
     <>
     <header className="iv-dh">
+      {/* ── ROW 1 · IDENTITY. Who this record is (eyebrow → name → facts) on the left,
+          the PEOPLE on it on the right. Owner/Reporter used to be squeezed into the
+          meta strip, which is what pushed it onto a second line. ── */}
       <div className="iv-dh-top">
         <div className="iv-dh-title-col">
+          <div className="eyebrow iv-dh-eyebrow">
+            <span className="iv-dh-code">{iniCode}</span>
+            <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
+            {tm.label} initiative
+          </div>
           <div className="iv-dh-name">{it.name}</div>
           <div className="iv-dh-metastrip">
-            <span className="iv-ms-code">{iniCode}</span>
-            <span className="iv-ms-div" />
             <span
               className={`iv-ms-item iv-ms-type ${it.type === "opportunity" ? "is-opp" : "is-problem"}`}
             >
@@ -2280,75 +2374,77 @@ function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
               <ImpactBars impact={it.impact} />
               {im.label} impact
             </span>
-            {it.owner?.name ? (
-              <>
-                <span className="iv-ms-div" />
-                {canChangeOwner ? (
-                  <button type="button" className="iv-ms-owner iv-ms-owner--btn" onClick={pickOwner}
-                    title="Change owner">
-                    <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
-                    <span className="iv-ms-owner-txt">
-                      <span className="iv-ms-owner-k">Owner · change</span>
-                      <span className="iv-ms-owner-n">{it.owner.name}</span>
-                    </span>
-                    <Ic k="chevDown" size={12} />
-                  </button>
-                ) : (
-                  <span className="iv-ms-owner" title={`Owner · ${it.owner.name}`}>
-                    <Avatar name={it.owner.name} person={it.owner} members={members} size={22} />
-                    <span className="iv-ms-owner-txt">
-                      <span className="iv-ms-owner-k">Owner</span>
-                      <span className="iv-ms-owner-n">{it.owner.name}</span>
-                    </span>
-                  </span>
-                )}
-              </>
-            ) : null}
-            {it.reporter?.name ? (
-              <>
-                <span className="iv-ms-div" />
-                <span className="iv-ms-owner" title={`Reporter · ${it.reporter.name}`}>
-                  <Avatar name={it.reporter.name} person={it.reporter} members={members} size={22} />
-                  <span className="iv-ms-owner-txt">
-                    <span className="iv-ms-owner-k">Reporter</span>
-                    <span className="iv-ms-owner-n">{it.reporter.name}</span>
-                  </span>
-                </span>
-              </>
-            ) : null}
           </div>
         </div>
-        <div className="iv-dh-stats">
-          <button
-            className="iv-dstat iv-dstat--link"
-            type="button"
-            title="Open these signals in Data"
-            onClick={() => onGoToTab && onGoToTab("Identify")}
-          >
-            <span className="iv-dstat-l">
-              Signals <Ic k="arrowR" size={10} />
+        <div className="iv-dh-people">
+          {it.owner?.name ? (
+            canChangeOwner ? (
+              <button type="button" className="iv-ms-owner iv-ms-owner--btn" onClick={pickOwner}
+                title="Change owner">
+                <Avatar name={it.owner.name} person={it.owner} members={members} size={26} />
+                <span className="iv-ms-owner-txt">
+                  <span className="iv-ms-owner-k">Owner</span>
+                  <span className="iv-ms-owner-n">{it.owner.name}</span>
+                </span>
+                <Ic k="chevDown" size={12} />
+              </button>
+            ) : (
+              <span className="iv-ms-owner" title={`Owner · ${it.owner.name}`}>
+                <Avatar name={it.owner.name} person={it.owner} members={members} size={26} />
+                <span className="iv-ms-owner-txt">
+                  <span className="iv-ms-owner-k">Owner</span>
+                  <span className="iv-ms-owner-n">{it.owner.name}</span>
+                </span>
+              </span>
+            )
+          ) : null}
+          {it.reporter?.name ? (
+            <span className="iv-ms-owner" title={`Reporter · ${it.reporter.name}`}>
+              <Avatar name={it.reporter.name} person={it.reporter} members={members} size={26} />
+              <span className="iv-ms-owner-txt">
+                <span className="iv-ms-owner-k">Reporter</span>
+                <span className="iv-ms-owner-n">{it.reporter.name}</span>
+              </span>
             </span>
-            <span className="iv-dstat-v">{signals.toLocaleString()}</span>
-          </button>
-          <div className="iv-dstat">
-            <span className="iv-dstat-l">Confidence</span>
-            <span className="iv-dstat-v iv-dstat-v--accent">
-              {it.confidence_pct ? conf.toFixed(2) : "—"}
+          ) : null}
+        </div>
+      </div>
+
+      {/* ── ROW 2 · THE VITALS — the four facts you open an initiative to check, as a
+          full-width divided strip (the integration-detail ig-vitals pattern), instead
+          of four numbers crushed into the header's right margin. ── */}
+      <div className="iv-vitals">
+        <button
+          className="iv-vital iv-vital--link"
+          type="button"
+          title="Open the captured signals in Identify"
+          onClick={() => onGoToTab && onGoToTab("Identify")}
+        >
+          <span className="iv-vital__l">Signals</span>
+          <span className="iv-vital__v iv-vital__v--accent">{signals.toLocaleString()}</span>
+          <span className="iv-vital__s">captured evidence <Ic k="arrowR" size={10} /></span>
+        </button>
+        <div className="iv-vital">
+          <span className="iv-vital__l">Confidence</span>
+          <span className="iv-vital__v">{it.confidence_pct ? `${Math.round(it.confidence_pct)}%` : "—"}</span>
+          <span className="iv-vital__s">
+            <span className="iv-vital__meter" aria-hidden="true">
+              <i style={{ width: `${Math.max(0, Math.min(100, it.confidence_pct || 0))}%` }} />
             </span>
-          </div>
-          <div className="iv-dstat">
-            <span className="iv-dstat-l">Phase</span>
-            <span className="iv-dstat-v iv-dstat-v--ladder">
-              <DhLadder stageIdx={stageIdx} complete={complete} />
-            </span>
-          </div>
-          <div className="iv-dstat">
-            <span className="iv-dstat-l">Mode</span>
-            <span className="iv-dstat-v iv-dstat-v--mode row gap1" title="Portfolio lifecycle status">
-              <span className="dot" style={{ background: lifecycle.color }} />
-              {lifecycle.label}
-            </span>
-          </div>
+          </span>
+        </div>
+        <div className="iv-vital">
+          <span className="iv-vital__l">Phase</span>
+          <span className="iv-vital__v iv-vital__v--sm">{complete ? "Complete" : stageMeta.label}</span>
+          <span className="iv-vital__s"><DhLadder stageIdx={stageIdx} complete={complete} /> {complete ? "5" : Math.min(stageIdx + 1, 5)} of 5</span>
+        </div>
+        <div className="iv-vital" title="Portfolio lifecycle status">
+          <span className="iv-vital__l">Mode</span>
+          <span className="iv-vital__v iv-vital__v--sm iv-vital__v--mode">
+            <span className="dot" style={{ background: lifecycle.color }} />
+            {lifecycle.label}
+          </span>
+          <span className="iv-vital__s">lifecycle</span>
         </div>
       </div>
     </header>
@@ -2420,7 +2516,19 @@ function filterSignalClusterByKind(cluster, kind) {
   };
 }
 
-function IdentifyTab({ data, onOpenCluster }) {
+// The universal initiative search, applied to a captured-signal bucket: keep only the
+// signals whose label/title/text matches, and let the count badge tell the filtered truth.
+function filterSignalClusterBySearch(cluster, q) {
+  if (!cluster || !q) return cluster;
+  const needle = q.toLowerCase();
+  const hit = (s) =>
+    (s.label || s.title || s.text || "").toLowerCase().includes(needle);
+  const src = cluster.signals || cluster.sample || [];
+  const filtered = src.filter(hit);
+  return { ...cluster, signals: filtered, sample: filtered, count: filtered.length, ids_total: filtered.length };
+}
+
+function IdentifyTab({ data, onOpenCluster, search = "" }) {
   const ps = data.problem_statement || {};
   const clusters = data.clusters || [];
   const total = data.signals_total || data.signals || 0;
@@ -2452,11 +2560,17 @@ function IdentifyTab({ data, onOpenCluster }) {
   const stTot =
     (relatedBucket?.statement_count || 0) + (unrelatedBucket?.statement_count || 0) +
     (relatedBucket?.noise_count || 0) + (unrelatedBucket?.noise_count || 0);
-  const relatedF = filterSignalClusterByKind(relatedBucket, kind);
-  const unrelatedF = filterSignalClusterByKind(unrelatedBucket, kind);
+  const q = search.trim().toLowerCase();
+  const relatedF = filterSignalClusterBySearch(filterSignalClusterByKind(relatedBucket, kind), q);
+  const unrelatedF = filterSignalClusterBySearch(filterSignalClusterByKind(unrelatedBucket, kind), q);
   const capTot = soTot + stTot;
 
-  // keep stats counts; display ALL clusters (no filter tab)
+  // keep stats counts; display ALL clusters (no filter tab). The universal search narrows
+  // the PRE-phase cluster cards by title/keywords.
+  const shownClusters = q
+    ? clusters.filter((c) =>
+        `${c.title || ""} ${(c.keywords || []).join(" ")}`.toLowerCase().includes(q))
+    : clusters;
   const solutionClusters = clusters.filter((c) => c.kind !== "statement");
   const statementClusters = clusters.filter((c) => c.kind === "statement");
 
@@ -2521,149 +2635,155 @@ function IdentifyTab({ data, onOpenCluster }) {
           </div>
         </section>
 
-        {/* ── Signal clusters header + Pre/Post phase toggle ── */}
-        <div className="iv-idblock-head iv-idblock-head--space">
-          <div className="iv-idblock-head-l">
-            <h3 className="iv-idblock-title">Signal clusters</h3>
-            <span className="iv-idblock-n">
-              {phase === "pre" ? clusters.length : capTot}
-            </span>
+        {/* ── Signal clusters — ONE panel. The head carries the title, the live count and the
+            single Filter control; the Pre/Post + Solutions/Statements segmented pills that used
+            to stack as TWO header bands now live inside that one dropdown (the platform
+            SectionFilter pattern — same as Inbox/Team/My tasks). ── */}
+        <section className="iv-idpanel">
+          <div className="iv-idpanel-head">
+            <div className="iv-idblock-head-l">
+              <h3 className="iv-idblock-title">Signal clusters</h3>
+              <span className="iv-idblock-n">
+                {phase === "pre" ? clusters.length : capTot}
+              </span>
+              <span className="iv-idpanel-scope">
+                {phase === "pre" ? "pre-initiative" : kind === "solution" ? "post · solutions & tasks" : "post · statements"}
+              </span>
+            </div>
+            <SectionFilter
+              ariaLabel="Filter signal clusters"
+              rows={[
+                {
+                  key: "phase",
+                  label: "Phase",
+                  value: phase,
+                  onChange: setPhase,
+                  allValue: "pre",
+                  options: [
+                    { value: "pre", label: "Pre-initiative creation", count: clusters.length },
+                    { value: "post", label: "Post-initiative creation", count: capTot },
+                  ],
+                },
+                ...(phase === "post"
+                  ? [{
+                      key: "kind",
+                      label: "Captured as",
+                      value: kind,
+                      onChange: setKind,
+                      allValue: "solution",
+                      options: [
+                        { value: "solution", label: "Solutions & tasks", count: soTot },
+                        { value: "statement", label: "Statements", count: stTot },
+                      ],
+                    }]
+                  : []),
+              ]}
+              onReset={() => { setPhase("pre"); setKind("solution"); }}
+            />
           </div>
-          <div className="iv-clsfilter">
-            <button
-              type="button"
-              className={`iv-clsfilter-btn${phase === "pre" ? " on" : ""}`}
-              onClick={() => setPhase("pre")}
-            >
-              Pre-initiative creation
-            </button>
-            <button
-              type="button"
-              className={`iv-clsfilter-btn${phase === "post" ? " on" : ""}`}
-              onClick={() => setPhase("post")}
-            >
-              Post-initiative creation
-            </button>
-          </div>
-        </div>
 
-        {phase === "pre" ? (
-          <>
-            <p className="iv-idblock-sub">
-              Signals Vernais clustered <b>before this initiative was created</b>{" "}
-              — the evidence that surfaced the problem.
-            </p>
-            {clusters.length === 0 ? (
-              <EmptyState icon="flag" title="No signal clusters yet">
-                Grouped signals appear here once an investigation with telemetry
-                produces them.
-              </EmptyState>
-            ) : (
-              <div className="iv-idcl-list">
-                {clusters.map((c, i) => (
-                  <ClusterCard key={i} cluster={c} onOpen={openInData} />
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            {sc.length === 0 ? (
-              <EmptyState icon="target" title="Nothing captured yet">
-                Signals tagged from chat, meetings, files and pages after this
-                initiative was created will appear here.
-              </EmptyState>
-            ) : (
-              <>
-                <div className="iv-idblock-head" style={{ marginTop: 0 }}>
-                  <div className="iv-clsfilter">
-                    <button
-                      type="button"
-                      className={`iv-clsfilter-btn${kind === "solution" ? " on" : ""}`}
-                      onClick={() => setKind("solution")}
-                    >
-                      Solutions &amp; tasks ({soTot})
-                    </button>
-                    <button
-                      type="button"
-                      className={`iv-clsfilter-btn${kind === "statement" ? " on" : ""}`}
-                      onClick={() => setKind("statement")}
-                    >
-                      Statements ({stTot})
-                    </button>
-                  </div>
+          {phase === "pre" ? (
+            <>
+              <p className="iv-idblock-sub">
+                Signals Vernais clustered <b>before this initiative was created</b>{" "}
+                — the evidence that surfaced the problem.
+              </p>
+              {clusters.length === 0 ? (
+                <EmptyState icon="flag" title="No signal clusters yet">
+                  Grouped signals appear here once an investigation with telemetry
+                  produces them.
+                </EmptyState>
+              ) : shownClusters.length === 0 ? (
+                <p className="iv-idbox-empty">No clusters match &ldquo;{search.trim()}&rdquo;.</p>
+              ) : (
+                <div className="iv-idcl-list">
+                  {shownClusters.map((c, i) => (
+                    <ClusterCard key={i} cluster={c} onOpen={openInData} />
+                  ))}
                 </div>
-                <p className="iv-idblock-sub">
-                  {kind === "solution" ? (
-                    <>
-                      Actionable clusters captured after creation. These{" "}
-                      <b>move to Validate</b> as signals you score against
-                      hypotheses.
-                    </>
+              )}
+            </>
+          ) : (
+            <>
+              {sc.length === 0 ? (
+                <EmptyState icon="target" title="Nothing captured yet">
+                  Signals tagged from chat, meetings, files and pages after this
+                  initiative was created will appear here.
+                </EmptyState>
+              ) : (
+                <>
+                  <p className="iv-idblock-sub">
+                    {kind === "solution" ? (
+                      <>
+                        Actionable clusters captured after creation. These{" "}
+                        <b>move to Validate</b> as signals you score against
+                        hypotheses.
+                      </>
+                    ) : (
+                      <>
+                        Qualitative claims and sentiment captured after creation.
+                        These <b>stay in Identify</b> as context — they don’t
+                        become scored signals.
+                      </>
+                    )}
+                  </p>
+
+                  <div className="iv-idpanel-sec">
+                    <div className="iv-idblock-head-l">
+                      <h3 className="iv-idblock-title iv-idblock-title--sub">
+                        Related signal clusters
+                      </h3>
+                      <span className="iv-idblock-n">
+                        {relatedF?.count || 0}
+                      </span>
+                    </div>
+                    <span className="iv-idblock-cap">
+                      tie back to this initiative
+                    </span>
+                  </div>
+                  {relatedF && relatedF.count > 0 ? (
+                    <div className="iv-idcl-list">
+                      <SignalEvidenceCluster
+                        cluster={relatedF}
+                        onOpen={onOpenCluster}
+                      />
+                    </div>
                   ) : (
-                    <>
-                      Qualitative claims and sentiment captured after creation.
-                      These <b>stay in Identify</b> as context — they don’t
-                      become scored signals.
-                    </>
+                    <p className="iv-idbox-empty">
+                      No clusters in this group yet.
+                    </p>
                   )}
-                </p>
 
-                <div className="iv-idblock-head">
-                  <div className="iv-idblock-head-l">
-                    <h3 className="iv-idblock-title">
-                      Related signal clusters
-                    </h3>
-                    <span className="iv-idblock-n">
-                      {relatedF?.count || 0}
+                  <div className="iv-idpanel-sec">
+                    <div className="iv-idblock-head-l">
+                      <h3 className="iv-idblock-title iv-idblock-title--sub">
+                        Non-related signal clusters
+                      </h3>
+                      <span className="iv-idblock-n">
+                        {unrelatedF?.count || 0}
+                      </span>
+                    </div>
+                    <span className="iv-idblock-cap">
+                      newly surfaced, not yet linked
                     </span>
                   </div>
-                  <span className="iv-idblock-cap">
-                    tie back to this initiative
-                  </span>
-                </div>
-                {relatedF && relatedF.count > 0 ? (
-                  <div className="iv-idcl-list">
-                    <SignalEvidenceCluster
-                      cluster={relatedF}
-                      onOpen={onOpenCluster}
-                    />
-                  </div>
-                ) : (
-                  <p className="iv-idbox-empty">
-                    No clusters in this group yet.
-                  </p>
-                )}
-
-                <div className="iv-idblock-head">
-                  <div className="iv-idblock-head-l">
-                    <h3 className="iv-idblock-title">
-                      Non-related signal clusters
-                    </h3>
-                    <span className="iv-idblock-n">
-                      {unrelatedF?.count || 0}
-                    </span>
-                  </div>
-                  <span className="iv-idblock-cap">
-                    newly surfaced, not yet linked
-                  </span>
-                </div>
-                {unrelatedF && unrelatedF.count > 0 ? (
-                  <div className="iv-idcl-list">
-                    <SignalEvidenceCluster
-                      cluster={unrelatedF}
-                      onOpen={onOpenCluster}
-                    />
-                  </div>
-                ) : (
-                  <p className="iv-idbox-empty">
-                    No clusters in this group yet.
-                  </p>
-                )}
-              </>
-            )}
-          </>
-        )}
+                  {unrelatedF && unrelatedF.count > 0 ? (
+                    <div className="iv-idcl-list">
+                      <SignalEvidenceCluster
+                        cluster={unrelatedF}
+                        onOpen={onOpenCluster}
+                      />
+                    </div>
+                  ) : (
+                    <p className="iv-idbox-empty">
+                      No clusters in this group yet.
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </section>
       </div>
 
       {/* ── right rail ── */}
@@ -3276,42 +3396,7 @@ function OverviewTab({ data, members, onGoToTab }) {
     onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onGoToTab(tab); } },
   });
 
-  // gauge helper (simple arc)
-  const Gauge = ({ pct, size = 120 }) => {
-    const p = Math.max(0, Math.min(100, pct || 0));
-    const r = size / 2 - 8;
-    const circ = Math.PI * r;
-    const dash = (p / 100) * circ;
-    const color =
-      p >= 70
-        ? "var(--success)"
-        : p >= 40
-          ? "var(--warn)"
-          : "var(--danger)";
-    return (
-      <svg className="iv-ov-gauge" width={size} height={size / 2 + 10} viewBox={`0 0 ${size} ${size / 2 + 10}`}>
-        <path
-          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
-          fill="none"
-          stroke="var(--sunken)"
-          strokeWidth="9"
-          strokeLinecap="round"
-        />
-        <path
-          d={`M 8 ${size / 2 + 2} A ${r} ${r} 0 0 1 ${size - 8} ${size / 2 + 2}`}
-          fill="none"
-          stroke={color}
-          strokeWidth="9"
-          strokeLinecap="round"
-          strokeDasharray={`${dash} ${circ}`}
-          style={{ transition: "stroke-dashoffset .6s var(--ease-out)" }}
-        />
-        <text x={size / 2} y={size / 2 - 4} textAnchor="middle" className="iv-ov-gauge-num">
-          {p}%
-        </text>
-      </svg>
-    );
-  };
+  // (the hand-rolled arc gauge was replaced by the shared segmented ArcMeter, 2026-07-22)
 
   return (
     <div className="iv-ov">
@@ -3425,7 +3510,7 @@ function OverviewTab({ data, members, onGoToTab }) {
             {/* CONFIDENCE */}
             <div className="iv-ov-rail-group iv-ov-rail-group--center">
               <span className="iv-eyebrow">CONFIDENCE</span>
-              <Gauge pct={data.confidence_pct} />
+              <ArcMeter value={data.confidence_pct || 0} max={100} display={`${Math.round(data.confidence_pct || 0)}%`} size={170} />
               <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
             </div>
 
@@ -4429,9 +4514,9 @@ function ValidateNodePanel({ node, graph, onClear }) {
   );
 }
 
-function ValidateTab({ data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated }) {
+function ValidateTab({ data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated, search = "" }) {
   // The Validate tab is now a pure Hypotheses view — correlations are embedded
   // within each hypothesis detail. The old 3-subtab layout (Graph / Correlations /
   // Hypotheses) is replaced by a flat list → detail navigation.
-  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} initialHypId={initialHypId} onOpenHypChange={onOpenHypChange} onInitiativeUpdated={onInitiativeUpdated} />;
+  return <HypothesesView iid={data.id} data={data} canEdit={canEdit} onNavigateDetail={onNavigateDetail} initialHypId={initialHypId} onOpenHypChange={onOpenHypChange} onInitiativeUpdated={onInitiativeUpdated} search={search} />;
 }

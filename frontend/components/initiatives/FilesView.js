@@ -193,7 +193,7 @@ function UpdateNotice({ applied, fileName, onDismiss }) {
   );
 }
 
-export default function FilesView({ iid, onInitiativeUpdated, onReload, onNavigateDetail }) {
+export default function FilesView({ iid, onInitiativeUpdated, onReload, onNavigateDetail, search = '' }) {
   const [files, setFiles] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [open, setOpen] = useState(null);     // a file → its Notion page
@@ -260,14 +260,19 @@ export default function FilesView({ iid, onInitiativeUpdated, onReload, onNaviga
 
   if (open) return <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}><NotionPage iid={iid} file={open} onDelete={onDelete} /></div>;
 
+  // the universal initiative search narrows the file list by name
+  const nq = search.trim().toLowerCase();
+  const shownFiles = files && nq ? files.filter((f) => (f.name || '').toLowerCase().includes(nq)) : files;
   const fileCount = files?.length || 0;
   const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);
 
   return (
-    <div className="fade-in">
-      <div className="block__head">
-        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Files</h3>
-        <span className="tab__count">{fileCount}</span>
+    <div className="fade-in iv-hyppanel">
+      <div className="iv-hyppanel-head">
+        <div className="iv-idblock-head-l">
+          <h3 className="iv-idblock-title">Files</h3>
+          <span className="iv-idblock-n">{fileCount}</span>
+        </div>
       </div>
 
       <div className="detail-grid">
@@ -304,9 +309,11 @@ export default function FilesView({ iid, onInitiativeUpdated, onReload, onNaviga
                 Attach a report, screenshot, spreadsheet or doc related to this investigation. Each becomes a readable page, and fresh findings update the initiative automatically.
               </EmptyState>
             )
+          ) : shownFiles.length === 0 ? (
+            <p className="iv-idbox-empty">No files match &ldquo;{search.trim()}&rdquo;.</p>
           ) : (
             <div className="col gap1">
-              {files.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
+              {shownFiles.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
             </div>
           )}
         </div>

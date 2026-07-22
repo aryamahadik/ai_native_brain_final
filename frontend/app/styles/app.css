@@ -420,7 +420,11 @@
    RESPONSIVE (--inbox-list-w, views.css), so the inset is computed from it: 236 rail + 20 gap + the list.
    (Was a hardcoded 624 = 236+368+20, which silently misaligned the moment the list width changed.) */
 /* inbox lost its 236px rail too — only the list column remains to clear. */
-.app[data-route="inbox"]       .topbar { padding-left:calc(20px + var(--inbox-list-w, 368px)); }
+/* INBOX HAS NO BREADCRUMB BAR (2026-07-22) — same call as live chat and calendar: it is a
+   self-contained split workspace (list + reader), the bar restated the section name the master
+   rail already highlights, and it cost 74px off the top of both columns. Hiding it also retires
+   the inset that had to track the list column's responsive width. */
+.app[data-route="inbox"] .topbar{ display:none; }
 /* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
 /* CALENDAR HAS NO BREADCRUMB BAR (2026-07-22), for the same reason live chat lost its: it is a
@@ -432,7 +436,6 @@
 .app[data-route="calendar"] .topbar{ display:none; }
 /* Integrations: only the Connect/Detail views carry a rail (the Brain tab has none),
    so pad the bar only when a .subnav is actually present in the main column. */
-.app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:256px; }
 /* Chat: only the SHELL topbar needs this inset (the thread panel rises over it). When the LEFT thread
    panel is collapsed there's no panel to clear → drop the inset. Gated on .panel-collapsed (the LEFT
    panel), NOT .rail-collapsed (the RIGHT context rail) — the old rule shifted the bar on the wrong toggle. */
@@ -488,7 +491,12 @@
 .app[data-route="calendar"] .cal-body > .cal-side {
   height:100%;
   min-height:0;
-  background:var(--bg);
+  /* NO `background:var(--bg)` here. It existed only to paint over the breadcrumb bar this rail
+     used to rise through; with the bar gone it did nothing but override the rail's own
+     `--parchment` tone with flat white — which is what left the calendar as three undivided
+     white planes (app frame · rail · grid) with the master panel dissolving into it.
+     The rail keeps its base tone, and this edge gives the master panel something to end against. */
+  border-right:1px solid var(--hairline);
 }
 /* (Storage's rail rule lived here. It was `height:var(--vh100)` pulled up by `-var(--topbar-h)`
    inside a card only `--shell-h` tall, so it overhung the card by `2*--frame-pad + 2px` and gave
@@ -501,9 +509,7 @@
   .app[data-route="pages"]       .topbar,
   .app[data-route="data"]        .topbar,
   .app[data-route="help"]        .topbar,
-  .app[data-route="inbox"]       .topbar,
   .app[data-route="chat"]        .topbar,
-  .app[data-route="integrations"] .main:has(.subnav) .topbar { padding-left:20px; }
   .app[data-route="products"]    .subnav,
   .app[data-route="initiatives"] .subnav,
   .app[data-route="launches"]    .subnav,
@@ -522,21 +528,14 @@
    the TopBar while the rest of the shell remained fully desktop. Keep the Integration rail as the
    intentional cut-through panel from 600px upward; actual narrow phones retain the stacked rule. */
 @media (min-width:600px){
-  /* Gated on an ACTUAL rail (2026-07-21): the catalog view's category rail was removed, and this
-     unconditional !important inset would otherwise shove its breadcrumb 256px into the page. The
-     DETAIL views still render .subnav (tab nav), so they keep the inset. */
-  .app[data-route="integrations"] .main:has(.subnav) .topbar{ padding-left:256px !important; }
+  /* Integrations has NO rail at all as of 2026-07-22 — the catalog's category rail went in the
+     July-21 pass, and the connection DETAIL rail (Overview · Events · Field mapping · …) became a
+     horizontal tab bar. So the breadcrumb inset and the rail's rise-over-the-bar rule are both
+     gone with it; the page runs full width from the card's edge. */
   .app[data-route="integrations"] .main{ overflow:hidden; }
   .app[data-route="integrations"] .integrations-layout,
   .app[data-route="integrations"] .integrations-layout__stage,
   .app[data-route="integrations"] .integrations-layout__pane{ overflow:visible; }
-  .app[data-route="integrations"] .integrations-subnav{
-    margin-top:calc(-1 * var(--topbar-h)) !important;
-    height:var(--vh100) !important;
-    min-height:0;
-    position:relative;
-    z-index:calc(var(--z-sticky, 200) + 1);
-  }
 }
 
 /* page header */

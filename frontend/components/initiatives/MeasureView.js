@@ -431,7 +431,7 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
 
           {/* lock bar — locks the WHOLE set (admins/managers only) */}
           {canAct && (
-            <div className="row between" style={{ marginTop: 16, padding: '14px 16px', border: '1px solid var(--hairline)', borderRadius: 8, alignItems: 'center' }}>
+            <div className="row between iv-me-lockbar">
               <div style={{ fontSize: 'var(--t-sm)', maxWidth: 460 }}>
                 <b className="strong">Lock {slots.length > 1 ? `these ${slots.length} metrics` : 'this'} as the baseline.</b> The values computed at investigation time
                 (north star {active.value_display}) become the immutable baselines, and Measure starts tracking how they move.
@@ -482,7 +482,7 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
 
             {/* resolve — admins/managers only */}
             {canAct && (
-            <div className="row between" style={{ marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
+            <div className="row between iv-me-resolve">
               <span className="eyebrow">Resolution</span>
               <div className="row gap2">
                 {['shipped', 'rolled_back', 'tracking'].map((s) => (

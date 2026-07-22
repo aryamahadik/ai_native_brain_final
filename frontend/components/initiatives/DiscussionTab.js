@@ -82,10 +82,12 @@ export default function DiscussionTab({ iid, initiative }) {
   }
 
   return (
-    <div className="fade-in col" style={{ gap: 0, height: '100%' }}>
-      <div className="block__head">
-        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Discussion</h3>
-        <span className="tab__count">{messages.length}</span>
+    <div className="fade-in col iv-hyppanel" style={{ gap: 0, height: '100%' }}>
+      <div className="iv-hyppanel-head">
+        <div className="iv-idblock-head-l">
+          <h3 className="iv-idblock-title">Discussion</h3>
+          <span className="iv-idblock-n">{messages.length}</span>
+        </div>
       </div>
 
       <div className="col gap3" style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>

@@ -5,8 +5,11 @@
    the header's horizontal inset (28px) makes every body left-align with the
    header. Also boxes the Overview cards into consistent hairline surfaces. */
 
+/* The tab body is now a sibling of the header CARD on the canvas, so it needs no outer
+   inset of its own — `.detail`'s padding places both. (It used to carry a 28px inset to
+   line up with a full-bleed header band that no longer exists.) */
 .detail .ig-dbody{
-  padding: 24px 28px 40px;   /* horizontal 28px matches .dhead's inset */
+  padding: 0 0 24px;
   max-width: none;           /* fill the full width — no right-side void */
   width: 100%;
 }
@@ -67,6 +70,98 @@
    viewports; the stats align to the right of the title cleanly */
 .detail .dhead__stats{
   flex: none;
+}
+
+/* ══ DETAIL HEADER (2026-07-22 — the rail is gone) ═══════════════════════════════
+   The connection tabs used to be eight rows in a 236px left rail. A whole column of
+   navigation for ONE record, which squeezed the content into a narrow strip between
+   that rail and the contextual rail on the right. They are horizontal tabs under the
+   header now — where a detail entity's tabs belong — and the page runs full width.  */
+
+/* THE HEADER IS A CARD. It used to sit bare on the canvas — a full-bleed band with a
+   hairline under it — while every piece of content below it lived in a rounded surface.
+   So the page began with the one element that wasn't on the grid. It is now the same
+   card as everything else: identity · vitals · tabs on one surface, with the body cards
+   under it, which is the section pattern the rest of the app already uses. */
+.detail{
+  padding: 2px 20px 24px;
+  gap: 16px;
+  /* `.detail` is a flex COLUMN inside `.ig-work`/`.main`, both of which clip (overflow:hidden).
+     Without this it can be squeezed below its content and its children shrink to fit — so the
+     column must be at least as tall as what is in it, and the scroll is left to `.ig-work > .grow`
+     where it belongs. */
+  min-height: min-content;
+}
+.detail .dhead{
+  /* flex:none — A HEADER MUST NEVER SHRINK. A flex child defaults to `flex-shrink:1`, so inside
+     this clipped column the header would give up height under pressure, and because it also clips
+     (below) the give would come out of its BOTTOM — silently eating the vitals strip and the tab
+     bar rather than scrolling them into reach. `overflow:hidden` is only here to clip the
+     full-bleed tab bar to the card's radius; pinning the height is what makes that safe. */
+  flex: none;
+  padding: 20px 24px 0;
+  background: var(--over);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  /* the tab bar inside carries no rule of its own — this is the single line under the tabs
+     (the two used to stack and draw a visible pair) */
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+}
+/* the body must not be squeezed either — it scrolls with the page, it does not compress */
+.detail .ig-dbody{ flex: none; }
+
+/* identity left · actions right, on one line (actions used to sit in a strip ABOVE
+   the title, so the page opened on buttons for a thing not yet named) */
+.detail .dhead__top{
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 20px; flex-wrap: wrap;
+}
+.detail .ig-actions{
+  display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
+}
+
+/* THE VITALS STRIP — the four facts you open a connection to check, given the full
+   width instead of being crushed into the header's right margin. */
+.detail .ig-vitals{
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px; margin-top: 20px;
+  border: 1px solid var(--hairline); border-radius: var(--r-lg);
+  background: var(--hairline);       /* the 1px gap becomes the divider */
+  overflow: hidden;
+}
+.detail .ig-vital{
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 13px 16px; background: var(--over); min-width: 0;
+}
+.detail .ig-vital__s{
+  font-size: var(--t-micro); color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.detail .ig-vital__l{
+  font-size: var(--t-2xs); font-weight: 600; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3);
+}
+.detail .ig-vital__v{
+  font-size: var(--t-h3); font-weight: 500; letter-spacing: -.02em; color: var(--text-strong);
+  line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.detail .ig-vital__v--accent{ color: var(--accent); }
+.detail .ig-vital__v--sm{ font-size: var(--t-lg); }
+.detail .ig-vital__v i{ font-style: normal; font-size: var(--t-sm); color: var(--text-3); }
+
+/* The tab bar runs to the card's edges and IS the header card's bottom edge — so its own
+   `border-bottom` is the single rule there, not one of two. */
+.detail .ig-tabs{
+  margin: 20px -24px 0;
+  padding: 0 24px;
+  border-bottom: 0;
+}
+@media (max-width: 980px){
+  .detail .ig-vitals{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detail .ig-tabs{ margin: 16px -18px 0; padding: 0 18px; overflow-x: auto; }
+  .detail{ padding: 2px 14px 20px; }
+  .detail .dhead{ padding: 18px 18px 0; }
 }
 
 @media (max-width: 980px){

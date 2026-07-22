@@ -749,7 +749,7 @@
 .ntag--danger{ color:var(--danger); }
 
 /* inbox shell — list + reading pane are TWO independent scroll regions */
-.inbox-split{ height:calc(var(--shell-h) - var(--topbar-h)); overflow:hidden; }
+.inbox-split{ height:var(--shell-h); overflow:hidden; }
 /* The notification list WIDTH is ONE variable so the TopBar's left inset (app.css) tracks it in step —
    they were independently hardcoded (368 here / 624 = 236+368+20 there), so changing one broke the other.
    RESPONSIVE: the full 368px when there's room (a wide screen is unchanged), shrinking on a smaller one so
@@ -766,10 +766,9 @@
    panels (236 + 368). The container must NOT clip for the upward escape, so overflow:visible
    here (overriding the base .inbox-split hidden). The list col has an opaque bg → covers the bar. */
 .app[data-route="inbox"] .inbox-split{ overflow:visible; }
-.app[data-route="inbox"] .inbox-list-col{
-  margin-top:calc(-1 * var(--topbar-h)); height:var(--vh100); min-height:0;
-  position:relative; z-index:calc(var(--z-sticky, 200) + 1);
-}
+/* No bar to rise over any more, so the list column sits in normal flow at full card height
+   (it used to be pulled up by -topbar-h and painted above the bar). */
+.app[data-route="inbox"] .inbox-list-col{ height:100%; min-height:0; }
 @media (max-width:900px){
   /* narrow: drop the list column back into normal flow (below the bar) so nothing clips */
   .app[data-route="inbox"] .inbox-list-col{ margin-top:0; height:100%; }
@@ -1523,8 +1522,11 @@
 .integrations-layout{ height:100%; }
 .integrations-layout__pane{ flex-direction:row; }
 .integration-connect-layout{ display:flex; flex:1 1 auto; min-height:0; overflow:visible; }
-.ig-work{ flex:1; min-height:0; align-items:stretch; overflow:hidden; }
-.ig-work > .grow{ min-width:0; min-height:0; overflow-y:auto; }
+/* `.ig-work` was a flex ROW: [detail rail | content]. The rail is gone (2026-07-22 — the
+   connection tabs are horizontal now), so it is a single column and the content owns the
+   scroll. Keeping `display:flex` + `align-items:stretch` makes the one child fill it. */
+.ig-work{ display:flex; flex:1; min-height:0; align-items:stretch; overflow:hidden; }
+.ig-work > .grow{ flex:1; min-width:0; min-height:0; overflow-y:auto; }
 /* Fixed 3-up grid so every category row fills edge-to-edge (categories top out at 3
    integrations, so 3 columns fill exactly — no sparse trailing cells / right-side void).
    Collapses to 2-up on smaller laptops, 1-up when very narrow. */
@@ -1656,6 +1658,9 @@
 /* normal width by default (like every section); widens only while scheduling/comparing */
 .subnav--cal{ width:236px; transition:width .18s var(--ease); }
 .subnav--cal.subnav--cal-wide{ width:364px; }
+/* (`.subnav--cal` is not rendered by CalendarPage — the rail is a bare `aside.cal-side` inside
+   `.cal-body`. Kept as-is for any other consumer; the live rail is styled by its own `.cal-side`
+   rule below plus the route rule in app.css.) */
 .subnav--cal .cal-side{ border-right:0; height:100%; flex:1 1 auto; background:transparent; }
 /* keep every round element a true circle regardless of flex/grid stretching */
 .cal-av,.cal-mini-cell,.cal-tg-date,.cal-cell-num,.cal-mw-av,.cal-dot,.cal-legend-dot,.cal-chip-dot,.cal-mw-dot{ aspect-ratio:1; flex:0 0 auto; }

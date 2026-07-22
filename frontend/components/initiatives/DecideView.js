@@ -694,7 +694,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
   );
 }
 
-export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, initialSolutionId = null, onOpenSolutionChange, onInitiativeUpdated, onGoToValidate }) {
+export default function DecideView({ iid, initiative, onGoToAct, canEdit = true, onNavigateDetail, initialSolutionId = null, onOpenSolutionChange, onInitiativeUpdated, onGoToValidate, search = "" }) {
   const [data, setData] = useState(null);   // null = loading
   const [err, setErr] = useState(null);
   const [detailId, setDetailId] = useState(null);
@@ -897,8 +897,11 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   }
 
   const anchoredId = initiative?.primary_hyp_id || anchoredHypothesis(initiative)?.id || null;
-  const candidates = sols.filter((s) => s.origin !== 'signal');
-  const proposed = sols.filter((s) => s.origin === 'signal');
+  // the universal initiative search narrows both lists by statement / id / detail
+  const nq = search.trim().toLowerCase();
+  const solHit = (x) => !nq || `${x.statement || ''} ${x.human_id || ''} ${x.detail || ''}`.toLowerCase().includes(nq);
+  const candidates = sols.filter((s) => s.origin !== 'signal').filter(solHit);
+  const proposed = sols.filter((s) => s.origin === 'signal').filter(solHit);
 
   return (
     <div className="fade-in">
@@ -914,13 +917,18 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
         </EmptyState>
       ) : (
         <>
-          <div className="block__head">
-            <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Solution candidates</h3>
-            <span className="tab__count">{candidates.length}</span>
+          {/* ONE panel per section — the h3 band used to float bare on the canvas above the
+              bordered list (the same bare-band defect fixed across Identify/Validate). */}
+          <section className="iv-hyppanel">
+          <div className="iv-hyppanel-head">
+            <div className="iv-idblock-head-l">
+              <h3 className="iv-idblock-title">Solution candidates</h3>
+              <span className="iv-idblock-n">{candidates.length}</span>
+            </div>
           </div>
 
           {candidates.length > 0 ? (
-            <div className="hyplist" style={{ marginBottom: 22 }}>
+            <div className="hyplist">
               {candidates.map((s, i) => (
                 <SolBlockRow key={s.id} sol={s} index={i}
                   pendingSignals={pending[s.id] || []}
@@ -943,18 +951,21 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
               ))}
             </div>
           ) : (
-            <p className="faint" style={{ ...xs, margin: '0 0 22px' }}>
+            <p className="iv-idbox-empty">
               Default solutions will appear here after the investigation generates them.
             </p>
           )}
+          </section>
 
           {proposed.length > 0 && (
-            <>
-              <div className="block__head">
-                <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Proposed new solutions</h3>
-                <span className="tab__count">{proposed.length}</span>
+            <section className="iv-hyppanel">
+              <div className="iv-hyppanel-head">
+                <div className="iv-idblock-head-l">
+                  <h3 className="iv-idblock-title">Proposed new solutions</h3>
+                  <span className="iv-idblock-n">{proposed.length}</span>
+                </div>
               </div>
-              <p className="faint" style={{ ...xs, margin: '-4px 0 14px' }}>
+              <p className="iv-idblock-sub">
                 Signal-born solution clusters carried from Validate. Accept signals to add Act tasks, or open the solution for detail.
               </p>
               <div className="hyplist">
@@ -970,7 +981,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                     canAccept={!!s.is_current} canEdit={canEdit} />
                 ))}
               </div>
-            </>
+            </section>
           )}
 
           {unassignedReviews.length > 0 && (

@@ -3,7 +3,6 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import './integrations.css';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
-import IntegrationsSubnav from './IntegrationsSubnav';
 import { EventsTab, LogsTab, WebhooksTab, PermissionsTab, SettingsTab } from './DetailTabs';
 import {
   getCatalog, getIntegrationDetail, getStreamFields,
@@ -14,7 +13,7 @@ import { listProducts, createProduct, setProductIntegration } from '@/lib/produc
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
-  Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
+  Search, Input, Spinner, Skeleton, EmptyState, Icon, Tabs, useMenu, useToast,
 } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 
@@ -462,12 +461,18 @@ function AddProductModal({ products, integrationName, isAdded, onAdd, onCreate, 
 }
 
 // header overflow "…" menu — atmos Menu popover
-function OverflowMenu({ onEditCreds, onEditFields, onPurge }) {
+/* Disconnect moved IN here. It was a standalone red "Disconnect" button sitting in the action
+   row next to Sync/Test/Pause — the most destructive control on the page given the same weight
+   and the same reach as the one you press every day. It belongs with the other rare, careful
+   actions, at the bottom of the menu, marked danger. */
+function OverflowMenu({ onEditCreds, onEditFields, onPurge, onDisconnect }) {
   const openMenu = useMenu();
   const open = (e) => openMenu(e.currentTarget, [
     { label: 'Edit credentials', icon: 'edit', onClick: onEditCreds },
     { label: 'Edit field mapping', icon: 'link', onClick: onEditFields },
+    { sep: true },
     { label: 'Purge synced data', icon: 'trash', danger: true, onClick: onPurge },
+    ...(onDisconnect ? [{ label: 'Disconnect', icon: 'plug', danger: true, onClick: onDisconnect }] : []),
   ]);
   return <IconButton icon="dots" onClick={open} aria-label="More actions" title="More actions" />;
 }
@@ -616,8 +621,7 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
   }, [slug, toast, reload]);
 
   if (!detail) return (
-    <div className="row ig-work">
-      <IntegrationsSubnav mode="detail" detailName="…" detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} />
+    <div className="ig-work">
       <div className="view__pad view__pad--wide grow">
         <Skeleton height={132} style={{ marginBottom: 16 }} />
         <div className="detail-grid"><Skeleton height={420} /><Skeleton height={540} /></div>
@@ -651,34 +655,13 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
     : <button key={label} className="ig-rail" onClick={() => toast('No documentation link for this source', 'err')}><Icon name="file" size={14} /><span>{label}</span><Icon name="arrowR" size={12} /></button>);
 
   return (
-    <div className="row ig-work">
-      <IntegrationsSubnav mode="detail" detailName={detail.name} detailTabs={DETAIL_TABS} tab={tab} onTab={setTab} />
+    <div className="ig-work">
       <div className={`detail fade-in grow${tab === 'Field mapping' ? ' ig-detail--fm' : ''}`}>
-      {/* ── header banner (`.dhead`) ────────────────────────────────────────── */}
+      {/* ── HEADER ───────────────────────────────────────────────────────────
+          One row: WHO this is on the left, WHAT YOU CAN DO on the right. The actions
+          used to sit in a strip ABOVE the title, so the first thing on the page was a
+          row of buttons for a connection you hadn't been told the name of yet. */}
       <div className="dhead">
-        <div className="row between" style={{ marginBottom: 16, gap: 14, flexWrap: 'wrap' }}>
-          <div className="ig-actions">
-            {!connected ? (
-              <>
-                <Button variant="accent" size="sm" icon="plug" onClick={() => setShowConnect(true)}>Connect</Button>
-                <Button size="sm" onClick={() => setShowConnect(true)}>Setup guide</Button>
-              </>
-            ) : (
-              <>
-                <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={doSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
-                <Button size="sm" icon="activity" onClick={doTest} disabled={testing || !cinfo.has_credentials}>{testing ? 'Testing…' : 'Test sync'}</Button>
-                <Button size="sm" className={paused ? 'btn--on' : undefined} icon="clock" onClick={() => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); }}>{paused ? 'Resume' : 'Pause'}</Button>
-                <OverflowMenu
-                  onEditCreds={() => setShowConnect(true)}
-                  onEditFields={() => setTab('Field mapping')}
-                  onPurge={() => setConfirm({ kind: 'purge' })}
-                />
-                <Button variant="ghost" size="sm" className="ig-danger" onClick={() => setConfirm({ kind: 'disconnect' })} disabled={busyAction}>Disconnect</Button>
-              </>
-            )}
-          </div>
-        </div>
-
         <div className="dhead__top">
           <div className="dhead__title">
             <div className="eyebrow">{(detail.category || titleCase(slug)).toUpperCase()}</div>
@@ -694,29 +677,61 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
               {(endpoint || detail.dlt_source) && <Chip mono>{detail.dlt_source}{endpoint}</Chip>}
             </div>
           </div>
-          <div className="dhead__stats">
-            <div className="dstat"><span className="dstat__l">Records</span><span className="dstat__v" style={{ color: 'var(--accent)' }}>{fmt(totalRecords)}</span></div>
-            <div className="dstat"><span className="dstat__l">Streams</span><span className="dstat__v">{enabledCount} / {detail.streams.length}</span></div>
-            <div className="dstat"><span className="dstat__l">Uptime 30d</span><span className="dstat__v">{uptime == null ? '' : `${uptime.toFixed(1)}%`}</span></div>
+          <div className="ig-actions">
+            {!connected ? (
+              <>
+                <Button variant="accent" size="sm" icon="plug" onClick={() => setShowConnect(true)}>Connect</Button>
+                <Button size="sm" onClick={() => setShowConnect(true)}>Setup guide</Button>
+              </>
+            ) : (
+              <>
+                <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={doSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
+                <Button size="sm" icon="activity" onClick={doTest} disabled={testing || !cinfo.has_credentials}>{testing ? 'Testing…' : 'Test sync'}</Button>
+                <Button size="sm" className={paused ? 'btn--on' : undefined} icon="clock" onClick={() => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); }}>{paused ? 'Resume' : 'Pause'}</Button>
+                <OverflowMenu
+                  onEditCreds={() => setShowConnect(true)}
+                  onEditFields={() => setTab('Field mapping')}
+                  onPurge={() => setConfirm({ kind: 'purge' })}
+                  onDisconnect={() => setConfirm({ kind: 'disconnect' })}
+                />
+              </>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* tab nav lives in the subnav rail (IntegrationsSubnav, "Connection" group) —
-          matches the reference, which has no separate in-content tab bar. */}
+        {/* THE VITALS — a full-width strip, not three numbers crushed into the header's
+            right margin. These are the four facts you open a connection to check. */}
+        <div className="ig-vitals">
+          <div className="ig-vital"><span className="ig-vital__l">Records</span><span className="ig-vital__v ig-vital__v--accent">{fmt(totalRecords)}</span><span className="ig-vital__s">total ingested</span></div>
+          <div className="ig-vital"><span className="ig-vital__l">Events today</span><span className="ig-vital__v">{fmt(eventsToday)}</span><span className="ig-vital__s">since midnight</span></div>
+          <div className="ig-vital"><span className="ig-vital__l">Streams</span><span className="ig-vital__v">{enabledCount} <i>/ {detail.streams.length}</i></span><span className="ig-vital__s">enabled</span></div>
+          <div className="ig-vital"><span className="ig-vital__l">Uptime 30d</span><span className="ig-vital__v">{uptime == null ? '—' : `${uptime.toFixed(1)}%`}</span><span className="ig-vital__s">{realRuns.length ? `${realRuns.length} runs` : 'no runs yet'}</span></div>
+          <div className="ig-vital">
+            <span className="ig-vital__l">Sync</span>
+            <span className="ig-vital__v ig-vital__v--sm">{!connected ? 'Not connected' : paused ? 'Paused' : 'Live'}</span>
+            <span className="ig-vital__s">{cinfo.last_sync_at ? `last ${rel(cinfo.last_sync_at)}` : 'never synced'}</span>
+          </div>
+        </div>
+
+        {/* ── TABS ─────────────────────────────────────────────────────────────
+            Horizontal, under the header, where a detail entity's tabs belong — and
+            where every other detail screen in the product (and outside it) puts them.
+            They were eight rows in a 236px left rail, which spent a whole column on
+            navigation for ONE record and pushed the content into a narrow middle
+            strip between that rail and the contextual rail on the right. */}
+        <Tabs className="ig-tabs" value={tab} onChange={setTab}
+          tabs={DETAIL_TABS.map((t) => ({ value: t, label: t }))} />
+      </div>
 
       {/* ── OVERVIEW ──────────────────────────────────────────────────────── */}
       {tab === 'Overview' && (
         <div className="dbody ig-dbody">
         <div className="detail-grid">
           <div className="col ig-pagecard" style={{ gap: 0, minWidth: 0 }}>
-            <div className="kpis" style={{ marginBottom: 4 }}>
-              <div className="kpi"><span className="kpi__l">Last sync</span><span className="kpi__v">{dateShort(cinfo.last_sync_at) || '—'}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{cinfo.last_sync_at ? dateTime(cinfo.last_sync_at) : 'never synced'}</span></div>
-              <div className="kpi"><span className="kpi__l">Events today</span><span className="kpi__v kpi__v--accent">{fmt(eventsToday)}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>ingested</span></div>
-              <div className="kpi"><span className="kpi__l">Uptime 30d</span><span className="kpi__v">{uptime == null ? '—' : `${uptime.toFixed(1)}%`}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>availability</span></div>
-              <div className="kpi"><span className="kpi__l">Sync state</span><span className="kpi__v">{paused ? 'Paused' : 'Live'}</span><span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{connected ? `auto-sync ${interval === 'off' ? 'manual' : interval}` : 'not connected'}</span></div>
-            </div>
-
+            {/* The Overview KPI row lived here and is GONE. The header's vitals strip now carries
+                the same measures full-width, and three of these four (Last sync, Uptime, Events
+                today) were repeated verbatim a few hundred pixels below it — the page stated the
+                connection's health twice before saying anything about it once. */}
             <div className="block">
               <div className="block__head"><div className="eyebrow">ABOUT THIS CONNECTION</div></div>
               <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 14, maxWidth: 640 }}>{detail.description || 'No description provided for this source.'}</p>
@@ -749,13 +764,11 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
           </div>
 
           <div className="drail drail--boxed">
-            <div className="drail__card">
-              <span className="eyebrow">QUICK ACTIONS</span>
-              <button className="ig-rail" onClick={doTest} disabled={!cinfo.has_credentials}><Icon name="activity" size={14} /><span>Send test event</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={() => setTab('Field mapping')}><Icon name="link" size={14} /><span>Edit field mapping</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={doSync} disabled={syncing}><Icon name="bolt" size={14} /><span>Sync now</span><Icon name="arrowR" size={12} /></button>
-              <button className="ig-rail" onClick={() => setTab('Logs')}><Icon name="activity" size={14} /><span>Live event stream</span><Icon name="arrowR" size={12} /></button>
-            </div>
+            {/* The QUICK ACTIONS card is gone. It existed because the tabs were buried in a left
+                rail, so "Edit field mapping" and "Live event stream" needed a shortcut — they are
+                two of the eight tabs now sitting in plain sight at the top of the page. The other
+                two (Sync now, Send test event) are the header's primary buttons. Every item on it
+                was a second route to something already one click away. */}
             <div className="drail__card">
               <span className="eyebrow">PRODUCT ACCESS</span>
               <div className="tk-prop" style={{ minHeight: 34 }}>

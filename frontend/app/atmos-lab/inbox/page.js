@@ -90,13 +90,21 @@ export default function InboxPreview() {
   }
   return (
     <AtmosProvider>
-      <div >
+      {/* Mounted inside the REAL shell chrome (.app > .main > .view) — Inbox is a full-height
+          split workspace whose layout depends on it, and it renders no breadcrumb bar now, so
+          the height it claims has to be checked against the actual card. */}
+      <div className="app atmos-app" data-route="inbox" data-collapsed="0">
+        <main className="main">
+          <div className="topbar"><div className="crumb">Inbox</div><div className="topbar__slot" id="atmos-topbar-slot" /></div>
+          <div className="view">
         <InboxPage
           onOpenInitiative={() => {}}
           onOpenCalendar={() => {}}
           onOpenLiveChat={() => {}}
           onNavigate={() => {}}
         />
+          </div>
+        </main>
       </div>
     </AtmosProvider>
   );

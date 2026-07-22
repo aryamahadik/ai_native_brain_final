@@ -2174,17 +2174,49 @@ html[data-theme="dark"] .iv-pill--rose {
 .iv-back:hover {
     color: var(--ink);
 }
-/* ── Detail header — app2 dhead (back · name · specStrip metastrip · dstat stats) ── */
-.iv-dh {
-    padding-bottom: 18px;
-    border-bottom: 1px solid var(--a2-hairline);
-    margin-bottom: 22px;
+/* ══ DETAIL HEADER — ONE CARD (2026-07-22) ═══════════════════════════════════════
+   identity · vitals strip · phase nav on a single rounded surface — the same fix the
+   integration detail got (.detail .dhead). The header used to be a bare band with a
+   hairline under it while every panel below sat on a rounded card, so the page opened
+   on the one element that wasn't on the grid. Owner/Reporter moved out of the meta
+   strip (which is what wrapped it onto a second line) to their own block on the right;
+   the four stats became a full-width divided VITALS strip instead of four numbers
+   crushed into the header's right margin. */
+.iv-dhcard {
+    /* flex:none — .iv-detail-main is a flex COLUMN; a header must never shrink */
+    flex: none;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 16px 22px 0;
+    margin-bottom: var(--s4);
+    overflow: hidden;              /* clips the full-bleed nav row to the card radius */
 }
+.iv-dh { padding: 0; border: 0; margin: 0; }
 .iv-dh-top {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 18px;
+    gap: 18px 28px;
+    flex-wrap: wrap;
+}
+/* eyebrow: record code + kind — the code used to be a chip inside the meta strip */
+.iv-dh-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.iv-dh-code { color: var(--accent); font-weight: 650; letter-spacing: .08em; }
+.iv-dh-eyebrow-sep {
+    width: 3px; height: 3px; border-radius: 50%;
+    background: var(--frame); flex: none;
+}
+/* Owner · Reporter — quiet bordered chips on the header's right */
+.iv-dh-people {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
     flex-wrap: wrap;
 }
 .iv-dh-title-col {
@@ -2270,91 +2302,125 @@ html[data-theme="dark"] .iv-pill--rose {
 .iv-ms-bars--medium i.on { background: var(--accent); }
 .iv-ms-bars--high i.on { background: var(--a2-danger); }
 .iv-ms-impact.iv-ms-impact--high { color: var(--a2-text-strong); font-weight: 500; }
+/* Owner / Reporter — QUIET people chips (avatar + stacked micro-label/name, no box:
+   two bordered pills next to a bordered stat grid was frame overload) */
 .iv-ms-owner {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 3px 5px;
-    margin: -3px -5px;
-    border-radius: var(--a2-r-sm);
+    gap: 9px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: var(--r);
+    background: none;
 }
-.iv-ms-owner-txt { display: flex; flex-direction: column; line-height: 1.05; }
+.iv-ms-owner-txt { display: flex; flex-direction: column; gap: 2px; line-height: 1.05; }
 .iv-ms-owner-k {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 8px;
+    font-size: var(--t-micro);
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.11em;
-    color: var(--a2-text3);
+    letter-spacing: 0.09em;
+    color: var(--text-3);
 }
-.iv-ms-owner-n { font-size: var(--a2-t-sm); color: var(--a2-text); font-weight: 500; }
+.iv-ms-owner-n { font-size: var(--t-sm); color: var(--text-strong); font-weight: 500; white-space: nowrap; }
 /* clickable Owner chip in the detail header (owner/reporter/admin can change the owner) */
 button.iv-ms-owner--btn {
-    background: none;
-    border: 1px solid transparent;
-    border-radius: var(--a2-r-sm, 6px);
     cursor: pointer;
     font: inherit;
     color: inherit;
-    gap: 7px;
+    transition: background var(--d1) var(--ease), border-color var(--d1) var(--ease);
 }
 button.iv-ms-owner--btn:hover {
-    border-color: var(--a2-line, var(--line));
-    background: color-mix(in oklab, var(--a2-canvas, var(--canvas)), var(--a2-text, var(--ink)) 5%);
+    border-color: var(--hairline);
+    background: var(--hover-2);
 }
-button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent)); }
+button.iv-ms-owner--btn > svg { color: var(--text-3); }
 /* identity-confirmation modal body (avatar + who + note) */
 .iv-idconfirm { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 4px 0 2px; }
 .iv-idconfirm-who { display: flex; flex-direction: column; gap: 2px; }
 .iv-idconfirm-name { font-size: var(--a2-t-lg, 17px); font-weight: 650; color: var(--a2-text, var(--ink)); }
 .iv-idconfirm-email { font-size: var(--a2-t-sm, 13px); color: var(--a2-text3, var(--ink-3)); font-family: var(--a2-mono, var(--font-mono)); }
 .iv-idconfirm-note { font-size: var(--a2-t-sm, 13px); color: var(--a2-text2, var(--ink-2)); line-height: 1.5; margin: 4px 0 0; max-width: 340px; }
-.iv-dh-stats { display: flex; align-items: stretch; gap: 0; flex: none; }
-.iv-dstat {
-    padding: 0 18px;
+/* ── THE VITALS ROW — Signals · Confidence · Phase · Mode. QUIET, not boxed: the first
+   cut framed this as a bordered grid inside the bordered card above a bordered nav —
+   three nested frames read as chaos. Now one hairline separates it from the identity
+   row and thin hairlines divide the cells; the card is the only box. ── */
+.iv-vitals {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--hairline);
+}
+.iv-vital {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    justify-content: center;
-    border: 0;
-    border-left: 1px solid var(--a2-hairline);
+    padding: 2px 22px 4px;
     background: none;
+    min-width: 0;
+    border: 0;
+    border-left: 1px solid var(--hairline);
     text-align: left;
 }
-.iv-dstat:first-child { border-left: 0; padding-left: 0; }
-.iv-dstat--link {
-    cursor: pointer;
-    border-radius: var(--a2-r-sm);
-    transition: background var(--a2-d1) var(--a2-ease);
-}
-.iv-dstat--link:hover { background: var(--a2-hover2); }
-.iv-dstat--link .iv-dstat-l svg { opacity: 0; transition: opacity var(--a2-d1) var(--a2-ease); }
-.iv-dstat--link:hover .iv-dstat-l svg { opacity: 0.6; }
-.iv-dstat-l {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 9px;
+.iv-vital:first-child { border-left: 0; padding-left: 0; }
+.iv-vital__l {
+    font-size: var(--t-2xs);
+    font-weight: 600;
+    letter-spacing: .08em;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--a2-text3);
+    color: var(--text-3);
+}
+.iv-vital__v {
+    font-size: var(--t-h3);
+    font-weight: 500;
+    letter-spacing: -.02em;
+    color: var(--text-strong);
+    line-height: 1.1;
+    font-feature-settings: "tnum" 1;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.iv-vital__v--accent { color: var(--accent); }
+.iv-vital__v--sm { font-size: var(--t-lg); }
+.iv-vital__v--mode { display: inline-flex; align-items: center; gap: 7px; }
+.iv-vital__s {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    font-size: var(--t-micro);
+    color: var(--text-3);
+    min-height: 12px;
+    overflow: hidden; white-space: nowrap;
 }
-.iv-dstat-v {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 18px;
-    font-weight: 500;
-    color: var(--a2-text-strong);
-    font-feature-settings: "tnum" 1;
-    line-height: 1;
+/* the Signals cell is a real link into Identify */
+button.iv-vital--link {
+    cursor: pointer;
+    font: inherit;
+    border-radius: var(--r-sm);
+    transition: background var(--d1) var(--ease);
 }
-.iv-dstat-v--accent { color: var(--accent); }
-.iv-dstat-v--ladder { margin-top: 3px; }
-.iv-dstat-v--mode {
-    font-size: var(--t-xs);
-    font-weight: 500;
-    line-height: 1.2;
-    letter-spacing: .01em;
-    white-space: nowrap;
+button.iv-vital--link:hover { background: var(--hover-2); }
+button.iv-vital--link:first-child { padding-left: 10px; margin-left: -10px; }
+button.iv-vital--link .iv-vital__s svg { opacity: 0; transition: opacity var(--d1) var(--ease); }
+button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
+/* thin confidence meter under the % */
+.iv-vital__meter {
+    width: 100%;
+    max-width: 120px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--fill-2);
+    overflow: hidden;
+}
+.iv-vital__meter i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent);
+}
+@media (max-width: 980px) {
+    .iv-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .iv-dhcard { padding: 16px 16px 0; }
+    .iv-dhcard > .iv-nav { margin: 14px -16px 0; }
 }
 
 /* Decide: a strict four-column decision receipt.  It deliberately uses one type scale per role so
@@ -2529,12 +2595,6 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 }
 
 /* block heads (Signal clusters / Captured signals) */
-.iv-idblock-head {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin-bottom: 6px;
-}
 .iv-idblock-title {
     display: inline-flex;
     align-items: center;
@@ -2564,10 +2624,6 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     color: var(--ink-2);
     font-weight: 600;
 }
-.iv-idblock-head:not(:first-child) {
-    margin-top: var(--s-6);
-}
-
 /* signal cluster cards */
 .iv-idcl-list {
     display: flex;
@@ -2672,10 +2728,83 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     margin-bottom: 0;
 }
 
-/* ── cluster filter toggle (Solutions & tasks / Statements) ── */
-.iv-idblock-head--space {
-    justify-content: space-between;
+/* ── THE CLUSTERS PANEL (2026-07-22) — head (title · count · scope · one Filter dropdown)
+   + explainer + groups on ONE surface. Replaces the two stacked segmented pill bands
+   (Pre/Post + Solutions/Statements), which now live inside the head's SectionFilter —
+   the platform filter pattern (Inbox / Team / My tasks). ── */
+.iv-idpanel {
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 16px 18px 18px;
+    margin-bottom: var(--s5);
 }
+.iv-idpanel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+/* what the current filter resolves to, said in words next to the count */
+.iv-idpanel-scope {
+    font-size: var(--t-2xs);
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-pill);
+    padding: 2.5px 8px;
+    white-space: nowrap;
+}
+/* internal group heads divide the panel with hairlines instead of floating between cards */
+.iv-idpanel-sec {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-top: 1px solid var(--hairline);
+    margin-top: 16px;
+    padding-top: 14px;
+    margin-bottom: 9px;
+}
+.iv-idblock-title--sub { font-size: var(--t-lg); }
+.iv-idpanel .iv-idcl-list { margin-bottom: 0; }
+.iv-idpanel .iv-idbox-empty,
+.iv-hyppanel .iv-idbox-empty { margin: 0; padding: 8px 2px 2px; }
+.iv-idpanel .iv-idblock-sub { margin-bottom: 12px; }
+
+/* ── Validate — the hypotheses list on the same panel treatment ── */
+.iv-hyppanel {
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 16px 18px 18px;
+    margin-bottom: var(--s5);
+}
+.iv-hyppanel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+.iv-hyppanel .iv-idblock-sub { margin-bottom: 12px; }
+/* the "Unrelated signals" disclosure — a real card, not a lone list row floating on the page.
+   COMPOUND selector (.hyprow.iv-unrelbox) + pseudo-class overrides at (0,3,0): the element keeps
+   the .hyprow class, and app.css's .hyprow:hover / .hyprow:last-child are (0,2,0) — a bare
+   .iv-unrelbox (0,1,0) would lose its bottom border to :last-child and tint on hover. */
+.hyprow.iv-unrelbox {
+    flex-direction: column;
+    align-items: stretch;
+    cursor: default;
+    background: var(--bg-elev);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    margin-top: var(--s3);
+}
+.hyprow.iv-unrelbox:hover { background: var(--bg-elev); }
+.hyprow.iv-unrelbox:last-child { border-bottom: 1px solid var(--hairline); }
 .iv-idblock-head-l {
     display: flex;
     align-items: center;
@@ -2695,49 +2824,8 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     padding: 14px 2px;
     margin: 0 0 var(--s-5);
 }
-.iv-clsfilter {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--r-pill);
-    overflow: hidden;
-    background: var(--canvas);
-    flex: none;
-}
-.iv-clsfilter-btn {
-    border: 0;
-    background: transparent;
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--ink-3);
-    padding: 5px 12px;
-    cursor: pointer;
-    white-space: nowrap;
-    line-height: 1.2;
-    transition:
-        background 0.12s,
-        color 0.12s;
-}
-.iv-clsfilter-btn:hover {
-    background: var(--pearl);
-    color: var(--ink);
-}
-.iv-clsfilter-btn.on {
-    background: var(--ink);
-    color: var(--canvas);
-}
-[data-theme="dark"] .iv-clsfilter-btn.on {
-    background: var(--ink-2);
-}
-.iv-clsfilter-btn:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-}
-.iv-clsfilter-btn:disabled:hover {
-    background: transparent;
-    color: var(--ink-3);
-}
+/* (.iv-clsfilter — the segmented pill toggles — was removed 2026-07-22: both toggles fold
+   into the clusters panel's single SectionFilter dropdown.) */
 
 /* cluster card — badges row (TO VALIDATE chip + impact badge) */
 .iv-idcl-badges {
@@ -3394,14 +3482,19 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
 }
 
 /* ── cluster records (full-width data table + drawer) ── */
+/* the records drill-in sits on the same panel surface as every other tab section */
 .iv-records {
     width: 100%;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 16px 18px 18px;
 }
 .iv-records-head {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    margin-bottom: var(--s-5);
+    margin-bottom: var(--s3);
 }
 .iv-records-title {
     display: flex;
@@ -9486,510 +9579,58 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     background: transparent;
 }
 
-/* ── Measure tab (iv-ms-*): the North-Star metric math + lock + growth ─────────────── */
-.iv-ms {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    /* bottom gutter supplied by .iv-detail-main (var(--s-8)); the old 40px bottom pad
-       stacked on top of it → a tiny phantom scroll of empty space */
-    padding: 4px 2px 0;
+/* (The old Measure-tab iv-ms-* block — ~500 lines — was deleted 2026-07-22: MeasureView was
+   restyled onto the app3 block/block--box language and uses ZERO iv-ms classes; the block
+   only shadowed the detail-header metastrip, which shares the iv-ms- prefix.) */
+
+/* ── ArcMeter — the segmented half-arc confidence meter (violet→gold ramp) ── */
+.iv-arcmeter {
+    margin: 6px auto 0;
+    text-align: center;
 }
-.iv-ms-ic {
-    flex: none;
+.iv-arcmeter svg { display: block; margin: 0 auto; }
+.iv-arcmeter__num {
+    margin-top: -38px;
+    font-size: 27px;
+    font-weight: 550;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: var(--text-strong);
+    font-feature-settings: "tnum" 1;
 }
-.iv-ms-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
+.iv-arcmeter__unit {
+    margin-top: 3px;
+    font-size: var(--t-2xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+.iv-arcmeter__cap {
+    margin-top: 7px;
+    font-size: var(--t-micro);
+    color: var(--text-3);
+}
+
+/* ── Measure tab (iv-me-*) — the two bare control bands, put on real surfaces ── */
+.iv-me-lockbar {
+    align-items: center;
     gap: 14px;
-}
-.iv-ms-eyebrow {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--ink-4);
-    margin-bottom: 4px;
-}
-.iv-ms-title {
-    font-family: var(--font-display);
-    font-size: 22px;
-    font-weight: 600;
-    color: var(--ink);
-    margin: 0;
-    line-height: 1.2;
-}
-.iv-ms-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    padding: 4px 10px;
-    border-radius: var(--r-pill, 999px);
-    border: 1px solid
-        color-mix(in srgb, var(--c, var(--ink-4)) 40%, transparent);
-    color: var(--c, var(--ink-3));
-    background: color-mix(in srgb, var(--c, var(--ink-4)) 8%, transparent);
-    white-space: nowrap;
-}
-.iv-ms-status--cand {
-    --c: #b8862f;
-}
-
-/* the math card */
-.iv-ms-math {
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--r-md);
-    background: var(--pearl);
-    padding: 18px 18px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-.iv-ms-math-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-.iv-ms-math-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--font-display);
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--ink);
-}
-.iv-ms-bigval {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--font-display);
-    font-size: 30px;
-    font-weight: 600;
-    color: #2f9e6b;
-    line-height: 1;
-}
-.iv-ms-bigval.lower {
-    color: #c0492b;
-}
-.iv-ms-def {
-    font-size: var(--t-sm);
-    color: var(--ink-3);
-    margin: 0;
-}
-.iv-ms-formula {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    background: var(--canvas);
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-xs);
-    padding: 10px 12px;
-    color: var(--ink-2);
-    overflow-x: auto;
-}
-.iv-ms-formula code {
-    white-space: nowrap;
-}
-
-.iv-ms-sides {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-}
-@media (max-width: 640px) {
-    .iv-ms-sides {
-        grid-template-columns: 1fr;
-    }
-}
-.iv-ms-side {
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-sm);
-    padding: 10px 12px;
-    background: var(--canvas);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-.iv-ms-side--muted {
-    opacity: 0.8;
-}
-.iv-ms-side-top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-}
-.iv-ms-side-top span {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-4);
-}
-.iv-ms-side-top b {
-    font-family: var(--font-display);
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--ink);
-}
-.iv-ms-side-ev {
-    font-size: var(--t-xs);
-    color: var(--ink-3);
-}
-
-.iv-ms-receipt {
-    margin-top: 2px;
-}
-.iv-ms-receipt-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    color: var(--ink-4);
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding: 2px 0;
-}
-.iv-ms-receipt-btn:hover {
-    color: var(--accent);
-}
-.iv-ms-receipt-body {
-    margin-top: 6px;
-    padding: 8px 10px;
-    border: 1px dashed var(--hairline-strong);
-    border-radius: var(--r-xs);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-.iv-ms-kv {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 11px;
-}
-.iv-ms-kv span {
-    color: var(--ink-4);
-    font-family: var(--font-mono);
-}
-.iv-ms-kv b {
-    color: var(--ink-2);
-    font-weight: 500;
-    word-break: break-word;
-    text-align: right;
-}
-.iv-ms-rows {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 4px;
-}
-.iv-ms-chip {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 2px 7px;
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--r-pill, 999px);
-    color: var(--ink-3);
-}
-.iv-ms-chip b {
-    color: var(--ink);
-    font-weight: 600;
-}
-
-.iv-ms-why {
-    border-left: 2px solid var(--accent-weak-line);
-    padding-left: 12px;
-}
-.iv-ms-why-lbl {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-4);
-    margin-bottom: 3px;
-}
-.iv-ms-why p {
-    font-size: var(--t-sm);
-    color: var(--ink-2);
-    margin: 0;
-    line-height: 1.5;
-}
-
-.iv-ms-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 2px;
-}
-.iv-ms-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 2px 9px;
-    border-radius: var(--r-pill, 999px);
-    border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
-    color: var(--c);
-    background: color-mix(in srgb, var(--c) 9%, transparent);
-    text-transform: capitalize;
-}
-.iv-ms-tag {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 2px 8px;
-    border-radius: var(--r-pill, 999px);
-    border: 1px solid var(--hairline-strong);
-    color: var(--ink-4);
-}
-.iv-ms-tag--warn {
-    color: #b8862f;
-    border-color: color-mix(in srgb, #b8862f 45%, transparent);
-}
-
-/* lock bar */
-.iv-ms-lockbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    margin-top: 16px;
     padding: 14px 16px;
-    border: 1px solid var(--accent-weak-line);
-    background: var(--accent-weak);
-    border-radius: var(--r-md);
-    flex-wrap: wrap;
-}
-.iv-ms-lockbar-text {
-    font-size: var(--t-sm);
-    color: var(--ink-2);
-    flex: 1;
-    min-width: 220px;
-}
-.iv-ms-lockbar-text b {
-    color: var(--ink);
-}
-
-.iv-ms-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--t-sm);
-    font-weight: 500;
-    padding: 7px 13px;
-    border-radius: 7px;
-    border: 1px solid var(--hairline-strong);
-    background: var(--canvas);
-    color: var(--ink-2);
-    cursor: pointer;
-    transition: all var(--dur-1) var(--ease);
-    white-space: nowrap;
-}
-.iv-ms-btn:hover:not(:disabled) {
-    border-color: var(--accent);
-    color: var(--accent);
-}
-.iv-ms-btn:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
-.iv-ms-btn--primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-}
-.iv-ms-btn--primary:hover:not(:disabled) {
-    background: var(--accent-bright, var(--accent));
-    color: #fff;
-    filter: brightness(1.05);
-}
-
-/* stats */
-.iv-ms-stats {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-}
-@media (max-width: 640px) {
-    .iv-ms-stats {
-        grid-template-columns: 1fr;
-    }
-}
-.iv-ms-stat {
+    background: var(--over);
     border: 1px solid var(--hairline);
-    border-radius: var(--r-md);
-    padding: 14px 16px;
-    background: var(--pearl);
+    border-radius: var(--r-lg);
 }
-.iv-ms-stat--muted {
-    opacity: 0.75;
-}
-.iv-ms-stat-lbl {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-4);
-}
-.iv-ms-stat-val {
-    font-family: var(--font-display);
-    font-size: 28px;
-    font-weight: 600;
-    color: var(--ink);
-    margin: 4px 0 2px;
-    line-height: 1;
-}
-.iv-ms-stat-sub {
-    font-size: var(--t-xs);
-    color: var(--ink-4);
-}
-
-/* trend card */
-.iv-ms-card {
-    border: 1px solid var(--hairline-strong);
-    border-radius: var(--r-md);
-    background: var(--pearl);
-    padding: 14px 16px;
-}
-.iv-ms-card-head {
-    display: flex;
+.iv-me-resolve {
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-}
-.iv-ms-card-head > span {
-    font-family: var(--font-display);
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--ink);
-}
-.iv-ms-trend {
-    display: block;
-}
-.iv-ms-trend-empty {
-    font-size: var(--t-sm);
-    color: var(--ink-4);
-    padding: 24px 8px;
-    text-align: center;
-}
-.iv-ms-baseline {
-    stroke: var(--ink-4);
-    stroke-width: 1;
-    opacity: 0.6;
-}
-.iv-ms-curve {
-    stroke: #2f9e6b;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-}
-.iv-ms-curve.lower {
-    stroke: #c0492b;
-}
-.iv-ms-pt {
-    fill: #2f9e6b;
-}
-.iv-ms-pt.lower {
-    fill: #c0492b;
-}
-.iv-ms-axis {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    fill: var(--ink-4);
-}
-
-/* resolve */
-.iv-ms-resolve {
-    display: flex;
-    align-items: center;
-    gap: 12px;
     flex-wrap: wrap;
-    padding-top: 2px;
-}
-.iv-ms-resolve-lbl {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-4);
-}
-.iv-ms-resolve-btns {
-    display: inline-flex;
-    gap: 6px;
-}
-.iv-ms-pill {
-    font-size: var(--t-xs);
-    padding: 5px 12px;
-    border-radius: var(--r-pill, 999px);
-    border: 1px solid var(--hairline-strong);
-    background: var(--canvas);
-    color: var(--ink-3);
-    cursor: pointer;
-    transition: all var(--dur-1) var(--ease);
-}
-.iv-ms-pill:hover:not(:disabled) {
-    border-color: var(--ink-3);
-    color: var(--ink);
-}
-.iv-ms-pill.on {
-    border-color: var(--c, var(--accent));
-    color: var(--c, var(--accent));
-    background: color-mix(in srgb, var(--c, var(--accent)) 10%, transparent);
-    font-weight: 600;
-}
-.iv-ms-pill:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
-.iv-ms-unlock {
-    margin-left: auto;
-    font-size: var(--t-xs);
-    color: var(--ink-4);
-    background: none;
-    border: none;
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-.iv-ms-unlock:hover:not(:disabled) {
-    color: #c0492b;
-}
-
-/* empty */
-.iv-ms-empty {
-    text-align: center;
-    padding: 60px 24px;
-    max-width: 460px;
-    margin: 0 auto;
-}
-.iv-ms-empty-ic {
-    width: 46px;
-    height: 46px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0 auto 14px;
-    border: 1px solid var(--hairline-strong);
-    color: var(--ink-4);
-}
-.iv-ms-empty-title {
-    font-family: var(--font-display);
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--ink);
-    margin-bottom: 8px;
-}
-.iv-ms-empty p {
-    font-size: var(--t-sm);
-    color: var(--ink-4);
-    line-height: 1.6;
-    margin: 0;
+    gap: 10px;
+    margin-top: 16px;
+    padding: 12px 16px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
 }
 
 /* ── Jira-style unique-ID key chip (IN-1212, IN-1212-H1, …) ── */
@@ -10646,184 +10287,130 @@ button.iv-ms-owner--btn .iv-ms-owner-k { color: var(--a2-accent, var(--accent));
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    padding: var(--s-7) var(--s-7) var(--s-8);
+    /* ALIGN WITH THE PLATFORM GRID (2026-07-22): every other section's page card sits at a
+       20px gutter (.view__pad:has(> .phead) margin:0 20px). The detail's cards are its page
+       cards, so they start at the SAME 20px — the old 48px inset made this the one section
+       whose boxes floated 28px right of Data/Reports. */
+    padding: 2px 20px 24px;
 }
-/* Act tab alignment — .iv-detail-main already supplies the page gutter, but the Act tab's
-   .actx-head/.actx-body add ANOTHER 22px (the same double-padding fixed in My Tasks). Drop the
-   extra horizontal inset + trim the top so the toolbar + board line up with the detail header. */
-.iv-page .iv-detail-body .actx-head { padding-left: 0; padding-right: 0; padding-top: 2px; }
-.iv-page .iv-detail-body .actx-body { padding-left: 0; padding-right: 0; }
+/* ── Act tab — the board sits in a PANEL like My tasks (2026-07-22). The toolbar row is
+   the panel's head strip, the board scrolls inside; same surface grammar as every other
+   stage (.iv-idpanel/.iv-hyppanel). The old rules here zeroed the actx insets to sit the
+   board bare on the canvas — inside a box the insets are wanted again. */
+.iv-page .iv-detail-body .actx.iv-actx {
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+}
+.iv-page .iv-detail-body .actx.iv-actx .actx-head { padding: 11px 16px 10px; }
+.iv-page .iv-detail-body .actx.iv-actx .actx-body { padding: 14px 16px 20px; }
 
 
-/* ── InitiativeSidebar — app2 subnavDetail (Workspace / Workflow / Attachments) ── */
-.iv-ds-sidebar {
-    width: 236px;
-    min-width: 236px;
-    background: var(--a2-bg);
-    border-right: 1px solid var(--a2-hairline);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-}
-.iv-ds-head {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 16px 14px 12px 18px;
-    border-bottom: 1px solid var(--a2-hairline);
-}
-.iv-ds-head-txt {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-.iv-ds-eyebrow {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 9.5px;
-    font-weight: 500;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--a2-text3);
-}
-.iv-ds-title {
-    font-size: 13.5px;
-    font-weight: 550;
-    letter-spacing: -0.01em;
-    line-height: 1.3;
-    color: var(--a2-text-strong);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.iv-ds-back {
+/* ── THE INITIATIVE NAV (2026-07-22 — replaces the 236px left rail) ──────────────
+   One row under the header: [Overview] │ ①②③④⑤ phase stepper │ [Files]. Three parts
+   because they are three kinds of destination — the rail listed all seven as identical
+   menu rows under three group headings, which hid the fact that the middle five are a
+   sequential pipeline with progress. */
+.iv-nav {
+    display: flex; align-items: center; gap: 2px;
+    /* ONE LINE, ALWAYS. The nav used to flex-wrap, so under width pressure the stepper
+       broke onto a second row and read as two unrelated strips. A pipeline is one line;
+       if it genuinely doesn't fit it scrolls sideways instead of stacking. */
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* flex:none — `.iv-detail-main` is a flex COLUMN, so without this the nav is a shrinkable
+       child and compresses its rows under height pressure. A nav bar has one correct height. */
     flex: none;
-    width: 26px;
-    height: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    background: none;
-    border-radius: var(--a2-r-sm);
-    color: var(--a2-text2);
-    cursor: pointer;
-    transition: background var(--a2-d1) var(--a2-ease), color var(--a2-d1) var(--a2-ease);
+    margin: 0 0 var(--s-6);
+    border-bottom: 1px solid var(--hairline);
 }
-.iv-ds-back:hover {
-    background: var(--a2-hover2);
-    color: var(--a2-text-strong);
+.iv-nav::-webkit-scrollbar { display: none; }
+/* inside the header card the nav is the card's BOTTOM EDGE: full bleed, divided from the
+   vitals by one hairline, no rule of its own (the card border is the line below it) */
+.iv-dhcard > .iv-nav {
+    margin: 12px -22px 0;
+    padding: 0 12px;
+    border-top: 1px solid var(--hairline);
+    border-bottom: 0;
 }
-.iv-ds-nav {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    overflow-y: auto;
-    padding: 12px 8px 8px;
+.iv-nav__sep {
+    width: 1px; height: 18px; flex: none; margin: 0 4px;
+    background: var(--hairline);
 }
-.iv-ds-nav-group {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    margin-bottom: 10px;
+/* the two plain VIEWS — deliberately not numbered, so they don't read as phases */
+.iv-nav__view {
+    display: inline-flex; align-items: center; gap: 6px; flex: none;
+    position: relative; height: 40px; padding: 0 9px;
+    border: 0; background: transparent;
+    font-family: inherit; font-size: var(--t-sm); font-weight: 500;
+    color: var(--text-2); white-space: nowrap; cursor: pointer;
+    transition: color var(--d1);
 }
-.iv-ds-nav-label {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 9.5px;
-    font-weight: 500;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--a2-text3);
-    padding: 6px 10px 4px;
+.iv-nav__view svg { color: var(--text-3); transition: color var(--d1); }
+.iv-nav__view:hover { color: var(--text-strong); }
+.iv-nav__view:hover svg { color: var(--text-2); }
+.iv-nav__view.is-on { color: var(--text-strong); }
+.iv-nav__view.is-on svg { color: var(--accent); }
+.iv-nav__view.is-on::after {
+    content: ""; position: absolute; left: 8px; right: 8px; bottom: 0;
+    height: 2px; background: var(--accent); border-radius: 2px 2px 0 0;
 }
-.iv-ds-nav-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 7px 10px;
-    border: none;
-    background: none;
-    border-radius: var(--a2-r);
-    cursor: pointer;
-    font-size: 13px;
-    letter-spacing: -0.006em;
-    color: var(--a2-text2);
-    text-align: left;
-    width: 100%;
-    transition: background var(--a2-d1) var(--a2-ease), color var(--a2-d1) var(--a2-ease);
-}
-.iv-ds-item-ic {
-    flex: none;
-    display: inline-flex;
-    color: var(--a2-text3);
-    transition: color var(--a2-d1) var(--a2-ease);
-}
-.iv-ds-item-t {
-    flex: 1;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.iv-ds-nav-item:hover {
-    background: var(--a2-hover2);
-    color: var(--a2-text-strong);
-}
-.iv-ds-nav-item:hover .iv-ds-item-ic {
-    color: var(--a2-text-strong);
-}
-.iv-ds-nav-item.on {
-    background: var(--a2-fill);
-    color: var(--a2-text-strong);
-    font-weight: 500;
-}
-/* orange discipline — active nav = fill-2 + ink, NOT orange (only the current-phase dot is accent) */
-.iv-ds-nav-item.on .iv-ds-item-ic {
-    color: var(--a2-text-strong);
-}
-.iv-ds-check {
-    flex: none;
-    display: inline-flex;
-    color: var(--a2-text3);
-}
-.iv-ds-cur-dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
-}
-.iv-ds-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 11px 16px;
-    border-top: 1px solid var(--a2-hairline);
-}
-.iv-ds-foot-conf {
-    display: inline-flex;
-    align-items: center;
+.iv-nav__view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.iv-nav__phases { flex: none; }
+/* ── the five phases — one connected stepper ─────────────────────────────────────
+   Number chips carry the pipeline state: done = quiet success check · current = accent
+   ring · upcoming = grey outline. The ACTIVE tab (the one being viewed) gets the same
+   accent underline as every tab bar in the product. */
+.iv-nav .phasetab {
+    height: 40px;
+    padding: 0 9px;
     gap: 6px;
-    font-size: var(--a2-t-xs);
-    color: var(--a2-text2);
+    font-weight: 500;
+    color: var(--text-2);
 }
-.iv-ds-foot-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--a2-text3);
+.iv-nav .phasetab:hover { color: var(--text-strong); }
+.iv-nav .phasetab--active { color: var(--text-strong); font-weight: 550; }
+.iv-nav .phasetab--active::after {
+    left: 8px; right: 8px; bottom: 0;
+    border-radius: 2px 2px 0 0;
 }
-.iv-ds-foot-dot.on {
-    background: var(--accent);
+.iv-nav .phasetab__i {
+    width: 17px; height: 17px;
+    font-size: 9px; font-weight: 600;
+    transition: background var(--d1), border-color var(--d1), color var(--d1);
 }
-.iv-ds-foot-sig {
-    font-family: var(--a2-mono, var(--font-mono));
-    font-size: 9px;
-    color: var(--a2-text3);
+/* a completed phase reads as satisfied, not as another grey menu row */
+.iv-nav .phasetab--done .phasetab__i {
+    background: var(--success-weak, var(--accent-weak));
+    border-color: transparent; color: var(--success, var(--accent));
 }
+.iv-nav .phasetab--current .phasetab__i {
+    border-color: var(--accent); color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-weak);
+}
+.iv-nav .phasetab--active .phasetab__i {
+    border-color: var(--accent); color: var(--accent);
+}
+/* an ACTIVE phase that is also DONE keeps its satisfied check, tinted live */
+.iv-nav .phasetab--active.phasetab--done .phasetab__i,
+.iv-nav .phasetab--done.phasetab--active .phasetab__i {
+    background: var(--accent-weak); color: var(--accent);
+}
+/* the three attachment/records views collapse to icon-only before anything wraps */
+@media (max-width: 1200px) {
+    .iv-nav__view--aux span { display: none; }
+    .iv-nav__view--aux { padding: 0 9px; }
+}
+@media (max-width: 900px) {
+    .iv-nav { gap: 0; }
+    .iv-nav__sep { margin: 0 4px; }
+}
+
+/* (The InitiativeSidebar block — 26 `.iv-ds-*` rules for the 236px detail rail — was removed
+   2026-07-22 with the component. Its destinations live in `.iv-nav` above: two view buttons
+   flanking the PhaseNav stepper.) */
 
 /* ── DiscussionTab ── */
 .iv-disc {

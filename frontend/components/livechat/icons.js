@@ -33,6 +33,7 @@ const P = {
   quote: <path d="M9 7c-2.5.8-4 2.7-4 5.5V17h5v-5H7.6C7.7 10.4 8.5 9.3 10 8.7zM19 7c-2.5.8-4 2.7-4 5.5V17h5v-5h-2.4c.1-1.6.9-2.7 2.4-3.3z" />,
   target: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3.4" /><path d="M12 1.5v3.4M12 19.1v3.4M1.5 12h3.4M19.1 12h3.4" /></>,
   check: <path d="M20 6 9 17l-5-5" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1" /></>,
 };
 
 export default function Icon({ name, size = 18, className = '', style }) {

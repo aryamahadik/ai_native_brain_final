@@ -31,12 +31,13 @@ import {
   Chip,
   BrandLogo,
   FileBadge,
-  Gauge,
   Icon,
   EmptyState,
   Skeleton,
 } from "@/components/atmos-ui";
 import UserAvatar from "@/components/UserAvatar";
+import SectionFilter from "@/components/common/SectionFilter";
+import ArcMeter from "./ArcMeter";
 import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds, openDataFilter } from "./dataLink";
 
 const xs = { fontSize: "var(--t-xs)" };
@@ -366,31 +367,22 @@ function AttRow({ att, onOpen }) {
   );
 }
 
-// ── ConfGauge — atmos Gauge (half-gauge confidence dial). value is R/10. ────────
+// ── ConfGauge — the premium segmented ArcMeter (violet→gold ramp, threshold tick). value is R/10. ──
 function ConfGauge({ value, color, base, boost, threshold }) {
-  const p = Math.max(0, Math.min(1, (value || 0) / 10));
+  const capParts = [];
+  if (base != null && boost != null) capParts.push(`base ${base} + boost ${boost}`);
+  else if (base != null) capParts.push(`base ${base}`);
+  if (threshold != null) capParts.push(`threshold ${threshold}`);
   return (
     <div style={{ textAlign: "center" }}>
       <span className="eyebrow">CONFIDENCE</span>
-      <Gauge
-        value={p}
-        size={150}
-        stroke={9}
+      <ArcMeter
+        value={value || 0}
+        max={10}
+        threshold={threshold}
         label="R / 10"
-        display={(value || 0).toFixed(1)}
-        color={color}
-        gradient
+        caption={capParts.join(" · ")}
       />
-      {(base != null || threshold != null) && (
-        <div className="faint" style={{ ...xs, marginTop: 4 }}>
-          {base != null && boost != null
-            ? `base ${base} + boost ${boost}`
-            : base != null
-              ? `base ${base}`
-              : ""}
-          {threshold != null ? ` · threshold ${threshold}` : ""}
-        </div>
-      )}
     </div>
   );
 }
@@ -1071,7 +1063,7 @@ function UnrelatedSection({ unrelated, iid, canEdit = true, onEvidenceMarked }) 
   };
 
   return (
-    <div className="hyprow" style={{ background: "var(--bg-elev)", flexDirection: "column", alignItems: "stretch", cursor: "default" }}>
+    <div className="hyprow iv-unrelbox">
       <div
         className="row gap3"
         role="button"
@@ -1357,27 +1349,58 @@ function CorCard({
 }
 
 // ── HypList — the list of hypotheses (default landing) ────────────────────────
-function HypList({ hyps, onOpen }) {
+function HypList({ hyps, onOpen, search = "" }) {
   const anchored = hyps.filter((h) => h.anchored).length;
+  const provisional = hyps.filter((h) => h.provisional).length;
+  // ONE filter dropdown (the platform SectionFilter), not scattered chips; the universal
+  // initiative search (breadcrumb bar) narrows by statement/id on top of it.
+  const [status, setStatus] = useState("all");
+  const q = search.trim().toLowerCase();
+  const shown = hyps.filter((h) =>
+    (status === "anchored" ? h.anchored : status === "provisional" ? h.provisional : true) &&
+    (!q || `${h.statement || ""} ${h.human_id || ""}`.toLowerCase().includes(q)),
+  );
   // Highest-confidence hypothesis first (don't mutate the prop — spread then sort).
-  const sortedHyps = [...hyps].sort(
+  const sortedHyps = [...shown].sort(
     (a, b) => (b.confidence_pct || 0) - (a.confidence_pct || 0),
   );
   // confidence band → app3 confidence class (ready ≥.7 = accent, low <.5 = muted)
   const confCls = (c) => (c >= 0.7 ? "ini-conf__n--ready" : c < 0.5 ? "ini-conf__n--low" : "");
   return (
-    <>
-      <div className="block__head">
-        <h3 style={{ fontSize: "var(--t-subtitle)" }}>Hypotheses</h3>
-        {hyps.length > 0 && <span className="tab__count">{hyps.length}</span>}
-        <span className="grow" />
-        {anchored > 0 && (
-          <span className="faint" style={{ ...xs, marginRight: 8 }}>
-            {anchored} anchored
-          </span>
+    <section className="iv-hyppanel">
+      <div className="iv-hyppanel-head">
+        <div className="iv-idblock-head-l">
+          <h3 className="iv-idblock-title">Hypotheses</h3>
+          {hyps.length > 0 && (
+            <span className="iv-idblock-n">
+              {status === "all" ? hyps.length : `${sortedHyps.length} of ${hyps.length}`}
+            </span>
+          )}
+          {anchored > 0 && (
+            <span className="iv-idpanel-scope">{anchored} anchored</span>
+          )}
+        </div>
+        {hyps.length > 0 && (
+          <SectionFilter
+            ariaLabel="Filter hypotheses"
+            rows={[
+              {
+                key: "status",
+                label: "Status",
+                value: status,
+                onChange: setStatus,
+                options: [
+                  { value: "all", label: "All hypotheses", count: hyps.length },
+                  { value: "anchored", label: "Anchored", count: anchored },
+                  { value: "provisional", label: "Provisional", count: provisional },
+                ],
+              },
+            ]}
+            onReset={() => setStatus("all")}
+          />
         )}
       </div>
-      <p className="faint" style={{ ...xs, margin: "-4px 0 14px" }}>
+      <p className="iv-idblock-sub">
         Each hypothesis is a possible cause. Open one to see the signals that support or
         contradict it.
       </p>
@@ -1387,6 +1410,8 @@ function HypList({ hyps, onOpen }) {
           Run a &quot;why&quot; investigation in chat and generate this initiative from the results
           to populate hypotheses.
         </EmptyState>
+      ) : sortedHyps.length === 0 ? (
+        <p className="iv-idbox-empty">Nothing matches this filter.</p>
       ) : (
         <div className="hyplist">
           {sortedHyps.map((h, i) => {
@@ -1478,7 +1503,7 @@ function HypList({ hyps, onOpen }) {
           })}
         </div>
       )}
-    </>
+    </section>
   );
 }
 
@@ -1693,7 +1718,7 @@ function HypDetail({
 }
 
 // ── Main export ────────────────────────────────────────────────────────────────
-export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated }) {
+export default function HypothesesView({ iid, data, canEdit = true, onNavigateDetail, initialHypId = null, onOpenHypChange, onInitiativeUpdated, search = "" }) {
   const [hypsData, setHypsData] = useState(null);
   const [evidData, setEvidData] = useState(null);
   const [err, setErr] = useState(null);
@@ -1802,6 +1827,7 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
         hyps={hyps}
         intro={intro}
         onOpen={setHypDetail}
+        search={search}
       />
       <UnrelatedSection
         unrelated={unrelated}

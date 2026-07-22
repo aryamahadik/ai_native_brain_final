@@ -12,9 +12,14 @@ export function PhaseNav({ phases = [], value, onChange, className = '', ...rest
       {phases.map((p, i) => {
         const val = p.value ?? p.label;
         const state = p.state || (val === value ? 'active' : '');
-        const cls = ['phasetab', state && `phasetab--${state}`].filter(Boolean).join(' ');
+        // `done` is orthogonal to the state token: an ACTIVE tab that is also done keeps its
+        // --done class (else the "satisfied" check styling is unreachable while viewing it).
+        const cls = ['phasetab', state && `phasetab--${state}`, p.done && state !== 'done' && 'phasetab--done']
+          .filter(Boolean).join(' ');
         return (
-          <button key={val} type="button" className={cls} onClick={() => onChange && onChange(val)}>
+          <button key={val} type="button" className={cls}
+            aria-current={state === 'active' ? 'page' : undefined}
+            onClick={() => onChange && onChange(val)}>
             <span className="phasetab__i">{p.done ? <Icon name="check" size={10} /> : (p.num ?? i + 1)}</span>
             {p.label}
           </button>

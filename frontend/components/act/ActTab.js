@@ -9,7 +9,8 @@ import BoardView from './BoardView';
 import TaskDrawer from './TaskDrawer';
 import CreateTaskModal from './CreateTaskModal';
 import { FLOW_META, PRIORITY_META, priToTag, wfById, taskWorkflow, phaseOfTask, isTaskClosed } from './util';
-import { Button, Icon, useMenu, EmptyState, Skeleton } from '@/components/atmos-ui';
+import { Button, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
+import SectionFilter from '@/components/common/SectionFilter';
 
 // Ported to the atmos-react reference Act board (Board · List · Table) — pixel-perfect against
 // app/styles/act.css (.actx / .actx-head / .actx-kpis / .kb / .lst / .atbl). Wired to the live Act
@@ -29,19 +30,19 @@ const ACT_METRIC_LABEL = {
 const isTop = (t) => !t.parent_id;
 const isBug = (t) => t.kind === 'subbug';
 
-export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, canEdit = true }) {
+export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, canEdit = true, search = '' }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState('board');
   const [board, setBoard] = useState('');   // board mode is scoped to ONE workflow (its id) — its states are the columns
-  const [q, setQ] = useState('');
+  // the search box moved to the breadcrumb bar (the universal initiative search)
+  const q = search;
   const [localF, setLocalF] = useState({ type: '', pri: '', metric: '' });
   const [open, setOpen] = useState(null);
   // Report the open task UP so the shell keeps /initiative/:id/act/:taskId in the URL (inbound = selectedTaskId).
   useEffect(() => { onOpenTaskChange?.(open); }, [open, onOpenTaskChange]);
   const [create, setCreate] = useState(null);    // null | 'task' | 'bug' — the CreateTaskModal
-  const openMenu = useMenu();                    // the head filter dropdowns (portaled, zoom-correct)
   const mounted = useRef(true);
   const openedTaskRef = useRef(null);            // deep-link: open a specific task's drawer once (My tasks → Act)
 
@@ -125,7 +126,10 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     const needle = q.toLowerCase();
     const met = localF.metric ? metricTest[localF.metric] : null;
     return tasks.filter((t) => {
-      if (!isTop(t)) return false;   // sub-tasks live only under their parent, never on the board
+      // sub-tasks live only under their parent, never on the board — EXCEPT when the
+      // "Open bugs" status filter is active: its badge counts parented sub-bugs, so the
+      // list must show them (else the filter reads "Open bugs (2)" over an empty board).
+      if (!isTop(t) && !(localF.metric === 'bugs' && isBug(t))) return false;
       if (localF.type && t.flow !== localF.type) return false;
       if (localF.pri && priToTag(t.priority) !== localF.pri) return false;
       if (met && !met(t)) return false;
@@ -135,8 +139,9 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     });
   }, [tasks, localF.type, localF.pri, localF.metric, q]);   // eslint-disable-line
 
-  const anyFilter = !!(localF.type || localF.pri || localF.metric || q);
-  const clearFilters = () => { setLocalF({ type: '', pri: '', metric: '' }); setQ(''); };
+  // Filter Reset clears only what the Filter popover represents — NOT the search box,
+  // which lives outside it (Reset silently erasing q read as data loss).
+  const clearFilters = () => setLocalF({ type: '', pri: '', metric: '' });
 
   if (err) return (
     <div className="card card--pad" role="alert">
@@ -191,39 +196,8 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   const canShip = c.bugs === 0 && c.done === c.total && c.total > 0;
 
-  // board mode → pick the WORKFLOW whose states become the columns (the product's editable workflows).
-  const wfColor = (w) => (FLOW_META[w.type] || FLOW_META.tech).color;
-  const boardMenu = (el) => openMenu(el, workflows.map((w) => ({
-    label: w.name,
-    sub: `${(w.stages || []).length} states · ${boardTaskCount(w)} tasks`,
-    dot: wfColor(w), selected: board === w.id, onClick: () => setBoard(w.id),
-  })));
-  const typeMenu = (el) => openMenu(el, [
-    { label: 'All types', selected: !localF.type, onClick: () => setLocalF((s) => ({ ...s, type: '' })) },
-    { sep: true, label: '' },
-    ...Object.keys(FLOW_META).map((k) => ({
-      label: FLOW_META[k].label, sub: String(tasks.filter((t) => t.flow === k).length),
-      dot: FLOW_META[k].color, selected: localF.type === k,
-      onClick: () => setLocalF((s) => ({ ...s, type: k })),
-    })),
-  ]);
-  const priMenu = (el) => openMenu(el, [
-    { label: 'All priorities', selected: !localF.pri, onClick: () => setLocalF((s) => ({ ...s, pri: '' })) },
-    { sep: true, label: '' },
-    ...['critical', 'high', 'medium', 'low'].map((p) => ({
-      label: `${priToTag(p)} · ${PRIORITY_META[p].label}`, dot: PRIORITY_META[p].color,
-      selected: localF.pri === priToTag(p), onClick: () => setLocalF((s) => ({ ...s, pri: priToTag(p) })),
-    })),
-  ]);
-  const metricMenu = (el) => openMenu(el, [
-    { label: 'All tasks', selected: !localF.metric, onClick: () => setLocalF((s) => ({ ...s, metric: '' })) },
-    { sep: true, label: '' },
-    ...['progress', 'review', 'bugs', 'done'].map((mk) => ({
-      label: ACT_METRIC_LABEL[mk], selected: localF.metric === mk,
-      onClick: () => setLocalF((s) => ({ ...s, metric: mk })),
-    })),
-  ]);
-
+  // (The four per-filter dropdown menus — boardMenu/typeMenu/priMenu/metricMenu — were removed
+  //  2026-07-22: every filter now lives in the single SectionFilter in the toolbar below.)
   const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   if (sel) return (
@@ -239,7 +213,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   );
 
   return (
-    <div className="actx fade-in">
+    <div className="actx iv-actx fade-in">
       <CreateTaskModal iid={iid} open={!!create} kind={create || 'task'} members={members} tasks={tasks}
         canEdit={canEdit} workflow={selectedWf} workflows={workflows}
         onClose={() => setCreate(null)}
@@ -256,34 +230,58 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
             ))}
           </div>
           <div className="actx-filters">
-            {view === 'board' ? (
-              <button className="actx-fbtn is-sel" data-filter="wf" title="Workflow — its states are the board columns"
-                onClick={(e) => boardMenu(e.currentTarget)}>
-                {selectedWf && <span className="tchip" style={{ '--tc': wfColor(selectedWf) }}>{(FLOW_META[selectedWf.type] || FLOW_META.tech).short}</span>}
-                {selectedWf ? selectedWf.name : 'Workflow'}<Icon name="chevDown" size={10} />
-              </button>
-            ) : (
-              <button className={`actx-fbtn ${localF.type ? 'is-on' : ''}`} data-filter="type" onClick={(e) => typeMenu(e.currentTarget)}>
-                {localF.type ? FLOW_META[localF.type].label : 'Type'}<Icon name="chevDown" size={10} />
-              </button>
-            )}
-            <button className={`actx-fbtn ${localF.pri ? 'is-on' : ''}`} data-filter="pri" onClick={(e) => priMenu(e.currentTarget)}>
-              {localF.pri ? tagLabel(localF.pri) : 'Priority'}<Icon name="chevDown" size={10} />
-            </button>
-            {localF.metric && (
-              <button className="actx-fbtn is-on" data-filter="metric" onClick={(e) => metricMenu(e.currentTarget)}>
-                <Icon name="filter" size={11} />{ACT_METRIC_LABEL[localF.metric]}<Icon name="chevDown" size={10} />
-              </button>
-            )}
-            {anyFilter && (
-              <button className="actx-fbtn actx-fbtn--clear" data-fclear onClick={clearFilters}>
-                <Icon name="x" size={11} />Clear
-              </button>
-            )}
-          </div>
-          <div className="actx-search">
-            <Icon name="search" size={13} />
-            <input placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+            {/* ONE Filter dropdown (the platform SectionFilter) — replaces the four separate
+                actx-fbtn dropdown buttons + Clear. Board mode scopes by workflow; list mode
+                by type; priority + status apply to both. */}
+            <SectionFilter
+              ariaLabel="Filter tasks"
+              rows={[
+                view === 'board'
+                  ? {
+                      key: 'wf', label: 'Workflow', value: board, onChange: setBoard,
+                      // the workflow scope is a board CHOICE, not a filter — pin allValue to the
+                      // current pick so it never counts toward the active-filter badge
+                      allValue: board,
+                      options: workflows.map((w) => ({
+                        value: w.id, label: w.name, count: boardTaskCount(w),
+                      })),
+                    }
+                  : {
+                      key: 'type', label: 'Type', value: localF.type || 'all',
+                      onChange: (v) => setLocalF((s) => ({ ...s, type: v === 'all' ? '' : v })),
+                      options: [
+                        { value: 'all', label: 'All types', count: tasks.filter(isTop).length },
+                        ...Object.keys(FLOW_META).map((k) => ({
+                          value: k, label: FLOW_META[k].label,
+                          count: tasks.filter((t) => t.flow === k).length,
+                        })),
+                      ],
+                    },
+                {
+                  key: 'pri', label: 'Priority', value: localF.pri || 'all',
+                  onChange: (v) => setLocalF((s) => ({ ...s, pri: v === 'all' ? '' : v })),
+                  options: [
+                    { value: 'all', label: 'All priorities' },
+                    ...['critical', 'high', 'medium', 'low'].map((p) => ({
+                      value: priToTag(p), label: `${priToTag(p)} · ${PRIORITY_META[p].label}`,
+                      count: tasks.filter((t) => isTop(t) && priToTag(t.priority) === priToTag(p)).length,
+                    })),
+                  ],
+                },
+                {
+                  key: 'metric', label: 'Status', value: localF.metric || 'all',
+                  onChange: (v) => setLocalF((s) => ({ ...s, metric: v === 'all' ? '' : v })),
+                  options: [
+                    { value: 'all', label: 'All tasks', count: c.total },
+                    { value: 'progress', label: ACT_METRIC_LABEL.progress, count: c.progress },
+                    { value: 'review', label: ACT_METRIC_LABEL.review, count: c.review },
+                    { value: 'bugs', label: ACT_METRIC_LABEL.bugs, count: c.bugs },
+                    { value: 'done', label: ACT_METRIC_LABEL.done, count: c.done },
+                  ],
+                },
+              ]}
+              onReset={clearFilters}
+            />
           </div>
           <div className="actx-actions">
             {canEdit && (
@@ -316,7 +314,6 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   );
 }
 
-const tagLabel = (tag) => ({ P1: 'Urgent', P2: 'High', P3: 'Medium', P4: 'Low' }[tag] || tag);
 
 function Launcher({ iid, cock, onStarted, canEdit = true }) {
   const [busy, setBusy] = useState(false);

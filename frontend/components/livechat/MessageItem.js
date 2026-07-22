@@ -8,6 +8,7 @@ import Icon from './icons';
 import ExpressionPicker from './ExpressionPicker';
 import { fileUrl } from '@/lib/livechatApi';
 import { safeHref } from '@/lib/safeHref';
+import { toast } from '@/lib/notify';
 
 // split plain text into nodes with <mark> around case-insensitive matches of q
 function highlightNodes(text, q) {
@@ -39,6 +40,7 @@ export default function MessageItem({
   const [editing, setEditing] = useState(false);
   const [editVal, setEditVal] = useState('');
   const [showReact, setShowReact] = useState(false);
+  const [copied, setCopied] = useState(false);
   const mine = msg.author_id === me;
   // A DELETED message keeps its `mentions` array (the row is tombstoned, not erased), so the
   // "you were mentioned" highlight — an accent wash plus an accent rail down the row — stayed
@@ -55,6 +57,18 @@ export default function MessageItem({
     const v = editVal.trim();
     if (v && v !== msg.content) onEdit(msg.id, v);
     setEditing(false);
+  };
+
+  /* `navigator.clipboard` is unavailable on a non-secure origin and can be permission-denied,
+     so the failure is reported rather than silently doing nothing while the tick flashes. */
+  const copyText = async () => {
+    const t = body || '';
+    if (!t) return;
+    try {
+      await navigator.clipboard.writeText(t);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch { toast('Could not copy — your browser blocked clipboard access', { type: 'error' }); }
   };
 
   const reactToggle = (emoji) => {
@@ -99,6 +113,14 @@ export default function MessageItem({
         <button className="btn btn--icon btn--ghost btn--sm" title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
         {mine && !msg.e2ee && <button className="btn btn--icon btn--ghost btn--sm" title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
         <button className="btn btn--icon btn--ghost btn--sm" title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
+        {/* COPY — the one action every chat client has and this toolbar didn't. Copies the
+            message TEXT, not the rendered markup, so what lands on the clipboard is what was
+            typed. Hidden for an E2EE message this device can't read (there is nothing to copy)
+            and for a deleted one. */}
+        {!msg.deleted && body != null && (
+          <button className="btn btn--icon btn--ghost btn--sm" title={copied ? 'Copied' : 'Copy text'}
+            onClick={copyText}><Icon name={copied ? 'check' : 'copy'} size={17} /></button>
+        )}
         <button className="btn btn--icon btn--ghost btn--sm" title="Forward" onClick={() => onForward(msg)}><Icon name="forward" size={18} /></button>
         {(mine || isAdmin) && <button className="btn btn--icon btn--ghost btn--sm" title="Delete" onClick={() => onDelete(msg.id)}><Icon name="trash" size={17} /></button>}
       </div>

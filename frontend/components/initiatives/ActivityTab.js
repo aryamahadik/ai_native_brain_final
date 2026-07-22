@@ -126,10 +126,12 @@ export default function ActivityTab({ iid, initiative }) {
   };
 
   return (
-    <div className="fade-in">
-      <div className="block__head">
-        <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Activity</h3>
-        <span className="tab__count">{events.length}</span>
+    <div className="fade-in iv-hyppanel">
+      <div className="iv-hyppanel-head">
+        <div className="iv-idblock-head-l">
+          <h3 className="iv-idblock-title">Activity</h3>
+          <span className="iv-idblock-n">{events.length}</span>
+        </div>
       </div>
       {grouped.map((group) => (
         <div key={group.label} style={{ marginBottom: 18 }}>

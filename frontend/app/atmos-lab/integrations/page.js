@@ -14,8 +14,18 @@ export default function IntegrationsPreview() {
   const [theme, setTheme] = React.useState('light');
   return (
     <AtmosProvider>
-      <div >
-        <IntegrationsPage theme={theme} onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />
+      {/* Mounted inside the REAL shell chrome (.app > .main > .view) AND behind a master-panel-
+          width spacer. Integrations is a constrained full-height flex column — `.main` and
+          `.ig-work` both clip — so a bare mount gives the page unlimited height and hides exactly
+          the class of bug (a flex child shrinking under `overflow:hidden`) worth looking for. */}
+      <div className="app atmos-app" data-route="integrations" data-collapsed="0">
+        <aside className="side" aria-hidden="true" />
+        <main className="main">
+          <div className="topbar"><div className="crumb">Integrations</div><div className="topbar__slot" id="atmos-topbar-slot" /></div>
+          <div className="view">
+            <IntegrationsPage theme={theme} onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} />
+          </div>
+        </main>
       </div>
     </AtmosProvider>
   );

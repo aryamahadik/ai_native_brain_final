@@ -2,7 +2,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
 import IntegrationConnect from './integrations/IntegrationConnect';
-import IntegrationsSubnav from './integrations/IntegrationsSubnav';
 import { Button, Chip, Spinner, BrandLogo, Icon } from '@/components/atmos-ui';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
@@ -300,9 +299,12 @@ export default function IntegrationsPage({ theme, onToggleTheme, deepLink, onCon
         )}
         {tab === 'brain' && (
           <div className="integrations-layout__pane">
-            <div className="row ig-work" style={{ flex: 1, minHeight: 0 }}>
-              <IntegrationsSubnav mode="brain" onConnect={() => setTab('connect')} onBrain={() => {}} />
-              <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+            {/* No rail. It held exactly two rows — "Connect & Sync" and "Run AI Brain" — i.e. a
+                236px column spent on a two-way switch that already exists at both ends: the
+                catalog header has a "Run AI Brain" button, and BrainRun leads with its own
+                "← Integrations". */}
+            <div className="ig-work" style={{ flex: 1, minHeight: 0 }}>
+              <div className="grow" style={{ minHeight: 0, overflowY: 'auto' }}>
                 <BrainRun onExit={() => setTab('connect')} />
               </div>
             </div>
