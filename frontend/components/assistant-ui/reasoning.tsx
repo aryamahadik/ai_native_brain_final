@@ -178,7 +178,8 @@ function ReasoningTrigger({
     <CollapsibleTrigger
       data-slot="reasoning-trigger"
       className={cn(
-        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-[75%] origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        // 13px to sit in the same register as the tool activity cards ("Calling … tool")
+        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-[75%] origin-left items-center gap-2 py-1.5 text-[13px] transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
@@ -230,7 +231,8 @@ function ReasoningContent({
     <CollapsibleContent
       data-slot="reasoning-content"
       className={cn(
-        "aui-reasoning-content text-muted-foreground relative overflow-hidden text-sm outline-none",
+        // 13px muted — the thought stream reads QUIETER than the answer, GPT-style
+        "aui-reasoning-content text-muted-foreground relative overflow-hidden text-[13px] outline-none",
         "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",
@@ -280,7 +282,10 @@ function ReasoningText({
       ref={scrollRef}
       data-slot="reasoning-text"
       className={cn(
-        "aui-reasoning-text relative z-0 max-h-64 overflow-y-auto ps-6 pt-2 pb-2 leading-relaxed text-pretty",
+        // tighter leading + compact markdown paragraphs so the thought text doesn't
+        // read as large as the answer body
+        "aui-reasoning-text relative z-0 max-h-64 overflow-y-auto ps-6 pt-1.5 pb-2 leading-normal text-pretty",
+        "[&_.aui-md-p]:my-1.5 [&_.aui-md-p]:leading-normal",
         "transform-gpu transition-[transform,opacity] ease-[cubic-bezier(0.32,0.72,0,1)]",
         "motion-reduce:animate-none",
         "group-data-open/collapsible-content:animate-in",
@@ -297,7 +302,7 @@ function ReasoningText({
       )}
       {...props}
     >
-      <div ref={contentRef} className="aui-reasoning-text-content space-y-4">
+      <div ref={contentRef} className="aui-reasoning-text-content space-y-2">
         {children}
       </div>
     </div>

@@ -130,12 +130,12 @@ function ToolGroupTrigger({
           "group-data-[variant=muted]/tool-group-root:grow",
         )}
       >
-        <span className="text-xs">{label}</span>
+        <span className="text-[13px]">{label}</span>
         {active && (
           <span
             aria-hidden
             data-slot="tool-group-trigger-shimmer"
-            className="aui-tool-group-trigger-shimmer shimmer pointer-events-none absolute inset-0 text-xs motion-reduce:animate-none"
+            className="aui-tool-group-trigger-shimmer shimmer pointer-events-none absolute inset-0 text-[13px] motion-reduce:animate-none"
           >
             {label}
           </span>
@@ -147,6 +147,10 @@ function ToolGroupTrigger({
           "aui-tool-group-trigger-chevron size-3 shrink-0",
           "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
+          // The demo targeted base-ui's `data-open`; our Collapsible is radix,
+          // which sets `data-state="open"` — without this the arrow never turned
+          // (same fix ReasoningTrigger already carries).
+          "group-data-[state=open]/trigger:rotate-0",
           "group-data-open/trigger:rotate-0",
           "group-data-panel-open/trigger:rotate-0",
         )}

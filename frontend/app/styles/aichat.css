@@ -333,3 +333,29 @@
     display: none !important;
   }
 }
+
+/* ── Shimmer sweep for live activity labels ──────────────────────────────────
+   Used by ReasoningTrigger, ToolGroupTrigger and ToolFallback ("Calling weather
+   tool…"): the component renders an absolutely-positioned CLONE of the label with
+   class `shimmer`; this paints a moving highlight through the cloned text. The
+   class was referenced by the ported components but never defined — the live
+   labels sat static. Scoped to .auic (portaled overlays re-apply the class). */
+.auic .shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 35%,
+    var(--aui-foreground) 50%,
+    transparent 65%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aui-shimmer 1.6s linear infinite;
+}
+@keyframes aui-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}

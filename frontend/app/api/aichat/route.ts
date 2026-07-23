@@ -77,6 +77,146 @@ function envKey(name: string): string | undefined {
   return rootEnv[name];
 }
 
+/* ── HARDCODED CHAIN-OF-THOUGHT + TOOL-CALL DEMO ─────────────────────────────
+   Typing exactly "tool" (or "tools" / "/tool" / "tool demo") streams a SCRIPTED
+   turn through the real UI-message protocol, so the full assistant-ui pipeline
+   fires exactly as it would with live tools:
+     reasoning (streamed) → 3 consecutive tool calls (input streamed delta-by-delta,
+     a visible RUNNING gap, then the result) → a short second reasoning → the final
+     markdown answer.
+   The frontend needs NOTHING special — base.tsx's GroupedParts already renders
+   reasoning groups (collapsible "Thinking"), tool groups ("3 tool calls",
+   collapsible) and per-call ToolFallback cards (args + result). This block is the
+   scripted PRODUCER those components have been waiting for; delete it (and the
+   trigger check in POST) once real tools are wired. */
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function lastUserText(messages: unknown[]): string {
+  const last = [...(messages as { role?: string; parts?: { type?: string; text?: string }[] }[])]
+    .reverse()
+    .find((m) => m?.role === "user");
+  return (last?.parts ?? [])
+    .filter((p) => p?.type === "text")
+    .map((p) => p.text ?? "")
+    .join(" ")
+    .trim();
+}
+
+const DEMO_TRIGGERS = new Set(["tool", "tools", "/tool", "tool demo"]);
+
+function toolDemoResponse(messages: unknown[]) {
+  const stream = createUIMessageStream({
+    originalMessages: messages as never,
+    execute: async ({ writer }) => {
+      const messageId = `msg-${crypto.randomUUID()}`;
+      writer.write({ type: "start", messageId });
+      writer.write({ type: "start-step" });
+
+      // helper: stream a string in word-sized deltas with pacing
+      const streamDeltas = async (
+        write: (delta: string) => void,
+        text: string,
+        ms: number,
+      ) => {
+        for (const chunk of text.split(/(?<=\s)/)) {
+          write(chunk);
+          await sleep(ms);
+        }
+      };
+
+      /* helpers for the GPT-style interleaving below */
+      const reason = async (id: string, text: string) => {
+        writer.write({ type: "reasoning-start", id });
+        await streamDeltas(
+          (delta) => writer.write({ type: "reasoning-delta", id, delta }),
+          text,
+          24,
+        );
+        writer.write({ type: "reasoning-end", id });
+        await sleep(150);
+      };
+      type Call = {
+        name: string;
+        input: Record<string, unknown>;
+        output: Record<string, unknown>;
+        runMs: number;
+      };
+      const runTool = async (call: Call) => {
+        const toolCallId = `call-${crypto.randomUUID().slice(0, 8)}`;
+        writer.write({ type: "tool-input-start", toolCallId, toolName: call.name });
+        const json = JSON.stringify(call.input);
+        for (let i = 0; i < json.length; i += 10) {
+          writer.write({ type: "tool-input-delta", toolCallId, inputTextDelta: json.slice(i, i + 10) });
+          await sleep(28);
+        }
+        writer.write({ type: "tool-input-available", toolCallId, toolName: call.name, input: call.input });
+        await sleep(call.runMs); // visible "Calling …" RUNNING state
+        writer.write({ type: "tool-output-available", toolCallId, output: call.output });
+        await sleep(160);
+      };
+
+      /* GPT-style flow: every tool call follows ITS OWN reasoning step.
+         ① reason → single geocode call (renders as a bare "Calling geocoding tool…" line)
+         ② reason → TWO weather calls back-to-back (they collapse into "2 tool calls")
+         ③ short closing reason → the final streamed answer. */
+      await reason(
+        "reasoning-1",
+        "The user wants a Paris–Tokyo weather comparison. The weather tool needs coordinates, " +
+          "so first resolve Paris with the geocoding tool.",
+      );
+      await runTool({
+        name: "geocode_location",
+        input: { location: "Paris, France" },
+        output: { lat: 48.8566, lon: 2.3522, resolved: "Paris, Île-de-France, FR" },
+        runMs: 800,
+      });
+
+      await reason(
+        "reasoning-2",
+        "Coordinates in hand — 48.8566, 2.3522. Tokyo's are well known, so fetch both cities' " +
+          "current weather in parallel and then compare.",
+      );
+      await runTool({
+        name: "get_weather",
+        input: { lat: 48.8566, lon: 2.3522, unit: "celsius" },
+        output: { temperature: 21, condition: "Partly cloudy", humidity: 58, wind_kmh: 14 },
+        runMs: 900,
+      });
+      await runTool({
+        name: "get_weather",
+        input: { lat: 35.6762, lon: 139.6503, unit: "celsius", note: "Tokyo, JP" },
+        output: { temperature: 27, condition: "Humid, light rain", humidity: 81, wind_kmh: 9 },
+        runMs: 800,
+      });
+
+      await reason(
+        "reasoning-3",
+        "Both cities returned clean data. Paris is mild and dry, Tokyo warmer and humid — composing the comparison.",
+      );
+
+      /* ④ FINAL ANSWER — streamed markdown */
+      const textId = "demo-text";
+      writer.write({ type: "text-start", id: textId });
+      await streamDeltas(
+        (delta) => writer.write({ type: "text-delta", id: textId, delta }),
+        "Here's the weather comparison from the tool calls above:\n\n" +
+          "| City | Temp | Condition | Humidity | Wind |\n" +
+          "|---|---|---|---|---|\n" +
+          "| Paris | 21°C | Partly cloudy | 58% | 14 km/h |\n" +
+          "| Tokyo | 27°C | Humid, light rain | 81% | 9 km/h |\n\n" +
+          "**Paris** is the nicer pick today — mild, dry and breezy, while **Tokyo** is running warm and humid with light rain.\n\n" +
+          "_(This is the hardcoded chain-of-thought + tool-UI demo turn — each tool call above followed its own reasoning step; expand any card for its parameters and result.)_",
+        14,
+      );
+      writer.write({ type: "text-end", id: textId });
+
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish" });
+    },
+  });
+  return createUIMessageStreamResponse({ stream });
+}
+
 function missingKeyResponse(messages: unknown[], keyEnv: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
@@ -126,6 +266,11 @@ export async function POST(req: Request) {
       status: 401,
       headers: { "Content-Type": "application/json" },
     });
+  }
+
+  // Hardcoded chain-of-thought + tool-UI demo: typing "tool" streams the scripted turn.
+  if (DEMO_TRIGGERS.has(lastUserText(messages).toLowerCase())) {
+    return toolDemoResponse(messages);
   }
 
   const modelKey =

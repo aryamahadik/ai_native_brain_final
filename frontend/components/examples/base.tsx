@@ -521,7 +521,7 @@ const CHAT_INSTRUCTIONS = [
   "· /ai-webscraping — draft a web-scrape request",
   "· /search — web search (coming soon)",
   "When asked what commands are available, list exactly these with one-line descriptions.",
-  "Note: /investigation and /ai-webscraping currently draft the request as chat text; the full engines run in the platform's investigation lane.",
+  "A user message may START with a directive like `:command[ai webscraping]` or `:command[investigation]` — that is the mode the user picked; treat the rest of the message as the request for that mode and answer as best you can (the dedicated engines get wired in later).",
 ].join("\n");
 
 function DirectiveChip(props: DirectiveChipProps) {
@@ -556,10 +556,15 @@ const Composer: FC = () => {
   const mention = unstable_useMentionAdapter({ fallbackIcon: WrenchIcon });
   const slashCommands = useMemo<readonly Unstable_SlashCommand[]>(() => {
     const send = (text: string) => threadRuntime.append(text);
-    // setText AFTER the adapter strips the "/trigger" text from the composer (removeOnExecute
-    // runs on selection; deferring one tick guarantees the scaffold isn't wiped by the strip).
-    const draft = (text: string) =>
-      setTimeout(() => composerRuntime.setText(text), 0);
+    // Mode commands insert a BLUE DIRECTIVE CHIP (the `:command[label]{name=id}` syntax the
+    // Lexical input renders via DirectiveChip) + a trailing space, and the composer STAYS OPEN
+    // for the user's request — the actual routing behind each chip gets wired later.
+    // Deferred one tick so removeOnExecute's trigger-strip runs first.
+    const chip = (id: string, label: string) =>
+      setTimeout(
+        () => composerRuntime.setText(`:command[${label}]{name=${id}} `),
+        0,
+      );
     return [
       {
         id: "summarize",
@@ -574,7 +579,7 @@ const Composer: FC = () => {
         id: "translate",
         description: "Translate text to another language",
         icon: "Languages",
-        execute: () => draft("Translate the following text to English:\n\n"),
+        execute: () => chip("translate", "translate"),
       },
       {
         id: "help",
@@ -585,15 +590,15 @@ const Composer: FC = () => {
       },
       {
         id: "investigation",
-        description: "Draft a root-cause investigation request",
+        description: "Run a root-cause investigation",
         icon: "Telescope",
-        execute: () => draft("Run a deep root-cause investigation: "),
+        execute: () => chip("investigation", "investigation"),
       },
       {
         id: "ai-webscraping",
-        description: "Draft an AI web-scrape request",
+        description: "Scrape the web with AI",
         icon: "Radar",
-        execute: () => draft("Scrape the web for: "),
+        execute: () => chip("ai-webscraping", "ai webscraping"),
       },
       {
         id: "search",
@@ -778,8 +783,20 @@ const AssistantMessage: FC = () => {
           {({ part, children }) => {
             switch (part.type) {
               case "group-chainOfThought":
-                return <div data-slot="aui_chain-of-thought">{children}</div>;
+                // ONE vertical rhythm for the whole thought stream: consistent gaps
+                // between reasoning rows and tool lines (the reasoning root's own
+                // mb-4 is neutralized inside the group — it fought the gap).
+                return (
+                  <div
+                    data-slot="aui_chain-of-thought"
+                    className="mb-3 flex flex-col gap-1 [&_[data-slot=reasoning-root]]:mb-0"
+                  >
+                    {children}
+                  </div>
+                );
               case "group-tool":
+                // Every tool batch — including a single call — collapses under the
+                // "N tool call(s)" trigger, so the thought stream always reads the same.
                 return (
                   <ToolGroupRoot variant="ghost">
                     <ToolGroupTrigger
