@@ -89,6 +89,8 @@ import {
 import { useState, type FC, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
+import { ContextMeter } from "@/components/assistant-ui/context-meter";
+import { useModelStore } from "@/components/aichat/model-store";
 import { docsModelOptions } from "@/components/docs/assistant/docs-model-options";
 import { DEFAULT_MODEL_ID } from "@/constants/model";
 
@@ -162,10 +164,12 @@ const MobileSidebar: FC = () => {
 const models = docsModelOptions();
 
 const ModelPicker: FC = () => {
+  const setModelId = useModelStore((s) => s.setModelId);
   return (
     <ModelSelector
       models={models}
       defaultValue={DEFAULT_MODEL_ID}
+      onValueChange={setModelId}
       variant="ghost"
       size="sm"
       className="h-7 rounded-full"
@@ -238,8 +242,12 @@ const Thread: FC = () => {
         ["--composer-padding" as string]: "8px",
       }}
     >
+      {/* Classic bottom-anchored chat: the view LOCKS to the streaming reply and follows it
+          (scrolling up releases the lock and surfaces the scroll-to-bottom button). The demo
+          shipped `turnAnchor="top"` — which silently DEFAULTS autoScroll to false, so the view
+          sat still while the answer streamed off-screen and the bottom button never engaged. */}
       <ThreadPrimitive.Viewport
-        turnAnchor="top"
+        autoScroll
         data-slot="aui_thread-viewport"
         className={cn(
           "relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth px-4 pt-4",
@@ -289,10 +297,13 @@ const Thread: FC = () => {
 const ThreadScrollToBottom: FC = () => {
   return (
     <ThreadPrimitive.ScrollToBottom asChild>
+      {/* Visible chrome spelled OUT (border/bg/shadow): the ported TooltipIconButton has no
+          variant styles, so the demo's `variant="outline"` produced a TRANSPARENT, borderless
+          button — an invisible floating arrow ("there is no scroll-to-bottom logo"). */}
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
-        className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
+        className="aui-thread-scroll-to-bottom border-border bg-background text-foreground hover:bg-muted dark:hover:bg-accent absolute -top-12 z-10 size-9 self-center rounded-full border p-0 shadow-lg disabled:invisible"
       >
         <ArrowDownIcon />
       </TooltipIconButton>
@@ -577,6 +588,7 @@ const ComposerAction: FC = () => {
         <ModelPicker />
       </div>
       <div className="flex items-center gap-1.5">
+        <ContextMeter />
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
             <ComposerPrimitive.Dictate asChild>

@@ -11295,6 +11295,12 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-newini__title:focus { border-bottom-color: var(--accent); }
 .iv-newini__field { display: flex; flex-direction: column; gap: 7px; }
 .iv-newini__field > .label { color: var(--text-3); }
+/* Product picker leads the form — compact (not full-row) so it reads as a scoping
+   control rather than a field; the column-flex would otherwise stretch the .dd. */
+.iv-newini__field--product > .dd { align-self: flex-start; min-width: 190px; max-width: 250px; }
+/* Type + Impact side by side; each dropdown fills its half. */
+.iv-newini__row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.iv-newini__row .dd { width: 100%; min-width: 0; }
 .iv-segpick { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .iv-segpick__opt {
     display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px;

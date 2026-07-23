@@ -3,7 +3,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import ExpressionPicker from './ExpressionPicker';
 import { searchEmoji } from './emojiData';
-import { Avatar } from './util';
+import { Avatar, DocThumb } from './util';
 import { toast } from '@/lib/notify';
 import Icon from './icons';
 import { IconButton } from '@/components/atmos-ui';
@@ -294,7 +294,8 @@ export default function Composer({
                 <div key={a.id} className={`lc-stage__it${a._pending ? ' lc-stage__it--up' : ''}`} title={a.filename}>
                   {isImg && a.url
                     ? <img className="lc-stage__img" src={a.url} alt={a.filename} />
-                    : <span className="lc-stage__ico"><Icon name="file" size={20} /></span>}
+                    : <DocThumb att={a} size={34} radius={7} className="lc-stage__img"
+                        fallback={<span className="lc-stage__ico"><Icon name="file" size={20} /></span>} />}
                   <span className="lc-stage__name">{a.filename}</span>
                   {!a._pending && (
                     <button className="lc-stage__x" title="Remove" onClick={() => setAtts((x) => x.filter((y) => y.id !== a.id))}>
@@ -315,7 +316,6 @@ export default function Composer({
 
         {tags.length > 0 && (
           <div className="lc-tags lc-tags--inbox">
-            <span className="lc-tags__lbl"><Icon name="spark" size={11} />Captured as signal</span>
             {tags.map((t) => {
               const stageColor = STAGE_COLORS[String(t.stage || 'identify').toLowerCase()] || STAGE_COLORS.identify;
               return (
@@ -364,7 +364,7 @@ export default function Composer({
             title="Attach this message to an initiative as a signal"
             aria-haspopup="listbox" aria-expanded={tagModal} aria-label="Capture as signal"
             disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
-            <Icon name="spark" size={16} />{tagModal && <span>Capture as signal</span>}
+            <Icon name="spark" size={16} />
           </button>
           <button className="lc-csend" title="Send message (Enter)" aria-label="Send message"
             onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}>

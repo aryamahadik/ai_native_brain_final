@@ -64,6 +64,7 @@ def register_tag_router(fn):
 
 _UPLOAD_DIR = Path(__file__).resolve().parent.parent / "livechat_uploads"
 _MAX_UPLOAD = int(os.environ.get("LIVECHAT_MAX_UPLOAD", str(25 * 1024 * 1024)))  # 25 MB
+_lc_thumb_cache = {}   # aid -> (media_type, bytes); ("", b"") caches a negative (upload bytes immutable)
 _ADMIN_ROLES = {"owner", "admin"}
 
 # WebSocket Origin allowlist (CSWSH defense — same-origin policy does NOT protect a raw WS upgrade,
@@ -708,6 +709,46 @@ def register(app):
         return FileResponse(path, media_type=ctype,
                             filename=meta.get("filename") or "file",
                             headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/livechat/files/{aid}/thumbnail")
+    def lc_file_thumb(aid: str):
+        """Small raster of the attachment's ACTUAL content (image / PDF first page / office doc via
+        LibreOffice→PDF), reusing the Storage section's renderer — so a shared docx/pdf shows its
+        real first page everywhere in live chat instead of a placeholder glyph. Auth mirrors
+        lc_file, with ONE extension: an attachment not yet referenced by any message (staged in
+        the composer, pre-send) is served to its own UPLOADER only — the composer preview."""
+        meta = store.get_attachment(aid)
+        if not meta:
+            raise HTTPException(404, "Not found")
+        scope, parent_id = _scope_for_attachment(aid)
+        if parent_id:
+            _guard_scope(scope, parent_id)
+        elif (meta.get("uploaded_by") or "") != (_me().get("id") or "__none__"):
+            raise HTTPException(404, "Not found")   # orphaned + not yours → fail closed, like lc_file
+        hit = _lc_thumb_cache.get(aid)
+        if hit is None:
+            path = meta.get("stored_path") or ""
+            if not path or not os.path.exists(path):
+                raise HTTPException(404, "File missing")
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read()
+                # lazy import — storage's renderer (PIL/PyMuPDF/LibreOffice) loads on first use only
+                from storage.api_routes import _make_thumb
+                hit = _make_thumb(raw, meta.get("content_type"), meta.get("filename") or "",
+                                  item_id=f"lc_{aid}") or ("", b"")
+            except Exception as e:  # noqa: BLE001 — a failed render is a negative, never a 500
+                print("[livechat] thumbnail failed:", e)
+                hit = ("", b"")
+            if len(_lc_thumb_cache) >= 256:
+                _lc_thumb_cache.pop(next(iter(_lc_thumb_cache)), None)   # FIFO evict
+            _lc_thumb_cache[aid] = hit
+        if not hit[0]:
+            raise HTTPException(404, "No preview for this file type")
+        from fastapi.responses import Response
+        return Response(content=hit[1], media_type=hit[0],
+                        headers={"X-Content-Type-Options": "nosniff",
+                                 "Cache-Control": "private, max-age=3600"})
 
     # ── GIFs (Tenor) ──────────────────────────────────────────────────────────────
     @app.get("/api/livechat/gifs")

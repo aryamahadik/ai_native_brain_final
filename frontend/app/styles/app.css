@@ -429,7 +429,7 @@
    rail already highlights, and it cost 74px off the top of both columns. Hiding it also retires
    the inset that had to track the list column's responsive width. */
 .app[data-route="inbox"] .topbar{ display:none; }
-/* calendar: the side panel is slim (300px) while browsing and widens to 384px when the
+/* calendar: the side panel is slim (300px) while browsing and widens to 356px when the
    scheduler/settings open (.cal-side--sched) — the bar's left inset tracks it in step. */
 /* CALENDAR HAS NO BREADCRUMB BAR (2026-07-22), for the same reason live chat lost its: it is a
    self-contained full-height workspace (rail + grid), the bar only restated the section name the

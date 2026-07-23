@@ -125,6 +125,47 @@
 .lc-addppl__btn:hover { background: var(--fill); border-color: var(--accent-line); color: var(--text-strong); }
 .lc-addppl__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .lc-rail .lc-mem { padding: 5px 0; }
+
+/* ── ABOUT meta list — ONE row grammar: label left, value/control right ────────
+   Every row is the same height with the same hairline, so Created / Private /
+   Slowmode / Channel image read as one tidy spec sheet instead of four layouts. */
+.lc-meta { display: flex; flex-direction: column; margin-top: 6px; }
+.lc-meta__row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 34px; padding: 6px 0; border-top: 1px solid var(--hairline);
+}
+.lc-meta__row:first-child { border-top: 0; }
+.lc-meta__row--stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.lc-meta__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lc-meta__k { font-size: var(--t-xs); color: var(--text-3); flex: none; }
+.lc-meta__k--strong { color: var(--text-strong); font-weight: 500; }
+.lc-meta__v {
+  font-size: var(--t-xs); color: var(--text); min-width: 0; text-align: right;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lc-meta__sub { font-size: var(--t-2xs); color: var(--text-3); line-height: 1.5; padding-bottom: 2px; }
+.lc-meta__act {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border: 1px solid var(--hairline); border-radius: 6px;
+  background: transparent; color: var(--text-2);
+  font-size: var(--t-2xs); font-weight: 500; font-family: inherit; cursor: pointer;
+  transition: background var(--d1), border-color var(--d1), color var(--d1);
+}
+.lc-meta__act:hover { background: var(--fill); border-color: var(--frame); color: var(--text-strong); }
+
+/* member rows — name strong, email quiet, both truncating; presence is on the avatar */
+.lc-mem__name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.lc-mem__nm {
+  font-size: var(--t-xs); font-weight: 500; color: var(--text-strong);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lc-mem__mail {
+  font-size: var(--t-2xs); color: var(--text-3); margin-top: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lc-mem__admin { margin-left: 0; flex: none; }
+.lc-rail .lc-mem { border-radius: 8px; padding: 5px 6px; margin: 0 -6px; }
+.lc-rail .lc-mem:hover { background: var(--hover); }
 .lc-rail .lc-addppl { margin-bottom: 8px; }
 
 /* ── PREMIUM "captured as signal" INITIATIVE CARD (composer preview + on the message).
@@ -132,11 +173,6 @@
    code + name block · a subtle × on the right. Distinct from the file card via the
    accent icon-tile + mono code eyebrow (so a glance separates initiative from file). ── */
 .lc-tags { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
-.lc-tags__lbl {
-  display: inline-flex; align-items: center; gap: 6px; align-self: center;
-  font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase;
-  color: var(--text-3);
-}
 .lc-tag {
   display: inline-grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
@@ -307,21 +343,22 @@
    text at the same indent, with the timestamp revealed in the gutter on hover.           */
 .lc__msg {
   display: flex; gap: 12px;
-  padding: 3px 20px; margin: 0 -20px;      /* full-bleed hover, content stays on the 20px grid */
+  padding: 3px 28px; margin: 0 -28px;      /* full-bleed hover — edge to edge, content on the grid */
   border-radius: 0;
   position: relative;
 }
-/* the row hover IS the only background in the message list */
-.lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 3.5%); }
-[data-theme="dark"] .lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 5%); }
+/* the row hover IS the only background in the message list — a clear grayish wash that runs the
+   full width of the pane, left to right (Discord/Slack's hover) */
+.lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 5.5%); }
+[data-theme="dark"] .lc__msg:hover { background: color-mix(in oklab, var(--bg), var(--text-strong) 8%); }
 
 /* a new author (or a new day) opens a group — that is where the air goes */
 .lc__msg:not(.lc__msg--grouped) { margin-top: 14px; padding-top: 4px; }
 .lc__msg:not(.lc__msg--grouped):first-child { margin-top: 0; }
 
-/* the gutter is a fixed column so EVERY message body lands on the same left edge */
-.lc__msg .lc__gutter { width: 40px; flex: none; display: flex; justify-content: flex-start; }
-.lc__msg .lc__gutter .avatar { border-radius: 50%; }
+/* the gutter is a fixed column so EVERY message body lands on the same left edge
+   (36px fits the smaller 34px soft-corner avatar; the avatar's own inline radius rules) */
+.lc__msg .lc__gutter { width: 36px; flex: none; display: flex; justify-content: flex-start; }
 
 /* SIDE-FLIPPING REMOVED. `.lc__msg--mine` still ships in the markup (other rules and the
    hover toolbar read it), but it must no longer move anything: your own messages belong in
@@ -598,10 +635,35 @@
 /* Typing bar breathing room */
 .lc__typing { padding: 4px 28px 6px; }
 
-/* ── right rail: drag-to-resize grip ─────────────────────────────────────────── */
-.lc-rail { position: relative; }
+/* ── header-first layout: full-width top bar, rail BELOW it ──────────────────
+   .lc__body is the row under the conversation header: the message column and the
+   details rail sit side by side inside it, so the header (and the search bar)
+   always span the whole workspace width. */
+.lc__body { flex: 1; min-height: 0; display: flex; align-items: stretch; }
+.lc__col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* inside the body the rail's height comes from flex stretch, not the viewport */
+.lc__body > .split__rail.lc-rail { height: auto; align-self: stretch; }
+
+/* ── right rail: a FLOATING CARD, not a flush column ─────────────────────────
+   The expanded details panel (person profile / channel info) detaches from the screen edge:
+   rounded on ALL four corners with breathing room to the top, right and bottom of the
+   viewport — it reads as a card laid over the workspace, exactly like Front's detail rail. */
+.split__rail.lc-rail {
+  position: relative;
+  height: calc(100% - 24px);
+  margin: 12px 14px 12px 0;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: 0 10px 30px -14px rgba(20,15,8,.18), 0 2px 8px -4px rgba(20,15,8,.10);
+}
 /* the fixed-width transition on .split__rail must not fight a live drag */
 .lc-rail { transition: none; }
+/* the sticky section header keeps the card's top rounding */
+.lc-rail .lc-rail__head { border-radius: 16px 16px 0 0; }
+/* item 15 — no hairline rules between the profile meta rows (Email · Encryption · Since);
+   the rows are already separated by their own rhythm. Applies to the channel About rows too. */
+.lc-rail .lc-about__row { border-top: 0; }
 .lc-rail__grip {
   position: absolute; left: 0; top: 0; bottom: 0; width: 7px; margin-left: -3px;
   cursor: col-resize; z-index: 5; touch-action: none;
@@ -622,10 +684,60 @@
 }
 
 /* an @mention carries the person's face — recognised instantly, and it separates two people
-   who share a first name without you having to read the rest of the word */
-.lc-mention { display: inline-flex; align-items: center; gap: 4px; vertical-align: -0.22em; }
+   who share a first name without you having to read the rest of the word. Clicking one opens
+   that person's profile card (MessageItem passes onMentionClick). */
+.lc-mention { display: inline-flex; align-items: center; gap: 4px; vertical-align: -0.22em; padding: 1px 5px 1px 2px; }
 .lc-mention__av { display: inline-flex; flex: none; line-height: 0; }
-.lc-mention__av svg, .lc-mention__av img { border-radius: 50%; display: block; }
+.lc-mention__av svg, .lc-mention__av img { border-radius: 5px; display: block; }
+.lc-mention__av .avatar { border: 0; }
+
+/* ── EMOJI-ONLY MESSAGES render JUMBO (Discord's rule): text that is nothing but 1–10 emoji
+   gets a much bigger glyph size — an expressive reaction, not a line of prose. ── */
+.lc__mtext--jumbo { font-size: 30px; line-height: 1.25; }
+.lc__mtext--jumbo .lc-emoji { font-size: 1.1em; }
+
+/* ── SIGNALS ON A MESSAGE — collapsed by default ─────────────────────────────
+   One quiet "N signals" disclosure under the message; expanding lists each attached
+   initiative as an icon bullet (target glyph · mono code · name). ── */
+.lc-sigfold__btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border: 1px solid var(--hairline); border-radius: var(--r-pill);
+  background: var(--fill); color: var(--text-3);
+  font-family: inherit; font-size: var(--t-2xs); font-weight: 500; cursor: pointer;
+  transition: background var(--d1), color var(--d1), border-color var(--d1);
+}
+.lc-sigfold__btn:hover { background: var(--fill-2); color: var(--text-strong); border-color: var(--frame); }
+.lc-sigfold__btn svg:last-child { transition: transform var(--d1); }
+.lc-sigfold__btn.is-open svg:last-child { transform: rotate(180deg); }
+.lc-sigfold__btn svg:first-child { color: var(--accent); }
+.lc-sigfold__list { list-style: none; margin: 5px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.lc-sigfold__it {
+  display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 420px;
+  font-size: var(--t-xs); color: var(--text-2);
+}
+.lc-sigfold__ic {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 18px; border-radius: 5px;
+  background: var(--accent-weak); color: var(--accent);
+}
+.lc-sigfold__code { flex: none; font-family: var(--mono); font-size: var(--t-2xs); color: var(--text-3); }
+.lc-sigfold__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+
+/* ── DOC THUMBNAILS — a document previews its ACTUAL first page everywhere ── */
+.lc-docthumb {
+  object-fit: cover; object-position: top; display: block; flex: none;
+  background: var(--bg); border: 1px solid var(--hairline);
+}
+.lc-file__glyph {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 40px; height: 40px; border-radius: 8px;
+  background: var(--fill-2); color: var(--text-3);
+}
+.lc-file--doc {
+  border: 1px solid var(--hairline); border-radius: 10px;
+  background: var(--fill); padding: 7px 10px;
+}
+.lc-file--doc:hover { border-color: var(--frame); background: var(--fill-2); }
 
 /* ── inbox head: the Inbox's own controls, fitted to this NARROWER rail ────────
    `.nxl-seg`/`.nxl-search` are reused verbatim from inbox.css so the two inboxes match. The
@@ -797,3 +909,95 @@
 .lc-pick-row__n2 { display: block; font-size: var(--t-2xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lc-pick-row__go { flex: none; display: inline-flex; color: var(--text-3); opacity: 0; transition: opacity .12s; }
 .lc-pick-row:hover .lc-pick-row__go { opacity: 1; }
+
+/* ═══ COMPOSE — the "New message" surface (To: bar · live match preview · hero) ═══════ */
+.lc-compose { position: relative; }
+.lc-compose__head {
+  position: relative;
+  display: flex; align-items: flex-start; gap: 10px; flex: none;
+  min-height: 50px; padding: 9px 20px;
+  border-bottom: 1px solid var(--hairline); background: var(--bg);
+}
+.lc-compose__lbl { flex: none; padding-top: 5px; font-size: var(--t-sm); font-weight: 600; color: var(--text-3); }
+.lc-compose__field { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lc-compose__chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 6px 0 5px;
+  border: 1px solid var(--hairline); border-radius: 8px; background: var(--fill);
+  font-size: var(--t-xs); color: var(--text-strong);
+}
+.lc-compose__chip-nm { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-compose__chip-x {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border: 0; border-radius: 4px; padding: 0;
+  background: transparent; color: var(--text-3); cursor: pointer;
+}
+.lc-compose__chip-x:hover { background: var(--fill-2); color: var(--danger); }
+.lc-compose__in {
+  flex: 1; min-width: 140px; height: 28px;
+  border: 0; outline: 0; background: transparent;
+  font: inherit; font-size: var(--t-sm); color: var(--text);
+}
+.lc-compose__in::placeholder { color: var(--text-3); }
+.lc-compose__kind {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; margin-top: 4px;
+  padding: 2px 9px; border-radius: var(--r-pill);
+  background: var(--accent-weak); color: var(--accent);
+  font-size: var(--t-2xs); font-weight: 600;
+}
+/* typeahead — anchored to the To: bar itself, directly under it (survives the bar wrapping) */
+.lc-compose__sugg {
+  position: absolute; top: calc(100% + 2px); left: 44px; z-index: 30;
+  width: min(340px, calc(100% - 64px));
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+  box-shadow: 0 18px 44px -14px rgba(20,15,8,.3), 0 3px 10px -4px rgba(20,15,8,.16);
+  overflow: hidden; padding: 5px;
+  max-height: 320px; overflow-y: auto;
+}
+.lc-compose__sg {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 7px 9px; border: 0; border-radius: 8px; background: transparent;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.lc-compose__sg.is-hi { background: var(--hover); }
+.lc-compose__sg-nm { font-size: var(--t-sm); color: var(--text-strong); flex: none; }
+.lc-compose__sg-em { font-size: var(--t-2xs); color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-compose__sg-none { padding: 12px; font-size: var(--t-xs); color: var(--text-3); text-align: center; }
+/* "continuing your existing conversation" strip over the live preview */
+.lc-compose__cont {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 7px 20px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--accent-weak) 55%, var(--bg));
+  font-size: var(--t-xs); color: var(--text-2);
+}
+.lc-compose__cont svg { color: var(--accent); flex: none; }
+.lc-compose__cont b { color: var(--text-strong); font-weight: 600; }
+.lc-compose__open {
+  margin-left: auto; flex: none;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border: 1px solid var(--accent-line); border-radius: var(--r-pill);
+  background: var(--bg); color: var(--accent);
+  font-family: inherit; font-size: var(--t-2xs); font-weight: 600; cursor: pointer;
+  transition: background var(--d1);
+}
+.lc-compose__open:hover { background: var(--accent-weak); }
+/* the live preview is read-only: no hover toolbars, no add-reaction stubs */
+.lc-compose__preview .lc__actions,
+.lc-compose__preview .react--add { display: none; }
+/* blank hero — centered invitation */
+.lc-compose__hero {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 6px;
+  padding: 20px; text-align: center;
+}
+.lc-compose__hero .lc__intro-p { max-width: 46ch; }
+.lc-compose__faces { display: inline-flex; margin-bottom: 8px; }
+.lc-compose__faces > span + span { margin-left: -8px; }
+.lc-compose__faces .avatar { border: 2px solid var(--bg); }
+.lc-compose__glyph {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 52px; height: 52px; margin-bottom: 8px;
+  border-radius: 15px; background: var(--fill); border: 1px solid var(--hairline);
+  color: var(--text-3);
+}

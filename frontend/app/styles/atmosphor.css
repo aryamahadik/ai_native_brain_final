@@ -540,10 +540,10 @@ input,select,textarea{font-family:inherit;}
   display:flex; flex-direction:column; gap:8px; align-items:flex-end; pointer-events:none;
 }
 .toast{
-  position:relative; overflow:hidden; display:flex; align-items:center; gap:10px;
-  padding:10px 12px 10px 15px; max-width:min(400px, calc(100vw - 36px)); pointer-events:auto;
+  position:relative; overflow:hidden; display:flex; align-items:center; gap:12px;
+  padding:14px 16px 14px 19px; max-width:min(480px, calc(100vw - 36px)); pointer-events:auto;
   background:var(--over); color:var(--text); border:1px solid var(--hairline);
-  border-radius:var(--r-lg); font-size:var(--t-sm); box-shadow:var(--shadow-pop);
+  border-radius:var(--r-lg); font-size:var(--t-lg); box-shadow:var(--shadow-pop);
   --toast-tone:var(--accent);
   animation:toast-in var(--d2) var(--ease) both;
 }
@@ -554,7 +554,7 @@ input,select,textarea{font-family:inherit;}
 .toast--leaving{animation:toast-out var(--d2) var(--ease) both;}
 .toast__msg{min-width:0; color:var(--text); line-height:1.45; overflow-wrap:anywhere;}
 .toast__x{
-  display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
+  display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px;
   margin-left:2px; flex:none; border:0; background:transparent; color:var(--text-3);
   cursor:pointer; border-radius:var(--r-sm);
 }

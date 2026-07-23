@@ -2,9 +2,12 @@
 
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getMyTasks } from '@/lib/actApi';
+import { getMyTasks, getWorkflows } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
-import { FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate, cardDesc } from '@/components/act/util';
+import {
+  FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, PHASE_META, PHASE_OF,
+  wfColumns, wfLabel, wfPhaseOf, ActAvatar, fmtDate, cardDesc,
+} from '@/components/act/util';
 import {
   SegmentedControl, Icon,
   Skeleton, Button, EmptyState,
@@ -50,9 +53,15 @@ export default function MyTasksPage({ onOpenTask }) {
   const [err, setErr] = useState('');
   const [view, setView] = useState('board');
   const [group, setGroup] = useState('phase');
-  const [f, setF] = useState({ ini: '', type: '', pri: '', metric: '' });
+  /* A task TYPE is ALWAYS selected (default non-tech) — there is deliberately no "All types":
+     each type runs a different WORKFLOW, so its board has different stage columns; mixing
+     types would leave no coherent column set to render. */
+  const [f, setF] = useState({ ini: '', type: 'nontech', pri: '', metric: '' });
   const [q, setQ] = useState('');
   const [members, setMembers] = useState([]);
+  /* per-initiative ACTIVE workflows (workflow settings) — they define the stage columns
+     for the selected type. Best-effort; falls back to the built-in flows below. */
+  const [wfsByIni, setWfsByIni] = useState({});
 
   const load = useCallback(async () => {
     setErr('');
@@ -80,7 +89,6 @@ export default function MyTasksPage({ onOpenTask }) {
     return () => { live = false; };
   }, []);
 
-  const me = (data && data.me) || {};
   const pool = useMemo(() => (data && data.tasks) || [], [data]);
 
   /* initiatives present, in first-seen order, coded INI-N (or the real human_id) + a stable colour */
@@ -95,6 +103,58 @@ export default function MyTasksPage({ onOpenTask }) {
     });
   }, [pool, data]);
   const iniInfo = useCallback((id) => iniList.find((x) => x.id === id) || { id, name: id, code: 'INI', color: 'var(--text-3)' }, [iniList]);
+
+  /* fetch each present initiative's ACTIVE workflows (the workflow settings) — best-effort */
+  const iniIds = useMemo(() => iniList.map((x) => x.id).join(','), [iniList]);
+  useEffect(() => {
+    if (!iniIds) return undefined;
+    let live = true;
+    Promise.all(iniIds.split(',').map((id) => getWorkflows(id)
+      .then((r) => [id, (r && r.active) || []])
+      .catch(() => [id, []])))
+      .then((pairs) => { if (live) setWfsByIni(Object.fromEntries(pairs)); });
+    return () => { live = false; };
+  }, [iniIds]);
+
+  /* Stage columns for the SELECTED type, straight from the governing workflows (workflow
+     settings) of the initiatives present — ordered union across them, so a custom workflow's
+     renamed/extra stages render as their own columns. Falls back to the built-in flow when
+     workflows haven't loaded. Bugs ride the tech pipeline when no dedicated bug board exists. */
+  const stageCols = useMemo(() => {
+    const tag = f.type || 'nontech';
+    const wfs = [];
+    iniList.forEach(({ id }) => {
+      const act = wfsByIni[id] || [];
+      const w = act.find((x) => (x.type || '') === tag)
+        || (tag === 'bug' ? act.find((x) => (x.type || '') === 'tech') : null);
+      if (w && !wfs.some((x) => x.id === w.id)) wfs.push(w);
+    });
+    const cols = [];
+    wfs.forEach((w) => {
+      wfColumns(w).forEach((sid) => {
+        if (cols.some((c) => c.id === sid)) return;
+        cols.push({ id: sid, label: wfLabel(w, sid), phase: wfPhaseOf(w, sid) });
+      });
+    });
+    if (cols.length) return cols;
+    const flow = tag === 'bug' ? 'tech' : tag;
+    return ((FLOW_META[flow] || FLOW_META.nontech).columns).map((sid) => (
+      { id: sid, label: STATUS_LABEL[sid] || sid, phase: PHASE_OF(sid) }));
+  }, [f.type, iniList, wfsByIni]);
+
+  /* distribute tasks onto the stage columns by exact status; a status the column set doesn't
+     know (stale/custom) lands on the column sharing its universal phase, never disappears. */
+  const stageBuckets = useCallback((ts) => {
+    const by = {};
+    stageCols.forEach((c) => { by[c.id] = []; });
+    ts.forEach((t) => {
+      if (by[t.status]) { by[t.status].push(t); return; }
+      const ph = phaseOf(t);
+      const home = stageCols.find((c) => c.phase === ph) || stageCols[0];
+      if (home) by[home.id].push(t);
+    });
+    return by;
+  }, [stageCols]);
 
   const METRICS = {
     todo:     { label: 'To do',       test: (t) => phaseOf(t) === 'todo' },
@@ -114,13 +174,6 @@ export default function MyTasksPage({ onOpenTask }) {
       return true;
     });
   }, [pool, f, q]); // eslint-disable-line
-
-  const counts = useMemo(() => {
-    const n = (fn) => pool.filter(fn).length;
-    const total = pool.length; const done = n(isDone);
-    return { total, done, progress: n((t) => phaseOf(t) === 'progress'), review: n((t) => phaseOf(t) === 'review'),
-      bugs: n((t) => isBug(t) && !isDone(t)), pct: total ? Math.round((done / total) * 100) : 0 };
-  }, [pool]);
 
   const cmp = (a, b) => (PHASE_ORDER.indexOf(phaseOf(a)) - PHASE_ORDER.indexOf(phaseOf(b)))
     || (PRIO_ORDER.indexOf(a.priority) - PRIO_ORDER.indexOf(b.priority))
@@ -148,7 +201,9 @@ export default function MyTasksPage({ onOpenTask }) {
     if (group === 'ini') return iniList.map((x) => ({ id: x.id, color: x.color, icon: 'star', label: x.code + (x.name ? ` · ${x.name}` : ''), items: ts.filter((t) => t.initiative_id === x.id) }));
     if (group === 'type') return ['tech', 'design', 'nontech', 'bug'].map((k) => ({ id: k, color: k === 'bug' ? BUG_COLOR : FLOW_META[k].color, icon: TYPE_ICON[k], label: k === 'bug' ? 'Bug' : FLOW_META[k].label, items: ts.filter((t) => (isBug(t) ? 'bug' : t.flow) === k) })).filter((c) => c.items.length);
     if (group === 'pri') return PRIO_ORDER.map((p) => ({ id: p, color: PRIORITY_META[p].color, icon: 'flag', label: PRIORITY_META[p].label, items: ts.filter((t) => t.priority === p) })).filter((c) => c.items.length);
-    return PHASE_ORDER.map((k) => ({ id: k, color: PHASE[k].color, icon: PHASE_ICON[k], label: PHASE[k].label, items: ts.filter((t) => phaseOf(t) === k) }));
+    /* Stage = the selected type's WORKFLOW columns (from workflow settings), not a fixed 4-phase split */
+    const by = stageBuckets(ts);
+    return stageCols.map((c) => ({ id: c.id, color: PHASE_META[c.phase].color, icon: PHASE_ICON[c.phase] || 'clock', label: c.label, items: by[c.id] || [] }));
   };
 
   /* premium task card — the reference .kcard shell (hairline, soft hover-lift) + task content. */
@@ -218,7 +273,10 @@ export default function MyTasksPage({ onOpenTask }) {
     if (group === 'ini') groups = iniList.map((x) => [<IniChip key={x.id} id={x.id} full />, visible.filter((t) => t.initiative_id === x.id), x.color]).filter((g) => g[1].length);
     else if (group === 'type') groups = ['tech', 'design', 'nontech', 'bug'].map((k) => [k === 'bug' ? 'Bug' : FLOW_META[k].label, visible.filter((t) => (isBug(t) ? 'bug' : t.flow) === k), (k === 'bug' ? BUG_COLOR : FLOW_META[k].color)]).filter((g) => g[1].length);
     else if (group === 'pri') groups = PRIO_ORDER.map((p) => [PRIORITY_META[p].label, visible.filter((t) => t.priority === p), PRIORITY_META[p].color]).filter((g) => g[1].length);
-    else groups = PHASE_ORDER.map((k) => [PHASE[k].label, visible.filter((t) => phaseOf(t) === k), PHASE[k].color]).filter((g) => g[1].length);
+    else {
+      const by = stageBuckets(visible);
+      groups = stageCols.map((c) => [c.label, by[c.id] || [], PHASE_META[c.phase].color]).filter((g) => g[1].length);
+    }
     return (
       <div className="lst">
         <div className="lst-head"><span className="lst-c-title">Task</span><span className="lst-c-as">Initiative</span><span className="lst-c-pri">Priority</span><span className="lst-c-st">Stage</span><span className="lst-c-est">Est</span><span className="lst-c-due">Due</span></div>
@@ -340,14 +398,7 @@ export default function MyTasksPage({ onOpenTask }) {
         <div className="view__pad view__pad--wide" style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, paddingBottom: 0 }}>
           <div className="phead" style={{ flex: 'none' }}>
             <div className="phead__title">
-              <div className="eyebrow">PER-PERSON QUEUE · ALL INITIATIVES</div>
               <h1>My tasks</h1>
-              <div className="phead__sub">
-                {me.id ? <ActAvatar person={me} size={22} /> : null}
-                <span className="strong">{me.name || 'You'}</span><span>·</span>
-                <span className="num">{counts.total}</span><span>task{counts.total === 1 ? '' : 's'} across</span>
-                <span className="num">{iniList.length}</span><span>initiative{iniList.length === 1 ? '' : 's'}</span>
-              </div>
             </div>
             <div className="row gap2">
               <SegmentedControl
@@ -362,15 +413,17 @@ export default function MyTasksPage({ onOpenTask }) {
               <SectionFilter
                 ariaLabel="Filter tasks"
                 rows={[
-                  { key: 'ini', label: 'Initiative', value: f.ini, allValue: '',
+                  { key: 'ini', label: 'Initiative', value: f.ini, allValue: '', search: true,
                     onChange: (v) => setFilter({ ini: v }),
                     options: [{ value: '', label: 'All initiatives', count: pool.length },
                       ...iniList.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}`,
                         count: pool.filter((t) => t.initiative_id === x.id).length }))] },
-                  { key: 'type', label: 'Type', value: f.type, allValue: '',
-                    onChange: (v) => setFilter({ type: v }),
-                    options: [{ value: '', label: 'All types' }, { value: 'bug', label: 'Bug' },
-                      ...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label }))] },
+                  /* No "All types": each type runs its own workflow → its own stage columns.
+                     Non-tech is the default board; the row only counts as a filter off-default. */
+                  { key: 'type', label: 'Type', value: f.type || 'nontech', allValue: 'nontech',
+                    onChange: (v) => setFilter({ type: v || 'nontech' }),
+                    options: [...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label })),
+                      { value: 'bug', label: 'Bug' }] },
                   { key: 'pri', label: 'Priority', value: f.pri, allValue: '',
                     onChange: (v) => setFilter({ pri: v }),
                     options: [{ value: '', label: 'All priorities' },

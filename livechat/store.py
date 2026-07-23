@@ -370,12 +370,36 @@ def get_or_create_dm(peer_id, target=None):
 
 def create_group(member_ids, name="", target=None, seed_message=None):
     """Create a GROUP DM. The creator is always a member + owner. `seed_message` (optional) is the
-    text/forward that triggered the group (Discord's 'forward to multiple people' flow)."""
+    text/forward that triggered the group (Discord's 'forward to multiple people' flow).
+
+    REUSE, NEVER DUPLICATE: a group is identified by its member SET — if a group with exactly
+    these people already exists it is returned (and the seed message lands in it) instead of
+    minting a second parallel room. This is what makes "new message to the same people" and
+    "forward to the same people" land in the one existing conversation."""
     target = ensure_schema(target)
     me = active_user().get("id")
     members = list(dict.fromkeys([me] + [m for m in (member_ids or []) if m and m != me]))
     if len(members) < 2:
         return None
+    want = set(members)
+    try:
+        rows = _arcade("SELECT FROM lc_rooms WHERE kind='group' ORDER BY last_message_at DESC LIMIT 2000",
+                       None, target)
+    except Exception:
+        rows = []
+    for r in rows:
+        if set(r.get("member_ids") or []) == want:
+            room = _shape_room(r)
+            # a name supplied for a "new" group names the existing unnamed one (never renames)
+            nm = (name or "").strip()[:100]
+            if nm and not room.get("name"):
+                try:
+                    room = update_room(room["id"], {"name": nm}, target) or room
+                except Exception:
+                    pass
+            if seed_message:
+                create_message({"scope": "room", "parent_id": room["id"], **seed_message}, target)
+            return room
     doc = {
         "id": f"grp_{uuid.uuid4().hex[:14]}", "kind": "group",
         "name": (name or "").strip()[:100], "icon": "",

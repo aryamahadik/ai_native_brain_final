@@ -112,7 +112,6 @@ export default function LaunchesPage({ onOpenInitiative, can = () => true }) {
         <div className="view__pad view__pad--wide">
           <div className="phead">
             <div className="phead__title">
-              <div className="eyebrow">POST-SHIP OUTCOMES</div>
               <h1>Launches</h1>
               <div className="phead__sub">
                 <span className="num">{counts.all || 0}</span>

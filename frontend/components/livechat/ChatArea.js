@@ -17,6 +17,7 @@ export default function ChatArea({
   roster, channels, initiatives = [], hasMore, loadingMore, newFromSeq = 0,
   onSend, onTyping, onReact, onUnreact, onEdit, onDelete, onPin, onForward,
   onLoadMore, onOpenImage, onOpenProfile, onToggleRail, railOpen, onJumpTo,
+  rail = null,
 }) {
   const scrollRef = useRef(null);
   const searchRef = useRef(null);
@@ -69,11 +70,28 @@ export default function ChatArea({
       el.scrollTop = el.scrollHeight - prevScrollH.current;
     } else if (atBottom.current) {
       el.scrollTop = el.scrollHeight;
+      // late layout (fonts, embeds) can grow the column AFTER this effect — re-pin next frame so
+      // opening a conversation always lands on the LATEST message, never mid-thread.
+      requestAnimationFrame(() => {
+        const s = scrollRef.current;
+        if (s && atBottom.current) s.scrollTop = s.scrollHeight;
+      });
     }
     prevFirst.current = first;
     prevLen.current = messages.length;
     prevScrollH.current = el.scrollHeight;
   }, [messages]);
+
+  // images/GIFs/video posters load asynchronously and grow the scroll column long after the
+  // layout effect ran — while the user is still "at bottom", every media load re-pins to the
+  // latest message (capture-phase `load` bubbles nothing, so listen on the container in capture).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const onMedia = () => { if (atBottom.current) el.scrollTop = el.scrollHeight; };
+    el.addEventListener('load', onMedia, true);
+    return () => el.removeEventListener('load', onMedia, true);
+  }, []);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -170,8 +188,8 @@ export default function ChatArea({
     <div className="lc__main">
       <div className="lc__head">
         {isDM
-          ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={26} group={isGroup} />; })()
-          : <ChannelTile channel={view.channel} size={26} />}
+          ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={24} group={isGroup} />; })()
+          : <ChannelTile channel={view.channel} size={24} />}
         <button className="lc__title" title={railOpen ? 'Hide details' : 'Show details'} onClick={onToggleRail}>
           <span>{title}</span>
           <Icon name="chevron" size={13} />
@@ -185,7 +203,7 @@ export default function ChatArea({
           <span className="lc__faces avatar-stack" title={`${onlineCount} online`}>
             {members.slice(0, 5).map((u) => (
               <span key={u.id}>
-                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={22} />
+                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={20} />
               </span>
             ))}
           </span>
@@ -209,13 +227,18 @@ export default function ChatArea({
         </div>
       )}
 
+      {/* BODY — the conversation column and the details rail sit SIDE BY SIDE *below* the
+          full-width header, so the header (and search bar) span the whole workspace and the
+          rail opens underneath them instead of running the full height beside them. */}
+      <div className="lc__body">
+      <div className="lc__col">
       <div className="lc__scroll" ref={scrollRef} onScroll={onScroll}>
         {loadingMore && <div className="row center" style={{ padding: '8px 0' }}><div className="thinking"><i /><i /><i /></div></div>}
         {!hasMore && !searching && (
           <div className="lc__intro">
             {isDM
-              ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={44} group={isGroup} />; })()
-              : <ChannelTile channel={view.channel} size={44} />}
+              ? (() => { const pu = peer ? (rosterMap[peer] || {}) : {}; return <Avatar name={title} id={view.id} userId={isGroup ? undefined : peer} avatar={pu.avatar} seed={pu.email || title} size={40} group={isGroup} />; })()
+              : <ChannelTile channel={view.channel} size={40} />}
             <h3 className="lc__intro-t">{isDM ? title : `# ${title}`}</h3>
             <p className="lc__intro-p">{isDM
               ? (isGroup ? 'The start of your group conversation.' : `This is the beginning of your conversation with ${title}.`)
@@ -292,6 +315,9 @@ export default function ChatArea({
         uploadFile={uploadWithArgs}
         slowmode={view.channel ? view.channel.slowmode : 0}
       />
+      </div>
+      </div>
+      {rail}
       </div>
     </div>
   );

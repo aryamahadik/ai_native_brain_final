@@ -260,44 +260,71 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
 export function ForwardModal({ message, roster = [], channels = [], me, onClose, onForward }) {
   const [people, setPeople] = useState(new Set());
   const [chans, setChans] = useState(new Set());
+  const [q, setQ] = useState('');
   const tg = (set, setter) => (id) => setter((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const tgP = tg(people, setPeople);
   const tgC = tg(chans, setChans);
   const total = people.size + chans.size;
   const submit = () => { if (!total) return; onForward({ people: Array.from(people), channels: Array.from(chans) }, message); };
+  const ql = q.trim().toLowerCase();
+  const peopleList = roster.filter((u) => u.id !== me
+    && (!ql || (u.name || '').toLowerCase().includes(ql) || (u.email || '').toLowerCase().includes(ql)));
+  const chanList = channels.filter((c) => !ql || (c.name || '').toLowerCase().includes(ql));
   return (
     <Scrim onClose={onClose}>
-      <div className="modal" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="modal__head"><div><h2 style={{ fontSize: 19 }}>Forward message</h2>
-          <p className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}>Forwarding to 2+ people creates a group chat.</p></div></div>
-        <div className="modal__body col gap3">
+      <div className="modal lc-md" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="lc-md__head">
+          <span className="lc-md__icon"><Icon name="forward" size={16} /></span>
+          <div className="lc-md__headmain">
+            <h2 className="lc-md__title">Forward message</h2>
+            <p className="lc-md__sub">Pick people or channels. Forwarding to several people lands in your existing
+              group with them — a new group is only created if none exists.</p>
+          </div>
+          <button type="button" className="lc-md__x" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></button>
+        </div>
+
+        <div className="lc-pop__search lc-md__search">
+          <Icon name="search" size={14} />
+          <input autoFocus placeholder="Search people or channels…" value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }} />
+          {q ? <button type="button" className="lc-pop__clear" aria-label="Clear" onClick={() => setQ('')}><Icon name="x" size={11} /></button> : null}
+        </div>
+
+        <div className="lc-md__body lc-md__body--flush">
           <div className="card card--pad" style={{ fontSize: 'var(--t-sm)' }}>
             {message?.gif ? <span><Icon name="file" size={13} /> GIF</span>
               : message?.sticker ? <span><Icon name="smiley" size={13} /> Sticker</span>
               : renderMarkdown(message?.content || '(no text)', { emojiByName })}
           </div>
-          {channels.length > 0 && <div className="eyebrow">Channels</div>}
-          <div className="col" style={{ maxHeight: 140, overflowY: 'auto' }}>
-            {channels.map((c) => (
-              <div className="row gap2" style={{ padding: '5px 0', cursor: 'pointer' }} key={c.id} onClick={() => tgC(c.id)}>
-                <span className="faint">{c.is_private ? <Icon name="lock" size={16} /> : <Icon name="hash" size={16} />}</span>
-                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{c.name}</span>
-                <span className="faint">{chans.has(c.id) ? <Icon name="check" size={13} /> : ''}</span>
+          <div className="eyebrow">People</div>
+          <div className="lc-picklist" style={{ maxHeight: 230 }}>
+            {peopleList.map((u) => (
+              <div className={`lc-pick-row${people.has(u.id) ? ' is-on' : ''}`} key={u.id}
+                role="button" tabIndex={0} onClick={() => tgP(u.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgP(u.id); } }}>
+                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
+                <span className="lc-pick-row__nm">{u.name}</span>
+                {people.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
               </div>
             ))}
+            {!peopleList.length && <div className="lc-pop__empty">{ql ? `No one matches "${q.trim()}".` : 'No other members yet.'}</div>}
           </div>
-          <div className="eyebrow">People</div>
-          <div className="col" style={{ maxHeight: 200, overflowY: 'auto' }}>
-            {roster.filter((u) => u.id !== me).map((u) => (
-              <div className="row gap2" style={{ padding: '5px 0', cursor: 'pointer' }} key={u.id} onClick={() => tgP(u.id)}>
-                <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-                <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{u.name}</span>
-                <span className="faint">{people.has(u.id) ? <Icon name="check" size={13} /> : ''}</span>
+          {chanList.length > 0 && <div className="eyebrow">Channels</div>}
+          <div className="lc-picklist" style={{ maxHeight: 150 }}>
+            {chanList.map((c) => (
+              <div className={`lc-pick-row${chans.has(c.id) ? ' is-on' : ''}`} key={c.id}
+                role="button" tabIndex={0} onClick={() => tgC(c.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgC(c.id); } }}>
+                <span className="faint">{c.is_private ? <Icon name="lock" size={16} /> : <Icon name="hash" size={16} />}</span>
+                <span className="lc-pick-row__nm">{c.name}</span>
+                {chans.has(c.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
               </div>
             ))}
           </div>
         </div>
-        <div className="modal__foot row gap2" style={{ justifyContent: 'flex-end' }}>
+        <div className="lc-md__foot">
+          <span className="lc-md__preview">{total ? `${total} selected` : ''}</span>
+          <span className="grow" />
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="accent" pill disabled={!total} onClick={submit}>
             Forward{total ? ` (${total})` : ''}{people.size >= 2 ? ' → group' : ''}

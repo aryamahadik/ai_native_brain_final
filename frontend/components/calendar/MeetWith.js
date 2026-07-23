@@ -7,7 +7,6 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import Avatar from '@/lib/avatars';
 import UserAvatar from '@/components/UserAvatar';
 import { Icon } from '@/components/atmos-ui';
-import { EVENT_COLORS } from './calUtils';
 
 export default function MeetWith({ members, me, people, onAdd, onRemove, onToggleVisible, requiredIds, readOnly }) {
   const [q, setQ] = useState('');
@@ -59,9 +58,9 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
       )}
 
       <div className="cal-mw-list">
-        {/* you — always shown, your own calendar is the base layer */}
+        {/* you — always shown, your own calendar is the base layer. (The per-person color dots
+            were removed — the avatar identifies the row; overlay colors live on the grid.) */}
         <div className="cal-mw-row cal-mw-row--me">
-          <span className="cal-mw-dot" style={{ background: EVENT_COLORS[0].hex }} />
           <UserAvatar user={{ id: me?.id, name: me?.name, email: me?.email, avatar: me?.avatar }} size={22} />
           <span className="cal-mw-nm">You</span>
         </div>
@@ -69,7 +68,6 @@ export default function MeetWith({ members, me, people, onAdd, onRemove, onToggl
           const isReq = req.has(String(p.id));
           return (
             <div className="cal-mw-row" key={p.id}>
-              <span className="cal-mw-dot" style={{ background: p.color }} />
               <UserAvatar user={{ id: p.id, name: p.name, email: p.email, avatar: p.avatar }} size={22} />
               <span className="cal-mw-nm" title={p.email || p.name}>{p.name || p.email || 'Member'}{isReq ? ' · required' : ''}</span>
               <button type="button" className="cal-mw-eye" onClick={() => onToggleVisible(p.id)} aria-label={p.visible === false ? 'Show calendar' : 'Hide calendar'}>

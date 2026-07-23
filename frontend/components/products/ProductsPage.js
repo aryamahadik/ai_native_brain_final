@@ -3,14 +3,14 @@
 /* ============================================================================
    PRODUCTS — the portfolio, mapped 1:1 from the app-2 prototype design.
    ----------------------------------------------------------------------------
-   GRID (default): "CATALOG · Products · N products · M active initiatives" +
+   GRID (default): "Products · N products · M active initiatives" +
    art TILES — generative art top half, name + PRD-code + area, health chip,
    owner avatar and per-product initiative stats on the bottom half.
    Click a tile → full-page DETAIL: "← All products", `PRODUCT · PRD-N`, the
-   product name, health · owner, description, a "New initiative" button, and
-   TWO tabs — Overview (banner art + Active initiatives / Captured signals /
-   Avg confidence / Decision-ready KPIs + the initiatives table) and Settings
-   (General · Signal sources · Danger zone). The per-product WORKFLOWS editor
+   product name, health · owner, description, a "New initiative" button
+   (opens the Initiatives page's NewInitiativeModal IN PLACE — no redirect), and
+   TWO tabs — Overview (the initiatives table) and Settings (General · Danger
+   zone, centered like the main Settings hub). The per-product WORKFLOWS editor
    lives in the main Settings hub (Settings → Workspace → Workflows —
    components/products/WorkflowsEditor.js).
 
@@ -39,8 +39,10 @@ import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Select, Field, Input, Textarea, Search,
   Tabs,
-  EmptyState, Skeleton, Icon, BrandLogo, Ladder,
+  EmptyState, Skeleton, Icon, Ladder,
 } from '@/components/atmos-ui';
+// The SAME New-initiative popup the Initiatives page uses — opened in place from a product detail.
+import { NewInitiativeModal } from '@/components/initiatives/InitiativesPage';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import './products.css';
 
@@ -55,20 +57,6 @@ const INITIATIVE_STAGE = {
 };
 const STAGE_ORDER = Object.keys(INITIATIVE_STAGE);
 
-// ── Integration catalog (the 18) + full-color brand logos (Iconify `logos`). ──
-const INTEGRATIONS = [
-  { slug: 'stripe', name: 'Stripe' }, { slug: 'github', name: 'GitHub' },
-  { slug: 'gitlab', name: 'GitLab' }, { slug: 'figma', name: 'Figma' },
-  { slug: 'notion', name: 'Notion' }, { slug: 'linear', name: 'Linear' },
-  { slug: 'intercom', name: 'Intercom' }, { slug: 'sentry', name: 'Sentry' },
-  { slug: 'jira', name: 'Jira' }, { slug: 'confluence', name: 'Confluence' },
-  { slug: 'zendesk', name: 'Zendesk' }, { slug: 'amplitude', name: 'Amplitude' },
-  { slug: 'posthog', name: 'PostHog' }, { slug: 'mixpanel', name: 'Mixpanel' },
-  { slug: 'datadog', name: 'Datadog' }, { slug: 'slack', name: 'Slack' },
-  { slug: 'teams', name: 'Microsoft Teams' }, { slug: 'gdrive', name: 'Google Drive' },
-];
-const INT_NAME = Object.fromEntries(INTEGRATIONS.map((i) => [i.slug, i.name]));
-
 const SWATCHES = ['#1863dc', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
 const HEALTH = {
   healthy: { label: 'healthy', color: '#2f9e6b' },
@@ -81,7 +69,6 @@ const PRODUCT_STATUS = {
 };
 
 const hashOf = (s) => { let h = 0; for (let i = 0; i < (s || '').length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
-const pad2 = (n) => String(n).padStart(2, '0');
 const fmtSig = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const confPct = (it) => (it.confidence_pct != null ? it.confidence_pct : Math.round((it.confidence || 0) * 100));
 const healthOf = (p) => HEALTH[p.health] || HEALTH.healthy;
@@ -290,6 +277,14 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
     return () => clearShellNav('products');
   }, [selected, tab]);
 
+  // Re-pull live initiatives (after an in-place "New initiative" create from a product detail)
+  // so the product's Overview table + tile stats reflect the new item without leaving the page.
+  const refreshInits = () => {
+    listInitiatives()
+      .then((r) => setInits((r.items || []).filter((it) => !it.archived)))
+      .catch(() => {});
+  };
+
   async function saveNew(form) {
     setSaving(true); setError(null);
     try {
@@ -359,13 +354,13 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
             <ProductDetail
               product={selected}
               code={codeById[selected.id]}
-              artKind={artKindById[selected.id]}
               stats={statsById[selected.id] || { items: [], sig: 0, avg: 0, ready: 0 }}
               team={team}
+              allProducts={products}
               tab={tab}
               onTab={setTab}
-              onNavigate={onNavigate}
               onOpenInitiative={onOpenInitiative}
+              onInitiativesChanged={refreshInits}
               onProductUpdated={(u) => setProducts((ps) => (ps || []).map((p) => (p.id === u.id ? { ...p, ...u } : p)))}
               onDelete={() => removeProduct(selected)}
               canEdit={canEdit}
@@ -375,7 +370,6 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
             <>
               <div className="phead">
                 <div className="phead__title">
-                  <div className="eyebrow">CATALOG</div>
                   <h1>Products</h1>
                   <div className="phead__sub">
                     <span className="num">{products.length}</span><span>product{products.length === 1 ? '' : 's'}</span>
@@ -450,9 +444,10 @@ export default function ProductsPage({ workspaceId, workspaceName, theme, onTogg
 }
 
 /* ── Detail — back · PRD header · health/owner · New initiative · Overview|Settings ── */
-function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavigate, onOpenInitiative, onProductUpdated, onDelete, canEdit = true, can = () => false }) {
+function ProductDetail({ product, code, stats, team, allProducts, tab, onTab, onOpenInitiative, onInitiativesChanged, onProductUpdated, onDelete, canEdit = true, can = () => false }) {
   // Members see the product read-only: no Settings/workflow tab, and the tab can't be reached by a stale `tab` value.
   const effTab = (tab === 'settings' && !canEdit) ? 'overview' : tab;
+  const [iniModal, setIniModal] = useState(false); // New-initiative modal (opens IN PLACE — no redirect)
   return (
     <>
       <div className="phead">
@@ -476,10 +471,10 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
             <p className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 8, maxWidth: 560 }}>{product.description}</p>
           ) : null}
         </div>
-        {/* Gated by the Initiatives section's own permission — offering a jump the shell will refuse
-            is what used to read as "it just went somewhere else". */}
+        {/* Gated by the Initiatives section's own permission. Opens the SAME New-initiative
+            popup the Initiatives page uses, right here — no redirect to the Initiatives section. */}
         {can('initiative.view') ? (
-          <Button icon="plus" onClick={() => onNavigate && onNavigate('initiatives')}>New initiative</Button>
+          <Button icon="plus" onClick={() => setIniModal(true)}>New initiative</Button>
         ) : null}
       </div>
 
@@ -492,28 +487,28 @@ function ProductDetail({ product, code, artKind, stats, team, tab, onTab, onNavi
       />
 
       {effTab === 'settings'
-        ? <SettingsTab product={product} code={code} team={team} onNavigate={onNavigate} onDelete={onDelete} onProductUpdated={onProductUpdated} can={can} />
-        : <OverviewTab product={product} artKind={artKind} stats={stats} onOpenInitiative={onOpenInitiative} />}
+        ? <SettingsTab product={product} code={code} team={team} onDelete={onDelete} onProductUpdated={onProductUpdated} />
+        : <OverviewTab stats={stats} onOpenInitiative={onOpenInitiative} />}
+
+      {iniModal && (
+        <NewInitiativeModal
+          products={(allProducts || []).map((p) => [p.id, p.name])}
+          initialProductId={product.id}
+          onClose={() => setIniModal(false)}
+          onCreated={() => { setIniModal(false); onInitiativesChanged && onInitiativesChanged(); }}
+        />
+      )}
     </>
   );
 }
 
-/* ── Overview — banner art · 4 KPIs · initiatives table (stage ladder + confidence) ── */
-function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
+/* ── Overview — initiatives table (stage ladder + confidence). The banner-art hero
+   card and the 4-KPI strip were removed (2026-07-23, user request). ── */
+function OverviewTab({ stats, onOpenInitiative }) {
   const list = stats.items;
   return (
     <div>
-      <div className="pdetail-hero">
-        <ProductArt product={product} kind={artKind} banner />
-      </div>
-      <div className="kpis" style={{ margin: '18px 0' }}>
-        <div className="kpi"><span className="kpi__l">Active initiatives</span><span className="kpi__v">{pad2(list.length)}</span></div>
-        <div className="kpi"><span className="kpi__l">Captured signals</span><span className="kpi__v kpi__v--accent">{fmtSig(stats.sig)}</span></div>
-        <div className="kpi"><span className="kpi__l">Avg confidence</span><span className="kpi__v">{stats.avg.toFixed(2)}</span></div>
-        <div className="kpi"><span className="kpi__l">Decision-ready</span><span className="kpi__v">{pad2(stats.ready)}</span></div>
-      </div>
-
-      <section className="block">
+      <section className="block" style={{ marginTop: 18 }}>
         <div className="block__head">
           <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Initiatives</h3>
           <span className="tab__count">{list.length}</span>
@@ -573,14 +568,14 @@ function PaneHead({ title, sub }) {
   );
 }
 
-function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated, can = () => false }) {
+function SettingsTab({ product, code, team, onDelete, onProductUpdated }) {
   // No Members section: a product has no membership of its own — `owner` is a single free-text name and
   // there is no product-scoped roster anywhere in the API. The section used to mirror the whole workspace
   // team, which read as product access it never was. Membership is managed in Team / Settings.
+  // The "Signal sources" pane was removed (2026-07-23, user request) — coverage lives on Integrations.
   return (
     <div className="pset-col">
       <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />
-      <SourcesPane product={product} onNavigate={onNavigate} can={can} />
       <DangerPane product={product} onDelete={onDelete} />
     </div>
   );
@@ -622,28 +617,28 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
 
   return (
     <div className="col gap4">
-      <PaneHead title="General" sub="Identity and ownership for this product. Renaming it updates everywhere it’s referenced." />
+      <PaneHead title="General" />
       <div className="set-sec">
         <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Details</h3></div>
         <Field label="Product name">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <div className="row gap3" style={{ marginTop: 12, alignItems: 'flex-start' }}>
-          <Field label="Owner" className="grow">
+        {/* Owner · Health · Area · Status — ONE evenly-aligned row (a grid, so the Select /
+            Input mix can't drift out of column like the old two stacked flex pairs did). */}
+        <div className="pset-grid4" style={{ marginTop: 12 }}>
+          <Field label="Owner">
             {ownerOpts.length
               ? <Select value={owner} onChange={setOwner} placeholder="Owner" options={ownerOpts} aria-label="Owner" />
               : <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="e.g. Alberto Ruiz" />}
           </Field>
-          <Field label="Health" className="grow">
+          <Field label="Health">
             <Select value={health} onChange={setHealth} aria-label="Health"
               options={[{ value: 'healthy', label: 'Healthy', dot: 'var(--success)' }, { value: 'at_risk', label: 'At risk', dot: 'var(--warn)' }]} />
           </Field>
-        </div>
-        <div className="row gap3" style={{ marginTop: 12, alignItems: 'flex-start' }}>
-          <Field label="Area" className="grow">
+          <Field label="Area">
             <Input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Conversion & promo" />
           </Field>
-          <Field label="Status" className="grow">
+          <Field label="Status">
             <Select value={status} onChange={setStatus} aria-label="Status"
               options={Object.entries(PRODUCT_STATUS).map(([k, v]) => ({ value: k, label: v.label }))} />
           </Field>
@@ -661,38 +656,6 @@ function GeneralPane({ product, code, team, onProductUpdated }) {
             {busy ? 'Saving…' : saved ? 'Saved' : 'Save changes'}
           </Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function SourcesPane({ product, onNavigate, can = () => false }) {
-  const entries = Object.entries(product.integrations || {}); // [slug, 'enabled'|'disabled']
-  return (
-    <div className="col gap4">
-      <PaneHead title="Signal sources" sub="Connected integrations feeding signals into this product. Coverage is managed on each integration." />
-      <div className="set-sec">
-        {/* the count used to be the rail badge — it lives on the section head now */}
-        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Connected{entries.length ? <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 8 }}>{entries.length}</span> : null}</h3></div>
-        {entries.length === 0 ? (
-          <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '10px 0' }}>No integrations cover this product yet.</div>
-        ) : entries.map(([slug, stv]) => (
-          <div className="set-row" key={slug}>
-            <div className="row gap3" style={{ minWidth: 0 }}>
-              <span style={{ flex: 'none' }}><BrandLogo name={INT_NAME[slug] || slug} size={20} /></span>
-              <div className="col gap1" style={{ minWidth: 0 }}>
-                <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{INT_NAME[slug] || slug}</span>
-                <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{stv === 'enabled' ? 'Feeding signals' : 'Paused'}</span>
-              </div>
-            </div>
-            <span className="chip">{stv === 'enabled' ? 'Enabled' : 'Disabled'}</span>
-          </div>
-        ))}
-        {can('integrations.manage') ? (
-          <div style={{ marginTop: 14 }}>
-            <Button pill icon="plus" onClick={() => onNavigate && onNavigate('integrations')}>Connect source</Button>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -763,7 +726,6 @@ function ProductModal({ busy, error, team, onSave, onClose }) {
         style={{ width: 'min(600px, calc(100vw - 48px))', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100vh - 48px)', minHeight: 'min(560px, calc(100vh - 48px))' }}>
         <div className="modal__head">
           <div>
-            <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>NEW PRODUCT</div>
             <h2 style={{ fontSize: 21 }}>Add a product</h2>
           </div>
           <IconButton icon="x" variant="ghost" onClick={onClose} aria-label="Close" />

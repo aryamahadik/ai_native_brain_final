@@ -162,6 +162,8 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   const [scheduling, setScheduling] = useState(null);       // draft being created/edited (left panel)
   const [schedStart, setSchedStart] = useState(null);
   const [schedEnd, setSchedEnd] = useState(null);
+  // live title of the event being composed — the grid's proposed block mirrors it ("No title" when blank)
+  const [schedTitle, setSchedTitle] = useState('');
   const [dayPop, setDayPop] = useState(null);               // month "+N more" day popover {date, items}
   const [popover, setPopover] = useState(null);             // the Google-style event CARD (click an event)
   // Report the open event UP so the shell keeps /calendar/:id in the URL (inbound is the openEventId prop).
@@ -432,7 +434,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
     catch (e) { toast(e.message || 'Could not send your proposal', { type: 'error' }); }
   };
   // restore the browse overlay you had before scheduling (Cancel keeps it; Save/Delete also restore it)
-  const closeScheduler = () => { setScheduling(null); setSchedStart(null); setSchedEnd(null); restoreOverlay(); };
+  const closeScheduler = () => { setScheduling(null); setSchedStart(null); setSchedEnd(null); setSchedTitle(''); restoreOverlay(); };
 
   // ── "Meet with" people ──
   const addPerson = (m) => {
@@ -463,7 +465,23 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   const removePerson = (id) => setOverlayPeople((ps) => ps.filter((p) => String(p.id) !== String(id)));
   const togglePerson = (id) => setOverlayPeople((ps) => ps.map((p) => (String(p.id) === String(id) ? { ...p, visible: p.visible === false } : p)));
 
-  const onTime = (s, e) => { setSchedStart(s); setSchedEnd(e); };
+  // Setting the time (time dropdowns · a suggested slot · the date field) makes the GRID follow:
+  // the view moves to the slot's day and scrolls the slot into view — only when it is actually
+  // off-screen, so dragging the band on the grid never fights a competing auto-scroll.
+  const onTime = (s, e) => {
+    setSchedStart(s); setSchedEnd(e);
+    if (s) {
+      setCursor((c) => (sameDay(c, s) ? c : startOfDay(s)));
+      requestAnimationFrame(() => {
+        const el = gridRef.current;
+        if (!el) return;
+        const top = ((s.getHours() * 60 + s.getMinutes()) / 60) * HOUR_PX;
+        const bottom = top + Math.max(1, ((e - s) / 3600000)) * HOUR_PX;
+        const visible = top >= el.scrollTop && bottom <= el.scrollTop + el.clientHeight;
+        if (!visible) el.scrollTo({ top: Math.max(0, top - HOUR_PX), behavior: 'smooth' });
+      });
+    }
+  };
   // clicking an empty slot: while scheduling → set the time (keep duration); else → open the scheduler there
   const onSlot = (day, mins, opts = {}) => {
     const s = opts.allDay ? startOfDay(day) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(mins / 60), mins % 60);
@@ -525,7 +543,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
           onCreate={(kind) => openScheduler(kind)}
           members={members} me={me} people={overlayPeople}
           onAddPerson={addPerson} onRemovePerson={removePerson} onTogglePerson={togglePerson} requiredIds={requiredIds}
-          draft={scheduling} start={schedStart} end={schedEnd} onTime={onTime} schedKey={schedSeq}
+          draft={scheduling} start={schedStart} end={schedEnd} onTime={onTime} schedKey={schedSeq} onTitleChange={setSchedTitle}
           allEvents={events} initiativeOpts={initiativeOpts} myId={me && me.id} onRsvp={handleRsvp}
           onSave={handleSave} onCancel={closeScheduler} onDelete={handleDelete} saving={saving}
           proposalReview={proposalReview} proposeReview={proposeReview}
@@ -556,15 +574,16 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
             </div>
           </div>
           {/* the proposal controls (Accept/Decline · Send) live in the LEFT PANEL (ProposalPanel); the grid
-              keeps the blinking band + everyone's overlaid calendars so conflicts are visible. */}
-          {visiblePeople.length ? <CompareLegend me={me} people={visiblePeople} /> : null}
+              keeps the blinking band + everyone's overlaid calendars so conflicts are visible.
+              (The "Comparing …" legend strip was removed 2026-07-23 — the Meet-with list and the
+              per-block avatars already identify whose calendar is whose.) */}
           {view === 'month'
             ? <MonthView cursor={cursor} taggedOcc={taggedOcc} comparing={visiblePeople.length > 0} today={today}
                 onSlot={onSlot} onOpen={openDetail} onMore={(date, items) => setDayPop({ date, items })} />
             : <TimeGrid view={view} cursor={cursor} taggedOcc={taggedOcc} allOccurrences={allOccurrences}
                 me={me} people={visiblePeople} comparing={visiblePeople.length > 0} today={today} onSlot={onSlot} onOpen={openDetail}
                 onReschedule={rescheduleEvent} onTime={onTime} propBand={propBand}
-                gridRef={gridRef} nowTick={nowTick} scheduling={!!scheduling} schedStart={schedStart} schedEnd={schedEnd} />}
+                gridRef={gridRef} nowTick={nowTick} scheduling={!!scheduling} schedStart={schedStart} schedEnd={schedEnd} schedTitle={schedTitle} />}
         </div>
 
         {dayPop ? (
@@ -581,22 +600,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   );
 }
 
-// who's-being-compared legend above the grid (so colors are decodable at a glance, at any scale)
-function CompareLegend({ me, people }) {
-  return (
-    <div className="cal-legend">
-      <span className="cal-legend-lbl muted">Comparing</span>
-      <span className="cal-legend-chip"><Avatar id={me?.avatar} seed={me?.email || me?.name} size={18} /><span>You</span></span>
-      {people.map((p) => (
-        <span className="cal-legend-chip" key={p.id} title={p.email || p.name}>
-          <span className="cal-legend-dot" style={{ background: p.color }} />
-          <Avatar id={p.avatar} seed={p.email || p.name} size={18} />
-          <span>{p.name || p.email}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
+// (CompareLegend — the "Comparing You · …" strip — was removed 2026-07-23.)
 
 // a single month/day chip — owner color + (avatar when comparing people) + time + title
 function OwnerChip({ o, comparing, onOpen }) {
@@ -689,7 +693,7 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
 }
 
 // ── WEEK / DAY (time grid) ─────────────────────────────────────────────────────
-function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd, propBand }) {
+function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd, schedTitle, propBand }) {
   // teams day-columns: in Day view with people added, each COLUMN is a person (You + each)
   const teamsMode = view === 'day' && (people || []).length > 0;
   const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
@@ -882,6 +886,16 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
               <span className="mono">{t1} – {t2}</span>
             </div>;
           })() : null}
+          {/* the picked time, echoed as a FULL-WIDTH blinking band (left edge to right edge) whose
+              height is the meeting's duration — so wherever you set a time (dropdown, suggested
+              slot, drag), the grid shows exactly that window at a glance. Pointer-transparent:
+              the draggable per-column "New meeting" block underneath stays interactive. */}
+          {scheduling && schedStart && schedEnd
+            && (teamsMode ? sameDay(startOfDay(schedStart), cursor) : days.some((d) => sameDay(d, startOfDay(schedStart)))) ? (() => {
+              const sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
+              const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
+              return <div className="cal-schedband" style={{ top: (sMin / 60) * HOUR_PX, height: Math.max(18, ((eMin - sMin) / 60) * HOUR_PX) }} />;
+            })() : null}
           <div className="cal-hours-col">
             {Array.from({ length: 24 }, (_, h) => (
               <div className="cal-hour-cell mono" key={h}><span>{h === 0 ? '' : `${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`}</span></div>
@@ -922,7 +936,7 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                   const sMin = schedStart.getHours() * 60 + schedStart.getMinutes();
                   const eMin = Math.max(sMin + 15, schedEnd.getHours() * 60 + schedEnd.getMinutes());
                   return <div className="cal-proposed-block" style={{ top: (sMin / 60) * HOUR_PX, height: Math.max(18, ((eMin - sMin) / 60) * HOUR_PX) }}
-                    onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>New meeting</span></div>;
+                    onPointerDown={(e) => startDrag(e, 'proposed', null, ci)}><span>{String(schedTitle || '').trim() || 'No title'}</span></div>;
                 })() : null}
 
                 {/* a proposed-time being REVIEWED — blinks across every column so conflicts are obvious */}

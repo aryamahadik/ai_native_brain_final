@@ -3,6 +3,7 @@ import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import StatusDot from '@/components/StatusDot';
+import { fileUrl } from '@/lib/livechatApi';
 import Icon from './icons';
 
 // deterministic avatar color from a string id/name
@@ -49,12 +50,16 @@ export function presDotClass(status) {
 // clipped. Groups/channels get no dot.
 export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId, group, dotRing }) {
   const bg = colorFor(id || name);
+  // soft-corner "squircle" — a rounded SQUARE, not a circle, everywhere in live chat.
+  // ~28% of the edge reads as Notion/Slack's tile; clamped so a tiny 16px mention avatar
+  // still shows visible (but soft) corners.
+  const rad = Math.max(4, Math.round(size * 0.28));
   const inner = (
-    <span className="avatar" style={{ position: 'relative', width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4), border: 'none', borderRadius: '50%' }}>
-      {src ? <img className="avatar__img" src={src} alt={name || ''} />
+    <span className="avatar" style={{ position: 'relative', width: size, height: size, background: (src || !group) ? 'transparent' : bg, fontSize: Math.round(size * 0.4), border: 'none', borderRadius: rad }}>
+      {src ? <img className="avatar__img" src={src} alt={name || ''} style={{ borderRadius: rad }} />
         : group
           ? <svg width={Math.round(size * 0.56)} height={Math.round(size * 0.56)} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5.5 5.5-5.5" /><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M16.5 13.6c2.2.5 3.9 2.4 3.9 5.4" /></svg>
-          : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name} style={{ borderRadius: '50%' }} />}
+          : <RealAvatar id={avatar} seed={seed || name || id || 'user'} size={size} rounded={false} title={name} style={{ borderRadius: rad }} />}
     </span>
   );
   if (group || !(userId || status)) return inner;
@@ -97,6 +102,29 @@ export function ChannelTile({ channel, size = 30 }) {
 
 export function PresenceDot({ status }) {
   return <span className={`pres pres--${presDotClass(status)}`} style={{ position: 'static', border: 'none', display: 'inline-block', width: 10, height: 10 }} />;
+}
+
+/* ── DocThumb — the ACTUAL content of a shared document, not a placeholder glyph ──────
+   Renders /api/livechat/files/{aid}/thumbnail (PDF first page, docx/xlsx via LibreOffice,
+   images re-rastered) exactly like the Storage section's tiles. Degrades to `fallback`
+   (an icon / FileBadge the caller supplies) when the server has no preview for the type
+   (zip, unknown binary) or while the file is still uploading. Shared by the message
+   attachment card, the composer's staged strip and the details-rail file list. */
+export function DocThumb({ att, size = 34, radius = 7, fallback = null, className = '' }) {
+  const [broken, setBroken] = React.useState(false);
+  const base = att && att.url && String(att.url).startsWith('/api/') ? att.url : '';
+  React.useEffect(() => { setBroken(false); }, [base]);
+  if (!base || broken || att._pending) return fallback;
+  return (
+    <img
+      className={`lc-docthumb ${className}`}
+      src={fileUrl(`${base}/thumbnail`)}
+      alt={att.filename || ''}
+      loading="lazy"
+      onError={() => setBroken(true)}
+      style={{ width: size, height: size, borderRadius: radius }}
+    />
+  );
 }
 
 // ── time helpers ──

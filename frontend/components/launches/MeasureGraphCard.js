@@ -49,6 +49,11 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
   const clickable = !!onClick && initiative;
   const stop = (e) => e.stopPropagation();
   const statusLabel = STATUS_LABEL[graph.status] || (graph.tracked ? 'Tracking' : 'Candidate');
+  // Window dates ("2026-04-18 → 2026-05-03") flank the baseline label under the chart on
+  // single-point cards (start left · label center · end right) instead of sitting in the
+  // meta row — so the meta row drops them once they've moved.
+  const winDates = (graph.window_label || '').split('→').map((s) => s.trim()).filter(Boolean);
+  const flankDates = single && series.length > 0 && winDates.length === 2;
   const tagText = !graph.tracked
     ? 'candidate'
     : (neutral ? 'awaiting reading' : (graph.good ? 'improving' : 'regressing'));
@@ -92,14 +97,23 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
             No value computed yet
           </div>
         )}
-        {single && series.length > 0 && (
+        {single && series.length > 0 && (flankDates ? (
+          <span
+            className="faint"
+            style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, fontSize: 'var(--t-xs)', marginTop: 4 }}
+          >
+            <span>{winDates[0]}</span>
+            <span>{pts[0]?.label || 'baseline'}</span>
+            <span>{winDates[1]}</span>
+          </span>
+        ) : (
           <span
             className="faint"
             style={{ display: 'block', textAlign: 'center', fontSize: 'var(--t-xs)', marginTop: 4 }}
           >
             {pts[0]?.label || 'baseline'}
           </span>
-        )}
+        ))}
       </div>
 
       <div className="lgraph__foot">
@@ -118,17 +132,20 @@ export default function MeasureGraphCard({ graph, initiative, showFrom, onClick,
         className="row gap2 wrap"
         style={{ paddingTop: 8, borderTop: '1px solid var(--hairline)' }}
       >
-        <Chip
-          mono
-        >
-          {statusLabel}
-        </Chip>
+        {/* "Awaiting reading" chip removed (user 2026-07-23) — the neutral foot tag already says it */}
+        {statusLabel !== STATUS_LABEL.awaiting && (
+          <Chip
+            mono
+          >
+            {statusLabel}
+          </Chip>
+        )}
         {graph.tracked && graph.reading_count > 0 && (
           <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
             {graph.reading_count} reading{graph.reading_count === 1 ? '' : 's'}
           </span>
         )}
-        {graph.window_label && (
+        {graph.window_label && !flankDates && (
           <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>
             {graph.window_label}
           </span>

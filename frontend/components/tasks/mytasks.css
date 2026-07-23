@@ -42,17 +42,20 @@
    Scoped under .mt-actx so only My Tasks is affected.
    ========================================================================== */
 .mt-actx .mt-kanban {
+  --mt-kgap: 16px;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--mt-kgap);
   padding: 2px 0 10px;
 }
 /* each column is a bare vertical stack — no border, no fill, no box.
-   Fixed width + left-hugging, exactly like the reference .kcol (the board scrolls
-   horizontally inside .kanban when the columns exceed the width — standard kanban),
-   so columns never stretch unevenly or balloon when a stage is empty. */
+   FIVE columns fit the board width exactly, with EQUAL gaps between them: each column
+   is (100% − 4 gaps) / 5. A 6th+ column overflows into .kanban's horizontal scroll
+   (standard kanban) instead of squeezing the five. min-width keeps columns readable
+   on narrow screens (scroll kicks in earlier there). */
 .mt-actx .mt-kcol {
   flex: none;
-  width: 264px;
+  width: calc((100% - (4 * var(--mt-kgap))) / 5);
+  min-width: 200px;   /* 5×200 + 4×16 = 1064px — five columns genuinely fit a laptop board */
   gap: 10px;
 }
 /* header — tinted icon chip + mono uppercase name + count, no border/background */
@@ -71,11 +74,17 @@
 }
 .mt-actx .kcol__ico svg { display: block; }
 .mt-actx .mt-kcol .kcol__name {
-  max-width: 200px;
+  max-width: none;      /* columns are fluid (1/5 of the board) — let the name use the space */
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Pills (INI-1 / stage) — the fully-round 99px capsule reads soft; square it toward the
+   Activity log's Type tag (26px tall @ 9px radius). Same curvature ratio at 21px tall → 7px. */
+.mt-actx .spill { border-radius: 7px; }
 
 /* the card stack */
 .mt-actx .mt-kcol__body {

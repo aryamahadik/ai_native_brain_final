@@ -97,9 +97,9 @@
 
 /* ============================================================================
    PRODUCT SETTINGS — one scrollable column (the left feature-nav rail was
-   removed platform-wide). The three section blocks (General · Signal sources ·
-   Danger zone) stack at a readable measure; each block is its own
-   .set-sec / danger card, so separation comes from the cards themselves.
+   removed platform-wide). The section blocks (General · Danger zone) stack at
+   a readable measure; each block is its own .set-sec / danger card, so
+   separation comes from the cards themselves.
    ========================================================================== */
 .pset-col {
   display: flex;
@@ -107,4 +107,16 @@
   gap: 30px;
   margin-top: 22px;   /* the spacing .psettings used to provide under the tabs */
   max-width: 880px;   /* same measure the Settings hub caps its panes at */
+  margin-inline: auto; /* centered at that measure, exactly like the Settings hub panes */
 }
+/* Select triggers (.dd is intrinsic-width inline-flex) fill their form cell so a
+   Select sits flush with the Input beside it — Area/Status (and Owner/Health)
+   read as one evenly aligned row. Same pattern as `.cal-sched .dd`. */
+.pset-col .dd { width: 100%; min-width: 0; max-width: 100%; }
+
+/* Details — Owner · Health · Area · Status in ONE row of four equal columns.
+   Grid (not flex-grow) so a long value can't push its neighbours out of column;
+   collapses to 2-up when the pane gets narrow. */
+.pset-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.pset-grid4 .field { min-width: 0; }
+@media (max-width: 860px) { .pset-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

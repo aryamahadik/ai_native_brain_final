@@ -11,6 +11,7 @@ import Avatar from '@/lib/avatars';
 import { confirmDialog } from '@/lib/notify';
 import { openMeeting } from '@/lib/meetingsApi';
 import AvailabilityPanel from './AvailabilityPanel';
+import MeetWith from './MeetWith';
 import {
   WEEKDAYS, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
   pad2, sameDay, addDays, addMonths, startOfMonth, startOfDay, dateKey, fmtTime,
@@ -162,33 +163,13 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
   );
 }
 
-/* GUESTS BLOCK — who is on the invite, as chips ("You" = host, everyone else removable).
-   There is NO search here on purpose. The panel already opens with "Meet with people" at the top,
-   which is the one place you add people (and it is what drives the availability lanes below). A
-   second "Search people to invite…" box directly under the chips did the same job in a different
-   place, so the same task had two homes and neither was obviously the right one. This block now
-   just SHOWS the result; adding is the top field's job. */
-function GuestsBlock({ people, me, onRemovePerson }) {
-  return (
-    <div className="cal-guests">
-      <div className="cal-guests-lbl">Guests <span>{(people || []).length} invited</span></div>
-      <div className="cal-guest-chips">
-        <span className="cal-gchip cal-gchip--host">
-          <Avatar id={me && me.avatar} seed={(me && (me.email || me.id)) || 'me'} size={20} />You<span className="cal-gtag">host</span>
-        </span>
-        {(people || []).map((p) => (
-          <span key={p.id} className="cal-gchip">
-            <Avatar id={p.avatar} seed={p.email || p.id} size={20} />{(p.name || p.email || 'Member').split(' ')[0]}
-            <button type="button" className="cal-gchip-x" aria-label="Remove" onClick={() => onRemovePerson(p.id)}>×</button>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
+/* (The old GuestsBlock chips row is gone — while composing, the WHOLE guest section
+   (search + list) is the MeetWith block rendered inside the form, between the repeat
+   row and the initiative field. One home for guests, not two.) */
 
 export default function InlineScheduler({
-  draft, start, end, onTime, people, me, allEvents, initiativeOpts, members, myId, onRsvp, onAddPerson, onRemovePerson, onSave, onCancel, onDelete, saving,
+  draft, start, end, onTime, people, me, allEvents, initiativeOpts, members, myId, onRsvp,
+  onAddPerson, onRemovePerson, onTogglePerson, requiredIds, onTitleChange, onSave, onCancel, onDelete, saving,
 }) {
   const ev = draft || {};
   const isNew = !ev.id;
@@ -211,6 +192,31 @@ export default function InlineScheduler({
   const titleRef = useRef(null);
   useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
   useEffect(() => { if (ev.is_meeting) setIsMeeting(true); }, [ev.is_meeting]);
+  // mirror the live title UP so the grid's proposed block can label itself with it
+  useEffect(() => { if (onTitleChange) onTitleChange(title); }, [title]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 1:1 AUTO-TITLE — with exactly TWO people on the invite (you + one guest) a new meeting
+  // titles itself "<you> and <guest>"; the moment a third person joins, an auto title clears
+  // back to blank. A title the user TYPED is never touched (tracked via autoTitleRef: we only
+  // ever replace what we ourselves wrote, or an empty field).
+  const autoTitleRef = useRef('');
+  const peopleKey = (people || []).map((p) => String(p.id)).join(',');
+  useEffect(() => {
+    if (!isNew) return;
+    const first = (s) => String(s || '').trim().split(/\s+/)[0] || '';
+    if ((people || []).length === 1) {
+      const auto = `${first(me && me.name) || 'You'} and ${first(people[0].name || people[0].email) || 'guest'}`;
+      setTitle((t) => {
+        if (t !== '' && t !== autoTitleRef.current) return t;   // user's own title wins
+        autoTitleRef.current = auto;
+        return auto;
+      });
+    } else {
+      setTitle((t) => (autoTitleRef.current && t === autoTitleRef.current ? '' : t));
+      autoTitleRef.current = '';
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peopleKey, isNew]);
 
   // controlled start/end (CalendarPage owns them so the grid mirrors the proposed slot)
   const changeStartDate = (d) => { const delta = startOfDay(d) - startOfDay(start); const days = Math.round(delta / 86400000); onTime(addDays(start, days), addDays(end, days)); };
@@ -233,7 +239,8 @@ export default function InlineScheduler({
     const e = allDay ? startOfDay(end) : end;
     const guests = (people || []).map((p) => ({ user_id: String(p.id), name: p.name || '', email: p.email || '', role: p.role || 'guest' }));
     return {
-      title: title.trim(),
+      // an untitled event saves as a literal "No title", never an empty string
+      title: title.trim() || 'No title',
       start: allDay ? dateKey(s) : `${dateKey(s)}T${pad2(s.getHours())}:${pad2(s.getMinutes())}:00`,
       end: allDay ? dateKey(e) : `${dateKey(e)}T${pad2(e.getHours())}:${pad2(e.getMinutes())}:00`,
       all_day: allDay, color, location: location.trim(), description,
@@ -374,16 +381,21 @@ export default function InlineScheduler({
         <Select sm className="cal-grow-dd" value={recurrence} onChange={setRecurrence} options={REPEAT_OPTS} aria-label="Repeat" />
       </div>
 
-      {/* INITIATIVE + GUESTS + SUGGESTED TIMES — a collaborative event/meeting (not OOO) */}
+      {/* GUESTS (search + list) + INITIATIVE + SUGGESTED TIMES — a collaborative event/meeting (not OOO).
+          The guest section sits HERE — right below the all-day/repeat row and ABOVE the initiative
+          field (it moved out of the sidebar top while composing; one home for guests). */}
       {!ev.out_of_office ? (
         <>
+          <div className="cal-sched-guests">
+            <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson}
+              onToggleVisible={onTogglePerson} requiredIds={requiredIds} />
+          </div>
           <InitiativeField initiativeOpts={initiativeOpts} addedIds={initiativeIds} people={people} members={members} me={me} myId={myId} onAddPerson={onAddPerson}
             onAddInitiative={(id) => setInitiativeIds((ids) => (ids.includes(id) ? ids : [...ids, id]))}
             onRemoveInitiative={(id) => setInitiativeIds((ids) => ids.filter((x) => x !== id))} />
-          <GuestsBlock people={people} me={me} onRemovePerson={onRemovePerson} />
           {(people || []).length > 0 ? (
             <div className="cal-sched-sugg">
-              <div className="cal-sugg-hd">Suggested times<span>everyone&apos;s availability</span></div>
+              {/* no outer label — the white Suggested-times card carries its own header + Refresh */}
               <div className="cal-sched-avail">
                 <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
                   start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />

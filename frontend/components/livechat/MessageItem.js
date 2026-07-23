@@ -1,14 +1,27 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import renderMarkdown from './markdown';
 import { emojiByName, QUICK_REACTIONS } from './emojiData';
 import { stickerById } from './stickers';
-import { Avatar, fmtTime, fmtFull, colorFor } from './util';
+import { Avatar, DocThumb, fmtTime, fmtFull, colorFor } from './util';
 import Icon from './icons';
 import ExpressionPicker from './ExpressionPicker';
 import { fileUrl } from '@/lib/livechatApi';
 import { safeHref } from '@/lib/safeHref';
 import { toast } from '@/lib/notify';
+
+/* emoji-only message? (item: solo emoji render larger, like Discord's jumbo). True when the text
+   is nothing but 1–10 pictographic emoji (+ ZWJ sequences / skin tones / whitespace). */
+const EMOJI_ONLY_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F\s])+$/u;
+function isEmojiOnly(text) {
+  const t = (text || '').trim();
+  if (!t || t.length > 60) return false;
+  if (!EMOJI_ONLY_RE.test(t)) return false;
+  // count pictographs AND flag pairs (regional indicators are not Extended_Pictographic)
+  const count = (t.match(/\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]{2}/gu) || []).length;
+  return count >= 1 && count <= 10;
+}
 
 // split plain text into nodes with <mark> around case-insensitive matches of q
 function highlightNodes(text, q) {
@@ -27,8 +40,11 @@ function highlightNodes(text, q) {
 /* The avatar shown INSIDE an @mention. Prefers the LIVE roster entry (so a changed avatar is
    reflected in old messages too) and falls back to whatever the mention itself carried. */
 const mentionAvatar = (userId, um, k) => (
+  // NO `userId` here on purpose: passing it overlays the live 8px StatusDot + ring on a
+  // 16px face — at inline-text size the dot buries a quarter of the avatar and reads as
+  // broken. A mention is a reference, not a presence surface; the clean face is enough.
   <span className="lc-mention__av" key={k} aria-hidden="true">
-    <Avatar name={(um && um.name) || 'Someone'} id={userId} userId={userId}
+    <Avatar name={(um && um.name) || 'Someone'} id={userId}
       avatar={um && um.avatar} seed={(um && (um.email || um.name)) || userId} size={16} />
   </span>
 );
@@ -39,8 +55,29 @@ export default function MessageItem({
 }) {
   const [editing, setEditing] = useState(false);
   const [editVal, setEditVal] = useState('');
-  const [showReact, setShowReact] = useState(false);
+  const [reactAt, setReactAt] = useState(null);   // {left, width, height, top|bottom} — fixed coords
   const [copied, setCopied] = useState(false);
+  const actionsRef = useRef(null);
+  const reactTriggerRef = useRef(null);
+
+  /* Open the EXPANDED emoji picker anchored directly ABOVE the per-message action bar (falls
+     back to below when the row is at the very top of the viewport). Rendered in a PORTAL with
+     fixed coords so the chat scroll container can never clip it. */
+  const openReact = (e) => {
+    if (reactAt) { setReactAt(null); return; }
+    reactTriggerRef.current = e.currentTarget;
+    const bar = actionsRef.current || e.currentTarget;
+    const r = bar.getBoundingClientRect();
+    const W = Math.min(340, window.innerWidth - 16);
+    const H = 330;
+    const left = Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8));
+    if (r.top < H + 16) {
+      setReactAt({ left, width: W, top: r.bottom + 6, bottom: 'auto',
+                   height: Math.min(H, Math.max(220, window.innerHeight - r.bottom - 16)) });
+    } else {
+      setReactAt({ left, width: W, bottom: window.innerHeight - r.top + 6, top: 'auto', height: H });
+    }
+  };
   const mine = msg.author_id === me;
   // A DELETED message keeps its `mentions` array (the row is tombstoned, not erased), so the
   // "you were mentioned" highlight — an accent wash plus an accent rail down the row — stayed
@@ -83,9 +120,12 @@ export default function MessageItem({
 
   return (
     <div className={`lc__msg${grouped ? ' lc__msg--grouped' : ''}${mentionsMe ? ' lc__msg--mention' : ''}${mine ? ' lc__msg--mine' : ''}`} data-i={msg.id}>
-      {showReact && (
-        <ExpressionPicker mode="emoji" anchorStyle={{ bottom: 'calc(100% + 4px)', top: 'auto', right: 16, height: 360, width: 360 }}
-          onPick={({ char }) => { reactToggle(char); setShowReact(false); }} onClose={() => setShowReact(false)} />
+      {reactAt && typeof document !== 'undefined' && createPortal(
+        <ExpressionPicker mode="emoji" triggerRef={reactTriggerRef}
+          anchorStyle={{ position: 'fixed', left: reactAt.left, width: reactAt.width, height: reactAt.height,
+                         top: reactAt.top, bottom: reactAt.bottom, right: 'auto', zIndex: 1500 }}
+          onPick={({ char }) => { reactToggle(char); setReactAt(null); }} onClose={() => setReactAt(null)} />,
+        document.body,
       )}
 
       {/* gutter: avatar (first) or hover-time (grouped) */}
@@ -95,7 +135,7 @@ export default function MessageItem({
         <div className="lc__gutter person-row" onClick={() => onOpenProfile && onOpenProfile(msg.author_id)} style={{ cursor: 'pointer' }}>
           <Avatar name={msg.author_name} id={msg.author_id} userId={msg.author_id}
             avatar={(rosterMap[msg.author_id] || {}).avatar || msg.author_avatar}
-            seed={(rosterMap[msg.author_id] || {}).email || msg.author_name} size={40} />
+            seed={(rosterMap[msg.author_id] || {}).email || msg.author_name} size={34} />
         </div>
       )}
 
@@ -105,11 +145,11 @@ export default function MessageItem({
             over the bubble it belongs to — no matter how short the message or how many are
             grouped together. As a child of the ROW it was anchored to the row's edge instead,
             which is what put it across the screen from short messages. */}
-      <div className="lc__actions">
+      <div className="lc__actions" ref={actionsRef}>
         {QUICK_REACTIONS.slice(0, 3).map((e) => (
           <button key={e} className="btn btn--icon btn--ghost btn--sm" title={`React ${e}`} onClick={() => reactToggle(e)}>{e}</button>
         ))}
-        <button className="btn btn--icon btn--ghost btn--sm" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={18} /></button>
+        <button className="btn btn--icon btn--ghost btn--sm" title="Add reaction" onClick={openReact}><Icon name="reactadd" size={18} /></button>
         <button className="btn btn--icon btn--ghost btn--sm" title="Reply" onClick={() => onReply(msg)}><Icon name="reply" size={18} /></button>
         {mine && !msg.e2ee && <button className="btn btn--icon btn--ghost btn--sm" title="Edit" onClick={startEdit}><Icon name="edit" size={17} /></button>}
         <button className="btn btn--icon btn--ghost btn--sm" title={msg.pinned ? 'Unpin' : 'Pin'} onClick={() => onPin(msg.id, !msg.pinned)}><Icon name="pin" size={17} /></button>
@@ -157,8 +197,10 @@ export default function MessageItem({
         ) : (
           <>
             {(msg.kind === 'text' || msg.content) && body != null && (
-              <div className="lc__mtext">
-                {highlight ? highlightNodes(body, highlight) : renderMarkdown(body, { userMap, emojiByName, renderAvatar: mentionAvatar })}
+              <div className={`lc__mtext${isEmojiOnly(body) ? ' lc__mtext--jumbo' : ''}`}>
+                {highlight ? highlightNodes(body, highlight)
+                  : renderMarkdown(body, { userMap, emojiByName, renderAvatar: mentionAvatar,
+                                           onMentionClick: onOpenProfile })}
                 {msg.edited && <span className="faint mono" style={{ fontSize: 9, marginLeft: 5 }} title={fmtFull(msg.updated_at)}>(edited)</span>}
               </div>
             )}
@@ -189,23 +231,10 @@ export default function MessageItem({
               </div>
             )}
 
-            {/* tagged initiatives — this message was attached to these initiatives as AI-organized signals.
-                Premium tag: initiative code (human_id) + name, not a bare id. */}
+            {/* tagged initiatives — COLLAPSED by default under the message: one quiet
+                "N signals" disclosure; expanding lists each initiative as an icon bullet. */}
             {(msg.tagged_initiatives || []).length > 0 && (
-              <div className="lc-tags" style={{ marginTop: 6 }}>
-                {msg.tagged_initiatives.map((t, i) => {
-                  const obj = (t && typeof t === 'object') ? t : { id: t };
-                  const name = obj.name || 'Initiative';
-                  const code = obj.human_id || '';
-                  return (
-                    <span key={obj.id || i} className="lc-tag lc-tag--msg" title={`Captured as a signal · ${code ? code + ' · ' : ''}${name}`}>
-                      <span className="lc-tag__ic" aria-hidden="true"><Icon name="target" size={11} /></span>
-                      {code && <span className="lc-tag__code">{code}</span>}
-                      <span className="lc-tag__name">{name}</span>
-                    </span>
-                  );
-                })}
-              </div>
+              <SignalTags tags={msg.tagged_initiatives} />
             )}
 
             {/* link embeds */}
@@ -225,7 +254,7 @@ export default function MessageItem({
                     </button>
                   );
                 })}
-                <button className="react react--add" title="Add reaction" onClick={() => setShowReact((s) => !s)}><Icon name="reactadd" size={16} /></button>
+                <button className="react react--add" title="Add reaction" onClick={openReact}><Icon name="reactadd" size={16} /></button>
               </div>
             )}
           </>
@@ -237,6 +266,39 @@ export default function MessageItem({
 
 function stickerChar(id) {
   return (stickerById(id) || {}).char || '🏷️';
+}
+
+/* Signals attached to a message — collapsed to a single "N signals" line by default; expanding
+   shows each attached initiative as an icon bullet (code + name). */
+function SignalTags({ tags }) {
+  const [open, setOpen] = useState(false);
+  const list = (tags || []).map((t, i) => {
+    const obj = (t && typeof t === 'object') ? t : { id: t };
+    return { key: obj.id || i, name: obj.name || 'Initiative', code: obj.human_id || '' };
+  });
+  if (!list.length) return null;
+  return (
+    <div className="lc-sigfold" style={{ marginTop: 5 }}>
+      <button type="button" className={`lc-sigfold__btn${open ? ' is-open' : ''}`}
+        aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        title={open ? 'Hide attached signals' : 'Show attached signals'}>
+        <Icon name="spark" size={12} />
+        <span>{list.length} signal{list.length === 1 ? '' : 's'}</span>
+        <Icon name="chevron" size={11} />
+      </button>
+      {open && (
+        <ul className="lc-sigfold__list">
+          {list.map((t) => (
+            <li key={t.key} className="lc-sigfold__it" title={`${t.code ? t.code + ' · ' : ''}${t.name}`}>
+              <span className="lc-sigfold__ic" aria-hidden="true"><Icon name="target" size={11} /></span>
+              {t.code && <span className="lc-sigfold__code">{t.code}</span>}
+              <span className="lc-sigfold__name">{t.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function ReplyRef({ preview, onJump }) {
@@ -286,9 +348,12 @@ function Attachment({ att, onOpenImage }) {
   if (isVid) {
     return <video style={{ maxWidth: 320, borderRadius: 'var(--r-sm)' }} src={url} controls />;
   }
+  // document — lead with the file's REAL first page (server-rendered thumbnail), like Storage;
+  // falls back to the generic file glyph only when no preview exists for the type.
   return (
-    <a className="lc-file" style={{ maxWidth: 280 }} href={url} target="_blank" rel="noopener noreferrer" download>
-      <span><Icon name="file" size={22} /></span>
+    <a className="lc-file lc-file--doc" style={{ maxWidth: 300 }} href={url} target="_blank" rel="noopener noreferrer" download>
+      <DocThumb att={att} size={40} radius={8}
+        fallback={<span className="lc-file__glyph"><Icon name="file" size={22} /></span>} />
       <div className="lc-file__main">
         <div className="lc-file__name">{att.filename}</div>
         <div className="lc-file__meta">{prettySize(att.size)}</div>

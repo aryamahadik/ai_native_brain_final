@@ -1295,7 +1295,8 @@
 
 /* initiative → sharp-corner box of its people, each with an add (+) control */
 .cal-initwrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;}
-.cal-initbox{border:1px solid var(--frame);background:var(--bg);}
+/* rounded like every other panel box (it was the one square-cornered box in the form) */
+.cal-initbox{border:1px solid var(--frame);background:var(--bg);border-radius:var(--r-md);overflow:hidden;}
 .cal-initbox-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--hairline);font-size:var(--t-sm);font-weight:600;color:var(--ink);}
 .cal-initbox-hd span{font-family:var(--font-mono);font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink-4);font-weight:400;}
 .cal-initbox-x{border:none;background:transparent;color:var(--ink-4);font-size:16px;line-height:1;padding:0 2px;border-radius:var(--r-sm);}
@@ -1306,7 +1307,7 @@
 .cal-initrow-info{flex:1;min-width:0;display:flex;flex-direction:column;}
 .cal-initrow-nm{font-size:var(--t-sm);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .cal-initrow-rl{font-size:10px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--ink-4);}
-.cal-initrow-add{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--frame);color:var(--ink-2);}
+.cal-initrow-add{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--frame);border-radius:var(--r-sm,6px);color:var(--ink-2);}
 .cal-initrow:hover .cal-initrow-add{border-color:var(--accent);color:var(--accent);}
 .cal-initrow.added{background:var(--accent-weak);}
 .cal-initrow.added .cal-initrow-add{border-color:transparent;background:var(--success);color:#fff;}
@@ -1327,7 +1328,8 @@
 .cal-sugg-row.sel .cal-sugg-time{font-weight:600;}
 .cal-sugg-reason{font-size:11px;color:var(--ink-4);}
 
-.cal-sched-footer{display:flex;align-items:center;gap:8px;margin-top:16px;padding:12px 0;border-top:1px solid var(--hairline);position:sticky;bottom:0;background:var(--bg);}
+/* plain action row — the sticky bar's box (border-top + solid background) is gone */
+.cal-sched-footer{display:flex;align-items:center;gap:8px;margin-top:16px;padding:4px 0 12px;}
 .cal-sched-footer-sp{flex:1;}
 .cal-btn-ghost{border:1px solid transparent;background:transparent;color:var(--ink-2);font-weight:600;font-size:var(--t-sm);padding:7px 14px;border-radius:var(--r-sm);}
 .cal-btn-ghost:hover{background:var(--pearl);}

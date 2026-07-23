@@ -50,7 +50,7 @@ function CreateMenu({ onCreate }) {
 export default function CalendarSidebar({
   scheduling, cursor, onPickDate, rangeStart, rangeEnd, onCreate,
   members, me, people, onAddPerson, onRemovePerson, onTogglePerson, requiredIds,
-  draft, start, end, onTime, schedKey, allEvents, initiativeOpts, myId, onRsvp, onSave, onCancel, onDelete, saving,
+  draft, start, end, onTime, schedKey, onTitleChange, allEvents, initiativeOpts, myId, onRsvp, onSave, onCancel, onDelete, saving,
   proposalReview, proposeReview, onProposeMoveDay, onProposeSetTime, onProposeSend, onReviewPrev, onReviewNext, onReviewAccept, onReviewDecline, onReviewClose,
 }) {
   const reviewing = !!(proposalReview || proposeReview);
@@ -63,9 +63,13 @@ export default function CalendarSidebar({
     <aside className={'cal-side' + (formOpen ? ' cal-side--sched' : '')}>
       <div className="cal-side-section"><CreateMenu onCreate={onCreate} /></div>
       <div className="cal-side-section"><MiniMonth value={cursor} onPick={onPickDate} rangeStart={rangeStart} rangeEnd={rangeEnd} /></div>
-      <div className={'cal-side-section' + (scheduling || reviewing ? '' : ' cal-side-grow')}>
-        <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
-      </div>
+      {/* While COMPOSING, the guest search + list lives INSIDE the form (below the repeat row,
+          above the initiative field — see InlineScheduler), so it is not doubled up here. */}
+      {!scheduling || reviewing ? (
+        <div className={'cal-side-section' + (scheduling || reviewing ? '' : ' cal-side-grow')}>
+          <MeetWith members={members} me={me} people={people} onAdd={onAddPerson} onRemove={onRemovePerson} onToggleVisible={onTogglePerson} requiredIds={requiredIds} readOnly={reviewing} />
+        </div>
+      ) : null}
       {/* a proposed time being composed (attendee) or reviewed (organizer) → its controls live HERE, in the
           left panel, while the blinking band + everyone's calendar stay on the grid. */}
       {reviewing ? (
@@ -76,9 +80,9 @@ export default function CalendarSidebar({
         </div>
       ) : scheduling ? (
         <div className="cal-side-section cal-side-form">
-          <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} people={people} me={me}
+          <InlineScheduler key={schedKey} draft={draft} start={start} end={end} onTime={onTime} onTitleChange={onTitleChange} people={people} me={me}
             allEvents={allEvents} initiativeOpts={initiativeOpts} members={members} myId={myId} onRsvp={onRsvp}
-            onAddPerson={onAddPerson} onRemovePerson={onRemovePerson}
+            onAddPerson={onAddPerson} onRemovePerson={onRemovePerson} onTogglePerson={onTogglePerson} requiredIds={requiredIds}
             onSave={onSave} onCancel={onCancel} onDelete={onDelete} saving={saving} />
         </div>
       ) : null}

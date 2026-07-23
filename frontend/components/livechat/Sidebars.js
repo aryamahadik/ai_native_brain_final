@@ -38,7 +38,7 @@ export default function ChatNav({
     return (
       <div key={c.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectChannel(c)}>
-        <span className="lc-row__av"><ChannelTile channel={c} size={36} /></span>
+        <span className="lc-row__av"><ChannelTile channel={c} size={32} /></span>
         <span className="lc-row__main">
           {/* No timestamp on a CHANNEL row. A channel is an ongoing place, not a dated item —
               "when did this channel last get a message" is noise next to the name, and dropping
@@ -86,7 +86,7 @@ export default function ChatNav({
       <div key={r.id} className={`lc-row${isActive ? ' lc-row--active' : ''}${hasUnread ? ' lc-row--unread' : ''}`}
         onClick={() => onSelectRoom(r)}>
         <span className="lc-row__av">
-          <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={36}
+          <Avatar name={title} id={r.id} avatar={peerU.avatar} seed={peerU.email || title} size={32}
             userId={r.kind === 'dm' ? peer : undefined} group={r.kind === 'group'} />
         </span>
         <span className="lc-row__main">
@@ -166,7 +166,6 @@ export default function ChatNav({
       <div className="lc-inbox__head">
         <div className="lc-inbox__title-row">
           <div className="lc-inbox__title">
-            <span className="lc-inbox__eyebrow">{(workspaceName || 'Team').toUpperCase()}</span>
             <span className="lc-inbox__t">Your Inbox</span>
           </div>
           {/* These were two 15px ghost glyphs on a white rail — the only way to create anything
@@ -250,7 +249,7 @@ export default function ChatNav({
             {fresh.map((u) => (
               <div key={u.id} className="lc-row" onClick={() => onSelectRoom({ _peer: u.id })}>
                 <span className="lc-row__av">
-                  <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={36} />
+                  <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={32} />
                 </span>
                 <span className="lc-row__main">
                   <span className="lc-row__top"><span className="lc-row__name">{u.name}</span></span>

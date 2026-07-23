@@ -11,8 +11,9 @@ import api from '@/lib/livechatApi';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
 import ChatNav from './Sidebars';
 import ChatArea from './ChatArea';
+import ComposeView from './ComposeView';
 import DetailsRail from './DetailsRail';
-import { CreateChannelModal, NewConversationModal, ForwardModal } from './modals';
+import { CreateChannelModal, ForwardModal } from './modals';
 import { roomTitle, roomPeerId } from './util';
 import { toast } from '@/lib/notify';
 import * as e2ee from '@/lib/e2ee';
@@ -502,10 +503,14 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     try { const room = await api.openDM(peerId); setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) })); openRoom(room); }
     catch (e) { toast(e.message, { type: 'error' }); }
   }, [openRoom]);
-  const onCreateGroup = useCallback(async (ids, name) => {
-    try { const res = await api.createGroup(ids, name); if (res.room) { setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) })); openRoom(res.room); setModal(null); } else toast(res.error || 'Could not create group', { type: 'error' }); }
-    catch (e) { toast(e.message, { type: 'error' }); }
-  }, [openRoom]);
+
+  /* "New message" — opens the inline COMPOSE view (a To: bar over a blank hero), not a modal.
+     The conversation is only created when the first message is sent (ComposeView.onSend). */
+  const openCompose = useCallback(() => {
+    const v = { kind: 'compose', id: '__compose__', title: 'New message' };
+    setView(v); viewRef.current = v;
+    setMessages([]); setHasMore(false);
+  }, []);
 
   const onForward = useCallback(async ({ people, channels: chans }, message) => {
     setModal(null);
@@ -539,7 +544,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     const t = typing[view.id] || {};
     return Object.keys(t).map((uid) => ({ id: uid, name: t[uid].name }));
   }, [typing, view]);
-  const activeKey = view ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
+  const activeKey = view && view.kind !== 'compose' ? `${view.kind === 'room' ? 'room' : 'channel'}:${view.id}` : null;
 
   if (error) return <div className="lc"><div className="lc__main"><EmptyState icon="bell" title="Chat unavailable">{error}</EmptyState></div></div>;
   if (!boot) return <div className="lc"><div className="lc__main" style={{ alignItems: 'center', justifyContent: 'center' }}><Spinner size={22} /></div></div>;
@@ -551,29 +556,35 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         activeKey={activeKey} isAdmin={isAdmin}
         onSelectChannel={(c) => openChannel(c)}
         onSelectRoom={(r) => { if (r._peer) onOpenDM(r._peer); else openRoom(r); }}
-        onNewConversation={() => setModal({ kind: 'newconv' })}
+        onNewConversation={openCompose}
         onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
         onDeleteChannel={onDeleteChannel} />
 
       {/* main */}
-      {view ? (
-        <>
-          <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
-            isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
-            channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
-            newFromSeq={view.newFromSeq || 0}
-            onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
-            onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
-            onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
-            onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo} />
-          {railOpen && (
+      {view && view.kind === 'compose' ? (
+        <ComposeView me={me} roster={boot.roster} rosterMap={rosterMap} rooms={rooms}
+          previews={previews} channels={channels} initiatives={initiatives}
+          onOpenRoom={(r) => openRoom(r)}
+          onRoomReady={(room) => { setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) })); openRoom(room); }}
+          onOpenProfile={onOpenProfile} onOpenImage={setLightbox} />
+      ) : view ? (
+        /* The details rail renders INSIDE ChatArea (its .lc__body row), so the conversation
+           header spans the full width and the rail opens BELOW it — not beside it full-height. */
+        <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
+          isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
+          channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
+          newFromSeq={view.newFromSeq || 0}
+          onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}
+          onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
+          onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
+          onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo}
+          rail={railOpen ? (
             <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
               roster={boot.roster} tick={railTick} width={railW} onResize={setRailW}
               onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
               onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}
               onLeaveRoom={onLeaveRoom} />
-          )}
-        </>
+          ) : null} />
       ) : (
         <div className="lc__main" style={{ alignItems: 'center', justifyContent: 'center' }}>
           {/* a workspace starts with ZERO channels (nothing is auto-seeded) — prompt an admin
@@ -599,9 +610,6 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       {modal?.kind === 'channel' && (
         <CreateChannelModal roster={boot.roster} categories={categories} me={me}
           onCreate={(f) => onCreateChannel({ ...f, category_id: f.category_id || modal.catId || '' })} onClose={() => setModal(null)} />
-      )}
-      {modal?.kind === 'newconv' && (
-        <NewConversationModal roster={boot.roster} me={me} onClose={() => setModal(null)} onOpenDM={(id) => { setModal(null); onOpenDM(id); }} onCreateGroup={onCreateGroup} />
       )}
       {modal?.kind === 'forward' && (
         <ForwardModal message={modal.msg} roster={boot.roster} channels={channels} me={me} onClose={() => setModal(null)} onForward={onForward} />

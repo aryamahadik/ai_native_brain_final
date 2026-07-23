@@ -30,7 +30,6 @@ import {
   IconButton,
   BrandLogo,
   Chip,
-  Switch,
   Select as AtmosSelect,
   Modal,
   Drawer,
@@ -712,7 +711,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
               <div className="phead iv-panel__head">
                 <div className="phead__title">
                   <h1>Initiatives</h1>
-                  <div className="eyebrow">PRODUCT OPERATIONS</div>
                 </div>
               </div>
               <div className="iv-panel__body" style={{ padding: "0 22px 22px" }}>
@@ -752,7 +750,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 dropdown, so repeating them here was redundant chrome above the table. */}
             <div className="phead__title">
               <h1>Initiatives</h1>
-              <div className="eyebrow">PRODUCT OPERATIONS</div>
             </div>
             {/* Top-right action cluster: search, the collapsed Filter control, then the primary
                 action — the same anatomy as the reference card. Buttons are the STANDARD outlined
@@ -1425,11 +1422,17 @@ function FilterMenu({
           const stageLabel = fStage === "all" ? "All stages" : (STAGE_META[fStage]?.label || "All stages");
           const ownerLabel = fOwner === "all" ? "All owners" : (owners.find((o) => o.value === fOwner)?.label || "All owners");
           const typeLabel  = fType  === "all" ? "All types"  : (TYPE_META[fType]?.label || "All types");
+          const showLabel = hasValidation ? "Has validation"
+            : needsVal ? "Needs validation"
+            : stale ? "Stale"
+            : showArchived ? "Archived"
+            : "Everything";
           const rows = [
             ["product", "Product", productLabel, fProduct !== "all"],
             ["stage",   "Stage",   stageLabel,   fStage !== "all"],
             ["owner",   "Owner",   ownerLabel,   fOwner !== "all"],
             ["type",    "Type",    typeLabel,    fType !== "all"],
+            ["show",    "Show",    showLabel,    showLabel !== "Everything"],
           ];
           return rows.map(([k, label, value, on]) => (
             <button
@@ -1449,30 +1452,9 @@ function FilterMenu({
         })()}
       </div>
 
-      {/* SWITCHES — grouped under a caption so they read as one section (four related toggles)
-          rather than four separate labeled rows. */}
-      <div className="iv-filterpop__group">
-        <div className="iv-filterpop__caption">Show</div>
-        <label className="iv-filterpop__sw">
-          <span>Has validation</span>
-          <Switch checked={hasValidation} onChange={() => setHasValidation((v) => !v)}
-                  aria-label="Has validation" />
-        </label>
-        <label className="iv-filterpop__sw">
-          <span>Needs validation</span>
-          <Switch checked={!!needsVal} onChange={() => setNeedsVal((v) => !v)}
-                  aria-label="Needs validation" />
-        </label>
-        <label className="iv-filterpop__sw">
-          <span>Stale</span>
-          <Switch checked={!!stale} onChange={() => setStale((v) => !v)} aria-label="Stale" />
-        </label>
-        <label className="iv-filterpop__sw">
-          <span>Archived</span>
-          <Switch checked={!!showArchived} onChange={() => setShowArchived((v) => !v)}
-                  aria-label="Archived" />
-        </label>
-      </div>
+      {/* The old "Show" group of four toggle switches is gone — Show is now a plain SELECT
+          row above (Everything / Has validation / Needs validation / Stale / Archived),
+          matching the Product/Stage/Owner/Type rows. */}
     </div>
   );
 
@@ -1528,6 +1510,36 @@ function FilterMenu({
               onClick={() => commit(setFType)(o.value)}>
               <span>{o.label}</span>
               {fType === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        if (sub === "show") {
+          // ONE mutually-exclusive pick over the four old toggle flags — selecting an option
+          // sets its flag and clears the rest (the parent still holds four booleans).
+          const cur = hasValidation ? "has_validation"
+            : needsVal ? "needs_validation"
+            : stale ? "stale"
+            : showArchived ? "archived" : "all";
+          const opts = [
+            { value: "all", label: "Everything" },
+            { value: "has_validation", label: "Has validation" },
+            { value: "needs_validation", label: "Needs validation" },
+            { value: "stale", label: "Stale" },
+            { value: "archived", label: "Archived" },
+          ];
+          const pick = (val) => {
+            setHasValidation(val === "has_validation");
+            setNeedsVal(val === "needs_validation");
+            setStale(val === "stale");
+            setShowArchived(val === "archived");
+            setSub(null);
+          };
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${cur === o.value ? " is-sel" : ""}`}
+              onClick={() => pick(o.value)}>
+              <span>{o.label}</span>
+              {cur === o.value && <Ic k="check" size={13} />}
             </button>
           ));
         }
@@ -1603,65 +1615,30 @@ function LRow({
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stage = normStage(it.stage);
   const sm = STAGE_META[stage];
-  const nextStage = STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length];
   const pct = Math.max(0, Math.min(100, it.confidence_pct || 0));
   const confCls =
     pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
 
+  // Row ⋯ menu is deliberately MINIMAL: the row itself opens the initiative, stage
+  // advancement happens inside the detail, and product binding lives in the popup /
+  // detail — so only the destructive/archival actions remain here. `search:false`
+  // keeps the Menu primitive's auto search box (≥6 items) from ever appearing.
   const openRowMenu = (e) => {
     e.stopPropagation();
     const items = [
-      { label: "Open initiative", icon: "eye", onClick: () => onOpen(it.id) },
+      {
+        label: it.archived ? "Unarchive" : "Archive",
+        icon: "archive",
+        onClick: () => onUpdate(it.id, { archived: !it.archived }),
+      },
+      {
+        label: "Delete",
+        icon: "trash",
+        danger: true,
+        onClick: () => onDelete(it.id),
+      },
     ];
-    if (!it.archived) {
-      items.push({
-        label: `Advance to ${STAGE_META[nextStage].label}`,
-        icon: "arrowR",
-        onClick: () => onUpdate(it.id, { stage: nextStage }),
-      });
-    }
-    items.push({
-      label: it.product_id ? "Change product" : "Add to product",
-      icon: "grid",
-      sub: it.product_name,
-      onClick: () => {}, // expanded submenu not modeled by the flat Menu — kept as a single action below
-    });
-    // product submenu — flattened as one entry per product (mirrors the reference's single-level Menu)
-    if (products.length) {
-      items.pop();
-      items.push({ label: "", sep: true });
-      products.forEach(([pid, pname]) => {
-        items.push({
-          label: pname,
-          dot: pid === it.product_id ? "var(--accent)" : undefined,
-          selected: pid === it.product_id,
-          onClick: () =>
-            onUpdate(it.id, { product_id: pid, product_name: pname }),
-        });
-      });
-      if (it.product_id) {
-        items.push({
-          label: "Remove from product",
-          onClick: () => onUpdate(it.id, { product_id: "", product_name: "" }),
-        });
-      }
-      items.push({ label: "", sep: true });
-    }
-    // Owner reassignment is NOT in this list menu — it lives INSIDE the initiative (the detail header's
-    // Owner chip), gated to the owner/reporter/admin with an avatar identity-confirmation.
-    items.push({ label: "", sep: true });
-    items.push({
-      label: it.archived ? "Unarchive" : "Archive",
-      icon: "archive",
-      onClick: () => onUpdate(it.id, { archived: !it.archived }),
-    });
-    items.push({
-      label: "Delete",
-      icon: "trash",
-      danger: true,
-      onClick: () => onDelete(it.id),
-    });
-    openMenu(e.currentTarget, items);
+    openMenu(e.currentTarget, items, { search: false });
   };
 
   return (
@@ -1808,9 +1785,11 @@ function LRow({
 
 // ── New initiative — choose AI or manual first ───────────────────────────────
 // ── New initiative (manual) ───────────────────────────────────────────────────
-function NewInitiativeModal({ products, onClose, onCreated }) {
+// Exported: the Products detail page opens this SAME popup in place (no redirect).
+// `initialProductId` preselects that product; omitted → first product (unchanged).
+export function NewInitiativeModal({ products, onClose, onCreated, initialProductId = null }) {
   const [name, setName] = useState("");
-  const [productId, setProductId] = useState(products[0]?.[0] || "");
+  const [productId, setProductId] = useState(initialProductId || products[0]?.[0] || "");
   const [type, setType] = useState("problem");
   const [impact, setImpact] = useState("medium");
   const [busy, setBusy] = useState(false);
@@ -1853,7 +1832,7 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
       open
       onClose={onClose}
       width={560}
-      eyebrow="NEW INITIATIVE"
+      eyebrow=""
       title="Frame the problem"
       footer={
         <>
@@ -1873,9 +1852,23 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
       }
     >
       <form className="iv-newini" onSubmit={submit}>
-        <p className="iv-newini__hint">
-          Name the initiative and frame the problem you&rsquo;re solving. Refine the product, type, and impact anytime.
-        </p>
+        {/* Product leads the form (under the modal title, above the name input) — a
+            compact searchable picker, since a workspace can hold many products. */}
+        <div className="iv-newini__field iv-newini__field--product">
+          <span className="label">Product</span>
+          <AtmosSelect
+            value={productId}
+            onChange={setProductId}
+            aria-label="Product"
+            placeholder="No product"
+            search
+            searchPlaceholder="Search products…"
+            options={[
+              { value: "", label: "No product" },
+              ...products.map(([id, nm]) => ({ value: id, label: nm })),
+            ]}
+          />
+        </div>
 
         <input
           ref={ref}
@@ -1886,42 +1879,34 @@ function NewInitiativeModal({ products, onClose, onCreated }) {
           aria-label="Initiative name"
         />
 
-        <div className="iv-newini__field">
-          <span className="label">Type</span>
-          <div className="iv-segpick">
-            {TYPES.map((t) => (
-              <button type="button" key={t} className={`iv-segpick__opt${type === t ? " is-on" : ""}`} onClick={() => setType(t)}>
-                <span className="iv-segpick__dot" style={{ background: t === "problem" ? "var(--danger)" : "var(--success)" }} />
-                {TYPE_META[t].label}
-              </button>
-            ))}
+        {/* Type + Impact side by side, as the app's standard dropdowns. */}
+        <div className="iv-newini__row">
+          <div className="iv-newini__field">
+            <span className="label">Type</span>
+            <AtmosSelect
+              value={type}
+              onChange={setType}
+              aria-label="Type"
+              options={TYPES.map((t) => ({
+                value: t,
+                label: TYPE_META[t].label,
+                dot: t === "problem" ? "var(--danger)" : "var(--success)",
+              }))}
+            />
           </div>
-        </div>
-
-        <div className="iv-newini__field">
-          <span className="label">Impact</span>
-          <div className="iv-segpick">
-            {IMPACTS.map((im) => (
-              <button type="button" key={im} className={`iv-segpick__opt${impact === im ? " is-on" : ""}`} onClick={() => setImpact(im)}>
-                <span className="iv-segpick__dot" style={{ background: IMPACT_META[im].color }} />
-                {IMPACT_META[im].label}
-              </button>
-            ))}
+          <div className="iv-newini__field">
+            <span className="label">Impact</span>
+            <AtmosSelect
+              value={impact}
+              onChange={setImpact}
+              aria-label="Impact"
+              options={IMPACTS.map((im) => ({
+                value: im,
+                label: IMPACT_META[im].label,
+                dot: IMPACT_META[im].color,
+              }))}
+            />
           </div>
-        </div>
-
-        <div className="iv-newini__field">
-          <span className="label">Product</span>
-          <AtmosSelect
-            value={productId}
-            onChange={setProductId}
-            aria-label="Product"
-            placeholder="No product"
-            options={[
-              { value: "", label: "No product" },
-              ...products.map(([id, nm]) => ({ value: id, label: nm })),
-            ]}
-          />
         </div>
 
         {err && (

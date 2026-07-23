@@ -59,6 +59,8 @@ export default function SectionFilter({
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const [sub, setSub] = useState(null);
   const [subPos, setSubPos] = useState({ top: 0, left: 0 });
+  // submenu search text — only rendered for rows opting in with `search: true`
+  const [find, setFind] = useState('');
   const btnRef = useRef(null);
   const popRef = useRef(null);
   const rowRefs = useRef({});
@@ -167,6 +169,7 @@ export default function SectionFilter({
 
   // Open a submenu anchored to its row, to the RIGHT of the popover when there is room.
   const openSub = (key) => {
+    setFind('');   // a fresh submenu never inherits the previous one's search text
     if (!key) { setSub(null); return; }
     const p = placeSub(key);
     if (!p) return;
@@ -234,11 +237,40 @@ export default function SectionFilter({
   );
 
   const subRow = sub && rows.find((r) => r.key === sub);
+  /* `search: true` on a row filters its submenu options live by label. */
+  const ql = find.trim().toLowerCase();
+  const subOptions = subRow
+    ? (subRow.search && ql
+        ? subRow.options.filter((o) => String(o.label || '').toLowerCase().includes(ql))
+        : subRow.options)
+    : [];
   const subTree = subRow && (
     <div className="iv-filterpop__sub atmos-ui" role="menu"
          style={{ position: 'fixed', top: subPos.top,
                   ...(subPos.right != null ? { right: subPos.right } : { left: subPos.left }) }}>
-      {subRow.options.map((o) => {
+      {subRow.search && (
+        <div style={{ position: 'sticky', top: -6, zIndex: 1, margin: '-6px -6px 4px',
+                      padding: 6, background: 'var(--over)', borderBottom: '1px solid var(--hairline)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px',
+                        border: '1px solid var(--border)', borderRadius: 7,
+                        background: 'var(--bg)', color: 'var(--text-3)' }}>
+            <Icon name="search" size={12} />
+            <input
+              autoFocus
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              placeholder={subRow.searchPlaceholder || `Search ${String(subRow.label || '').toLowerCase()}s…`}
+              aria-label={`Search ${subRow.label || 'options'}`}
+              style={{ border: 'none', outline: 'none', background: 'transparent', font: 'inherit',
+                       fontSize: 12, color: 'var(--text-strong)', width: '100%', minWidth: 0 }}
+            />
+          </div>
+        </div>
+      )}
+      {subRow.search && ql && !subOptions.length && (
+        <div style={{ padding: '8px 10px', fontSize: 12, color: 'var(--text-3)' }}>No matches</div>
+      )}
+      {subOptions.map((o) => {
         const sel = subRow.multi
           ? (subRow.value || []).includes(o.value)
           : subRow.value === o.value;

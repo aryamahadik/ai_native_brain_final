@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { Avatar, fmtShort, roomPeerId, presDotClass } from './util';
+import { Avatar, DocThumb, fmtShort, roomPeerId, presDotClass } from './util';
 import Icon from './icons';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import { ChannelImagePicker } from './modals';
@@ -67,15 +67,15 @@ function FilesSection({ files, onOpenImage }) {
             const url = fileUrl(f.url);
             const isImg = (f.content_type || '').startsWith('image/');
             return (
-              /* An IMAGE shows the image. A "JPG" badge tells you the format you could already
-                 read off the filename — it does not tell you WHICH picture this is, which is the
-                 only reason you're scanning this list. Documents keep the format badge, where it
-                 genuinely is the most useful glyph available. */
+              /* EVERY file shows its ACTUAL content: an image shows the image, a document shows
+                 its server-rendered first page (PDF/office via the storage thumbnailer). The
+                 FileBadge survives only as the fallback for types with no renderable preview. */
               <div key={f.id + f.message_id} className="lc-file" title={f.filename}
                 onClick={() => { if (isImg && onOpenImage) onOpenImage(url); else window.open(url, '_blank', 'noopener'); }}>
                 {isImg
                   ? <img className="lc-file__thumb" src={url} alt={f.filename} loading="lazy" />
-                  : <FileBadge ext={f._ext} size={26} />}
+                  : <DocThumb att={f} size={30} radius={7} className="lc-file__thumb"
+                      fallback={<FileBadge ext={f._ext} size={26} />} />}
                 <div className="lc-file__main">
                   <div className="lc-file__name">{f.filename}</div>
                   <div className="lc-file__meta">{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>
@@ -289,20 +289,20 @@ export default function DetailsRail({
   };
 
   const MemberRow = (u) => {
-    const st = presence[u.id] || 'offline';
     const isOwnerRole = u.role === 'owner';
     const isCreator = channel && channel.created_by === u.id;
     return (
+      /* Presence lives ON the avatar (the Avatar's live StatusDot) — the old extra bare dot
+         floated at the row's far right doubled the same signal and broke the alignment. */
       <div key={u.id} className="lc-mem person-row" onClick={() => onOpenProfile && onOpenProfile(u.id)} style={{ cursor: 'pointer' }}>
         <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
         <div className="lc-mem__main">
           <div className="lc-mem__name">
-            {u.name}{u.id === me ? ' (you)' : ''}
+            <span className="lc-mem__nm">{u.name}{u.id === me ? ' (you)' : ''}</span>
             {(isOwnerRole || isCreator) && <span className="lc-mem__admin">{isOwnerRole ? 'owner' : 'creator'}</span>}
           </div>
-          {u.email && <div className="lc-file__meta">{u.email}</div>}
+          {u.email && <div className="lc-mem__mail">{u.email}</div>}
         </div>
-        <span className={`pres pres--${presDotClass(st)}`} />
       </div>
     );
   };
@@ -321,13 +321,13 @@ export default function DetailsRail({
         </div>
         <div style={{ padding: '10px 14px' }}>
           <div className="rail-sec lc-prof">
-            <Avatar name={pu.name || view.title} id={peer} userId={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={64} />
+            <Avatar name={pu.name || view.title} id={peer} userId={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={56} />
             <div className="lc-prof__name">{pu.name || view.title}</div>
             <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${presDotClass(st)}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
             <div className="lc-prof__meta">
               {pu.email && <div className="lc-about__row"><span className="faint">Email</span><span>{pu.email}</span></div>}
               {view.room.e2ee && <div className="lc-about__row"><span className="faint">Encryption</span><span>End-to-end</span></div>}
-              <div className="lc-about__row"><span className="faint">Conversation since</span><span>{fmtShort(createdAt) || '—'}</span></div>
+              {fmtShort(createdAt) && <div className="lc-about__row"><span className="faint">Conversation since</span><span>{fmtShort(createdAt)}</span></div>}
             </div>
             <Button size="sm" pill style={{ marginTop: 12, width: '100%', justifyContent: 'center' }} onClick={() => onOpenProfile && onOpenProfile(peer)}>
               View full profile
@@ -377,7 +377,8 @@ export default function DetailsRail({
   // admins AND the channel owner (creator) can manage members + the channel image
   const canManageChannel = !!channel && (isAdmin || channel.created_by === me);
   return (
-    <aside className="split__rail lc-rail">
+    <aside className="split__rail lc-rail" style={{ width }}>
+      <RailGrip width={width} onResize={onResize} />
       <div className="lc-rail__head">
         <div className="lc-rail__title">
           <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>#{view.title}</div>
@@ -416,58 +417,62 @@ export default function DetailsRail({
               <Button variant="accent" size="sm" onClick={saveTopic}>Save</Button>
             </div>
           )}
-          {/* The row is dropped entirely when there is no date — an em-dash placeholder reads as
-              "--" (the app-wide placeholder sweep removed those), and a label with nothing next
-              to it is worse than no row. */}
-          {fmtShort(createdAt) && (
-            <div className="lc-about__row"><span className="faint">Created</span><span>{fmtShort(createdAt)}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span></div>
-          )}
-          {/* VISIBILITY IS EDITABLE. It used to be plain read-only text: the backend has always
-              accepted `is_private` on update_channel, but nothing in the UI could send it, so a
-              channel's visibility was fixed at creation forever.
-
-              A SWITCH, not a Public|Private segmented pair. The rail is ~300px wide and this row
-              also carries its label, so two side-by-side buttons were squeezed into a corner and
-              read as cramped. A switch is one control, states what it does in words, and has room
-              for the line that actually matters — WHO can see the channel as a result. */}
-          {canManageChannel ? (
-            <div className="lc-vis">
-              <div className="lc-vis__lead">
-                <span className="lc-vis__l">Private channel</span>
-                <span className="lc-vis__h">
+          {/* ONE meta list, ONE row grammar — label left, value/control right, same height and
+              hairline for every row. The old stack mixed four different layouts (a bordered
+              switch card, two bare rows, a lowercase "add" link), which is exactly what read
+              as disorganised. Rows with nothing to show are dropped, never dash-filled. */}
+          <div className="lc-meta">
+            {fmtShort(createdAt) && (
+              <div className="lc-meta__row">
+                <span className="lc-meta__k">Created</span>
+                <span className="lc-meta__v">{fmtShort(createdAt)}{createdBy ? ` · ${createdBy.split(' ')[0]}` : ''}</span>
+              </div>
+            )}
+            {/* VISIBILITY IS EDITABLE (backend always accepted is_private on update_channel).
+                A switch — one control with room for the line that matters: WHO can read it. */}
+            {canManageChannel ? (
+              <div className="lc-meta__row lc-meta__row--stack">
+                <div className="lc-meta__top">
+                  <span className="lc-meta__k lc-meta__k--strong">Private channel</span>
+                  <Switch checked={!!(channel && channel.is_private)} disabled={visBusy}
+                    onChange={(v) => setVisibility(v)} aria-label="Private channel" />
+                </div>
+                <span className="lc-meta__sub">
                   {channel && channel.is_private
                     ? 'Only invited members can find it or read its history.'
                     : 'Everyone in the workspace can find it and read its history.'}
                 </span>
               </div>
-              <Switch checked={!!(channel && channel.is_private)} disabled={visBusy}
-                onChange={(v) => setVisibility(v)} aria-label="Private channel" />
-            </div>
-          ) : (
-            <div className="lc-about__row">
-              <span className="faint">Visibility</span>
-              <span>{channel && channel.is_private ? 'Private' : 'Public'}</span>
-            </div>
-          )}
-          {channel && channel.slowmode > 0 && <div className="lc-about__row"><span className="faint">Slowmode</span><span>{channel.slowmode}s</span></div>}
-          {canManageChannel && (
-            photoDraft == null ? (
-              <div className="lc-about__row">
-                <span className="faint">Image</span>
-                <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
-                  {channel && channel.photo ? 'change' : 'add'}
+            ) : (
+              <div className="lc-meta__row">
+                <span className="lc-meta__k">Visibility</span>
+                <span className="lc-meta__v">{channel && channel.is_private ? 'Private' : 'Public'}</span>
+              </div>
+            )}
+            {channel && channel.slowmode > 0 && (
+              <div className="lc-meta__row">
+                <span className="lc-meta__k">Slowmode</span>
+                <span className="lc-meta__v">{channel.slowmode}s</span>
+              </div>
+            )}
+            {canManageChannel && photoDraft == null && (
+              <div className="lc-meta__row">
+                <span className="lc-meta__k">Channel image</span>
+                <button className="lc-meta__act" onClick={() => setPhotoDraft((channel && channel.photo) || '')}>
+                  {channel && channel.photo ? 'Change' : 'Add'}
                 </button>
               </div>
-            ) : (
-              <div className="lc-chimg-edit">
-                <div className="lc-chimg-edit__head">
-                  <span className="eyebrow">Pick a channel image</span>
-                  <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft(null)}>done</button>
-                </div>
-                <ChannelImagePicker value={isChannelImageId(photoDraft) ? photoDraft : ''}
-                  onChange={(id) => { setPhotoDraft(id); savePhoto(id); }} />
+            )}
+          </div>
+          {canManageChannel && photoDraft != null && (
+            <div className="lc-chimg-edit">
+              <div className="lc-chimg-edit__head">
+                <span className="eyebrow">Pick a channel image</span>
+                <button className="btn btn--ghost btn--sm" onClick={() => setPhotoDraft(null)}>done</button>
               </div>
-            )
+              <ChannelImagePicker value={isChannelImageId(photoDraft) ? photoDraft : ''}
+                onChange={(id) => { setPhotoDraft(id); savePhoto(id); }} />
+            </div>
           )}
         </Section>
         <Section title="MEMBERS" count={members.length} open>

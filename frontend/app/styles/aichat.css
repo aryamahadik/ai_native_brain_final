@@ -59,11 +59,10 @@
 .app[data-route="chat"] .main { overflow: hidden; }
 .app[data-route="chat"] .view { display: flex; flex-direction: column; min-height: 0; overflow: visible; }
 
-/* ---- chat surface base (the demo's html/body rules, scoped) ---- */
-.auic {
-  background: var(--aui-background);
-  color: var(--aui-foreground);
-}
+/* ---- chat surface base ----
+   background/color live in @layer base (below, in the .auic preflight rule), NOT
+   unlayered: portal roots also carry .auic, and an unlayered background beat
+   their own bg-* utilities (a tooltip's dark bg-foreground rendered white). */
 
 /* Composer inputs carry `text-base` (16px). Unlayered override → they follow the
    14.5px chat scale instead (this rule wins over the utility by cascade layer). */
@@ -112,6 +111,12 @@
 
   .auic {
     line-height: 1.5;
+    /* The demo's body surface — in base layer so a portal root's own bg/text
+       utilities (tooltip bg-foreground, popover bg-popover) still win.
+       (No asterisk-globs in this comment: "bg-*" + slash once ended it early
+       and the parser silently dropped the background declaration below.) */
+    background: var(--aui-background);
+    color: var(--aui-foreground);
     /* Reset the app body's inherited type tuning (13.5px / -.011em / antialiased).
        Base size is 14.5px, not the demo's 16px — inside the app shell (×1.075 zoom)
        16px read oversized; 14.5px ≈ 15.6px effective, ChatGPT-weight text. */
