@@ -339,25 +339,6 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     const r = await updateItem(it.id, { starred: next });
     if (!r.ok) { paint(!next); toast('Could not update that file'); }   // roll back, don't lie
   };
-  // ONE optimistic file rename, shared by the in-place rename input (context menu → Rename)
-  // and the Information panel: paint the new name everywhere the file renders the instant the
-  // input closes, roll back + say so if the server rejects.
-  const renameItem = async (id, name) => {
-    const n = (name || '').trim();
-    const prev = rows.find((r) => r.id === id)?.name
-      ?? latest.find((r) => r.id === id)?.name
-      ?? (selected && selected.id === id ? selected.name : '');
-    if (!n || n === prev) return;                  // no-op / Escape → zero writes
-    const apply = (v) => {
-      setRows((rs) => rs.map((r) => (r.id === id ? { ...r, name: v } : r)));
-      setLatest((ls) => ls.map((r) => (r.id === id ? { ...r, name: v } : r)));
-      setSelected((s) => (s && s.id === id ? { ...s, name: v } : s));
-    };
-    apply(n);
-    const r = await updateItem(id, { name: n });
-    // generic on purpose — see the note in onDelete (the item routes never 403)
-    if (!r.ok) { apply(prev); toast('Could not rename that file'); }
-  };
   const onDelete = async (it) => {
     const ok = await confirmDialog(
       `“${it.name}” will be removed from your storage index. The original stays where it was created.`,
@@ -452,11 +433,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     await Promise.all([loadRows(1, false), loadFolders()]);   // it leaves this folder → refetch the location + folder counts
     toast('Moved to root');
   };
-  // Commit an in-place FILE rename (tile/row input): optimistic paint, roll back + say so if
-  // the server rejects. Mirrors the Inspector's rename path so both write identically.
+  // Commit a FILE rename — ONE path for the in-place tile/row input AND the Information
+  // panel: optimistic paint everywhere the file renders, roll back + say so if the server
+  // rejects. `selected` is the fallback lookup so the info panel can still rename a file
+  // whose row has scrolled out of the current location.
   const commitFileRename = async (id, name) => {
     setRenamingFile(null);
-    const cur = rows.find((x) => x.id === id) || latest.find((x) => x.id === id);
+    const cur = rows.find((x) => x.id === id) || latest.find((x) => x.id === id)
+      || (selected && !selected.__folder && selected.id === id ? selected : null);
     const n = (name || '').trim();
     if (!n || !cur || n === cur.name) return;   // no-op / Escape → zero writes
     const apply = (v) => {
@@ -564,8 +548,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const usedGb = usage ? usage.used_gb : 0;
   const pct = usage ? Math.min(usage.pct || 0, 100) : 0;
 
-  // The inspector is an overlay drawer now, so it needs the overlay contract: Esc dismisses it.
-  // (The scrim handles the click-away half.)
+  // The Information popup floats WITHOUT a scrim (the page stays live behind it, like the
+  // macOS Get Info window), so Esc is the keyboard way out; the ✕ is the pointer way.
   useEffect(() => {
     if (!selected) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setSelected(null); };
@@ -657,7 +641,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                     <FolderRow key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
                                onPick={() => setPicked(`f:${f.id}`)}
                                active={picked === `f:${f.id}` || (!!selected && selected.__folder && selected.id === f.id)}
-                               onCtx={(e) => onCtx(e, f, true)} />
+                               onCtx={(e) => onCtx(e, f, true)}
+                               renaming={renaming === f.id}
+                               onRename={(name) => commitRename(f.id, name)}
+                               onCancelRename={cancelRename} />
                   ))}
                 </div>
               ) : (
@@ -769,9 +756,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           )}
       </div>
 
-      {/* ── INSPECTOR — a right-hand drawer over the page (it used to be a third grid column).
-             Click the scrim or Esc to dismiss; folder XOR file, never both. ── */}
-      {selected && <div className="stg-scrim" onClick={() => setSelected(null)} aria-hidden="true" />}
+      {/* ── INFORMATION — a movable Get-Info POPUP (no scrim: the page stays live behind it,
+             and the panel drags anywhere by its header bar, like the macOS info window).
+             ✕ or Esc dismisses; folder XOR file, never both. ── */}
       {selected && selected.__folder && (
         <FolderInspector f={selected} canManage={canManageFolders}
                          onClose={() => setSelected(null)}
@@ -789,21 +776,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
       {selected && !selected.__folder && (
         <Inspector it={selected} onClose={() => setSelected(null)} onView={() => openViewer(selected)}
                    onStar={() => onStar(selected)} onDelete={() => onDelete(selected)}
-                   onRename={async (name) => {
-                     // Optimistic, but roll back + say so if the server rejects — the old code
-                     // painted the new name unconditionally, so a failed write looked like a success.
-                     const id = selected.id;
-                     const prev = selected.name;
-                     const apply = (n) => {
-                       setRows((rs) => rs.map((r) => (r.id === id ? { ...r, name: n } : r)));
-                       setLatest((ls) => ls.map((r) => (r.id === id ? { ...r, name: n } : r)));
-                       setSelected((s) => (s && s.id === id ? { ...s, name: n } : s));
-                     };
-                     apply(name);
-                     const r = await updateItem(id, { name });
-                     // generic on purpose — see the note in onDelete (the item routes never 403)
-                     if (!r.ok) { apply(prev); toast('Could not rename that file'); }
-                   }} />
+                   onRename={(name) => commitFileRename(selected.id, name)} />
       )}
 
       {/* ── QUICK LOOK VIEWER ── */}
@@ -909,19 +882,25 @@ function _pctText(p) {
   return String(n < 10 ? Math.round(n * 10) / 10 : Math.round(n));
 }
 
-// ── ONE inline-rename input, shared by the tree rail and the tile grid ────────
-// Both surfaces used to hand-roll this with an inconsistent contract (the tree called
-// onRename(id, value), the tile called onRename(value)). escRef makes Escape a TRUE
-// client-side cancel: blur() fires onBlur synchronously, so without the flag Escape and
-// Enter are the identical code path and Escape silently POSTs the old name back.
-function RenameInput({ value, onCommit, onCancel, className = '' }) {
+// ── ONE inline-rename input, shared by every folder/file surface ─────────────
+// escRef makes Escape a TRUE client-side cancel: blur() fires onBlur synchronously, so
+// without the flag Escape and Enter are the identical code path and Escape silently POSTs
+// the old name back. `selectBase` (files) selects only the name BEFORE the extension —
+// the Finder convention — so typing replaces the name and the caret sits right on it.
+function RenameInput({ value, onCommit, onCancel, className = '', selectBase = false }) {
   const escRef = useRef(false);
   return (
     <input
-      className={`input ${className}`} autoFocus defaultValue={value} aria-label="Folder name"
+      className={`input ${className}`} autoFocus defaultValue={value} aria-label="Name"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      onFocus={(e) => e.target.select()}
+      onFocus={(e) => {
+        if (selectBase) {
+          const dot = e.target.value.lastIndexOf('.');
+          if (dot > 0) { e.target.setSelectionRange(0, dot); return; }
+        }
+        e.target.select();
+      }}
       onBlur={(e) => {
         if (escRef.current) { escRef.current = false; onCancel(); return; }
         onCommit(e.target.value);
@@ -980,15 +959,22 @@ function FolderTile({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCa
 
 // ── folder ROW (list layout) — compact one-line folder so the grid↔list toggle visibly
 // reorganizes Home even when there are no loose files. Click selects, double-click opens.
-function FolderRow({ f, active, onOpen, onPick, onCtx }) {
+// Renaming support mirrors FolderTile — without it, the context menu's Rename set state this
+// row never rendered, so renaming a folder in LIST layout silently did nothing.
+function FolderRow({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
     <div className={`stg-frow${active ? ' stg-frow--active' : ''}`}
-         onClick={onPick} onDoubleClick={onOpen} onContextMenu={onCtx}
+         onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onOpen}
+         onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name}
-         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
+         onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
       <FolderGlyph size={22} />
-      <span className="stg-frow__name" title={f.name}>{f.name}</span>
+      {renaming ? (
+        <RenameInput className="stg-frow__input" value={f.name} onCommit={onRename} onCancel={onCancelRename} />
+      ) : (
+        <span className="stg-frow__name" title={f.name}>{f.name}</span>
+      )}
       <span className="stg-frow__sub mono">{sub}</span>
     </div>
   );
@@ -1006,7 +992,7 @@ function FileCard({ it, active, onPick, onView, onCtx, renaming, onRename, onCan
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onView(); }}>
       <div className="stg-file__thumb"><FileThumb it={it} glyphSize={46} /></div>
       {renaming ? (
-        <RenameInput className="stg-file__input" value={it.name} onCommit={onRename} onCancel={onCancelRename} />
+        <RenameInput className="stg-file__input" value={it.name} selectBase onCommit={onRename} onCancel={onCancelRename} />
       ) : (
         <div className="stg-file__name" title={it.name}>{midTrunc(it.name, 34)}</div>
       )}
@@ -1065,7 +1051,7 @@ function FileRow({ it, active, onPick, onView, onCtx, renaming, onRename, onCanc
       <div className="stg-tbl__name">
         <span className="stg-row-thumb"><FileThumb it={it} glyphSize={24} /></span>
         {renaming ? (
-          <RenameInput value={it.name} onCommit={onRename} onCancel={onCancelRename} />
+          <RenameInput className="stg-row__input" value={it.name} selectBase onCommit={onRename} onCancel={onCancelRename} />
         ) : (
           <div className="col" style={{ minWidth: 0 }}>
             <span title={it.name}>{midTrunc(it.name, 48)}</span>
@@ -1080,6 +1066,60 @@ function FileRow({ it, active, onPick, onView, onCtx, renaming, onRename, onCanc
   );
 }
 
+// ── INFO POPUP shell — the Apple "Get Info" pattern ──────────────────────────
+// A NARROW vertical panel that FLOATS over the page (no scrim — the page stays live behind
+// it) and can be DRAGGED anywhere on screen by its header bar, exactly like the macOS info
+// window. Esc or ✕ closes (the Esc listener lives on `selected` in StoragePage).
+// ZOOM-AWARE drag: the panel renders inside `.app{zoom}`, which multiplies fixed-position
+// coordinates, so pointer deltas (real viewport px) are divided by the effective scale
+// (rect.width / offsetWidth) — otherwise the panel would outrun the cursor at zoom ≠ 1.
+function InfoPopup({ chip, onClose, children }) {
+  const ref = useRef(null);
+  const startDrag = (e) => {
+    const el = ref.current;
+    if (!el || e.button !== 0) return;
+    // controls inside the bar (the ✕) must stay clickable, not start a drag
+    if (e.target.closest('button, a, input, textarea, select')) return;
+    const r = el.getBoundingClientRect();
+    const scale = (r.width / el.offsetWidth) || 1;
+    const start = { sx: e.clientX, sy: e.clientY, x: r.left / scale, y: r.top / scale };
+    // switch from the right-anchored default to explicit left/top so movement sticks
+    el.style.left = `${start.x}px`;
+    el.style.top = `${start.y}px`;
+    el.style.right = 'auto';
+    el.classList.add('stg-info--drag');
+    const move = (ev) => {
+      const vw = window.innerWidth / scale;
+      const vh = window.innerHeight / scale;
+      const nx = start.x + (ev.clientX - start.sx) / scale;
+      const ny = start.y + (ev.clientY - start.sy) / scale;
+      // clamp so the panel can never be dragged fully off-screen
+      el.style.left = `${Math.min(Math.max(nx, 8), Math.max(8, vw - el.offsetWidth - 8))}px`;
+      el.style.top = `${Math.min(Math.max(ny, 8), Math.max(8, vh - 44))}px`;
+      ev.preventDefault();
+    };
+    const up = () => {
+      el.classList.remove('stg-info--drag');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    e.preventDefault();
+  };
+  return (
+    <aside className="stg-info" ref={ref} role="dialog" aria-label="Information">
+      <div className="stg-info__bar" onPointerDown={startDrag} title="Drag to move">
+        <span className="stg-info__grip" aria-hidden="true"><i /><i /></span>
+        {chip}
+        <span className="stg-info__spring" />
+        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
+      </div>
+      <div className="stg-info__body">{children}</div>
+    </aside>
+  );
+}
+
 // ── inspector: FOLDER variant ────────────────────────────────────────────────
 // Only fields the folder record actually carries (id · name · kind · auto · count · created_at).
 // Nothing invented: there is no "shared with" ACL, no last-opened tracking, and no updated_at on
@@ -1089,17 +1129,15 @@ function FolderInspector({ f, onClose, onOpen, onRename, onDelete, canManage }) 
   const [name, setName] = useState(f.name);
   useEffect(() => { setName(f.name); setEditing(false); }, [f.id, f.name]);
   return (
-    <aside className="drail stg-inspector">
-      <div className="drail__head">
-        <span className="chip">{f.auto ? 'System folder' : 'Folder'}</span>
-        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
-      </div>
+    <InfoPopup onClose={onClose} chip={<span className="chip">{f.auto ? 'System folder' : 'Folder'}</span>}>
       <div className="stg-inspector__glyph"><FolderGlyph size={96} /></div>
       <div className="stg-inspector__name">
         {editing && canManage ? (
           <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)}
                  onBlur={() => { setEditing(false); if (name.trim() && name !== f.name) onRename(name.trim()); }}
-                 onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(f.name); setEditing(false); } }} />
+                 // stopPropagation so Escape cancels the EDIT without also closing the popup
+                 // (the window Esc listener would otherwise see the same keydown)
+                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(f.name); setEditing(false); } }} />
         ) : (
           <h3 onClick={canManage ? () => setEditing(true) : undefined}
               title={canManage ? 'Click to rename' : f.name}>{f.name}</h3>
@@ -1125,23 +1163,18 @@ function FolderInspector({ f, onClose, onOpen, onRename, onDelete, canManage }) 
           <Button size="sm" variant="danger" icon="trash" onClick={onDelete}>Delete folder</Button>
         </div>
       )}
-    </aside>
+    </InfoPopup>
   );
 }
 
-// ── inspector drawer ──
+// ── inspector: FILE variant ──
 function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
   const sm = srcMeta(it.source);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(it.name);
   useEffect(() => { setName(it.name); }, [it.id, it.name]);
-  const meta = it.meta || {};
   return (
-    <aside className="drail stg-inspector">
-      <div className="drail__head">
-        <span className="chip" style={{ '--chip-fg': sm.color }}>{sm.label}</span>
-        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
-      </div>
+    <InfoPopup onClose={onClose} chip={<span className="chip" style={{ '--chip-fg': sm.color }}>{sm.label}</span>}>
       <div className="stg-inspector__glyph stg-inspector__glyph--file">
         <FileThumb it={it} glyphSize={72} />
       </div>
@@ -1149,7 +1182,8 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
         {editing ? (
           <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)}
                  onBlur={() => { setEditing(false); if (name.trim() && name !== it.name) onRename(name.trim()); }}
-                 onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(it.name); setEditing(false); } }} />
+                 // stopPropagation — Escape cancels the edit, not the whole popup (window listener)
+                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setName(it.name); setEditing(false); } }} />
         ) : (
           <h3 onClick={() => setEditing(true)} title="Click to rename">{it.name}</h3>
         )}
@@ -1176,7 +1210,7 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
         <Button size="sm" variant="ghost" icon="star" onClick={onStar}>{it.starred ? 'Starred' : 'Star'}</Button>
         <Button size="sm" variant="danger" icon="trash" onClick={onDelete}>Remove</Button>
       </div>
-    </aside>
+    </InfoPopup>
   );
 }
 

@@ -2,16 +2,63 @@
    The design system CSS is REUSED VERBATIM from frontend_map/app/css/* — never
    rewrite it (that reintroduces drift). Tokens (:root) live inside atmosphor.css.
    styles/tokens.css is the standalone token reference (identical values). */
+
+/* ---- Tailwind v4 (utilities + theme ONLY — preflight deliberately EXCLUDED) ----
+   The app has its own reset (atmosphor.css) and relies on browser-default heading
+   sizes + list bullets (chat/report markdown); Tailwind's preflight sets
+   h1-h6{font-size:inherit} and strips list-style, which would break both app-wide.
+   Importing theme.css + utilities.css (no preflight.css) gives the full utility set
+   with ZERO changes to existing styling. Everything Tailwind emits lives in cascade
+   layers, and ALL existing app CSS is unlayered — unlayered always wins — so legacy
+   styles can never be overridden by Tailwind. To use `@theme` tokens of your own,
+   add an `@theme { ... }` block below the imports. */
+@layer theme, base, components, utilities;
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
 @import "./styles/atmosphor.css";
 @import "./styles/app.css";
 @import "./styles/views.css";
 @import "./styles/act.css";
 @import "./styles/additions.css";
+@import "./styles/aichat.css";
+
+/* Tailwind `dark:` variant follows the app's real theme system (html[data-theme="dark"],
+   set by the pre-paint themeInit script in layout.js) instead of prefers-color-scheme. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ---- AI chat (assistant-ui port) semantic tokens ----
+   The demo's shadcn-style Tailwind tokens, mapped onto the NAMESPACED --aui-* vars
+   declared in styles/aichat.css (:root light / [data-theme="dark"] dark). `inline`
+   matches the demo: utilities reference the var directly (bg-background →
+   background-color: var(--aui-background)), and the --color-* names are also emitted
+   for the runtime color-mix() lookups in the ported components. These names were
+   previously undefined app-wide (verified), so the mapping is purely additive. */
+@theme inline {
+  --color-background: var(--aui-background);
+  --color-foreground: var(--aui-foreground);
+  --color-muted: var(--aui-muted);
+  --color-muted-foreground: var(--aui-muted-foreground);
+  --color-border: var(--aui-border);
+  --color-input: var(--aui-input);
+  --color-ring: var(--aui-ring);
+  --color-primary: var(--aui-primary);
+  --color-primary-foreground: var(--aui-primary-foreground);
+  --color-accent: var(--aui-accent);
+  --color-accent-foreground: var(--aui-accent-foreground);
+  --color-popover: var(--aui-popover);
+  --color-popover-foreground: var(--aui-popover-foreground);
+}
 
 html, body { height: 100%; }
 
 /* ---- App overrides (intentional deviations from the reference) ---- */
+/* KaTeX collision guard: KaTeX tags \underline/\overline wrappers with bare
+   `underline`/`overline` classes that collide with the Tailwind utilities of the same
+   name (which would draw a second text-decoration line on top of KaTeX's border-drawn
+   one). Unlayered, so it always beats the layered utility. No effect otherwise. */
+.katex .underline, .katex .overline { text-decoration-line: none; }
+
 /* Integrations action bar: separate buttons (no joined outer boundary), spaced. */
 .ig-actions{ border:none !important; border-radius:0 !important; overflow:visible !important; gap:8px !important; }
 .ig-actions .au-btn{ border:1px solid var(--border); border-radius:var(--r); }

@@ -244,7 +244,7 @@ def _insert_item(target, doc):
 
 def register(name, *, source="upload", source_id="", size_bytes=0, mime="", content_ref="",
              preview="", folder_path=None, starred=False, meta=None, db=None, sync=False,
-             content_b64=None):
+             content_b64=None, search_text=""):
     """Register ONE file in the workspace registry. FIRE-AND-FORGET (best-effort; resolves the actor +
     target DB in the caller's request context, then inserts on a daemon thread). Never raises.
 
@@ -298,6 +298,9 @@ def register(name, *, source="upload", source_id="", size_bytes=0, mime="", cont
             # the bytes (base64) ONLY for a direct upload under the cap → enables view + download.
             "content_b64": (content_b64 if (isinstance(content_b64, str) and len(content_b64) <= int(_BLOB_CAP * 1.4)) else ""),
             "has_content": bool(content_b64),
+            # full extracted text of the CONTENT (pdf/docx/…) — what makes search find words
+            # INSIDE a document, not just its filename. Capped by the extractor.
+            "search_text": (search_text or "")[:60000],
         }
         if sync:
             _insert_item(target, doc)
@@ -454,11 +457,17 @@ def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=N
         params["own"] = str(own_user_id)
     term = (q or "").strip()
     if term:
-        # ArcadeDB LIKE is CASE-SENSITIVE — a bare `name LIKE :q` made the search box look dead
-        # (typing "report" never matched "Report.pdf"). Lowercase both sides, same as the graph
-        # explorer's `label.toLowerCase() LIKE :q` (§0aa).
-        params["q"] = f"%{term.lower()}%"
-        where.append("(name.toLowerCase() LIKE :q OR preview.toLowerCase() LIKE :q)")
+        # Drive-grade matching: the query is TOKENIZED and every word must match SOMEWHERE in the
+        # file (name · extension · preview snippet · full extracted content). A single
+        # `%quarterly report%` substring only matched that exact word ORDER, so any multi-word
+        # search looked dead. ArcadeDB LIKE is case-sensitive → lowercase both sides (§0aa); a row
+        # missing `search_text` is safe — a method call on an absent property is simply no-match
+        # (verified live), so legacy rows still match by name/preview until the backfill lands.
+        words = [w for w in term.lower().split() if w][:6]
+        for i, w in enumerate(words):
+            params[f"q{i}"] = f"%{w}%"
+            where.append(f"(name.toLowerCase() LIKE :q{i} OR ext.toLowerCase() LIKE :q{i}"
+                         f" OR preview.toLowerCase() LIKE :q{i} OR search_text.toLowerCase() LIKE :q{i})")
     clause = " WHERE " + " AND ".join(where)
     order = {
         "recent": "seq DESC", "oldest": "seq ASC",
@@ -595,6 +604,47 @@ def rename_folder(folder_id, name, target=None):
     except Exception as e:
         print("[storage] rename_folder failed:", e)
         return False
+
+
+# ── search-text backfill (one-shot per DB per process) ───────────────────────
+# Existing uploads predate content search — they carry bytes but no `search_text`, so a word
+# inside an already-uploaded PDF/DOCX finds nothing. First time a workspace's storage is listed,
+# a daemon thread extracts text for those rows (bounded batch; idempotent — rows get search_text
+# set, even to '' when unsupported, so they are never re-scanned).
+_backfilled = set()
+_BACKFILL_MAX = int(os.environ.get("STORAGE_BACKFILL_MAX", "300"))
+
+
+def backfill_search_text_async(target=None):
+    target = target or _active_db() or ARCADE_DB
+    if target in _backfilled:
+        return
+    _backfilled.add(target)
+    threading.Thread(target=_backfill_search_text, args=(target,), daemon=True).start()
+
+
+def _backfill_search_text(target):
+    try:
+        from . import extract
+        import base64 as _b64
+        rows = _arcade(
+            f"SELECT id, name, mime, content_b64 FROM {_ITEMS} "
+            f"WHERE has_content = true AND search_text IS NULL LIMIT {_BACKFILL_MAX}",
+            None, target)
+        done = 0
+        for r in rows:
+            try:
+                raw = _b64.b64decode(r.get("content_b64") or "")
+            except Exception:
+                raw = b""
+            text = extract.extract_text(raw, r.get("name") or "", r.get("mime") or "") if raw else ""
+            _arcade(f"UPDATE {_ITEMS} SET search_text = :p_st WHERE id = :id",
+                    {"p_st": text, "id": r.get("id")}, target, kind="command")
+            done += 1
+        if done:
+            print(f"[storage] search-text backfill: {done} item(s) indexed in {target}")
+    except Exception as e:                                       # noqa: BLE001
+        print("[storage] search-text backfill failed:", e)
 
 
 def delete_folder(folder_id, target=None):

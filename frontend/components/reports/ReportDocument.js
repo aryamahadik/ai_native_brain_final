@@ -115,8 +115,8 @@ function ReportChart({ title, block }) {
 
   if (isTrend && points.length > 1) {
     const width = 560;
-    const height = 190;
-    const pad = { top: 18, right: 16, bottom: 36, left: 12 };
+    const height = 192;
+    const pad = { top: 16, right: 16, bottom: 32, left: 12 };
     const min = Math.min(...points.map((point) => point.value));
     const span = Math.max(max - min, 1);
     const coords = points.map((point, index) => {
@@ -133,7 +133,7 @@ function ReportChart({ title, block }) {
           {[0, 1, 2].map((line) => <line key={line} x1={pad.left} x2={width - pad.right} y1={pad.top + line * ((height - pad.top - pad.bottom) / 2)} y2={pad.top + line * ((height - pad.top - pad.bottom) / 2)} />)}
           <polygon className={styles.chartArea} points={area} />
           <polyline className={styles.chartLine} points={polyline} />
-          {coords.map(([x, y], index) => <circle key={index} className={styles.chartPoint} cx={x} cy={y} r="3.5" />)}
+          {coords.map(([x, y], index) => <circle key={index} className={styles.chartPoint} cx={x} cy={y} r="4" />)}
           <text x={coords[0][0]} y={height - 10} textAnchor="start">{sentence(points[0].label, 18)}</text>
           <text x={coords.at(-1)[0]} y={height - 10} textAnchor="end">{sentence(points.at(-1).label, 18)}</text>
         </svg>
@@ -148,7 +148,7 @@ function ReportChart({ title, block }) {
         {points.slice(0, 7).map((point) => (
           <div key={`${point.label}-${point.value}`} className={styles.barRow}>
             <span title={point.label}>{sentence(point.label, 22)}</span>
-            <i><b style={{ width: `${Math.max(3, (Math.abs(point.value) / max) * 100)}%` }} /></i>
+            <i><b style={{ width: `${Math.max(4, (Math.abs(point.value) / max) * 100)}%` }} /></i>
             <strong>{format(point.value)}</strong>
           </div>
         ))}

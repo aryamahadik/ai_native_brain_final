@@ -6,16 +6,16 @@
 // it — is a directly-loadable URL. Keep this in sync with SECTION_PERM in AppShell.js and NAV_GROUPS
 // in components/MasterPanel.js.
 
-// The 18 nav sections.
+// The 19 nav sections.
 export const SECTIONS = [
-  'dashboard', 'tasks', 'inbox', 'products', 'initiatives', 'launches', 'livechat',
+  'dashboard', 'chat', 'tasks', 'inbox', 'products', 'initiatives', 'launches', 'livechat',
   'pages', 'calendar', 'data', 'reports', 'team', 'activity', 'integrations', 'storage',
   'billing', 'settings', 'help',
 ];
 
 // Sections with NO deep-linkable detail — a flat /<id> URL is the whole story.
 // (tasks/inbox deep-link into other sections; the rest are single views.)
-const FLAT = new Set(['dashboard', 'tasks', 'inbox', 'launches', 'team', 'activity']);
+const FLAT = new Set(['dashboard', 'chat', 'tasks', 'inbox', 'launches', 'team', 'activity']);
 
 // Sections whose head segment is /<section>/:id (+ optional /<section>/:id/:sub). initiatives is the
 // one exception: its list is /initiatives but its detail is the singular /initiative/:id/:sub.

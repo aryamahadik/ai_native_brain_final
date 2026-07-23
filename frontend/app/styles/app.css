@@ -1040,7 +1040,7 @@
 .signal-card__how{ font-size:var(--t-xs); color:var(--text-2); line-height:1.5; margin-top:8px; padding-top:8px; border-top:1px solid var(--hairline); }
 
 /* section block */
-.block{ margin-bottom:26px; }
+.block:where(:not(.auic, .auic *)){ margin-bottom:26px; } /* .auic guard: Tailwind display utility name */
 .block__head{ display:flex; align-items:center; gap:10px; margin-bottom:12px; }
 .block__head h3{ font-size:var(--t-subtitle); }
 .block__head .eyebrow{ margin-bottom:0; }

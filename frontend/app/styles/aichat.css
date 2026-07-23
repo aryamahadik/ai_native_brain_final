@@ -1,0 +1,330 @@
+/* =============================================================================
+   AI CHAT (assistant-ui port) — scoped theme for the `chat` section.
+
+   The chat UI is a verbatim port of the xulux-base-demo (assistant-ui starter).
+   That app relies on (a) shadcn-style semantic tokens (--background/--muted/…)
+   and (b) Tailwind's preflight. Neither can be global here: the app's own design
+   system owns bare-element styling app-wide and its tokens collide by name.
+
+   So: (1) the demo's tokens are re-declared NAMESPACED as --aui-* on :root (light)
+   and [data-theme="dark"] (dark — the demo's `.dark` block renamed to the app's
+   theme system), and globals.css maps them into Tailwind via `@theme inline`
+   (--color-background → var(--aui-background) …). Declared on :root, not .auic,
+   so PORTALED overlays (Radix/base-ui portal to <body>) resolve them too.
+
+   (2) Tailwind's preflight is reproduced SCOPED to `.auic` subtrees below, in
+   @layer base (so utilities still win). The section root and every portaled
+   overlay content element carry the `auic` class.
+
+   (3) The few app-global bare-element rules that would bleed in (h1-h5/p/a/
+   button in atmosphor.css, pre/code in additions.css) are guarded at the source
+   with `:where(:not(.auic, .auic *))`.
+   ========================================================================== */
+
+/* ---- demo tokens (verbatim values from xulux-base-demo globals.css) ---- */
+:root {
+  --aui-background: #ffffff;
+  --aui-foreground: #171717;
+  --aui-muted: #f4f4f5;
+  --aui-muted-foreground: #71717a;
+  --aui-border: #e4e4e7;
+  --aui-input: #e4e4e7;
+  --aui-ring: #18181b;
+  --aui-primary: #18181b;
+  --aui-primary-foreground: #fafafa;
+  --aui-accent: #f4f4f5;
+  --aui-accent-foreground: #18181b;
+  --aui-popover: #ffffff;
+  --aui-popover-foreground: #18181b;
+}
+
+[data-theme="dark"] {
+  --aui-background: #09090b;
+  --aui-foreground: #fafafa;
+  --aui-muted: #27272a;
+  --aui-muted-foreground: #a1a1aa;
+  --aui-border: #27272a;
+  --aui-input: #27272a;
+  --aui-ring: #fafafa;
+  --aui-primary: #fafafa;
+  --aui-primary-foreground: #18181b;
+  --aui-accent: #27272a;
+  --aui-accent-foreground: #fafafa;
+  --aui-popover: #18181b;
+  --aui-popover-foreground: #fafafa;
+}
+
+/* ---- section shell: the chat card must not double-scroll (the thread owns
+   scrolling), mirroring the livechat route rules in app.css. ---- */
+.app[data-route="chat"] .main { overflow: hidden; }
+.app[data-route="chat"] .view { display: flex; flex-direction: column; min-height: 0; overflow: visible; }
+
+/* ---- chat surface base (the demo's html/body rules, scoped) ---- */
+.auic {
+  background: var(--aui-background);
+  color: var(--aui-foreground);
+}
+
+/* Composer inputs carry `text-base` (16px). Unlayered override → they follow the
+   14.5px chat scale instead (this rule wins over the utility by cascade layer). */
+.auic .aui-composer-input,
+.auic .aui-edit-composer-input {
+  font-size: 14.5px;
+}
+
+/* ---- model-provider brand marks (official simple-icons geometry, brand colors;
+   see lib/providerLogos.js). The color rides the --mlogo var, consumed by an
+   INLINE style on the svg (model-logo.tsx) so cmdk's item-level
+   `[&_svg]:text-muted-foreground` can never grey it. DeepSeek lifts in dark. ---- */
+.auic-mlogo { display: inline-flex; align-items: center; justify-content: center; }
+.auic-mlogo--nvidia { --mlogo: #76b900; }
+.auic-mlogo--deepseek { --mlogo: #4d6bfe; }
+[data-theme="dark"] .auic-mlogo--deepseek { --mlogo: #7d93ff; }
+
+/* =============================================================================
+   Scoped Tailwind v4 preflight (tailwindcss/preflight.css adapted to `.auic`).
+   Lives in @layer base so Tailwind utilities (layer utilities, later) always
+   win — exactly the demo's cascade. Font stacks are inlined to Tailwind's
+   defaults (NOT var(--font-mono): the app aliases that to Inter at :root).
+   ========================================================================== */
+@layer base {
+  .auic,
+  .auic *,
+  .auic ::after,
+  .auic ::before,
+  .auic ::backdrop,
+  .auic ::file-selector-button {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  /* shadcn-v4 base convention (`* { @apply border-border }`): a bare `border`
+     utility otherwise defaults to currentColor — near-black hairlines (the
+     thread ⋯ menu, dialogs). Utilities like border-border/60 still override. */
+  .auic,
+  .auic *,
+  .auic ::after,
+  .auic ::before {
+    border-color: var(--aui-border);
+  }
+
+  .auic {
+    line-height: 1.5;
+    /* Reset the app body's inherited type tuning (13.5px / -.011em / antialiased).
+       Base size is 14.5px, not the demo's 16px — inside the app shell (×1.075 zoom)
+       16px read oversized; 14.5px ≈ 15.6px effective, ChatGPT-weight text. */
+    font-size: 14.5px;
+    letter-spacing: normal;
+    -webkit-font-smoothing: auto;
+    text-rendering: auto;
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+    font-family: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
+      'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    font-feature-settings: normal;
+    font-variation-settings: normal;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .auic hr {
+    height: 0;
+    color: inherit;
+    border-top-width: 1px;
+  }
+
+  .auic abbr:where([title]) {
+    -webkit-text-decoration: underline dotted;
+    text-decoration: underline dotted;
+  }
+
+  .auic h1,
+  .auic h2,
+  .auic h3,
+  .auic h4,
+  .auic h5,
+  .auic h6 {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .auic a {
+    color: inherit;
+    -webkit-text-decoration: inherit;
+    text-decoration: inherit;
+  }
+
+  .auic b,
+  .auic strong {
+    font-weight: bolder;
+  }
+
+  .auic code,
+  .auic kbd,
+  .auic samp,
+  .auic pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      'Liberation Mono', 'Courier New', monospace;
+    font-feature-settings: normal;
+    font-variation-settings: normal;
+    font-size: 1em;
+  }
+
+  .auic small {
+    font-size: 80%;
+  }
+
+  .auic sub,
+  .auic sup {
+    font-size: 75%;
+    line-height: 0;
+    position: relative;
+    vertical-align: baseline;
+  }
+
+  .auic sub {
+    bottom: -0.25em;
+  }
+
+  .auic sup {
+    top: -0.5em;
+  }
+
+  .auic table {
+    text-indent: 0;
+    border-color: inherit;
+    border-collapse: collapse;
+  }
+
+  .auic :-moz-focusring:where(:not(iframe)) {
+    outline: auto;
+  }
+
+  .auic progress {
+    vertical-align: baseline;
+  }
+
+  .auic summary {
+    display: list-item;
+  }
+
+  .auic ol,
+  .auic ul,
+  .auic menu {
+    list-style: none;
+  }
+
+  .auic img,
+  .auic svg,
+  .auic video,
+  .auic canvas,
+  .auic audio,
+  .auic iframe,
+  .auic embed,
+  .auic object {
+    display: block;
+    vertical-align: middle;
+  }
+
+  .auic img,
+  .auic video {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .auic button,
+  .auic input,
+  .auic select,
+  .auic optgroup,
+  .auic textarea,
+  .auic ::file-selector-button {
+    font: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    border-radius: 0;
+    background-color: transparent;
+    opacity: 1;
+  }
+
+  .auic :where(select:is([multiple], [size])) optgroup {
+    font-weight: bolder;
+  }
+
+  .auic :where(select:is([multiple], [size])) optgroup option {
+    padding-inline-start: 20px;
+  }
+
+  .auic ::file-selector-button {
+    margin-inline-end: 4px;
+  }
+
+  .auic ::placeholder {
+    opacity: 1;
+  }
+
+  @supports (not (-webkit-appearance: -apple-pay-button)) or
+    (contain-intrinsic-size: 1px) {
+    .auic ::placeholder {
+      color: color-mix(in oklab, currentcolor 50%, transparent);
+    }
+  }
+
+  .auic textarea {
+    resize: vertical;
+  }
+
+  .auic ::-webkit-search-decoration {
+    -webkit-appearance: none;
+  }
+
+  .auic ::-webkit-date-and-time-value {
+    min-height: 1lh;
+    text-align: inherit;
+  }
+
+  .auic ::-webkit-datetime-edit {
+    display: inline-flex;
+  }
+
+  .auic ::-webkit-datetime-edit-fields-wrapper {
+    padding: 0;
+  }
+
+  .auic ::-webkit-datetime-edit,
+  .auic ::-webkit-datetime-edit-year-field,
+  .auic ::-webkit-datetime-edit-month-field,
+  .auic ::-webkit-datetime-edit-day-field,
+  .auic ::-webkit-datetime-edit-hour-field,
+  .auic ::-webkit-datetime-edit-minute-field,
+  .auic ::-webkit-datetime-edit-second-field,
+  .auic ::-webkit-datetime-edit-millisecond-field,
+  .auic ::-webkit-datetime-edit-meridiem-field {
+    padding-block: 0;
+  }
+
+  .auic ::-webkit-calendar-picker-indicator {
+    line-height: 1;
+  }
+
+  .auic :-moz-ui-invalid {
+    box-shadow: none;
+  }
+
+  .auic button,
+  .auic input:where([type='button'], [type='reset'], [type='submit']),
+  .auic ::file-selector-button {
+    appearance: button;
+  }
+
+  .auic ::-webkit-inner-spin-button,
+  .auic ::-webkit-outer-spin-button {
+    height: auto;
+  }
+
+  .auic [hidden]:where(:not([hidden='until-found'])) {
+    display: none !important;
+  }
+}

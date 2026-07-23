@@ -9,7 +9,7 @@ import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/
 import { kgGraphLayout } from '@/lib/kgGraphLayout';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
-import { Icon, Spinner, useAtmos } from '@/components/atmos-ui';
+import { Icon, useAtmos } from '@/components/atmos-ui';
 import NodeDetailBody from './NodeDetailBody';
 import { detailKind } from '@/lib/kgNode';
 import './DataGraphView.css';
@@ -443,22 +443,10 @@ export default function DataGraphView({
   return (
     <div className="data-graph">
       <div className="graph-canvas data-graph-canvas" ref={wrapRef}>
-        {/* TOP-RIGHT chrome — how many nodes are on screen, and the graph search. These float over the
-            canvas instead of the old full-width toolbar band, so the graph owns the whole pane. The
-            wrapper is pointer-transparent (see .graph-hud): only the search takes pointer events, so
-            pan / zoom / click still work everywhere underneath it. */}
-        <div className={hudClass('top')}>
-          <span className="ghud-count">
-            {loading
-              ? <Spinner size={13} className="ghud-spin" />
-              : <b>{data.nodes.length.toLocaleString()}</b>}
-            <span className="ghud-unit">nodes</span>
-          </span>
-          {/* The graph's own search was REMOVED (2026-07-21). Data has ONE universal search in the
-              breadcrumb bar that scopes Nodes, Graph and Scrapes alike — a second field floating
-              over the canvas meant two inputs for one value. The props still arrive (the parent
-              drives `search`), they just no longer render a duplicate control. */}
-        </div>
+        {/* The TOP-RIGHT chrome is GONE (2026-07-23): its node-count chip repeated the header's
+            own count (and the bottom-right metadata still carries the measured nodes/edges), and
+            its graph search had already been removed 2026-07-21 in favor of the ONE universal
+            search in the breadcrumb bar. The canvas owns the whole pane. */}
         {/* HIDDEN, NOT UNMOUNTED, until the layout is solved. The canvas must stay mounted so ForceGraph
             ingests the data and the pre-layout can pin it — but showing it mid-solve is exactly the
             "watch it wobble" the user is done with. visibility:hidden keeps it out of sight while the

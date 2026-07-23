@@ -120,19 +120,23 @@ body{
   font-family:var(--sans); font-size:var(--t-body); line-height:1.5;
   letter-spacing:-.011em; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
 }
-h1,h2,h3,h4,h5{font-family:var(--sans); color:var(--text-strong); margin:0; font-weight:500; line-height:1.12; letter-spacing:-.02em;}
-h1{font-size:var(--t-h1); letter-spacing:-.032em;}
-h2{font-size:var(--t-h2); letter-spacing:-.028em;}
-h3{font-size:var(--t-h3); letter-spacing:-.022em;}
-p{margin:0;}
-a{color:var(--accent); text-decoration:none;}
-button{font-family:inherit; cursor:pointer; color:inherit; background:none; border:0; text-align:left; -webkit-appearance:none; appearance:none;}
+/* `:where(:not(.auic, .auic *))` guards: the AI-chat section (components/aichat, styles/aichat.css)
+   is a verbatim assistant-ui port with its OWN scoped reset. These app CSS rules are unlayered, so
+   they would beat the port's layered Tailwind utilities on any contested property — the zero-
+   specificity guard simply excludes that subtree. No effect anywhere else (`.auic` exists only there). */
+h1:where(:not(.auic, .auic *)),h2:where(:not(.auic, .auic *)),h3:where(:not(.auic, .auic *)),h4:where(:not(.auic, .auic *)),h5:where(:not(.auic, .auic *)){font-family:var(--sans); color:var(--text-strong); margin:0; font-weight:500; line-height:1.12; letter-spacing:-.02em;}
+h1:where(:not(.auic, .auic *)){font-size:var(--t-h1); letter-spacing:-.032em;}
+h2:where(:not(.auic, .auic *)){font-size:var(--t-h2); letter-spacing:-.028em;}
+h3:where(:not(.auic, .auic *)){font-size:var(--t-h3); letter-spacing:-.022em;}
+p:where(:not(.auic, .auic *)){margin:0;}
+a:where(:not(.auic, .auic *)){color:var(--accent); text-decoration:none;}
+button:where(:not(.auic, .auic *)){font-family:inherit; cursor:pointer; color:inherit; background:none; border:0; text-align:left; -webkit-appearance:none; appearance:none;}
 input,select,textarea{font-family:inherit;}
-::selection{background:var(--accent-weak);}
-::-webkit-scrollbar{width:10px; height:10px;}
-::-webkit-scrollbar-thumb{background:var(--border); border-radius:999px; border:3px solid var(--bg);}
-::-webkit-scrollbar-thumb:hover{background:var(--frame);}
-*{scrollbar-width:thin; scrollbar-color:var(--border) transparent;}
+:where(:not(.auic, .auic *))::selection{background:var(--accent-weak);}
+:where(:not(.auic, .auic *))::-webkit-scrollbar{width:10px; height:10px;}
+:where(:not(.auic, .auic *))::-webkit-scrollbar-thumb{background:var(--border); border-radius:999px; border:3px solid var(--bg);}
+:where(:not(.auic, .auic *))::-webkit-scrollbar-thumb:hover{background:var(--frame);}
+*:where(:not(.auic, .auic *)){scrollbar-width:thin; scrollbar-color:var(--border) transparent;}
 
 /* ------------------------------------------------------------- type helpers - */
 .display{font-size:var(--t-display); font-weight:500; letter-spacing:-.04em; line-height:1.04; color:var(--text-strong);}
@@ -572,7 +576,7 @@ input,select,textarea{font-family:inherit;}
 .thinking i{width:4px; height:4px; border-radius:50%; background:var(--accent); animation:bob 1s var(--ease) infinite;}
 .thinking i:nth-child(2){animation-delay:.15s;} .thinking i:nth-child(3){animation-delay:.3s;}
 @keyframes bob{0%,100%{opacity:.3; transform:translateY(0);}50%{opacity:1; transform:translateY(-3px);}}
-.fade-in{animation:fade var(--d3) var(--ease);}
+.fade-in:where(:not(.auic, .auic *)){animation:fade var(--d3) var(--ease);} /* .auic guard: tw-animate class name */
 @keyframes fade{from{opacity:0; transform:translateY(4px);}to{opacity:1; transform:translateY(0);}}
 .spin{animation:spin .9s linear infinite; transform-origin:center;}
 @keyframes spin{to{transform:rotate(360deg);}}

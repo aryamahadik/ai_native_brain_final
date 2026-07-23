@@ -93,6 +93,7 @@
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
 .stg-frow__sub{ flex:none; font-size:var(--t-2xs); color:var(--text-3); }
+.stg-frow__input{ flex:1 1 auto; min-width:0; height:26px; padding:2px 6px; font-size:var(--t-sm); }
 
 /* ── CAPACITY STRIP ──────────────────────────────────────────────────────────
    Collapsed by default behind the header's usage toggle. total · plan · segmented
@@ -131,8 +132,12 @@
   box-shadow:0 8px 24px rgba(28,23,15,.14);
   font-size:var(--t-2xs); color:var(--text-2);
   pointer-events:none; z-index:30;
-  animation:fade var(--d1) var(--ease);
+  /* OPACITY-ONLY keyframe on purpose: the shared `fade` also animates `transform`
+     (translateY 4px→0), which clobbers this element's centering `translateX(-50%)`
+     for the animation's duration → the tip jumps off-center on every hover. */
+  animation:stg-tip-in var(--d1) var(--ease);
 }
+@keyframes stg-tip-in{ from{ opacity:0; } }
 .stg-cap__tip > i{ flex:none; width:7px; height:7px; border-radius:50%; }
 .stg-cap__tip > b{ font-weight:500; color:var(--text-strong); }
 .stg-cap__tipsize{ color:var(--text-3); }
@@ -244,6 +249,7 @@
   font-size:var(--t-2xs);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
+.stg-row__input{ flex:1 1 auto; min-width:0; height:26px; padding:2px 6px; font-size:var(--t-sm); }
 /* small real-content thumb in the name cell (falls back to the glyph inside FileThumb) */
 .stg-row-thumb{
   flex:none; width:30px; height:30px; border-radius:var(--r-sm);
@@ -256,30 +262,40 @@
 }
 .stg-row-prog > i{ display:block; height:100%; background:var(--accent); transition:width .2s ease; }
 
-/* ── INSPECTOR (right-hand overlay drawer) ───────────────────────────────────
-   Was the grid's third column. With the page on one column it becomes a real drawer
-   over the app — which is also what it already became under 1100px, so this is the
-   same behaviour at every width instead of a layout that changes shape mid-way.     */
-.stg-scrim{
-  position:fixed; inset:0; z-index:calc(var(--z-drawer, 40) - 1);
-  background:color-mix(in oklab, var(--ink), transparent 78%);
-  animation:fade var(--d2) var(--ease);
-}
-.stg .stg-inspector{
-  position:fixed; top:0; right:0; bottom:0; width:min(360px,88vw);
+/* ── INFORMATION — movable Get-Info POPUP (Apple style) ──────────────────────
+   Replaces the right-hand sidebar drawer + scrim: a NARROW vertical panel that
+   floats over the live page and drags anywhere by its header bar (InfoPopup in
+   StoragePage.js). Defaults to the upper-right; drag writes left/top inline.   */
+.stg .stg-info{
+  position:fixed; top:84px; right:26px; width:304px;
+  max-height:calc(var(--vh100, 100vh) - 116px);
+  display:flex; flex-direction:column; min-height:0;
   z-index:var(--z-drawer, 40);
-  gap:0; min-height:0; overflow-y:auto;
-  border-left:1px solid var(--hairline);
-  background:var(--bg);
-  padding:16px 18px 24px;
-  box-shadow:-16px 0 44px rgba(28,23,15,.14);
-  animation:stg-drawer-in var(--d2) var(--ease);
+  background:var(--over, var(--bg));
+  border:1px solid var(--hairline);
+  border-radius:var(--r-xl);
+  box-shadow:var(--shadow-modal);
+  animation:stg-info-in var(--d2) var(--ease);
 }
-@keyframes stg-drawer-in{ from{ transform:translateX(14px); opacity:.4; } }
-.stg-inspector .drail__head{
-  display:flex; align-items:center; justify-content:space-between; gap:10px;
-  margin-bottom:14px;
+@keyframes stg-info-in{ from{ transform:translateY(6px); opacity:0; } }
+/* the header bar IS the drag handle — grip dots + the identity chip + ✕ */
+.stg-info__bar{
+  display:flex; align-items:center; gap:9px; flex:none;
+  padding:9px 9px 9px 13px;
+  border-bottom:1px solid var(--hairline);
+  border-radius:var(--r-xl) var(--r-xl) 0 0;
+  background:var(--fill);
+  cursor:grab; touch-action:none; user-select:none;
 }
+.stg-info--drag{ animation:none; }
+.stg-info--drag .stg-info__bar{ cursor:grabbing; }
+.stg-info__grip{ display:inline-flex; flex-direction:column; gap:3px; }
+.stg-info__grip > i{
+  display:block; width:14px; height:2px; border-radius:1px;
+  background:color-mix(in oklab, var(--text-3), transparent 45%);
+}
+.stg-info__spring{ flex:1; }
+.stg-info__body{ padding:14px 18px 20px; overflow-y:auto; min-height:0; }
 .stg-inspector__glyph{ display:flex; align-items:center; justify-content:center; padding:10px 0 16px; }
 /* the file inspector hero is a REAL-content thumbnail (FileThumb) in a fixed frame */
 .stg-inspector__glyph--file .fthumb{ width:min(100%,230px); height:150px; border-radius:var(--r); }

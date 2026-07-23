@@ -4301,6 +4301,69 @@ def download_initiative_report_pdf_ep(iid: str):
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
+# ── Report thumbnail — the report's ACTUAL first page, rendered small ─────────────────────────
+# The Reports list shows a real raster of each report's PDF cover (like Storage/Drive tiles), not
+# a placeholder badge. The PDF render is a Playwright subprocess (seconds), so thumbs are cached
+# two ways keyed on the report's regen stamp + version: an in-process dict AND a disk file that
+# survives the dev server's reload=True bounces. Renders are serialized behind one lock so a list
+# of N reports can't stampede N Chromium subprocesses at once.
+_REPORT_THUMB_DIR = os.path.join(os.path.expanduser("~"), ".cache", "atmos_kg", "report_thumbs")
+_REPORT_THUMB_MEM = {}          # cache key -> png bytes (bounded)
+_REPORT_THUMB_MEM_CAP = 64
+_REPORT_THUMB_LOCK = threading.Lock()
+
+
+@app.get("/api/initiatives/{iid}/report/thumb")
+def initiative_report_thumb_ep(iid: str):
+    from fastapi.responses import Response
+    _require_workspace_member()
+    db = _auth_ctx.active_db()
+    rep = _reports.get_report(iid, target=db)   # stored report only — a thumb never triggers a build
+    if not rep or not (rep.get("spec") or {}).get("sections"):
+        raise HTTPException(status_code=404, detail="no report yet")
+    meta = rep.get("meta") or {}
+    stamp = f"{meta.get('regenerated_at') or meta.get('generated_at') or '0'}-v{meta.get('version') or 1}"
+    safe_iid = re.sub(r"[^A-Za-z0-9_-]", "", str(iid))[:64] or "report"
+    sig = hashlib.sha1(f"{db or 'global'}|{stamp}".encode()).hexdigest()[:12]
+    key = f"{safe_iid}-{sig}"
+
+    png = _REPORT_THUMB_MEM.get(key)
+    if png is None:
+        path = os.path.join(_REPORT_THUMB_DIR, f"{key}.png")
+        with _REPORT_THUMB_LOCK:                     # serialize renders; re-check caches inside
+            png = _REPORT_THUMB_MEM.get(key)
+            if png is None and os.path.exists(path):
+                try:
+                    with open(path, "rb") as fh:
+                        png = fh.read()
+                except Exception:
+                    png = None
+            if png is None:
+                from reports import pdf as _report_pdf
+                from storage.api_routes import _pdf_thumb   # PyMuPDF first-page raster (bounded, hardened)
+                pdf_bytes = _report_pdf.render_pdf(rep)
+                thumb = _pdf_thumb(pdf_bytes) if pdf_bytes else None
+                if not thumb or not thumb[1]:
+                    raise HTTPException(status_code=503, detail="thumbnail render failed")
+                png = thumb[1]
+                try:
+                    os.makedirs(_REPORT_THUMB_DIR, exist_ok=True)
+                    # one thumb per initiative: drop this report's stale stamps before writing
+                    for old in os.listdir(_REPORT_THUMB_DIR):
+                        if old.startswith(f"{safe_iid}-") and old != f"{key}.png":
+                            try: os.remove(os.path.join(_REPORT_THUMB_DIR, old))
+                            except Exception: pass
+                    with open(path, "wb") as fh:
+                        fh.write(png)
+                except Exception as _te:
+                    print("[reports] thumb disk cache failed:", _te)
+            if len(_REPORT_THUMB_MEM) >= _REPORT_THUMB_MEM_CAP:
+                _REPORT_THUMB_MEM.pop(next(iter(_REPORT_THUMB_MEM)), None)
+            _REPORT_THUMB_MEM[key] = png
+    return Response(content=png, media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=86400", "ETag": f'"{key}"'})
+
+
 # ── Measure: lock the investigation-derived North-Star metric + track its growth ────────────
 # The metric is DERIVED + COMPUTED during the investigation (brain/read/metric.py, the post-answer
 # sidecar) and rides on the initiative as `tracking_metric`. Lock copies that frozen definition +

@@ -52,11 +52,8 @@ export default function MemberPermissions({ uid, name, onClose, onSaved }) {
         {m && !m.is_owner && (
           <>
             <div className="mp-body">
-              <div className="pe-baseline" style={{ marginBottom: 12 }}>
-                Toggle exactly what <b>{name}</b> can do. <span className="pe-base">default</span> rights are on by
-                default — turn any off to hide that section from them. ⚡ AI works only on a Max seat
-                {m.seat === 'chat' ? '.' : ' — inert on this Power seat.'}
-              </div>
+              {/* (the "Toggle exactly what <name> can do…" explainer was removed 2026-07-22 —
+                  the header line + the per-permission tags already say it) */}
               {err && <div className="pe-err">{err}</div>}
               <div className="mp-grid">
                 {(m.catalog || []).map((grp) => {

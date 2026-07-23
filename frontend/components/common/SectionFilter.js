@@ -156,8 +156,13 @@ export default function SectionFilter({
     const rightEdge = pop ? pop.right : rect.right;
     const leftEdge = pop ? pop.left : rect.left;
     const roomRight = window.innerWidth - rightEdge;
-    const left = roomRight >= SUB_W + 16 ? rightEdge + gap : leftEdge - SUB_W - gap;
-    return { top: rect.top, left: Math.max(8, left) };
+    if (roomRight >= SUB_W + 16) return { top: rect.top, left: Math.max(8, rightEdge + gap) };
+    // No room on the right → flip LEFT, anchored by the submenu's RIGHT edge (CSS `right`).
+    // Positioning by `left: leftEdge - SUB_W` assumed the rendered width equals SUB_W — but the
+    // panel is `min-width` CSS (220px+, grows with content), so the submenu floated ~26px shy of
+    // the popover on Team/Reports/Data (whose Filter buttons sit near the viewport's right edge)
+    // while Storage, with room on the right, sat flush. Right-anchoring is width-independent.
+    return { top: rect.top, right: window.innerWidth - (leftEdge - gap) };
   };
 
   // Open a submenu anchored to its row, to the RIGHT of the popover when there is room.
@@ -231,7 +236,8 @@ export default function SectionFilter({
   const subRow = sub && rows.find((r) => r.key === sub);
   const subTree = subRow && (
     <div className="iv-filterpop__sub atmos-ui" role="menu"
-         style={{ position: 'fixed', top: subPos.top, left: subPos.left }}>
+         style={{ position: 'fixed', top: subPos.top,
+                  ...(subPos.right != null ? { right: subPos.right } : { left: subPos.left }) }}>
       {subRow.options.map((o) => {
         const sel = subRow.multi
           ? (subRow.value || []).includes(o.value)

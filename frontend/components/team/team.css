@@ -239,6 +239,10 @@
   padding: 2px 8px;
   white-space: nowrap;
 }
+/* SEAT column — tag + select sit mid-column (header centred to match), so the small
+   "Max seat" chip doesn't hang off the column's left edge under a wide header slot. */
+.tm-page .tm-th--seat { text-align: center; }
+.tm-page .tm-seat { display: flex; justify-content: center; }
 .tm-page .tm-perm { font-size: var(--t-xs); color: var(--text-2); }
 .tm-page .tm-status { display: inline-flex; align-items: center; gap: 7px; }
 .tm-page .tm-status__label { font-size: var(--t-xs); color: var(--text-2); }
@@ -340,6 +344,34 @@
   border: 1px solid var(--hairline);
   border-radius: var(--r-sm, 6px);
   background: var(--fill);
+}
+
+/* ── Email + invite-link SIDE BY SIDE (2026-07-22) ──
+   The two invite routes are peers, so they sit in one row split by a vertical
+   hairline; Super invite spans full width beneath. Collapses back to a stack
+   on narrow viewports, where the hairline rotates back to horizontal. */
+.tm-invite__cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 26px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--hairline);
+}
+.tm-invite__cols .tm-invite__sec { border-bottom: 0; padding-bottom: 0; }
+.tm-invite__cols .tm-invite__sec + .tm-invite__sec {
+  border-left: 1px solid var(--hairline);
+  padding-left: 26px;
+}
+/* no invite code → the email section stands alone at full width */
+.tm-invite__cols > .tm-invite__sec:only-child { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .tm-invite__cols { grid-template-columns: 1fr; gap: 22px; }
+  .tm-invite__cols .tm-invite__sec + .tm-invite__sec {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--hairline);
+    padding-top: 22px;
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════

@@ -42,18 +42,13 @@
   z-index: 5;
   pointer-events: none;
 }
-.graph-hud--top {
-  top: var(--s-4);
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-}
-/* the node-detail sheet is an opaque 408px panel on the same edge (z-index 20) —
-   step clear of it so the search stays reachable while a node is open */
-.graph-hud--shifted { right: calc(408px + var(--s-4)); }
+/* (the top-right hud — the node-count chip + its search — was removed 2026-07-23;
+   the header carries the count and the breadcrumb bar carries the ONE search) */
+/* the node-detail sheet is a FLOATING 408px panel inset 14px from the same edge (z-index 20) —
+   step clear of it so the bottom-right metadata stays readable while a node is open */
+.graph-hud--shifted { right: calc(408px + 14px + var(--s-4)); }
 
-/* shared glass surface, matching the legend so the four corners read as one system */
-.ghud-count,
+/* shared glass surface, matching the legend so the corners read as one system */
 .ghud-search,
 .graph-hud--meta {
   background: color-mix(in srgb, var(--canvas) 92%, transparent);
@@ -62,36 +57,6 @@
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-pop);
 }
-
-.ghud-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--r-pill);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.ghud-count b {
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-optical-sizing: auto;
-  font-size: var(--t-sm);
-  letter-spacing: -0.02em;
-  line-height: 1;
-  color: var(--ink);
-}
-.ghud-unit {
-  font-family: var(--font-mono);
-  font-size: var(--t-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-3);
-}
-/* the atmos-ui Spinner glyph, toned down to sit quietly on the count pill */
-.ghud-spin { color: var(--ink-3); }
-
 .ghud-search {
   pointer-events: auto;
   width: 230px;
@@ -253,13 +218,16 @@
 .gl-glyph { display: block; object-fit: contain; flex: none; }
 
 /* ── node detail side sheet ──────────────────────────────────────────────── */
+/* FLOATING (2026-07-23, matches the Data table drawers' `floating` variant): detached from the
+   canvas edges with breathing room top/right/bottom, all four corners rounded, full hairline. */
 .node-detail {
   position: absolute;
-  top: 0; right: 0; bottom: 0;
+  top: 14px; right: 14px; bottom: 14px;
   z-index: 20;
   width: 408px;
   background: var(--canvas);
-  border-left: 1px solid var(--hairline);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
   display: flex;
   flex-direction: column;
   overflow: hidden;

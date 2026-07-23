@@ -1378,16 +1378,22 @@ function FilterMenu({
     };
   }, [open, sub]);
 
-  // Open a submenu anchored to its row's RIGHT edge, opening to the right of the popover.
+  // Open a submenu anchored to its row, flush against the POPOVER's outer edge (the row itself
+  // sits inset by the panel padding, so anchoring to the row rect left a visible gap).
   const openSub = (key) => {
     const rect = rowRefs.current[key]?.getBoundingClientRect();
     if (!rect) return;
-    // Try to the right; if there is no room, fall back to the left. Keep it aligned to the row.
+    // Try to the right; if there is no room, flip LEFT — anchored by the submenu's RIGHT edge
+    // (CSS `right`), so it sits flush regardless of its actual rendered width (the CSS is
+    // min-width, so a `left: edge - WIDTH` guess floated it short of the panel).
     const width = 240;
     const gap = 6;
-    const roomRight = window.innerWidth - rect.right;
-    const left = roomRight >= width + 16 ? rect.right + gap : rect.left - width - gap;
-    setSubPos({ top: rect.top, left: Math.max(8, left) });
+    const pop = popRef.current?.getBoundingClientRect();
+    const rightEdge = pop ? pop.right : rect.right;
+    const leftEdge = pop ? pop.left : rect.left;
+    const roomRight = window.innerWidth - rightEdge;
+    if (roomRight >= width + 16) setSubPos({ top: rect.top, left: Math.max(8, rightEdge + gap) });
+    else setSubPos({ top: rect.top, right: window.innerWidth - (leftEdge - gap) });
     setSub(key);
   };
 
@@ -1474,7 +1480,8 @@ function FilterMenu({
   // Portalled through the same host as the outer popover.
   const subTree = sub && (
     <div className="iv-filterpop__sub atmos-ui" role="menu"
-         style={{ position: "fixed", top: subPos.top, left: subPos.left }}>
+         style={{ position: "fixed", top: subPos.top,
+                  ...(subPos.right != null ? { right: subPos.right } : { left: subPos.left }) }}>
       {(() => {
         const commit = (setter) => (val) => { setter(val); setSub(null); };
         if (sub === "product") {

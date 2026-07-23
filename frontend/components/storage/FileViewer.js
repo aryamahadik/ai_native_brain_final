@@ -2,8 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { storageDownloadUrl } from '@/lib/storageApi';
-import { Button, IconButton, Icon, useAtmos } from '@/components/atmos-ui';
+import { storageDownloadUrl, storageOfficePdfUrl } from '@/lib/storageApi';
+import { Button, IconButton, Icon, Spinner, useAtmos } from '@/components/atmos-ui';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    FileViewer — a FULL-SCREEN Quick Look that renders ANY attached document type:
@@ -20,6 +20,10 @@ import { Button, IconButton, Icon, useAtmos } from '@/components/atmos-ui';
    z-index 200 and can never surface under this z-index-500 surface.
    ──────────────────────────────────────────────────────────────────────────── */
 
+// Office formats the backend converts to a real PDF (LibreOffice, /preview endpoint) — the
+// Google-Drive-style path: docx/xlsx/pptx render as a paginated document, not a text dump.
+const OFFICE_EXTS = ['doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods'];
+
 function classify(it) {
   const k = it.file_kind || '';
   const ext = (it.ext || '').toLowerCase();
@@ -29,8 +33,9 @@ function classify(it) {
   if (k === 'video' || mime.startsWith('video/')) return 'video';
   if (k === 'audio' || mime.startsWith('audio/')) return 'audio';
   if (k === 'pdf' || ext === 'pdf' || mime.includes('pdf')) return 'pdf';
-  if (k === 'code' || k === 'doc' && ['txt', 'md', 'rtf'].includes(ext) || mime.startsWith('text/')
-      || ['txt', 'md', 'csv', 'json', 'log', 'yaml', 'yml', 'html', 'xml', 'js', 'py', 'css', 'tsv'].includes(ext)) return 'text';
+  if (['txt', 'md', 'csv', 'json', 'log', 'yaml', 'yml', 'html', 'xml', 'js', 'py', 'css', 'tsv'].includes(ext)
+      || mime.startsWith('text/') || k === 'code') return 'text';
+  if (OFFICE_EXTS.includes(ext)) return 'office';               // → server-converted PDF preview
   return 'fallback';
 }
 
@@ -69,10 +74,16 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
   const { host, density } = useAtmos();
   const [text, setText] = useState(null);
   const [textErr, setTextErr] = useState(false);
+  // office → converted-PDF preview readiness: 'probing' | 'ready' | 'unavailable'.
+  // The HEAD probe triggers the (cached) LibreOffice conversion server-side, so the iframe
+  // that follows loads instantly; a 404 (soffice missing / conversion failed) degrades to
+  // the text-preview fallback instead of an ugly framed error page.
+  const [office, setOffice] = useState('probing');
   const kind = classify(item);
   const inlineOk = canOpenInline(item);
   const inlineUrl = storageDownloadUrl(item.id, true);
   const dlUrl = storageDownloadUrl(item.id, false);
+  const officeUrl = storageOfficePdfUrl(item.id);
 
   useEffect(() => {
     const h = (e) => { if (e.key === 'Escape') onClose(); };
@@ -90,6 +101,19 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
     /* eslint-disable-next-line */
   }, [item.id, kind]);
 
+  useEffect(() => {
+    if (kind !== 'office') return;
+    let alive = true;
+    setOffice('probing');
+    // HEAD runs the same handler (Starlette serves HEAD on GET routes) → warms the conversion
+    // cache without downloading the PDF twice; the iframe's GET is then a disk-cache hit.
+    fetch(officeUrl, { method: 'HEAD' })
+      .then((r) => { if (alive) setOffice(r.ok ? 'ready' : 'unavailable'); })
+      .catch(() => { if (alive) setOffice('unavailable'); });
+    return () => { alive = false; };
+    /* eslint-disable-next-line */
+  }, [item.id, kind]);
+
   let body;
   if (kind === 'image') {
     body = (
@@ -99,6 +123,23 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
     );
   } else if (kind === 'pdf') {
     body = <iframe className="stg-fv__frame" src={inlineUrl} title={item.name} />;
+  } else if (kind === 'office') {
+    // docx/xlsx/pptx… → the server-converted PDF in the same frame the native-PDF path uses.
+    body = office === 'ready'
+      ? <iframe className="stg-fv__frame" src={officeUrl} title={item.name} />
+      : office === 'probing'
+        ? (
+          <div className="stg-fv__msg faint" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Spinner size={15} /> Preparing preview…
+          </div>
+        )
+        : (
+          <div className="stg-fv__fallback">
+            <div className="stg-fv__badge mono">{(item.ext || 'doc').toUpperCase().slice(0, 4)}</div>
+            <p className="faint">A rendered preview isn’t available for this file — download it to open.</p>
+            {item.preview ? <div className="stg-fv__preview faint mono">{item.preview}</div> : null}
+          </div>
+        );
   } else if (kind === 'video') {
     body = <video className="stg-fv__frame" src={inlineUrl} controls autoPlay />;
   } else if (kind === 'audio') {

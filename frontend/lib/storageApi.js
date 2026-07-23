@@ -121,9 +121,16 @@ export function storageDownloadUrl(id, inline = false) {
 }
 
 // A small server-rendered raster of the file's REAL content (image → sRGB downscale,
-// pdf → first page). 404s for types without a renderable thumbnail — callers degrade.
+// pdf/office → first page). 404s for types without a renderable thumbnail — callers degrade.
 export function storageThumbUrl(id) {
   return `${fileBase()}/api/storage/item/${encodeURIComponent(id)}/thumbnail`;
+}
+
+// An OFFICE document (docx/xlsx/pptx/doc/rtf/odt…) rendered to PDF server-side (LibreOffice,
+// disk-cached). The FileViewer shows it in the same iframe the native-PDF path uses. 404 when
+// the type isn't an office doc or the conversion isn't available — callers degrade to text.
+export function storageOfficePdfUrl(id) {
+  return `${fileBase()}/api/storage/item/${encodeURIComponent(id)}/preview`;
 }
 
 // Robust download: fetch-with-cookie → blob → save (NOT a raw <a href>, which navigates to the URL and

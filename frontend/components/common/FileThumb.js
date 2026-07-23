@@ -50,6 +50,10 @@ export function FileGlyph({ kind, ext, size = 40 }) {
   );
 }
 
+// office formats the backend renders to a first-page raster (LibreOffice→PDF→PNG, cached) —
+// mirrors storage/extract.py OFFICE_EXTS. A failed render degrades text-sheet → glyph.
+const OFFICE_EXTS = ['doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods'];
+
 export default function FileThumb({ it, className = '', glyphSize = 44 }) {
   const [err, setErr] = useState(false);
   const mime = (it.mime || '').toLowerCase();
@@ -59,7 +63,8 @@ export default function FileThumb({ it, className = '', glyphSize = 44 }) {
   // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the glyph.
   const isImg = !err && it.has_content && ext !== 'svg' && mime !== 'image/svg+xml'
     && (kind === 'image' || mime.startsWith('image/'));
-  const isPdf = !err && it.has_content && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf'));
+  const isPdf = !err && it.has_content
+    && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || OFFICE_EXTS.includes(ext));
   const isVid = it.has_content && (kind === 'video' || mime.startsWith('video/'));
   const text = (it.preview || '').trim();
   const isDoc = !isImg && !isPdf && !isVid && text.length > 0;

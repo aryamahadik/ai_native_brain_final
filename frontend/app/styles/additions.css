@@ -107,6 +107,28 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
    toolbar (Update report / Download PDF) stays flush with the document edge. */
 .rpt-detail{ width:min(100%, 1040px); margin-left:auto; margin-right:auto; }
 
+/* Reports list — the document thumbnail (the report's REAL first page, server-rendered; an SVG
+   of the cover holds the slot while it loads / when no report exists yet — ReportsPage.js
+   ReportThumb) and the clickable owner (avatar + first name → profile card). */
+.rpt-thumb{ position:relative; display:block; flex:none; width:34px; height:44px; border-radius:6px; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+.rpt-thumb svg{ display:block; width:34px; height:44px; border-radius:6px; }
+/* the raster overlays the SVG cover and fades in when loaded (kept mounted + visible so the
+   browser actually fetches it — see ReportThumb's comment) */
+.rpt-thumb img{
+  position:absolute; inset:0; width:34px; height:44px; border-radius:6px;
+  /* contain, not cover: the cover page's title sits at the BOTTOM, so a top-crop showed a blank
+     blue slab. The tiny letterbox bars vanish into the cover's own navy background. */
+  object-fit:contain; border:1px solid var(--hairline); background:#101827;
+  transition:opacity .18s ease;
+}
+.rpt-owner{
+  display:inline-flex; align-items:center; gap:8px;
+  margin:-2px 0; padding:2px 8px 2px 2px; border:0; border-radius:999px;
+  background:transparent; cursor:pointer;
+  font:inherit; font-size:var(--t-xs); color:var(--text-2, var(--ink-2));
+}
+.rpt-owner:hover{ background:var(--fill); color:var(--text); }
+
 /* ============ UI POLISH — universal overrides (2026-07-18) ============ */
 
 /* Icon-only buttons: on hover just RECOLOR the glyph — never a fill/border box.
@@ -141,8 +163,12 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
    slugs, eyebrows, ids, Act board, workflow badges, everything) reads in Inter.
    Number columns keep tabular-nums for alignment. */
 .num, .td-num, .mono{ font-variant-numeric:tabular-nums; }
-/* Code content: rendered in Inter throughout the platform. */
-pre, code, kbd, samp, .hljs, .hljs *,
+/* Code content: rendered in Inter throughout the platform.
+   (.auic guard: the AI-chat section is a verbatim assistant-ui port whose code
+   blocks keep their real monospace — see styles/aichat.css.) */
+pre:where(:not(.auic, .auic *)), code:where(:not(.auic, .auic *)),
+kbd:where(:not(.auic, .auic *)), samp:where(:not(.auic, .auic *)),
+.hljs, .hljs *,
 .dx-code code, .dx-code pre, .dx-pair__q,
 .rb-mono, .rb-mono-sm, .ent-code, .ms__code{
   font-family:var(--sans) !important;

@@ -30,6 +30,13 @@ async function call(path, { method = 'GET', body = null } = {}) {
   return data;
 }
 
+// The report's real first-page raster (server-cached PNG). `stamp` (regenerated_at + version)
+// busts the browser cache when the report is updated. 404s until the report exists.
+export function reportThumbUrl(iid, stamp = '') {
+  const v = stamp ? `?v=${encodeURIComponent(stamp)}` : '';
+  return `${API_BASE}/api/initiatives/${encodeURIComponent(iid)}/report/thumb${v}`;
+}
+
 // The FULL report for an initiative (builds it lazily server-side if a legacy initiative never had one).
 export async function getReport(iid) {
   const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/report`);

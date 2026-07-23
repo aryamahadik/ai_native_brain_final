@@ -6,13 +6,16 @@ METADATA ONLY (name/size/mime) — the original bytes are NEVER sent or stored, 
 touches the laptop disk. Best-effort activity logging.
 """
 import base64
+import os
 import re
+import threading
 
 from fastapi import File, Form, UploadFile, Request
 from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
 
 from . import store
+from . import extract as _extract
 
 try:
     from auth import context as actx
@@ -131,6 +134,22 @@ def _inline_mode(mime, name=""):
     return False, None
 
 
+# Origins allowed to FRAME an inline preview (the PDF/office iframe in FileViewer). Mirrors the
+# server's env-driven CORS allowlist (ATMOS_CORS_ORIGINS + the same localhost dev defaults): in dev
+# the app (:3000) and the API (:8000) are DIFFERENT origins — port counts — so the old bare
+# `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` made every PDF/office iframe show
+# "refused to connect" (the docx/pdf-preview-not-showing bug). In production the app + API share
+# one origin (Caddy proxies /api/*), so 'self' already covers it and this list is extra-belt only.
+_FRAME_DEFAULT = (
+    "http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000,"
+    "http://localhost:3001,http://127.0.0.1:3001,http://[::1]:3001,"
+    "http://localhost:3007,http://127.0.0.1:3007,http://[::1]:3007,"
+    "http://localhost:3011,http://127.0.0.1:3011,http://[::1]:3011"
+)
+_FRAME_ANCESTORS = "'self' " + " ".join(
+    o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _FRAME_DEFAULT).split(",") if o.strip())
+
+
 # SEC-019: hardening headers for any file we serve back to the browser — defeat MIME-sniffing and
 # (for an inline render) sandbox the response so it can't run script / load resources / be same-origin.
 def _download_headers(disp, fname, *, inline):
@@ -141,14 +160,14 @@ def _download_headers(disp, fname, *, inline):
     if inline:
         # Inline is served ONLY for the safe allowlist (non-svg images + pdf, plus text-ish types that are
         # re-served as text/plain) — html/svg are always forced to attachment — so the FileViewer's
-        # <img>/<iframe> preview must be allowed to render same-origin.
+        # <img>/<iframe> preview must be allowed to render from the app's own origins.
         # Set our OWN X-Frame-Options + CSP (the global middleware only adds its DENY / frame-ancestors
         # 'none' when absent, so ours win). `script-src 'none'` keeps the anti-XSS guarantee: images don't
-        # execute, a PDF runs in the browser's own sandboxed viewer, and no page script can run. The old
-        # `sandbox; default-src 'none'` blocked the preview from rendering AND the middleware still stamped
-        # X-Frame-Options: DENY, so the iframe showed "refused to connect".
+        # execute, a PDF runs in the browser's own sandboxed viewer, and no page script can run.
+        # X-Frame-Options stays for ancient browsers; every modern browser MUST ignore it when the CSP
+        # carries frame-ancestors (the spec says so), so the allowlist below is what actually governs.
         h["X-Frame-Options"] = "SAMEORIGIN"
-        h["Content-Security-Policy"] = "frame-ancestors 'self'; script-src 'none'; base-uri 'none'"
+        h["Content-Security-Policy"] = f"frame-ancestors {_FRAME_ANCESTORS}; script-src 'none'; base-uri 'none'"
     return h
 
 
@@ -167,40 +186,124 @@ _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", "
 _THUMB_MAX = 640          # px long edge — ~2x the grid tile, retina-sharp
 _THUMB_CACHE_CAP = 256    # bounded in-process cache; upload bytes are immutable once written
 _thumb_cache = {}         # item_id -> (media_type, bytes); ("", b"") caches a negative
+# DoS guards on the raster path (a workspace member can upload ≤25MB of attacker-crafted bytes,
+# then GET /thumbnail forces a full decode). A highly-compressible image or a huge PDF page must
+# NOT be able to exhaust the shared uvicorn worker's memory/CPU:
+#   • images — REFUSE before decode when header WxH exceeds the cap (Pillow allocs on header dims,
+#     and its own DecompressionBombError only fires at 2×MAX_IMAGE_PIXELS ≈ 357M, far too high).
+#   • pdf    — never UPSCALE (z capped at 1.0) and bound the output pixmap, so a 1×1-pt page can't
+#     be blown up to a giant raster; the render already downscales a large page to fit _THUMB_MAX.
+_THUMB_MAX_PIXELS = int(os.environ.get("STORAGE_THUMB_MAX_PIXELS", str(40_000_000)))   # 40 MP decode ceiling
+# image extensions — the fallback when the stored mime is missing/octet-stream (HEIC & typeless
+# drag-drop uploads carry no image/* mime, so file_kind='image' but _make_thumb would skip them).
+_IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff")
 
 
-def _make_thumb(raw, mime, name=""):
+def _pdf_thumb(pdf_raw):
+    """First page of a PDF → PNG raster, bounded to _THUMB_MAX on the long edge."""
+    import fitz  # PyMuPDF — available in the server's system python3.12
+    doc = fitz.open(stream=pdf_raw, filetype="pdf")
+    if doc.page_count < 1:
+        return None
+    page = doc.load_page(0)
+    r = page.rect
+    # render at up to 2x for crisp text, then the size is still bounded: never upscale a tiny
+    # page into a giant raster; a large page downscales to fit _THUMB_MAX.
+    z = min(2.0, _THUMB_MAX / max(r.width, r.height, 1.0))
+    pix = page.get_pixmap(matrix=fitz.Matrix(z, z), colorspace=fitz.csRGB, alpha=False, annots=True)
+    return ("image/png", pix.tobytes("png"))
+
+
+def _decode_srgb(raw):
+    """Image bytes → PIL image in REAL sRGB (RGB/RGBA), EXIF-rotated. THE washed-out-color fix:
+    a Display-P3 iPhone photo / Adobe-RGB export / CMYK print JPEG carries an ICC profile; a bare
+    mode-convert keeps the wide-gamut pixel VALUES but drops the profile, so the browser reads
+    them as sRGB → visibly desaturated. The correct move (and what Drive does) is a colorimetric
+    ImageCms conversion THROUGH the embedded profile into sRGB — then untagged output is exact."""
+    import io
+    from PIL import Image, ImageCms, ImageOps
+    img = Image.open(io.BytesIO(raw))
+    # PRE-DECODE bomb guard: Image.open only reads the header, so img.size is known before
+    # the full-frame allocation that exif_transpose/convert/thumbnail force. Refuse here.
+    w, h = img.size
+    if (w * h) > _THUMB_MAX_PIXELS:
+        return None
+    img = ImageOps.exif_transpose(img)   # honor camera rotation
+    # 16-bit integer modes: scale to 8-bit faithfully (a bare convert('L') CLIPS at 255 → a
+    # near-black/blown-white thumb)
+    if img.mode in ("I", "I;16", "I;16B", "I;16L", "I;16N"):
+        try:
+            import numpy as np
+            a = np.asarray(img, dtype=np.float32)
+            img = Image.fromarray((a / 257.0).clip(0, 255).astype("uint8"), "L")
+        except Exception:
+            img = img.convert("L")
+    icc = img.info.get("icc_profile")
+    if img.mode == "P":
+        img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+    elif img.mode == "LA":
+        img = img.convert("RGBA")
+    has_alpha = img.mode == "RGBA"
+    out_mode = "RGBA" if has_alpha else "RGB"
+    if icc and img.mode in ("RGB", "RGBA", "CMYK", "L"):
+        try:
+            src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+            dst = ImageCms.createProfile("sRGB")
+            return ImageCms.profileToProfile(
+                img, src, dst,
+                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
+                outputMode=out_mode)
+        except Exception as e:                                   # noqa: BLE001
+            print("[storage] icc→srgb convert failed (plain convert fallback):", e)
+    return img.convert(out_mode)
+
+
+def _make_thumb(raw, mime, name="", item_id=""):
     """(media_type, bytes) thumbnail of the file's real content, or None when unsupported."""
     m = (mime or "").split(";", 1)[0].strip().lower()
     n = (name or "").lower()
     try:
         if m == "application/pdf" or n.endswith(".pdf"):
-            import fitz  # PyMuPDF — available in the server's system python3.12
-            doc = fitz.open(stream=raw, filetype="pdf")
-            if doc.page_count < 1:
-                return None
-            page = doc.load_page(0)
-            r = page.rect
-            z = _THUMB_MAX / max(r.width, r.height, 1.0)
-            pix = page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False)
-            return ("image/png", pix.tobytes("png"))
-        if m.startswith("image/") and m != "image/svg+xml" and not n.endswith(".svg"):
+            return _pdf_thumb(raw)
+        # office documents (docx/xlsx/pptx/…): LibreOffice → PDF (disk-cached), first page.
+        if _extract.is_office(name, m):
+            pdf = _extract.office_pdf(item_id, raw, name, m)
+            return _pdf_thumb(pdf) if pdf else None
+        # accept an image by mime OR by extension (an octet-stream/typeless PNG/JPEG still previews);
+        # svg is hard-excluded (SEC-019) both by mime and by name.
+        is_image = (m.startswith("image/") or n.endswith(_IMG_EXT))
+        if is_image and m != "image/svg+xml" and not n.endswith(".svg"):
             import io
-            from PIL import Image, ImageOps
-            img = Image.open(io.BytesIO(raw))
-            img = ImageOps.exif_transpose(img)   # honor camera rotation
-            has_alpha = (img.mode in ("RGBA", "LA")) or (img.mode == "P" and "transparency" in img.info)
-            img = img.convert("RGBA" if has_alpha else "RGB")
+            from PIL import Image
+            img = _decode_srgb(raw)
+            if img is None:
+                return None
             img.thumbnail((_THUMB_MAX, _THUMB_MAX), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            if has_alpha:
+            if img.mode == "RGBA":
                 img.save(buf, "PNG", optimize=True)
                 return ("image/png", buf.getvalue())
-            img.save(buf, "JPEG", quality=85, optimize=True)
+            # quality 90 + no chroma subsampling: at 640px the tile IS the preview — keep color
+            # edges (reds especially) crisp instead of 4:2:0-smearing them.
+            img.save(buf, "JPEG", quality=90, optimize=True, subsampling=0)
             return ("image/jpeg", buf.getvalue())
     except Exception as e:                                       # noqa: BLE001
         print("[storage] thumbnail failed:", e)
     return None
+
+
+def _bg_index_office(iid, data, name, mime, target):
+    """Index a legacy office file's text via the LibreOffice→PDF route, off-request. The target DB
+    is captured in the request context (a bare thread inherits no contextvars — §0x rule)."""
+    def run():
+        try:
+            text = _extract.extract_text(data, name, mime, allow_convert=True, item_id=iid)
+            if text:
+                store._arcade(f"UPDATE {store._ITEMS} SET search_text = :p_st WHERE id = :id",
+                              {"p_st": text, "id": iid}, target, kind="command")
+        except Exception as e:                                   # noqa: BLE001
+            print("[storage] office bg index failed:", e)
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _plan_quota():
@@ -297,6 +400,7 @@ def register(app):
                      starred: int = 0, q: str = "", sort: str = "recent",
                      page: int = 1, page_size: int = 60):
         own = _own_scope(request)   # None = admin/owner (sees everyone's) · else this user's id
+        store.backfill_search_text_async()   # one-shot: index EXISTING uploads' content for search
         res = store.list_items(
             folder_id=folder_id or None, source=source or None, file_kind=file_kind or None,
             starred=bool(starred), q=q or None, sort=sort, page=page, page_size=page_size,
@@ -355,14 +459,29 @@ def register(app):
         mime = file.content_type or ""
         over = len(data) > store._BLOB_CAP
         content_b64 = None if over else base64.b64encode(data).decode("ascii")
+        # CONTENT text: what makes search find words INSIDE the document (pdf/docx/xlsx/pptx/
+        # text — all fast, in-process parses). Legacy binary office (.doc/.ppt/.xls) needs the
+        # LibreOffice convert → runs in the background right after (never blocks the upload).
+        search_text = ""
+        if content_b64:
+            try:
+                search_text = _extract.extract_text(data, name, mime, allow_convert=False)
+            except Exception:
+                search_text = ""
         preview = ""
         if mime.startswith("text/") or name.lower().endswith(_TEXT_EXT):
             try:
                 preview = data[:1000].decode("utf-8", "ignore")
             except Exception:
                 preview = ""
+        if not preview and search_text:
+            preview = search_text[:1000]   # real first-words snippet for the inspector/list row
         iid = store.register(name, source="upload", size_bytes=len(data), mime=mime, preview=preview,
-                             content_b64=content_b64, sync=True)
+                             content_b64=content_b64, sync=True, search_text=search_text)
+        if content_b64 and not search_text and _extract.is_office(name, mime):
+            # legacy office: index via the (slow) converted PDF off-request; also warms the
+            # preview cache so the first thumbnail/preview open is instant.
+            _bg_index_office(iid, data, name, mime, store._active_db() or store.ARCADE_DB)
         if iid and folder_id:
             store.update_item(iid, folder_id=folder_id)
         _log("storage.uploaded", title=f"Uploaded “{name}”", detail="Added to storage",
@@ -441,7 +560,7 @@ def register(app):
                 raw = base64.b64decode(c.get("content_b64") or "")
             except Exception:
                 raw = b""
-            made = _make_thumb(raw, c.get("mime"), c.get("name")) if raw else None
+            made = _make_thumb(raw, c.get("mime"), c.get("name"), item_id=item_id) if raw else None
             if len(_thumb_cache) >= _THUMB_CACHE_CAP:
                 _thumb_cache.pop(next(iter(_thumb_cache)), None)   # FIFO evict
             hit = made or ("", b"")
@@ -452,10 +571,41 @@ def register(app):
         return Response(content=data, media_type=mt, headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": 'inline; filename="thumbnail"',
-            "Cache-Control": "private, max-age=3600",
+            "Cache-Control": "private, max-age=86400, immutable",   # upload bytes never change
             "X-Frame-Options": "SAMEORIGIN",
-            "Content-Security-Policy": "frame-ancestors 'self'; script-src 'none'; base-uri 'none'",
+            "Content-Security-Policy": f"frame-ancestors {_FRAME_ANCESTORS}; script-src 'none'; base-uri 'none'",
         })
+
+    @app.get("/api/storage/item/{item_id}/preview")
+    def storage_office_preview(request: Request, item_id: str):
+        """An OFFICE document (docx/xlsx/pptx/doc/rtf/odt/…) rendered to PDF for the in-app
+        viewer — the same LibreOffice conversion the thumbnail uses, disk-cached per item (the
+        upload bytes are immutable). Same authz boundary as download (SEC-036 + SEC-IDOR, 404s
+        everywhere); the response is a PDF WE generated — never the uploaded bytes re-served —
+        with the same inline hardening headers (nosniff + script-src 'none'), so the SEC-019
+        posture holds by construction."""
+        c = store.get_content(item_id)
+        if not c or c.get("deleted") or not (c.get("content_b64") or ""):
+            return Response(status_code=404)
+        if _forbidden_item(request, store.get_item(item_id)):
+            return Response(status_code=404)
+        item_ws = c.get("workspace_id") or ""
+        active_ws = _active_ws_id()
+        if item_ws and active_ws and item_ws != active_ws:
+            return Response(status_code=404)
+        if not _extract.is_office(c.get("name"), c.get("mime")):
+            return Response(status_code=404)
+        try:
+            raw = base64.b64decode(c.get("content_b64") or "")
+        except Exception:
+            raw = b""
+        pdf = _extract.office_pdf(item_id, raw, c.get("name"), c.get("mime")) if raw else None
+        if not pdf:
+            return Response(status_code=404)
+        fname = _safe_fname(c.get("name")) + ".pdf"
+        headers = _download_headers("inline", fname, inline=True)
+        headers["Cache-Control"] = "private, max-age=86400, immutable"   # conversion is immutable
+        return Response(content=pdf, media_type="application/pdf", headers=headers)
 
     @app.post("/api/storage/folders")
     def storage_create_folder(request: Request, req: FolderIn):
@@ -498,6 +648,8 @@ def register(app):
             return {"ok": False, "error": "not_found"}
         ok = store.delete_item(item_id)
         if ok and it:
+            _extract.drop_cached_pdf(item_id)   # forget the converted preview
+            _thumb_cache.pop(item_id, None)
             _log("storage.deleted", title=f"Removed “{it.get('name')}”",
                  target_type="storage_item", target_id=item_id, target_label=it.get("name"))
         return {"ok": ok}

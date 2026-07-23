@@ -9,7 +9,7 @@ import {
   Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag, Search,
   MergedList, EmptyState, Thinking, Tabs, Modal,
 } from '@/components/atmos-ui';
-import SectionFilter from '@/components/common/SectionFilter';
+import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import MemberPermissions from '@/components/iam/MemberPermissions';
 import '@/components/iam/permissions.css';
 import './team.css';
@@ -234,7 +234,6 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const atCapacity = seatLimit != null && seatUsed >= seatLimit;
   const canInvite = !!data.can_manage_members && can('team.manage');
   const membersLocked = data.plan_allows_members === false; // single-seat plan → invite gated
-  const seatStat = seatLimit == null ? '∞' : `${seatUsed}/${seatLimit}`;
 
   const seatOptions = seatTypes.map((s) => ({ value: s.key, label: s.label }));
 
@@ -242,7 +241,9 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
 
   // Only surface a filter row when it has members (or is the active pick) — 'All members'
   // is always shown. Mirrors DataSubnav, which hides empty facets rather than parking dead "0" rows.
-  const shownFilters = railFilters.filter((f) => f.key === 'all' || f.count > 0 || filter === f.key);
+  // 'Pending invites' is ALWAYS offered: the filter dropdown is its only home (the stat tile and
+  // the inline block are gone), so hiding it at 0 would make the invites view unreachable.
+  const shownFilters = railFilters.filter((f) => f.key === 'all' || f.key === 'pending' || f.count > 0 || filter === f.key);
 
   const errorCard = error ? (
     <div className="card card--danger card--pad" style={{ marginBottom: 16, fontSize: 'var(--t-sm)' }}>{error}</div>
@@ -259,19 +260,16 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         <div className="phead__sub">
           {/* The plan + seat usage moved HERE as a quiet caption (2026-07-21). It used to be a
               full-width "Growth / 50 seats · Full AI chat + investigations" card that repeated the
-              Seats-used tile and hung a divider under itself. */}
-          <>Everyone with access to <b>{wsName}</b>.</>
+              Seats-used tile and hung a divider under itself. (The "Everyone with access to …"
+              strapline was removed 2026-07-22 — it said nothing the page title doesn't.) */}
           {!readOnly && (data.plan || data.seats) && (
-            <>
-              <span>·</span>
-              <span>
-                <b className="strong">{data.plan?.name || 'Workspace plan'}</b>
-                {' · '}
-                {seatLimit == null
-                  ? <>{seatUsed} seats used</>
-                  : <>{seatUsed} of {seatLimit} {seatLimit === 1 ? 'seat' : 'seats'} used</>}
-              </span>
-            </>
+            <span>
+              <b className="strong">{data.plan?.name || 'Workspace plan'}</b>
+              {' · '}
+              {seatLimit == null
+                ? <>{seatUsed} seats used</>
+                : <>{seatUsed} of {seatLimit} {seatLimit === 1 ? 'seat' : 'seats'} used</>}
+            </span>
           )}
         </div>
       </div>
@@ -314,31 +312,12 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
     </div>
   );
 
-  // ── Members tab body (tiles · plan · pending · roster) — shared by standalone + embedded ──
+  // ── Members tab body (plan gate · roster) — shared by standalone + embedded ──
+  // (The STAT-TILES card — Members / Max seats / Pending invites / Seats used — was removed
+  //  2026-07-22: the header caption already carries the seat usage, and pending invites live
+  //  behind the header Filter dropdown.)
   const membersBody = (
     <>
-      {/* STAT TILES — seat/invite counts are management info; a viewer gets the roster only. */}
-      {!readOnly && (
-        <div className="tm-tiles">
-          <div className="tm-tile">
-            <div className="tm-tile__label">{memberCount === 1 ? 'Member' : 'Members'}</div>
-            <div className="tm-tile__value">{memberCount}</div>
-          </div>
-          <div className="tm-tile tm-tile--accent">
-            <div className="tm-tile__label">Max seats</div>
-            <div className="tm-tile__value">{maxCount}</div>
-          </div>
-          <div className="tm-tile">
-            <div className="tm-tile__label">Pending invites</div>
-            <div className="tm-tile__value">{pendingCount}</div>
-          </div>
-          <div className="tm-tile">
-            <div className="tm-tile__label">Seats used</div>
-            <div className="tm-tile__value">{seatStat}</div>
-          </div>
-        </div>
-      )}
-
       {/* (The PLAN card was removed — its plan name + seat usage are now the header caption,
           and its Upgrade action moved to the header action row where the other buttons live.) */}
       {/* Invite — gated upgrade panel on single-seat plans (invite modal is triggered by the header button) */}
@@ -358,30 +337,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         </div>
       )}
 
-      {/* Pending invitations */}
-      {canInvite && (data.invitations || []).length > 0 && (
-        <div className="block">
-          <div className="block__head row gap2" style={{ alignItems: 'center' }}>
-            <span className="eyebrow">Pending invitations</span>
-            <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{data.invitations.length}</span>
-          </div>
-          <MergedList>
-            {data.invitations.map((inv) => (
-              <div key={inv.id} className="row between" style={{ padding: '11px 14px', alignItems: 'center' }}>
-                <div className="row gap3" style={{ alignItems: 'center' }}>
-                  <UserAvatar user={{ email: inv.email }} size={30} rounded={false} avatarStyle={{ borderRadius: '50%' }} showStatus />
-                  <span style={{ fontSize: 'var(--t-sm)' }}>{inv.email}</span>
-                </div>
-                <div className="row gap3" style={{ alignItems: 'center' }}>
-                  <PillFlag>Pending</PillFlag>
-                  <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{seatLabel(inv.seat_type)}</span>
-                  <Button variant="ghost" size="sm" onClick={() => revokeInvite(inv.id)}>Revoke</Button>
-                </div>
-              </div>
-            ))}
-          </MergedList>
-        </div>
-      )}
+      {/* (The inline "Pending invitations" block moved behind the header Filter dropdown —
+          pick "Pending invites" there to see + revoke them. One home, not two.) */}
 
       {/* Members roster — premium hairline table */}
       <div className="block">
@@ -396,17 +353,21 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
           )}
         </div>
 
-        {/* member SEARCH — bottom accent line, no box */}
-        <div className="tm-search">
-          <span className="tm-search__ico"><Icon name="search" size={15} /></span>
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search members…"
-            aria-label="Search members"
-          />
-        </div>
+        {/* member SEARCH — standalone puts it in the breadcrumb bar (TopBarSearch, same as
+            Reports/Storage/Initiatives); the Settings embed has no breadcrumb bar, so it keeps
+            the inline bottom-accent-line input. */}
+        {embedded && (
+          <div className="tm-search">
+            <span className="tm-search__ico"><Icon name="search" size={15} /></span>
+            <input
+              type="text"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search members…"
+              aria-label="Search members"
+            />
+          </div>
+        )}
 
         {shownMembers.length === 0 ? (
           <div className="tm-empty">
@@ -420,7 +381,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
             <div className="tm-thead">
               <div className="tm-trow">
                 <div className="tm-th">Member</div>
-                <div className="tm-th">Seat</div>
+                <div className="tm-th tm-th--seat">Seat</div>
                 <div className="tm-th tm-col--perm">Permissions</div>
                 <div className="tm-th">Status</div>
                 <div className="tm-th tm-col--last">Last active</div>
@@ -444,7 +405,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
                     </div>
                   </div>
                   {/* SEAT — Max (AI) vs Power (no AI); the billing ceiling. OWNER-only to change (billing). */}
-                  <div>
+                  <div className="tm-seat">
                     {isOwner && !m.is_owner ? (
                       <Select value={m.seat_type || 'chat'} onChange={(v) => changeSeat(m.user_id, v)} disabled={seatBusy === m.user_id}
                         aria-label="Seat" options={seatOptions} sm width="100%" />
@@ -550,9 +511,11 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         onClose={() => setShowInvite(false)}
         eyebrow="TEAM"
         title="Invite members"
-        width={560}
+        width={880}
       >
         <div className="tm-invite">
+          {/* Email + invite-link side by side — two ways in, one glance. Super invite spans below. */}
+          <div className="tm-invite__cols">
           {/* ── Invite by email ── */}
           <section className="tm-invite__sec">
             <div className="tm-invite__sec-head">
@@ -624,6 +587,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
               </div>
             </section>
           )}
+          </div>
 
           {/* ── Super invite ── */}
           {data.invite_code && (
@@ -674,6 +638,8 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   // ── Standalone — the canonical shell subnav left rail (Data / My-tasks pattern) ──
   return (
     <div className={pageCls}>
+      {/* Search lives in the breadcrumb bar — same as every other section. */}
+      <TopBarSearch value={q} onChange={setQ} placeholder="Search members…" ariaLabel="Search members" />
       <div className="split" data-team style={{ minHeight: 'calc(var(--shell-h) - var(--topbar-h))', overflow: 'visible' }}>
         <div className="split__main">
           <div className="view__pad view__pad--wide">

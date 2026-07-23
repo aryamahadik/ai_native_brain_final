@@ -18,6 +18,7 @@ import MyTasksPage from '@/components/tasks/MyTasksPage';
 import PagesPage from '@/components/pages/PagesPage';
 import CalendarPage from '@/components/calendar/CalendarPage';
 import LiveChatPage from '@/components/livechat/LiveChatPage';
+import AiChatPage from '@/components/aichat/AiChatPage';
 import NotifyHost from '@/components/NotifyHost';
 import MeetingHost from '@/components/calendar/MeetingHost';
 import ProfileCardHost from '@/components/profile/ProfileCard';
@@ -726,6 +727,7 @@ export default function AppShell() {
     }
     const self = SELF_LAYOUT.has(activeSection);
     const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
+    const onChat = activeSection === 'chat' && !sectionBlocked('chat');
     return (
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
         <MasterPanel
@@ -747,9 +749,11 @@ export default function AppShell() {
         />
         {/* Shell main = TopBar + the single scrolling view, holding every "bare" section. When a
             self-layout section owns the column it is display:none'd (which keeps the kept-alive
-            Live chat mounted — display:none does not unmount) without taking a flex slot. */}
+            Live chat mounted — display:none does not unmount) without taking a flex slot.
+            AI chat renders WITHOUT the breadcrumb bar — it owns its full column (its own thread
+            rail + header carry the context), so the bar would be dead chrome above it. */}
         <main className="main" style={self ? { display: 'none' } : undefined}>
-          {!self && (
+          {!self && !onChat && (
             <TopBar
               section={activeSection}
               onNavigate={navigateTo}
@@ -774,7 +778,14 @@ export default function AppShell() {
                 />
               </div>
             )}
-            {!self && !onLiveChat && content}
+            {/* AI chat is kept mounted too (hidden via display:none off-section) so in-memory
+                threads + any in-flight streamed reply survive section switches. */}
+            {entered && !sectionBlocked('chat') && (
+              <div style={{ display: onChat ? 'contents' : 'none' }}>
+                <AiChatPage key={activeWorkspaceId} />
+              </div>
+            )}
+            {!self && !onLiveChat && !onChat && content}
           </div>
         </main>
         {/* Self-layout sections render their own full-height layout — but now inside a `.main` with the
@@ -866,6 +877,8 @@ export default function AppShell() {
     // Live chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so its
     // WebSocket stays connected — background delivery + notifications). content stays null here.
     else if (activeSection === 'livechat') content = null;
+    // AI chat (assistant-ui port) is also rendered persistently in the shell — content stays null.
+    else if (activeSection === 'chat') content = null;
     else if (activeSection === 'inbox') content = (
       <InboxPage
         key={activeWorkspaceId}

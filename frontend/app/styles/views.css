@@ -1010,7 +1010,9 @@
   --r-md:var(--r); --font-mono:var(--mono); --font-display:var(--sans);
   --z-dropdown:var(--z-drop); --ease-out:var(--ease);
 }
-.hidden{ display:none !important; }
+/* .auic guard: Tailwind's `hidden md:block` idiom in the AI-chat port must not be
+   nuked by this legacy !important utility (it hid the chat thread sidebar). */
+.hidden:where(:not(.auic, .auic *)){ display:none !important; }
 
 /* ---- integration: left panel in the subnav, toolbar + surface in the view ---- */
 /* normal width by default (like every section); widens only while scheduling/comparing */

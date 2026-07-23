@@ -152,6 +152,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
 
   const [scraped, setScraped] = useState(null);
   const [scrapedLoading, setScrapedLoading] = useState(false);
+  // Scrapes tab filters — Kind (item.type) + Sentiment, multi-select like the node filters.
+  const [scrapeFilters, setScrapeFilters] = useState({ kind: [], sentiment: [] });
 
   const [selected, setSelected] = useState(null);
   // URL deep-link: open a node drawer from /data/:nodeId (one-shot); report the open node UP.
@@ -251,12 +253,14 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   const scrapedFiltered = useMemo(() => {
     let items = scraped?.items || [];
     if (scrapeTarget) items = items.filter((it) => hostOf(it._url) === scrapeTarget);
+    if (scrapeFilters.kind.length) items = items.filter((it) => scrapeFilters.kind.includes((it.type || 'record').toLowerCase()));
+    if (scrapeFilters.sentiment.length) items = items.filter((it) => scrapeFilters.sentiment.includes((it.sentiment || '').toLowerCase()));
     if (searchQ) {
       const q = searchQ.toLowerCase();
       items = items.filter((it) => `${it.title || ''} ${it.text || ''} ${it._url || ''}`.toLowerCase().includes(q));
     }
     return items;
-  }, [scraped, scrapeTarget, searchQ]);
+  }, [scraped, scrapeTarget, scrapeFilters, searchQ]);
 
   const slugByName = useMemo(() => sourceSlugByName(facets, integName), [facets]);
 
@@ -390,6 +394,51 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     });
   });
 
+  // ── Scrapes filters — Kind + Sentiment as the same dropdown anatomy as the node filters.
+  // Counts are intersection-aware within the searched corpus (each group counts against the
+  // OTHER group's active picks, mirroring facetCountFor's behavior on the nodes side).
+  const toggleScrapeFilter = (key, value) => {
+    setScrapeFilters((prev) => {
+      const arr = prev[key] || [];
+      return { ...prev, [key]: arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value] };
+    });
+    setPage(1);
+  };
+  const clearScrapeFilters = () => { setScrapeFilters({ kind: [], sentiment: [] }); setSearchInput(''); setPage(1); };
+  const scrapeFilterRows = useMemo(() => {
+    let base = scraped?.items || [];
+    if (searchQ) {
+      const q = searchQ.toLowerCase();
+      base = base.filter((it) => `${it.title || ''} ${it.text || ''} ${it._url || ''}`.toLowerCase().includes(q));
+    }
+    const countBy = (items, get) => {
+      const m = new Map();
+      for (const it of items) { const v = get(it); if (v) m.set(v, (m.get(v) || 0) + 1); }
+      return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    };
+    const kindOf = (it) => (it.type || 'record').toLowerCase();
+    const sentOf = (it) => (it.sentiment || '').toLowerCase();
+    const kindBase = scrapeFilters.sentiment.length ? base.filter((it) => scrapeFilters.sentiment.includes(sentOf(it))) : base;
+    const sentBase = scrapeFilters.kind.length ? base.filter((it) => scrapeFilters.kind.includes(kindOf(it))) : base;
+    return [
+      {
+        key: 'kind', label: 'Kind', multi: true, emptyLabel: 'All kinds',
+        value: scrapeFilters.kind,
+        onChange: (v) => toggleScrapeFilter('kind', v),
+        onClear: () => { setScrapeFilters((prev) => ({ ...prev, kind: [] })); setPage(1); },
+        options: countBy(kindBase, kindOf).map(([v, n]) => ({ value: v, label: titleCase(v), count: n })),
+      },
+      {
+        key: 'sentiment', label: 'Sentiment', multi: true, emptyLabel: 'All sentiments',
+        value: scrapeFilters.sentiment,
+        onChange: (v) => toggleScrapeFilter('sentiment', v),
+        onClear: () => { setScrapeFilters((prev) => ({ ...prev, sentiment: [] })); setPage(1); },
+        options: countBy(sentBase, sentOf).map(([v, n]) => ({ value: v, label: titleCase(v), count: n })),
+      },
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scraped, searchQ, scrapeFilters]);
+
   /* The header is shared by ALL THREE views (2026-07-21). It used to live only inside the table
      branch, so switching to the Validation graph took the Nodes/Graph/Scrapes switch, Sort, Filter
      and Export off screen with no way back except the browser. Extracted so the graph renders
@@ -397,7 +446,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   const dataHeader = (
             <div className="phead">
               <div className="phead__title">
-                <div className="eyebrow">{isNodeSection ? 'KNOWLEDGE GRAPH' : 'WEB SCRAPES'}</div>
+                {/* The KNOWLEDGE GRAPH / WEB SCRAPES eyebrow and the scrapes strapline
+                    ("External web crawls · <query> · persisted…") were removed 2026-07-23 —
+                    the segmented control already names the view; both tabs keep just a count. */}
                 <h1>Data</h1>
                 {isNodeSection ? (
                   <div className="phead__sub">
@@ -410,10 +461,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                   </div>
                 ) : (
                   <div className="phead__sub">
-                    <span>External web crawls</span>
-                    {scraped?.query && <span>· &ldquo;{scraped.query}&rdquo;</span>}
-                    {scraped?.source === 'knowledge_graph' && <span>· persisted in this workspace</span>}
-                    {scraped?.runCount > 1 && <span>· {fmtNum(scraped.runCount)} runs</span>}
+                    <span className="num">{fmtNum(scrapedCount)}</span>
+                    <span>scraped record{scrapedCount === 1 ? '' : 's'}</span>
                   </div>
                 )}
               </div>
@@ -428,6 +477,9 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                     { value: 'scrapes', label: 'Scrapes', icon: 'layers' },
                   ]}
                 />
+                {/* One fixed anatomy across all three tabs: Segmented · [Sort | Refresh] ·
+                    Filter · Export. Sort exists only for Nodes; Scrapes puts Refresh in that
+                    same slot; Filter + Export never move. */}
                 {sectionTab === 'nodes' && (
                   <Select
                     sm
@@ -438,13 +490,14 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                     aria-label="Sort"
                   />
                 )}
-                {isNodeSection && (
-                  <SectionFilter
-                    ariaLabel="Filter data"
-                    rows={dataFilterRows}
-                    onReset={clearPmFilters}
-                  />
+                {sectionTab === 'scrapes' && (
+                  <Button icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
                 )}
+                <SectionFilter
+                  ariaLabel="Filter data"
+                  rows={isNodeSection ? dataFilterRows : scrapeFilterRows}
+                  onReset={isNodeSection ? clearPmFilters : clearScrapeFilters}
+                />
                 <Button icon="upload"
                   title={`Export ${total.toLocaleString()} ${isNodeSection ? 'node' : 'scrape'}${total === 1 ? '' : 's'} — narrow with filters first, then export exactly that set (up to 5,000 rows)`}
                   onClick={(e) => {
@@ -452,9 +505,6 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                     const cols = isNodeSection ? DATA_EXPORT_COLUMNS : columnsFromRows(rows, ['__raw']);
                     openExportMenu(e.currentTarget, exportMenuItems(() => rows, cols, isNodeSection ? 'atmos-data' : 'atmos-scrapes'));
                   }}>Export</Button>
-                {sectionTab === 'scrapes' && (
-                  <Button variant="accent" pill icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
-                )}
               </div>
             </div>
   );
@@ -571,7 +621,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                   selected={scrapedSel}
                   onOpen={(it) => { setScrapedSel(it); setSelected(null); }}
                   empty={!scrapedLoading && scrapedFiltered.length === 0}
-                  hasFilters={!!scrapeTarget || !!searchQ}
+                  hasFilters={!!scrapeTarget || !!searchQ || scrapeFilters.kind.length > 0 || scrapeFilters.sentiment.length > 0}
                   hasAny={(scraped?.items?.length || 0) > 0}
                 />
               )}
@@ -594,9 +644,12 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
 
       {/* modal Drawer is for the TABLE view only — the graph view uses its own embedded side panel
           (a modal scrim over the graph was blurring it + blocking clicks/drag). */}
+      {/* Data detail drawers FLOAT (2026-07-23): detached from the screen edges with breathing
+          room top/right/bottom and all four corners rounded (the Drawer's built-in variant). */}
       {selected && !isGraphView && (
         <Drawer
           open
+          floating
           onClose={closeDetail}
           eyebrow={detailKind(detail, detailLoading)}
           title={cleanLabel(detail?.node?.label || detail?.label) || (detailLoading ? 'Loading…' : 'Record')}
@@ -607,6 +660,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
       {scrapedSel && (
         <Drawer
           open
+          floating
           onClose={() => setScrapedSel(null)}
           eyebrow={`SCRAPED SOURCE${scrapedSel.type ? ` · ${titleCase(scrapedSel.type).toUpperCase()}` : ''}`}
           title={scrapedSel.title || hostOf(scrapedSel._url) || 'Scraped item'}
@@ -636,14 +690,14 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
       <table className="tbl tbl--flush" style={{ marginTop: 2 }}>
         <thead>
           <tr>
-            <th>Node</th><th>Type</th><th>Source</th><th>Stream</th><th>Lane</th>
+            <th>Node</th><th>Type</th><th>Source</th><th>Stream</th>
             <th>Connections</th><th>Updated</th>
           </tr>
         </thead>
         <tbody>
           {loading && rows.length === 0
             ? Array.from({ length: 8 }).map((_, i) => (
-              <tr key={i}><td colSpan={7}><div className="skel" style={{ height: 14 }} /></td></tr>
+              <tr key={i}><td colSpan={6}><div className="skel" style={{ height: 14 }} /></td></tr>
             ))
             : rows.map((n) => {
               const ty = pmTypeMeta(n.pmType);
@@ -674,7 +728,6 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                     ) : <span className="faint">—</span>}
                   </td>
                   <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.stream || '—'}</td>
-                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{n.route || '—'}</td>
                   <td className="td-num muted">{fmtNum(n.pmConns)}</td>
                   <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{fmtWhen(n.created_at) || '—'}</td>
                 </tr>
@@ -780,6 +833,17 @@ function ScrapedTable({ rows, loading, selected, onOpen, empty, hasFilters, hasA
 }
 
 /* ── scraped item detail drawer body (rides inside the atmos Drawer) ── */
+// Meta was referenced here but never defined/imported (NodeDetailBody keeps its own private copy)
+// — opening a scraped record CRASHED the tree with a ReferenceError. Same tiny k/v block.
+function Meta({ k, v }) {
+  return (
+    <div className="col gap1">
+      <span className="metric__label">{k}</span>
+      <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{v}</span>
+    </div>
+  );
+}
+
 function ScrapedDrawerBody({ item }) {
   const host = hostOf(item._url);
   return (

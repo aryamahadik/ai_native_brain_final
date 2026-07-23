@@ -11520,9 +11520,11 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     text-transform: none;
     letter-spacing: -.01em;
     color: var(--text-strong);
-    padding: 12px 10px 11px;
+    padding: 10px 10px 9px;
 }
-.iv-panel__body .ini-tbl tbody td { font-size: var(--t-body); padding: 15px 10px; }
+/* 9px vertical (was 15px) — with the two-line name cell that lands rows at ~58px, the same
+   register as the Team roster and the .tbl tables (Reports), instead of ~70px outlier rows. */
+.iv-panel__body .ini-tbl tbody td { font-size: var(--t-body); padding: 9px 10px; }
 /* Panel title — the PLATFORM h1 (34px / weight 500 / -.032em from atmosphor.css), NOT a
    bespoke cut. The old 27px/700 override made Initiatives the one section whose title
    rendered in a different voice than Data/Reports/Team. */
