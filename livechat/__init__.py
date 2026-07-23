@@ -1,7 +1,7 @@
 """livechat — Discord-style real-time team chat, per-workspace, on ArcadeDB + WebSockets.
 
-The workspace is the "server" (guild): a default public #general channel, admin-created public
-or private channels organized in categories, plus 1:1 DMs and group DMs. Live delivery is a native
+The workspace is the "server" (guild): admin-created public or private channels organized in
+categories (a new workspace starts with none), plus 1:1 DMs and group DMs. Live delivery is a native
 in-process WebSocket fan-out (livechat.realtime); message bodies are encrypted AT REST
 (livechat.crypto); 1:1 DMs can opt into true END-TO-END encryption (the server stores only
 client ciphertext). An optional Matrix/Tuwunel adapter (livechat.matrix_adapter) federates rooms

@@ -1,13 +1,13 @@
 // Act → Board — ported to the atmos-react reference ActBoardView. One column per STAGE of the selected
 // workflow (its FLOW_COLUMNS), grouped by our task `status`. Cards match the reference kb-card exactly
-// (ID · type chip · flag/block · title · labels · priority tag · est · move-to menu). Wired to our live
+// (ID · type chip · flag/block · title · labels · priority tag · est · due · move-to menu). Wired to our live
 // backend: a card move calls transitionTask(id, targetStatus); tech's git-driven columns stay auto
 // (locked, system-advanced) — dropping onto them is guarded like before.
 import React, { useMemo, useState } from 'react';
 import { toast } from '@/lib/notify';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
-  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow, ActAvatar,
+  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow, ActAvatar, fmtDate, cardDesc,
 } from './util';
 import { Icon, useMenu } from '@/components/atmos-ui';
 
@@ -48,6 +48,8 @@ function GateBadge({ t }) {
 const isBug = (t) => t.kind === 'subbug';
 const isBlocked = (t) => (t.blocked_by || []).length > 0
   || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress');
+// due date — the scheduled end (or the done day), same source the My Tasks board card shows.
+const dueOf = (t) => fmtDate((t.sched && t.sched.ends_at) || t.done_day || '');
 
 // board sort — by phase, then priority, then id (reference compareTickets).
 const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -188,6 +190,8 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
 export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart, onDragEnd, onMoveMenu }) {
   const bug = isBug(t);
   const openBugs = childrenOf(t.id, tree).filter((k) => k.kind === 'subbug' && !isClosed(k)).length;
+  const due = dueOf(t);
+  const desc = cardDesc(t);
   return (
     <div className={`kcard act-card ${dragging ? 'is-drag' : ''}`} data-card={t.id} draggable={draggable}
       onDragStart={(e) => { try { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* ignore */ } onDragStart && onDragStart(); }}
@@ -206,11 +210,14 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         </button>
       </div>
       <div className={`act-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
+      {/* the DEFINITION — the task's description, clamped to two quiet lines */}
+      {desc && <div className="kcard__desc">{desc}</div>}
       {(t.labels || []).length > 0 && <div className="act-card__labels"><ActLabels labels={t.labels} /></div>}
       {/* FOOT — metadata on the left, the assignee's avatar in the bottom-right corner. */}
       <div className="act-card__foot">
         <ActPrioTag priority={t.priority} />
         {t.dev_hours ? <span className="act-card__est"><Icon name="clock" size={10} />{t.dev_hours}h</span> : null}
+        {due ? <span className="act-card__due" title={`Due · ${due}`}>{due}</span> : null}
         {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
         <GateBadge t={t} />
         <span className="grow" />

@@ -12,7 +12,6 @@
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
-    Roboto,
     sans-serif;
 }
 .app-error__inner {
@@ -27,7 +26,7 @@
   margin: 0 0 20px;
 }
 .app-error__title {
-  font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-weight: 400;
   font-size: clamp(36px, 5vw, 60px);
   letter-spacing: -0.02em;

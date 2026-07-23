@@ -34,7 +34,7 @@ performance cost) or host it on a CDN and point the `<source>` at that URL.
 
 The nav and footer are ported by hand from the Vernais site's `SiteNav` and
 `Footer` components so the two properties read as one family: same glass bar,
-same 56px height, same Instrument Serif wordmark, same black footer. Because
+same 56px height, same Inter wordmark, same black footer. Because
 this is a separate deploy with no shared bundle, the values are copied rather
 than imported. **If the Vernais chrome changes, mirror it here.**
 

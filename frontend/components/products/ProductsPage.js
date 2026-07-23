@@ -560,7 +560,10 @@ function OverviewTab({ product, artKind, stats, onOpenInitiative }) {
   );
 }
 
-/* ── Settings — feature nav (General · Signal sources · Members · Danger) + panes ── */
+/* ── Settings — ONE scrollable column (General · Signal sources · Danger zone).
+   The old left feature-nav rail is gone (section rails were removed platform-wide);
+   the panes now stack as full-width section blocks in the order the rail listed,
+   each on its own .set-sec / danger card — same structure as the Settings hub panes. ── */
 function PaneHead({ title, sub }) {
   return (
     <div className="pset-head">
@@ -571,36 +574,14 @@ function PaneHead({ title, sub }) {
 }
 
 function SettingsTab({ product, code, team, onNavigate, onDelete, onProductUpdated, can = () => false }) {
-  const [pane, setPane] = useState('general');
-  // No Members pane: a product has no membership of its own — `owner` is a single free-text name and
-  // there is no product-scoped roster anywhere in the API. The pane used to mirror the whole workspace
+  // No Members section: a product has no membership of its own — `owner` is a single free-text name and
+  // there is no product-scoped roster anywhere in the API. The section used to mirror the whole workspace
   // team, which read as product access it never was. Membership is managed in Team / Settings.
-  const PANES = [
-    { value: 'general', label: 'General',        icon: 'settings' },
-    { value: 'sources', label: 'Signal sources', icon: 'bolt',     badge: Object.keys(product.integrations || {}).length || undefined },
-    { value: 'danger',  label: 'Danger zone',    icon: 'flag',     danger: true },
-  ];
   return (
-    <div className="psettings">
-      <nav className="pset-nav">
-        <div className="pset-nav__group">Product settings</div>
-        {PANES.map((p) => (
-          <button
-            key={p.value}
-            className={`pset-item${pane === p.value ? ' pset-item--active' : ''}${p.danger ? ' pset-item--danger' : ''}`}
-            onClick={() => setPane(p.value)}
-          >
-            <Icon name={p.icon} size={16} />
-            <span className="pset-item__t">{p.label}</span>
-            {p.badge != null ? <span className="pset-item__badge">{p.badge}</span> : null}
-          </button>
-        ))}
-      </nav>
-      <div className="pset-main">
-        {pane === 'general'   && <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />}
-        {pane === 'sources'   && <SourcesPane product={product} onNavigate={onNavigate} can={can} />}
-        {pane === 'danger'    && <DangerPane product={product} onDelete={onDelete} />}
-      </div>
+    <div className="pset-col">
+      <GeneralPane product={product} code={code} team={team} onProductUpdated={onProductUpdated} />
+      <SourcesPane product={product} onNavigate={onNavigate} can={can} />
+      <DangerPane product={product} onDelete={onDelete} />
     </div>
   );
 }
@@ -691,7 +672,8 @@ function SourcesPane({ product, onNavigate, can = () => false }) {
     <div className="col gap4">
       <PaneHead title="Signal sources" sub="Connected integrations feeding signals into this product. Coverage is managed on each integration." />
       <div className="set-sec">
-        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Connected</h3></div>
+        {/* the count used to be the rail badge — it lives on the section head now */}
+        <div className="set-sec__head"><h3 style={{ fontSize: 'var(--t-subtitle)' }}>Connected{entries.length ? <span className="faint mono" style={{ fontSize: 'var(--t-xs)', marginLeft: 8 }}>{entries.length}</span> : null}</h3></div>
         {entries.length === 0 ? (
           <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '10px 0' }}>No integrations cover this product yet.</div>
         ) : entries.map(([slug, stv]) => (

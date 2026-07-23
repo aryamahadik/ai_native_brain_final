@@ -2,7 +2,7 @@
 /* DOCUMENTATION · /docs · premium editorial docs                 */
 /* Full-bleed serif hero + light 3-pane docs body                 */
 /* (nav · article · on-this-page). Shares the site design language:*/
-/* Instrument Serif / Cormorant display, Inter body, warm palette, */
+/* Inter display + body, warm palette,                             */
 /* rationed blue accent, hairlines, reveal-on-scroll. Scoped to    */
 /* .docs-root.                                                     */
 /* ============================================================= */
@@ -17,11 +17,11 @@
      so its TOTAL must be 1384 to center on the same line and share content edges. */
   --container:1384px; --side-w:222px; --toc-w:198px; --measure:720px;
   --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
-  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
-  --display:"Instrument Serif",Georgia,"Times New Roman",serif;
-  --hero-display:"Cormorant Garamond","Martina Plantijn",Georgia,"Times New Roman",serif;
-  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --serif:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --display:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --hero-display:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   scroll-behavior:smooth; scroll-padding-top:var(--stick);
 }
 .docs-root *, .docs-root *::before, .docs-root *::after {box-sizing:border-box}

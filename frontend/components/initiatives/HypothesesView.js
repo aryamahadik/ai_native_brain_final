@@ -1576,23 +1576,26 @@ function HypDetail({
       <div className="detail-grid">
         {/* ── LEFT main ── */}
         <div className="col" style={{ gap: 0 }}>
-          {/* hypothesis header */}
-          <div className="detail-hero">
-            <div className="tag-group" style={{ marginBottom: 11 }}>
-              <Chip mono>{h.human_id || h.id}</Chip>
-              <span className="chip chip--mono" style={{ color: statusBadge.color, borderColor: statusBadge.color }}>
+          {/* hypothesis header — the header-card grammar: accent code → status with its
+              dot → quiet uppercase flags, then the statement as the display line (the old
+              version was five boxed pills shouting over the text) */}
+          <div className="detail-hero iv-hero">
+            <div className="iv-hero-eyerow">
+              <span className="iv-hero-code">{h.human_id || h.id}</span>
+              <span className="iv-hero-sep" aria-hidden="true" />
+              <span className="iv-hero-status" style={{ color: statusBadge.color }}>
                 <span className="dot" style={{ background: statusBadge.color }} />
-                {statusBadge.label.toUpperCase()}
+                {statusBadge.label}
               </span>
               {h.anchored && (
-                <Chip accent mono>
-                  <Icon name="target" size={11} /> ANCHORED
-                </Chip>
+                <span className="iv-hero-flag iv-hero-flag--accent">
+                  <Icon name="target" size={11} /> Anchored
+                </span>
               )}
-              {h.provisional && <Chip mono>REQUIRES HUMAN ANCHOR</Chip>}
-              {h.origin === "investigation" && <Chip mono>FROM INVESTIGATION</Chip>}
+              {h.provisional && <span className="iv-hero-flag iv-hero-flag--warn">Requires human anchor</span>}
+              {h.origin === "investigation" && <span className="iv-hero-flag">From investigation</span>}
             </div>
-            <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{h.statement}</h2>
+            <h2 className="iv-hero-t">{h.statement}</h2>
           </div>
 
           <div className="block-card">

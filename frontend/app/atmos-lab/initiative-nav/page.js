@@ -164,6 +164,107 @@ export default function InitiativeNavPreview() {
               <Case title="SHIPPED · every phase complete" stageIdx={4} complete initial="Measure" />
 
               <section style={{ marginBottom: 34 }}>
+                <div className="eyebrow" style={{ marginBottom: 10 }}>METRIC STRIP · one divided panel</div>
+                <div className="iv-ov-metrics">
+                  <div className="iv-ov-metric iv-ov-metric--ns">
+                    <span className="iv-ov-metric-role">North star</span>
+                    <span className="iv-ov-metric-name">Add-to-Cart to Purchase Conversion Rate</span>
+                    <span className="iv-ov-metric-row">
+                      <span className="iv-ov-metric-v">38.2%</span>
+                      <span className="iv-ov-metric-d iv-ov-metric-d--bad">-12.5pp<i>vs prior</i></span>
+                    </span>
+                  </div>
+                  <div className="iv-ov-metric">
+                    <span className="iv-ov-metric-role">Supporting</span>
+                    <span className="iv-ov-metric-name">Add-to-Cart to View Product Rate</span>
+                    <span className="iv-ov-metric-row">
+                      <span className="iv-ov-metric-v">64%</span>
+                      <span className="iv-ov-metric-d iv-ov-metric-d--good">+2.3pp<i>vs prior</i></span>
+                    </span>
+                  </div>
+                  <div className="iv-ov-metric">
+                    <span className="iv-ov-metric-role">Supporting</span>
+                    <span className="iv-ov-metric-name">Purchase to View Product Rate</span>
+                    <span className="iv-ov-metric-row">
+                      <span className="iv-ov-metric-v">21%</span>
+                      <span className="iv-ov-metric-d iv-ov-metric-d--neutral">0.0pp<i>vs prior</i></span>
+                    </span>
+                  </div>
+                  <div className="iv-ov-metric iv-ov-metric--ext iv-ov-metric--empty">
+                    <span className="iv-ov-metric-role">External</span>
+                    <span className="iv-ov-metric-name">Negative external mentions</span>
+                    <span className="iv-ov-metric-row">
+                      <span className="iv-ov-metric-v">—</span>
+                      <span className="iv-ov-metric-sub">Awaiting external data</span>
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <section style={{ marginBottom: 34 }}>
+                <div className="eyebrow" style={{ marginBottom: 10 }}>AI PROBLEM STATEMENT + DETAIL HERO</div>
+                <section className="iv-idps">
+                  <div className="iv-idps-top"><span className="iv-id-eyebrow2">AI PROBLEM STATEMENT</span></div>
+                  <p className="iv-idps-lead">Introduced a defect in the promo-code validation step at checkout that causes PromoValidationError and silently rejects valid promo codes</p>
+                  <div className="iv-idps-meta">
+                    <span className="iv-idps-mi"><span className="iv-idps-ml">Who</span> The release engineering team responsible for the v2.2.1v release</span>
+                    <span className="iv-idps-mi"><span className="iv-idps-ml">When</span> Starting with the v2.2.1v release on May 16, 2026</span>
+                    <span className="iv-idps-mi"><span className="iv-idps-ml">Impact</span> Checkout abandonment, reducing successful checkouts and revenue</span>
+                  </div>
+                  <div className="iv-idps-foot"><Icon name="spark" size={11} /> Synthesized from <b>96</b> signals across <b>12</b> sources</div>
+                </section>
+                <div style={{ height: 14 }} />
+                <div className="detail-hero iv-hero">
+                  <div className="iv-hero-eyerow">
+                    <span className="iv-hero-code">IN-5-H1</span>
+                    <span className="iv-hero-sep" aria-hidden="true" />
+                    <span className="iv-hero-status" style={{ color: 'var(--accent)' }}><span className="dot" style={{ background: 'var(--accent)' }} />Leading</span>
+                    <span className="iv-hero-flag iv-hero-flag--accent"><Icon name="target" size={11} /> Anchored</span>
+                    <span className="iv-hero-flag">From investigation</span>
+                  </div>
+                  <h2 className="iv-hero-t">The v2.2.1v release introduced a defect in the promo-code validation step at checkout that throws a PromoValidationError and silently rejects valid promo codes, causing users to abandon checkout.</h2>
+                </div>
+              </section>
+
+              <section style={{ marginBottom: 34 }}>
+                <div className="eyebrow" style={{ marginBottom: 10 }}>RAIL CARDS · flow + team + signal summary</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '300px 300px', gap: 14, alignItems: 'start' }}>
+                  <div className="iv-ov-rail-card iv-ov-rail-combined">
+                    <div className="iv-ov-rail-group">
+                      <span className="iv-eyebrow">THE FLOW SO FAR</span>
+                      <div className="iv-ov-stats">
+                        <div className="iv-ov-stat iv-datalink"><span className="iv-ov-stat-l">Signals <Icon name="arrowR" size={10} /></span><span className="iv-ov-stat-v">96</span></div>
+                        <div className="iv-ov-stat iv-datalink"><span className="iv-ov-stat-l">Events measured <Icon name="arrowR" size={10} /></span><span className="iv-ov-stat-v">576</span></div>
+                        <div className="iv-ov-stat"><span className="iv-ov-stat-l">Hypotheses <Icon name="arrowR" size={10} /></span><span className="iv-ov-stat-v">4</span></div>
+                        <div className="iv-ov-stat"><span className="iv-ov-stat-l">Correlations <Icon name="arrowR" size={10} /></span><span className="iv-ov-stat-v">0</span></div>
+                        <div className="iv-ov-stat"><span className="iv-ov-stat-l">Solutions <Icon name="arrowR" size={10} /></span><span className="iv-ov-stat-v">4</span></div>
+                      </div>
+                    </div>
+                    <div className="iv-ov-rail-group">
+                      <span className="iv-eyebrow">TEAM</span>
+                      <div className="iv-ov-person">
+                        <span className="iv-ov-person-lbl">Owner</span>
+                        <span className="iv-ov-person-row"><FakeAvatar name="Platform Admin" size={24} /><span>Platform Admin</span></span>
+                      </div>
+                      <div className="iv-ov-person">
+                        <span className="iv-ov-person-lbl">Reporter</span>
+                        <span className="iv-ov-person-row"><FakeAvatar name="Platform Admin" size={24} /><span>Platform Admin</span></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="iv-idrail-card">
+                    <span className="iv-id-eyebrow2">SIGNAL SUMMARY</span>
+                    <div className="iv-idstats-grid">
+                      <div className="iv-idstat-cell iv-datalink"><span className="iv-idstat-cell-l">Captured</span><span className="iv-idstat-cell-v">96</span></div>
+                      <div className="iv-idstat-cell iv-datalink"><span className="iv-idstat-cell-l">Clusters</span><span className="iv-idstat-cell-v">3</span></div>
+                      <div className="iv-idstat-cell iv-datalink"><span className="iv-idstat-cell-l">→ Validate</span><span className="iv-idstat-cell-v">3</span></div>
+                      <div className="iv-idstat-cell"><span className="iv-idstat-cell-l">Statements</span><span className="iv-idstat-cell-v">0</span></div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section style={{ marginBottom: 34 }}>
                 <div className="eyebrow" style={{ marginBottom: 10 }}>ARCMETER · segmented confidence meter</div>
                 <div style={{ display: 'flex', gap: 40, alignItems: 'flex-start', background: 'var(--over)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', padding: 22 }}>
                   <div style={{ textAlign: 'center' }}>

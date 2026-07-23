@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getMyTasks } from '@/lib/actApi';
 import { teamApi } from '@/lib/teamApi';
-import { FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate } from '@/components/act/util';
+import { FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, ActAvatar, fmtDate, cardDesc } from '@/components/act/util';
 import {
   SegmentedControl, Icon,
   Skeleton, Button, EmptyState,
@@ -165,6 +165,8 @@ export default function MyTasksPage({ onOpenTask }) {
           {group !== 'ini' && <><span className="grow" /><IniChip id={t.initiative_id} /></>}
         </div>
         <div className={`mt-tcard__t ${isDone(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
+        {/* the DEFINITION — the task's description, clamped to two quiet lines (parity with the Act board) */}
+        {cardDesc(t) ? <div className="kcard__desc">{cardDesc(t)}</div> : null}
         {t.label ? <div className="mt-tcard__labels"><span className="lbl">{t.label}</span></div> : null}
         <div className="mt-tcard__foot">
           <PrioTag t={t} />

@@ -142,12 +142,6 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   color: var(--text-strong, var(--text)); letter-spacing: -.005em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38%;
 }
-/* "Not joined yet" — the green room looks enough like the call that it must say so */
-.mtg-overlay .mtg-hd-state {
-  flex: none; font-size: var(--t-2xs); color: var(--text-3);
-  letter-spacing: .04em; text-transform: uppercase;
-  padding-left: 9px; border-left: 1px solid var(--hairline);
-}
 .mtg-overlay .mtg-hd-count {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
   color: var(--text-2); font-size: var(--t-2xs);
@@ -455,7 +449,6 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay--min .mtg-hd { min-height: 30px; padding: 0 3px 0 8px; }
 .mtg-overlay--min .mtg-hd-title { font-size: var(--t-2xs); max-width: 52%; }
 .mtg-overlay--min .mtg-hd-count,
-.mtg-overlay--min .mtg-hd-state,
 .mtg-overlay--min .mtg-rec-pill,
 .mtg-overlay--min .mtg-share-pill,
 .mtg-overlay--min .mtg-ctlbar,
@@ -481,16 +474,54 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-rz--sw { bottom: -4px; left: -4px; width: 16px; height: 16px; cursor: nesw-resize; }
 
 /* ── pre-join (green room) ────────────────────────────────────────────────────
+   A CENTERED FULL-PANE MODAL, not the call's floating window. It used to mount in
+   the call's persisted rect (min 460×340), so it opened at whatever size the last
+   call was shrunk to — the centered side column then overflowed BOTH ends of the
+   overflow:hidden frame (title clipped at the top, Join at the bottom). Now the
+   overlay is modal (dim + blur, like --max) and the shell is a generous fixed-ratio
+   card; the video preview gets real height by construction, not by luck.
+
    Two columns: the device CHECK on the left (preview + the toggles that change it +
    the level meter that proves the mic works), and the DECISION on the right (what
    this meeting is, which devices you'll use, Join). */
+.atmos-ui.mtg-overlay--pre {
+  pointer-events: auto;
+  display: flex; align-items: center; justify-content: center;
+  padding: clamp(12px, 3vh, 32px);
+  background: color-mix(in srgb, #0b0805 72%, transparent);
+  backdrop-filter: blur(8px);
+}
+.mtg-overlay .mtg-pre-shell {
+  position: relative;
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(1120px, 100%); height: min(680px, 100%);
+  background: var(--over);
+  border: 1px solid var(--frame);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  color: var(--text);
+  /* same container the call window declares, so the ≤660px stacking rules below
+     serve BOTH surfaces — the shell simply never gets that narrow on desktop */
+  container-type: inline-size;
+  container-name: mtgwin;
+}
+/* the way out — its own ground (it sits over the white column in row mode and over
+   live video in the stacked one, so it cannot rely on either surface for contrast) */
+.mtg-overlay .mtg-pre-x {
+  position: absolute; top: 12px; right: 12px; z-index: 6;
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: var(--over); color: var(--text-2); cursor: pointer;
+  transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease, border-color var(--d1, .16s) ease;
+}
+.mtg-overlay .mtg-pre-x:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 .mtg-overlay .mtg-pre {
-  display: flex; flex: 1; min-height: 0; gap: 16px; padding: 16px;
+  display: flex; flex: 1; min-height: 0; gap: 24px; padding: 24px;
   background: var(--over);
 }
-.mtg-overlay .mtg-pre-stage { flex: 1.35; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+.mtg-overlay .mtg-pre-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .mtg-overlay .mtg-pre-video {
-  position: relative; flex: 1; min-height: 170px; border-radius: var(--r); overflow: hidden;
+  position: relative; flex: 1; min-height: 220px; border-radius: var(--r); overflow: hidden;
   background: var(--mtg-stage); border: 1px solid var(--mtg-tile-edge);
   display: flex; align-items: center; justify-content: center;
 }
@@ -531,9 +562,18 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-pre-meter-track i.is-lit { background: var(--accent); }
 .mtg-overlay .mtg-pre-meter-lbl { flex: none; white-space: nowrap; }
 
+/* FIXED width, not a flex ratio: the decision column is a form — it reads at one
+   size; every extra pixel belongs to the preview. Vertical centering is done with
+   auto margins on the end children, NOT justify-content:center — a centered flex
+   column that outgrows its box overflows BOTH ends (the exact old clipping bug),
+   while auto margins collapse to 0 on overflow and the column just scrolls. */
 .mtg-overlay .mtg-pre-side {
-  flex: 1; min-width: 250px; display: flex; flex-direction: column; gap: 14px; justify-content: center;
+  flex: none; width: 348px; min-width: 0;
+  display: flex; flex-direction: column; gap: 14px;
+  min-height: 0; overflow-y: auto;
 }
+.mtg-overlay .mtg-pre-side > :first-child { margin-top: auto; }
+.mtg-overlay .mtg-pre-side > :last-child { margin-bottom: auto; }
 .mtg-overlay .mtg-pre-head { display: flex; flex-direction: column; gap: 4px; }
 .mtg-overlay .mtg-pre-eyebrow {
   font-size: var(--t-2xs); font-weight: 620; letter-spacing: .07em; text-transform: uppercase;
@@ -560,12 +600,10 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   color: var(--text-3);
 }
 .mtg-overlay .mtg-pre-field > span svg { flex: none; }
-.mtg-overlay .mtg-pre-field select {
-  height: 30px; padding: 0 8px; border-radius: var(--r-sm); font: inherit; font-size: var(--t-sm);
-  background: var(--field, var(--over)); color: var(--text); border: 1px solid var(--border);
-  max-width: 100%;
-}
-.mtg-overlay .mtg-pre-field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
+/* the picker is atmos-ui `Select` — a `.dd` BUTTON that opens the Menu popover (native
+   <select> is banned app-wide, so a `select` rule here would be dead CSS, and was). The
+   `.dd` look comes from atmosphor.css; this only makes it fill the field column. */
+.mtg-overlay .mtg-pre-field .dd { width: 100%; }
 
 .mtg-overlay .mtg-pre-err {
   font-size: var(--t-xs); color: var(--danger); line-height: 1.5;
@@ -574,7 +612,7 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-pre-actions { display: flex; align-items: center; gap: 8px; }
 .mtg-overlay .mtg-pre-join {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-  height: 34px; padding: 0 18px;
+  height: 36px; padding: 0 20px;
   border: 1px solid var(--accent); border-radius: var(--r-sm);
   background: var(--accent); color: var(--on-accent);
   font: inherit; font-size: var(--t-sm); font-weight: 620; cursor: pointer;
@@ -594,13 +632,16 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 /* a narrow window (not a narrow screen) stacks the green room and drops the control
    labels — the window is resizable, so viewport media queries alone never fire */
 @container mtgwin (max-width: 660px) {
-  .mtg-overlay .mtg-pre { flex-direction: column; gap: 12px; }
-  .mtg-overlay .mtg-pre-side { min-width: 0; justify-content: flex-start; gap: 11px; }
-  .mtg-overlay .mtg-pre-video { min-height: 150px; }
+  /* stacked green room: the WHOLE pane scrolls (one scroll context, not a nested
+     one), the preview keeps honest video proportions instead of flex-filling, and
+     the auto-margin centering is dropped — a stacked flow starts at the top */
+  .mtg-overlay .mtg-pre { flex-direction: column; gap: 14px; padding: 16px; overflow-y: auto; }
+  .mtg-overlay .mtg-pre-stage { flex: none; }
+  .mtg-overlay .mtg-pre-video { flex: none; aspect-ratio: 16 / 9; min-height: 0; max-height: 46vh; }
+  .mtg-overlay .mtg-pre-side { width: auto; gap: 12px; overflow: visible; }
+  .mtg-overlay .mtg-pre-side > :first-child { margin-top: 0; }
+  .mtg-overlay .mtg-pre-side > :last-child { margin-bottom: 0; }
   .mtg-overlay .mtg-chat { width: 244px; flex-basis: 244px; }
-}
-@container mtgwin (max-width: 560px) {
-  .mtg-overlay .mtg-hd-state { display: none; }
 }
 @container mtgbar (max-width: 560px) {
   .mtg-overlay .mtg-control { width: 42px; min-height: 38px; }
@@ -611,6 +652,9 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
     width: 100% !important; height: 100% !important; border-radius: 0; border: 0; }
   .mtg-rz { display: none; }
   .mtg-overlay .mtg-chat { position: absolute; inset: 44px 0 58px; width: auto; flex-basis: auto; z-index: 5; }
+  /* the green room goes edge-to-edge on a phone, like the call */
+  .atmos-ui.mtg-overlay--pre { padding: 0; }
+  .mtg-overlay .mtg-pre-shell { width: 100%; height: 100%; border-radius: 0; border: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mtg-overlay .mtg-spin { animation-duration: 2.4s; }

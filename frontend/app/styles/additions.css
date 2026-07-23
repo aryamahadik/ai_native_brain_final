@@ -349,10 +349,6 @@ html[data-theme="dark"] .cw-rec-badge,
   background:transparent !important; border-color:transparent !important; box-shadow:none !important;
 }
 
-/* P3a — collapsed sidebar nav: hover recolors the icon, no square fill box. */
-.side[data-collapsed="1"] .nav-item:hover{ background:transparent; }
-.side[data-collapsed="1"] .nav-item:hover .nav-item__icon{ color:var(--accent); }
-
 /* ═══ POPUP CORNERS — one soft radius for every floating surface ═══════════════
    Every popover / menu / dropdown / dialog / tooltip in the app curves the same
    amount. Individual components still set their own radius (and several already

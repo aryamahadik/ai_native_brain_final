@@ -1,7 +1,7 @@
 .nf-root {
   background: #000;
   color: #fff;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 .nf-root .nf {
   min-height: calc(100vh - 64px);
@@ -23,7 +23,7 @@
   margin: 0 0 20px;
 }
 .nf-root .nf-title {
-  font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-weight: 400;
   font-size: clamp(40px, 6vw, 76px);
   letter-spacing: -0.02em;

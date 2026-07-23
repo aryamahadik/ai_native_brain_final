@@ -202,7 +202,7 @@ export default function MasterPanel({
                 <button
                   key={item.id}
                   className={'nav-item' + (active ? ' nav-item--active' : '')}
-                  style={{ background: active ? undefined : 'transparent', border: 0, cursor: 'pointer', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { width: '100%' }) }}
+                  style={{ border: 0, cursor: 'pointer', ...(collapsed ? { justifyContent: 'center', padding: 0 } : { width: '100%' }) }}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onSectionChange(item.id)}
                   title={item.label}

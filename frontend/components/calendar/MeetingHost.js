@@ -11,7 +11,6 @@ import { createPortal } from 'react-dom';
 import { Icon } from '@/components/atmos-ui';
 import MeetingRoom from './MeetingRoom';
 import MeetingPreJoin from './MeetingPreJoin';
-import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
 import './meeting.css';
 import { joinMeeting, endMeeting } from '@/lib/meetingsApi';
 import { getPresence, setPresence } from '@/lib/presence';
@@ -21,11 +20,11 @@ export default function MeetingHost() {
   const [active, setActive] = useState(null);   // { eid, join, prefs } — connected room
   const [pre, setPre] = useState(null);         // { eid, join } — green room, not connected yet
   const busyRef = useRef(false);
-  const overlayRef = useRef(null);               // green-room root — scopes the Escape handler below
-  // The green room uses the SAME window manager as the call, so it opens at the SAME size/position the
-  // room will (both read the same persisted rect) — previously the pre-join was hardcoded full-screen and
-  // then visibly SHRANK into the floating window on join.
-  const win = useCallWindow();
+  // The green room is a CENTERED FULL-PANE MODAL, deliberately NOT the call's floating window. It used
+  // to mount inside the call's persisted rect (useCallWindow), so it opened at whatever size the last
+  // call was dragged to — a 460×340 window clipped the device column mid-title and could push Join
+  // outside the overflow:hidden frame entirely. Checking your camera is a focused, one-shot decision;
+  // it gets a proper screen. The CALL keeps the floating window (MeetingRoom owns its own useCallWindow).
   const prevPresenceRef = useRef(null);          // the status to restore when the meeting ends
 
   // While in a meeting, auto-switch the status to "In a call" — but ONLY from online/away/in_call. A user
@@ -68,53 +67,33 @@ export default function MeetingHost() {
   }, [active, pre]);
 
   // Escape backs out of the GREEN ROOM only (nothing is connected yet, so there is nothing to lose).
-  // It never closes a live call — leaving a meeting must stay a deliberate click. If the window is in
-  // native fullscreen the browser owns that first Escape, so we let it exit fullscreen instead.
-  //
-  // SCOPED TO THE OVERLAY when the window is FLOATING. In `normal` mode the overlay is
-  // pointer-events:none (meeting.css) so the whole app stays live underneath — an unscoped window
-  // listener meant an Escape aimed at an unrelated dropdown, modal or input silently discarded the
-  // green room. That is not a cheap mistake: /join already minted the token, which flips the meeting
-  // to `live` and notifies the audience, so the user has to rejoin after everyone was told it started.
-  // Maximized / fullscreen IS genuinely modal (pointer-events:auto + dim), so Escape works from
-  // anywhere there — including when focus has fallen back to <body> and contains() would say no.
+  // It never closes a live call — leaving a meeting must stay a deliberate click. The green room is a
+  // true modal now (pointer-events:auto + dim), so Escape works from anywhere — an open device-picker
+  // Menu still wins first: it closes itself in the capture phase with stopPropagation (Menu.js), so
+  // this bubble-phase listener never sees that keystroke. If the page is in native fullscreen the
+  // browser owns the first Escape; skip it so one keypress doesn't both exit and discard.
   useEffect(() => {
     if (!pre || active) return undefined;
-    const modal = win.mode === 'max' || win.isFull;
     const onKey = (e) => {
       if (e.key !== 'Escape' || document.fullscreenElement) return;
-      if (!modal && !overlayRef.current?.contains(e.target)) return;
       setPre(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pre, active, win.mode, win.isFull]);
+  }, [pre, active]);
 
   // ── green room (portaled to <body> so it escapes the `.app{zoom}` coordinate space, like the room) ──
   if (pre && !active) {
     return createPortal(
-      <div ref={overlayRef}
-           className={`atmos-ui mtg-overlay${win.mode === 'max' || win.isFull ? ' mtg-overlay--max' : ''}`}
-           role="dialog" aria-modal={win.mode === 'max' || win.isFull} aria-label="Join meeting">
-        <div className="mtg-room" ref={win.rootRef} style={win.frameStyle}>
-          <header className="mtg-hd" onPointerDown={win.startMove}>
-            <span className="mtg-hd-dotgrip" aria-hidden="true"><Icon name="dots" size={14} /></span>
-            <span className="mtg-hd-title">{pre.join.title || 'Meeting'}</span>
-            {/* say plainly that nothing is connected yet — the green room looks enough like the call
-                that people otherwise assume they are already in it */}
-            <span className="mtg-hd-state">Not joined yet</span>
-            <span className="grow" />
-            <div className="mtg-win" onPointerDown={(e) => e.stopPropagation()}>
-              <button type="button" className="mtg-winbtn" onClick={win.toggleMax}
-                      title={win.mode === 'max' ? 'Restore' : 'Maximize'} aria-label="Toggle maximize">
-                <span className={`mtg-gl ${win.mode === 'max' ? 'mtg-gl--restore' : 'mtg-gl--max'}`} />
-              </button>
-              <button type="button" className="mtg-winbtn mtg-winbtn--x" onClick={() => setPre(null)}
-                      title="Cancel" aria-label="Cancel joining the meeting">
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          </header>
+      <div className="atmos-ui mtg-overlay mtg-overlay--pre"
+           role="dialog" aria-modal="true" aria-label="Join meeting">
+        <div className="mtg-pre-shell">
+          {/* the one piece of chrome: a way out. The screen's own copy ("Ready to join" + title) says
+              plainly that nothing is connected yet, so there is no header bar to duplicate it. */}
+          <button type="button" className="mtg-pre-x" onClick={() => setPre(null)}
+                  title="Cancel" aria-label="Cancel joining the meeting">
+            <Icon name="x" size={15} />
+          </button>
           <MeetingPreJoin
             title={pre.join.title}
             name={pre.join.name}
@@ -126,9 +105,6 @@ export default function MeetingHost() {
             onCancel={() => setPre(null)}
             onJoin={(prefs) => { setActive({ eid: pre.eid, join: pre.join, prefs }); setPre(null); }}
           />
-          {win.mode === 'normal' && !win.isFull && RESIZE_EDGES.map((edge) => (
-            <span key={edge} className={`mtg-rz mtg-rz--${edge}`} onPointerDown={win.startResize(edge)} aria-hidden="true" />
-          ))}
         </div>
       </div>,
       document.body

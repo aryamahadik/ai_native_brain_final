@@ -20,7 +20,7 @@ import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/
 import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
 import { listInitiatives } from '@/lib/initiativesApi';
-import { Spinner, EmptyState } from '@/components/atmos-ui';
+import { Button, Spinner, EmptyState } from '@/components/atmos-ui';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
 const SEND_LIMIT = 80;
@@ -121,7 +121,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         setBoot(b);
         setPresence(presenceMapFrom(b.presence));
         setPreviews(b.previews || {});
-        // pick a default view: first channel
+        // pick a default view: first channel (a workspace may have none — stay on the empty state)
         const first = (b.channels || [])[0];
         if (first) openChannel(first, b);
         // E2EE device registration (best-effort)
@@ -157,7 +157,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     offs.push(s.on('read', (m) => { setUnread((u) => ({ ...u, [`${m.scope}:${m.parent_id}`]: { ...(u[`${m.scope}:${m.parent_id}`] || {}), unread: 0, mentions: 0 } })); }));
     offs.push(s.on('channel_new', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
     offs.push(s.on('channel_update', (m) => { setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b); syncViewChannel(m.channel); }));
-    offs.push(s.on('channel_delete', (m) => setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b)));
+    offs.push(s.on('channel_delete', (m) => {
+      setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b);
+      // another admin deleted the channel I'm viewing — drop to the empty state, not a dead view
+      const v = viewRef.current;
+      if (v && v.kind === 'channel' && v.id === m.id) setView(null);
+    }));
     offs.push(s.on('category_new', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_update', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
@@ -461,7 +466,8 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     catch (e) { toast(e.message || 'Could not create channel', { type: 'error' }); }
   }, [openChannel]);
   const onDeleteChannel = useCallback(async (cid) => {
-    try { await api.deleteChannel(cid); setBoot((b) => ({ ...b, channels: (b.channels || []).filter((c) => c.id !== cid) })); if (viewRef.current && viewRef.current.id === cid) { const next = (boot.channels || []).find((c) => c.id !== cid); if (next) openChannel(next); } }
+    // deleting the last channel is legitimate — fall back to the empty state, never a dead view
+    try { await api.deleteChannel(cid); setBoot((b) => ({ ...b, channels: (b.channels || []).filter((c) => c.id !== cid) })); if (viewRef.current && viewRef.current.id === cid) { const next = (boot.channels || []).find((c) => c.id !== cid); if (next) openChannel(next); else setView(null); } }
     catch (e) { toast(e.message, { type: 'error' }); }
   }, [boot, openChannel]);
   const onChannelUpdated = useCallback((ch) => {
@@ -570,7 +576,22 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         </>
       ) : (
         <div className="lc__main" style={{ alignItems: 'center', justifyContent: 'center' }}>
-          <EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState>
+          {/* a workspace starts with ZERO channels (nothing is auto-seeded) — prompt an admin
+              to create the first one; everyone else can still DM in the meantime */}
+          {channels.length === 0 ? (
+            <EmptyState icon="inbox" title="No channels yet">
+              {isAdmin ? (
+                <>
+                  Create the first channel to get the team talking.
+                  <div style={{ marginTop: 12 }}>
+                    <Button variant="accent" icon="plus" onClick={() => setModal({ kind: 'channel' })}>Create a channel</Button>
+                  </div>
+                </>
+              ) : 'An admin hasn’t created any channels yet — you can still start a DM.'}
+            </EmptyState>
+          ) : (
+            <EmptyState icon="inbox" title="No conversation open">Pick a channel or start a DM.</EmptyState>
+          )}
         </div>
       )}
 

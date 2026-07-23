@@ -1353,8 +1353,10 @@ rejected. Verified live in the preview against the real 9 accounts (login both t
 ## 0ac. LIVE CHAT — Discord-style real-time team chat (BUILT 2026-06-21, full spec LIVECHAT.md)
 
 The **Live chat** nav section (was placeholder) is a full Discord text-chat clone in the host theme:
-the workspace IS the "server" — a default public **#general** + admin-created public/**private**
-channels in collapsible categories, plus **1:1 DMs**, **group DMs**, and the Discord
+the workspace IS the "server" — admin-created public/**private**
+channels in collapsible categories (2026-07-22: the auto-seeded default #general is GONE — a new
+workspace starts with zero channels, admins create the first one, and EVERY channel incl. one
+named general is deletable via the normal admin-gated flow), plus **1:1 DMs**, **group DMs**, and the Discord
 **forward-a-message-to-≥2-people-→-creates-a-group** flow. Reactions, an emoji picker (463 emoji,
 categories+search+skin-tones), GIFs (Tenor/Giphy proxy), built-in emoji-glyph stickers, replies,
 edit/delete/pin, mentions+@everyone, threads-model, unread+mention badges, presence

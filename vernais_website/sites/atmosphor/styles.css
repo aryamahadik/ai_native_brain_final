@@ -6,10 +6,10 @@
 
 :root {
   /* Wordmarks. */
-  --display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
-  /* Hero H1 only — the Vernais heroes use Cormorant Garamond at weight 300. */
-  --hero-display: 'Cormorant Garamond', 'Martina Plantijn', Georgia, 'Times New Roman', serif;
-  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Hero H1 only — the Vernais heroes use Inter at weight 300. */
+  --hero-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   /* Nav height. The mission section subtracts this to fill exactly one screen. */
   --nav-h: 56px;

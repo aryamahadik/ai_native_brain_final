@@ -133,8 +133,14 @@
 .act-card__t{ font-size:13px; font-weight:500; line-height:1.34; color:var(--text-strong); letter-spacing:-.01em;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:calc(1.34em * 2); }
 .act-card__labels{ display:flex; flex-wrap:wrap; gap:4px; }
+/* the DEFINITION line — the task description, clamped to two quiet lines; shared by the
+   initiative Act board (.act-card) and the My tasks board (.mt-tcard) */
+.kcard__desc{ font-size:11px; color:var(--text-3); line-height:1.45;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .act-card__foot{ display:flex; align-items:center; gap:8px; }
 .act-card__est{ display:inline-flex; align-items:center; gap:3px; font-family:var(--mono); font-size:10px; color:var(--text-3); }
+/* due date — mirrors the My Tasks board card's .mt-tcard__due so both boards read the same */
+.act-card__due{ flex:none; font-family:var(--mono); font-size:10px; color:var(--text-3); }
 .act-card__move{ display:inline-flex; align-items:center; justify-content:center; width:24px; height:22px; border:0; background:transparent; cursor:pointer; color:var(--text-3); border-radius:var(--r-sm); transition:background .12s, color .12s; }
 .act-card__move:hover{ background:var(--fill-2); color:var(--text-strong); }
 /* assignee sits in the card's BOTTOM-RIGHT corner (the status control moved to the top-right) */

@@ -36,7 +36,8 @@ function DeviceField({ icon, label, value, onChange, options, fallback }) {
   return (
     <label className="mtg-pre-field">
       <span><Icon name={icon} size={12} />{label}</span>
-      <Select sm value={value} onChange={onChange} options={opts} aria-label={label} />
+      {/* full-height (not `sm`) — this is a full-pane screen, and the picker is its main control */}
+      <Select value={value} onChange={onChange} options={opts} aria-label={label} />
     </label>
   );
 }

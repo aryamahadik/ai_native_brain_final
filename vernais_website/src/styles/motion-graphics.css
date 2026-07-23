@@ -65,7 +65,7 @@
   border: 1px solid var(--glass-brd);
   box-shadow: var(--glass-shadow);
   border-radius: inherit;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--ink);
 }
 .mgic * {
@@ -501,7 +501,7 @@
   container-type: inline-size;
   background: transparent;
   color: var(--ink);
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   border-radius: 2px;
   isolation: isolate;
   -webkit-font-smoothing: antialiased;
@@ -713,7 +713,7 @@
 }
 .mgact-cid {
   margin-left: auto;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: var(--fs-mono);
   color: var(--muted);
   white-space: nowrap;
@@ -738,7 +738,7 @@
   justify-content: center;
 }
 .mgact-diff code {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: var(--fs-mono);
   line-height: 1.3;
   padding: 0.7cqw 1.2cqw;
@@ -908,7 +908,7 @@
   margin-bottom: 1.6cqw;
 }
 .mgact-clabel {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: var(--fs-mono);
   color: var(--muted);
 }
@@ -1128,8 +1128,9 @@
   --mg-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
     sans-serif;
 }
 .mgsi * {
@@ -1259,8 +1260,7 @@
     0 3px 10px rgba(20, 20, 28, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
   font:
-    600 clamp(9px, 3.3cqw, 13px)/1 'IBM Plex Mono',
-    'SFMono-Regular',
+    600 clamp(9px, 3.3cqw, 13px)/1 'SFMono-Regular',
     ui-monospace,
     monospace;
   letter-spacing: 0.02em;
@@ -1343,7 +1343,7 @@
   display: grid;
   place-items: center;
   background: transparent;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   isolation: isolate;
 }
 .mgenc__surface {
@@ -1433,7 +1433,7 @@
   box-shadow:
     0 3px 12px rgba(20, 20, 40, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  font-family: 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, monospace;
+  font-family: 'SFMono-Regular', ui-monospace, monospace;
   font-size: clamp(9.5px, 3.15cqw, 13px);
   letter-spacing: -0.01em;
   color: rgba(3, 3, 2, 0.74);
@@ -1535,8 +1535,9 @@
   --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
     sans-serif;
 }
 .mgsr-frame {
@@ -1598,7 +1599,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: clamp(9px, 3.4cqw, 13px);
   letter-spacing: 0.02em;
   color: rgba(27, 24, 21, 0.76);
@@ -1836,7 +1837,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 2.2cqw;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--ink);
 }
 .kpi7-glow {
@@ -1942,7 +1943,7 @@
   letter-spacing: -0.02em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
-  font-family: 'IBM Plex Mono', 'Inter', monospace;
+  font-family: ui-monospace, monospace;
 }
 .kpi7-num--accent {
   color: var(--accent-ink);
@@ -1997,7 +1998,7 @@
   font-size: 3.2cqw;
   font-weight: 700;
   color: var(--accent-ink);
-  font-family: 'IBM Plex Mono', monospace;
+  font-family: ui-monospace, monospace;
 }
 .kpi7-track {
   height: 2.4cqw;
@@ -2070,7 +2071,7 @@
   font-size: 2.3cqw;
   color: var(--mut);
   text-align: center;
-  font-family: 'IBM Plex Mono', monospace;
+  font-family: ui-monospace, monospace;
 }
 
 /* recent activity */
@@ -2097,7 +2098,7 @@
   animation-delay: calc(1.1s + var(--i) * 0.12s);
 }
 .kpi7-id {
-  font-family: 'IBM Plex Mono', monospace;
+  font-family: ui-monospace, monospace;
   font-size: 2.6cqw;
   color: rgba(20, 18, 16, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.5);
@@ -2215,8 +2216,8 @@
   overflow: hidden;
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
     'Segoe UI',
     sans-serif;
 }
@@ -2452,7 +2453,7 @@
 .mgout-prod {
   color: var(--mut);
   font-size: clamp(8px, 2.3cqw, 11px);
-  font-family: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+  font-family: ui-monospace, 'SFMono-Regular', monospace;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2576,7 +2577,7 @@
   color: rgba(20, 18, 16, 0.72);
   font-size: clamp(8px, 2.3cqw, 10.5px);
   font-weight: 700;
-  font-family: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+  font-family: ui-monospace, 'SFMono-Regular', monospace;
   letter-spacing: 0.02em;
 }
 
@@ -2741,8 +2742,9 @@
   background: transparent;
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
     sans-serif;
   color: var(--mgr-ink);
   -webkit-font-smoothing: antialiased;
@@ -2788,8 +2790,7 @@
 }
 .mgr__kicker {
   font:
-    600 2.55cqw/1 'IBM Plex Mono',
-    ui-monospace,
+    600 2.55cqw/1 ui-monospace,
     monospace;
   letter-spacing: 0.13em;
   color: var(--mgr-mut);
@@ -2828,9 +2829,11 @@
 .mgr__title {
   margin: 7cqw 0 0;
   font:
-    400 6.4cqw/1.02 'Instrument Serif',
-    'Times New Roman',
-    serif;
+    400 6.4cqw/1.02 'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
   letter-spacing: 0.004em;
   color: var(--mgr-ink);
   opacity: 0;
@@ -2875,8 +2878,7 @@
   top: 0.2cqw;
   left: 8cqw;
   font:
-    600 2.5cqw/1 'IBM Plex Mono',
-    ui-monospace,
+    600 2.5cqw/1 ui-monospace,
     monospace;
   letter-spacing: 0.05em;
   color: var(--mgr-mut);
@@ -2893,8 +2895,7 @@
   flex-direction: column;
   justify-content: space-between;
   font:
-    600 2.35cqw/1 'IBM Plex Mono',
-    ui-monospace,
+    600 2.35cqw/1 ui-monospace,
     monospace;
   color: var(--mgr-mut);
   text-align: right;
@@ -2978,8 +2979,7 @@
   text-align: center;
   bottom: calc(var(--h) * 1% + 1.2cqw);
   font:
-    600 2.55cqw/1 'IBM Plex Mono',
-    ui-monospace,
+    600 2.55cqw/1 ui-monospace,
     monospace;
   color: var(--mgr-ink);
   opacity: 0;
@@ -3164,7 +3164,7 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1/1;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--ink);
 }
 .mgsp * {
@@ -3248,7 +3248,7 @@
 .mgsp-crumb--cur {
   color: var(--ink);
   font-weight: 600;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 .mgsp-sep {
   color: rgba(28, 22, 18, 0.35);
@@ -3372,7 +3372,7 @@
   font-size: 0.92em;
   font-weight: 600;
   color: var(--mut);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 .mgsp-node.is-active .mgsp-dot {
   background: var(--accent);
@@ -3443,7 +3443,7 @@
 .mgsp-prog-pct {
   font-size: 0.92em;
   font-weight: 600;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   color: var(--accent-ink);
 }
 .mgsp-prog-track {
@@ -3496,7 +3496,7 @@
   gap: 0.55em;
 }
 .mgsp-idchip {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: 0.82em;
   font-weight: 600;
   color: #fff;
@@ -3577,7 +3577,7 @@
   transform: translateY(5px);
 }
 .mgsp-cid {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: 0.83em;
   font-weight: 600;
   color: var(--ink);
@@ -3635,7 +3635,7 @@
   margin-left: auto;
   font-size: 0.78em;
   font-weight: 600;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   color: var(--bad-fg);
   white-space: nowrap;
 }
@@ -3719,7 +3719,7 @@
 .mgsp-crit-count {
   font-size: 0.8em;
   color: var(--mut);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 .mgsp-crit-list {
   list-style: none;
@@ -3767,13 +3767,13 @@
   margin-left: auto;
   font-size: 0.75em;
   color: var(--mut);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   white-space: nowrap;
 }
 .mgsp-crit-tag--live {
   color: var(--think);
   font-weight: 600;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 .mgsp-spin {
   width: 0.92em;
@@ -4352,7 +4352,7 @@
   letter-spacing: -0.005em;
 }
 .mgask__err {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: 0.94em;
   font-weight: 700;
   color: var(--bad-fg);
@@ -4362,7 +4362,7 @@
   white-space: nowrap;
 }
 .mgask__mono {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: 0.9em;
   color: var(--muted);
   white-space: nowrap;
@@ -4380,7 +4380,7 @@
   border-radius: 999px;
   font-size: clamp(9px, 2.55cqw, 12.5px);
   font-weight: 700;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   letter-spacing: 0.01em;
   color: var(--accent-ink);
   background: var(--accent-tint);
@@ -4566,8 +4566,9 @@
   background: transparent;
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
     sans-serif;
   font-size: clamp(9px, 3.25cqw, 22px);
   color: #1b1815;
@@ -4635,7 +4636,7 @@
   margin-left: auto;
   font-size: 0.72em;
   color: var(--muted);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 
 /* top bar — translucent light backplate */
@@ -4779,7 +4780,7 @@
   white-space: nowrap;
 }
 .mgsig__id {
-  font-family: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+  font-family: ui-monospace, 'SFMono-Regular', monospace;
   font-size: 0.86em;
   color: #1b1815;
   white-space: nowrap;
@@ -4876,7 +4877,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: 0.72em;
   color: var(--muted);
   padding: 0.2em 0.48em;
@@ -4899,7 +4900,7 @@
   color: var(--muted);
 }
 .mgsig__fmono {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   color: rgba(20, 18, 15, 0.5);
 }
 .mgsig__fpill {
@@ -5096,7 +5097,7 @@
   overflow: hidden;
   container-type: inline-size;
   background: transparent;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: #1b1815;
   --e: cubic-bezier(0.22, 0.61, 0.36, 1);
   --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
@@ -5108,7 +5109,7 @@
   --mut: rgba(22, 18, 14, 0.62);
   --plate: rgba(255, 255, 255, 0.55);
   --glass: blur(14px) saturate(1.25);
-  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --mono: ui-monospace, SFMono-Regular, monospace;
   --ok-bg: rgba(47, 157, 106, 0.2);
   --ok-fg: #1f7d50;
   --warn-bg: rgba(184, 132, 47, 0.22);
@@ -5732,7 +5733,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
 /* ---- frosted glass surface: the photo tints through + around ---- */
@@ -5837,7 +5838,7 @@
 }
 /* frosted translucent pill with a crisp dark label */
 .mgsec-si__tag {
-  font-family: 'IBM Plex Mono', 'SFMono-Regular', ui-monospace, monospace;
+  font-family: 'SFMono-Regular', ui-monospace, monospace;
   font-size: clamp(9px, 3.4cqw, 14px);
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -6029,8 +6030,9 @@
   background: transparent;
   font-family:
     'Inter',
-    system-ui,
     -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
     sans-serif;
   color: var(--mg-ink);
   isolation: isolate;
@@ -6170,7 +6172,7 @@
   flex: 1 1 auto;
 }
 .mgent__var {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-weight: 600;
   font-size: clamp(9px, 3.2cqw, 16px);
   color: var(--mg-ink);
@@ -6193,7 +6195,7 @@
   opacity: 0.6;
 }
 .mgent__src code {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   color: rgba(20, 16, 12, 0.66);
 }
 .mgent__match {
@@ -6355,7 +6357,7 @@
   text-overflow: ellipsis;
 }
 .mgent__dom {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-size: clamp(8px, 2.7cqw, 13px);
   color: var(--mg-mut);
   line-height: 1;
@@ -6543,7 +6545,7 @@
   --blur: blur(14px) saturate(1.25);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--ink);
   background: transparent;
 }
@@ -6640,7 +6642,7 @@
 .mgtree-sub b {
   color: var(--ink);
   font-weight: 700;
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 .mgtree-canvas {
   position: relative;
@@ -6713,7 +6715,7 @@
   color: var(--accent-ink);
   font-weight: 700;
   font-size: clamp(11px, 3.6cqw, 18px);
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
 }
 .mgtree-node--root .mgtree-meta {
   font-size: clamp(7.5px, 2.3cqw, 10.5px);
@@ -6746,7 +6748,7 @@
   background: var(--think);
 }
 .mgtree-node--child .mgtree-name {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   font-weight: 600;
   font-size: clamp(8.5px, 2.7cqw, 12.5px);
   line-height: 1.22;
@@ -6797,7 +6799,7 @@
   white-space: nowrap;
 }
 .mgtree-pill b {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: ui-monospace, monospace;
   color: var(--ink);
   font-weight: 700;
 }

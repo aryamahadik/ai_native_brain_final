@@ -2497,50 +2497,73 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     color: var(--ink-4);
 }
 
-/* AI problem statement — framed card */
+/* ── AI PROBLEM STATEMENT (2026-07-22) — white card, statement lead, Who/When/Impact as
+   a divided FACT GRID (the vitals grammar), and one quiet synthesized-from footer line
+   instead of two boxed pill chips. ── */
 .iv-idps {
-    border: 1px solid var(--hairline-strong);
+    border: 1px solid var(--hairline);
     border-radius: var(--r-lg);
-    background: var(--parchment);
-    padding: 15px 17px;
-    margin-bottom: 22px;
+    background: var(--over);
+    padding: 16px 18px 13px;
+    margin-bottom: 18px;
 }
 .iv-idps-top {
     display: flex;
     align-items: center;
     gap: 9px;
-    margin-bottom: 9px;
+    margin-bottom: 10px;
 }
 .iv-idps-lead {
     margin: 0;
     font-size: var(--t-lg, 15px);
+    font-weight: 450;
     line-height: 1.55;
-    color: var(--ink);
+    color: var(--text-strong);
+    max-width: 74ch;
 }
 .iv-idps-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 18px;
-    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
 }
 .iv-idps-mi {
     font-size: var(--t-sm);
-    color: var(--ink-2);
+    color: var(--text-2);
+    line-height: 1.5;
+    padding: 0 18px;
+    border-left: 1px solid var(--hairline);
+    min-width: 0;
 }
+.iv-idps-mi:first-child { padding-left: 0; border-left: 0; }
 .iv-idps-ml {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
+    display: block;
+    font-size: var(--t-micro);
+    font-weight: 650;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--ink-4);
-    margin-right: 5px;
+    letter-spacing: 0.09em;
+    color: var(--text-3);
+    margin: 0 0 4px;
 }
-.iv-idps-chips {
+@media (max-width: 860px) {
+    .iv-idps-meta { grid-template-columns: 1fr; gap: 10px; }
+    .iv-idps-mi { padding: 0; border-left: 0; }
+}
+/* the receipt footer — "Synthesized from 96 signals across 12 sources" */
+.iv-idps-foot {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
-    margin-top: 12px;
+    margin-top: 13px;
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+    font-size: var(--t-2xs);
+    letter-spacing: .02em;
+    color: var(--text-3);
 }
+.iv-idps-foot b { color: var(--text-2); font-weight: 600; font-feature-settings: "tnum" 1; }
+.iv-idps-foot svg { color: var(--accent); flex: none; }
 .iv-mchip {
     display: inline-flex;
     align-items: center;
@@ -2966,43 +2989,53 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     background: var(--pearl);
 }
 
-/* right rail — signal summary 2×2 grid */
+/* right rail — SIGNAL SUMMARY 2×2 (2026-07-22): white card, micro labels over strong
+   tnum numbers, hairline cross dividers; every cell deep-links so it hovers as a pill */
 .iv-idstats-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    margin-top: 6px;
+    margin-top: 8px;
 }
 .iv-idstat-cell {
-    padding: 10px 0;
+    padding: 11px 8px;
+    margin: 0 -8px;
+    border-radius: var(--r-sm);
     border-bottom: 1px solid var(--hairline);
+    transition: background var(--d1) var(--ease);
 }
+.iv-idstat-cell.iv-datalink:hover { background: var(--hover-2); }
 .iv-idstat-cell:nth-child(odd) {
-    padding-right: 14px;
+    padding-right: 16px;
+    margin-right: 0;
     border-right: 1px solid var(--hairline);
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
 }
 .iv-idstat-cell:nth-child(even) {
-    padding-left: 14px;
+    padding-left: 16px;
+    margin-left: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
 }
 .iv-idstat-cell:nth-last-child(-n + 2) {
     border-bottom: 0;
-    padding-bottom: 0;
+    padding-bottom: 4px;
 }
 .iv-idstat-cell-l {
     display: block;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
+    font-size: var(--t-micro);
+    font-weight: 650;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--ink-4);
-    margin-bottom: 5px;
+    letter-spacing: 0.09em;
+    color: var(--text-3);
+    margin-bottom: 6px;
 }
 .iv-idstat-cell-v {
     display: block;
-    font-family: var(--font-display);
-    font-size: 26px;
+    font-size: 23px;
     font-weight: 500;
-    letter-spacing: -0.03em;
-    color: var(--ink);
+    letter-spacing: -0.025em;
+    color: var(--text-strong);
     line-height: 1;
     font-feature-settings: "tnum" 1;
 }
@@ -3011,8 +3044,8 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-idrail-card {
     border: 1px solid var(--hairline);
     border-radius: var(--r-lg);
-    background: var(--parchment);
-    padding: 13px 15px;
+    background: var(--over);
+    padding: 15px 17px;
 }
 .iv-idrail-card .iv-id-eyebrow2 {
     display: block;
@@ -9583,6 +9616,112 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    restyled onto the app3 block/block--box language and uses ZERO iv-ms classes; the block
    only shadowed the detail-header metastrip, which shares the iv-ms- prefix.) */
 
+/* ══ DETAIL HERO — the record header for a hypothesis / solution (2026-07-22) ═══════
+   The header-card grammar applied to the child records: accent code with its bar →
+   status with a dot → quiet uppercase flags, then the statement as the display line.
+   Replaces the row of boxed mono pills that shouted over the content. */
+.iv-page .detail-hero.iv-hero {
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 16px 20px 17px;
+    box-shadow: none;
+}
+.iv-hero-eyerow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+.iv-hero-code {
+    font-size: var(--t-2xs);
+    font-weight: 650;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    position: relative;
+    padding-left: 9px;
+}
+.iv-hero-code::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--accent);
+}
+.iv-hero-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--frame); flex: none; }
+.iv-hero-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--t-micro);
+    font-weight: 650;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-2);
+}
+.iv-hero-status .dot { width: 6px; height: 6px; }
+.iv-hero-flag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--t-micro);
+    font-weight: 650;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    border-left: 1px solid var(--hairline);
+    padding-left: 10px;
+}
+.iv-hero-flag--accent { color: var(--accent); }
+.iv-hero-flag--warn { color: var(--warn); }
+.iv-hero-t {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 500;
+    letter-spacing: -.018em;
+    line-height: 1.4;
+    color: var(--text-strong);
+    max-width: 76ch;
+}
+.iv-hero-d {
+    margin: 9px 0 0;
+    font-size: var(--t-sm);
+    line-height: 1.65;
+    color: var(--text-2);
+    max-width: 80ch;
+}
+
+/* ── the Decide/Validate right rail — one premium register for its cards ── */
+.iv-page .drail-card {
+    background: var(--over);
+}
+.iv-page .drail__card .metric__label {
+    font-size: var(--t-micro);
+    font-weight: 650;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+.iv-page .drail__card .metric__value {
+    color: var(--text-strong);
+    letter-spacing: -.02em;
+    font-feature-settings: "tnum" 1;
+}
+/* the "addresses hypothesis" reference — a quiet inset card, not a flat strip */
+.iv-page .hcard.iv-hypref {
+    margin-top: 8px;
+    background: var(--bg-elev);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    padding: 12px 13px;
+}
+
 /* ── ArcMeter — the segmented half-arc confidence meter (violet→gold ramp) ── */
 .iv-arcmeter {
     margin: 6px auto 0;
@@ -9807,65 +9946,89 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 /* ── Metric SET strip (north-star + supporting + external) — defined metric cards:
    role chip + status flag · full metric name · value + tinted delta pill · trend spark
    + plain-English context. North star = accent-tinted cell with an accent inset rail. ── */
+/* ── METRIC STRIP (2026-07-22) — ONE divided panel, the vitals-row grammar. Each cell:
+   role tag → readable metric name → big value + colored delta chip. The old version was
+   a row of separate shadowed cards with the name crushed into an uppercase eyebrow. ── */
 .iv-ov-metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 0;
     margin-bottom: 14px;
+    background: var(--over);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    overflow: hidden;
 }
-/* Simple metric card: uppercase "ROLE · NAME" eyebrow, big value, one colored change line.
-   No charts, no glow — just the number and how much it changed. */
 .iv-ov-metric {
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    padding: 15px 16px 14px;
-    background: var(--a2-over);
-    border: 1px solid var(--a2-border);
-    border-radius: var(--r-lg);
-    box-shadow: var(--a2-shadow-sm);
+    gap: 3px;
+    padding: 14px 18px 13px;
+    border-left: 1px solid var(--hairline);
     min-width: 0;
 }
-.iv-ov-metric--empty { opacity: .6; }
-/* eyebrow — "ROLE · METRIC NAME", role tinted (accent for north star) */
-.iv-ov-metric-eye {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: .07em;
+.iv-ov-metric:first-child { border-left: 0; }
+.iv-ov-metric--empty .iv-ov-metric-v { color: var(--text-3); }
+/* the role tag — tiny, letterspaced; accent for the north star */
+.iv-ov-metric-role {
+    font-size: var(--t-micro);
+    font-weight: 650;
+    letter-spacing: .09em;
     text-transform: uppercase;
-    color: var(--ink-3);
-    line-height: 1.45;
+    color: var(--text-3);
 }
-.iv-ov-metric-role { color: var(--ink-4); }
 .iv-ov-metric--ns .iv-ov-metric-role { color: var(--accent); }
-.iv-ov-metric--ext .iv-ov-metric-role { color: var(--ink-4); }
+/* the metric NAME — readable text, not eyebrow shouting */
+.iv-ov-metric-name {
+    font-size: var(--t-xs);
+    font-weight: 500;
+    color: var(--text-2);
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 2.7em;
+}
+.iv-ov-metric-row {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    margin-top: 4px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
 .iv-ov-metric-v {
-    font-family: var(--font-display);
-    font-size: 28px;
+    font-size: 24px;
     font-weight: 500;
     letter-spacing: -.02em;
-    color: var(--ink);
+    color: var(--text-strong);
     line-height: 1.02;
     font-feature-settings: "tnum" 1;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
-.iv-ov-metric--ns .iv-ov-metric-v { color: var(--accent); }
-/* the change line — plain colored text (sign carries direction) */
+/* the delta chip — quiet wash + colored number; the context rides inside, muted */
 .iv-ov-metric-d {
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--ink-3);
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    font-size: var(--t-2xs);
+    font-weight: 650;
+    padding: 2.5px 8px;
+    border-radius: var(--r-pill);
+    color: var(--text-2);
+    background: var(--fill);
+    white-space: nowrap;
 }
-.iv-ov-metric-d--good { color: var(--a2-success); }
-.iv-ov-metric-d--bad { color: var(--a2-danger); }
-.iv-ov-metric-d--neutral { color: var(--ink-4); }
+.iv-ov-metric-d i { font-style: normal; font-weight: 500; color: var(--text-3); }
+.iv-ov-metric-d--good { color: var(--success); background: var(--success-weak); }
+.iv-ov-metric-d--good i { color: color-mix(in oklab, var(--success), var(--text-3) 40%); }
+.iv-ov-metric-d--bad { color: var(--danger); background: var(--danger-weak); }
+.iv-ov-metric-d--bad i { color: color-mix(in oklab, var(--danger), var(--text-3) 40%); }
+.iv-ov-metric-d--neutral { color: var(--text-3); }
 .iv-ov-metric-sub {
-    font-size: 11px;
-    color: var(--ink-4);
+    font-size: var(--t-2xs);
+    color: var(--text-3);
     line-height: 1.4;
 }
 
@@ -9917,31 +10080,44 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     color: var(--ink);
     font-weight: 450;
 }
+/* Who / When / Impact — a divided FACT GRID (label over value, hairline cell dividers),
+   the same grammar as the header vitals, instead of three inline runs of text. */
 .iv-ov-ps-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 18px;
-    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
 }
 .iv-ov-ps-mi {
     font-size: var(--t-sm, 14px);
-    color: var(--ink-2);
+    color: var(--text-2);
+    line-height: 1.5;
+    padding: 0 18px;
+    border-left: 1px solid var(--hairline);
+    min-width: 0;
 }
+.iv-ov-ps-mi:first-child { padding-left: 0; border-left: 0; }
 .iv-ov-ps-ml {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
+    display: block;
+    font-size: var(--t-micro);
+    font-weight: 650;
     text-transform: uppercase;
-    letter-spacing: .08em;
-    color: var(--ink-4);
-    margin-right: 5px;
+    letter-spacing: .09em;
+    color: var(--text-3);
+    margin: 0 0 4px;
+}
+@media (max-width: 860px) {
+    .iv-ov-ps-meta { grid-template-columns: 1fr; gap: 10px; }
+    .iv-ov-ps-mi { padding: 0; border-left: 0; }
 }
 
-/* current solution card */
+/* current solution card — quiet inset surface, not a parchment box */
 .iv-ov-solution {
     border: 1px solid var(--hairline);
-    border-radius: var(--r-lg);
+    border-radius: var(--r);
     padding: 14px 16px;
-    background: var(--parchment);
+    background: var(--bg-elev);
 }
 .iv-ov-sol-head {
     display: flex;
@@ -9971,23 +10147,34 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 }
 .iv-ov-action {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 12px;
     padding: 10px 0;
     border-bottom: 1px solid var(--hairline);
 }
 .iv-ov-action:last-child { border-bottom: none; }
+/* step number — the phase-chip grammar (small outlined circle, mono number) */
 .iv-ov-action-n {
-    font-family: var(--font-mono);
-    font-size: var(--t-xs, 12px);
-    color: var(--ink-4);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
     flex: none;
-    min-width: 18px;
-    margin-top: 1px;
+    border: 1.5px solid var(--frame);
+    border-radius: 50%;
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--text-3);
+    font-feature-settings: "tnum" 1;
+}
+.iv-ov-action:first-child .iv-ov-action-n {
+    border-color: var(--accent);
+    color: var(--accent);
 }
 .iv-ov-action-t {
     font-size: var(--t-sm, 14px);
-    color: var(--ink);
+    color: var(--text);
     line-height: 1.4;
 }
 
@@ -9998,7 +10185,9 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     margin-top: 18px;
 }
 
-/* ── Right rail ── */
+/* ── Right rail (2026-07-22 premium pass) — one white card, three hairline-divided
+   groups (CONFIDENCE · THE FLOW SO FAR · TEAM). Group eyebrows are micro-labels,
+   stat rows are full-bleed hover pills with strong tnum numbers. ── */
 .iv-ov-rail {
     display: flex;
     flex-direction: column;
@@ -10007,20 +10196,20 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     top: 8px;
 }
 .iv-ov-rail-card {
-    background: var(--canvas);
+    background: var(--over);
     border: 1px solid var(--hairline);
     border-radius: var(--r-lg);
-    padding: 14px 16px;
+    padding: 16px 18px;
 }
 .iv-ov-rail-card--center {
     text-align: center;
 }
 /* combined FLOW · CONFIDENCE · TEAM card with thin internal dividers */
 .iv-ov-rail-combined {
-    padding: 14px 16px;
+    padding: 16px 18px;
 }
 .iv-ov-rail-group {
-    padding: 14px 0;
+    padding: 15px 0;
 }
 .iv-ov-rail-group:first-child {
     padding-top: 0;
@@ -10034,6 +10223,8 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-ov-rail-group--center {
     text-align: center;
 }
+.iv-ov-rail-group > .iv-eyebrow { display: block; margin-bottom: 10px; }
+.iv-ov-rail-group--center > .iv-eyebrow { margin-bottom: 2px; }
 /* Kanban stage-column colorful icon chip (replaces the plain dot) */
 .kanban .kcol__head .kcol__ico {
     display: inline-flex;
@@ -10120,27 +10311,38 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-ov-stats {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-top: 4px;
+    gap: 0;
+    margin-top: 2px;
 }
+/* stat rows — full-bleed hover pills (they all navigate somewhere); hairline-divided,
+   arrow reveals on hover, number goes accent */
 .iv-ov-stat {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 5px 0;
+    gap: 12px;
+    padding: 8px 9px;
+    margin: 0 -9px;
+    border-radius: var(--r-sm);
+    transition: background var(--d1) var(--ease);
 }
+.iv-ov-stat + .iv-ov-stat { box-shadow: 0 -1px 0 var(--hairline); }
+.iv-ov-stat:hover { background: var(--hover-2); }
 .iv-ov-stat-l {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     font-size: var(--t-xs, 12px);
-    color: var(--ink-3);
-}
-.iv-ov-stat-v {
-    font-family: var(--font-display);
-    font-size: 18px;
     font-weight: 500;
-    color: var(--ink);
+    color: var(--text-2);
+}
+.iv-ov-stat-l svg { opacity: 0; transition: opacity var(--d1); color: var(--text-3); }
+.iv-ov-stat:hover .iv-ov-stat-l svg { opacity: .7; }
+.iv-ov-stat-v {
+    font-size: 15px;
+    font-weight: 550;
+    color: var(--text-strong);
+    font-feature-settings: "tnum" 1;
 }
 
 /* gauge */
@@ -10155,28 +10357,32 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     fill: var(--ink);
 }
 
-/* team */
+/* team — avatar + name lead, the role sits right as a quiet micro-label */
 .iv-ov-person {
     display: flex;
+    flex-direction: row-reverse;
     align-items: center;
+    justify-content: space-between;
     gap: 10px;
-    padding: 6px 0;
+    padding: 7px 0;
 }
+.iv-ov-person + .iv-ov-person { border-top: 1px solid var(--hairline); }
 .iv-ov-person-lbl {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
+    font-size: var(--t-micro);
+    font-weight: 650;
     text-transform: uppercase;
-    letter-spacing: .08em;
-    color: var(--ink-4);
-    width: 56px;
+    letter-spacing: .09em;
+    color: var(--text-3);
     flex: none;
 }
 .iv-ov-person-row {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 9px;
     font-size: var(--t-sm, 14px);
-    color: var(--ink);
+    font-weight: 500;
+    color: var(--text-strong);
+    min-width: 0;
 }
 
 /* signals by source bars */
@@ -10305,6 +10511,14 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 }
 .iv-page .iv-detail-body .actx.iv-actx .actx-head { padding: 11px 16px 10px; }
 .iv-page .iv-detail-body .actx.iv-actx .actx-body { padding: 14px 16px 20px; }
+/* the card DEFINITION line stays the light-grey register inside the initiative context —
+   pinned here at high specificity so no later rule (or stale chunk) can darken it, and it
+   always matches the My tasks board exactly. */
+.iv-page .iv-detail-body .kcard .kcard__desc {
+    font-size: 11px;
+    color: var(--text-3);
+    line-height: 1.45;
+}
 
 
 /* ── THE INITIATIVE NAV (2026-07-22 — replaces the 236px left rail) ──────────────
@@ -10836,6 +11050,14 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    app.css; these are surgical, scoped overrides — hairlines used sparingly.
    ════════════════════════════════════════════════════════════════════════════ */
 
+/* ALIGN WITH THE PLATFORM GRID: every other section's page card (Reports/Team/Data —
+   .view__pad:has(> .phead)) sits at a 20px gutter. The list's .iv-panel IS its page
+   card, but the plain .view__pad base gave it 28px — the one section whose box started
+   8px right of the rest. Same fix the detail view got (.iv-detail-main). */
+.iv-list-root .view__pad {
+    padding: 2px 20px 24px;
+}
+
 /* the search/toolbar row no longer draws its own grey rule underneath — spacing
    separates it from the table instead of a redundant line (that line + the table
    header line read as a doubled divider). */
@@ -11222,9 +11444,9 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
        flex-start puts them on the h1's line, which is what "straight with the title" means. */
     align-items: flex-start;
 }
-/* Optical centring on the 27px/1.12 title line: the h1 box is ~30px and the buttons are 30px, so
-   they line up naturally — this nudge only compensates for the h1's cap-height offset. */
-.iv-panel__head .iv-panel__actions { margin-top: 2px; }
+/* Optical centring on the platform 34px/1.12 title line: the h1 box is ~38px vs 30px buttons —
+   nudge the action row down so it sits on the title's optical middle. */
+.iv-panel__head .iv-panel__actions { margin-top: 4px; }
 /* (The .filterbar row was removed — every filter now lives in the header's Filter dropdown.) */
 .iv-panel__body { min-width: 0; }
 /* The table is ALREADY a bordered box (.iv-tablewrap). Inside the panel it must go
@@ -11301,14 +11523,9 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     padding: 12px 10px 11px;
 }
 .iv-panel__body .ini-tbl tbody td { font-size: var(--t-body); padding: 15px 10px; }
-/* Panel title — larger and genuinely bold (the 700 cut is loaded now, so this is a real weight
-   rather than a synthesised one). */
-.iv-panel__head h1 {
-    font-size: 27px;
-    font-weight: 700;
-    letter-spacing: -.03em;
-    color: var(--text-strong);
-}
+/* Panel title — the PLATFORM h1 (34px / weight 500 / -.032em from atmosphor.css), NOT a
+   bespoke cut. The old 27px/700 override made Initiatives the one section whose title
+   rendered in a different voice than Data/Reports/Team. */
 .iv-panel__head .phead__sub { font-size: var(--t-sm); margin-top: 3px; }
 
 /* Title leads, section label sits UNDER it as a quiet caption (the eyebrow used to sit above,
@@ -11421,15 +11638,19 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-panel__body .ini-tbl tbody td.iv-c-type .iv-celltag,
 .iv-panel__body .ini-tbl tbody td.iv-c-impact .iv-celltag { max-width: none; }
 
-/* (A) TYPE — wash + label in ONE hue, like "Pending" / "New". */
+/* (A) TYPE — wash + label in ONE hue, like "Pending" / "New".
+   ALPHA-based fills (tone mixed with TRANSPARENT), not tone-mixed-into-the-surface:
+   over a dark row the surface-mix collapsed into a muddy outline — the fill is what
+   makes the reference chips read as one coloured object in BOTH themes. The edge is
+   a whisper of the same tone, not a drawn border. */
 .iv-panel__body .ini-tbl tbody td .iv-typetag--rose {
-    background: color-mix(in oklab, var(--over), var(--danger) 15%);
-    border-color: color-mix(in oklab, var(--over), var(--danger) 30%);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 20%, transparent);
     color: var(--danger);
 }
 .iv-panel__body .ini-tbl tbody td .iv-typetag--cobalt {
-    background: color-mix(in oklab, var(--over), var(--info) 15%);
-    border-color: color-mix(in oklab, var(--over), var(--info) 30%);
+    background: color-mix(in srgb, var(--info) 14%, transparent);
+    border-color: color-mix(in srgb, var(--info) 20%, transparent);
     color: var(--info);
 }
 
@@ -11437,8 +11658,8 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    The row sets the level colour inline, so `currentColor` drives both the wash and
    the glyph; the label is pulled back to strong ink so it stays easy to read. */
 .iv-panel__body .ini-tbl tbody td .iv-impacttag {
-    background: color-mix(in oklab, var(--over), currentColor 15%);
-    border-color: color-mix(in oklab, var(--over), currentColor 30%);
+    background: color-mix(in srgb, currentColor 13%, transparent);
+    border-color: color-mix(in srgb, currentColor 19%, transparent);
 }
 .iv-panel__body .ini-tbl tbody td .iv-impacttag .iv-celltag__t { color: var(--text-strong); }
 

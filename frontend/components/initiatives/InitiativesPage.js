@@ -700,20 +700,28 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   }
 
   if (items === null) {
+    /* SAME SHELL AS THE LOADED LIST — the skeleton used to render a bare .phead as a direct
+       .view__pad child, which triggered the :has(> .phead) one-card treatment (20px margin,
+       different surface), then swapped to the .iv-panel structure on data → the whole page
+       visibly jumped/flickered on every load. Identical structure = zero reflow on arrival. */
     return (
-      <div className="main">
+      <div className="iv-list-root" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <div className="view">
           <div className="view__pad view__pad--wide">
-            <div className="phead">
-              <div className="phead__title">
-                <div className="eyebrow">PRODUCT OPERATIONS</div>
-                <h1>Initiatives</h1>
+            <div className="iv-panel">
+              <div className="phead iv-panel__head">
+                <div className="phead__title">
+                  <h1>Initiatives</h1>
+                  <div className="eyebrow">PRODUCT OPERATIONS</div>
+                </div>
               </div>
-            </div>
-            <div className="col gap2">
-              {[...Array(6)].map((_, i) => (
-                <div key={i} className="skeleton" style={{ height: 44 }} />
-              ))}
+              <div className="iv-panel__body" style={{ padding: "0 22px 22px" }}>
+                <div className="col gap2">
+                  {[...Array(6)].map((_, i) => (
+                    <div key={i} className="skeleton" style={{ height: 44 }} />
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -2623,14 +2631,13 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
               populate it.
             </p>
           )}
-          <div className="iv-idps-chips">
-            <Chip mono>
-              SYNTHESIZED FROM {total.toLocaleString()} SIGNALS
-            </Chip>
+          <div className="iv-idps-foot">
+            <Ic k="spark" size={11} />
+            Synthesized from <b>{total.toLocaleString()}</b> signals
             {sourceCount > 0 && (
-              <Chip mono>
-                {sourceCount} SOURCE{sourceCount !== 1 ? "S" : ""}
-              </Chip>
+              <>
+                {" "}across <b>{sourceCount}</b> source{sourceCount !== 1 ? "s" : ""}
+              </>
             )}
           </div>
         </section>
@@ -3298,44 +3305,43 @@ function initiativeMetrics(data) {
 
 function MetricStrip({ metrics }) {
   const EYE = { northstar: "North star", supporting: "Supporting", external: "External" };
+  /* ONE divided panel (the vitals-row grammar), not a row of separate shadowed cards:
+     role tag → readable metric NAME → value + a colored delta chip. The name used to be
+     crushed into the uppercase eyebrow, which made a four-word metric unreadable. */
+  const cell = (m, i) => (
+    <div
+      key={m.slot_id || i}
+      title={m.definition}
+      className={`iv-ov-metric${m.role === "northstar" ? " iv-ov-metric--ns" : ""}${m.external ? " iv-ov-metric--ext" : ""}${m.pending ? " iv-ov-metric--empty" : ""}`}
+    >
+      <span className="iv-ov-metric-role">{EYE[m.role] || "Metric"}</span>
+      <span className="iv-ov-metric-name">{m.name}</span>
+      <span className="iv-ov-metric-row">
+        <span className="iv-ov-metric-v">{m.value}</span>
+        {m.pending ? (
+          <span className="iv-ov-metric-sub">Awaiting external data</span>
+        ) : m.delta ? (
+          <span className={`iv-ov-metric-d iv-ov-metric-d--${m.dir || "neutral"}`}>
+            {String(m.delta).trim()}
+            {m.ctx ? <i>{m.ctx}</i> : null}
+          </span>
+        ) : (
+          <span className="iv-ov-metric-sub">
+            {m.locked ? "Baseline locked — awaiting the next reading" : "At investigation time"}
+          </span>
+        )}
+      </span>
+    </div>
+  );
   if (!metrics || !metrics.length) {
     return (
       <div className="iv-ov-metrics">
-        <div className="iv-ov-metric iv-ov-metric--ns iv-ov-metric--empty">
-          <span className="iv-ov-metric-eye"><span className="iv-ov-metric-role">North star</span> · Tracking metric</span>
-          <span className="iv-ov-metric-v">—</span>
-          <span className="iv-ov-metric-sub">Derived automatically during the investigation</span>
-        </div>
+        {cell({ role: "northstar", name: "Tracking metric", value: "—", pending: false,
+          definition: "", sub: true, slot_id: "empty" }, 0)}
       </div>
     );
   }
-  return (
-    <div className="iv-ov-metrics">
-      {metrics.map((m, i) => (
-        <div
-          key={m.slot_id || i}
-          title={m.definition}
-          className={`iv-ov-metric${m.role === "northstar" ? " iv-ov-metric--ns" : ""}${m.external ? " iv-ov-metric--ext" : ""}`}
-        >
-          <span className="iv-ov-metric-eye">
-            <span className="iv-ov-metric-role">{EYE[m.role] || "Metric"}</span> · {m.name}
-          </span>
-          <span className="iv-ov-metric-v">{m.value}</span>
-          {m.pending ? (
-            <span className="iv-ov-metric-sub">Awaiting external data</span>
-          ) : m.delta ? (
-            <span className={`iv-ov-metric-d iv-ov-metric-d--${m.dir || "neutral"}`}>
-              {String(m.delta).trim()}{m.ctx ? ` ${m.ctx}` : ""}
-            </span>
-          ) : (
-            <span className="iv-ov-metric-sub">
-              {m.locked ? "Baseline locked — awaiting the next reading" : "Value at investigation time"}
-            </span>
-          )}
-        </div>
-      ))}
-    </div>
-  );
+  return <div className="iv-ov-metrics">{metrics.map(cell)}</div>;
 }
 
 // ── Overview tab — mirrors frontend_map paneOverview layout (KPI row + main col + right rail) ──
@@ -3477,15 +3483,15 @@ function OverviewTab({ data, members, onGoToTab }) {
             </div>
             <div className="iv-ov-actions">
               <div className="iv-ov-action">
-                <span className="iv-ov-action-n">01</span>
+                <span className="iv-ov-action-n">1</span>
                 <span className="iv-ov-action-t">Unblock the critical chain in Act</span>
               </div>
               <div className="iv-ov-action">
-                <span className="iv-ov-action-n">02</span>
+                <span className="iv-ov-action-n">2</span>
                 <span className="iv-ov-action-t">Confirm the anchored hypothesis with one more source</span>
               </div>
               <div className="iv-ov-action">
-                <span className="iv-ov-action-n">03</span>
+                <span className="iv-ov-action-n">3</span>
                 <span className="iv-ov-action-t">Assign an owner to the open Decide candidate</span>
               </div>
             </div>

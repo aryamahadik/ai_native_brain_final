@@ -162,6 +162,23 @@ export function wfAutoStates(wf) {
   return new Set((wf?.stages || []).filter((s) => AUTO_ROLES.has(s.role)).map((s) => s.id));
 }
 
+/* The card DESCRIPTION snippet — the task's definition, shown clamped on board cards.
+   Strips the machine-appended code-analysis section (implementation evidence, not task
+   prose) and flattens markdown syntax so the snippet reads as plain text. */
+export function cardDesc(t) {
+  let d = String(t?.description || '');
+  if (!d) return '';
+  d = d.replace(/<!-- atmos:code-analysis:start -->[\s\S]*?(?:<!-- atmos:code-analysis:end -->|$)/g, '');
+  d = d
+    .replace(/```[\s\S]*?```/g, ' ')          // fenced code blocks
+    .replace(/^#{1,6}\s+/gm, '')               // headings
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')  // links → text
+    .replace(/[*_`>~]/g, '')                   // inline markdown
+    .replace(/\s+/g, ' ')
+    .trim();
+  return d;
+}
+
 // build an id→workflow map + per-task resolvers (used across the cockpit KPIs + views).
 export function wfById(workflows) {
   const m = {};

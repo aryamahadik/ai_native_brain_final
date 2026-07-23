@@ -94,3 +94,17 @@
       transparent 6px, transparent 12px);
 }
 .pban-cell--default .pban-cell__lbl { line-height: 1.1; text-align: center; padding: 0 4px; }
+
+/* ============================================================================
+   PRODUCT SETTINGS — one scrollable column (the left feature-nav rail was
+   removed platform-wide). The three section blocks (General · Signal sources ·
+   Danger zone) stack at a readable measure; each block is its own
+   .set-sec / danger card, so separation comes from the cards themselves.
+   ========================================================================== */
+.pset-col {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  margin-top: 22px;   /* the spacing .psettings used to provide under the tabs */
+  max-width: 880px;   /* same measure the Settings hub caps its panes at */
+}

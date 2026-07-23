@@ -54,8 +54,8 @@ except Exception:
 
 _TYPES = ("lc_categories", "lc_channels", "lc_rooms", "lc_messages",
           "lc_reactions", "lc_read", "lc_attachments", "lc_devices", "lc_emojis",
-          # lc_meta: small per-workspace facts. Currently just the 'seeded' marker, so the
-          # default #general is created exactly once instead of every time the list is empty.
+          # lc_meta: small per-workspace facts. Nothing writes it today — it only holds the
+          # legacy 'seeded' marker from when a default channel was auto-created at bootstrap.
           "lc_meta")
 
 _MSG_CAP = 80          # default page size for a channel/room scroll
@@ -155,39 +155,13 @@ def ensure_schema(target=None):
 
 
 def bootstrap(target=None):
-    """Seed the default 'Text Channels' category + a public #general ONCE per workspace
-    (Discord's default channel), on first section load.
-
-    SEEDS ONCE, NOT 'WHENEVER EMPTY'. The old test was `if not chans: create #general`, and
-    bootstrap runs on EVERY load of the section — so an admin who deleted #general got it back
-    the moment anyone opened live chat again. Deleting your last channel is a legitimate thing
-    to do, and the resurrection made it look like the delete had silently failed.
-
-    The marker lives in `lc_meta`, so 'this workspace has been seeded' is a real recorded fact
-    rather than something inferred from the current contents (which the user is free to change).
-    A workspace seeded before this marker existed is detected by the presence of any category or
-    channel and back-filled, so nothing re-seeds on upgrade."""
-    target = ensure_schema(target)
-    try:
-        seeded = _arcade("SELECT FROM lc_meta WHERE k='seeded' LIMIT 1", None, target)
-        if seeded:
-            return target
-        # back-fill: an existing workspace from before the marker — record it and leave it alone
-        existing = (_arcade("SELECT FROM lc_categories LIMIT 1", None, target)
-                    or _arcade("SELECT FROM lc_channels LIMIT 1", None, target))
-        if not existing:
-            create_category({"name": "Text Channels"}, target)
-            cat = _arcade("SELECT FROM lc_categories ORDER BY position LIMIT 1", None, target)
-            cid = cat[0].get("id") if cat else ""
-            create_channel({
-                "name": "general", "topic": "Welcome to the workspace — say hi 👋",
-                "category_id": cid, "is_private": False,
-            }, target, system=True)
-        _arcade("INSERT INTO lc_meta CONTENT :doc",
-                {"doc": {"k": "seeded", "at": _now()}}, target, kind="command")
-    except Exception as e:
-        print("[livechat] bootstrap failed:", e)
-    return target
+    """Provision the lc_* schema on first section load. NO default channels are seeded —
+    a brand-new workspace starts with zero channels and an admin creates the first one
+    themselves. (The old auto-seeded default channel was a special case the rest of the
+    stack had to carry; every channel is now an ordinary admin-created, admin-deletable
+    one.) Existing workspaces keep whatever channels they already have — nothing is
+    created or deleted here."""
+    return ensure_schema(target)
 
 
 # ── categories ────────────────────────────────────────────────────────────────
@@ -276,7 +250,7 @@ def can_view_channel(cid, user_id, is_admin=False, target=None):
     return user_id in (ch.get("member_ids") or [])
 
 
-def create_channel(data, target=None, system=False):
+def create_channel(data, target=None):
     target = ensure_schema(target)
     rows = _arcade("SELECT max(position) AS m FROM lc_channels", None, target)
     pos = ((rows[0].get("m") if rows else None) or 0) + 1
@@ -294,13 +268,13 @@ def create_channel(data, target=None, system=False):
         "position": int(data.get("position") if data.get("position") is not None else pos),
         "slowmode": int(data.get("slowmode") or 0),
         "archived": False,
-        "created_by": "" if system else (me.get("id") or ""),
+        "created_by": me.get("id") or "",
         "created_at": _now(),
         "updated_at": _now(),
         "last_message_at": "",
     }
     # the creator is always a member of a private channel they make
-    if doc["is_private"] and not system:
+    if doc["is_private"]:
         cid = me.get("id")
         if cid and cid not in doc["member_ids"]:
             doc["member_ids"].append(cid)

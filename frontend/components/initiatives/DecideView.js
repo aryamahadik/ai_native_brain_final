@@ -485,16 +485,28 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
     <div className="fade-in">
       <div className="detail-grid">
         <div className="col" style={{ gap: 0 }}>
-          <div className="detail-hero">
-            <div className="row gap2" style={{ marginBottom: 11 }}>
-              <span className="chip chip--mono ent-chip">{sol.human_id || sol.id}</span>
-              {sol.is_current
-                ? <span className="chip chip--accent chip--mono">CURRENT</span>
-                : <span className="chip chip--mono">CANDIDATE</span>}
-              {sol.origin === 'signal' && <span className="chip chip--mono">FROM SIGNAL</span>}
+          {/* solution header — the header-card grammar: accent code → status dot → quiet
+              flags, statement as the display line, the how-it-works detail as calm body copy
+              (the old version was three boxed pills + a cramped faint paragraph) */}
+          <div className="detail-hero iv-hero">
+            <div className="iv-hero-eyerow">
+              <span className="iv-hero-code">{sol.human_id || sol.id}</span>
+              <span className="iv-hero-sep" aria-hidden="true" />
+              {sol.is_current ? (
+                <span className="iv-hero-status" style={{ color: 'var(--accent)' }}>
+                  <span className="dot" style={{ background: 'var(--accent)' }} />
+                  Current
+                </span>
+              ) : (
+                <span className="iv-hero-status">
+                  <span className="dot" />
+                  Candidate
+                </span>
+              )}
+              {sol.origin === 'signal' && <span className="iv-hero-flag">From signal</span>}
             </div>
-            <h2 style={{ fontSize: 23, lineHeight: 1.3 }}>{sol.statement}</h2>
-            {sol.detail && <p className="faint" style={{ ...xs, marginTop: 8, lineHeight: 1.6 }}>{sol.detail}</p>}
+            <h2 className="iv-hero-t">{sol.statement}</h2>
+            {sol.detail && <p className="iv-hero-d">{sol.detail}</p>}
           </div>
 
           <div className="block-card">
@@ -618,7 +630,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
               return (
                 <div className="drail__card">
                   <span className="eyebrow">{alignedHyp ? 'ADDRESSES HYPOTHESIS' : 'RELATED HYPOTHESIS'}</span>
-                  <div className="hcard" style={{ marginTop: 8, borderRadius: 0 }}>
+                  <div className="hcard iv-hypref">
                     <div className="row gap1" style={{ marginBottom: 6 }}>
                       <span className="ent-code">{hyp.human_id || hyp.id}</span>
                       {alignedHyp && <Chip mono accent>{sol.fit_source === 'grounded' ? 'GROUNDED FIT' : 'ALIGNS'}</Chip>}

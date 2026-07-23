@@ -41,8 +41,8 @@ export default function ChatNav({
         <span className="lc-row__av"><ChannelTile channel={c} size={36} /></span>
         <span className="lc-row__main">
           {/* No timestamp on a CHANNEL row. A channel is an ongoing place, not a dated item —
-              "when did #general last get a message" is noise next to the name, and dropping it
-              gives the name the full width it needs in this narrow rail. DM/group rows keep
+              "when did this channel last get a message" is noise next to the name, and dropping
+              it gives the name the full width it needs in this narrow rail. DM/group rows keep
               their time, where "when did we last talk" is the useful signal. */}
           <span className="lc-row__top">
             <span className="lc-row__name">{c.name}</span>

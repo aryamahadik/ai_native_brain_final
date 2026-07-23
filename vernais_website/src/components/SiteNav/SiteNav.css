@@ -36,7 +36,6 @@
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
-    Roboto,
     sans-serif;
   transition:
     background-color 0.34s cubic-bezier(0.22, 0.61, 0.36, 1),
@@ -200,7 +199,6 @@
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
-    Roboto,
     sans-serif;
   opacity: 0;
   visibility: hidden;
@@ -476,7 +474,6 @@
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
-    Roboto,
     sans-serif;
   transition:
     opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1),
