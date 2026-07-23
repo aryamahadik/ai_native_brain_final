@@ -48,20 +48,21 @@
 .stg-ftile{
   position:relative;
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  gap:7px; padding:16px 12px 14px;
+  gap:5px; padding:12px 8px 10px;
   background:transparent;
   border:0;
   border-radius:var(--stg-tile-r);
   cursor:pointer;
   transition:background var(--d1);
 }
+.stg-ftile__glyph svg{ width:48px; height:auto; }
 .stg-ftile:hover{ background:var(--hover-2); }
 .stg-ftile:focus-visible{ outline:2px solid var(--stg-folder); outline-offset:2px; }
 .stg-ftile--active{ background:var(--accent-weak); }
 .stg-ftile__glyph{ display:flex; align-items:center; justify-content:center; }
 .stg-ftile__name{
   max-width:100%; text-align:center;
-  font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
+  font-size:var(--t-xs); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35;
 }
 .stg-ftile__sub{ font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); }
@@ -164,13 +165,13 @@
    No card border/background; hover = faint wash, selected = accent wash (Finder). */
 .stg-grid{
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
-  gap:4px 10px;
+  grid-template-columns:repeat(auto-fill,minmax(116px,1fr));
+  gap:2px 6px;
 }
 .stg-file{
   position:relative;
   display:flex; flex-direction:column; align-items:center;
-  gap:8px; padding:10px 10px 12px;
+  gap:6px; padding:8px 8px 10px;
   background:transparent; border:0; border-radius:var(--stg-tile-r);
   cursor:pointer;
   transition:background var(--d1);
@@ -186,7 +187,7 @@
 }
 .stg-file__name{
   max-width:100%; text-align:center;
-  font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
+  font-size:var(--t-xs); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35;
 }
 .stg-file__input{ width:calc(100% - 4px); height:26px; padding:2px 6px; font-size:var(--t-sm); text-align:center; }
