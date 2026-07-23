@@ -61,10 +61,15 @@ const PROVIDERS: Record<ProviderName, { baseURL: string; keyEnv: string }> = {
   },
 };
 
-// Both providers accept the OpenAI-style top-level `reasoning_effort` string
-// (Fireworks' real enum: none·low·medium·high·xhigh·max — §0aw; OpenRouter maps it
-// to reasoning.effort). The UI's effort picker sends low/medium/high.
-const EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
+// Both providers accept the OpenAI-style top-level `reasoning_effort` string, but NOT the
+// same ladder: Fireworks' real enum is none·low·medium·high·xhigh·max (§0aw) and it 400s on
+// "minimal"; OpenRouter maps the string onto reasoning.effort and DOES accept "minimal".
+// So we allow the union here and drop provider-unsupported levels below.
+const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const UNSUPPORTED_EFFORT: Record<ProviderName, ReadonlySet<string>> = {
+  fireworks: new Set(["minimal"]), // hard 400 on Fireworks
+  openrouter: new Set(),
+};
 
 // The API keys live in the repo-root .env (the backend's env file). Next.js only
 // loads frontend/.env*, so fall back to parsing the parent .env once per process.
@@ -1203,11 +1208,17 @@ export async function POST(req: Request) {
   const apiKey = envKey(providerInfo.keyEnv);
   if (!apiKey) return missingKeyResponse(messages, providerInfo.keyEnv);
 
-  const effort =
+  // honor the picked level, but never send one this provider rejects (a bad level
+  // 400s the whole turn) — e.g. "minimal" is OpenRouter-only.
+  const rawEffort =
     typeof config?.reasoningEffort === "string" &&
     EFFORTS.has(config.reasoningEffort)
       ? config.reasoningEffort
       : undefined;
+  const effort =
+    rawEffort && UNSUPPORTED_EFFORT[model.provider].has(rawEffort)
+      ? undefined
+      : rawEffort;
 
   const provider = createOpenAICompatible({
     name: model.provider,

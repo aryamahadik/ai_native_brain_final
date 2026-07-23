@@ -174,8 +174,12 @@ function ToolGroupContent({
   return (
     <CollapsibleContent
       data-slot="tool-group-content"
+      // same reason as ReasoningContent: keep children mounted so a card's expanded
+      // state (and any streaming animation inside it) survives collapsing the group.
+      forceMount
       className={cn(
         "aui-tool-group-content relative overflow-hidden text-sm outline-none",
+        "data-[state=closed]:h-0",
         "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",

@@ -342,16 +342,18 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
 
       {/* Members roster — premium hairline table */}
       <div className="block">
-        <div className="block__head row gap2" style={{ alignItems: 'center' }}>
-          <span className="eyebrow">Members</span>
-          <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{shownMembers.length}</span>
-          {/* only in the embedded (Settings) context — standalone already has the header "Invite member" */}
-          {embedded && canInvite && !membersLocked && (
-            <Button variant="accent" pill size="sm" icon="plus" onClick={() => setShowInvite(true)} style={{ marginLeft: 'auto' }}>
+        {/* The "MEMBERS n" eyebrow + count was removed (2026-07-23, user request): it repeated the
+            seat count already stated in the page caption ("Growth · 3 of 50 seats used") and the
+            roster below it is self-evident. The row now exists ONLY to carry the embedded
+            "Invite member" action — standalone has that button in the page header, so there it
+            renders nothing at all (and with no head, `.block > .block__head`'s top rule goes too). */}
+        {embedded && canInvite && !membersLocked && (
+          <div className="block__head row gap2" style={{ alignItems: 'center', justifyContent: 'flex-end' }}>
+            <Button variant="accent" pill size="sm" icon="plus" onClick={() => setShowInvite(true)}>
               Invite member
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* member SEARCH — standalone puts it in the breadcrumb bar (TopBarSearch, same as
             Reports/Storage/Initiatives); the Settings embed has no breadcrumb bar, so it keeps

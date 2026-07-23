@@ -16,10 +16,14 @@ const scriptSrc = isProd
 const csp = [
   "default-src 'self'",
   scriptSrc,
-  // The app uses inline style props throughout.
-  "style-src 'self' 'unsafe-inline'",
+  // The app uses inline style props throughout. Google Fonts is allowed because
+  // app/layout.js loads Inter from it — WITHOUT these two origins the stylesheet is
+  // CSP-blocked, the <link> fires a message-less error Event, and Next's dev overlay
+  // surfaces it as the bogus "Runtime Error: [object Event]" (and Inter never loads,
+  // so the UI silently fell back to system fonts).
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https: http:",
-  "font-src 'self' data:",
+  "font-src 'self' data: https://fonts.gstatic.com",
   // Cross-origin backend API + livechat WebSocket + dev HMR.
   "connect-src 'self' https: http: ws: wss:",
   // Sandboxed srcDoc widget iframes render under blob:/data:.

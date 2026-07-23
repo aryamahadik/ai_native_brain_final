@@ -33,7 +33,10 @@ export default function RootLayout({ children }) {
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,450;0,500;0,600;0,700;1,400&display=swap"
+          /* the ONE Inter request for the whole app (weights 300-800 + italic 400).
+             globals.css / atmosphor.css used to @import the same family again — three
+             requests for one font, and a CSS @import is render-blocking. */
+          href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,450;0,500;0,600;0,700;0,800;1,400&display=swap"
           rel="stylesheet"
         />
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />

@@ -102,7 +102,7 @@ import { useMemo, useState, type FC, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { ContextMeter } from "@/components/assistant-ui/context-meter";
-import { useModelStore } from "@/components/aichat/model-store";
+import { useModelStore, useHydrateModelStore } from "@/components/aichat/model-store";
 import { docsModelOptions } from "@/components/docs/assistant/docs-model-options";
 import { DEFAULT_MODEL_ID } from "@/constants/model";
 
@@ -202,12 +202,20 @@ const MobileSidebar: FC = () => {
 const models = docsModelOptions();
 
 const ModelPicker: FC = () => {
+  // CONTROLLED by the PERSISTED store — it used to be uncontrolled (`defaultValue`),
+  // so every reload snapped back to the default and the user had to re-pick the model.
+  useHydrateModelStore();
+  const modelId = useModelStore((s) => s.modelId);
   const setModelId = useModelStore((s) => s.setModelId);
+  const effort = useModelStore((s) => s.effort);
+  const setEffort = useModelStore((s) => s.setEffort);
   return (
     <ModelSelector
       models={models}
-      defaultValue={DEFAULT_MODEL_ID}
+      value={modelId || DEFAULT_MODEL_ID}
       onValueChange={setModelId}
+      effort={effort}
+      onEffortChange={setEffort}
       variant="ghost"
       size="sm"
       className="h-7 rounded-full"

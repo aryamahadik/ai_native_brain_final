@@ -533,9 +533,21 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
    this transform AND `.mtg-tile-video--local` below — the two must always agree. */
 .mtg-overlay .mtg-pre-video video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .mtg-overlay .mtg-pre-video.is-off video { display: none; }
+/* Camera off must never read as a DEAD tile. It used to fall back to the flat `--mtg-stage`,
+   which is #121110 in dark — indistinguishable from a black/blank preview. Use the SAME themed
+   placeholder gradient the in-call tile uses (--mtg-ph-a/b, light grey in light, warm charcoal
+   in dark) so the surface is obviously "your camera is off", with your profile photo on it. */
+.mtg-overlay .mtg-pre-video.is-off {
+  background: linear-gradient(155deg, var(--mtg-ph-a), var(--mtg-ph-b) 72%);
+}
 .mtg-overlay .mtg-pre-off {
-  display: flex; flex-direction: column; align-items: center; gap: 9px;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
   color: var(--text-2); font-size: var(--t-xs);
+}
+/* a soft ring lifts the avatar off the gradient in both themes */
+.mtg-overlay .mtg-pre-off [role="img"] {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--mtg-tile), 0 6px 18px -8px rgba(0, 0, 0, .45);
 }
 /* top-left, so it can never collide with the centred toggle cluster below */
 .mtg-overlay .mtg-pre-selfnm {
@@ -583,21 +595,45 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   margin: 0; font-size: var(--t-h3, 18px); font-weight: 640; line-height: 1.25;
   color: var(--text-strong, var(--text)); letter-spacing: -.01em;
 }
-.mtg-overlay .mtg-pre-meta { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+/* ONE caption line, not a stacked pile. "Ends at 5:00 PM · XYZ APP · You're the organizer"
+   reads as meeting metadata; three separate rows read as three unrelated announcements.
+   Wraps to a second line on a narrow pane rather than squashing. */
+.mtg-overlay .mtg-pre-meta {
+  list-style: none; margin: 7px 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+}
 .mtg-overlay .mtg-pre-meta li {
-  display: flex; align-items: center; gap: 6px;
-  font-size: var(--t-xs); color: var(--text-2);
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--t-xs); color: var(--text-2); white-space: nowrap;
+}
+/* hairline dot separator between items (never before the first, never after a wrap) */
+.mtg-overlay .mtg-pre-meta li + li::before {
+  content: ""; width: 3px; height: 3px; border-radius: 50%;
+  background: var(--text-3); opacity: .55; margin-right: 5px; flex: none;
 }
 .mtg-overlay .mtg-pre-meta li svg { flex: none; color: var(--text-3); }
 .mtg-overlay .mtg-pre-meta li.is-warn { color: var(--danger); }
 .mtg-overlay .mtg-pre-meta li.is-warn svg { color: var(--danger); }
 
-.mtg-overlay .mtg-pre-devices { display: flex; flex-direction: column; gap: 8px; }
-.mtg-overlay .mtg-pre-field { display: flex; flex-direction: column; gap: 3px; }
+/* Devices read as a small SETTINGS TABLE — label left, control right, on one aligned grid —
+   instead of six loose stacked lines (CAMERA / System default / MICROPHONE / System default …).
+   A hairline above separates them from the meeting identity block. */
+.mtg-overlay .mtg-pre-devices {
+  display: flex; flex-direction: column; gap: 2px;
+  padding-top: 12px; border-top: 1px solid var(--hairline);
+}
+.mtg-overlay .mtg-pre-field {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center; gap: 10px; padding: 3px 0;
+}
 .mtg-overlay .mtg-pre-field > span {
-  display: flex; align-items: center; gap: 5px;
+  display: flex; align-items: center; gap: 6px;
   font-size: var(--t-2xs); font-weight: 620; letter-spacing: .05em; text-transform: uppercase;
   color: var(--text-3);
+}
+/* narrow pane → fall back to the stacked form rather than crushing the picker */
+@media (max-width: 560px) {
+  .mtg-overlay .mtg-pre-field { grid-template-columns: 1fr; gap: 3px; }
 }
 .mtg-overlay .mtg-pre-field > span svg { flex: none; }
 /* the picker is atmos-ui `Select` — a `.dd` BUTTON that opens the Menu popover (native

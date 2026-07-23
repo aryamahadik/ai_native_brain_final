@@ -445,16 +445,18 @@ export default function MasterPanel({
 
         <button
           className="nav-item"
-          style={{ order: 3, background: 'transparent', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', ...(collapsed ? { justifyContent: 'center', padding: 0, width: 36, height: 32, margin: '2px auto', borderRadius: 'var(--r)' } : { width: '100%', borderTop: '1px solid var(--hairline)', borderRadius: 0, height: 42, padding: '0 14px', gap: 10 }) }}
+          /* Icon only, and NO rule above it — the label repeated what the chevron already says and
+             the divider was the only line in the rail, so it read as a stray edge. Same 36×32 icon
+             tile in both states, so the control doesn't jump when the rail collapses. */
+          style={{ order: 3, background: 'transparent', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, width: 36, height: 32, margin: '2px auto', borderRadius: 'var(--r)' }}
           onClick={toggle}
           aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           aria-expanded={!collapsed}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none', ...(collapsed ? { transform: 'rotate(180deg)' } : null) }}>
+          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none', transition: 'transform var(--d2) var(--ease)', ...(collapsed ? { transform: 'rotate(180deg)' } : null) }}>
             <Icon name="collapse" size={17} />
           </span>
-          {!collapsed && <span className="nav-item__label">Collapse</span>}
         </button>
       </div>
     </nav>

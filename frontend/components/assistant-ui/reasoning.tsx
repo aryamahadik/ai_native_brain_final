@@ -235,9 +235,17 @@ function ReasoningContent({
   return (
     <CollapsibleContent
       data-slot="reasoning-content"
+      // GLITCH FIX: radix UNMOUNTS collapsed content by default, so closing and
+      // reopening the block re-mounted the markdown renderer and assistant-ui's
+      // useSmooth typewriter re-initialised → the text re-typed from scratch every
+      // toggle. forceMount keeps it mounted (state preserved); `data-[state=closed]:h-0`
+      // guarantees zero height at rest so there is no flash before the collapse
+      // animation has run.
+      forceMount
       className={cn(
         // 13px muted — the thought stream reads QUIETER than the answer, GPT-style
         "aui-reasoning-content text-muted-foreground relative overflow-hidden text-[13px] outline-none",
+        "data-[state=closed]:h-0",
         "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",

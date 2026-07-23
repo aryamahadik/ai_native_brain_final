@@ -509,7 +509,11 @@ function OverviewTab({ stats, onOpenInitiative }) {
   return (
     <div>
       <section className="block" style={{ marginTop: 18 }}>
-        <div className="block__head">
+        {/* `.block > .block__head` carries the app-wide between-sections rule (border-top).
+            This is the FIRST section in the tab, so that rule duplicated the boundary already
+            drawn above it — two lines stacked over "Initiatives". A separator before the first
+            section is always redundant. */}
+        <div className="block__head" style={{ borderTop: 'none', paddingTop: 0 }}>
           <h3 style={{ fontSize: 'var(--t-subtitle)' }}>Initiatives</h3>
           <span className="tab__count">{list.length}</span>
         </div>

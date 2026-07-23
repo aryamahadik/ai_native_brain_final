@@ -186,11 +186,13 @@ def use_worker():
     """True when the mistral gather-tier should run (enabled + at least one Mistral key present)."""
     return USE_WORKER and bool(MISTRAL_KEYS)
 
-# User agent for read_page (some sites 403 a bare client).
+# User agent for read_page. A CLEAN, current Chrome UA — the old value carried a
+# "Vernais/1.0" product token, which many CDNs/WAFs treat as a bot and 403. No custom
+# token here; the full browser header set lives in search._browser_headers().
 USER_AGENT = os.environ.get(
     "READ_WEB_USER_AGENT",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 Vernais/1.0")
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 # ── Page reader: r.jina.ai (free) renders JS + returns clean markdown + bypasses many bot-blocks —
 # this is how to "actually read the page" like Claude/Gemini, not just the search snippet. When ON it

@@ -186,6 +186,41 @@
 @keyframes ov-fade{ from{opacity:0} to{opacity:1} }
 @keyframes ov-pop{ from{opacity:0; transform:translateY(8px) scale(.98)} to{opacity:1; transform:none} }
 
+/* ══ UNIVERSAL SIDE-PANEL MOTION ══════════════════════════════════════════════
+   Every information rail that arrives at an EDGE of the screen slides in from that
+   edge instead of popping into place, and every rail that COLLAPSES/EXPANDS animates
+   its width rather than snapping. One place, so a new rail inherits the behaviour by
+   using the same class rather than by remembering to re-implement it.
+   (`.drawer` keeps its own drawer-in keyframe — same idea, already correct.)     */
+@keyframes rail-in-left  { from{ transform:translateX(-100%); opacity:0 } to{ transform:none; opacity:1 } }
+@keyframes rail-in-right { from{ transform:translateX(100%);  opacity:0 } to{ transform:none; opacity:1 } }
+@keyframes rail-out-left { from{ transform:none; opacity:1 } to{ transform:translateX(-100%); opacity:0 } }
+
+/* rails that enter from the LEFT (settings nav, the contextual subnav) */
+.set-rail,
+.subnav{ animation:rail-in-left var(--d3) var(--ease) both; will-change:transform; }
+/* the settings rail leaving — the shell holds it mounted for one beat via [data-leaving] */
+.set-rail[data-leaving="1"]{ animation:rail-out-left var(--d2) var(--ease) both; }
+
+/* rails that enter from the RIGHT (the detail/context rail beside a list) */
+.split__rail{ animation:rail-in-right var(--d3) var(--ease) both; will-change:transform; }
+
+/* COLLAPSE / EXPAND — the master rail already transitions `width`; fade its labels with
+   the same curve so text doesn't clip mid-slide, and animate the shell's own padding so
+   the content follows the rail instead of jumping a frame ahead of it. */
+.side .nav-item__label,
+.side .nav-group__title,
+.side .brand__name{ transition:opacity var(--d2) var(--ease); }
+.app[data-collapsed="1"] .side .nav-item__label,
+.app[data-collapsed="1"] .side .nav-group__title,
+.app[data-collapsed="1"] .side .brand__name{ opacity:0; }
+
+/* Motion is decoration here — never make it a barrier to using the app. */
+@media (prefers-reduced-motion: reduce){
+  .set-rail, .subnav, .split__rail, .set-rail[data-leaving="1"]{ animation:none; }
+  .side, .side .nav-item__label, .side .nav-group__title, .side .brand__name{ transition:none; }
+}
+
 /* ----------------------------------------------- secondary contextual rail -- */
 .subnav{
   width:236px; flex:none; height:100%; overflow:hidden;

@@ -374,13 +374,26 @@ function DecisionReady({ items, loading, onOpen, onAll }) {
         <div>{[...Array(3)].map((_, i) => <Skeleton key={i} height={30} style={{ marginBottom: 6 }} />)}</div>
       ) : list.length ? (
         <div>
-          {list.map((it) => (
+          {list.map((it, i) => (
             <button
               className="row between"
               key={it.id}
               onClick={() => (onOpen ? onOpen(it.id) : null)}
               type="button"
-              style={{ width: '100%', padding: '8px 0', borderBottom: '1px solid var(--hairline)', cursor: 'pointer', background: 'none', border: 'none', borderBottomStyle: 'solid' }}
+              /* The BOLD dark rule here was an inline-style ordering bug: `borderBottom:
+                 '1px solid var(--hairline)'` was immediately reset by a later `border:'none'`,
+                 and `borderBottomStyle:'solid'` then re-enabled the bottom edge with NO width or
+                 colour of its own — so it painted at the default `medium` width in currentColor
+                 (the text ink) instead of a 1px hairline. Set `border:0` FIRST, then the one
+                 hairline; and the last row has no rule, so the list doesn't end on a stray line. */
+              style={{
+                width: '100%',
+                padding: '8px 0',
+                cursor: 'pointer',
+                background: 'none',
+                border: 0,
+                borderBottom: i === list.length - 1 ? 'none' : '1px solid var(--hairline)',
+              }}
             >
               <span style={{ fontSize: 'var(--t-sm)', color: 'var(--text)' }}>{it.name || 'Untitled initiative'}</span>
               <span className="ini-conf__n ini-conf__n--ready" style={{ fontSize: 13 }}>

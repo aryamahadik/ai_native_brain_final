@@ -113,6 +113,39 @@ def _get_no_redirect(client, url, headers, params=None, max_bytes=None):
     raise SsrfError("too many redirects")
 
 
+def _browser_headers(url=None):
+    """A REAL browser's header set. Many sites/CDNs (Cloudflare, Akamai, WAFs) 403 a request
+    that sends only User-Agent + Accept — the tell is the MISSING Sec-Fetch-*/Accept-Language/
+    sec-ch-ua headers that every real Chrome sends. Sending the full set is what makes a plain
+    HTTP fetch behave like `curl` with browser headers and unblocks most of the pages that were
+    failing. Deliberately does NOT set Accept-Encoding: httpx negotiates that from the codecs
+    actually installed (brotli may be absent on a lean Ubuntu box) — overriding it can yield a
+    body we cannot decode. Same-origin Referer helps on sites that gate deep links."""
+    h = {
+        "User-Agent": config.USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,"
+                  "image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
+        "sec-ch-ua": '"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": '"Windows"',
+        "Cache-Control": "max-age=0",
+    }
+    if url:
+        try:
+            u = httpx.URL(url)
+            h["Referer"] = f"{u.scheme}://{u.host}/"
+            h["Sec-Fetch-Site"] = "same-origin"
+        except Exception:                                      # noqa: BLE001
+            pass
+    return h
+
+
 def _safe_fetch(url, headers, timeout, max_bytes=None):
     """SSRF- + DNS-rebinding-safe GET with a hard body-size cap for a MODEL-CHOSEN url (F050 + F051).
     Primary: security.net_guard.safe_get — validates the url AND every redirect hop and PINS the
@@ -581,8 +614,7 @@ def read_page(url, budget=None):
         try:
             # SEC-005/F050/F051: peer-IP-pinned fetch (re-validates every redirect hop, defeats
             # DNS-rebinding TOCTOU, caps the body). Follows redirects internally & safely.
-            r = _safe_fetch(url, {"User-Agent": config.USER_AGENT,
-                                  "Accept": "text/html,application/xhtml+xml"}, config.HTTP_TIMEOUT)
+            r = _safe_fetch(url, _browser_headers(url), config.HTTP_TIMEOUT)
             if r.status_code == 429:
                 last_err = "429 rate-limited"; _sleep_backoff(attempt); continue
             if r.status_code == 999 or r.status_code == 403:
