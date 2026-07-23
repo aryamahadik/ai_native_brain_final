@@ -15700,6 +15700,11 @@ class InvestigateReq(BaseModel):
     # user's actual reply) instead of re-printing the original question.
     product_id: str | None = None
     display_text: str | None = None
+    # EPHEMERAL (the new AI-chat lane): run + stream the full investigation WITHOUT touching
+    # chat persistence — no thread create, no save_message, no case-file store. The caller owns
+    # its own thread/message persistence (the aichat history adapter), so writing here would
+    # duplicate turns and surface a stray thread in the shared chat_conversations list.
+    ephemeral: bool = False
 
 
 @app.post("/api/investigate")
@@ -15726,23 +15731,25 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
         t0 = time.time()
         if not thread_id:
             thread_id = str(uuid.uuid4())
-            title = generate_thread_title(query)
+            if not req.ephemeral:
+                title = generate_thread_title(query)
+                try:
+                    _ts = now_iso()
+                    arcade_command(
+                        "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",
+                        {"id": thread_id, "t": title, "c": _ts},
+                    )
+                    _backup_conv(thread_id, title, _ts, _ts)
+                except Exception as e:
+                    print("inv thread create failed:", e)
+                yield sse({"type": "thread", "thread_id": thread_id, "title": title})
+        if not req.ephemeral:
             try:
-                _ts = now_iso()
-                arcade_command(
-                    "INSERT INTO chat_conversations SET id=:id, title=:t, created_at=:c, updated_at=:c",
-                    {"id": thread_id, "t": title, "c": _ts},
-                )
-                _backup_conv(thread_id, title, _ts, _ts)
+                # the persisted user turn shows the PM's actual reply — the chosen product's NAME when
+                # the investigation was launched from a product-pick (display_text), else the question.
+                save_message(thread_id, "user", (req.display_text or query))
             except Exception as e:
-                print("inv thread create failed:", e)
-            yield sse({"type": "thread", "thread_id": thread_id, "title": title})
-        try:
-            # the persisted user turn shows the PM's actual reply — the chosen product's NAME when
-            # the investigation was launched from a product-pick (display_text), else the question.
-            save_message(thread_id, "user", (req.display_text or query))
-        except Exception as e:
-            print("inv save user failed:", e)
+                print("inv save user failed:", e)
         activity.record("investigation.started", title="Started an investigation",
                         detail=query, category="investigation",
                         target_type="thread", target_id=thread_id,
@@ -15867,6 +15874,8 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             """Persist the assistant turn — callable from `finally` so a client disconnect
             mid-stream can no longer lose a finished answer (Phase 4). answer_ready is the
             fallback when `final` never arrived (e.g. killed during the viz stage)."""
+            if req.ephemeral:
+                return   # the aichat lane persists its own turns
             res = final_result if final_result is not None else answer_ready_result
             if res is None or _saved["done"]:
                 return
@@ -16597,6 +16606,50 @@ def _parse_scrape_config(msgs):
     # NO keyword/relevance matching — we scrape every page found for the query (the search already returns
     # quality, query-relevant URLs). match_keywords stays empty.
     return {"max_pages": mp, "intensity": intensity, "match_keywords": []}
+
+
+class WebSearchToolReq(BaseModel):
+    query: str
+    max_results: int = 8
+    time_range: str | None = None   # day|week|month|year (passed through to SearXNG)
+
+
+class WebReadToolReq(BaseModel):
+    url: str
+    max_chars: int = 6000
+
+
+@app.post("/api/websearch")
+def api_websearch(req: WebSearchToolReq):
+    """Live web search for the aichat single-LLM router's `web_search` TOOL — a thin authed wrapper
+    over webtool.search.web_search (SearXNG + direct-DDG fused, ranked, never raises). Sync `def`
+    → FastAPI threadpool (the search is blocking httpx). Compact rows only: the tool needs
+    title/url/snippet/domain; favicon/engine/recipe are UI/debug noise for an LLM context."""
+    _ratelimit_heavy("websearch", limit=int(os.environ.get("RL_WEBSEARCH_LIMIT", "30")), window=60)
+    from webtool.search import web_search as _ws
+    n = max(1, min(int(req.max_results or 8), 12))
+    tr = req.time_range if req.time_range in ("day", "week", "month", "year") else None
+    out = _ws(req.query, max_results=n, time_range=tr)
+    return {"ok": bool(out.get("ok")), "query": out.get("query"), "error": out.get("error"),
+            "results": [{"title": r.get("title"), "url": r.get("url"),
+                         "snippet": r.get("snippet"), "domain": r.get("domain")}
+                        for r in (out.get("results") or [])[:n]]}
+
+
+@app.post("/api/webread")
+def api_webread(req: WebReadToolReq):
+    """Read ONE public web page for the aichat router's `read_web_page` TOOL — webtool.search.read_page
+    (SSRF-guarded incl. every redirect hop, size-capped, jina-first with httpx fallback, never raises).
+    Text re-capped to max_chars so a long article can't blow the model context."""
+    _ratelimit_heavy("webread", limit=int(os.environ.get("RL_WEBREAD_LIMIT", "60")), window=60)
+    from webtool.search import read_page as _rp
+    out = _rp(req.url)
+    text = out.get("text") or ""
+    cap = max(500, min(int(req.max_chars or 6000), 20000))
+    if len(text) > cap:
+        text = text[:cap].rstrip() + "…"
+    return {"ok": bool(out.get("ok")), "url": out.get("url"), "domain": out.get("domain"),
+            "title": out.get("title"), "text": text, "error": out.get("error")}
 
 
 class WebScrapeSearchReq(BaseModel):

@@ -24,6 +24,13 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   get_weather: "weather tool",
   geocode_location: "geocoding tool",
   web_search: "web search",
+  read_web_page: "web page reader",
+  // the real workspace tool belt (app/api/aichat/route.ts)
+  lookup_integration_data: "integration data lookup",
+  lookup_platform_data: "platform data lookup",
+  search_scraped_data: "scraped-data search",
+  web_scrape_search: "web source search",
+  web_scrape_start: "web scrape",
 };
 
 function friendlyToolName(toolName: string): string {

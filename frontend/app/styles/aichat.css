@@ -359,3 +359,150 @@
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
 }
+
+/* ── Chain-of-thought TIMELINE (base.tsx group-chainOfThought) ───────────────
+   A clean list of steps: reasoning · web searches · page reads, in order. NO rail
+   line (removed per feedback) — just tight, even spacing. Each step is a COLLAPSIBLE
+   one-liner; its details live behind the chevron. Every step pops in (aui-step-in).
+   The final answer renders OUTSIDE this block, at full width. Scoped to .auic. */
+.auic .aui-cot { display: flex; flex-direction: column; row-gap: 2px; }
+.auic .aui-cot-web { display: flex; flex-direction: column; row-gap: 2px; }
+.auic .aui-cot .aui-ws { margin: 0; }
+
+/* CURSOR: every collapsible step header + the timing badge is clickable — the
+   web-search/read triggers already carry cursor:pointer, but the reasoning trigger,
+   the "N tool calls" trigger, and the message-timing ("Thought for Xs") badge were
+   missing it (they render default arrows). Scoped .auic rules, co-located here. */
+.auic .aui-reasoning-trigger { cursor: pointer; }
+.auic .aui-tool-group-trigger { cursor: pointer; }
+.auic [data-slot="message-timing-trigger"] { cursor: pointer; }
+
+/* GROK-STYLE pop-in: each timeline step (reasoning block, web card wrapper) rises +
+   fades + settles when it first mounts (i.e. as each step streams in). Runs once on
+   mount; existing steps don't re-animate when a new one appears. */
+@keyframes aui-step-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0)   scale(1); }
+}
+/* Animate the direct children of the timeline (reasoning block · web-card wrapper ·
+   tool group). The card sits INSIDE its wrapper, so it rides that one pop — never
+   animate `.aui-step` here too or you get a double nested pop. */
+.auic .aui-cot > * {
+  animation: aui-step-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auic .aui-cot > * { animation: none; }
+}
+
+/* ── Web-search step cards (components/assistant-ui/web-search-tool.tsx) ──────
+   Collapsible one-liner triggers for the router's web_search / read_web_page tools;
+   the result rows / page excerpt live behind the chevron. --aui-* tokens (light+dark),
+   13px register to sit with the reasoning trigger. */
+.auic .aui-ws { width: 100%; font-size: 13px; }
+
+/* the step trigger — icon · label · "· sub" · [spacer] · count · chevron */
+.auic .aui-ws-trigger {
+  display: flex; align-items: center; gap: 7px;
+  width: 100%; text-align: start; background: none;
+  padding: 5px 0; color: var(--aui-muted-foreground);
+  transition: color .15s ease;
+}
+.auic .aui-ws-trigger--clickable { cursor: pointer; }
+.auic .aui-ws-trigger--clickable:hover { color: var(--aui-foreground); }
+.auic .aui-ws-ico { color: var(--aui-muted-foreground); }
+.auic .aui-ws-label { flex-shrink: 0; font-weight: 500; color: var(--aui-foreground); }
+.auic .aui-ws-sep { flex-shrink: 0; color: var(--aui-muted-foreground); }
+.auic .aui-ws-sep--dim { opacity: .6; }
+.auic .aui-ws-sub {
+  flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--aui-muted-foreground);
+}
+.auic .aui-ws-sub--strong { color: var(--aui-foreground); font-weight: 500; flex-shrink: 0; }
+.auic .aui-ws-spacer { flex: 1 1 auto; min-width: 8px; }
+.auic .aui-ws-count { flex-shrink: 0; color: var(--aui-muted-foreground); font-size: 12.5px; }
+.auic .aui-ws-chevron { color: var(--aui-muted-foreground); }
+.auic .aui-ws-shimmer { position: absolute; inset: 0; pointer-events: none; }
+
+/* read step: the row is a flex of a clickable main + trailing actions (open · toggle) */
+.auic .aui-ws-trigger--read { gap: 6px; }
+.auic .aui-ws-trigger-main {
+  display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0;
+  text-align: start; background: none; color: inherit;
+}
+.auic .aui-ws-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.auic .aui-ws-open {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--aui-muted-foreground); background: none; cursor: pointer;
+  border-radius: 4px; transition: color .12s ease;
+}
+.auic .aui-ws-open:hover { color: var(--aui-foreground); }
+.auic .aui-ws-readfav { display: inline-flex; }
+
+/* expanded — bordered box of result rows (favicon · title left, domain right).
+   margin-left 23px = icon(16) + trigger gap(7): the box border aligns UNDER the
+   trigger label text (not the icon), matching the .aui-ws-note indent so the
+   collapsed one-liner and its expanded panel line up as one clean column. */
+.auic .aui-ws-box {
+  list-style: none; display: flex; flex-direction: column;
+  border: 1px solid var(--aui-border); border-radius: 12px;
+  background: color-mix(in oklab, var(--aui-muted) 22%, transparent);
+  overflow: hidden; padding: 4px; margin: 2px 0 4px 23px;
+}
+.auic .aui-ws-box--scroll {
+  max-height: 232px; overflow-y: auto;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+.auic .aui-ws-box--scroll::-webkit-scrollbar { width: 8px; }
+.auic .aui-ws-box--scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--aui-muted-foreground) 30%, transparent);
+  border-radius: 8px; border: 2px solid transparent; background-clip: padding-box;
+}
+.auic .aui-ws-row { display: block; }
+.auic .aui-ws-row-link {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 9px; border-radius: 8px;
+  text-decoration: none; color: inherit; transition: background .12s ease;
+}
+.auic .aui-ws-row-link:hover { background: color-mix(in oklab, var(--aui-muted) 60%, transparent); }
+.auic .aui-ws-row-fav { flex-shrink: 0; display: inline-flex; }
+.auic .aui-ws-row-title {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--aui-foreground); font-size: 13.5px;
+}
+.auic .aui-ws-row-link:hover .aui-ws-row-title { text-decoration: underline; }
+.auic .aui-ws-row-domain {
+  flex-shrink: 0; max-width: 42%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--aui-muted-foreground); font-size: 12.5px;
+}
+.auic .aui-ws-row-ext { flex-shrink: 0; color: var(--aui-muted-foreground); opacity: 0; transition: opacity .12s ease; }
+.auic .aui-ws-row-link:hover .aui-ws-row-ext { opacity: 1; }
+
+/* favicons */
+.auic .aui-ws-favicon { display: block; border-radius: 5px; object-fit: cover; background: var(--aui-muted); }
+.auic .aui-ws-favicon--fallback {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--aui-muted-foreground); background: var(--aui-muted);
+}
+
+/* expanded — read-page excerpt / investigation-stage cot (indented 23px to align
+   under the trigger label, same as the result box + note) */
+.auic .aui-ws-read-body {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin: 2px 0 4px 23px; padding: 9px 12px;
+  border: 1px solid var(--aui-border); border-radius: 10px;
+  background: color-mix(in oklab, var(--aui-muted) 22%, transparent);
+}
+.auic .aui-ws-read-body-icon { flex-shrink: 0; margin-top: 2px; color: var(--aui-muted-foreground); opacity: .7; }
+.auic .aui-ws-read-excerpt {
+  color: var(--aui-muted-foreground); font-size: 12.5px; line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* investigation cot can be longer than a page excerpt preview — allow more lines */
+.auic .aui-ws-read-excerpt--tall { -webkit-line-clamp: 12; }
+
+/* soft note (blocked page / no results) */
+.auic .aui-ws-note { color: var(--aui-muted-foreground); font-size: 12.5px; padding: 0 0 5px 23px; }

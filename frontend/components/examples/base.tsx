@@ -10,6 +10,11 @@ import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import { MessageTiming } from "@/components/assistant-ui/message-timing";
 import { ToolFallback } from "@/components/assistant-ui/tool-fallback";
 import {
+  WebSearchToolCard,
+  ReadPageToolCard,
+  InvestigationStepCard,
+} from "@/components/assistant-ui/web-search-tool";
+import {
   ToolGroupContent,
   ToolGroupRoot,
   ToolGroupTrigger,
@@ -45,13 +50,14 @@ import {
   BranchPickerPrimitive,
   ComposerPrimitive,
   ErrorPrimitive,
-  groupPartByType,
   MessagePrimitive,
   ThreadPrimitive,
   unstable_useMentionAdapter,
   unstable_useSlashCommandAdapter,
   useAssistantInstructions,
+  useAssistantToolUI,
   useAui,
+  type PartState,
   useAuiState,
   useComposerRuntime,
   useThreadRuntime,
@@ -98,6 +104,32 @@ import { ContextMeter } from "@/components/assistant-ui/context-meter";
 import { useModelStore } from "@/components/aichat/model-store";
 import { docsModelOptions } from "@/components/docs/assistant/docs-model-options";
 import { DEFAULT_MODEL_ID } from "@/constants/model";
+
+// Custom chain-of-thought grouping (replaces groupPartByType so we can route by TOOL
+// NAME, not just part type). All three inner groups share the outer group-chainOfThought
+// = ONE connected timeline; the final answer (a text part) stays ungrouped at full width.
+//   · reasoning            → group-reasoning (a "Reasoning" disclosure)
+//   · web_search/read_web  → group-web (rich cards rendered INLINE as timeline steps)
+//   · investigation_step   → group-investigation (the ~17 RJR stages COLLAPSE under a
+//                            live "Investigating · N steps" count, like the data-tool
+//                            "N tool calls" group, and expand to the step details)
+//   · any other tool       → group-tool (the standard "N tool calls" collapse)
+const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
+  if (part.type === "reasoning") return ["group-chainOfThought", "group-reasoning"];
+  if (part.type === "tool-call") {
+    const name = part.toolName;
+    if (name === "investigation_step")
+      return ["group-chainOfThought", "group-investigation"];
+    if (name === "web_search" || name === "read_web_page")
+      return ["group-chainOfThought", "group-web"];
+    return ["group-chainOfThought", "group-tool"];
+  }
+  return [];
+};
+// Stable fingerprint so <GroupedParts> memoizes the group tree on [parts, key].
+(cotGroupBy as unknown as Record<symbol, string>)[
+  Symbol.for("@assistant-ui/groupBy.memoKey")
+] = "atmos-cot-groupby-v2-investigation";
 
 const Logo: FC = () => {
   return (
@@ -233,6 +265,32 @@ const isNewChatView = (s: AssistantState) =>
   s.thread.messages.length === 0 &&
   (!s.thread.isLoading || s.threads.isLoading);
 
+// Registers the rich Claude-style timeline UIs for the router's web tools.
+// `display: "standalone"` makes each web_search / read_web_page part render as its
+// own prominent block (outside the "N tool calls" collapse) — groupPartByType reads
+// the standalone flag and routes them to the "standalone-tool-call" path. Other tools
+// stay inline in the chain-of-thought group (unchanged). Renders nothing itself.
+const WebToolUIs: FC = () => {
+  useAssistantToolUI({
+    toolName: "web_search",
+    render: WebSearchToolCard,
+    display: "standalone",
+  });
+  useAssistantToolUI({
+    toolName: "read_web_page",
+    render: ReadPageToolCard,
+    display: "standalone",
+  });
+  // the deep-investigation RJR stages (route.ts investigationResponse) render as
+  // collapsible steps in the SAME timeline, styled identically to the web steps.
+  useAssistantToolUI({
+    toolName: "investigation_step",
+    render: InvestigationStepCard,
+    display: "standalone",
+  });
+  return null;
+};
+
 const Thread: FC = () => {
   const isEmpty = useAuiState(isNewChatView);
 
@@ -247,6 +305,7 @@ const Thread: FC = () => {
         ["--composer-padding" as string]: "8px",
       }}
     >
+      <WebToolUIs />
       {/* Classic bottom-anchored chat: the view LOCKS to the streaming reply and follows it
           (scrolling up releases the lock and surfaces the scroll-to-bottom button). The demo
           shipped `turnAnchor="top"` — which silently DEFAULTS autoScroll to false, so the view
@@ -496,9 +555,9 @@ const ThreadSuggestions: FC = () => {
 /* Slash commands (built inside <Composer/> — they need the thread/composer runtimes).
    Two behaviors:
    · SEND — /summarize and /help append + run immediately (the trigger text is stripped).
-   · DRAFT — /translate, /investigation, /ai-webscraping put a request scaffold in the
-     composer for the user to complete, then send like any message.
-   /search stays LISTED but deliberately UNWIRED (web search is not connected here yet). */
+   · DRAFT — /translate, /investigation, /ai-webscraping, /search put a request scaffold
+     (a blue directive chip) in the composer for the user to complete, then send like any
+     message. The server routes each chip (route.ts parseCommand). */
 
 const slashIconMap: Record<string, FC<{ className?: string }>> = {
   FileText: FileTextIcon,
@@ -511,17 +570,18 @@ const slashIconMap: Record<string, FC<{ className?: string }>> = {
 
 // The commands the assistant should KNOW about (drives /help + "what can you do" answers);
 // forwarded to the model as system instructions via the transport's `system` field.
+// The heavy lanes (:command[investigation] / :command[ai webscraping]) are routed
+// server-side BEFORE the model runs, so these instructions describe them for /help only.
 const CHAT_INSTRUCTIONS = [
-  "You are the AI assistant inside this product's Chat section.",
+  "You are the AI assistant inside this product's Chat section. You can look up the workspace's connected-integration data, platform data (initiatives/products/team/activity), the scraped web corpus, and the live web (web search + page reading) via tools.",
   "The composer supports these slash commands:",
   "· /summarize — summarize the conversation so far",
-  "· /translate — translate text (drafts a translate request in the composer)",
+  "· /translate — translate text (adds a translate chip; write the text after it)",
   "· /help — list the available commands",
-  "· /investigation — draft a deep root-cause investigation request",
-  "· /ai-webscraping — draft a web-scrape request",
-  "· /search — web search (coming soon)",
+  "· /investigation — deep root-cause investigation over the knowledge graph (add the question after the chip)",
+  "· /ai-webscraping — start an AI web scrape (add the topic after the chip)",
+  "· /search — search the live web (adds a web-search chip; write the query after it)",
   "When asked what commands are available, list exactly these with one-line descriptions.",
-  "A user message may START with a directive like `:command[ai webscraping]` or `:command[investigation]` — that is the mode the user picked; treat the rest of the message as the request for that mode and answer as best you can (the dedicated engines get wired in later).",
 ].join("\n");
 
 function DirectiveChip(props: DirectiveChipProps) {
@@ -558,7 +618,7 @@ const Composer: FC = () => {
     const send = (text: string) => threadRuntime.append(text);
     // Mode commands insert a BLUE DIRECTIVE CHIP (the `:command[label]{name=id}` syntax the
     // Lexical input renders via DirectiveChip) + a trailing space, and the composer STAYS OPEN
-    // for the user's request — the actual routing behind each chip gets wired later.
+    // for the user's request — route.ts parseCommand routes each chip server-side.
     // Deferred one tick so removeOnExecute's trigger-strip runs first.
     const chip = (id: string, label: string) =>
       setTimeout(
@@ -602,10 +662,9 @@ const Composer: FC = () => {
       },
       {
         id: "search",
-        description: "Search the web — coming soon",
+        description: "Search the web",
         icon: "Globe",
-        // deliberately unwired for now (web search isn't connected to this chat yet)
-        execute: () => {},
+        execute: () => chip("search", "web search"),
       },
     ];
   }, [threadRuntime, composerRuntime]);
@@ -773,30 +832,44 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
-        <MessagePrimitive.GroupedParts
-          groupBy={groupPartByType({
-            reasoning: ["group-chainOfThought", "group-reasoning"],
-            "tool-call": ["group-chainOfThought", "group-tool"],
-            "standalone-tool-call": [],
-          })}
-        >
+        <MessagePrimitive.GroupedParts groupBy={cotGroupBy}>
           {({ part, children }) => {
             switch (part.type) {
               case "group-chainOfThought":
-                // ONE vertical rhythm for the whole thought stream: consistent gaps
-                // between reasoning rows and tool lines (the reasoning root's own
-                // mb-4 is neutralized inside the group — it fought the gap).
+                // THE unified research timeline: one container holding every step
+                // (reasoning · searches · page reads) as a clean list of collapsible
+                // one-liners, each popping in as it streams (aui-step-in). No rail — just
+                // even spacing. The final answer renders below, at full width.
                 return (
                   <div
                     data-slot="aui_chain-of-thought"
-                    className="mb-3 flex flex-col gap-1 [&_[data-slot=reasoning-root]]:mb-0"
+                    className="aui-cot mb-3 flex flex-col [&_[data-slot=reasoning-root]]:mb-0"
                   >
                     {children}
                   </div>
                 );
+              case "group-web":
+                // Web search / page-read cards, rendered INLINE in the timeline (each card
+                // is self-contained — eyebrow + query/domain + results). No collapse.
+                return <div className="aui-cot-web">{children}</div>;
+              case "group-investigation":
+                // The investigation now interleaves like a Claude/GPT agent turn: batches
+                // of stages COLLAPSE under a live "N tool calls" count (each batch ends at
+                // an AI-reasoning stage), and a reasoning block follows (group-reasoning).
+                // Each group restarts the count. Rendered identically to the data-tool
+                // group so it matches the pattern the user referenced.
+                return (
+                  <ToolGroupRoot variant="ghost">
+                    <ToolGroupTrigger
+                      count={part.indices.length}
+                      active={part.status.type === "running"}
+                    />
+                    <ToolGroupContent>{children}</ToolGroupContent>
+                  </ToolGroupRoot>
+                );
               case "group-tool":
-                // Every tool batch — including a single call — collapses under the
-                // "N tool call(s)" trigger, so the thought stream always reads the same.
+                // Data-lookup tool batches collapse under the "N tool call(s)" trigger
+                // (unchanged) — only the web lane gets the rich inline timeline cards.
                 return (
                   <ToolGroupRoot variant="ghost">
                     <ToolGroupTrigger
