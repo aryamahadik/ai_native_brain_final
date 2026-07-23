@@ -192,7 +192,6 @@ export default function PermissionEditor() {
               <div className="pex-lock">The workspace owner (creator) always has every permission and can’t be changed.</div>
             ) : (
               <>
-                <div className="pex-hint">Turning a permission <b>off</b> hides that section from <b>{detail.name || 'this member'}</b>’s app.{seat === 'power' ? ' AI is inert on their Power seat.' : ''}</div>
                 {err && <div className="pe-err">{err}</div>}
 
                 <div className="pex-quick">

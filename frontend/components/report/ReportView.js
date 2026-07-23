@@ -66,8 +66,8 @@ const LEAD_IDS = new Set(['verdict-sticky', 'verdict-headline', 'tldr', 'kpis', 
 
 export default function ReportView({ report, result, onOpenCitation, leadWithProse = true }) {
   // The citation handles call us with (node_id | ref, ref); resolve to whatever
-  // the parent's CitationDetailPanel expects. The parent passes a plain function
-  // that already knows how to open the panel from a node_id/ref.
+  // the parent's citation handler expects. The parent passes a plain function
+  // that already knows how to open its detail view from a node_id/ref.
   const handleOpenCitation = useCallback(
     (nodeIdOrRef, ref) => {
       if (!onOpenCitation) return;

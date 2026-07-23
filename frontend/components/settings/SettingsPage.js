@@ -133,9 +133,12 @@ function Section({ title, desc, children, footer, danger }) {
 
 /* Two Sections side by side. NOT `.set-2col` — that is the FORM-FIELD grid (14px gutter,
    align-items:start), and reusing it for cards gave the pairs a tighter gutter than the
-   stacked cards above them plus ragged bottom edges where the two cards differed in height. */
-function Duo({ children }) {
-  return <div className="set-duo">{children}</div>;
+   stacked cards above them plus ragged bottom edges where the two cards differed in height.
+   The grid aligns START (row stretch made expanding one card grow its neighbor — the old
+   avatar-picker bug); `minh` gives BOTH cards the same static min-height when the pair's
+   collapsed contents differ, so their bottom edges still line up at rest. */
+function Duo({ children, minh }) {
+  return <div className="set-duo" style={minh ? { '--duo-minh': `${minh}px` } : undefined}>{children}</div>;
 }
 
 export default function SettingsPage({
@@ -272,8 +275,7 @@ export default function SettingsPage({
           )}
           {cat === 'permissions' && (
             <Pane>
-              <PaneHeader eyebrow="Workspace" title="Members & permissions"
-                desc="Who is in this workspace and exactly what each person can do." />
+              <PaneHeader eyebrow="Workspace" title="Members & permissions" />
               <PermissionEditor />
             </Pane>
           )}
@@ -322,8 +324,7 @@ function WorkflowsSettingsPane({ activeWorkspaceId, onNavigate, can = () => fals
 
   return (
     <Pane>
-      <PaneHeader eyebrow="Workspace" title="Workflows"
-        desc="The states work moves through — a state can branch to multiple next states. Workflows are set per product: only the initiatives assigned to a product follow its workflow, so editing one product never changes another's board. Assign an initiative to a product (Initiatives → ⋯ → Add to product) to put it on that workflow." />
+      <PaneHeader eyebrow="Workspace" title="Workflows" />
       {products === null ? (
         <Section><Spinner size={16} /> <span className="muted set-val">Loading products…</span></Section>
       ) : products.length === 0 ? (
@@ -438,7 +439,7 @@ function CodebaseSettingsPane({ activeWorkspaceId, onNavigate, notify, can = () 
           </div>
         )}
       </Section>
-      <Section title="Temporary analysis storage" desc="When Chat or Act analyzes code, it creates a read-only temporary checkout isolated to the requesting workspace and user. It is removed automatically after one hour; to analyze it again, clone it again.">
+      <Section title="Temporary analysis storage" desc="When Act analyzes code, it creates a read-only temporary checkout isolated to the requesting workspace and user. It is removed automatically after one hour; to analyze it again, clone it again.">
         <div className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.55 }}>
           Repository files are treated as untrusted data. The AI cannot switch to a local server checkout, another workspace’s checkout, or a repository that was not explicitly approved for Act.
         </div>
@@ -478,11 +479,17 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
   const [delOpen, setDelOpen] = useState(false);
   const [avOpen, setAvOpen] = useState(false);
   const [avBusy, setAvBusy] = useState(false);
+  // The picker STAGES a choice — nothing is committed until Save. Staged resyncs to the
+  // saved avatar whenever it changes (or the picker is reopened), so Save is only live
+  // when the staged pick actually differs.
+  const [avStaged, setAvStaged] = useState(user.avatar || '');
+  useEffect(() => { setAvStaged(user.avatar || ''); }, [user.avatar]);
+  const avDirty = avStaged !== (user.avatar || '');
 
-  async function pickAvatar(id) {
-    if (avBusy) return;
+  async function saveAvatar() {
+    if (!avDirty || avBusy) return;
     setAvBusy(true);
-    try { applyPayload(await authApi.updateAvatar(id)); notify('Avatar updated.'); }
+    try { applyPayload(await authApi.updateAvatar(avStaged)); notify('Avatar updated.'); }
     catch (e) { notify(e.message || 'Could not update your avatar.', 'err'); }
     finally { setAvBusy(false); }
   }
@@ -537,16 +544,24 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
         <Section title="Avatar">
           <div className="row gap3" style={{ alignItems: 'center' }}>
             <span style={ART_BOX} className="set-photo__avatar">
-              <Avatar id={user.avatar} seed={user.email || user.name} size={48} rounded={false} />
+              <Avatar id={avOpen ? avStaged : user.avatar} seed={user.email || user.name} size={48} rounded={false} />
             </span>
-            <Button variant="ghost" icon="spark" onClick={() => setAvOpen((o) => !o)} aria-expanded={avOpen}>
+            <Button variant="ghost" icon="spark" aria-expanded={avOpen}
+              onClick={() => { setAvStaged(user.avatar || ''); setAvOpen((o) => !o); }}>
               {avOpen ? 'Close' : 'Change avatar'}
             </Button>
           </div>
           {avOpen && (
             <div style={{ marginTop: 14 }}>
-              <IdentityGrid kind="avatar" value={user.avatar || ''} seed={user.email || user.name}
-                onSelect={pickAvatar} tile={56} />
+              <IdentityGrid kind="avatar" value={avStaged} seed={user.email || user.name}
+                onSelect={setAvStaged} tile={56} />
+              {avDirty && (
+                <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                  <Button variant="accent" disabled={avBusy} onClick={saveAvatar}>
+                    {avBusy ? 'Saving…' : 'Save avatar'}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </Section>
@@ -571,8 +586,11 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             <span className="set-hint">Up to 120 characters.</span>
           </Field>
           <Field label="About you">
-            <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={3}
-              style={{ width: '100%', minHeight: 72, resize: 'vertical' }}
+            {/* Same 32px box as the Role/title input so the two columns sit at ONE uniform
+                height at rest (drag the handle for more room — align-start on the grid means
+                growing it never stretches the neighbor column). */}
+            <textarea id="set-bio" className="textarea" value={bio} maxLength={300} rows={1}
+              style={{ width: '100%', height: 32, minHeight: 32, padding: '5px 11px', resize: 'vertical' }}
               onChange={(e) => setBio(e.target.value)} placeholder="A short line about what you do." />
             <span className="set-hint">Up to 300 characters.</span>
           </Field>
@@ -846,7 +864,7 @@ function NotificationsPane({ notify }) {
 
   return (
     <Pane>
-      <PaneHeader eyebrow="Account" title="Notifications" desc="Choose how and what Vernais alerts you about. Your status (set from your avatar) can mute these — see below. Saved on this device." />
+      <PaneHeader eyebrow="Account" title="Notifications" />
 
       <Section title="Delivery">
         {delivery.map((o) => {
@@ -903,6 +921,8 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [logoOpen, setLogoOpen] = useState(false);
   const [logoBusy, setLogoBusy] = useState(false);
+  // Staged-then-Save, mirroring the avatar picker: picking a logo commits nothing until Save.
+  const [logoStaged, setLogoStaged] = useState('');
 
   const load = useCallback(async () => {
     if (!activeId) { setLoading(false); return; }
@@ -930,13 +950,14 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
     } catch (e) { notify(e.message || 'Could not update the workspace.', 'err'); }
     finally { setSaving(false); }
   }
-  async function pickLogo(id) {
-    if (logoBusy) return;
+  const logoDirty = logoStaged !== (detail?.logo || '');
+  async function saveLogo() {
+    if (!logoDirty || logoBusy) return;
     setLogoBusy(true);
     try {
-      const payload = await workspaceApi.update(activeId, { logo: id });
+      const payload = await workspaceApi.update(activeId, { logo: logoStaged });
       applyPayload(payload);
-      setDetail((d) => ({ ...d, logo: id }));
+      setDetail((d) => ({ ...d, logo: logoStaged }));
       notify('Workspace logo updated.');
     } catch (e) { notify(e.message || 'Could not update the logo.', 'err'); }
     finally { setLogoBusy(false); }
@@ -978,16 +999,19 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         )}
       </Section>
 
-      <Duo>
+      {/* minh: the About card's three rows set the pair's static height — give the logo card
+          the same floor so the collapsed bottom edges line up (align-start grid, no stretch). */}
+      <Duo minh={210}>
       <Section title="Workspace logo"
         desc={canEdit ? undefined : 'Only owners and admins can change the workspace logo.'}>
         <Row label="Logo">
           <div className="row gap3" style={{ alignItems: 'center' }}>
             <span style={ART_BOX} className="set-photo__avatar">
-              <WorkspaceLogo id={detail?.logo} seed={detail?.slug || detail?.name} size={48} rounded={false} />
+              <WorkspaceLogo id={logoOpen ? logoStaged : detail?.logo} seed={detail?.slug || detail?.name} size={48} rounded={false} />
             </span>
             {canEdit && (
-              <Button variant="ghost" icon="grid" onClick={() => setLogoOpen((o) => !o)} aria-expanded={logoOpen}>
+              <Button variant="ghost" icon="grid" aria-expanded={logoOpen}
+                onClick={() => { setLogoStaged(detail?.logo || ''); setLogoOpen((o) => !o); }}>
                 {logoOpen ? 'Close' : 'Change logo'}
               </Button>
             )}
@@ -995,8 +1019,15 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
         </Row>
         {canEdit && logoOpen && (
           <div style={{ marginTop: 14 }}>
-            <IdentityGrid kind="workspace" value={detail?.logo || ''} seed={detail?.slug || detail?.name}
-              onSelect={pickLogo} tile={56} />
+            <IdentityGrid kind="workspace" value={logoStaged} seed={detail?.slug || detail?.name}
+              onSelect={setLogoStaged} tile={56} />
+            {logoDirty && (
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                <Button variant="accent" disabled={logoBusy} onClick={saveLogo}>
+                  {logoBusy ? 'Saving…' : 'Save logo'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Section>
@@ -1091,7 +1122,7 @@ function InvitationsPane({ activeWorkspaceId, notify, onNavigate, can = () => fa
 
   return (
     <Pane>
-      <PaneHeader eyebrow="Workspace" title="Invitations" desc="Bring teammates into this workspace." />
+      <PaneHeader eyebrow="Workspace" title="Invitations" />
       {code ? (
         <>
           <Section title="Invite code" desc="Share this code. Anyone who joins gets basic access — tailor their exact permissions anytime in Members & permissions."
@@ -1247,14 +1278,11 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
     const power = seatType === 'power';
     return (
       <Pane>
-        <PaneHeader eyebrow="Workspace" title="Your seat" desc="Your access in this workspace." />
+        <PaneHeader eyebrow="Workspace" title="Your seat" />
         <PlanCard badge="YOUR SEAT" name={power ? 'Power seat' : 'Max seat'} price={power ? 'Power' : 'Max'} cycle="access"
           desc={power
             ? 'Data, dashboards, and the knowledge graph. Your seat does not include AI chat or investigations — ask an owner or admin for a Max seat to unlock them.'
             : 'Full access — AI chat, investigations, data, dashboards, and the knowledge graph.'} />
-        <p className="faint set-note">
-          You&apos;re a member of this workspace — the owner manages the plan and billing. You hold a seat, with nothing to pay.
-        </p>
       </Pane>
     );
   }
@@ -1356,7 +1384,7 @@ function AppearancePane({ theme, setTheme, notify }) {
 
   return (
     <Pane>
-      <PaneHeader eyebrow="Preferences" title="Appearance" desc="How Vernais looks on this device." />
+      <PaneHeader eyebrow="Preferences" title="Appearance" />
       <Section title="Theme" desc="Switch between the warm light and dark palettes.">
         <SegmentedControl box value={theme}
           onChange={(v) => setTheme?.(v)}
@@ -1367,7 +1395,7 @@ function AppearancePane({ theme, setTheme, notify }) {
       </Section>
 
       <Section title="Accent color"
-        desc="One accent color across the product. Only the accent changes — every other surface, text and tone stays exactly the same. Saved on this device.">
+        desc="One accent color across the product. Only the accent changes — every other surface, text and tone stays exactly the same.">
         <div className="cgrid">
           {ACCENT_COLORS.map((c) => {
             const on = c.hex.toLowerCase() === (accent || '').toLowerCase();

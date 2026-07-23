@@ -18,11 +18,14 @@ const ART_BOX = { background: 'transparent', overflow: 'hidden', padding: 0 };
 
 
 // Grouped primary navigation (Pinned · Work · Knowledge · Setup). Items whose id maps to a
-// built page (chat · data · integrations) route there; every other
+// built page (data · integrations · …) route there; every other
 // item renders a "coming soon" placeholder (see app/page.js). Order/labels mirror the design.
 // Icon ids map onto the shared atmos-ui <Icon/> glyph set (spark/home/inbox/grid/star/…).
 export const NAV_GROUPS = [
   { title: 'Pinned', items: [
+    /* Chat is a nav ENTRY ONLY for now — the AI-chat frontend was removed (2026-07-22) and a new
+       one will be wired to the still-open backend later. It is NOT in appRoutes SECTIONS, so
+       clicking it is a silent no-op (AppShell's navigateTo guard). */
     { id: 'chat',         label: 'Chat',              icon: 'ai' },
     { id: 'dashboard',    label: 'Dashboard',         icon: 'home' },
     { id: 'tasks',        label: 'My tasks',          icon: 'check' },

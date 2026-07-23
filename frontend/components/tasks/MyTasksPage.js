@@ -165,8 +165,14 @@ export default function MyTasksPage({ onOpenTask }) {
           {group !== 'ini' && <><span className="grow" /><IniChip id={t.initiative_id} /></>}
         </div>
         <div className={`mt-tcard__t ${isDone(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
-        {/* the DEFINITION — the task's description, clamped to two quiet lines (parity with the Act board) */}
-        {cardDesc(t) ? <div className="kcard__desc">{cardDesc(t)}</div> : null}
+        {/* the DEFINITION — the task's description, clamped to two quiet lines (parity with the
+            Act board; style INLINE so a stale CSS chunk can never strip the grey). */}
+        {cardDesc(t) ? (
+          <div className="kcard__desc" style={{
+            fontSize: 11, color: 'var(--text-3)', lineHeight: 1.45,
+            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+          }}>{cardDesc(t)}</div>
+        ) : null}
         {t.label ? <div className="mt-tcard__labels"><span className="lbl">{t.label}</span></div> : null}
         <div className="mt-tcard__foot">
           <PrioTag t={t} />

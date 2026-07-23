@@ -11,8 +11,11 @@ import { createPortal } from 'react-dom';
 import IconButton from '../primitives/IconButton';
 import { useAtmos } from '../AtmosProvider';
 
-function DrawerContent({ eyebrow, title, wide = false, onClose, children, zoom = 1 }) {
+function DrawerContent({ eyebrow, title, wide = false, floating = false, onClose, children, zoom = 1 }) {
   const [closing, setClosing] = useState(false);
+  // The floating variant sits 14px off the edge, so a bare 100% slide-out would leave
+  // that gap's worth of panel peeking in — include the gap in the close transform.
+  const outX = floating ? 'translateX(calc(100% + 20px))' : 'translateX(100%)';
 
   const doClose = () => {
     if (closing) return;
@@ -31,10 +34,10 @@ function DrawerContent({ eyebrow, title, wide = false, onClose, children, zoom =
     <>
       {!closing && <div className="scrim scrim--drawer" onClick={doClose} />}
       <div
-        className={`drawer${wide ? ' drawer--wide' : ''}`}
+        className={`drawer${wide ? ' drawer--wide' : ''}${floating ? ' drawer--float' : ''}`}
         role="dialog"
         aria-modal="true"
-        style={{ zoom, ...(closing ? { transition: 'transform .26s var(--ease)', transform: 'translateX(100%)' } : null) }}
+        style={{ zoom, ...(closing ? { transition: 'transform .26s var(--ease)', transform: outX } : null) }}
       >
         <div className="drawer__head">
           <div>

@@ -26,14 +26,8 @@
      NEVER hardcode a hex here — that would freeze folders while the rest of the app retints. */
   --stg-folder:var(--accent);
   --stg-folder-back:color-mix(in oklab, var(--stg-folder), black 18%);   /* the back tab */
-  /* Tile ground: mixed toward the CANVAS (--bg), not `transparent`. A colour mixed with
-     transparent is a saturated film floating over the canvas — on the near-black dark bg that
-     reads as mud. Mixing toward --bg yields a real, barely-tinted SURFACE in both themes, so the
-     solid folder stays the only saturated thing on the card (as in the reference). */
-  --stg-folder-bg:color-mix(in oklab, var(--stg-folder) 7%, var(--bg));
-  --stg-folder-edge:color-mix(in oklab, var(--stg-folder) 34%, var(--bg));
-  /* --r-lg (4px) matches the .ptile file cards sitting right beside the folder tiles; the house
-     is deliberately boxy ("sharp boxes, no capsules") and two radii side by side reads as drift. */
+  /* --r-lg matches the file tiles sitting right beside the folder tiles; the house is
+     deliberately boxy ("sharp boxes, no capsules") and two radii side by side reads as drift. */
   --stg-tile-r:var(--r-lg);
 }
 
@@ -42,40 +36,28 @@
    LIGHTER instead. Everything else derives from --stg-folder and needs no theme branch. */
 [data-theme="dark"] .stg{
   --stg-folder-back:color-mix(in oklab, var(--stg-folder), white 16%);
-  --stg-folder-bg:color-mix(in oklab, var(--stg-folder) 10%, var(--bg-elev));  /* lift off near-black */
 }
 
-/* ── FOLDER TILE — square, tinted ground, big centred SOLID glyph ─────────── */
+/* ── FOLDER TILE — CHROMELESS (no card border/background): just the solid glyph +
+   the name, Finder-style. Hover = a faint wash; selected = the accent wash.      */
 .stg-fgrid{
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
-  gap:14px;
+  grid-template-columns:repeat(auto-fill,minmax(116px,1fr));
+  gap:2px 6px;
 }
 .stg-ftile{
   position:relative;
-  aspect-ratio:1;                       /* the square the reference is built on */
   display:flex; flex-direction:column; align-items:center; justify-content:center;
-  gap:9px; padding:18px 14px;
-  background:var(--stg-folder-bg);
-  border:1px solid transparent;
+  gap:7px; padding:16px 12px 14px;
+  background:transparent;
+  border:0;
   border-radius:var(--stg-tile-r);
   cursor:pointer;
-  transition:border-color var(--d2), box-shadow var(--d2), transform var(--d2), background var(--d2);
+  transition:background var(--d1);
 }
-.stg-ftile:hover{                       /* the house signature lift (app.css .ptile) */
-  border-color:var(--stg-folder-edge);
-  box-shadow:0 6px 22px rgba(28,23,15,.09);
-  transform:translateY(-2px);
-}
-/* focus-within too: the actions are opacity:0 until hover, so a keyboard user tabbing to the
-   rename/delete button could focus a button they cannot see. */
-.stg-ftile:hover .stg-ptile__acts,
-.stg-ftile:focus-within .stg-ptile__acts{ opacity:1; }
+.stg-ftile:hover{ background:var(--hover-2); }
 .stg-ftile:focus-visible{ outline:2px solid var(--stg-folder); outline-offset:2px; }
-.stg-ftile--active{
-  border-color:var(--stg-folder);
-  box-shadow:0 0 0 1px var(--stg-folder);
-}
+.stg-ftile--active{ background:var(--accent-weak); }
 .stg-ftile__glyph{ display:flex; align-items:center; justify-content:center; }
 .stg-ftile__name{
   max-width:100%; text-align:center;
@@ -112,14 +94,16 @@
 .stg-frow__sub{ flex:none; font-size:var(--t-2xs); color:var(--text-3); }
 
 /* ── CAPACITY STRIP ──────────────────────────────────────────────────────────
-   The rail's quota block re-cut full width: total · plan · segmented by-source bar ·
-   a legend whose keys are the SOURCE FILTER (the rail's were decorative swatches).
-   One boxed band so it reads as a status header, not as another content card.     */
+   Collapsed by default behind the header's usage toggle. total · plan · segmented
+   by-source bar; hovering a SEGMENT floats that one source's label · count · size
+   (the always-on legend is gone). One boxed band = a status header, not a card.  */
 .stg-cap{
+  position:relative;                    /* anchors the hover tip */
   display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px;
   padding:12px 16px; margin-bottom:16px;
   border:1px solid var(--hairline); border-radius:var(--r);
   background:var(--fill);
+  animation:fade var(--d2) var(--ease);
 }
 .stg-cap--load{ min-height:44px; }
 .stg-cap__lead{ display:flex; align-items:baseline; gap:8px; flex:none; }
@@ -135,31 +119,22 @@
   border-radius:var(--r-pill); overflow:hidden;
   background:var(--fill-2);
 }
-.stg-cap__bar > i{ display:block; height:100%; min-width:2px; }
+.stg-cap__bar > i{ display:block; height:100%; min-width:2px; cursor:default; }
 
-.stg-cap__legend{ display:flex; align-items:center; flex-wrap:wrap; gap:4px; flex:none; }
-.stg-cap__key{
-  display:inline-flex; align-items:center; gap:6px;
-  padding:3px 9px; border-radius:var(--r-pill);
-  border:1px solid transparent; background:transparent;
-  font-size:var(--t-2xs); color:var(--text-2); cursor:pointer;
-  transition:background var(--d1), border-color var(--d1), color var(--d1);
+/* per-segment hover tip — floats under the strip, anchored to the hovered color */
+.stg-cap__tip{
+  position:absolute; top:calc(100% + 6px); transform:translateX(-50%);
+  display:flex; align-items:center; gap:6px; white-space:nowrap;
+  padding:5px 10px; border-radius:var(--r);
+  border:1px solid var(--hairline); background:var(--bg-elev, var(--bg));
+  box-shadow:0 8px 24px rgba(28,23,15,.14);
+  font-size:var(--t-2xs); color:var(--text-2);
+  pointer-events:none; z-index:30;
+  animation:fade var(--d1) var(--ease);
 }
-.stg-cap__key:hover{ background:var(--hover-2); color:var(--text); }
-.stg-cap__key:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
-/* the ON state is the only place the strip carries weight — it is the active filter */
-.stg-cap__key--on{
-  background:var(--over); border-color:var(--frame); color:var(--text-strong); font-weight:500;
-}
-.stg-cap__key > i{ flex:none; width:6px; height:6px; border-radius:50%; opacity:.85; }
-.stg-cap__key > b{ font-weight:500; color:var(--text-3); }
-.stg-cap__key--on > b{ color:var(--text-2); }
-.stg-cap__clear{
-  padding:3px 9px; border-radius:var(--r-pill);
-  font-size:var(--t-2xs); color:var(--text-3); cursor:pointer; background:transparent; border:0;
-  transition:color var(--d1);
-}
-.stg-cap__clear:hover{ color:var(--accent); }
+.stg-cap__tip > i{ flex:none; width:7px; height:7px; border-radius:50%; }
+.stg-cap__tip > b{ font-weight:500; color:var(--text-strong); }
+.stg-cap__tipsize{ color:var(--text-3); }
 
 /* ── SCOPE TABS (Home · All files · Recent · Starred) ───────────────────────── */
 .stg-scope{ margin-bottom:18px; }
@@ -177,9 +152,6 @@
 }
 .stg-section__h .mono{ font-weight:500; }
 
-/* the ptile grid is denser for files than the default 290px catalog grid */
-.stg-body .ptile-grid{ grid-template-columns:repeat(auto-fill,minmax(184px,1fr)); gap:14px; }
-
 /* ── SOURCE-BADGE CHIP (reads style={{'--chip-fg': color}}) ───────────────── */
 .stg .chip{
   --chip-fg:var(--text-2);
@@ -188,61 +160,47 @@
   border-color:color-mix(in oklab, var(--chip-fg), transparent 60%);
 }
 
-/* ── FILE / FOLDER TILE (atmos .ptile, file-manager variant) ─────────────── */
-.stg-ptile{
+/* ── FILE TILE — CHROMELESS: the real-content thumbnail + the name, nothing else.
+   No card border/background; hover = faint wash, selected = accent wash (Finder). */
+.stg-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
+  gap:4px 10px;
+}
+.stg-file{
   position:relative;
-  gap:10px; padding:14px 14px 13px;
-  align-items:stretch;
+  display:flex; flex-direction:column; align-items:center;
+  gap:8px; padding:10px 10px 12px;
+  background:transparent; border:0; border-radius:var(--stg-tile-r);
+  cursor:pointer;
+  transition:background var(--d1);
 }
-.stg-ptile--active{ border-color:var(--accent-line); box-shadow:0 0 0 1px var(--accent-line); }
-/* focus-within so keyboard users can see the controls they tab onto (they are opacity:0 at rest) */
-.stg-ptile:hover .stg-ptile__hover,
-.stg-ptile:focus-within .stg-ptile__hover,
-.stg-ptile:hover .stg-ptile__acts,
-.stg-ptile:focus-within .stg-ptile__acts{ opacity:1; }
-.stg-ptile:hover .stg-ptile__star,
-.stg-ptile:focus-within .stg-ptile__star{ opacity:1; }
-
-.stg-ptile__top{ display:flex; align-items:flex-start; gap:8px; position:relative; }
-.stg-ptile__top .chip{ align-self:flex-start; }
-.stg-ptile__star{
-  position:absolute; top:-2px; right:-2px; opacity:0;
-  width:26px; height:26px; border-radius:var(--r-sm);
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-3); transition:opacity var(--d1), background var(--d1), color var(--d1);
+.stg-file:hover{ background:var(--hover-2); }
+.stg-file:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+.stg-file--active{ background:var(--accent-weak); }
+.stg-file__thumb{
+  width:100%; aspect-ratio:5/4; min-height:0;
+  border-radius:var(--r);
+  display:flex; align-items:center; justify-content:center;
+  overflow:hidden;
 }
-.stg-ptile__star:hover{ background:var(--hover-2); color:var(--text); }
-
-.stg-ptile__hover{
-  position:absolute; top:8px; right:8px; display:flex; gap:4px; opacity:0;
-  transition:opacity var(--d1);
-}
-.stg-ptile__hover button,
-.stg-ptile__hover a{
-  width:26px; height:26px; border-radius:var(--r-sm);
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-2); background:var(--over); border:1px solid var(--hairline);
-  transition:border-color var(--d1), color var(--d1);
-}
-.stg-ptile__hover button:hover,
-.stg-ptile__hover a:hover{ color:var(--accent); border-color:var(--accent-line); }
-
-.stg-ptile__acts{
-  position:absolute; top:10px; right:10px; display:flex; gap:4px; opacity:0; z-index:2;
-  transition:opacity var(--d1);
-}
-.stg-ptile__acts button{
-  width:26px; height:26px; border-radius:var(--r-sm);
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-2); background:var(--over); border:1px solid var(--hairline);
-  transition:border-color var(--d1), color var(--d1);
-}
-.stg-ptile__acts button:hover{ color:var(--text); border-color:var(--frame); }
-.stg-ptile__acts button:last-child:hover{ color:var(--danger); border-color:color-mix(in oklab,var(--danger),transparent 55%); }
-
-.stg-ptile__name{
+.stg-file__name{
+  max-width:100%; text-align:center;
   font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.35;
+}
+.stg-file__input{ width:calc(100% - 4px); height:26px; padding:2px 6px; font-size:var(--t-sm); text-align:center; }
+
+/* in-flight upload ghost — the arriving file at low opacity + a live progress bar */
+.stg-file--up{ opacity:.55; pointer-events:none; }
+.stg-file__prog{
+  width:calc(100% - 8px); height:3px; margin-top:2px;
+  border-radius:var(--r-pill); overflow:hidden; background:var(--fill-2);
+}
+.stg-file__prog > i{
+  display:block; height:100%; background:var(--accent);
+  border-radius:var(--r-pill);
+  transition:width .2s ease;
 }
 
 
@@ -254,7 +212,7 @@
 .stg-tbl__head,
 .stg-tbl__row{
   display:grid;
-  grid-template-columns:minmax(0,2.4fr) 120px 92px 116px 132px;
+  grid-template-columns:minmax(0,2.4fr) 120px 92px 116px;   /* actions column removed — right-click owns it */
   align-items:center; gap:12px;
   padding:0 14px;
 }
@@ -271,10 +229,9 @@
 }
 .stg-tbl__row:last-child{ border-bottom:0; }
 .stg-tbl__row:hover{ background:var(--hover-2); }
-.stg-tbl__row:hover .stg-tbl__acts,
-.stg-tbl__row:focus-within .stg-tbl__acts{ opacity:1; }
 .stg-tbl__row--active{ background:var(--accent-weak); }
 .stg-tbl__row .td-right{ text-align:right; }
+.stg-tbl__row--up{ opacity:.6; pointer-events:none; }
 
 .stg-tbl__name{ display:flex; align-items:center; gap:10px; min-width:0; }
 .stg-tbl__name > .col{ display:flex; flex-direction:column; gap:1px; min-width:0; }
@@ -286,17 +243,17 @@
   font-size:var(--t-2xs);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
-
-.stg-tbl__acts{ display:flex; align-items:center; justify-content:flex-end; gap:2px; opacity:0; transition:opacity var(--d1); }
-.stg-tbl__acts button,
-.stg-tbl__acts a{
-  width:26px; height:26px; border-radius:var(--r-sm);
-  display:inline-flex; align-items:center; justify-content:center;
-  color:var(--text-3); transition:background var(--d1), color var(--d1);
+/* small real-content thumb in the name cell (falls back to the glyph inside FileThumb) */
+.stg-row-thumb{
+  flex:none; width:30px; height:30px; border-radius:var(--r-sm);
+  display:flex; align-items:center; justify-content:center; overflow:hidden;
 }
-.stg-tbl__acts button:hover,
-.stg-tbl__acts a:hover{ background:var(--over); color:var(--text); }
-.stg-tbl__acts button:last-child:hover{ color:var(--danger); }
+/* the list ghost's inline progress track */
+.stg-row-prog{
+  display:block; width:min(220px,100%); height:3px; margin-top:3px;
+  border-radius:var(--r-pill); overflow:hidden; background:var(--fill-2);
+}
+.stg-row-prog > i{ display:block; height:100%; background:var(--accent); transition:width .2s ease; }
 
 /* ── INSPECTOR (right-hand overlay drawer) ───────────────────────────────────
    Was the grid's third column. With the page on one column it becomes a real drawer
@@ -323,6 +280,8 @@
   margin-bottom:14px;
 }
 .stg-inspector__glyph{ display:flex; align-items:center; justify-content:center; padding:10px 0 16px; }
+/* the file inspector hero is a REAL-content thumbnail (FileThumb) in a fixed frame */
+.stg-inspector__glyph--file .fthumb{ width:min(100%,230px); height:150px; border-radius:var(--r); }
 .stg-inspector__name{ margin-bottom:12px; }
 .stg-inspector__name h3{
   margin:0; font-size:var(--t-subtitle); font-weight:500; letter-spacing:-.01em;
@@ -447,21 +406,11 @@
   /* the capacity strip stacks rather than squeezing the bar to nothing */
   .stg-cap{ flex-direction:column; align-items:flex-start; gap:10px; }
   .stg-cap__bar{ width:100%; flex:none; }
+  /* narrow: keep Name + Size, drop Source + Added */
   .stg-tbl__head,
-  .stg-tbl__row{ grid-template-columns:minmax(0,2fr) 96px 128px; }
+  .stg-tbl__row{ grid-template-columns:minmax(0,2fr) 92px; }
   .stg-tbl__head span:nth-child(2),
   .stg-tbl__row > div:nth-child(2),
   .stg-tbl__head span:nth-child(4),
   .stg-tbl__row > div:nth-child(4){ display:none; }
 }
-
-/* uploader identity on file cards/rows — who uploaded the file + where (source label shows where) */
-.stg-ptile__meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-/* source label — plain text in the meta line (moved off the floating top chip that collided with
-   the hover View/Download buttons). No background/border on purpose. */
-.stg-ptile__src { flex: none; font-size: var(--t-2xs); color: var(--text-3); white-space: nowrap; }
-/* --surface is not defined anywhere in the design system (it silently fell through to the
-   --canvas legacy alias). --bg is the real token for this surface, and it retints in dark. */
-.stg-by { display: inline-flex; flex: none; border-radius: 50%; overflow: hidden;
-  box-shadow: 0 0 0 1.5px var(--bg); }
-.stg-tbl__name .stg-by { margin-right: 2px; }

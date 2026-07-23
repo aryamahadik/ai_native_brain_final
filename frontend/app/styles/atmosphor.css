@@ -413,6 +413,17 @@ input,select,textarea{font-family:inherit;}
 }
 @keyframes drawer-in{to{transform:translateX(0);}}
 .drawer--wide{width:min(620px,94vw);}
+/* Floating variant — detached from the screen edges (breathing room on top/right/bottom),
+   all FOUR corners rounded, full hairline frame. The start transform includes the gap so
+   the slide-in begins fully off-screen (a bare 100% would leave 14px of panel peeking in);
+   drawer-in's `to` still lands it at translateX(0). */
+.drawer--float{
+  top:14px; right:14px; bottom:14px;
+  border:1px solid var(--hairline);
+  border-radius:var(--r-xl);
+  overflow:hidden;
+  transform:translateX(calc(100% + 20px));
+}
 .drawer__head{padding:var(--s4) var(--s5); border-bottom:1px solid var(--hairline); display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex:none;}
 .drawer__body{padding:var(--s5); overflow-y:auto; flex:1;}
 
@@ -513,14 +524,39 @@ input,select,textarea{font-family:inherit;}
 .choice--radio:has(input:checked){ border-color:var(--accent-line); background:var(--accent-weak); }
 
 /* ---------------------------------------------------------- toast ----------- */
-.toast-wrap{position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:var(--z-toast); display:flex; flex-direction:column; gap:8px; align-items:center;}
-.toast{
-  display:flex; align-items:center; gap:10px; padding:9px 14px; background:var(--ink-panel); color:var(--on-panel);
-  border-radius:var(--r-lg); font-size:var(--t-sm); box-shadow:var(--shadow-modal);
-  animation:toast-in var(--d3) var(--spring);
+/* Upper-right popover-style notifications (newest on top, stack downward; same
+   surface recipe as .menu — over/hairline/r-lg/shadow-pop). A 3px left accent bar
+   carries the type tone (default accent · success · danger · warn). Enter slides in
+   from the right; exit is driven by NotifyHost adding .toast--leaving before removal
+   (EXIT_MS ≈ --d2). Sits BELOW the topbar: the bar's bottom edge = --frame-pad +
+   --topbar-h (8 + 74 = 82px); fallbacks mirror those values in case the host ever
+   renders outside the `.app` scope that declares them. */
+.toast-wrap{
+  position:fixed; top:calc(var(--frame-pad, 8px) + var(--topbar-h, 74px) + 14px); right:16px; z-index:var(--z-toast);
+  display:flex; flex-direction:column; gap:8px; align-items:flex-end; pointer-events:none;
 }
-.toast .dot{box-shadow:0 0 0 3px rgba(255,255,255,.12);}
-@keyframes toast-in{from{opacity:0; transform:translateY(12px);}to{opacity:1; transform:translateY(0);}}
+.toast{
+  position:relative; overflow:hidden; display:flex; align-items:center; gap:10px;
+  padding:10px 12px 10px 15px; max-width:min(400px, calc(100vw - 36px)); pointer-events:auto;
+  background:var(--over); color:var(--text); border:1px solid var(--hairline);
+  border-radius:var(--r-lg); font-size:var(--t-sm); box-shadow:var(--shadow-pop);
+  --toast-tone:var(--accent);
+  animation:toast-in var(--d2) var(--ease) both;
+}
+.toast::before{content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--toast-tone);}
+.toast--success{--toast-tone:var(--success);}
+.toast--error{--toast-tone:var(--danger);}
+.toast--warn{--toast-tone:var(--warn);}
+.toast--leaving{animation:toast-out var(--d2) var(--ease) both;}
+.toast__msg{min-width:0; color:var(--text); line-height:1.45; overflow-wrap:anywhere;}
+.toast__x{
+  display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
+  margin-left:2px; flex:none; border:0; background:transparent; color:var(--text-3);
+  cursor:pointer; border-radius:var(--r-sm);
+}
+.toast__x:hover{color:var(--text); background:var(--hover);}
+@keyframes toast-in{from{opacity:0; transform:translateX(14px);}to{opacity:1; transform:translateX(0);}}
+@keyframes toast-out{from{opacity:1; transform:translateX(0);}to{opacity:0; transform:translateX(10px);}}
 
 /* ---------------------------------------------------------- misc helpers ---- */
 .hairline{height:1px; background:var(--hairline); border:0;}

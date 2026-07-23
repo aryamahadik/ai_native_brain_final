@@ -1,0 +1,41 @@
+/* ============================================================================
+   FileThumb — universal real-content file thumbnail (.fthumb*)
+   Token-driven, dark+light. The wrapper fills whatever box its host gives it
+   (grid tile art, a 26px list cell, the inspector hero) and centres the glyph
+   fallback; media content covers the box.
+   ============================================================================ */
+.fthumb{
+  position:relative; width:100%; height:100%; min-width:0; min-height:0;
+  display:flex; align-items:center; justify-content:center;
+  overflow:hidden; border-radius:inherit;
+}
+/* a hairline inner ring ONLY when real media fills the box — a white PDF page or a
+   light photo needs an edge against the canvas; the glyph fallback stays chromeless */
+.fthumb--media::after{
+  content:''; position:absolute; inset:0; border-radius:inherit;
+  box-shadow:inset 0 0 0 1px var(--hairline);
+  pointer-events:none;
+}
+.fthumb__img{ width:100%; height:100%; object-fit:cover; display:block; background:var(--fill-2); }
+/* a PDF shows the TOP of its first page (where the title lives), on true paper white */
+.fthumb__img--pdf{ object-position:top center; background:#fff; }
+.fthumb__vid{ width:100%; height:100%; object-fit:cover; display:block; background:#000; }
+.fthumb__play{
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:26px; height:26px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  color:#fff; background:rgba(0,0,0,.52);
+  pointer-events:none;
+}
+.fthumb__play svg{ margin-left:1px; }
+/* the file's real text, typeset tiny on a paper sheet — deliberately constant paper-white
+   in both themes so it matches the rasterized PDF pages beside it */
+.fthumb__doc{
+  width:100%; height:100%; padding:9px 10px; overflow:hidden;
+  background:#fff; color:#3d3a34; text-align:left;
+  font-family:var(--mono, ui-monospace, monospace);
+  font-size:5.5px; line-height:1.6; letter-spacing:.01em;
+  white-space:pre-wrap; word-break:break-word;
+  user-select:none;
+}
+.fthumb__glyph{ display:block; }

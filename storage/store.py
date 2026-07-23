@@ -454,8 +454,11 @@ def list_items(*, folder_id=None, source=None, file_kind=None, starred=None, q=N
         params["own"] = str(own_user_id)
     term = (q or "").strip()
     if term:
-        params["q"] = f"%{term}%"
-        where.append("(name LIKE :q OR preview LIKE :q)")
+        # ArcadeDB LIKE is CASE-SENSITIVE — a bare `name LIKE :q` made the search box look dead
+        # (typing "report" never matched "Report.pdf"). Lowercase both sides, same as the graph
+        # explorer's `label.toLowerCase() LIKE :q` (§0aa).
+        params["q"] = f"%{term.lower()}%"
+        where.append("(name.toLowerCase() LIKE :q OR preview.toLowerCase() LIKE :q)")
     clause = " WHERE " + " AND ".join(where)
     order = {
         "recent": "seq DESC", "oldest": "seq ASC",

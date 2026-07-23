@@ -120,6 +120,12 @@ export function storageDownloadUrl(id, inline = false) {
   return `${fileBase()}/api/storage/item/${encodeURIComponent(id)}/download${inline ? '?inline=1' : ''}`;
 }
 
+// A small server-rendered raster of the file's REAL content (image → sRGB downscale,
+// pdf → first page). 404s for types without a renderable thumbnail — callers degrade.
+export function storageThumbUrl(id) {
+  return `${fileBase()}/api/storage/item/${encodeURIComponent(id)}/thumbnail`;
+}
+
 // Robust download: fetch-with-cookie → blob → save (NOT a raw <a href>, which navigates to the URL and
 // drops `download` / shows "site can't be reached" on any origin mismatch). Throws on failure.
 export async function downloadStorageItem(id, name) {

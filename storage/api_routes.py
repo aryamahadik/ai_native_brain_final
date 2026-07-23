@@ -155,6 +155,54 @@ def _download_headers(disp, fname, *, inline):
 _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", ".xml", ".js", ".py", ".css")
 
 
+# ── THUMBNAILS — real-content previews for the Storage grid ───────────────────
+# GET /api/storage/item/{id}/thumbnail renders a small raster of the file's ACTUAL content:
+#   • image/*  → PIL: EXIF-rotated + converted to real sRGB (this is the "washed-out/colorless
+#     photo" fix — CMYK/YCCK JPEGs and odd modes render wrong in <img>), LANCZOS-downscaled.
+#   • pdf      → PyMuPDF first-page render.
+# The response is ALWAYS a raster we freshly encoded ourselves — never the uploaded bytes
+# re-served — so the SEC-019 posture holds by construction (svg or any other type can never
+# pass through as itself). Video tiles don't need this endpoint: the frontend shows the first
+# frame via <video preload="metadata"> against the existing inline download URL.
+_THUMB_MAX = 640          # px long edge — ~2x the grid tile, retina-sharp
+_THUMB_CACHE_CAP = 256    # bounded in-process cache; upload bytes are immutable once written
+_thumb_cache = {}         # item_id -> (media_type, bytes); ("", b"") caches a negative
+
+
+def _make_thumb(raw, mime, name=""):
+    """(media_type, bytes) thumbnail of the file's real content, or None when unsupported."""
+    m = (mime or "").split(";", 1)[0].strip().lower()
+    n = (name or "").lower()
+    try:
+        if m == "application/pdf" or n.endswith(".pdf"):
+            import fitz  # PyMuPDF — available in the server's system python3.12
+            doc = fitz.open(stream=raw, filetype="pdf")
+            if doc.page_count < 1:
+                return None
+            page = doc.load_page(0)
+            r = page.rect
+            z = _THUMB_MAX / max(r.width, r.height, 1.0)
+            pix = page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False)
+            return ("image/png", pix.tobytes("png"))
+        if m.startswith("image/") and m != "image/svg+xml" and not n.endswith(".svg"):
+            import io
+            from PIL import Image, ImageOps
+            img = Image.open(io.BytesIO(raw))
+            img = ImageOps.exif_transpose(img)   # honor camera rotation
+            has_alpha = (img.mode in ("RGBA", "LA")) or (img.mode == "P" and "transparency" in img.info)
+            img = img.convert("RGBA" if has_alpha else "RGB")
+            img.thumbnail((_THUMB_MAX, _THUMB_MAX), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            if has_alpha:
+                img.save(buf, "PNG", optimize=True)
+                return ("image/png", buf.getvalue())
+            img.save(buf, "JPEG", quality=85, optimize=True)
+            return ("image/jpeg", buf.getvalue())
+    except Exception as e:                                       # noqa: BLE001
+        print("[storage] thumbnail failed:", e)
+    return None
+
+
 def _plan_quota():
     """The active user's plan storage quota (GB) + per-GB overage price. None GB = unlimited."""
     if not _ent:
@@ -371,6 +419,43 @@ def register(app):
         return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8",
                         headers=_download_headers("inline" if inline else "attachment",
                                                   f"{fname}.txt", inline=bool(inline)))
+
+    @app.get("/api/storage/item/{item_id}/thumbnail")
+    def storage_thumbnail(request: Request, item_id: str):
+        """A small raster preview of the file's REAL content (image → sRGB downscale, pdf → first
+        page). Same authz boundary as download: workspace check (SEC-036) + per-user ownership
+        gate (SEC-IDOR), 404 everywhere to avoid existence leakage. Only ever serves an
+        image/jpeg|png WE encoded — the uploaded bytes are never re-served (SEC-019)."""
+        c = store.get_content(item_id)
+        if not c or c.get("deleted") or not (c.get("content_b64") or ""):
+            return Response(status_code=404)
+        if _forbidden_item(request, store.get_item(item_id)):
+            return Response(status_code=404)
+        item_ws = c.get("workspace_id") or ""
+        active_ws = _active_ws_id()
+        if item_ws and active_ws and item_ws != active_ws:
+            return Response(status_code=404)
+        hit = _thumb_cache.get(item_id)
+        if hit is None:
+            try:
+                raw = base64.b64decode(c.get("content_b64") or "")
+            except Exception:
+                raw = b""
+            made = _make_thumb(raw, c.get("mime"), c.get("name")) if raw else None
+            if len(_thumb_cache) >= _THUMB_CACHE_CAP:
+                _thumb_cache.pop(next(iter(_thumb_cache)), None)   # FIFO evict
+            hit = made or ("", b"")
+            _thumb_cache[item_id] = hit
+        mt, data = hit
+        if not data:
+            return Response(status_code=404)
+        return Response(content=data, media_type=mt, headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": 'inline; filename="thumbnail"',
+            "Cache-Control": "private, max-age=3600",
+            "X-Frame-Options": "SAMEORIGIN",
+            "Content-Security-Policy": "frame-ancestors 'self'; script-src 'none'; base-uri 'none'",
+        })
 
     @app.post("/api/storage/folders")
     def storage_create_folder(request: Request, req: FolderIn):

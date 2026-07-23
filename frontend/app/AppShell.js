@@ -10,7 +10,6 @@ import TopBar from '@/components/TopBar';
 import { useAtmos } from '@/components/atmos-ui';
 import DashboardPage from '@/components/dashboard/DashboardPage';
 import IntegrationsPage from '@/components/IntegrationsPage';
-import ChatWorkspace from '@/components/chat/ChatWorkspace';
 import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
 import ProductsPage from '@/components/products/ProductsPage';
@@ -207,7 +206,7 @@ export default function AppShell() {
     setShowAddWorkspace(false);
     setEntered(false);
     setCreating(false);
-    setActiveSection('chat');
+    setActiveSection('dashboard');
     await new Promise((r) => setTimeout(r, 850));         // let the splash read before revealing the sign-in screen
     setTransition((t) => (t ? { ...t, phase: 'out' } : t));
     setTimeout(() => setTransition(null), 560);
@@ -218,7 +217,7 @@ export default function AppShell() {
   // finishes when they actually resolve (so it tracks network + server speed). Best-effort: a CAP
   // guards against a dead endpoint trapping the user, and a failed probe never blocks the reveal.
   const prefetchWorkspaceData = useCallback(async () => {
-    const paths = ['/api/integrations', '/api/chat/threads', '/api/data/facets'];
+    const paths = ['/api/integrations', '/api/data/facets'];
     const get = (p) => fetch(`${API_BASE}${p}`, { credentials: 'include' }).then((r) => r && r.text()).catch(() => null);
     const CAP = 20000;   // hard safety cap so a hung endpoint can't trap the loader forever
     await Promise.race([
@@ -336,10 +335,10 @@ export default function AppShell() {
   }, [applyPayload]);
 
   // ── Shell section state ──
-  // Initialise from the URL so a hard load / refresh on /dashboard, /chat, /initiative/:id, … lands
+  // Initialise from the URL so a hard load / refresh on /dashboard, /initiative/:id, … lands
   // on the right section with no flash. usePathname is identical on server + client, so this is
   // hydration-safe (both start on the same section).
-  const [activeSection, setActiveSection] = useState(() => stateFromPath(pathname)?.section || 'chat');
+  const [activeSection, setActiveSection] = useState(() => stateFromPath(pathname)?.section || 'dashboard');
   const [settingsCategory, setSettingsCategory] = useState(() => stateFromPath(pathname)?.settingsCat || 'profile');
   // The open DETAIL of the active section (product / report / page / file / conversation / event /
   // node / doc / integration-slug / initiative), fed UP from each section via its onOpenChange
@@ -389,9 +388,6 @@ export default function AppShell() {
   const workspaces = session?.workspaces || [];
   const activeWorkspaceId = session?.active_workspace_id || null;
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || null;
-  // A 'power' seat ($10, no AI chat) can't use the AI Chat section — hide it from the nav + block
-  // the content. can_use_chat already accounts for billing-off / owner / bypass (defaults true).
-  const canChat = session?.can_use_chat !== false;
   // IAM: the caller's EFFECTIVE permissions for the active workspace.  The authenticated session
   // carries an identity-bound snapshot so join/login/switch is safe immediately; this no-store fetch
   // then refreshes it for changes made from another tab.  Null is deliberately FAIL-CLOSED.
@@ -442,17 +438,16 @@ export default function AppShell() {
   // member HIDES the section from their nav AND blocks its route. Baseline-gated sections show by
   // default (baseline is granted to every member); elevated-gated sections (integrations) are owner/
   // granted-only by default, per the seat matrix. The owner can switch any of them on/off per person.
-  // (chat additionally needs a Max seat.)
   const SECTION_PERM = {
-    chat: 'chat.use', dashboard: 'dashboard.view', tasks: 'mytasks.view_own', inbox: 'inbox.view_own',
+    dashboard: 'dashboard.view', tasks: 'mytasks.view_own', inbox: 'inbox.view_own',
     products: 'products.view', initiatives: 'initiative.view', launches: 'launch.view', livechat: 'livechat.use',
     pages: 'pages.use', calendar: 'calendar.use', data: 'data.view', reports: 'reports.view',
     team: 'team.view_members', activity: 'activity.view', integrations: 'integrations.manage',
     storage: 'storage.view_own', billing: 'billing.view_own', settings: 'settings.personal', help: 'help.view',
   };
-  // A section is blocked when the verified caller lacks its gate permission, or their seat cannot use
-  // AI. While verification is in progress the full workspace is replaced by the access gate below.
-  const sectionBlocked = (id) => (iamReady && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id])) || (id === 'chat' && !canChat);
+  // A section is blocked when the verified caller lacks its gate permission. While verification is
+  // in progress the full workspace is replaced by the access gate below.
+  const sectionBlocked = (id) => iamReady && !!SECTION_PERM[id] && !perms.has(SECTION_PERM[id]);
   const hiddenSections = Object.keys(SECTION_PERM).filter(sectionBlocked);
 
   // ── The ONE way one section jumps to another ──
@@ -468,11 +463,11 @@ export default function AppShell() {
   //     detail for a slug that does not exist.
   // The :598 effect stays as the fallback: the URL-READ and window-event paths set activeSection
   // directly and deliberately bypass this helper (they carry their own deep-link state).
-  // The ref keeps `navigateTo` referentially STABLE (it is a prop on the keep-alive chat) while still
-  // reading the CURRENT permission set at click time.
+  // The ref keeps `navigateTo` referentially STABLE (it is a prop on the keep-alive Live chat) while
+  // still reading the CURRENT permission set at click time.
   const navBlockedRef = useRef(() => false);
   useEffect(() => { navBlockedRef.current = sectionBlocked; });
-  // read the CURRENT section without making navigateTo re-create (it is a prop on the keep-alive chat)
+  // read the CURRENT section without making navigateTo re-create (it is a prop on the keep-alive Live chat)
   const activeSectionRef = useRef(null);
   const navigateTo = useCallback((id) => {
     if (!id || !SECTIONS.includes(id)) return;
@@ -516,7 +511,7 @@ export default function AppShell() {
     const fallback = !sectionBlocked('dashboard') ? 'dashboard' : (order.find((s) => !sectionBlocked(s)) || 'settings');
     if (fallback !== activeSection) setActiveSection(fallback);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [iamReady, iam, canChat, activeSection]);
+  }, [iamReady, iam, activeSection]);
 
   // Opening a calendar invite from the Inbox jumps to the Calendar section AND remembers which event to
   // open — CalendarPage may not be mounted yet, so we capture the id here and pass it down.
@@ -553,7 +548,7 @@ export default function AppShell() {
     return () => window.removeEventListener('atmos-open-livechat', h);
   }, []);
 
-  // The AI-chat context rail's initiative rows deep-link straight into that initiative's detail.
+  // Deep-link an initiative via the window event (any host component can dispatch it).
   useEffect(() => {
     const h = (e) => {
       const d = (e && e.detail) || {};
@@ -581,7 +576,7 @@ export default function AppShell() {
   // The section state above stays the render source of truth; here we project it onto the browser
   // URL (so every section is a real, shareable, back/forward-able URL) and read the URL back on a
   // hard load or browser Back/Forward. Every app URL renders the SAME shell (one optional catch-all
-  // route), so this never remounts the shell or the keep-alive chat.
+  // route), so this never remounts the shell or the keep-alive Live chat.
   //
   // WRITE: state → URL. Deliberately does NOT depend on `pathname`, so a Back/Forward (which changes
   // the URL first) can't be instantly overwritten. Same-section moves (list⇆detail, settings panes)
@@ -730,7 +725,6 @@ export default function AppShell() {
       );
     }
     const self = SELF_LAYOUT.has(activeSection);
-    const onChat = activeSection === 'chat' && canChat && can('chat.use');
     const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
     return (
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
@@ -751,10 +745,9 @@ export default function AppShell() {
           theme={theme}
           onToggleTheme={toggleTheme}
         />
-        {/* Shell main = TopBar + the single scrolling view. It ALWAYS mounts ChatWorkspace (hidden via
-            display:none off-chat, so a live investigation/stream survives section switches) plus every
-            "bare" section. When a self-layout section owns the column it is display:none'd — which KEEPS
-            the chat keep-alive mounted (display:none does not unmount) without taking a flex slot. */}
+        {/* Shell main = TopBar + the single scrolling view, holding every "bare" section. When a
+            self-layout section owns the column it is display:none'd (which keeps the kept-alive
+            Live chat mounted — display:none does not unmount) without taking a flex slot. */}
         <main className="main" style={self ? { display: 'none' } : undefined}>
           {!self && (
             <TopBar
@@ -765,12 +758,7 @@ export default function AppShell() {
             />
           )}
           <div className="view" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`}>
-            {entered && canChat && can('chat.use') && (
-              <div style={{ display: onChat ? 'contents' : 'none' }}>
-                <ChatWorkspace theme={theme} onToggleTheme={toggleTheme} user={session.user} onNavigate={navigateTo} />
-              </div>
-            )}
-            {/* Live chat is ALSO kept mounted (hidden via display:none off-section) so its WebSocket stays
+            {/* Live chat is kept mounted (hidden via display:none off-section) so its WebSocket stays
                 connected — new messages + notifications arrive from any section, exactly like Discord/Slack. */}
             {entered && !sectionBlocked('livechat') && (
               <div style={{ display: onLiveChat ? 'contents' : 'none' }}>
@@ -786,7 +774,7 @@ export default function AppShell() {
                 />
               </div>
             )}
-            {!self && !onChat && !onLiveChat && content}
+            {!self && !onLiveChat && content}
           </div>
         </main>
         {/* Self-layout sections render their own full-height layout — but now inside a `.main` with the
@@ -813,8 +801,7 @@ export default function AppShell() {
   if (entered) {
     // Generic route guard: a section the caller can't access renders a "no access" placeholder (the
     // bounce effect also moves them away — this prevents the section from mounting during the bounce).
-    // chat is excluded here — its own no-seat placeholder + the persistent keep-alive handle it.
-    if (sectionBlocked(activeSection) && activeSection !== 'chat') content = (
+    if (sectionBlocked(activeSection)) content = (
       <div className="view__pad"><p style={{ color: 'var(--text-2)', padding: 24 }}>You don’t have access to this section.</p></div>
     );
     else if (activeSection === 'dashboard') content = (
@@ -827,17 +814,6 @@ export default function AppShell() {
       />
     );
     else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={setDetailId} onSubChange={setDetailSub} />;
-    // Chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so a live
-    // investigation / streaming turn keeps running and stays visible on return). Here `content` is
-    // only the no-seat placeholder; when canChat, content stays null and the persistent chat shows.
-    else if (activeSection === 'chat') content = (canChat && can('chat.use'))
-      ? null
-      : (
-        <div >
-          <h2>AI chat isn’t included on your seat</h2>
-          <p>Your workspace seat is a Power seat (data &amp; dashboards). Ask a workspace owner or admin for a Max seat to use the AI chat and investigations.</p>
-        </div>
-      );
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} can={can} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = (

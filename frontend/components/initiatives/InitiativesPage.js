@@ -497,7 +497,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       setOpenHypId(deepLink.hypId || null);
       onDeepLinkConsumed?.();
     } else if (deepLink?.create) {
-      setModal('choice');
+      setModal('manual');
       onDeepLinkConsumed?.();
     }
   }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.solutionId, deepLink?.hypId, deepLink?.create, onDeepLinkConsumed]);
@@ -770,7 +770,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 stale={sidebarStale} setStale={setSidebarStale}
                 showArchived={showArchived} setShowArchived={setShowArchived}
               />
-              <Button icon="plus" onClick={() => setModal('choice')}>
+              <Button icon="plus" onClick={() => setModal('manual')}>
                 New initiative
               </Button>
             </div>
@@ -805,9 +805,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
             onUpdate={onUpdate}
             onDelete={onDelete}
             onOpen={setOpenId}
-            onOpenSource={(it) =>
-              onNavigate && it.source?.thread_id && onNavigate("chat")
-            }
           />
 
           {filtered.length === 0 && !showArchived && (
@@ -820,7 +817,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
               }
             >
               {items.length === 0
-                ? 'Run an investigation in chat, then click "Generate initiative" to create one from the findings.'
+                ? 'Click "New initiative" to create your first one.'
                 : "Adjust or clear the filters above."}
             </EmptyState>
           )}
@@ -829,13 +826,6 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         </div>
       </div>
 
-      {modal === 'choice' && (
-        <NewInitiativeChoice
-          onClose={() => setModal(false)}
-          onManual={() => setModal('manual')}
-          onAi={() => { setModal(false); onNavigate && onNavigate('chat'); }}
-        />
-      )}
       {modal === 'manual' && (
         <NewInitiativeModal
           products={productOpts}
@@ -859,7 +849,6 @@ function TableView({
   onUpdate,
   onDelete,
   onOpen,
-  onOpenSource,
 }) {
   if (!rows.length) return null;
   return (
@@ -889,7 +878,6 @@ function TableView({
             onUpdate={onUpdate}
             onDelete={onDelete}
             onOpen={onOpen}
-            onOpenSource={onOpenSource}
           />
         ))}
       </div>
@@ -904,7 +892,6 @@ function Row({
   onUpdate,
   onDelete,
   onOpen,
-  onOpenSource,
 }) {
   const [menu, setMenu] = useState(false);
   const [menuView, setMenuView] = useState("main"); // 'main' | 'product' | 'assignee'
@@ -1192,16 +1179,6 @@ function Row({
                       ? "Reassign"
                       : "Assign to"}
                   </button>
-                  {it.source?.thread_id && (
-                    <button
-                      onClick={() => {
-                        setMenu(false);
-                        onOpenSource(it);
-                      }}
-                    >
-                      Open source investigation
-                    </button>
-                  )}
                   {it.archived ? (
                     <button
                       onClick={() => {
@@ -1579,7 +1556,6 @@ function LTableView({
   onUpdate,
   onDelete,
   onOpen,
-  onOpenSource,
 }) {
   // Archived initiatives are viewed via the sidebar's "Archived" filter — no inline bin here.
   return (
@@ -1597,7 +1573,6 @@ function LTableView({
               onUpdate={onUpdate}
               onDelete={onDelete}
               onOpen={onOpen}
-              onOpenSource={onOpenSource}
             />
           ))}
         </tbody>
@@ -1613,7 +1588,6 @@ function LRow({
   onUpdate,
   onDelete,
   onOpen,
-  onOpenSource,
   dimmed = false,
 }) {
   const openMenu = useMenu();
@@ -1668,13 +1642,6 @@ function LRow({
     }
     // Owner reassignment is NOT in this list menu — it lives INSIDE the initiative (the detail header's
     // Owner chip), gated to the owner/reporter/admin with an avatar identity-confirmation.
-    if (it.source?.thread_id) {
-      items.push({
-        label: "Open source investigation",
-        icon: "spark",
-        onClick: () => onOpenSource(it),
-      });
-    }
     items.push({ label: "", sep: true });
     items.push({
       label: it.archived ? "Unarchive" : "Archive",
@@ -1714,18 +1681,35 @@ function LRow({
       </td>
 
       {/* Type — Problem (alert-triangle) or Opportunity (zap). Icon is TINTED by the tone token
-          (rose/cobalt) so the meaning survives greyscale and colour-blind viewing. */}
+          (rose/cobalt) so the meaning survives greyscale and colour-blind viewing.
+          The tonal FILL is INLINE, atomic with the markup — a dev tab holding a stale global-CSS
+          chunk kept rendering the old outlined chips; inline can't go stale separately. */}
       <td data-label="Type" className="iv-c-type">
-        <span className={`iv-celltag iv-typetag iv-typetag--${tm.tone}`} title={tm.label}>
-          <Ic k={tm.icon} size={13} />
-          <span className="iv-celltag__t">{tm.label}</span>
-        </span>
+        {(() => {
+          const toneVar = tm.tone === 'cobalt' ? 'var(--info)' : 'var(--danger)';
+          return (
+            <span className={`iv-celltag iv-typetag iv-typetag--${tm.tone}`} title={tm.label}
+              style={{
+                color: toneVar,
+                background: `color-mix(in srgb, ${toneVar} 14%, transparent)`,
+                borderColor: `color-mix(in srgb, ${toneVar} 20%, transparent)`,
+              }}>
+              <Ic k={tm.icon} size={13} />
+              <span className="iv-celltag__t">{tm.label}</span>
+            </span>
+          );
+        })()}
       </td>
 
-      {/* Impact — trending-up arrow (direction of lift), tinted by impact level. Replaces the
-          3-bar chart, which read as "signal" rather than "impact". */}
+      {/* Impact — tonal wash + saturated icon; label pulled back to strong ink by the CSS.
+          Wash inline for the same stale-chunk immunity. */}
       <td data-label="Impact" className="iv-c-impact">
-        <span className="iv-celltag iv-impacttag" style={{ color: im.color }} title={`${im.label} impact`}>
+        <span className="iv-celltag iv-impacttag" title={`${im.label} impact`}
+          style={{
+            color: im.color,
+            background: 'color-mix(in srgb, currentColor 13%, transparent)',
+            borderColor: 'color-mix(in srgb, currentColor 19%, transparent)',
+          }}>
           <Ic k="priority" size={13} />
           <span className="iv-celltag__t">{im.label}</span>
         </span>
@@ -1816,31 +1800,6 @@ function LRow({
 }
 
 // ── New initiative — choose AI or manual first ───────────────────────────────
-function NewInitiativeChoice({ onClose, onManual, onAi }) {
-  return (
-    <Modal open onClose={onClose} width={460} eyebrow="NEW INITIATIVE" title="How do you want to start?">
-      <div className="iv-choicelist">
-        <button type="button" className="iv-choice" onClick={onAi}>
-          <span className="iv-choice__ic"><Ic k="ai" size={18} /></span>
-          <span className="iv-choice__body">
-            <span className="iv-choice__t">With AI</span>
-            <span className="iv-choice__d">Vernais frames the problem with you in Chat</span>
-          </span>
-          <span className="iv-choice__go"><Ic k="arrowR" size={15} /></span>
-        </button>
-        <button type="button" className="iv-choice" onClick={onManual}>
-          <span className="iv-choice__ic"><Ic k="edit" size={18} /></span>
-          <span className="iv-choice__body">
-            <span className="iv-choice__t">Without AI</span>
-            <span className="iv-choice__d">Fill in the initiative details yourself</span>
-          </span>
-          <span className="iv-choice__go"><Ic k="arrowR" size={15} /></span>
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
 // ── New initiative (manual) ───────────────────────────────────────────────────
 function NewInitiativeModal({ products, onClose, onCreated }) {
   const [name, setName] = useState("");
@@ -2627,8 +2586,7 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
             </>
           ) : (
             <p className="iv-idps-lead iv-muted">
-              No problem statement yet — generate a fresh one from chat to
-              populate it.
+              No problem statement yet.
             </p>
           )}
           <div className="iv-idps-foot">

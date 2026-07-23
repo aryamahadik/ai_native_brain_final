@@ -197,9 +197,7 @@ export default function TopBar({
       {/* New initiative — choice modal */}
       <Modal open={flow === 'newini'} onClose={() => setFlow(null)} eyebrow="NEW INITIATIVE" title="How do you want to start?">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <ChoiceRow icon="ai" title="With AI" desc="Vernais frames the problem with you in Chat"
-                     onClick={() => { toast?.('Frame your initiative with Vernais', { kind: 'accent' }); go('chat'); }} />
-          <ChoiceRow icon="edit" title="Without AI" desc="Fill in the initiative yourself"
+          <ChoiceRow icon="edit" title="Create an initiative" desc="Fill in the initiative yourself"
                      onClick={() => go('initiatives')} />
         </div>
       </Modal>
@@ -209,8 +207,6 @@ export default function TopBar({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <ChoiceRow icon="star" title="From an existing initiative" desc="Overview, tracking, or both"
                      onClick={() => { toast?.('Generating report…', { kind: 'accent' }); go('reports'); }} />
-          <ChoiceRow icon="ai" title="A new question" desc="Ask Vernais in Chat — no initiative needed"
-                     onClick={() => { toast?.('Ask your question — Vernais will synthesize a cited report', { kind: 'accent' }); go('chat'); }} />
         </div>
       </Modal>
     </header>

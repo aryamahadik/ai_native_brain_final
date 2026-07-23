@@ -210,8 +210,15 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         </button>
       </div>
       <div className={`act-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
-      {/* the DEFINITION — the task's description, clamped to two quiet lines */}
-      {desc && <div className="kcard__desc">{desc}</div>}
+      {/* the DEFINITION — the task's description, clamped to two quiet lines. The style is
+          INLINE, atomic with the markup: a dev tab can hold a stale global-CSS chunk while
+          running fresh JS, which rendered this line in dark body ink — inline can't be stripped. */}
+      {desc && (
+        <div className="kcard__desc" style={{
+          fontSize: 11, color: 'var(--text-3)', lineHeight: 1.45,
+          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+        }}>{desc}</div>
+      )}
       {(t.labels || []).length > 0 && <div className="act-card__labels"><ActLabels labels={t.labels} /></div>}
       {/* FOOT — metadata on the left, the assignee's avatar in the bottom-right corner. */}
       <div className="act-card__foot">

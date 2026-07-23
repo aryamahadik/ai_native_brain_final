@@ -125,13 +125,8 @@ export default function SectionFilter({
       setPos({ top: r.bottom + 6, left: Math.max(8, r.right - POP_W) });
       // keep an open submenu glued to its row
       if (sub) {
-        const rr = rowRefs.current[sub]?.getBoundingClientRect();
-        if (rr) {
-          const gap = 6;
-          const roomRight = window.innerWidth - rr.right;
-          const left = roomRight >= SUB_W + 16 ? rr.right + gap : rr.left - SUB_W - gap;
-          setSubPos({ top: rr.top, left: Math.max(8, left) });
-        }
+        const p = placeSub(sub);
+        if (p) setSubPos(p);
       }
     };
     const onResize = () => { setOpen(false); setSub(null); };
@@ -147,15 +142,30 @@ export default function SectionFilter({
     };
   }, [open, sub]);
 
+  // Submenu placement: vertical comes from the ROW (so it lines up with what you
+  // clicked), horizontal from the PANEL. Anchoring horizontally to the row's own
+  // rect put the submenu at `row.right + gap` — but the row sits INSET by the
+  // panel's 12px padding, so the submenu landed ~7px ON TOP of the panel, covering
+  // the row chevrons (and the mirrored left-flip case overlapped the panel's left
+  // edge the same way). The panel rect is the true outer edge to clear.
+  const placeSub = (key) => {
+    const rect = rowRefs.current[key]?.getBoundingClientRect();
+    if (!rect) return null;
+    const gap = 6;
+    const pop = popRef.current?.getBoundingClientRect();
+    const rightEdge = pop ? pop.right : rect.right;
+    const leftEdge = pop ? pop.left : rect.left;
+    const roomRight = window.innerWidth - rightEdge;
+    const left = roomRight >= SUB_W + 16 ? rightEdge + gap : leftEdge - SUB_W - gap;
+    return { top: rect.top, left: Math.max(8, left) };
+  };
+
   // Open a submenu anchored to its row, to the RIGHT of the popover when there is room.
   const openSub = (key) => {
     if (!key) { setSub(null); return; }
-    const rect = rowRefs.current[key]?.getBoundingClientRect();
-    if (!rect) return;
-    const gap = 6;
-    const roomRight = window.innerWidth - rect.right;
-    const left = roomRight >= SUB_W + 16 ? rect.right + gap : rect.left - SUB_W - gap;
-    setSubPos({ top: rect.top, left: Math.max(8, left) });
+    const p = placeSub(key);
+    if (!p) return;
+    setSubPos(p);
     setSub(key);
   };
 

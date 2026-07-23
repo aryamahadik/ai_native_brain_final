@@ -6,26 +6,33 @@ import { useState, useEffect, useCallback } from 'react';
 import Icon from '@/components/atmos-ui/Icon';
 import { Button } from '@/components/atmos-ui';
 
-const ICON = { info: 'help', success: 'check', error: 'x', warn: 'bolt' };
-const DOT = { info: 'dot--info', success: 'dot--success', error: 'dot--danger', warn: 'dot--warn' };
+// type → .toast-- tone modifier (left accent bar colour; unknown types fall back to accent)
+const TONE = { success: 'toast--success', error: 'toast--error', warn: 'toast--warn' };
+
+// exit-animation length — keep in sync with `.toast--leaving` (var(--d2) ≈ .2s)
+const EXIT_MS = 220;
 
 export default function NotifyHost() {
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
 
-  const remove = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  // Two-phase dismiss: flag → slide-out animation → remove. Safe to call twice.
+  const dismiss = useCallback((id) => {
+    setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), EXIT_MS);
+  }, []);
 
   useEffect(() => {
     const onToast = (e) => {
       const t = e.detail;
-      setToasts((prev) => [...prev, t]);
-      if (t.duration) setTimeout(() => remove(t.id), t.duration);
+      setToasts((prev) => [t, ...prev]); // newest on top (wrap is anchored top-right)
+      if (t.duration) setTimeout(() => dismiss(t.id), t.duration);
     };
     const onConfirm = (e) => setConfirmState(e.detail);
     window.addEventListener('atmos-toast', onToast);
     window.addEventListener('atmos-confirm', onConfirm);
     return () => { window.removeEventListener('atmos-toast', onToast); window.removeEventListener('atmos-confirm', onConfirm); };
-  }, [remove]);
+  }, [dismiss]);
 
   const resolveConfirm = (ok) => {
     if (confirmState) window.dispatchEvent(new CustomEvent('atmos-confirm-result', { detail: { id: confirmState.id, ok } }));
@@ -43,20 +50,9 @@ export default function NotifyHost() {
     <>
       <div className="toast-wrap" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className="toast">
-            <span className={`dot ${DOT[t.type] || DOT.info}`} />
-            <Icon name={ICON[t.type] || ICON.info} size={14} />
-            <span style={{ maxWidth: 320 }}>{t.message}</span>
-            <button
-              type="button"
-              onClick={() => remove(t.id)}
-              aria-label="Dismiss"
-              style={{
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                width: 20, height: 20, marginLeft: 2, background: 'transparent', border: 'none',
-                color: 'inherit', opacity: 0.65, cursor: 'pointer', flex: 'none',
-              }}
-            >
+          <div key={t.id} className={`toast${TONE[t.type] ? ` ${TONE[t.type]}` : ''}${t.leaving ? ' toast--leaving' : ''}`}>
+            <span className="toast__msg">{t.message}</span>
+            <button type="button" className="toast__x" onClick={() => dismiss(t.id)} aria-label="Dismiss">
               <Icon name="x" size={13} />
             </button>
           </div>

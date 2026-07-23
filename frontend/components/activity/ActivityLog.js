@@ -1,9 +1,9 @@
 'use client';
-// ACTIVITY LOG — immutable, timestamped audit trail. A FAITHFUL port of the atmos-react
-// dummy (app/(app)/activity/page.tsx): a FLAT full-width table on the canvas (no enclosing
-// box, per DESIGN-RULES), a page header (eyebrow AUDIT + h1 + count), a 3-metric strip
-// (Events / People / Last activity with vline dividers), a search box, the flat tbl--card
-// table [medallion / Actor / Action / Type / When], and a right-slide Drawer detail.
+// ACTIVITY LOG — the workspace audit trail. A FLAT full-width table on the canvas (no
+// enclosing box, per DESIGN-RULES), a page header (h1 + count), a search box, the flat
+// tbl--card table [medallion / Actor / Action / Type / When], and a FLOATING Drawer
+// detail (all four corners rounded, gapped off the top/right/bottom screen edges).
+// The Type column renders the same chip grammar as the Initiatives table type tags.
 //
 // CONSISTENCY (2026-07-21): the type FILTER is the shared <SectionFilter> dropdown in the
 // header's top-right and the search sits in the breadcrumb bar via <TopBarSearch> — the same
@@ -55,7 +55,6 @@ const CAT_COLOR = {
   product: '#84cc16', other: '#64748b',
 };
 const catColor = (c) => CAT_COLOR[c] || CAT_COLOR.other;
-const CAT_TEXT = { fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 };
 // Order the filter dropdown / display prefer.
 const CAT_ORDER = [
   'chat', 'investigation', 'scrape', 'data', 'integration', 'initiative',
@@ -128,6 +127,32 @@ const ACTION_ICON = {
 };
 const catOf = (c) => CATS[c] || CATS.other;
 const iconOf = (e) => ACTION_ICON[e.action] || catOf(e.category).icon;
+
+// Type tag — the SAME chip grammar as the Initiatives table type tags (iv-celltag/iv-typetag):
+// 26px tall, 9px radius, 600 weight, icon + label in ONE hue over a 14% alpha wash with a 20%
+// alpha edge. Styled INLINE (exactly like the initiative rows do) so it can't drift when a dev
+// tab holds a stale global-CSS chunk.
+function CatTag({ category }) {
+  const tone = catColor(category);
+  const c = catOf(category);
+  return (
+    <span
+      title={c.label}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '0 9px', height: 26,
+        fontSize: 'var(--t-xs)', fontWeight: 600, letterSpacing: '-.005em', lineHeight: 1,
+        border: '1px solid', borderRadius: 9, whiteSpace: 'nowrap',
+        color: tone,
+        background: `color-mix(in srgb, ${tone} 14%, transparent)`,
+        borderColor: `color-mix(in srgb, ${tone} 20%, transparent)`,
+      }}
+    >
+      <Icon name={c.icon} size={13} />
+      <span>{c.label}</span>
+    </span>
+  );
+}
 
 // Real brand logos for integration events — atmos-ui BrandLogo over the ONE bundled logo set
 // (lib/integrationLogos). The event's target.id is the integration slug; resolveSlug returns null
@@ -308,13 +333,10 @@ export default function ActivityLog() {
             zero-padded); the bottom pad keeps the page-panel's hero divider off the text. */}
         <div className="phead" style={{ padding: '0 30px' }}>
           <div className="phead__title">
-            <div className="eyebrow">AUDIT</div>
             <h1>Activity log</h1>
             <div className="phead__sub">
               <span className="num">{total.toLocaleString()}</span>
               <span>{total === 1 ? 'event' : 'events'}</span>
-              <span>·</span>
-              <span>immutable · timestamped</span>
             </div>
           </div>
           <div className="row gap2">
@@ -432,7 +454,7 @@ export default function ActivityLog() {
                         )}
                       </td>
                       <td>
-                        <span style={{ ...CAT_TEXT, color: catColor(e.category) }}>{catOf(e.category).label}</span>
+                        <CatTag category={e.category} />
                       </td>
                       <td
                         className="td-right mono faint"
@@ -463,11 +485,12 @@ export default function ActivityLog() {
         )}
       </div>
 
-      {/* audit-event detail drawer (sharp corners via atmos-ui) */}
+      {/* event detail — FLOATING drawer: detached from the screen edges (gap on top/right/
+          bottom) with all four corners rounded, per the section's panel treatment. */}
       <Drawer
+        floating
         open={!!detail}
         onClose={() => setDetail(null)}
-        eyebrow="AUDIT EVENT"
         title={detail ? `${cap(lowerFirst(detail.title))}` : ''}
       >
         {detail && <EventDetail e={detail} />}
@@ -507,7 +530,7 @@ function EventDetail({ e }) {
       ))}
       {field('Action', e.title)}
       {e.detail && field('Detail', e.detail)}
-      {field('Type', <span style={{ ...CAT_TEXT, color: catColor(e.category) }}>{catOf(e.category).label}</span>)}
+      {field('Type', <CatTag category={e.category} />)}
       {e.target?.id && field('Target', <span className="mono">{e.target.type ? `${e.target.type} · ` : ''}{e.target.id}</span>)}
       {Object.keys(meta).length > 0 && field('Details', (
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>
@@ -515,9 +538,6 @@ function EventDetail({ e }) {
         </span>
       ))}
       {field('When', <span className="mono">{e.__day ? `${e.__day} · ` : ''}{absTime(e.ts)}</span>)}
-      <div style={{ paddingTop: 16, color: 'var(--text-3)', fontSize: 'var(--t-xs)' }}>
-        This entry is immutable and permanently timestamped.
-      </div>
     </>
   );
 }

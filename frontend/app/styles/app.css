@@ -198,7 +198,7 @@
 .subnav__t{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .subnav__sub{ font-family:var(--mono); font-size:9px; text-transform:uppercase; letter-spacing:.12em; color:var(--text-3); }
 .subnav__body{ flex:1; min-height:0; overflow-y:auto; padding:8px; }
-/* chat thread panel: New-chat + Search are pinned (flex:none) above the scrolling list */
+/* subnav actions are pinned (flex:none) above the scrolling list */
 .subnav__actions{ flex:none; padding:8px 8px 4px; }
 .subnav__group{ font-family:var(--mono); font-size:9px; font-weight:500; text-transform:uppercase; letter-spacing:.14em; color:var(--text-3); padding:10px 8px 4px; }
 .subitem{
@@ -409,7 +409,6 @@
    middle of the page. They now use the default .topbar padding, flush beside the master panel. */
 /* `data` left this list too (2026-07-21) — its Section/Filters rail was replaced by the header
    segmented control + Filter dropdown, so the 256px inset had nothing to clear. */
-.app[data-route="chat"]        .topbar,
 .app[data-route="help"]        .topbar { padding-left:256px; }
 /* LIVE CHAT HAS NO BREADCRUMB BAR (2026-07-22). It is a self-contained three-column messaging
    workspace — Discord/Slack have no page chrome above the channel list, and here the bar only
@@ -441,11 +440,6 @@
 .app[data-route="calendar"] .topbar{ display:none; }
 /* Integrations: only the Connect/Detail views carry a rail (the Brain tab has none),
    so pad the bar only when a .subnav is actually present in the main column. */
-/* Chat: only the SHELL topbar needs this inset (the thread panel rises over it). When the LEFT thread
-   panel is collapsed there's no panel to clear → drop the inset. Gated on .panel-collapsed (the LEFT
-   panel), NOT .rail-collapsed (the RIGHT context rail) — the old rule shifted the bar on the wrong toggle. */
-.app[data-route="chat"] .main:has(.chat.panel-collapsed) .topbar { padding-left:20px; }
-
 /* let the panel escape upward — these containers otherwise clip (overflow:hidden) */
 .app[data-route="products"]    .split,
 .app[data-route="pages"]       .split,
@@ -455,7 +449,6 @@
 .app[data-route="launches"]    .main > .row        { overflow:visible; }
 .app[data-route="livechat"]    .lc                 { overflow:visible; }
 .app[data-route="inbox"]       .split              { overflow:visible; }
-.app[data-route="chat"]        .chat               { overflow:visible; }
 .app[data-route="integrations"] .ig-work           { overflow:visible; }
 .app[data-route="calendar"]    .calx-cal,
 .app[data-route="calendar"]    .cal-body           { overflow:visible; }
@@ -470,7 +463,6 @@
 .app[data-route="data"]        .subnav,
 .app[data-route="help"]        .subnav,
 .app[data-route="inbox"]       .subnav,
-.app[data-route="chat"]        .subnav,
 .app[data-route="integrations"] .subnav {
   margin-top:calc(-1 * var(--topbar-h));                          /* rise over the 52px TopBar */
   height:var(--vh100) !important;            /* full viewport (!important beats live chat's inline height:100%) */
@@ -514,7 +506,6 @@
   .app[data-route="pages"]       .topbar,
   .app[data-route="data"]        .topbar,
   .app[data-route="help"]        .topbar,
-  .app[data-route="chat"]        .topbar,
   .app[data-route="products"]    .subnav,
   .app[data-route="initiatives"] .subnav,
   .app[data-route="launches"]    .subnav,
@@ -522,7 +513,6 @@
   .app[data-route="data"]        .subnav,
   .app[data-route="help"]        .subnav,
   .app[data-route="inbox"]       .subnav,
-  .app[data-route="chat"]        .subnav,
   .app[data-route="integrations"] .subnav {
     margin-top:0; height:auto !important; min-height:0;
   }

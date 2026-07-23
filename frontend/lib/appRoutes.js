@@ -6,17 +6,16 @@
 // it — is a directly-loadable URL. Keep this in sync with SECTION_PERM in AppShell.js and NAV_GROUPS
 // in components/MasterPanel.js.
 
-// The 19 nav sections.
+// The 18 nav sections.
 export const SECTIONS = [
-  'chat', 'dashboard', 'tasks', 'inbox', 'products', 'initiatives', 'launches', 'livechat',
+  'dashboard', 'tasks', 'inbox', 'products', 'initiatives', 'launches', 'livechat',
   'pages', 'calendar', 'data', 'reports', 'team', 'activity', 'integrations', 'storage',
   'billing', 'settings', 'help',
 ];
 
 // Sections with NO deep-linkable detail — a flat /<id> URL is the whole story.
-// (chat's per-thread id is deliberately NOT routed: it is the fragile keep-alive component with
-// client-minted ephemeral ids; tasks/inbox deep-link into other sections; the rest are single views.)
-const FLAT = new Set(['chat', 'dashboard', 'tasks', 'inbox', 'launches', 'team', 'activity']);
+// (tasks/inbox deep-link into other sections; the rest are single views.)
+const FLAT = new Set(['dashboard', 'tasks', 'inbox', 'launches', 'team', 'activity']);
 
 // Sections whose head segment is /<section>/:id (+ optional /<section>/:id/:sub). initiatives is the
 // one exception: its list is /initiatives but its detail is the singular /initiative/:id/:sub.
@@ -29,7 +28,7 @@ const DETAIL = new Set([
 //   sub         – a nested sub-tab of that detail (initiative tab, integration tab, product 'settings')
 //   settingsCat – the active Settings pane (settings section only)
 export function pathForState({ section, detailId, sub, settingsCat } = {}) {
-  if (!section) return '/chat';
+  if (!section) return '/dashboard';
   if (section === 'billing') return '/settings/billing';
   if (section === 'settings') {
     return settingsCat && settingsCat !== 'profile' ? `/settings/${settingsCat}` : '/settings';
@@ -47,7 +46,7 @@ export function pathForState({ section, detailId, sub, settingsCat } = {}) {
     return sub ? `${b}/${sub}` : b;
   }
   if (FLAT.has(section)) return `/${section}`;
-  return '/chat';
+  return '/dashboard';
 }
 
 // pathname → { section, detailId?, sub?, settingsCat? }. Returns null for a path that maps to no
@@ -55,7 +54,7 @@ export function pathForState({ section, detailId, sub, settingsCat } = {}) {
 export function stateFromPath(pathname) {
   const clean = String(pathname || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
   const parts = clean.split('/').filter(Boolean);         // [] for '/'
-  if (parts.length === 0) return { section: 'chat' };     // root → the app's default landing
+  if (parts.length === 0) return { section: 'dashboard' };  // root → the app's default landing
   const head = parts[0];
   const seg = (i) => (parts[i] ? decodeURIComponent(parts[i]) : null);
   // sub = everything after /section/:id, joined — so /initiative/:id/act/:taskId → sub 'act/TASK-9'.
@@ -75,5 +74,5 @@ export function stateFromPath(pathname) {
 // Convenience for hydration-safe init.
 export function sectionForPath(pathname) {
   const t = stateFromPath(pathname);
-  return t && t.section ? t.section : 'chat';
+  return t && t.section ? t.section : 'dashboard';
 }

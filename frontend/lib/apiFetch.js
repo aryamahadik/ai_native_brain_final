@@ -2,8 +2,8 @@
 //
 // Auth uses an httpOnly session cookie. Cross-origin fetch (the :3000 page → the :8000 API) does
 // NOT send cookies unless `credentials:'include'` is set — and the app has ~28 fetch call sites
-// across lib/*.js + components. Rather than thread the option through every one (risking the
-// delicate SSE option objects in chatComplete/investigateStream), we patch window.fetch ONCE to
+// across lib/*.js + components. Rather than thread the option through every one (risking any
+// delicate SSE option objects), we patch window.fetch ONCE to
 // add `credentials:'include'` — but ONLY for requests aimed at the API base, and only when the
 // caller didn't already specify credentials. Same-origin Next.js internals and any other host are
 // untouched (and adding the flag to them would be harmless anyway, since cookies are only ever
@@ -70,7 +70,7 @@ function targetsApiOrigin(url) {
 //   2. There is no shared data cache (no SWR / react-query), so each component fetches for itself —
 //      8+ components independently request /api/initiatives, ProductsPage + others request
 //      /api/products, and so on.
-// Observed on one page load: /api/initiatives ×4, /api/products ×3, /api/chat/threads ×3,
+// Observed on one page load: /api/initiatives ×4, /api/products ×3,
 // /api/presence ×4 — ~2.7x more requests than the UI actually needs. Every duplicate costs a full
 // server round-trip (auth resolve + queries), so they crowd out the requests that matter.
 //

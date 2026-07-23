@@ -98,10 +98,9 @@ html[data-theme="dark"] .brand .atmosphor-mark{ filter:invert(1) hue-rotate(180d
 /* the report cover mark is the same dark PNG on a dark surface in dark mode → invert so it's visible */
 html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180deg); }
 
-/* ── Reports — centered reading column (like the AI chat column, not full-width) ──
+/* ── Reports — centered reading column (not full-width) ──
    The report reader spreads across the wide page container, which reads poorly.
-   Constrain the detail (toolbar + document) to a comfortable measure and center it,
-   mirroring .chat__col (views.css). */
+   Constrain the detail (toolbar + document) to a comfortable measure and center it. */
 /* The report is an editorial canvas, not a narrow inspector.  Keep the reader
    wide enough for its native charts while the document itself owns a sensible
    internal max-width at every viewport. Match .document's max-width so the
@@ -127,7 +126,7 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 
 /* Micro-labels/eyebrows/metas → normal system sans (not the mono "instrument" font).
    NUMBER classes (.mono/.num/.td-num) deliberately stay mono — those are tabular digits. */
-.eyebrow, .metric__label, .cw-metric__eyebrow, .trace__meta, .ro-msg__meta,
+.eyebrow, .metric__label,
 .lc-file__meta, .fileviewer__sub, .bill__ov-head{ font-family:var(--sans); }
 
 /* Label-adjacent COUNTS/BADGES → normal sans tabular digits, vertically centered next to text. */
@@ -144,9 +143,8 @@ html[data-theme="dark"] .rdoc .atmosphor-mark{ filter:invert(1) hue-rotate(180de
 .num, .td-num, .mono{ font-variant-numeric:tabular-nums; }
 /* Code content: rendered in Inter throughout the platform. */
 pre, code, kbd, samp, .hljs, .hljs *,
-.cw-code-plain, .cw-code pre, .cw-code code, .dx-code code, .dx-code pre, .dx-pair__q,
-.ro-code__b, .ro-match__c, .ro-bash, .ro-tree__row code,
-.rb-mono, .rb-mono-sm, .tcode, .ent-code, .ms__code{
+.dx-code code, .dx-code pre, .dx-pair__q,
+.rb-mono, .rb-mono-sm, .ent-code, .ms__code{
   font-family:var(--sans) !important;
 }
 
@@ -179,8 +177,6 @@ pre, code, kbd, samp, .hljs, .hljs *,
 .dev-row__badge--open,
 .dev-row__badge--fail,
 .dev-row__fix,
-.ro-hyp__c--good,
-.ro-hyp__c--warn,
 .pill-flag--accent,
 .chip--ok,
 .bill__cap-tag--all,
@@ -257,11 +253,8 @@ pre, code, kbd, samp, .hljs, .hljs *,
 .iviz-tag--impact,
 .iviz-tag--pre_trigger,
 .iviz-tag--falsifier,
-.cw-rec-badge,
-html[data-theme="dark"] .cw-rec-badge,
 .brandlogo--init,
 .choice__i,
-.ctxr-metric__ico,
 .inbox-item__icon,
 .nmedal,
 .nmedal--neutral,
@@ -275,7 +268,6 @@ html[data-theme="dark"] .cw-rec-badge,
 .dchart-empty__ico,
 .set-dev,
 .ig-tick,
-.chat__hero-card-ico,
 .hyprow__rank,
 .wfm-ic,
 .actx-empty__i,
@@ -360,8 +352,8 @@ html[data-theme="dark"] .cw-rec-badge,
    to the container classes only, so nothing INSIDE a popup is affected.         */
 .menu, .au-menu, .dd-menu, .cal-pop, .cal-evpop, .cal-daypop, .cal-mw-pop,
 .cal-bell-pop, .cal-gresults, .cand-pop, .sec-pop, .acct-menu, .ws-menu,
-.iv-menu, .dev-pop, .lc-pop, .bill__pop, .ibx-wallpop, .cw-meter-pop,
-.mtg-react-pop, .stg-pop, .pex-pop, .cw-slash {
+.iv-menu, .dev-pop, .lc-pop, .bill__pop, .ibx-wallpop,
+.mtg-react-pop, .stg-pop, .pex-pop {
   border-radius: var(--r-lg);
 }
 /* Modals/dialogs sit a step softer than a menu — they are the largest surface. */

@@ -3,13 +3,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   listStorage, listFolders, getStorageUsage, getStorageItem,
-  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadFile, storageDownloadUrl, downloadStorageItem,
+  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadWithProgress,
+  storageDownloadUrl, downloadStorageItem,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import { Button, IconButton, Icon, Select, Tabs, EmptyState as AtmosEmpty, Spinner, useMenu } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
-import UserAvatar from '@/components/UserAvatar';
+import FileThumb, { FileGlyph } from '@/components/common/FileThumb';
 import FileViewer from './FileViewer';
 import './storage.css';
 
@@ -28,13 +29,6 @@ const SOURCE_META = {
   upload:     { label: 'Upload',     badge: 'Upload',  color: '#5b9bd5' },
 };
 const srcMeta = (s) => SOURCE_META[s] || { label: s || 'File', badge: 'File', color: '#8a8680' };
-
-// file_kind → tint (the dog-eared glyph body) + a one-letter/extension hint
-const KIND_TINT = {
-  pdf: '#e8593f', doc: '#3b6fd6', sheet: '#1d9d63', slides: '#e0813a', image: '#9d7fd6',
-  video: '#cf3b6e', audio: '#23b0a0', archive: '#9aa0a8', code: '#5b9bd5', file: '#8a8680',
-};
-const kindTint = (k) => KIND_TINT[k] || KIND_TINT.file;
 
 function fmtBytes(n) {
   n = Number(n || 0);
@@ -70,33 +64,8 @@ function midTrunc(name, max = 34) {
   return base.slice(0, Math.ceil(keep * 0.6)) + '…' + base.slice(-Math.floor(keep * 0.4)) + ext;
 }
 
-// a dog-eared file-type glyph (rounded sheet + folded corner), tinted per kind —
-// a semantic file-type instrument (FileBadge covers extensions; this shows the kind
-// family with a colored dog-ear). Categorical color per DESIGN-RULES §Logos/files.
-// Premium file-type logo — a light-tinted sheet with a folded corner and a solid
-// colour band showing the extension (PDF/DOCX/XLSX/…) in white. Reads like a real
-// storage app (Dropbox/Linear) instead of a flat glyph.
-function FileGlyph({ kind, ext, size = 40 }) {
-  const c = kindTint(kind);
-  const label = (ext || (kind && kind !== 'file' ? kind : '') || '').slice(0, 4).toUpperCase();
-  const bw = Math.max(15, 6 + label.length * 5.4); // band width fits the label
-  return (
-    <svg className="stg-fglyph" style={{ width: size, height: size, flex: 'none' }}
-         viewBox="0 0 40 40" fill="none" aria-hidden="true" role="img">
-      <path d="M9 3.2h13.6L31 11.6v23.2a2.4 2.4 0 0 1-2.4 2.4H9a2.4 2.4 0 0 1-2.4-2.4V5.6A2.4 2.4 0 0 1 9 3.2z"
-            fill={`color-mix(in oklab, ${c}, white 85%)`}
-            stroke={`color-mix(in oklab, ${c}, transparent 52%)`} strokeWidth="1.3" />
-      <path d="M22.6 3.2V9.6a2.4 2.4 0 0 0 2.4 2.4H31"
-            fill="none" stroke={`color-mix(in oklab, ${c}, transparent 52%)`} strokeWidth="1.3" />
-      {label ? <>
-        <rect x={19 - bw / 2} y="21.2" width={bw} height="9.6" rx="2.2" fill={c} />
-        <text x="19" y="28.4" textAnchor="middle" fontSize="6.3" fontWeight="700"
-              fill="#fff" letterSpacing="0.15"
-              fontFamily="var(--mono, ui-monospace, monospace)">{label}</text>
-      </> : null}
-    </svg>
-  );
-}
+// (FileGlyph + the real-content thumbnail now live in components/common/FileThumb —
+// shared universally by every surface that renders a stored file.)
 
 // The four scopes. These used to be rows in the left rail; they are now the page's tab strip —
 // primary navigation belongs on the page, not hidden behind a control.
@@ -154,8 +123,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
       return 'grid';
     }
   });     // 'grid' | 'list'
-  const [selected, setSelected] = useState(null);   // open item (inspector)
+  const [selected, setSelected] = useState(null);   // open item (Information drawer)
+  const [picked, setPicked] = useState(null);       // single-click visual selection ('f:'-prefixed for folders)
   const [viewing, setViewing] = useState(null);     // item shown in the Quick Look viewer
+  // The capacity strip is collapsed behind a small header toggle by default — most visits are
+  // about files, not quota. The choice persists like the layout toggle does.
+  const [capOpen, setCapOpen] = useState(() => {
+    try { return localStorage.getItem('atmos_storage_usage_open') === '1'; } catch { return false; }
+  });
   // Report the open file UP so the shell keeps /storage/:id in the URL (inbound is the openFileId prop).
   useEffect(() => { onOpenChange?.(viewing?.id || null); }, [viewing, onOpenChange]);
   // A bare folder id again — and it is SAFE now. The old value was {id, surface} because a root
@@ -164,6 +139,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   // before a keystroke landed. Removing the rail removes the second surface, so a folder can only
   // ever have one rename input. (If a second surface is ever added back, re-scope this.)
   const [renaming, setRenaming] = useState(null);
+  // In-place FILE rename — {id, surface:'main'|'latest'}. A Home file can render in BOTH the
+  // Latest-files strip and the Files section, so a bare id would mount TWO autoFocus inputs in
+  // one commit (the exact focus-fight bug the folder rename had). Scoping by the surface the
+  // context menu was opened from keeps it to exactly ONE input.
+  const [renamingFile, setRenamingFile] = useState(null);
+  // In-flight uploads, shown as ghost tiles (low opacity + a live progress bar) in the
+  // CURRENT location the moment the user drops/picks files. [{key,name,ext,kind,pct,objUrl}]
+  const [uploads, setUploads] = useState([]);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
   const debRef = useRef(null);
@@ -172,6 +155,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   useEffect(() => {
     try { localStorage.setItem('atmos_storage_layout', layout); } catch { /* ignore */ }
   }, [layout]);
+  useEffect(() => {
+    try { localStorage.setItem('atmos_storage_usage_open', capOpen ? '1' : '0'); } catch { /* ignore */ }
+  }, [capOpen]);
 
   // ── LOCATION CHANGE — drop the old location's rows BEFORE they can paint ──
   // Opening a folder only flipped `view`; `rows` still held the PREVIOUS location's files, so the
@@ -192,6 +178,8 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     setHasMore(false);
     setPage(1);
     setLoading(true);
+    setPicked(null);          // a selection from the previous location means nothing here
+    setRenamingFile(null);    // …and so does a rename input aimed at a file that just left the screen
   }
 
   // Folders are workspace-SHARED structure, so the server requires `storage.view_all` to
@@ -267,10 +255,16 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     const opts = { page: p, pageSize: 60, sort, q };
     if (source !== 'all') opts.source = source;
     if (kind !== 'all') opts.fileKind = kind;
-    if (view === 'home') opts.folderId = '__root__';      // Home: loose files only — never files inside a folder
-    else if (view === 'starred') opts.starred = true;
-    else if (isFolderView) opts.folderId = view;
-    // 'all' / 'recent' → no folder filter (every file, on purpose)
+    // A SEARCH hunts the whole workspace, never just the folder you happen to be in — the old
+    // behavior kept Home's `__root__` scope, so typing in the search bar only matched the loose
+    // root files (usually ~0) and the box looked completely dead.
+    const searching = !!(q || '').trim();
+    if (view === 'starred') opts.starred = true;
+    else if (!searching) {
+      if (view === 'home') opts.folderId = '__root__';    // Home: loose files only — never files inside a folder
+      else if (isFolderView) opts.folderId = view;
+      // 'all' / 'recent' → no folder filter (every file, on purpose)
+    }
     if (view === 'recent') opts.sort = 'recent';
     const res = await listStorage(opts);
     if (req !== reqRef.current) return;
@@ -310,11 +304,12 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   }, [q]);
 
   const subFolders = isHome ? childFolders('') : isFolderView ? childFolders(view) : [];
-  const countLabel = (() => {
-    const n = subFolders.length;
-    const files = `${total} file${total === 1 ? '' : 's'}`;
-    return n ? `${n} folder${n === 1 ? '' : 's'} · ${files}` : files;
-  })();
+  // Searching matches FOLDERS too (by name, across the whole tree — not just the current
+  // location's children), so "find folder/files by typing" actually finds folders.
+  const term = q.trim().toLowerCase();
+  const visFolders = term
+    ? folders.filter((f) => (f.name || '').toLowerCase().includes(term))
+    : subFolders;
 
   // ── actions ──
   const onOpenFolder = (fid) => { setView(fid); setSelected(null); setQ(''); };
@@ -343,6 +338,25 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     paint(next);                                   // optimistic
     const r = await updateItem(it.id, { starred: next });
     if (!r.ok) { paint(!next); toast('Could not update that file'); }   // roll back, don't lie
+  };
+  // ONE optimistic file rename, shared by the in-place rename input (context menu → Rename)
+  // and the Information panel: paint the new name everywhere the file renders the instant the
+  // input closes, roll back + say so if the server rejects.
+  const renameItem = async (id, name) => {
+    const n = (name || '').trim();
+    const prev = rows.find((r) => r.id === id)?.name
+      ?? latest.find((r) => r.id === id)?.name
+      ?? (selected && selected.id === id ? selected.name : '');
+    if (!n || n === prev) return;                  // no-op / Escape → zero writes
+    const apply = (v) => {
+      setRows((rs) => rs.map((r) => (r.id === id ? { ...r, name: v } : r)));
+      setLatest((ls) => ls.map((r) => (r.id === id ? { ...r, name: v } : r)));
+      setSelected((s) => (s && s.id === id ? { ...s, name: v } : s));
+    };
+    apply(n);
+    const r = await updateItem(id, { name: n });
+    // generic on purpose — see the note in onDelete (the item routes never 403)
+    if (!r.ok) { apply(prev); toast('Could not rename that file'); }
   };
   const onDelete = async (it) => {
     const ok = await confirmDialog(
@@ -385,7 +399,9 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     // unreachable. Land on Home so the new (root) folder shows and can be renamed right away.
     if (!isFolderView && !isHome) setView('home');
     await loadFolders();
-    setRenaming({ id: r.id, surface: 'tile' });   // it lands as a tile (we just forced Home)
+    // BARE id — the tile checks `renaming === f.id`; the old `{id, surface}` object never
+    // matched, so the fresh folder's rename input silently never appeared.
+    setRenaming(r.id);
   };
   const cancelRename = () => setRenaming(null);
   const commitRename = async (fid, name) => {
@@ -436,13 +452,34 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     await Promise.all([loadRows(1, false), loadFolders()]);   // it leaves this folder → refetch the location + folder counts
     toast('Moved to root');
   };
-  const fileMenu = (it) => [
+  // Commit an in-place FILE rename (tile/row input): optimistic paint, roll back + say so if
+  // the server rejects. Mirrors the Inspector's rename path so both write identically.
+  const commitFileRename = async (id, name) => {
+    setRenamingFile(null);
+    const cur = rows.find((x) => x.id === id) || latest.find((x) => x.id === id);
+    const n = (name || '').trim();
+    if (!n || !cur || n === cur.name) return;   // no-op / Escape → zero writes
+    const apply = (v) => {
+      setRows((rs) => rs.map((r) => (r.id === id ? { ...r, name: v } : r)));
+      setLatest((ls) => ls.map((r) => (r.id === id ? { ...r, name: v } : r)));
+      setSelected((s) => (s && s.id === id ? { ...s, name: v } : s));
+    };
+    apply(n);
+    const r = await updateItem(id, { name: n });
+    if (!r.ok) { apply(cur.name); toast('Could not rename that file'); }
+  };
+  // The tiles are chromeless now (no hover star/view/download buttons) — the context menu is
+  // the ONE home for every file action; double-click (or Enter) opens the file itself.
+  // `surface` scopes the Rename input to the ONE surface the menu was opened from (a Home file
+  // renders in both the Latest strip and the Files section — two autoFocus inputs would fight).
+  const fileMenu = (it, surface) => [
     { label: 'Open', icon: 'eye', onClick: () => openViewer(it) },
     { label: 'Information', icon: 'panelRight', onClick: () => openItem(it) },
     { sep: true },
+    { label: it.starred ? 'Unstar' : 'Star', icon: 'star', onClick: () => onStar(it) },
     { label: 'Copy link', icon: 'copy', onClick: () => navigator.clipboard.writeText(storageDownloadUrl(it.id)) },
     { label: 'Move to root', icon: 'move', onClick: () => onMoveToRoot(it) },
-    { label: 'Rename', icon: 'edit', onClick: () => openItem(it) },
+    { label: 'Rename', icon: 'edit', onClick: () => setRenamingFile({ id: it.id, surface: surface || 'main' }) },
     { label: 'Download', icon: 'arrowDn', onClick: () => downloadStorageItem(it.id, it.name) },
     { sep: true },
     { label: 'Delete', icon: 'trash', danger: true, onClick: () => onDelete(it) },
@@ -452,28 +489,71 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
     { label: 'Information', icon: 'panelRight', onClick: () => onSelectFolder(f) },
     ...(canManageFolders ? [
       { sep: true },
-      { label: 'Rename', icon: 'edit', onClick: () => setRenaming({ id: f.id, surface: 'tile' }) },
+      // BARE id (the tile checks `renaming === f.id`) — the old {id,surface} object never matched
+      { label: 'Rename', icon: 'edit', onClick: () => setRenaming(f.id) },
       { label: 'Delete folder', icon: 'trash', danger: true, onClick: () => onDeleteFolder(f) },
     ] : []),
   ];
-  const onCtx = (e, node, isFolder) => {
+  const onCtx = (e, node, isFolder, surface) => {
     e.preventDefault(); e.stopPropagation();
-    openMenu(cursorAnchor(e), isFolder ? folderMenu(node) : fileMenu(node));
+    openMenu(cursorAnchor(e), isFolder ? folderMenu(node) : fileMenu(node, surface));
+  };
+  const fileRenaming = (it, surface) =>
+    !!renamingFile && renamingFile.id === it.id && renamingFile.surface === surface;
+
+  // coarse client-side kind guess for the ghost tile's glyph (the server decides the real one)
+  const guessKind = (f) => {
+    const m = (f.type || '').toLowerCase();
+    if (m.startsWith('image/')) return 'image';
+    if (m.startsWith('video/')) return 'video';
+    if (m.startsWith('audio/')) return 'audio';
+    if (m.includes('pdf')) return 'pdf';
+    if (m.startsWith('text/')) return 'doc';
+    return 'file';
+  };
+  const extOf = (n) => {
+    const s = String(n || '');
+    return s.includes('.') && !s.endsWith('.') ? s.split('.').pop().toLowerCase().slice(0, 12) : '';
   };
 
-  // upload real files (multipart) — bytes stored (capped) so they can be viewed + downloaded
+  // upload real files (multipart, XHR with progress) — the file appears IMMEDIATELY as a ghost
+  // tile in the current location (low opacity + a live progress bar; an image ghost previews the
+  // actual local file), then resolves into the real row once the server has stored it.
   const doUpload = async (fileList) => {
     const files = Array.from(fileList || []);
     if (!files.length) return;
     const dest = isFolderView ? view : '';   // upload INTO the folder you have open (any folder)
+    const ghosts = files.map((f, i) => ({
+      key: `up_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+      name: f.name, ext: extOf(f.name), kind: guessKind(f), pct: 0, dest,
+      objUrl: (f.type || '').startsWith('image/') ? URL.createObjectURL(f) : null,
+    }));
+    setUploads((u) => [...ghosts, ...u]);
     let over = 0;
-    for (const f of files) {
-      const r = await uploadFile(f, dest);
-      if (r && r.over_cap) over += 1;
-    }
-    toast(over ? `Added ${files.length} file${files.length > 1 ? 's' : ''} · ${over} too large to preview`
-               : `${files.length} file${files.length > 1 ? 's' : ''} added to storage`);
+    let failed = 0;
+    await Promise.all(files.map(async (f, i) => {
+      const g = ghosts[i];
+      try {
+        const r = await uploadWithProgress(f, (pct) => {
+          setUploads((u) => u.map((x) => (x.key === g.key ? { ...x, pct } : x)));
+        }, dest);
+        if (r && r.over_cap) over += 1;
+        // hold at 100% ("saving") until the refreshed rows land, so the tile never blinks out
+        setUploads((u) => u.map((x) => (x.key === g.key ? { ...x, pct: 100 } : x)));
+      } catch {
+        failed += 1;
+        setUploads((u) => u.filter((x) => x.key !== g.key));   // a failed ghost leaves at once
+      }
+    }));
+    const okCount = files.length - failed;
+    if (failed) toast(okCount ? `Added ${okCount} of ${files.length} files · ${failed} failed` : 'Upload failed');
+    else toast(over ? `Added ${files.length} file${files.length > 1 ? 's' : ''} · ${over} too large to preview`
+                    : `${files.length} file${files.length > 1 ? 's' : ''} added to storage`);
     await Promise.all([loadRows(1, false), loadUsage(), loadFolders()]);
+    // the real rows are painted — retire this batch's ghosts + release the local previews
+    const keys = new Set(ghosts.map((g) => g.key));
+    setUploads((u) => u.filter((x) => !keys.has(x.key)));
+    ghosts.forEach((g) => { if (g.objUrl) URL.revokeObjectURL(g.objUrl); });
   };
   const onDrop = (e) => {
     e.preventDefault(); setDragOver(false);
@@ -508,6 +588,10 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
 
   const heading = currentFolder?.name || SMART_VIEWS.find((v) => v.id === view)?.label || 'Storage';
   const filtered = source !== 'all' || kind !== 'all';
+  // A ghost renders ONLY in the location its file is landing in (plus the flat all/recent views,
+  // which show everything) — never in an unrelated folder the user wanders into mid-upload.
+  const uploadsHere = uploads.filter((u) =>
+    view === 'all' || view === 'recent' || (isFolderView ? u.dest === view : (isHome && u.dest === '')));
 
   return (
     <div className="view__pad view__pad--wide stg"
@@ -519,12 +603,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
 
       <div className="phead">
         <div className="phead__title">
-          <div className="eyebrow">STORAGE</div>
           <h1>{heading}</h1>
-          <div className="phead__sub">
-            <span>{countLabel}</span>
-            {usage ? <><span>·</span><span>{capacityLine(usage)}</span></> : null}
-          </div>
         </div>
         <div className="row gap2">
           <SectionFilter
@@ -540,15 +619,20 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
             <button className={`seg__item${layout === 'list' ? ' seg__item--active' : ''}`} onClick={() => setLayout('list')} title="List" aria-label="List layout"><Icon name="layers" size={15} /></button>
             <button className={`seg__item${layout === 'grid' ? ' seg__item--active' : ''}`} onClick={() => setLayout('grid')} title="Grid" aria-label="Grid layout"><Icon name="grid" size={15} /></button>
           </div>
+          {/* the quota strip lives behind this toggle — most visits are about files, not usage */}
+          <IconButton size="sm" variant="ghost" icon="db"
+                      onClick={() => setCapOpen((v) => !v)}
+                      title={capOpen ? 'Hide storage usage' : 'Show storage usage'}
+                      aria-pressed={capOpen}
+                      style={capOpen ? { color: 'var(--accent)' } : undefined} />
           {canManageFolders && <Button size="sm" variant="ghost" icon="plus" onClick={onNewFolder}>Folder</Button>}
           <Button size="sm" icon="upload" onClick={() => fileInputRef.current && fileInputRef.current.click()}>Upload</Button>
         </div>
       </div>
 
-      {/* CAPACITY — the rail's quota block, re-cut as a full-width strip. The legend segments are
-          real filter buttons now (the rail's were decorative), which is what the extra width buys. */}
-      <CapacityStrip usage={usage} pct={pct} usedGb={usedGb} totalGb={totalGb}
-                     source={source} onPickSource={setSource} />
+      {/* CAPACITY — collapsed by default behind the header toggle; hovering a colored segment
+          of the bar shows THAT source's label · count · size (the old always-on legend is gone). */}
+      {capOpen && <CapacityStrip usage={usage} pct={pct} usedGb={usedGb} totalGb={totalGb} />}
 
       {/* SCOPE — the rail's four smart views, now the page's tab strip. */}
       <Tabs
@@ -564,27 +648,28 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
         {/* FOLDERS — tile grid (grid mode) OR compact rows (list mode), so the layout toggle
             visibly reorganizes Home even when there are no loose files. Hidden while a source/kind
             filter is on: those filter FILES, so leaving folders up would imply they were filtered too. */}
-        {subFolders.length > 0 && !filtered && (
+        {visFolders.length > 0 && !filtered && (
             <section className="stg-section">
-              <h3 className="stg-section__h">Folders <span className="mono faint">{subFolders.length}</span></h3>
+              <h3 className="stg-section__h">Folders <span className="mono faint">{visFolders.length}</span></h3>
               {layout === 'list' ? (
                 <div className="stg-frows">
-                  {subFolders.map((f) => (
+                  {visFolders.map((f) => (
                     <FolderRow key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
-                               active={!!selected && selected.__folder && selected.id === f.id}
+                               onPick={() => setPicked(`f:${f.id}`)}
+                               active={picked === `f:${f.id}` || (!!selected && selected.__folder && selected.id === f.id)}
                                onCtx={(e) => onCtx(e, f, true)} />
                   ))}
                 </div>
               ) : (
                 <div className="stg-fgrid">
-                  {subFolders.map((f) => (
-                    <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)} onDelete={() => onDeleteFolder(f)}
-                                active={!!selected && selected.__folder && selected.id === f.id}
-                                onSelect={() => onSelectFolder(f)} onCtx={(e) => onCtx(e, f, true)}
+                  {visFolders.map((f) => (
+                    <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
+                                onPick={() => setPicked(`f:${f.id}`)}
+                                active={picked === `f:${f.id}` || (!!selected && selected.__folder && selected.id === f.id)}
+                                onCtx={(e) => onCtx(e, f, true)}
                                 renaming={renaming === f.id}
-                                onStartRename={() => setRenaming(f.id)}
                                 onRename={(name) => commitRename(f.id, name)}
-                                onCancelRename={cancelRename} canManage={canManageFolders} />
+                                onCancelRename={cancelRename} />
                   ))}
                 </div>
               )}
@@ -599,43 +684,57 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
               {layout === 'list' ? (
                 <div className="tbl stg-tbl">
                   <div className="stg-tbl__head">
-                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span><span />
+                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span>
                   </div>
                   {latest.map((it) => (
-                    <FileRow key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
-                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)}
-                             onCtx={(e) => onCtx(e, it, false)} />
+                    <FileRow key={`latest-${it.id}`} it={it}
+                             active={picked === it.id || (selected && selected.id === it.id)}
+                             onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                             renaming={fileRenaming(it, 'latest')}
+                             onRename={(name) => commitFileRename(it.id, name)}
+                             onCancelRename={() => setRenamingFile(null)}
+                             onCtx={(e) => onCtx(e, it, false, 'latest')} />
                   ))}
                 </div>
               ) : (
-                <div className="ptile-grid">
+                <div className="stg-grid">
                   {latest.map((it) => (
-                    <FileCard key={`latest-${it.id}`} it={it} active={selected && selected.id === it.id}
-                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
-                              onCtx={(e) => onCtx(e, it, false)} />
+                    <FileCard key={`latest-${it.id}`} it={it}
+                              active={picked === it.id || (selected && selected.id === it.id)}
+                              onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                              renaming={fileRenaming(it, 'latest')}
+                              onRename={(name) => commitFileRename(it.id, name)}
+                              onCancelRename={() => setRenamingFile(null)}
+                              onCtx={(e) => onCtx(e, it, false, 'latest')} />
                   ))}
                 </div>
               )}
             </section>
           )}
 
-          {/* FILES — only the current location's files (Home shows none unless a file is loose) */}
-          {loading && !rows.length ? (
-            <div className="ptile-grid">{Array.from({ length: 8 }).map((_, i) => <span key={i} className="skel" style={{ height: 130, display: 'block' }} />)}</div>
-          ) : !rows.length ? (
-            (subFolders.length && !filtered) ? null
+          {/* FILES — only the current location's files (Home shows none unless a file is loose).
+              In-flight uploads render as ghost tiles at the head of this section. */}
+          {loading && !rows.length && !uploadsHere.length ? (
+            <div className="stg-grid">{Array.from({ length: 8 }).map((_, i) => <span key={i} className="skel" style={{ height: 150, display: 'block' }} />)}</div>
+          ) : (!rows.length && !uploadsHere.length) ? (
+            (visFolders.length && !filtered) ? null
               : <StorageEmpty view={view} q={q} filtered={filtered}
                               onClear={() => { setSource('all'); setKind('all'); setQ(''); }}
                               onUpload={() => fileInputRef.current && fileInputRef.current.click()} onNavigate={onNavigate} />
           ) : (
             <section className="stg-section">
-              {(subFolders.length > 0 && !filtered) && <h3 className="stg-section__h">Files <span className="mono faint">{total}</span></h3>}
+              {(visFolders.length > 0 && !filtered) && <h3 className="stg-section__h">Files <span className="mono faint">{total}</span></h3>}
               {layout === 'grid' ? (
-                <div className="ptile-grid">
+                <div className="stg-grid">
+                  {uploadsHere.map((u) => <UploadTile key={u.key} u={u} />)}
                   {rows.map((it) => (
-                    <FileCard key={it.id} it={it} active={selected && selected.id === it.id}
-                              onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)}
-                              onCtx={(e) => onCtx(e, it, false)} />
+                    <FileCard key={it.id} it={it}
+                              active={picked === it.id || (selected && selected.id === it.id)}
+                              onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                              renaming={fileRenaming(it, 'main')}
+                              onRename={(name) => commitFileRename(it.id, name)}
+                              onCancelRename={() => setRenamingFile(null)}
+                              onCtx={(e) => onCtx(e, it, false, 'main')} />
                   ))}
                 </div>
               ) : (
@@ -643,12 +742,17 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   <div className="stg-tbl__head">
                     {/* "Added", not "Modified": this cell renders created_at, and updated_at is
                         only bumped by rename/move/star — it never sees a content edit. */}
-                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span><span />
+                    <span>Name</span><span>Source</span><span className="td-right">Size</span><span className="td-right">Added</span>
                   </div>
+                  {uploadsHere.map((u) => <UploadRow key={u.key} u={u} />)}
                   {rows.map((it) => (
-                    <FileRow key={it.id} it={it} active={selected && selected.id === it.id}
-                             onOpen={() => openItem(it)} onView={() => openViewer(it)} onStar={(e) => onStar(it, e)} onDelete={() => onDelete(it)}
-                             onCtx={(e) => onCtx(e, it, false)} />
+                    <FileRow key={it.id} it={it}
+                             active={picked === it.id || (selected && selected.id === it.id)}
+                             onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                             renaming={fileRenaming(it, 'main')}
+                             onRename={(name) => commitFileRename(it.id, name)}
+                             onCancelRename={() => setRenamingFile(null)}
+                             onCtx={(e) => onCtx(e, it, false, 'main')} />
                   ))}
                 </div>
               )}
@@ -719,7 +823,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           <div className="stg-drop__card">
             <Icon name="upload" size={30} style={{ color: 'var(--accent)' }} />
             <div className="strong" style={{ fontSize: 'var(--t-lg)', marginTop: 10 }}>Drop to add to storage</div>
-            <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 4 }}>Files are indexed by name &amp; size — no bytes leave your machine.</div>
+            <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 4 }}>Files upload into the current folder and appear the moment they land.</div>
           </div>
         </div>
       )}
@@ -729,22 +833,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   );
 }
 
-// The one-line capacity summary that rides in .phead__sub. A member (no can_view_all) only ever
-// sees their OWN uploaded total — the plan limit is a workspace concern, so it is not shown to them.
-function capacityLine(usage) {
-  const used = usage.used_gb < 1 ? fmtBytes(usage.used_bytes) : `${usage.used_gb.toFixed(usage.used_gb < 10 ? 2 : 0)} GB`;
-  if (!usage.can_view_all) return `${used} uploaded by you`;
-  if (usage.unlimited) return `${used} used · unlimited`;
-  return usage.included_gb != null ? `${used} of ${usage.included_gb} GB` : `${used} used`;
-}
-
 /* ── CAPACITY STRIP ───────────────────────────────────────────────────────────
-   The rail's quota block, re-cut full width. Same grounded numbers (nothing new is
-   invented) but the horizontal room turns the by-source legend from a static list
-   into the file-source FILTER — the backend has always supported `source`, it just
-   had nowhere to be driven from. Members without `can_view_all` see only their own
-   uploaded total, so for them the strip is a single line with no plan bar.        */
-function CapacityStrip({ usage, pct, usedGb, totalGb, source, onPickSource }) {
+   Collapsed by default behind the header's usage toggle. The always-on legend is
+   gone — hovering a colored SEGMENT of the bar shows that source's label · count ·
+   size in a floating tip anchored to the segment. Members without `can_view_all`
+   see only their own uploaded total (a single line, no plan bar).                */
+function CapacityStrip({ usage, pct, usedGb, totalGb }) {
+  const [tip, setTip] = useState(null);   // {label,color,count,bytes,x} — x rel. to the strip
+  const wrapRef = useRef(null);
   if (!usage) return <div className="stg-cap stg-cap--load"><span className="skel" style={{ height: 14, width: 180, display: 'block' }} /></div>;
 
   const bySource = (usage.stats && usage.stats.by_source) || {};
@@ -753,8 +849,20 @@ function CapacityStrip({ usage, pct, usedGb, totalGb, source, onPickSource }) {
   const showBar = usage.can_view_all && !usage.unlimited;
   const used = usedGb < 1 ? fmtBytes(usage.used_bytes) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`;
 
+  const showTip = (e, s, v) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = wrap.getBoundingClientRect();
+    setTip({
+      label: srcMeta(s).label, color: srcMeta(s).color, count: v.count, bytes: v.bytes,
+      // clamp so a tiny edge segment can't push the tip outside the strip
+      x: Math.min(Math.max(r.left + r.width / 2 - w.left, 70), w.width - 70),
+    });
+  };
+
   return (
-    <div className="stg-cap">
+    <div className="stg-cap" ref={wrapRef}>
       <div className="stg-cap__lead">
         <span className="stg-cap__used num">{used}</span>
         <span className="stg-cap__of">
@@ -774,30 +882,20 @@ function CapacityStrip({ usage, pct, usedGb, totalGb, source, onPickSource }) {
         <div className="stg-cap__bar" role="img"
              aria-label={`${_pctText(pct)}% of the plan's included storage used`}>
           {segs.length ? segs.map(([s, v]) => (
-            <i key={s} style={{ width: `${Math.max(1.5, (v.bytes / barTotal) * 100)}%`, background: srcMeta(s).color }}
-               title={`${srcMeta(s).label} · ${fmtBytes(v.bytes)}`} />
+            <i key={s}
+               style={{ width: `${Math.max(1.5, (v.bytes / barTotal) * 100)}%`, background: srcMeta(s).color }}
+               onMouseEnter={(e) => showTip(e, s, v)}
+               onMouseLeave={() => setTip(null)} />
           )) : <i style={{ width: `${pct}%`, background: 'var(--accent)' }} />}
         </div>
       )}
 
-      {segs.length > 0 && (
-        <div className="stg-cap__legend">
-          {segs.map(([s, v]) => {
-            const on = source === s;
-            return (
-              <button key={s} type="button" aria-pressed={on}
-                      className={`stg-cap__key${on ? ' stg-cap__key--on' : ''}`}
-                      title={`${on ? 'Clear' : 'Show only'} ${srcMeta(s).label} · ${fmtBytes(v.bytes)}`}
-                      onClick={() => onPickSource(on ? 'all' : s)}>
-                <i style={{ background: srcMeta(s).color }} />
-                <span>{srcMeta(s).label}</span>
-                <b className="num">{v.count}</b>
-              </button>
-            );
-          })}
-          {source !== 'all' && (
-            <button type="button" className="stg-cap__clear" onClick={() => onPickSource('all')}>Clear</button>
-          )}
+      {tip && (
+        <div className="stg-cap__tip" style={{ left: tip.x }} role="status">
+          <i style={{ background: tip.color }} />
+          <span>{tip.label}</span>
+          <b className="num">{tip.count}</b>
+          <span className="stg-cap__tipsize">{fmtBytes(tip.bytes)}</span>
         </div>
       )}
     </div>
@@ -856,28 +954,19 @@ function FolderGlyph({ size = 64, className = '' }) {
   );
 }
 
-// ── folder tile — SQUARE, tinted ground, big centred solid glyph ──────────────
-// Note the count is FLAT (list_items matches folder_id exactly, no recursion), so a parent
-// holding a full subfolder honestly reads "Empty" rather than faking a rollup.
-function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, onStartRename, onRename, onCancelRename, canManage }) {
+// ── folder tile — chromeless (no card border/background), big centred solid glyph ──
+// Desktop convention: SINGLE-click selects (highlight), DOUBLE-click (or Enter) opens,
+// right-click = the menu (Open / Information / Rename / Delete). The count is FLAT
+// (list_items matches folder_id exactly, no recursion), so a parent holding a full
+// subfolder honestly reads "Empty" rather than faking a rollup.
+function FolderTile({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    // SINGLE-click opens the folder. It used to need a double-click because the left rail's tree was
-    // the single-click path; with the rail gone these tiles are the only way in, so a hidden
-    // double-click would leave folders looking inert. Right-click still opens the context menu
-    // (Information / Rename / Delete).
     <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`}
-         onClick={renaming ? undefined : onOpen} onContextMenu={onCtx}
+         onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onOpen}
+         onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onOpen(); }}>
-      {canManage && (
-        <div className="stg-ptile__acts">
-          <button title="Rename" aria-label={`Rename ${f.name}`}
-                  onClick={(e) => { e.stopPropagation(); onStartRename(); }}><Icon name="edit" size={13} /></button>
-          <button title="Delete folder" aria-label={`Delete ${f.name}`}
-                  onClick={(e) => { e.stopPropagation(); onDelete(); }}><Icon name="trash" size={13} /></button>
-        </div>
-      )}
       <span className="stg-ftile__glyph"><FolderGlyph size={64} /></span>
       {renaming ? (
         <RenameInput className="stg-ftile__input" value={f.name} onCommit={onRename} onCancel={onCancelRename} />
@@ -890,12 +979,12 @@ function FolderTile({ f, active, onOpen, onSelect, onDelete, onCtx, renaming, on
 }
 
 // ── folder ROW (list layout) — compact one-line folder so the grid↔list toggle visibly
-// reorganizes Home even when there are no loose files. Single-click navigates; right-click = menu.
-function FolderRow({ f, active, onOpen, onCtx }) {
+// reorganizes Home even when there are no loose files. Click selects, double-click opens.
+function FolderRow({ f, active, onOpen, onPick, onCtx }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    // single-click opens — see the note on FolderTile
-    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`} onClick={onOpen} onContextMenu={onCtx}
+    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`}
+         onClick={onPick} onDoubleClick={onOpen} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name}
          onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <FolderGlyph size={22} />
@@ -905,67 +994,88 @@ function FolderRow({ f, active, onOpen, onCtx }) {
   );
 }
 
-// ── grid card ──
-function FileCard({ it, active, onOpen, onView, onStar, onCtx }) {
-  const sm = srcMeta(it.source);
+// ── grid card — CHROMELESS Finder-style tile: the file's real content + its name, nothing
+// else. Single-click selects, double-click (or Enter) opens, right-click = every action
+// (Open / Information / Star / Copy link / Move / Rename / Download / Delete). The uploader,
+// size and date live in Information now.
+function FileCard({ it, active, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
   return (
-    // No single-click panel: double-click (or Enter) previews; right-click opens the context menu.
-    <div className={`ptile stg-ptile${active ? ' stg-ptile--active' : ''}`} onDoubleClick={onView} onContextMenu={onCtx} tabIndex={0}
-         onKeyDown={(e) => { if (e.key === 'Enter') onView(); }}>
-      {/* The source badge moved to the meta line as plain text — a floating chip here collided with the
-          absolute hover View/Download buttons that occupy this same top-right corner. */}
-      <div className="stg-ptile__top">
-        <FileGlyph kind={it.file_kind} ext={it.ext} size={46} />
-        <button className="stg-ptile__star" onClick={onStar} title={it.starred ? 'Unstar' : 'Star'}>
-          <Icon name="star" size={15} style={it.starred ? { color: 'var(--accent)' } : undefined} />
-        </button>
-        <div className="stg-ptile__hover">
-          <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={15} /></button>
-          <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="arrowDn" size={15} /></a>
-        </div>
+    <div className={`stg-file${active ? ' stg-file--active' : ''}`}
+         onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onView} onContextMenu={onCtx}
+         role="button" tabIndex={0} aria-label={it.name} aria-selected={!!active}
+         onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onView(); }}>
+      <div className="stg-file__thumb"><FileThumb it={it} glyphSize={46} /></div>
+      {renaming ? (
+        <RenameInput className="stg-file__input" value={it.name} onCommit={onRename} onCancel={onCancelRename} />
+      ) : (
+        <div className="stg-file__name" title={it.name}>{midTrunc(it.name, 34)}</div>
+      )}
+    </div>
+  );
+}
+
+// ── in-flight upload ghost (grid) — the file shows the moment it's picked/dropped, at low
+// opacity with a live progress bar along the bottom; an image previews the actual local file.
+function UploadTile({ u }) {
+  return (
+    <div className="stg-file stg-file--up" aria-label={`Uploading ${u.name}`} aria-busy="true">
+      <div className="stg-file__thumb">
+        {u.objUrl ? (
+          <div className="fthumb fthumb--media"><img className="fthumb__img" src={u.objUrl} alt="" draggable={false} /></div>
+        ) : (
+          <div className="fthumb"><FileGlyph kind={u.kind} ext={u.ext} size={46} /></div>
+        )}
       </div>
-      <div className="stg-ptile__name" title={it.name}>{midTrunc(it.name, 30)}</div>
-      <div className="stg-ptile__meta">
-        {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
-          <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
-            <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
-                        size={16} showStatus={false} avatarStyle={{ borderRadius: '50%' }} />
-          </span>
-        ) : null}
-        <span className="stg-ptile__src">{sm.label}</span>
-        <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(it.size_bytes)} · {fmtWhen(it.created_at)}</span>
+      <div className="stg-file__name" title={u.name}>{midTrunc(u.name, 34)}</div>
+      <div className="stg-file__prog" role="progressbar" aria-valuenow={u.pct} aria-valuemin={0} aria-valuemax={100}>
+        <i style={{ width: `${u.pct}%` }} />
       </div>
     </div>
   );
 }
 
-// ── list row ──
-function FileRow({ it, active, onOpen, onView, onStar, onDelete, onCtx }) {
+// ── in-flight upload ghost (list) ──
+function UploadRow({ u }) {
+  return (
+    <div className="stg-tbl__row stg-tbl__row--up" aria-busy="true">
+      <div className="stg-tbl__name">
+        <span className="stg-row-thumb"><FileGlyph kind={u.kind} ext={u.ext} size={24} /></span>
+        <div className="col" style={{ minWidth: 0 }}>
+          <span title={u.name}>{midTrunc(u.name, 48)}</span>
+          <span className="stg-row-prog"><i style={{ width: `${u.pct}%` }} /></span>
+        </div>
+      </div>
+      <div className="faint" style={{ fontSize: 'var(--t-2xs)' }}>Uploading…</div>
+      <div className="mono td-right faint num">{u.pct}%</div>
+      <div />
+    </div>
+  );
+}
+
+// ── list row — real-content thumb + name; details stay tabular (that is what a list view is
+// for), but the uploader avatar and the hover action buttons are gone: click selects,
+// double-click opens, right-click has everything.
+function FileRow({ it, active, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`} onDoubleClick={onView} onContextMenu={onCtx}>
+    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`}
+         onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onView} onContextMenu={onCtx}
+         role="button" tabIndex={0} aria-selected={!!active}
+         onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onView(); }}>
       <div className="stg-tbl__name">
-        <FileGlyph kind={it.file_kind} ext={it.ext} size={26} />
-        {(it.created_by && (it.created_by.avatar || it.created_by.name)) ? (
-          <span className="stg-by" title={`Uploaded by ${it.created_by.name || it.created_by.email || 'someone'}`}>
-            <UserAvatar user={{ id: it.created_by.id, name: it.created_by.name, email: it.created_by.email, avatar: it.created_by.avatar }}
-                        size={20} showStatus={false} avatarStyle={{ borderRadius: '50%' }} />
-          </span>
-        ) : null}
-        <div className="col" style={{ minWidth: 0 }}>
-          <span title={it.name}>{midTrunc(it.name, 48)}</span>
-          {it.preview ? <small className="faint">{it.preview.slice(0, 70)}</small> : null}
-        </div>
+        <span className="stg-row-thumb"><FileThumb it={it} glyphSize={24} /></span>
+        {renaming ? (
+          <RenameInput value={it.name} onCommit={onRename} onCancel={onCancelRename} />
+        ) : (
+          <div className="col" style={{ minWidth: 0 }}>
+            <span title={it.name}>{midTrunc(it.name, 48)}</span>
+            {it.preview ? <small className="faint">{it.preview.slice(0, 70)}</small> : null}
+          </div>
+        )}
       </div>
       <div><span className="chip" style={{ '--chip-fg': sm.color }}>{it.source === 'recording' && <i className="dot dot--danger" style={{ marginRight: 4 }} />}{sm.label}</span></div>
       <div className="mono td-right">{fmtBytes(it.size_bytes)}</div>
       <div className="mono faint td-right">{fmtWhen(it.created_at)}</div>
-      <div className="stg-tbl__acts">
-        <button onClick={(e) => { e.stopPropagation(); onView(); }} title="View"><Icon name="eye" size={14} /></button>
-        <a href={storageDownloadUrl(it.id)} download={it.name} onClick={(e) => e.stopPropagation()} title="Download"><Icon name="arrowDn" size={14} /></a>
-        <button onClick={(e) => { e.stopPropagation(); onStar(e); }} title="Star"><Icon name="star" size={14} style={it.starred ? { color: 'var(--accent)' } : undefined} /></button>
-        <button onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Remove"><Icon name="trash" size={14} /></button>
-      </div>
     </div>
   );
 }
@@ -1032,8 +1142,8 @@ function Inspector({ it, onClose, onView, onStar, onDelete, onRename }) {
         <span className="chip" style={{ '--chip-fg': sm.color }}>{sm.label}</span>
         <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
       </div>
-      <div className="stg-inspector__glyph">
-        <FileGlyph kind={it.file_kind} ext={it.ext} size={72} />
+      <div className="stg-inspector__glyph stg-inspector__glyph--file">
+        <FileThumb it={it} glyphSize={72} />
       </div>
       <div className="stg-inspector__name">
         {editing ? (

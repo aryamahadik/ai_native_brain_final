@@ -227,7 +227,6 @@ function blockHtml(b, ctx) {
   if (t === 'try') {
     return '<div class="dx-try"><span class="dx-try__k">Try</span>' +
       '<span class="dx-try__q">' + esc(b[1]) + '</span>' +
-      '<button class="dx-try__c" data-try="' + esc(b[1]) + '" title="Ask this in chat">' + iconHtml('arrowR', 13) + '</button>' +
     '</div>';
   }
 
@@ -546,19 +545,10 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
     return () => { document.body.style.overflow = prev; };
   }, [cmdOpen]);
 
-  const askInChat = useCallback((prompt) => {
-    try { window.sessionStorage.setItem('atmos_chat_seed', prompt); } catch (err) { /* noop */ }
-    if (onNavigate) onNavigate('chat');
-    else toast('Open the Chat section to ask this');
-  }, [onNavigate]);
-
   // one delegated handler for the whole article
   const onArticleClick = useCallback((e) => {
     const goEl = e.target.closest('[data-go]');
     if (goEl && articleRef.current && articleRef.current.contains(goEl)) { go(goEl.getAttribute('data-go')); return; }
-
-    const tryEl = e.target.closest('[data-try]');
-    if (tryEl) { askInChat(tryEl.getAttribute('data-try')); return; }
 
     const copyEl = e.target.closest('[data-copy]');
     if (copyEl) {
@@ -586,7 +576,7 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
         setNoteOpen(true);
       }
     }
-  }, [go, askInChat]);
+  }, [go]);
 
   const scrollToHead = useCallback((id) => {
     const target = articleRef.current && articleRef.current.querySelector('#' + CSS.escape(id));
@@ -598,9 +588,6 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
     catch (err) { toast('Could not copy'); }
   }, [sel]);
 
-  const askAboutPage = useCallback(() => {
-    askInChat(d ? `I'm reading the "${d.title}" help page. ` : '');
-  }, [d, askInChat]);
 
   return (
     <div className="split dx-root" style={{ flex: 1, minHeight: 0 }}>
@@ -701,19 +688,8 @@ export default function HelpPage({ onNavigate, openId = null, onConsumeOpen, onO
               {!isHome ? (
                 <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
                   <Button size="sm" icon="copy" onClick={copyPage} style={{ flex: 1, justifyContent: 'center' }}>Copy</Button>
-                  <Button size="sm" icon="ai" onClick={askAboutPage} style={{ flex: 1, justifyContent: 'center' }}>Ask</Button>
                 </div>
               ) : null}
-
-              <div className="drail__card">
-                <div className="strong" style={{ marginBottom: 4 }}>Still stuck?</div>
-                <p className="faint" style={{ fontSize: 'var(--dx-t-ui)', marginBottom: 12, lineHeight: 1.5 }}>
-                  Ask Vernais about this page — it can read your workspace and answer with your own data.
-                </p>
-                <Button variant="accent" pill icon="ai" onClick={askAboutPage} style={{ width: '100%', justifyContent: 'center' }}>
-                  Ask Vernais
-                </Button>
-              </div>
             </aside>
           </div>
 
