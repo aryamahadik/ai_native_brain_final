@@ -42,6 +42,7 @@ import {
 } from "@/components/assistant-ui/quote";
 import { ComposerTriggerPopover } from "@/components/assistant-ui/composer-trigger-popover";
 import { DirectiveText } from "@/components/assistant-ui/directive-text";
+import { File } from "@/components/assistant-ui/file";
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -792,27 +793,38 @@ const MessageError: FC = () => {
 };
 
 const AssistantWorkingIndicator: FC = () => {
-  const isEmpty = useAuiState((s) => s.message.content.length === 0);
-  if (isEmpty) {
+  // Phase tracks the REAL API state, not a guess:
+  //   · no parts at all yet        → the request is in flight   → "Connecting" (ripple)
+  //   · parts exist but only       → the model is streaming its → "Thinking"   (wave)
+  //     reasoning (no text/tools)    private reasoning
+  //   · any text / tool-call part  → the activity is visible    → no indicator
+  const phase = useAuiState((s) => {
+    const parts = s.message.content ?? [];
+    if (parts.length === 0) return "connecting" as const;
+    const visible = parts.some(
+      (p) => p.type === "text" || p.type === "tool-call",
+    );
+    return visible ? ("none" as const) : ("thinking" as const);
+  });
+
+  if (phase !== "none") {
     return (
       <span
         data-slot="aui_assistant-message-indicator"
         className="text-muted-foreground inline-flex items-center gap-2 align-middle"
       >
-        <DotMatrix state="connecting" aria-hidden />
-        <span className="text-sm">Connecting</span>
+        <DotMatrix state={phase} aria-hidden />
+        <span className="text-sm">
+          {phase === "connecting" ? "Connecting…" : "Thinking…"}
+        </span>
       </span>
     );
   }
-  return (
-    <span
-      data-slot="aui_assistant-message-indicator"
-      className="animate-pulse font-sans"
-      aria-label="Assistant is working"
-    >
-      {"●"}
-    </span>
-  );
+  // Mid-stream (content already flowing) render NOTHING: every running step already
+  // carries its own dot-matrix (searching / downloading / thinking) and the streaming
+  // text is its own signal — a second bare indicator here just reads as a stray dot
+  // matrix hanging under the timeline.
+  return null;
 };
 
 const AssistantMessage: FC = () => {
@@ -849,9 +861,23 @@ const AssistantMessage: FC = () => {
                   </div>
                 );
               case "group-web":
-                // Web search / page-read cards, rendered INLINE in the timeline (each card
-                // is self-contained — eyebrow + query/domain + results). No collapse.
-                return <div className="aui-cot-web">{children}</div>;
+                // Web searches / page reads COLLAPSE under a live "N tool calls" count —
+                // the same treatment as the investigation stages (and how Claude/GPT read):
+                // a multi-search turn stayed readable instead of stacking a long wall of
+                // cards. Expand → the rich search card (query + result rows) and read cards.
+                // A reasoning part between batches starts a fresh group, so the timeline
+                // reads: [reasoning] → [N tool calls] → [reasoning] → [N tool calls] → answer.
+                return (
+                  <ToolGroupRoot variant="ghost">
+                    <ToolGroupTrigger
+                      count={part.indices.length}
+                      active={part.status.type === "running"}
+                    />
+                    <ToolGroupContent>
+                      <div className="aui-cot-web">{children}</div>
+                    </ToolGroupContent>
+                  </ToolGroupRoot>
+                );
               case "group-investigation":
                 // The investigation now interleaves like a Claude/GPT agent turn: batches
                 // of stages COLLAPSE under a live "N tool calls" count (each batch ends at
@@ -957,7 +983,8 @@ const AssistantActionBar: FC = () => {
           side="bottom"
           align="start"
           sideOffset={6}
-          className="aui-action-bar-more-content bg-popover/95 text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] overflow-hidden rounded-xl border p-1.5 shadow-lg backdrop-blur-sm"
+          // clean GPT-style surface: no hard hairline border — a soft ring + shadow
+          className="aui-action-bar-more-content bg-popover/95 text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] overflow-hidden rounded-xl border-0 p-1.5 shadow-lg ring-1 ring-black/5 backdrop-blur-sm dark:ring-white/10"
         >
           <ActionBarPrimitive.ExportMarkdown asChild>
             <ActionBarMorePrimitive.Item className="aui-action-bar-more-item hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none">
@@ -986,7 +1013,7 @@ const UserMessage: FC = () => {
           <MessagePrimitive.Quote>
             {(quote) => <QuoteBlock {...quote} />}
           </MessagePrimitive.Quote>
-          <MessagePrimitive.Parts components={{ Text: DirectiveText }} />
+          <MessagePrimitive.Parts components={{ Text: DirectiveText, File }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute top-1/2 left-0 -translate-x-full -translate-y-1/2 pr-2 peer-empty:hidden">
           <UserActionBar />

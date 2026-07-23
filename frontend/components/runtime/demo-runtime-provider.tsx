@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
+  CompositeAttachmentAdapter,
+  SimpleImageAttachmentAdapter,
+  SimpleTextAttachmentAdapter,
   useAssistantRuntime,
   useAui,
   useAuiState,
@@ -32,7 +35,16 @@ function useBackendChatThreadRuntime() {
   );
   const chat = useChat({ id, transport });
   const history = useBackendHistoryAdapter();
-  const runtime = useAISDKRuntime(chat, { adapters: { history } });
+  // Accept images AND text-based files (.txt/.md/.json/.csv…) — the model can read text
+  // files as content; both render through the premium File card / attachment chip.
+  const [attachments] = useState(
+    () =>
+      new CompositeAttachmentAdapter([
+        new SimpleImageAttachmentAdapter(),
+        new SimpleTextAttachmentAdapter(),
+      ]),
+  );
+  const runtime = useAISDKRuntime(chat, { adapters: { history, attachments } });
   transport.setRuntime(runtime);
   transport.__internal_setGetThreadListItem(() =>
     aui.threadListItem.source ? aui.threadListItem() : undefined,

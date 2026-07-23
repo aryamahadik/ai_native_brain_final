@@ -16,6 +16,7 @@
 
 import { useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import {
   AlertTriangleIcon,
   BarChart3Icon,
@@ -31,7 +32,6 @@ import {
   GavelIcon,
   GlobeIcon,
   LightbulbIcon,
-  Loader2Icon,
   type LucideIcon,
   NetworkIcon,
   RulerIcon,
@@ -140,7 +140,13 @@ export const WebSearchToolCard: ToolCallMessagePartComponent = ({
   const running = status.type === "running" || status.type === "requires-action";
   const out = (result ?? {}) as SearchOutput;
   const errored = !running && (isError || out.ok === false);
-  const query = (args as { query?: string } | undefined)?.query?.trim() || "";
+  // web_search now takes an ARRAY of queries run in PARALLEL (one call, many angles);
+  // still accept the legacy single `query` shape for older persisted turns.
+  const a = (args ?? {}) as { queries?: string[]; query?: string };
+  const queries = (a.queries?.length ? a.queries : a.query ? [a.query] : [])
+    .map((q) => (q || "").trim())
+    .filter(Boolean);
+  const querySub = queries.join("  ·  ");
   const results = (out.results ?? []).filter((r) => r?.url);
   const count = results.length;
   const canOpen = !running && count > 0;
@@ -155,19 +161,23 @@ export const WebSearchToolCard: ToolCallMessagePartComponent = ({
         className={cn("aui-ws-trigger", canOpen && "aui-ws-trigger--clickable")}
       >
         {running ? (
-          <Loader2Icon className="aui-ws-ico size-4 shrink-0 animate-spin [animation-duration:0.7s]" />
+          <DotMatrix state="searching" aria-hidden className="aui-ws-ico size-4 shrink-0" />
         ) : errored ? (
           <AlertTriangleIcon className="text-destructive aui-ws-ico size-4 shrink-0" />
         ) : (
           <GlobeIcon className="aui-ws-ico size-4 shrink-0" />
         )}
         <span className="aui-ws-label">
-          {running ? <LiveLabel text="Searching the web" /> : "Searched the web"}
+          {running
+            ? <LiveLabel text={queries.length > 1 ? `Searching the web · ${queries.length} queries` : "Searching the web"} />
+            : "Searched the web"}
         </span>
-        {query && (
+        {!running && querySub && (
           <>
             <span className="aui-ws-sep">·</span>
-            <span className="aui-ws-sub">{query}</span>
+            <span className="aui-ws-sub" title={querySub}>
+              {querySub}
+            </span>
           </>
         )}
         <span className="aui-ws-spacer" />
@@ -237,12 +247,27 @@ export const ReadPageToolCard: ToolCallMessagePartComponent = ({
 }) => {
   const [open, setOpen] = useState(false);
   const running = status.type === "running" || status.type === "requires-action";
-  const out = (result ?? {}) as ReadOutput;
-  const errored = !running && (isError || out.ok === false);
-  const url = out.url || (args as { url?: string } | undefined)?.url || "";
-  const domain = out.domain || hostOf(url);
-  const excerpt = (out.text || "").trim();
-  const hasBody = !!excerpt && !errored;
+  const out = (result ?? {}) as ReadOutput & { pages?: ReadOutput[] };
+  // read_web_page now reads MANY urls in PARALLEL and returns `pages`; the legacy
+  // single-page shape is still accepted for older persisted turns.
+  const pages: ReadOutput[] = out.pages?.length
+    ? out.pages
+    : out.url || out.text
+      ? [out]
+      : [];
+  const a = (args ?? {}) as { urls?: string[]; url?: string };
+  const argUrls = (a.urls?.length ? a.urls : a.url ? [a.url] : []).filter(Boolean);
+  const errored = !running && (isError || (pages.length > 0 && pages.every((p) => p.ok === false)));
+
+  // header identity: one page → its domain (+ title); many → "N pages · d1 · d2"
+  const domains = (pages.length ? pages.map((p) => p.domain || hostOf(p.url)) : argUrls.map(hostOf))
+    .filter(Boolean);
+  const single = pages.length <= 1;
+  const primary = pages[0];
+  const headDomain = single ? domains[0] || "page" : `${domains.length} pages`;
+  const readable = pages.filter((p) => (p.text || "").trim() && p.ok !== false);
+  const hasBody = readable.length > 0 && !running;
+  const openHref = single ? primary?.url || argUrls[0] : undefined;
 
   return (
     <div data-slot="aui_read-page" className="aui-ws aui-step">
@@ -258,30 +283,48 @@ export const ReadPageToolCard: ToolCallMessagePartComponent = ({
           )}
         >
           {running ? (
-            <Loader2Icon className="aui-ws-ico size-4 shrink-0 animate-spin [animation-duration:0.7s]" />
+            <DotMatrix state="downloading" aria-hidden className="aui-ws-ico size-4 shrink-0" />
           ) : errored ? (
             <AlertTriangleIcon className="text-destructive aui-ws-ico size-4 shrink-0" />
-          ) : (
+          ) : single ? (
             <span className="aui-ws-ico aui-ws-readfav">
-              <Favicon domain={domain} size={16} />
+              <Favicon domain={domains[0] || ""} size={16} />
             </span>
+          ) : (
+            <FileTextIcon className="aui-ws-ico size-4 shrink-0" />
           )}
           <span className="aui-ws-label">
-            {running ? <LiveLabel text="Reading the page" /> : "Read the page"}
+            {running ? (
+              <LiveLabel
+                text={argUrls.length > 1 ? `Reading ${argUrls.length} pages` : "Reading the page"}
+              />
+            ) : single ? (
+              "Read the page"
+            ) : (
+              "Read the pages"
+            )}
           </span>
           <span className="aui-ws-sep">·</span>
-          <span className="aui-ws-sub aui-ws-sub--strong">{domain || "page"}</span>
-          {!running && out.title && (
+          <span className="aui-ws-sub aui-ws-sub--strong">
+            {running ? domains.join(" · ") || headDomain : headDomain}
+          </span>
+          {!running && single && primary?.title && (
             <>
               <span className="aui-ws-sep aui-ws-sep--dim">·</span>
-              <span className="aui-ws-sub">{out.title}</span>
+              <span className="aui-ws-sub">{primary.title}</span>
+            </>
+          )}
+          {!running && !single && (
+            <>
+              <span className="aui-ws-sep aui-ws-sep--dim">·</span>
+              <span className="aui-ws-sub">{domains.join(" · ")}</span>
             </>
           )}
         </button>
         <span className="aui-ws-actions">
-          {url && !running && (
+          {openHref && !running && (
             <a
-              href={url}
+              href={openHref}
               target="_blank"
               rel="noopener noreferrer"
               className="aui-ws-open"
@@ -309,12 +352,40 @@ export const ReadPageToolCard: ToolCallMessagePartComponent = ({
         </span>
       </div>
 
-      {errored && <div className="aui-ws-note">{friendlyReadError(out.error)}</div>}
+      {errored && (
+        <div className="aui-ws-note">{friendlyReadError(primary?.error ?? out.error)}</div>
+      )}
+      {/* pages that failed inside an otherwise-ok parallel batch */}
+      {!running && !errored &&
+        pages
+          .filter((p) => p.ok === false)
+          .map((p, i) => (
+            <div key={i} className="aui-ws-note">
+              {(p.domain || hostOf(p.url)) + " — " + friendlyReadError(p.error)}
+            </div>
+          ))}
 
       {open && hasBody && (
-        <div className="aui-ws-read-body animate-in fade-in-0 slide-in-from-top-1 duration-200">
-          <FileTextIcon className="aui-ws-read-body-icon size-3.5" />
-          <p className="aui-ws-read-excerpt">{excerpt}</p>
+        <div className="aui-ws-read-stack animate-in fade-in-0 slide-in-from-top-1 duration-200">
+          {readable.map((p, i) => (
+            <div key={i} className="aui-ws-read-body">
+              <FileTextIcon className="aui-ws-read-body-icon size-3.5" />
+              <div className="min-w-0">
+                {!single && (
+                  <a
+                    href={p.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="aui-ws-read-src"
+                  >
+                    {p.domain || hostOf(p.url)}
+                    {p.title ? ` · ${p.title}` : ""}
+                  </a>
+                )}
+                <p className="aui-ws-read-excerpt">{(p.text || "").trim()}</p>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -383,7 +454,7 @@ export const InvestigationStepCard: ToolCallMessagePartComponent = ({
         className={cn("aui-ws-trigger", canOpen && "aui-ws-trigger--clickable")}
       >
         {running ? (
-          <Loader2Icon className="aui-ws-ico size-4 shrink-0 animate-spin [animation-duration:0.7s]" />
+          <DotMatrix state="thinking" aria-hidden className="aui-ws-ico size-4 shrink-0" />
         ) : errored ? (
           <AlertTriangleIcon className="text-destructive aui-ws-ico size-4 shrink-0" />
         ) : (

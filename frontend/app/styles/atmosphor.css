@@ -108,7 +108,21 @@
 .kcard, .lgraph, .tkpage__side, .act-ticket,
 .split__rail, .ro, .twidget, .tres,
 .set-sec, .bill__box, .bill__plan,
-.inbox-list-col, .nread, .calx-cal, .lc-rail, .fv-page{
+.inbox-list-col, .nread, .calx-cal, .lc-rail, .fv-page,
+/* THE PAGE CARD + the section panels that ARE the page surface (2026-07-23).
+   These are the biggest white surfaces in the app and were the ones missing: every table
+   and list row rendered on them (Initiatives, My tasks, Activity, Data, Products, Reports,
+   Launches, Integrations, Files, meetings…) painted its hover with the white --hover ON
+   white, so NO section except Team had a visible row hover. Team only worked because
+   team.css hard-coded a colour instead of using the token. Measured headlessly before/after:
+   13 real row surfaces went from delta 0 (invisible) to a visible step in BOTH themes, with
+   zero movement on the rows that correctly sit on the grey canvas. */
+.view__pad:has(> .phead), .iv-panel,
+/* White POPOVERS that were never added alongside .menu/.dd/.cand-pop/.sec-pop. They are
+   portalled/absolute, i.e. OUTSIDE the page card, so the entry above cannot reach them. */
+.cal-pop, .cal-evpop, .cal-daypop, .cal-mw-pop, .cal-bell-pop, .cal-gresults,
+.ws-menu, .iv-menu, .iv-modal, .lc-pop, .ibx-wallpop, .gsearch__pop, .toast,
+.lc-compose__sugg{
   --hover:var(--hover-2);
 }
 

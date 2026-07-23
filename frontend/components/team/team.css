@@ -197,7 +197,12 @@
   letter-spacing: .08em;
   color: var(--text-3);
 }
-.tm-page .tm-tbody .tm-trow:hover { background: var(--fill); }
+/* var(--hover), not a hard-coded colour: Team was the ONLY section with a working row hover
+   precisely because it side-stepped the token — which also made it the odd one out in dark,
+   where --fill (#1c1a17) is DARKER than the card while every other hover steps UP to
+   --fill-2 (#262320). Now that the page card scopes --hover to --hover-2 (atmosphor.css),
+   the token is correct here and Team hovers in the same direction as the rest of the app. */
+.tm-page .tm-tbody .tm-trow:hover { background: var(--hover); }
 /* Read-only roster (a viewer): no trailing action column, so the grid drops its 44px track. */
 .tm-page .tm-table--ro .tm-trow {
   grid-template-columns: minmax(0, 2.2fr) 120px minmax(0, 1.3fr) 130px 130px;

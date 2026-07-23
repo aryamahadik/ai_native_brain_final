@@ -8,9 +8,10 @@ import {
   type FC,
   type PropsWithChildren,
 } from "react";
-import { ChevronDownIcon, LoaderIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useScrollLock } from "@assistant-ui/react";
+import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import {
   Collapsible,
   CollapsibleContent,
@@ -120,9 +121,11 @@ function ToolGroupTrigger({
       {...props}
     >
       {active && (
-        <LoaderIcon
+        <DotMatrix
+          state="loading"
+          aria-hidden
           data-slot="tool-group-trigger-loader"
-          className="aui-tool-group-trigger-loader size-3 shrink-0 animate-spin [animation-duration:0.6s]"
+          className="aui-tool-group-trigger-loader size-3.5 shrink-0"
         />
       )}
       <span

@@ -11,7 +11,8 @@ import {
   useState,
 } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
+import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import {
   useScrollLock,
   useAuiState,
@@ -184,7 +185,11 @@ function ReasoningTrigger({
       )}
       {...props}
     >
-      <BrainIcon
+      {/* the dot-matrix "thinking" indicator (a diagonal wave) while actively
+          reasoning; a dim static grid when the block is idle/collapsed. */}
+      <DotMatrix
+        state={active ? "thinking" : "idle"}
+        aria-hidden
         data-slot="reasoning-trigger-icon"
         className="aui-reasoning-trigger-icon size-4 shrink-0"
       />

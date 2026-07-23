@@ -340,24 +340,21 @@
    class `shimmer`; this paints a moving highlight through the cloned text. The
    class was referenced by the ported components but never defined — the live
    labels sat static. Scoped to .auic (portaled overlays re-apply the class). */
-.auic .shimmer {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    transparent 35%,
-    var(--aui-foreground) 50%,
-    transparent 65%,
-    transparent 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: aui-shimmer 1.6s linear infinite;
+/* CRISPNESS FIX: the old effect painted a gradient-clipped CLONE of the label on top
+   of the real one. Two stacked copies of the same glyphs antialias slightly
+   differently, so every live label read BLURRY/doubled. Now the clone is hidden and
+   the (single) label wrapper gets a clean opacity pulse — same "this is live" signal,
+   perfectly sharp text. `:has()` targets the wrapper that holds the clone. */
+.auic .shimmer { display: none !important; }
+.auic span:has(> .shimmer) {
+  animation: aui-live-pulse 1.5s ease-in-out infinite;
 }
-@keyframes aui-shimmer {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+@keyframes aui-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auic span:has(> .shimmer) { animation: none; opacity: 0.75; }
 }
 
 /* ── Chain-of-thought TIMELINE (base.tsx group-chainOfThought) ───────────────
@@ -503,6 +500,17 @@
 }
 /* investigation cot can be longer than a page excerpt preview — allow more lines */
 .auic .aui-ws-read-excerpt--tall { -webkit-line-clamp: 12; }
+
+/* read_web_page reads several pages in PARALLEL → stack one excerpt block per page,
+   each labelled with its source domain/title. */
+.auic .aui-ws-read-stack { display: flex; flex-direction: column; row-gap: 4px; }
+.auic .aui-ws-read-src {
+  display: block; margin-bottom: 3px;
+  color: var(--aui-foreground); font-size: 12px; font-weight: 500;
+  text-decoration: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auic .aui-ws-read-src:hover { text-decoration: underline; }
 
 /* soft note (blocked page / no results) */
 .auic .aui-ws-note { color: var(--aui-muted-foreground); font-size: 12.5px; padding: 0 0 5px 23px; }

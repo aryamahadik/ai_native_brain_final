@@ -36,7 +36,32 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import {
+  FileRoot,
+  FileIconDisplay,
+  FileName,
+  FileSize,
+  getBase64Size,
+} from "@/components/assistant-ui/file";
 import { cn } from "@/lib/utils";
+
+// name · mimeType · byte size for the non-image chip (composer: from the File object;
+// message: from the file part's base64 data).
+const useAttachmentMeta = () =>
+  useAuiState(
+    useShallow((s): { name: string; mimeType: string; size: number } => {
+      const a = s.attachment;
+      const mimeType = a.contentType ?? a.file?.type ?? "";
+      let size = a.file?.size ?? 0;
+      if (!size && a.content) {
+        const fp = a.content.find((c) => c.type === "file") as
+          | { data?: string }
+          | undefined;
+        if (fp?.data) size = getBase64Size(fp.data);
+      }
+      return { name: a.name, mimeType, size };
+    }),
+  );
 
 const useFileSrc = (file: File | undefined) => {
   const [src, setSrc] = useState<string | undefined>(undefined);
@@ -175,6 +200,55 @@ const AttachmentUI: FC = () => {
       : undefined,
   );
 
+  const meta = useAttachmentMeta();
+
+  // NON-IMAGE attachments render as a premium horizontal file chip (mime icon + name +
+  // size), instead of the anonymous grey square; images keep the thumbnail + preview.
+  if (!isImage) {
+    return (
+      <div className="aui-attachment-root relative">
+        <FileRoot
+          variant="muted"
+          size="default"
+          className={cn(
+            "max-w-[240px]",
+            isError && "border border-destructive",
+            isComposer && "pe-8",
+          )}
+        >
+          {isUploading ? (
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Loader2Icon className="size-4 animate-spin" />
+            </span>
+          ) : isError ? (
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <AlertCircleIcon className="size-4" />
+            </span>
+          ) : (
+            <FileIconDisplay mimeType={meta.mimeType} />
+          )}
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <FileName>{meta.name || typeLabel}</FileName>
+            {isUploading ? (
+              <span className="text-xs text-muted-foreground">Uploading…</span>
+            ) : isError ? (
+              <span className="text-xs text-destructive">
+                {errorMessage ?? "Upload failed"}
+              </span>
+            ) : meta.size > 0 ? (
+              <FileSize bytes={meta.size} />
+            ) : (
+              <span className="text-xs text-muted-foreground">{typeLabel}</span>
+            )}
+          </span>
+        </FileRoot>
+        {isComposer && (
+          <AttachmentRemove className="top-1/2 -translate-y-1/2 shadow-none" />
+        )}
+      </div>
+    );
+  }
+
   return (
     <TooltipProvider>
       <Tooltip>
@@ -237,13 +311,16 @@ const AttachmentUI: FC = () => {
   );
 };
 
-const AttachmentRemove: FC = () => {
+const AttachmentRemove: FC<{ className?: string }> = ({ className }) => {
   return (
     <AttachmentPrimitive.Remove
       render={
         <TooltipIconButton
           tooltip="Remove file"
-          className="aui-attachment-tile-remove text-muted-foreground hover:[&_svg]:text-destructive absolute end-1.5 top-1.5 size-3.5 rounded-full bg-white opacity-100 shadow-sm hover:bg-white! [&_svg]:text-black"
+          className={cn(
+            "aui-attachment-tile-remove text-muted-foreground hover:[&_svg]:text-destructive absolute end-1.5 top-1.5 size-3.5 rounded-full bg-white opacity-100 shadow-sm hover:bg-white! [&_svg]:text-black",
+            className,
+          )}
           side="top"
         />
       }

@@ -16609,7 +16609,8 @@ def _parse_scrape_config(msgs):
 
 
 class WebSearchToolReq(BaseModel):
-    query: str
+    query: str | None = None        # single-query form (back-compat)
+    queries: list[str] | None = None  # MULTI-query form → searched in PARALLEL, RRF-fused, reranked
     max_results: int = 8
     time_range: str | None = None   # day|week|month|year (passed through to SearXNG)
 
@@ -16621,19 +16622,57 @@ class WebReadToolReq(BaseModel):
 
 @app.post("/api/websearch")
 def api_websearch(req: WebSearchToolReq):
-    """Live web search for the aichat single-LLM router's `web_search` TOOL — a thin authed wrapper
-    over webtool.search.web_search (SearXNG + direct-DDG fused, ranked, never raises). Sync `def`
-    → FastAPI threadpool (the search is blocking httpx). Compact rows only: the tool needs
-    title/url/snippet/domain; favicon/engine/recipe are UI/debug noise for an LLM context."""
+    """Live web search for the aichat `web_search` TOOL — the platform's REAL search pipeline:
+    N queries searched IN PARALLEL (SearXNG + direct-DDG per query) → RRF fusion across the
+    per-query result lists → cross-encoder RERANK (BAAI/bge-reranker, webtool.rerank) against the
+    combined objective → top-N. This is the same intelligence webtool/agent.py uses, so the chat
+    tool gets Perplexity-class ranking instead of raw first-engine order. Falls back gracefully:
+    no reranker (cold/unavailable) → RRF order; single query → plain search. Sync `def` → FastAPI
+    threadpool (the fetches are blocking httpx). Compact rows only (title/url/snippet/domain)."""
     _ratelimit_heavy("websearch", limit=int(os.environ.get("RL_WEBSEARCH_LIMIT", "30")), window=60)
-    from webtool.search import web_search as _ws
+    from concurrent.futures import ThreadPoolExecutor
+    from webtool import rerank as _rerank
+    from webtool.search import web_search as _ws, rrf_fuse as _rrf
+
     n = max(1, min(int(req.max_results or 8), 12))
     tr = req.time_range if req.time_range in ("day", "week", "month", "year") else None
-    out = _ws(req.query, max_results=n, time_range=tr)
-    return {"ok": bool(out.get("ok")), "query": out.get("query"), "error": out.get("error"),
+    qs = [q.strip() for q in (req.queries or []) if q and q.strip()]
+    if not qs and req.query and req.query.strip():
+        qs = [req.query.strip()]
+    if not qs:
+        return {"ok": False, "queries": [], "error": "no query", "results": []}
+    qs = qs[:6]                                     # the model decides the count; cap the fan-out
+
+    # ① PARALLEL — one search per query (wall-clock = the slowest single search, not the sum)
+    if len(qs) == 1:
+        outs = [_ws(qs[0], max_results=n, time_range=tr)]
+    else:
+        with ThreadPoolExecutor(max_workers=min(len(qs), 6)) as ex:
+            outs = list(ex.map(lambda q: _ws(q, max_results=n, time_range=tr), qs))
+    lists = [(o.get("results") or []) for o in outs]
+    err = next((o.get("error") for o in outs if o.get("error")), None)
+
+    # ② RRF-FUSE the per-query lists (rank-based, dedups by url)
+    try:
+        fused = _rrf(lists) if len(lists) > 1 else list(lists[0])
+    except Exception:                                             # noqa: BLE001
+        seen, fused = set(), []
+        for lst in lists:
+            for r in lst:
+                if r.get("url") and r["url"] not in seen:
+                    seen.add(r["url"]); fused.append(r)
+
+    # ③ CROSS-ENCODER RERANK against the combined objective (no-ops if the model is cold)
+    try:
+        fused = _rerank.rerank(" | ".join(qs), fused, top_k=n * len(qs))
+    except Exception:                                             # noqa: BLE001
+        pass
+
+    top = fused[: max(n, min(n * len(qs), 24))]
+    return {"ok": bool(top), "queries": qs, "error": None if top else (err or "no results"),
+            "reranked": bool(_rerank.available()),
             "results": [{"title": r.get("title"), "url": r.get("url"),
-                         "snippet": r.get("snippet"), "domain": r.get("domain")}
-                        for r in (out.get("results") or [])[:n]]}
+                         "snippet": r.get("snippet"), "domain": r.get("domain")} for r in top]}
 
 
 @app.post("/api/webread")

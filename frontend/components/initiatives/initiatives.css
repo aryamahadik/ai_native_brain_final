@@ -885,7 +885,7 @@ html[data-theme="dark"] .iv-page {
     transition: background var(--dur-1) var(--ease);
 }
 .iv-itbl tbody tr:hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 .iv-itr--dim {
     opacity: 0.5;
@@ -1309,7 +1309,7 @@ html[data-theme="dark"] .iv-page {
     cursor: pointer;
 }
 .iv-iconbtn:hover {
-    background: var(--pearl);
+    background: var(--hover);
     color: var(--ink);
 }
 .iv-ic {
@@ -1560,7 +1560,7 @@ html[data-theme="dark"] .iv-page {
 }
 /* (.iv-c-sig removed — the Signals column is gone from the list.) */
 .iv-tr:not(.iv-tr--head):hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 
 /* Responsive drop-down: the widest laptop still had 13 columns before this pass; it had to hide
@@ -1853,7 +1853,7 @@ html[data-theme="dark"] .iv-pill--rose {
     cursor: pointer;
 }
 .iv-menu button:hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 .iv-menu-danger {
     color: #c0492b !important;
@@ -2986,7 +2986,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-idcl-viewbtn:hover {
     border-color: var(--ink-3);
     color: var(--ink);
-    background: var(--pearl);
+    background: var(--hover);
 }
 
 /* right rail — SIGNAL SUMMARY 2×2 (2026-07-22): white card, micro labels over strong
@@ -3388,7 +3388,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     border-radius: var(--r-sm);
 }
 .iv-tsx-row:hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 .iv-tsx-ic {
     font-size: 15px;
@@ -3579,7 +3579,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     cursor: pointer;
 }
 .iv-rec-tr--row:hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 .iv-rec-td {
     min-width: 0;
@@ -4905,7 +4905,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     border-bottom: 0;
 }
 .iv-vh-row:hover {
-    background: var(--pearl);
+    background: var(--hover);
 }
 .iv-vh-row--anchored {
     background: color-mix(in srgb, #b8862f 5%, var(--canvas));
@@ -5052,7 +5052,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
   font: inherit; text-align: left; color: var(--ink-2);
   transition: background var(--dur-1) var(--ease);
 }
-.iv-vh-un-toggle:hover { background: var(--pearl); }
+.iv-vh-un-toggle:hover { background: var(--hover); }
 .iv-vh-un-left  { display: inline-flex; align-items: center; gap: 10px; }
 .iv-vh-un-right { display: inline-flex; align-items: center; gap: 10px; flex: none; }
 .iv-vh-un-dot   { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-4); flex: none; }
@@ -7440,7 +7440,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     color: var(--ink-4);
 }
 .iv-fz-card-del:hover {
-    background: var(--pearl);
+    background: var(--hover);
     color: #c0492b;
 }
 
