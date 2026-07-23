@@ -50,8 +50,11 @@ import {
   ThreadPrimitive,
   unstable_useMentionAdapter,
   unstable_useSlashCommandAdapter,
+  useAssistantInstructions,
   useAui,
   useAuiState,
+  useComposerRuntime,
+  useThreadRuntime,
   type Unstable_SlashCommand,
 } from "@assistant-ui/react";
 import {
@@ -76,17 +79,19 @@ import {
   PanelLeftIcon,
   PencilIcon,
   PencilLineIcon,
+  RadarIcon,
   RefreshCwIcon,
   ShareIcon,
   SlashIcon,
   SquareIcon,
+  TelescopeIcon,
   WrenchIcon,
 } from "lucide-react";
 import {
   LexicalComposerInput,
   type DirectiveChipProps,
 } from "@assistant-ui/react-lexical";
-import { useState, type FC, type ReactNode } from "react";
+import { useMemo, useState, type FC, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
 import { ContextMeter } from "@/components/assistant-ui/context-meter";
@@ -488,39 +493,36 @@ const ThreadSuggestions: FC = () => {
   );
 };
 
-const slashCommands: readonly Unstable_SlashCommand[] = [
-  {
-    id: "summarize",
-    description: "Summarize the conversation",
-    icon: "FileText",
-    execute: () => console.log("[base example] /summarize invoked"),
-  },
-  {
-    id: "translate",
-    description: "Translate text to another language",
-    icon: "Languages",
-    execute: () => console.log("[base example] /translate invoked"),
-  },
-  {
-    id: "search",
-    description: "Search the web for information",
-    icon: "Globe",
-    execute: () => console.log("[base example] /search invoked"),
-  },
-  {
-    id: "help",
-    description: "List available commands",
-    icon: "HelpCircle",
-    execute: () => console.log("[base example] /help invoked"),
-  },
-];
+/* Slash commands (built inside <Composer/> — they need the thread/composer runtimes).
+   Two behaviors:
+   · SEND — /summarize and /help append + run immediately (the trigger text is stripped).
+   · DRAFT — /translate, /investigation, /ai-webscraping put a request scaffold in the
+     composer for the user to complete, then send like any message.
+   /search stays LISTED but deliberately UNWIRED (web search is not connected here yet). */
 
 const slashIconMap: Record<string, FC<{ className?: string }>> = {
   FileText: FileTextIcon,
   Languages: LanguagesIcon,
   Globe: GlobeIcon,
   HelpCircle: HelpCircleIcon,
+  Telescope: TelescopeIcon,
+  Radar: RadarIcon,
 };
+
+// The commands the assistant should KNOW about (drives /help + "what can you do" answers);
+// forwarded to the model as system instructions via the transport's `system` field.
+const CHAT_INSTRUCTIONS = [
+  "You are the AI assistant inside this product's Chat section.",
+  "The composer supports these slash commands:",
+  "· /summarize — summarize the conversation so far",
+  "· /translate — translate text (drafts a translate request in the composer)",
+  "· /help — list the available commands",
+  "· /investigation — draft a deep root-cause investigation request",
+  "· /ai-webscraping — draft a web-scrape request",
+  "· /search — web search (coming soon)",
+  "When asked what commands are available, list exactly these with one-line descriptions.",
+  "Note: /investigation and /ai-webscraping currently draft the request as chat text; the full engines run in the platform's investigation lane.",
+].join("\n");
 
 function DirectiveChip(props: DirectiveChipProps) {
   const { directiveId, directiveType, label } = props;
@@ -542,11 +544,71 @@ function DirectiveChip(props: DirectiveChipProps) {
 }
 
 const Composer: FC = () => {
+  // The model learns the command roster (drives /help); rides to /api/aichat as `system`.
+  useAssistantInstructions(CHAT_INSTRUCTIONS);
+  const threadRuntime = useThreadRuntime();
+  const composerRuntime = useComposerRuntime();
+  // NEW-CHAT view centers the composer, so a popover opening UPWARD (the default
+  // `bottom-full`) ran over the thread header/top bar. With the composer mid-screen there
+  // is plenty of room BELOW — flip both trigger popovers downward in that state only.
+  const isEmptyView = useAuiState(isNewChatView);
+  const popFlip = isEmptyView ? "top-full bottom-auto mt-2 mb-0" : undefined;
   const mention = unstable_useMentionAdapter({ fallbackIcon: WrenchIcon });
+  const slashCommands = useMemo<readonly Unstable_SlashCommand[]>(() => {
+    const send = (text: string) => threadRuntime.append(text);
+    // setText AFTER the adapter strips the "/trigger" text from the composer (removeOnExecute
+    // runs on selection; deferring one tick guarantees the scaffold isn't wiped by the strip).
+    const draft = (text: string) =>
+      setTimeout(() => composerRuntime.setText(text), 0);
+    return [
+      {
+        id: "summarize",
+        description: "Summarize the conversation",
+        icon: "FileText",
+        execute: () =>
+          send(
+            "Summarize our conversation so far — the key points, decisions and open questions, as a compact brief.",
+          ),
+      },
+      {
+        id: "translate",
+        description: "Translate text to another language",
+        icon: "Languages",
+        execute: () => draft("Translate the following text to English:\n\n"),
+      },
+      {
+        id: "help",
+        description: "List available commands",
+        icon: "HelpCircle",
+        execute: () =>
+          send("What can I do in this chat? List the available / commands."),
+      },
+      {
+        id: "investigation",
+        description: "Draft a root-cause investigation request",
+        icon: "Telescope",
+        execute: () => draft("Run a deep root-cause investigation: "),
+      },
+      {
+        id: "ai-webscraping",
+        description: "Draft an AI web-scrape request",
+        icon: "Radar",
+        execute: () => draft("Scrape the web for: "),
+      },
+      {
+        id: "search",
+        description: "Search the web — coming soon",
+        icon: "Globe",
+        // deliberately unwired for now (web search isn't connected to this chat yet)
+        execute: () => {},
+      },
+    ];
+  }, [threadRuntime, composerRuntime]);
   const slash = unstable_useSlashCommandAdapter({
     commands: slashCommands,
     iconMap: slashIconMap,
     fallbackIcon: SlashIcon,
+    removeOnExecute: true,
   });
 
   return (
@@ -568,11 +630,12 @@ const Composer: FC = () => {
           </div>
         </ComposerPrimitive.AttachmentDropzone>
 
-        <ComposerTriggerPopover char="@" {...mention} />
+        <ComposerTriggerPopover char="@" {...mention} className={popFlip} />
 
         <ComposerTriggerPopover
           char="/"
           {...slash}
+          className={popFlip}
           emptyItemsLabel="No matching commands"
         />
       </ComposerPrimitive.Root>

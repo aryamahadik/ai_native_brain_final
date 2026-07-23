@@ -99,8 +99,34 @@ function missingKeyResponse(messages: unknown[], keyEnv: string) {
   return createUIMessageStreamResponse({ stream });
 }
 
+// Session gate: the route spends provider credits, so it only serves signed-in users.
+// The platform session is an httpOnly backend cookie this route can't decode — validate it
+// by forwarding the Cookie header to the backend's /api/auth/me (same box in prod: Caddy
+// routes /api/aichat here and everything else under /api/* to the backend).
+const BACKEND_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+async function isAuthed(req: Request): Promise<boolean> {
+  const cookie = req.headers.get("cookie") || "";
+  if (!cookie.includes("atmos_session=")) return false;
+  try {
+    const r = await fetch(`${BACKEND_BASE}/api/auth/me`, {
+      headers: { cookie },
+      cache: "no-store",
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: Request) {
-  const { messages, config } = await req.json();
+  const { messages, system, config } = await req.json();
+
+  if (!(await isAuthed(req))) {
+    return new Response(JSON.stringify({ detail: "Not authenticated" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 
   const modelKey =
     typeof config?.modelName === "string" && config.modelName in CHAT_MODELS
@@ -136,6 +162,8 @@ export async function POST(req: Request) {
 
   const result = streamText({
     model: provider.chatModel(model.id),
+    // the runtime's registered instructions (slash-command roster etc.) ride in as `system`
+    system: typeof system === "string" && system.trim() ? system : undefined,
     messages: await convertToModelMessages(messages),
   });
 

@@ -30,6 +30,15 @@ vernais.com, www.vernais.com {
 app.vernais.com {
 	encode gzip zstd
 
+	# AI-chat model streaming is a NEXT.JS route (frontend/app/api/aichat/route.ts — it holds
+	# the provider registry + keys), NOT a backend route. It must be carved out BEFORE the
+	# generic /api/* proxy below, or FastAPI answers it with {"detail":"Not Found"}.
+	# (handle blocks match in the order they appear.) The route self-authenticates by
+	# forwarding the session cookie to the backend's /api/auth/me.
+	handle /api/aichat* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8000
 	}
