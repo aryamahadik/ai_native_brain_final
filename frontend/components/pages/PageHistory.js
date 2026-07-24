@@ -1,12 +1,15 @@
 'use client';
 
-/* PageHistory — a slide-in right panel: premium version history for a page.
+/* PageHistory — a NON-MODAL slide-in right panel: premium version history for a page.
+   No page dimming / no full-screen scrim — the panel simply docks on the right and the page stays
+   fully visible and interactive behind it. Close via the header ✕ or Escape.
    LEFT: an Activity-style vertical TIMELINE of versions (day-grouped, a quiet 1px rail threading
    through small author-avatar nodes, relative time + muted size, a "current" badge on the newest).
    RIGHT: the SELECTED version rendered read-only and DIFFED against the PREVIOUS (next-older) version —
-   ADDED blocks/lines tinted green, REMOVED ones (spliced back into position from the previous version)
-   tinted red + struck, CHANGED ones a soft green. Restoring re-saves the old blocks as a NEW current
-   rev (itself undoable), then tells the editor to reload. Structurally mirrors PageComments.js. */
+   only TWO highlights: content ADDED in this version tinted green, content REMOVED (spliced back into
+   position from the previous version) tinted red + struck. Nothing else is tinted. Restoring re-saves
+   the old blocks as a NEW current rev (itself undoable), then tells the editor to reload.
+   Structurally mirrors PageComments.js. */
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { listPageHistory, getPageRevision, restorePageRevision } from '@/lib/pagesApi';
@@ -56,7 +59,8 @@ function dayLabel(ts) {
 // ── the N-vs-(N-1) diff ──
 // Match blocks by `id`. A block in `cur` but not `prev` = ADDED; in `prev` but not `cur` = REMOVED
 // (spliced back at its previous position, between the surviving anchors around it); same id + different
-// text = CHANGED; else SAME. With no predecessor (oldest version, or a failed fetch) everything is SAME.
+// text = CHANGED (new content — rendered as ADDED/green, so the pane only ever shows green or red);
+// else SAME. With no predecessor (oldest version, or a failed fetch) everything is SAME.
 function buildDiff(cur, prev) {
   const curBlocks = Array.isArray(cur?.blocks) ? cur.blocks : [];
   const prevBlocks = Array.isArray(prev?.blocks) ? prev.blocks : null;
@@ -126,7 +130,7 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
     return () => { live = false; clearInterval(iv); };
   }, [pid]);
 
-  // Esc closes the panel (a third way out, alongside the header ✕ and the scrim).
+  // Esc closes the panel (alongside the header ✕). No scrim — the panel is non-modal.
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose && onClose(); } };
     document.addEventListener('keydown', onKey);
@@ -181,12 +185,10 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
   // (where the close button sits) is pushed off-screen (same fix as Floating.js).
   return createPortal(
     <div className="atmos-ui">
-      {/* click-outside scrim — closes the panel */}
-      <div aria-hidden="true" onClick={onClose}
-        style={{ position: 'fixed', inset: 0, zIndex: 59, background: 'rgba(0,0,0,.28)' }} />
+      {/* NON-MODAL: no scrim, no page dimming — the page stays fully visible behind the docked panel */}
       <aside
         role="dialog"
-        aria-modal="true"
+        aria-modal="false"
         aria-label="Version history"
         className="card pgh-panel"
         style={{

@@ -81,18 +81,26 @@ def _scoped_github_connection(rows):
     workspace's write-capable PAT to this workspace's branch-create / merge / repo-enumeration ops).
     Mirrors ingest.engine._resolve_connection. When there is no active workspace (auth off / single-user
     dev) the first row is returned, matching the prior behavior."""
+    from ingest import scope
     try:
         from auth import context as _ctx
-        wid = _ctx.active_workspace_id()
+        wid, uid = _ctx.active_workspace_id(), _ctx.active_user()
     except Exception:
-        wid = None
-    if wid is None:
-        return rows[0]
-    owned = [r for r in rows if r.get("workspace_id") == wid]
-    if owned:
-        return owned[0]
-    legacy = [r for r in rows if not r.get("workspace_id")]
-    return legacy[0] if legacy else None
+        wid = uid = None
+    # SOC 2 fail-closed: never hand a write-capable PAT across tenants. An unscoped multi-tenant
+    # resolve returns None rather than "the first workspace's" GitHub credential.
+    try:
+        eff = scope.effective_wid(wid)
+    except scope.CrossTenantDenied:
+        return None
+    for r in rows:   # owner's own private connection wins, from any workspace
+        if r.get("owner_only") and r.get("owner_user_id") and r.get("owner_user_id") == uid:
+            return r
+    shared = [r for r in rows if not r.get("owner_only")]
+    if eff is None:                      # genuine single-tenant (zero workspaces) — legacy behavior
+        return shared[0] if shared else None
+    owned = [r for r in shared if r.get("workspace_id") == eff]
+    return owned[0] if owned else None
 
 
 def _token():

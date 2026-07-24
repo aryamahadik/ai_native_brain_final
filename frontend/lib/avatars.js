@@ -36,16 +36,16 @@ import {
   funEmoji, bigSmile,
 } from '@dicebear/collection';
 
+// One entry per style ACTUALLY used in STYLES below (the licence attribution surface).
 export const CREDITS = [
-  { style: 'personas',   author: 'Draftbit',        license: 'CC0 1.0' },
-  { style: 'notionists', author: 'Zoish',           license: 'CC0 1.0' },
-  { style: 'adventurer', author: 'Lisa Wischofsky', license: 'CC BY 4.0' },
-  { style: 'lorelei',    author: 'Lisa Wischofsky', license: 'CC0 1.0' },
   { style: 'micah',      author: 'Micah Lanier',    license: 'CC BY 4.0' },
-  { style: 'open-peeps', author: 'Pablo Stanley',   license: 'CC0 1.0' },
+  { style: 'fun-emoji',  author: 'Davis Uche',      license: 'CC0 1.0' },
+  { style: 'adventurer', author: 'Lisa Wischofsky', license: 'CC BY 4.0' },
+  { style: 'personas',   author: 'Draftbit',        license: 'CC0 1.0' },
   { style: 'avataaars',  author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
-  { style: 'big-ears',   author: 'Pablo Stanley',   license: 'Free for personal and commercial use' },
-  { style: 'dylan',      author: 'DiceBear',        license: 'CC0 1.0' },
+  { style: 'big-smile',  author: 'Ashley Seo',      license: 'CC BY 4.0' },
+  { style: 'notionists', author: 'Zoish',           license: 'CC0 1.0' },
+  { style: 'lorelei',    author: 'Lisa Wischofsky', license: 'CC0 1.0' },
 ];
 
 // ── deterministic hash (for seed-derived defaults) ──────────────────────────
@@ -59,15 +59,19 @@ function hashStr(s) {
 // REALISTIC-FORWARD premium set: lead with the most person-like modern illustrated styles (the closest
 // to a "real" avatar achievable procedurally — true photorealistic needs an external AI-face service).
 // funEmoji/bigSmile stay in the mix as the Genmoji-style option.
+// Premium, genmoji-forward set (2026-07-24). Leads with cohesive full-colour character styles, and
+// gives the GENMOJI tier (funEmoji + bigSmile — Apple-genmoji-style rounded emoji faces) real weight
+// since that is the look asked for; both are curated below to premium expressions only. `bigEars`
+// (soft/childish) was dropped for `bigSmile`.
 const STYLES = [
-  { key: 'avataaars',  style: avataaars },    // modern vector PEOPLE — the most "real person" look
+  { key: 'micah',      style: micah },         // clean modern flat colour people — the premium anchor
+  { key: 'funEmoji',   style: funEmoji },      // GENMOJI — rounded emoji faces (curated: happy/cool only)
   { key: 'adventurer', style: adventurer },   // warm, detailed illustrated people
-  { key: 'micah',      style: micah },         // clean modern flat people
-  { key: 'personas',   style: personas },
-  { key: 'lorelei',    style: lorelei },
-  { key: 'notionists', style: notionists },
-  { key: 'funEmoji',   style: funEmoji },      // Genmoji-style emoji faces (kept as an option)
-  { key: 'bigEars',    style: bigEars },
+  { key: 'personas',   style: personas },      // modern flat editorial
+  { key: 'avataaars',  style: avataaars },    // classic full-colour vector people
+  { key: 'bigSmile',   style: bigSmile },      // GENMOJI-adjacent friendly faces (curated)
+  { key: 'notionists', style: notionists },    // premium editorial line
+  { key: 'lorelei',    style: lorelei },       // elegant line art
 ];
 
 // Full, evenly-spaced human skin-tone range (hex without '#'), light → deep.
@@ -137,11 +141,26 @@ function styleOpts(key, skin, hair) {
       };
     case 'micah':
       return { baseColor: [skin], hairColor: [hair] };
+    case 'funEmoji':
+      // GENMOJI tier — only friendly/cool expressions (drops sad/tearDrop/pissed/crying/sleep and
+      // shout/drip/tongueOut/sick/faceMask, so a profile picture never reads as a gag or a frown).
+      return {
+        eyes: ['cute', 'wink', 'wink2', 'plain', 'glasses', 'love', 'stars', 'shades', 'closed', 'closed2'],
+        mouth: ['lilSmile', 'cute', 'wideSmile', 'smileTeeth', 'smileLol', 'kissHeart', 'plain', 'shy'],
+      };
+    case 'bigSmile':
+      // GENMOJI-adjacent — happy/cool expressions only (drops confused/sleepy/sad/angry + the sad/
+      // unimpressed mouths).
+      return {
+        skinColor: [skin], hairColor: [hair],
+        eyes: ['cheery', 'normal', 'starstruck', 'winking'],
+        mouth: ['openedSmile', 'gapSmile', 'teethSmile', 'awkwardSmile', 'braces', 'kawaii'],
+      };
     case 'dylan':
       return { skinColor: [skin], hairColor: [hair], mood: ['happy', 'neutral', 'superHappy', 'hopeful'] };
     case 'notionists':
       return {}; // elegant line art — variety comes from the seed
-    default: // lorelei · bigEars
+    default: // lorelei
       return { skinColor: [skin], hairColor: [hair] };
   }
 }

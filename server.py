@@ -15482,7 +15482,13 @@ def graph(integrations: str = "", node_types: str = "", entity_types: str = "",
     Filters compose. Every node added past the seed respects the entity-type + integration
     guards (the old code leaked: completion/expand ignored entity_type entirely)."""
     _ratelimit_heavy("graph", limit=int(os.environ.get("RL_GRAPH_LIMIT", "60")), window=60)  # SEC F080
-    limit = max(20, min(int(limit or 350), 5000))
+    # The node ceiling is a KNOB, not a hard 5000 (the Data "Max nodes" control lets the PM ask for
+    # the FULL graph — "All" sends the corpus total). GRAPH_MAX_NODES is the safety valve so a runaway
+    # request can't try to draw an unbounded graph; raise it if a workspace legitimately needs more.
+    # The overview fill (ORDER BY degree LIMIT limit) scales directly with this; filtered views still
+    # seed-then-expand within it.
+    _graph_max = max(20, int(os.environ.get("GRAPH_MAX_NODES", "20000")))
+    limit = max(20, min(int(limit or 350), _graph_max))
     integ = _split_csv(integrations)
     ntypes = _split_csv(node_types)
     etypes = _split_csv(entity_types)

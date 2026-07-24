@@ -240,25 +240,12 @@ def register(app, q, cmd):
         another account is invisible here, so its detail / credentials / sync are all denied.
         Legacy NULL-workspace rows stay invisible in a scoped request (unchanged).
         """
-        wid = _active_wsid()
-        uid = _active_user()
-        rows = q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
-        if not rows:
-            return None
-        # the owner sees their OWN private connection from any workspace
-        for r in rows:
-            if r.get("owner_only") and r.get("owner_user_id") and r.get("owner_user_id") == uid:
-                return r
-        # otherwise only SHARED connections (never a private one owned by someone else)
-        shared = [r for r in rows if not r.get("owner_only")]
-        if not shared:
-            return None
-        if wid is None:
-            return shared[0]
-        owned = [r for r in shared if r.get("workspace_id") == wid]
-        if owned:
-            return owned[0]
-        return None
+        # SOC 2: tenant isolation is enforced in SQL by ingest.scope (the single enforcement point),
+        # NOT by post-fetch Python filtering, and FAILS CLOSED on an unscoped multi-tenant read
+        # (never "the first tenant's" connection). Deterministic winner: the caller's own private row,
+        # else the newest-updated shared row in the active workspace.
+        from . import scope
+        return scope.first_connection(q, slug, _active_wsid(), _active_user())
 
     def _require_manage_integrations(request):
         """RBAC gate for the mutating lifecycle ops (SEC-008b): require a signed-in user with the
@@ -309,19 +296,15 @@ def register(app, q, cmd):
             raw = {}
         _wid = _active_wsid()
         _uid = _active_user()
-        _connection_rows = q(
-            "SELECT integration_slug, workspace_id, owner_user_id, owner_only, status, auth_config, "
-            "last_sync_at, last_sync_status, total_records FROM connections")
-
-        def _conn_visible(r):
-            # A private (owner_only) connection is visible ONLY to its owner, in any workspace;
-            # a shared connection keeps the per-workspace scoping.
-            if r.get("owner_only"):
-                return bool(_uid) and r.get("owner_user_id") == _uid
-            return (not _wid) or r.get("workspace_id") == _wid
-
-        _connection_rows = [r for r in _connection_rows if _conn_visible(r)]
-        conns = {r["integration_slug"]: r for r in _connection_rows}
+        # SOC 2: the visible connections are SQL-scoped to the active tenant by ingest.scope and FAIL
+        # CLOSED (empty) on an unscoped multi-tenant request — never a fetch-all + Python filter.
+        from . import scope
+        _connection_rows = scope.visible_connections(q, _wid, _uid)
+        # newest-wins if a workspace holds duplicate rows for a slug → deterministic status.
+        conns = {}
+        for r in sorted(_connection_rows,
+                        key=lambda x: scope._neg_ts(x.get("updated_at") or x.get("created_at"))):
+            conns.setdefault(r["integration_slug"], r)
         strm = {}
         for r in q("SELECT integration_slug, count(*) as c FROM integration_streams GROUP BY integration_slug"):
             strm[r["integration_slug"]] = r["c"]

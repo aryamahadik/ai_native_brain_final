@@ -601,6 +601,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
     const inst = String(instruction || '').trim();
     if (!inst) return;
     const n = Math.max(1, Math.min(25, Math.round(Number(rawCount) || 5)));
+    setTool(null);        // close the instruction popup — the over-table loading animation takes over now
     setGenBusy(true);
     try {
       const payloadProps = props.map((p) => ({ name: p.name, type: p.type, options: (p.options || []).map((o) => ({ name: o.name })) }));
@@ -628,7 +629,6 @@ export default function PageDatabase({ block, onChange, locked = false }) {
       }
       onChange(block.id, { props: nextProps, rows: [...liveRows, ...built] });
       toast(`AI added ${built.length} row${built.length === 1 ? '' : 's'}`, { type: 'success' });
-      setTool(null);
     } catch (e) { toast(e.message || 'AI generation failed', { type: 'error' }); }
     setGenBusy(false);
   };
@@ -707,21 +707,25 @@ export default function PageDatabase({ block, onChange, locked = false }) {
           </div>
           <div style={{ position: 'relative' }}>
             <Button size="sm" variant="ghost" icon="spark" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
-            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => { if (!genBusy) setTool(null); }}><GenAiMenu defaultCount={Math.max(1, Math.min(25, rows.length ? Math.min(rows.length, 5) : 5))} busy={genBusy} onRun={runGenerate} /></Floating> : null}
+            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu defaultCount={Math.max(1, Math.min(25, rows.length ? Math.min(rows.length, 5) : 5))} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
           </div>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
         </div>
       </div>
 
-      {view === 'table' ? (
-        <TableView {...{ visibleProps, props, viewRows, group, calc, freeze, hidden, sortDir, menuFor, setMenuFor, colMenuProps, setCell, addOption, addRow, delRow, dupRow, addProp, busyAI, onOpenRow: setOpenRowId }} />
-      ) : view === 'board' ? (
-        <BoardView {...{ block, props, viewRows, titleProp, onChange, patch, addRow, setCell, addOption, onOpenRow: setOpenRowId }} />
-      ) : view === 'gallery' ? (
-        <CardsView grid {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
-      ) : (
-        <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
-      )}
+      {/* relative wrapper so the AI loading overlay covers ONLY the data area (table/board/gallery/list), not the page */}
+      <div style={{ position: 'relative' }}>
+        {view === 'table' ? (
+          <TableView {...{ visibleProps, props, viewRows, group, calc, freeze, hidden, sortDir, menuFor, setMenuFor, colMenuProps, setCell, addOption, addRow, delRow, dupRow, addProp, busyAI, onOpenRow: setOpenRowId }} />
+        ) : view === 'board' ? (
+          <BoardView {...{ block, props, viewRows, titleProp, onChange, patch, addRow, setCell, addOption, onOpenRow: setOpenRowId }} />
+        ) : view === 'gallery' ? (
+          <CardsView grid {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
+        ) : (
+          <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
+        )}
+        {(busyAI || genBusy) ? <AiThinkOverlay label={genBusy ? 'Filling the table with AI…' : 'Filling the column with AI…'} /> : null}
+      </div>
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
 
@@ -762,23 +766,73 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
   );
 }
 
-// ── Fill-with-AI popover — in-block instruction + row-count input (item 32; NO window.prompt) ──
-function GenAiMenu({ defaultCount = 5, busy, onRun }) {
+// ── AI loading overlay — the SAME "AI is working" dot field the editor uses (.pg-ai-think: small dots
+// blinking in shades of light blue / purple / white), centered on a subtle scrim over the table area. Shown
+// while a column AI-autofill (busyAI) or a Fill-with-AI generation is running. Positioned absolute; its parent
+// is position:relative so it covers ONLY the table region, never the whole page. ──
+function AiThinkOverlay({ label = 'Filling the table with AI…' }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        position: 'absolute', inset: 0, zIndex: 8,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'color-mix(in oklab, var(--canvas) 70%, transparent)',
+        borderRadius: 'inherit',
+      }}
+    >
+      <div className="pg-ai-think">
+        <span className="pg-ai-think__dots" aria-hidden="true">
+          {Array.from({ length: 8 }).map((_, i) => <span key={i} className="pg-ai-think__dot" style={{ animationDelay: `${i * 0.13}s` }} />)}
+        </span>
+        <span className="pg-ai-think__label">{label}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Fill-with-AI popover — a NEAT instruction card: eyebrow · instruction textarea · a labeled "Rows" input
+// row · a right-aligned Cancel/Generate button row (item 32; NO window.prompt). Rendered inside <Floating>,
+// which is this file's centralized outside-click + Escape "rule" every transient popup inherits. The card ALSO
+// carries its own document-mousedown + Escape dismissal (self-contained) — anchor-aware like Floating so
+// clicking the "Fill with AI" trigger toggles cleanly instead of closing-then-reopening. ──
+function GenAiMenu({ defaultCount = 5, onRun, onClose, anchorEl }) {
+  const cardRef = useRef(null);
   const [instruction, setInstruction] = useState('');
   const [count, setCount] = useState(defaultCount);
-  const submit = () => { if (!busy && instruction.trim()) onRun(instruction.trim(), count); };
+  const canRun = instruction.trim().length > 0;
+  const submit = () => { if (canRun) onRun(instruction.trim(), count); };
+  // outside-click → close + Escape → close, applied to this card directly. Excludes the trigger anchor so a
+  // click on "Fill with AI" is a clean toggle (a close-then-reopen flicker otherwise).
+  useEffect(() => {
+    if (!onClose) return undefined;
+    const onDown = (e) => { if (cardRef.current && !cardRef.current.contains(e.target) && !(anchorEl && anchorEl.contains(e.target))) onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [onClose, anchorEl]);
   return (
-    <div style={{ minWidth: 268, padding: 10 }}>
-      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>✦ Fill table with AI</div>
-      <textarea className="input" rows={2} autoFocus placeholder="Describe the rows to generate…" value={instruction}
+    <div ref={cardRef} style={{ width: 296, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="row gap1" style={{ alignItems: 'center' }}>
+        <Icon name="spark" size={13} />
+        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Generate rows with AI</span>
+      </div>
+      <textarea className="input" rows={3} autoFocus placeholder="Describe the rows to generate…" value={instruction}
         onChange={(e) => setInstruction(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
-        style={{ width: '100%', marginBottom: 8, fontSize: 'var(--t-sm)' }} />
-      <div className="row gap2" style={{ marginBottom: 10, alignItems: 'center' }}>
-        <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</span>
-        <input className="input" type="number" min={1} max={25} value={count} onChange={(e) => setCount(Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))))} style={{ width: 64, height: 28 }} />
+        style={{ width: '100%', resize: 'vertical', fontSize: 'var(--t-sm)', borderRadius: 'var(--r-sm)' }} />
+      <div className="row gap2 between" style={{ alignItems: 'center' }}>
+        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</label>
+        <input id="db-gen-rows" className="input" type="number" min={1} max={25} value={count}
+          onChange={(e) => setCount(Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))))}
+          style={{ width: 66, height: 28, borderRadius: 'var(--r-sm)' }} />
       </div>
-      <Button size="sm" variant="primary" disabled={busy || !instruction.trim()} onClick={submit}>{busy ? 'Generating…' : 'Generate'}</Button>
+      <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
+        <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button size="sm" variant="primary" icon="spark" disabled={!canRun} onClick={submit}>Generate</Button>
+      </div>
     </div>
   );
 }

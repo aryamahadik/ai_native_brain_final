@@ -442,13 +442,17 @@
 .pg-seltb input:focus, .pg-aigen input:focus, .piv-railpick input:focus, .pg-tag-dd input:focus,
 .pgp-menu input:focus { outline: none !important; box-shadow: none !important; }
 
-/* item 5 + 13 — the block gutter (+ / drag-grip): a 3×3 dot grip + a WIDER hover bridge so moving the
-   cursor from the block text out to the gutter keeps the handle revealed. The ::before pseudo is part of
-   the row box, so hovering it counts as .doc__row:hover. */
-.pg-gutter { gap: 0; }
-.pg-gutter-btn { width: 22px; height: 24px; border-radius: var(--r-sm); }
-.doc__row::before { content: ''; position: absolute; left: -50px; top: 0; bottom: 0; width: 50px; pointer-events: auto; }
-.doc__row .doc__handle { left: -48px; top: 0; align-items: flex-start; padding-top: 1px; }
+/* item 5 + 13 — the block gutter (+ / drag-grip): a 3×3 dot grip + a GENEROUS hover zone. The ::before
+   pseudo is part of the row box (so hovering it counts as .doc__row:hover) and it covers the WHOLE left
+   gutter (out to the editor's left pad) PLUS a few px above/below, so the +/grip reveals reliably even
+   when the cursor is near a block edge or in the small gap between two blocks. */
+.pg-gutter { gap: 1px; }
+.pg-gutter-btn { width: 24px; height: 26px; border-radius: var(--r-sm); }
+.doc__row::before { content: ''; position: absolute; left: -68px; top: -4px; bottom: -4px; width: 68px; pointer-events: auto; }
+.doc__row .doc__handle { left: -52px; top: 0; align-items: flex-start; padding-top: 0; }
+/* keep the grip a touch bigger + clearer on hover */
+.doc__row .doc__handle .pg-gutter-btn { color: var(--text-3); }
+.doc__row:hover .doc__handle .pg-gutter-btn { color: var(--text-2); }
 
 /* item 7 — borderless "Live" indicator (was a bordered chip) */
 .pg-live { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); font-weight: 600; color: var(--text-2); letter-spacing: .02em; }
@@ -460,11 +464,19 @@
 .pg-toggle-caret { flex: none; width: 20px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 0; border-radius: var(--r-sm); transition: transform var(--d1), background var(--d1); }
 .pg-toggle-caret:hover { background: var(--fill); color: var(--text); }
 
-/* item 21 — a real code block: mono font, editor-ish surface, small language tag */
-.pg-code { position: relative; margin: 8px 0; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--hairline); background: color-mix(in oklab, var(--canvas), var(--ink) 4%); }
-html[data-theme="dark"] .pg-code, :root[data-theme="dark"] .pg-code { background: color-mix(in oklab, var(--canvas), #000 24%); }
-.pg-code .doc-editable { font-family: var(--mono); font-size: 13px; line-height: 1.65; white-space: pre-wrap; color: var(--text); tab-size: 2; }
-.pg-code__lang { position: absolute; top: 6px; right: 10px; font-family: var(--mono); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); pointer-events: none; user-select: none; }
+/* item 21 + 6 — a real code block: a distinct code-editor surface (neutral, clearly not prose), a
+   monospace font, and a small language tag. Deliberately more contrast than the page so it reads as code. */
+.pg-code { position: relative; margin: 10px 0; padding: 14px 16px 13px; border-radius: var(--r);
+  border: 1px solid var(--hairline); background: #f4f5f7; }
+html[data-theme="dark"] .pg-code, :root[data-theme="dark"] .pg-code { background: #1b1d22; border-color: color-mix(in oklab, #ffffff 10%, transparent); }
+.pg-code .doc-editable, .pg-code .doc-editable[data-btype="code"] {
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; tab-size: 2;
+  color: #24292f; letter-spacing: -.01em;
+}
+html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-code .doc-editable { color: #d7dae0; }
+.pg-code .doc-editable:empty::before { color: color-mix(in oklab, currentColor 45%, transparent); }
+.pg-code__lang { position: absolute; top: 7px; right: 11px; font-family: ui-monospace, Menlo, monospace; font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); pointer-events: none; user-select: none; opacity: .8; }
 
 /* item 4 — the selection toolbar (turn-into · marks · link · color · align · comment · AI) */
 .pg-seltb { display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--over); border: 1px solid var(--border, var(--hairline)); border-radius: var(--r); box-shadow: var(--shadow-pop, 0 8px 28px rgba(0, 0, 0, .18)); font-size: var(--t-sm); }

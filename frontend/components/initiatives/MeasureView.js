@@ -18,7 +18,7 @@
 */
 
 import { useState, useRef } from 'react';
-import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
+import { lockMeasure, unlockMeasure, setMeasureStatus } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, EmptyState, Icon } from '@/components/atmos-ui';
 import { DataLink, hasDataFilter } from './dataLink';
@@ -469,21 +469,6 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
                   <OutcomeGraphCard active={s.metric} baseline={s.baseline} measure={{ snapshots: s.snapshots }} />
                 </div>
               ))}
-            </div>
-          )}
-
-          {/* take a reading — recomputes EVERY tracked metric ("update the baseline") — admins/managers only */}
-          {canAct && (
-            <div className="row gap2" style={{ margin: '14px 0' }}>
-              <Button icon="refresh" disabled={busy === 'read'}
-                onClick={() => run('read', async () => {
-                  const out = await takeMeasureReading(iid, { current: true });
-                  const n = (out?.readings || []).length;
-                  toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
-                  return out;
-                })}>
-                {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
-              </Button>
             </div>
           )}
 

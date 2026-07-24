@@ -33,13 +33,26 @@ export default function Floating({ anchor, className = '', role, zIndex = 250, g
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
     if (ro) ro.observe(el);
     window.addEventListener('resize', place);
+    // UNIVERSAL "click outside → close" for every Pages popover (item), plus Escape. A `ready` guard
+    // (180ms) means the OPENING interaction — the click that spawned this popover, or the caret being
+    // scrolled into view as the block re-focuses — can NEVER immediately dismiss it (the flicker bug).
+    let ready = false;
+    const readyT = setTimeout(() => { ready = true; }, 180);
+    const onDown = (e) => { if (ready && el && !el.contains(e.target) && dismissRef.current) dismissRef.current(); };
+    const onKey = (e) => { if (e.key === 'Escape' && dismissRef.current) { e.stopPropagation(); dismissRef.current(); } };
     // the anchor lives in a scrollable pane; once it scrolls away its captured coords are stale, so
-    // dismiss (capture phase: scroll doesn't bubble) — but ignore scrolls INSIDE the popover (the grid)
-    const onScroll = (e) => { if (!el.contains(e.target) && dismissRef.current) dismissRef.current(); };
+    // dismiss (capture phase: scroll doesn't bubble) — but ignore scrolls INSIDE the popover, and the
+    // open-time caret scroll (guarded by `ready`).
+    const onScroll = (e) => { if (ready && !el.contains(e.target) && dismissRef.current) dismissRef.current(); };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', onScroll, true);
     return () => {
+      clearTimeout(readyT);
       if (ro) ro.disconnect();
       window.removeEventListener('resize', place);
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', onScroll, true);
     };
   }, [anchor, gap]);

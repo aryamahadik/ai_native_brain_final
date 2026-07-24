@@ -104,11 +104,8 @@
 div.pgh-diff { padding: 3px 9px; margin: 2px -6px; transition: background .12s var(--ease, ease); }
 li.pgh-diff { padding: 1px 6px; }
 
+/* only TWO diff marks — green (added, incl. changed=new content) and red (removed). Nothing else tints. */
 .pgh-diff--added   { background: var(--success-weak); box-shadow: inset 2px 0 0 var(--success); }
-.pgh-diff--changed {
-  background: color-mix(in srgb, var(--success) 9%, transparent);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--success) 55%, var(--hairline));
-}
 .pgh-diff--removed {
   background: var(--danger-weak); box-shadow: inset 2px 0 0 var(--danger); color: var(--text-3);
   text-decoration: line-through;

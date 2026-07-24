@@ -80,21 +80,16 @@ def _resolve_connection_id(slug, connection_id):
     """
     if connection_id:
         return connection_id
+    # SOC 2: the SINGLE SQL-scoped, FAIL-CLOSED resolver (ingest.scope) — never the first-tenant or a
+    # legacy unowned row (both were cross-tenant reset hazards).
+    from . import scope
     try:
         from auth import context as _ctx
-        wid = _ctx.active_workspace_id()
+        wid, uid = _ctx.active_workspace_id(), _ctx.active_user()
     except Exception:
-        wid = None
-    rows = db.q("SELECT id, workspace_id FROM connections WHERE integration_slug = :s", {"s": slug})
-    if not rows:
-        return None
-    if wid is None:
-        return rows[0].get("id")
-    owned = [r for r in rows if r.get("workspace_id") == wid]
-    if owned:
-        return owned[0].get("id")
-    legacy = [r for r in rows if not r.get("workspace_id")]
-    return legacy[0].get("id") if legacy else None
+        wid = uid = None
+    conn = scope.first_connection(db.q, slug, wid, uid)
+    return conn.get("id") if conn else None
 
 
 def purge_integration(slug, connection_id=None):
@@ -132,9 +127,17 @@ def purge_integration(slug, connection_id=None):
     #    LEGACY global landing table; the backup `integration_raw` (the schema / source reference)
     #    is ALWAYS preserved. ──
     at = report["atmos"]
-    at["integration_raw_v2"] = _del(db.q, db.cmd, "integration_raw_v2", "integration = :s", {"s": slug})
-    at["signal_clean"] = _del(db.q, db.cmd, "signal_clean", "integration = :s", {"s": slug})
-    at["signal_dedup_index"] = _del(db.q, db.cmd, "signal_dedup_index", "integration = :s", {"s": slug})
+    # LEGACY global landing tables (pre-isolation). An unscoped `DELETE … WHERE integration = :s` on
+    # these SHARED atmos tables is cross-tenant, so only sweep them in a genuine single-tenant install
+    # (0-1 workspaces). In multi-tenant the authoritative delete is the per-workspace KG section above.
+    from . import scope
+    _ws_count, _ = scope._workspaces()
+    if _ws_count <= 1:
+        at["integration_raw_v2"] = _del(db.q, db.cmd, "integration_raw_v2", "integration = :s", {"s": slug})
+        at["signal_clean"] = _del(db.q, db.cmd, "signal_clean", "integration = :s", {"s": slug})
+        at["signal_dedup_index"] = _del(db.q, db.cmd, "signal_dedup_index", "integration = :s", {"s": slug})
+    else:
+        at["skipped_legacy_sweep"] = "multi-tenant: legacy atmos sweep skipped (cross-tenant safety)"
 
     # ── keep the connection, reset its cursors so the next Sync re-pulls everything ──────
     #    Scope the reset to the CALLER'S workspace connection row (P4): resetting the LIMIT-1

@@ -582,12 +582,13 @@ function SubpageBlock({ block, onOpenPage }) {
   );
 }
 
-// A compact 3×3 dot-grid drag grip (replaces the single dots icon) — small, so it matches the shortest
-// block's height, and reads clearly as a "grab to move" affordance.
+// A compact 3×3 dot-grid drag grip (replaces the single dots icon). The dots are EQUALLY spaced
+// horizontally and vertically (identical 2.5 gaps), small, so it reads as a clean "grab to move" grip.
 function DotGrid({ size = 11 }) {
+  const p = [1.5, 4, 6.5];   // same coordinates on both axes → equal H and V spacing
   return (
-    <svg width={size} height={size + 3} viewBox="0 0 8 11" aria-hidden="true" style={{ display: 'block' }}>
-      {[1.6, 5.5, 9.4].map((cy) => [1.5, 4, 6.5].map((cx) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="0.92" fill="currentColor" />))}
+    <svg width={size} height={size} viewBox="0 0 8 8" aria-hidden="true" style={{ display: 'block' }}>
+      {p.map((cy) => p.map((cx) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="0.9" fill="currentColor" />))}
     </svg>
   );
 }
@@ -732,8 +733,13 @@ function SelToolbar({ tb, block, onMark, onTurn, onColor, onAlign, onLink, onCom
   const cur = SEL_TURN.find((t) => t.type === type) || SEL_TURN[0];
   const aiActions = aiActionsFor(type);
   const B = (props) => <button type="button" className="pg-seltb__b" onMouseDown={(e) => e.preventDefault()} {...props} />;
+  // clamp to the viewport so the toolbar is NEVER cut off screen (top row / right edge)
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const tbTop = Math.min(Math.max(8, tb.top), vh - 46);
+  const tbLeft = Math.max(8, Math.min(tb.left, vw - 360));
   return (
-    <div className="pg-seltb" style={{ position: 'fixed', top: tb.top, left: tb.left, zIndex: 320 }} onMouseDown={(e) => e.preventDefault()}>
+    <div className="pg-seltb" style={{ position: 'fixed', top: tbTop, left: tbLeft, zIndex: 320 }} onMouseDown={(e) => e.preventDefault()}>
       <B className="pg-seltb__b pg-seltb__turn" title="Turn into" onClick={() => setSub((s) => (s === 'turn' ? null : 'turn'))}><span className="pg-seltb__ico">{cur.icon}</span>{cur.label}<span className="pg-seltb__caret">▾</span></B>
       <span className="pg-seltb__sep" />
       <B title="Bold (⌘B)" onClick={() => onMark('**')}><b>B</b></B>
@@ -1349,11 +1355,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (locked) return;
     setSlash(null);
     if (type === 'tag:initiatives') {                 // '/initiatives' → tag the WHOLE page to an initiative (a captured signal)
-      commit((prev) => prev.map((b) => (b.id === id ? { ...b, text: '' } : b)));   // wipe the typed "/initiatives"
       const el0 = blockEls.current.get(id);
-      const r0 = el0 ? el0.getBoundingClientRect() : null;
-      setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
-      if (openTagRef.current) openTagRef.current(r0 ? { top: r0.top, bottom: r0.bottom, left: r0.left, x: r0.left } : null);
+      const r0 = el0 ? caretRect(el0) : null;          // anchor the picker at the CARET (where the user is)
+      commit((prev) => prev.map((b) => (b.id === id ? { ...b, text: '' } : b)));   // wipe the typed "/initiatives" (repaint effect re-focuses)
+      if (openTagRef.current) openTagRef.current(r0);
       return;
     }
     onAction(id, 'turn', type);
@@ -1374,7 +1379,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const sel = window.getSelection(); if (!sel.rangeCount) { setTb(null); return; }
     const rect = sel.getRangeAt(0).getBoundingClientRect();
     const raw = (el.textContent || '').slice(r.start, r.end);
-    setTb({ id, el, top: rect.top - 46, left: Math.max(8, rect.left), start: r.start, end: r.end, text: raw });
+    setTb({ id, el, top: rect.top - 46, left: Math.max(8, rect.left), selTop: rect.top, start: r.start, end: r.end, text: raw });
   }, []);
   // apply an inline mark to the STORED selection range and keep it selected (marks can be chained even
   // after a submenu steals focus — we never re-read the live selection).
@@ -1398,7 +1403,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const onAlignSel = useCallback((align) => { if (!tb) return; onChange(tb.id, { align: align || undefined }); setTb(null); }, [tb, onChange]);
   const onCommentSel = useCallback(() => {
     if (!tb) return;
-    setCommentAnchor({ block_id: tb.id, quote: stripMarks(tb.text || '').slice(0, 600) });
+    setCommentAnchor({ block_id: tb.id, quote: stripMarks(tb.text || '').slice(0, 600), top: tb.selTop || null });
     setShowComments(true); setTb(null);
   }, [tb]);
   useEffect(() => { const h = () => { const ae = document.activeElement; if (ae && ae.closest && ae.closest('.pg-seltb')) return; const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);

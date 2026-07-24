@@ -314,22 +314,20 @@ def _resolve_connection(slug, connection_id=None):
     claimed only by the single-workspace migration, never used as a scoped fallback. Mirrors the
     API route's `_connection_for` scoping."""
     if connection_id:
+        # explicit pin — the caller (scoped API route or the auto-sync worker, which validates the
+        # workspace itself) is responsible for having resolved a tenant-owned row.
         rows = db.q("SELECT FROM connections WHERE id = :cid LIMIT 1", {"cid": connection_id})
         return rows[0] if rows else None
-    rows = db.q("SELECT FROM connections WHERE integration_slug = :s", {"s": slug})
-    if not rows:
-        return None
+    # No pin → the SINGLE SQL-scoped, FAIL-CLOSED resolver (ingest.scope): never an arbitrary
+    # cross-tenant row. An unscoped multi-tenant resolve returns None (no credential loaded, no data
+    # pulled) rather than another tenant's stored credential.
+    from . import scope
     try:
         from auth import context as _ctx
-        wid = _ctx.active_workspace_id()
+        wid, uid = _ctx.active_workspace_id(), _ctx.active_user()
     except Exception:
-        wid = None
-    if wid is None:
-        return rows[0]
-    owned = [r for r in rows if r.get("workspace_id") == wid]
-    if owned:
-        return owned[0]
-    return None
+        wid = uid = None
+    return scope.first_connection(db.q, slug, wid, uid)
 
 
 def _load_integration_auth(slug, conn=None):
@@ -342,7 +340,29 @@ def _load_integration_auth(slug, conn=None):
     if conn is None:
         conn = _resolve_connection(slug)
     creds = _jload(conn.get("auth_config"), {}) if conn else {}
-    return integ, _decrypt_creds(creds or {})
+    dec = _decrypt_creds(creds or {})
+    if dec and conn:
+        _audit_credential_use(slug, conn)   # SOC 2: log the credential ACCESS, not just lifecycle
+    return integ, dec
+
+
+def _audit_credential_use(slug, conn):
+    """SOC 2 credential-access audit: record each time a stored integration secret is DECRYPTED for a
+    live fetch, scoped to the connection's workspace. Best-effort — never raises into the sync path."""
+    try:
+        from activity import store as _act_store
+        _act_store.record(
+            "integration.credential_used", title=f"{_slug_label_safe(slug)} credential used",
+            detail="Stored credential decrypted for a live sync", category="security",
+            target_type="integration", target_id=slug,
+            meta={"connection_id": conn.get("id"), "workspace_id": conn.get("workspace_id")},
+            workspace_id=conn.get("workspace_id"))
+    except Exception:
+        pass
+
+
+def _slug_label_safe(slug):
+    return (slug or "").replace("_", " ").replace("-", " ").strip().title() or slug
 
 
 def _ensure_source_snapshot(slug):

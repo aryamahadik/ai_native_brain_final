@@ -570,7 +570,7 @@
    [ rail | editor ]. The rail must NOT rise over the (now non-existent) bar: the -topbar-h pull left it
    overlapping the shell top and clipped its head. It sits in normal flow at the card's full height, and
    the inner editor <main> is a plain scroll column (NOT a second bordered card). */
-.app[data-route="pages"] .main{ overflow:hidden; }               /* the card owns the split; panes scroll inside */
+.app[data-route="pages"] .main{ overflow:hidden; margin-left:var(--frame-pad); } /* the card owns the split; panes scroll inside; +left gap so it doesn't touch the master panel */
 .app[data-route="pages"] .split{ flex:1; min-height:0; overflow:hidden; }
 .app[data-route="pages"] .subnav--pages{ margin-top:0; height:100%; }
 .app[data-route="pages"] .split > .main{

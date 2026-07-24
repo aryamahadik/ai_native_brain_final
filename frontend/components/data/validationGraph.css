@@ -176,3 +176,13 @@
 .data-mchip--warn .data-mv { color: var(--warn); }
 .data-mchip--bad  { border-color: color-mix(in srgb, var(--danger) 28%, transparent);  background: color-mix(in srgb, var(--danger) 9%, transparent); }
 .data-mchip--bad  .data-mv { color: var(--danger); }
+
+/* ── Data → Validation graph: "Max nodes" control (GraphNodeLimit.js) ──────────
+   A preset/All Select with an inline Custom number input that appears in-place. */
+.dg-limit { display: inline-flex; align-items: center; gap: 6px; }
+.dg-limit__custom { display: inline-flex; align-items: center; gap: 6px; }
+.dg-limit__input { width: 92px; }
+/* the number spinner arrows add width + visual noise in a dense toolbar — drop them */
+.dg-limit__input::-webkit-outer-spin-button,
+.dg-limit__input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.dg-limit__input { -moz-appearance: textfield; appearance: textfield; }

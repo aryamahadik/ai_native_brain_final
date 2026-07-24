@@ -10,6 +10,7 @@ import {
   Button, IconButton, Chip, Select, Icon, Drawer, Spinner, EmptyState, useMenu, SegmentedControl,
 } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
+import GraphNodeLimit from './GraphNodeLimit';
 import { exportMenuItems, columnsFromRows } from '@/lib/tableExport';
 
 const DataGraphView = dynamic(() => import('./DataGraphView'), {
@@ -148,7 +149,11 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [graphLimit, setGraphLimit] = useState(2000);
+  // "Max nodes" for the graph. mode='all' draws the whole corpus (backend GRAPH_MAX_NODES is the
+  // only ceiling); mode='fixed' draws `graphLimitFixed`. Default 5,000 = parity with the old
+  // effective cap, so the default graph is unchanged — but "All" and presets/custom now exceed it.
+  const [graphLimitMode, setGraphLimitMode] = useState('fixed');
+  const [graphLimitFixed, setGraphLimitFixed] = useState(5000);
 
   const [scraped, setScraped] = useState(null);
   const [scrapedLoading, setScrapedLoading] = useState(false);
@@ -326,9 +331,11 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   // live and after it is persisted into the KG.
   const scrapedCount = scraped?.item_count ?? scraped?.itemCount ?? scraped?.items?.length ?? 0;
 
-  useEffect(() => {
-    if (nodesTotal > 0) setGraphLimit((prev) => (prev <= 2000 ? nodesTotal : prev));
-  }, [nodesTotal]);
+  // Effective node cap sent to the graph. 'fixed' = the chosen preset / custom number. 'all' sends
+  // a number ABOVE the backend GRAPH_MAX_NODES ceiling (100k) so the BACKEND is the single source of
+  // truth for the real limit — and "All" fetches the full corpus even before the (slow) facets query
+  // has resolved nodesTotal, instead of momentarily under-fetching to the interim fallback.
+  const graphLimit = graphLimitMode === 'all' ? 100000 : graphLimitFixed;
 
   useEffect(() => {
     if (sectionTab === 'nodes') {
@@ -492,6 +499,18 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                 )}
                 {sectionTab === 'scrapes' && (
                   <Button icon={scrapedLoading ? <Spinner size={13} /> : 'refresh'} onClick={loadScraped} disabled={scrapedLoading}>Refresh</Button>
+                )}
+                {/* Graph only: how many nodes to draw — All (full corpus) / preset / custom. */}
+                {isGraphView && (
+                  <GraphNodeLimit
+                    nodesTotal={nodesTotal}
+                    mode={graphLimitMode}
+                    fixed={graphLimitFixed}
+                    onChange={(m, n) => {
+                      if (m === 'all') { setGraphLimitMode('all'); }
+                      else { setGraphLimitMode('fixed'); setGraphLimitFixed(n); }
+                    }}
+                  />
                 )}
                 <SectionFilter
                   ariaLabel="Filter data"

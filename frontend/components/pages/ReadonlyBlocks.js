@@ -3,9 +3,9 @@
 /* ReadonlyBlocks — a compact, read-only renderer for the flat `{id, type, text, …}` block array.
    Extracted from the initiatives FilesView `Blocks` renderer so a version-history preview looks like
    the real page. Optional `diffStatus(block) → 'same'|'added'|'changed'|'removed'` marks each block for
-   a Word-like diff: 'added' = green wash + green left-bar, 'changed' = soft green (new content),
-   'removed' = red wash + strikethrough, 'same' = normal. The diff CSS lives in pageHistory.css (the
-   only caller that passes diffStatus imports it); a caller that omits diffStatus renders plainly. */
+   a Word-like diff with only TWO colors: 'added' AND 'changed' both = green wash + green left-bar (new
+   content), 'removed' = red wash + strikethrough, 'same' = normal. The diff CSS lives in pageHistory.css
+   (the only caller that passes diffStatus imports it); a caller that omits diffStatus renders plainly. */
 
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
@@ -29,11 +29,12 @@ function inline(text) {
   return parts;
 }
 
-// fresh diff classes (styled in pageHistory.css). 'changed'/'removed' KEYS are preserved for any
-// existing caller; 'added' is new. `same` (and an unknown status) → no class → plain render.
+// fresh diff classes (styled in pageHistory.css). Only TWO highlights ever appear: green (added) and
+// red (removed). 'changed' is new content → mapped to the SAME green as 'added' (no third color).
+// `same` (and an unknown status) → no class → plain render.
 const DIFF_CLASS = {
   added: 'pgh-diff pgh-diff--added',
-  changed: 'pgh-diff pgh-diff--changed',
+  changed: 'pgh-diff pgh-diff--added',
   removed: 'pgh-diff pgh-diff--removed',
   same: '',
 };

@@ -1,9 +1,18 @@
 'use client';
 
-/* PageComments — a slide-in right panel: discussion comments on a page (page-level, per-block,
-   and per-PASSAGE), plus the page's backlinks ("Linked from"). Add / resolve / delete.
+/* PageComments — a NON-MODAL slide-in right panel: discussion comments on a page (page-level,
+   per-block, and per-PASSAGE), plus the page's backlinks ("Linked from"). Add / resolve / delete.
 
-   Redesigned to the Activity-log editorial aesthetic (components/activity/ActivityLog.js): a quiet
+   NON-MODAL by design: opening comments never dims or blocks the editor (there is no scrim). The
+   user keeps selecting text in the editor to add more anchored comments while the panel stays open.
+   The panel closes ONLY via the header ✕ or Escape (no click-outside-to-close).
+
+   ANCHORED COMPOSE: when the `anchor` prop is set ({ block_id, quote, top }), a small floating
+   compose card appears to the LEFT of the panel, vertically aligned to the selected line's row
+   (Google-Docs style, clamped on-screen). When there is no anchor, the normal bottom dock composes
+   a general comment.
+
+   Styled to the Activity-log editorial aesthetic (components/activity/ActivityLog.js): a quiet
    monochrome feed — a thin thread rail behind small avatars, an "<Author> · time" line, muted body,
    and an optional quoted passage the comment refers to. See pageComments.css. */
 import './pageComments.css';
@@ -24,33 +33,49 @@ function rel(ts) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+const autosize = (el) => { if (!el) return; el.style.height = 'auto'; el.style.height = `${Math.min(132, el.scrollHeight)}px`; };
+// find "@query" immediately before the caret → the payload the MentionMenu positions from
+function detectMention(el) {
+  const v = el.value; const caret = el.selectionStart;
+  const m = v.slice(0, caret).match(/(?:^|\s)@([\p{L}\p{N}_.'-]*)$/u);
+  if (!m) return null;
+  const r = el.getBoundingClientRect();
+  return { q: m[1], at: caret, start: caret - m[1].length - 1, rect: { bottom: r.top, left: r.left } };
+}
+
 export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor }) {
   const [comments, setComments] = useState(null);
   const [backlinks, setBacklinks] = useState([]);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState('');          // bottom dock (general) compose
+  const [aDraft, setADraft] = useState('');         // anchored (per-passage) compose
+  const [pending, setPending] = useState(null);     // { block_id, quote, top } — anchored compose target
   const [busy, setBusy] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
   const [mention, setMention] = useState(null);
-  // the passage the user selected in the editor and is about to comment on (from the `anchor` prop)
-  const [pendingQuote, setPendingQuote] = useState('');
-  const [pendingBlock, setPendingBlock] = useState('');
-  const taRef = useRef(null);
+  const taRef = useRef(null);   // bottom dock textarea
+  const aRef = useRef(null);    // anchored card textarea
 
-  // detect "@query" before the caret in the comment box → open the member picker
+  // typing in the bottom dock
   const onDraftChange = (e) => {
-    const v = e.target.value;
-    setDraft(v); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(132, e.target.scrollHeight)}px`;
-    const caret = e.target.selectionStart;
-    const m = v.slice(0, caret).match(/(?:^|\s)@([\p{L}\p{N}_.'-]*)$/u);
-    if (m) { const r = e.target.getBoundingClientRect(); setMention({ q: m[1], at: caret, start: caret - m[1].length - 1, rect: { bottom: r.top, left: r.left } }); }
-    else setMention(null);
+    setDraft(e.target.value); autosize(e.target);
+    const mm = detectMention(e.target); setMention(mm ? { ...mm, field: 'dock' } : null);
+  };
+  // typing in the anchored card
+  const onADraftChange = (e) => {
+    setADraft(e.target.value); autosize(e.target);
+    const mm = detectMention(e.target); setMention(mm ? { ...mm, field: 'anchor' } : null);
   };
   const pickMention = (member) => {
     const mm = mention;   // read from closure — never mutate inside a setState updater (StrictMode double-invokes)
     if (mm) {
       const ins = `@${member.name} `;
-      setDraft((d) => d.slice(0, mm.start) + ins + d.slice(mm.at));
-      setTimeout(() => taRef.current && taRef.current.focus(), 0);
+      if (mm.field === 'anchor') {
+        setADraft((d) => d.slice(0, mm.start) + ins + d.slice(mm.at));
+        setTimeout(() => aRef.current && aRef.current.focus(), 0);
+      } else {
+        setDraft((d) => d.slice(0, mm.start) + ins + d.slice(mm.at));
+        setTimeout(() => taRef.current && taRef.current.focus(), 0);
+      }
     }
     setMention(null);
   };
@@ -62,17 +87,17 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     return () => { live = false; };
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A new selection arrived from the editor → enter "comment on this passage" mode: pin the quoted
-  // snippet above the composer and focus the box so the user can just type.
+  // A new selection arrived from the editor → open the anchored compose card at that row and focus it.
   useEffect(() => {
     if (anchor && anchor.quote) {
-      setPendingQuote(anchor.quote);
-      setPendingBlock(anchor.block_id || '');
-      setTimeout(() => taRef.current && taRef.current.focus(), 0);
+      setPending({ block_id: anchor.block_id || '', quote: anchor.quote, top: anchor.top ?? null });
+      setADraft('');
+      setTimeout(() => aRef.current && aRef.current.focus(), 0);
     }
   }, [anchor]);
 
-  // Esc closes the panel (or the mention picker first, if it's open).
+  // Esc closes the mention picker first if open, else closes the panel. (Cancel the anchored card
+  // with its own ✕ — a non-modal panel keeps the editor selectable.)
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
@@ -86,20 +111,34 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
   // report the unresolved count to the parent AFTER render (never inside a setState updater)
   useEffect(() => { if (comments && onCount) onCount(comments.filter((x) => !x.resolved).length); }, [comments]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // add a general (bottom-dock) comment
   const add = async () => {
     const t = draft.trim(); if (!t || busy) return;
     setBusy(true);
-    const q = pendingQuote; const bid = pendingBlock;
+    try {
+      const c = await addComment(pid, t, '', '');
+      setComments((prev) => [...(prev || []), c]);
+      setDraft('');
+      if (taRef.current) taRef.current.style.height = 'auto';
+    } catch (e) { toast(e.message || 'Could not add comment', { type: 'error' }); }
+    setBusy(false);
+  };
+  // add an anchored (per-passage) comment
+  const addAnchored = async () => {
+    const t = aDraft.trim(); if (!t || busy || !pending) return;
+    setBusy(true);
+    const bid = pending.block_id; const q = pending.quote;
     try {
       const c = await addComment(pid, t, bid || '', q || '');
       // optimistic merge so the anchored passage renders instantly even if the payload lags
       const row = { ...c, anchor_quote: c?.anchor_quote ?? (q || ''), block_id: c?.block_id ?? (bid || '') };
       setComments((prev) => [...(prev || []), row]);
-      setDraft(''); setPendingQuote(''); setPendingBlock('');
-      if (taRef.current) taRef.current.style.height = 'auto';
+      setADraft(''); setPending(null);
     } catch (e) { toast(e.message || 'Could not add comment', { type: 'error' }); }
     setBusy(false);
   };
+  const cancelAnchored = () => { setPending(null); setADraft(''); if (mention && mention.field === 'anchor') setMention(null); };
+
   const toggleResolve = async (c) => {
     setComments((prev) => (prev || []).map((x) => (x.id === c.id ? { ...x, resolved: !x.resolved } : x)));
     try { await updateComment(c.id, { resolved: !c.resolved }); } catch { /* revert on next load */ }
@@ -108,7 +147,6 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     setComments((prev) => (prev || []).filter((x) => x.id !== c.id));
     try { await deleteComment(c.id); } catch { /* keep */ }
   };
-  const clearPending = () => { setPendingQuote(''); setPendingBlock(''); };
 
   const all = comments || [];
   const visible = all.filter((c) => showResolved || !c.resolved);
@@ -146,14 +184,17 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     </div>
   );
 
-  // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`),
-  // which would otherwise push its right edge (the close button) off-screen (same fix as Floating.js).
-  return createPortal(
-    <div className="atmos-ui">
-      {/* click-outside scrim — closes the panel */}
-      <div aria-hidden="true" className="pc-scrim" onClick={onClose} />
+  // the anchored card's vertical position — pin it to the selected line's viewport row, clamped
+  // so the whole card stays on-screen; if the selection carried no `top`, sit it below the header.
+  const anchoredTop = pending && pending.top != null ? Math.round(pending.top) : 92;
+  const anchoredStyle = { top: `clamp(12px, ${anchoredTop}px, calc(100vh - 224px))` };
 
-      <aside role="dialog" aria-modal="true" aria-label="Comments" className="pc-panel">
+  // Portal to <body> so the panel + card escape the editor's zoomed `.app` ancestor (app.css
+  // `.app{zoom:…}`), which would otherwise push their edges off-screen (same fix as Floating.js).
+  // NOTE: there is deliberately NO scrim — the panel is non-modal and the editor stays interactive.
+  return createPortal(
+    <div className="atmos-ui pc-root">
+      <aside aria-label="Comments" className="pc-panel">
         <div className="pc-head">
           <span className="pc-head-title">Comments</span>
           {unresolvedCount > 0 ? <span className="pc-count">{unresolvedCount}</span> : null}
@@ -171,7 +212,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
               <span className="pc-empty-ico"><Icon name="inbox" size={22} /></span>
               <div className="pc-empty-t">
                 {all.length === 0
-                  ? 'No comments yet. Select a passage or start the discussion below.'
+                  ? 'No comments yet. Select a passage in the editor to comment on it, or start the discussion below.'
                   : 'No open comments. Everything here is resolved.'}
               </div>
             </div>
@@ -202,25 +243,14 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
           ) : null}
         </div>
 
+        {/* bottom dock — a general (un-anchored) comment */}
         <div className="pc-dock">
-          {pendingQuote ? (
-            <div className="pc-pending">
-              <div className="pc-pending-body">
-                <span className="pc-pending-label">Commenting on</span>
-                <div className="pc-pending-q" title={pendingQuote}>“{pendingQuote}”</div>
-              </div>
-              <button type="button" className="pc-pending-x" onClick={clearPending} aria-label="Clear selected passage" title="Clear passage">
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          ) : null}
-
           <div className="pc-composer">
             <textarea
               ref={taRef}
               className="pc-ta"
               value={draft}
-              placeholder={pendingQuote ? 'Comment on this passage… (@ to mention)' : 'Add a comment… (@ to mention)'}
+              placeholder="Add a comment… (@ to mention)"
               rows={1}
               onChange={onDraftChange}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
@@ -230,9 +260,38 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
             </Button>
           </div>
         </div>
-
-        {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
       </aside>
+
+      {/* anchored compose — floats just left of the panel, aligned to the selected line's row */}
+      {pending ? (
+        <div className="pc-anchored" style={anchoredStyle} role="dialog" aria-label="Comment on selection">
+          <div className="pc-anchored-head">
+            <span className="pc-anchored-label">Commenting on</span>
+            <button type="button" className="pc-anchored-x" onClick={cancelAnchored} aria-label="Cancel comment" title="Cancel">
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+          <div className="pc-anchored-q" title={pending.quote}>{pending.quote}</div>
+          <textarea
+            ref={aRef}
+            className="pc-ta pc-anchored-ta"
+            value={aDraft}
+            placeholder="Add your comment… (@ to mention)"
+            rows={2}
+            autoFocus
+            onChange={onADraftChange}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addAnchored(); } }}
+          />
+          <div className="pc-anchored-foot">
+            <button type="button" className="pc-anchored-cancel" onClick={cancelAnchored}>Cancel</button>
+            <Button className="pc-send" variant="accent" size="sm" onClick={addAnchored} disabled={!aDraft.trim() || busy}>
+              {busy ? '…' : 'Comment'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
     </div>,
     document.body
   );

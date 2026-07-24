@@ -1,17 +1,18 @@
-/* pageComments.css — the Pages "Comments" slide-in panel, restyled to the Activity-log
+/* pageComments.css — the Pages "Comments" NON-MODAL slide-in panel, styled to the Activity-log
    editorial aesthetic: a quiet monochrome feed (thin thread rail, small avatar, "<Author>"
    line + relative time on the right, muted body), plus per-passage quoted anchors. Tokens-only,
    subtle radii (--r / --r-sm), the ONE accent (orange) reserved for the passage bar + CTA.
-   Works in light + dark (every colour is a token that swaps). Scoped under `.pc-*`. */
+   Works in light + dark (every colour is a token that swaps). Scoped under `.pc-*`.
 
-/* ── scrim + panel shell ─────────────────────────────────────────────────── */
-.pc-scrim {
-  position: fixed; inset: 0; z-index: 59;
-  background: var(--scrim, rgba(0, 0, 0, .28));
-}
+   NON-MODAL: there is NO scrim — the panel never dims or blocks the editor, so the user can keep
+   selecting text to add anchored comments while it's open. The anchored compose card floats just
+   left of the panel, aligned to the selected line's row. */
+
+/* ── portal root + panel shell ───────────────────────────────────────────── */
+.pc-root { --pc-w: 352px; --pc-gap: 14px; }
 .pc-panel {
   position: fixed; top: 0; right: 0; bottom: 0;
-  width: 352px; max-width: 96vw; z-index: 60;
+  width: var(--pc-w); max-width: 96vw; z-index: 60;
   display: flex; flex-direction: column;
   background: var(--canvas);
   border-left: 1px solid var(--hairline);
@@ -107,26 +108,32 @@
   white-space: pre-wrap; word-break: break-word;
 }
 
-/* per-comment actions — quiet, lift on row hover */
+/* per-comment actions — the "Done" (resolve) action is clear + always visible; delete is subtle */
 .pc-actions {
-  display: flex; align-items: center; gap: 4px;
-  margin-top: 7px; margin-left: -4px;
-  opacity: .55; transition: opacity var(--d1, .12s) var(--ease, ease);
+  display: flex; align-items: center; gap: 5px;
+  margin-top: 8px; margin-left: -8px;
 }
-.pc-item:hover .pc-actions, .pc-item:focus-within .pc-actions { opacity: 1; }
 .pc-act {
   display: inline-flex; align-items: center; gap: 5px;
-  height: 24px; padding: 0 8px;
+  height: 25px; padding: 0 9px;
   border: 0; background: none; cursor: pointer;
   font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-2);
   border-radius: var(--r-sm);
   transition: background var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease);
 }
-.pc-act:hover { background: var(--over); color: var(--text); }
-.pc-act--done:hover { color: var(--success); }
-.pc-act--del { padding: 0 7px; }
-.pc-act--del:hover { color: var(--danger); }
 .pc-act svg { flex: none; }
+/* Done — a clear, always-visible chip that resolves the comment */
+.pc-act--done {
+  border: 1px solid var(--hairline); background: var(--over);
+}
+.pc-act--done:hover { color: var(--success); border-color: color-mix(in oklab, var(--success) 40%, var(--hairline)); }
+/* Reopen (a resolved comment's action) reads quieter */
+.pc-item--resolved .pc-act--done { background: none; border-color: transparent; }
+.pc-item--resolved .pc-act--done:hover { color: var(--text); background: var(--over); border-color: var(--hairline); }
+/* Delete — subtle, lifts on row hover, danger on its own hover */
+.pc-act--del { padding: 0 7px; opacity: .5; transition: opacity var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease); }
+.pc-item:hover .pc-act--del, .pc-item:focus-within .pc-act--del { opacity: 1; }
+.pc-act--del:hover { color: var(--danger); background: var(--over); }
 
 /* show / hide resolved toggle */
 .pc-resolved-toggle {
@@ -161,38 +168,13 @@
 }
 .pc-link svg { flex: none; color: var(--text-3); }
 
-/* ── compose dock ────────────────────────────────────────────────────────── */
+/* ── compose dock (general, un-anchored comment) ─────────────────────────── */
 .pc-dock {
   flex: none; position: relative;
   padding: 12px 16px 14px;
   border-top: 1px solid var(--hairline);
   background: var(--canvas);
 }
-/* pending passage snippet — the selection you're about to comment on */
-.pc-pending {
-  display: flex; align-items: flex-start; gap: 8px;
-  margin-bottom: 9px; padding: 8px 8px 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--accent-weak);
-  border: 1px solid var(--accent-line);
-}
-.pc-pending-body { flex: 1; min-width: 0; }
-.pc-pending-label {
-  display: block; font-size: var(--t-micro, 9.5px); font-weight: 600;
-  text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin-bottom: 3px;
-}
-.pc-pending-q {
-  font-size: var(--t-xs); line-height: 1.45; color: var(--text-2); font-style: italic;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.pc-pending-x {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; margin: -2px -2px 0 0;
-  border: 0; background: none; cursor: pointer; color: var(--text-3);
-  border-radius: var(--r-sm);
-}
-.pc-pending-x:hover { color: var(--text); background: color-mix(in oklab, var(--accent) 12%, transparent); }
-
 .pc-composer { display: flex; align-items: flex-end; gap: 8px; }
 .pc-ta {
   flex: 1; min-width: 0;
@@ -209,3 +191,60 @@
   box-shadow: 0 0 0 3px var(--accent-weak);
 }
 .pc-send { flex: none; }
+
+/* ── anchored compose card (floats left of the panel, aligned to the selected row) ─── */
+.pc-anchored {
+  position: fixed; z-index: 61;
+  right: calc(var(--pc-w) + var(--pc-gap));
+  width: 320px;
+  max-width: min(340px, calc(100vw - var(--pc-w) - (var(--pc-gap) * 2)));
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 13px 13px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r);
+  box-shadow: 0 14px 40px -14px rgba(20, 15, 8, .34), 0 2px 8px -3px rgba(20, 15, 8, .16);
+  animation: pc-pop .16s var(--ease, cubic-bezier(.22, .61, .36, 1));
+}
+@keyframes pc-pop { from { transform: translateY(4px) scale(.985); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.pc-anchored-head { display: flex; align-items: center; gap: 8px; }
+.pc-anchored-label {
+  flex: 1; min-width: 0;
+  font-size: var(--t-micro, 9.5px); font-weight: 600;
+  text-transform: uppercase; letter-spacing: .08em; color: var(--accent);
+}
+.pc-anchored-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin: -2px -3px -2px 0;
+  border: 0; background: none; cursor: pointer; color: var(--text-3);
+  border-radius: var(--r-sm);
+  transition: color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease);
+}
+.pc-anchored-x:hover { color: var(--text); background: var(--over); }
+
+/* the quoted passage this comment is anchored to — small, italic, accent left-bar */
+.pc-anchored-q {
+  padding: 3px 0 3px 10px;
+  border-left: 2px solid var(--accent-line);
+  color: var(--text-2); font-size: var(--t-xs); line-height: 1.5; font-style: italic;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pc-anchored-ta { min-height: 56px; }
+
+.pc-anchored-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.pc-anchored-cancel {
+  border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-3);
+  padding: 4px 6px; border-radius: var(--r-sm);
+  transition: color var(--d1, .12s) var(--ease, ease);
+}
+.pc-anchored-cancel:hover { color: var(--text-2); }
+
+/* on a narrow viewport there's no room to the left of the panel — dock the card near the panel edge */
+@media (max-width: 720px) {
+  .pc-anchored {
+    right: 8px; left: auto; top: auto !important; bottom: calc(var(--pc-gap) + 62px);
+    width: min(320px, calc(96vw - 16px)); max-width: none;
+  }
+}

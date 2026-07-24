@@ -2,9 +2,21 @@
 
 /* Notion-style single-page export — Markdown (.md), HTML (.html), and PDF (browser print-to-PDF).
    100% CLIENT-SIDE (zero server cost): it walks the page's block array (already in memory in the editor)
-   and serializes it. Inline text is ALREADY stored as markdown marks (**bold** *italic* `code`
-   [txt](url)), so Markdown export is near-passthrough; HTML converts those marks to tags. PDF reuses the
-   HTML in a hidden iframe + window.print() — exactly Notion's "Print → Save as PDF", no Chromium/infra. */
+   and serializes it.
+
+   The HTML export is a FAITHFUL, self-contained snapshot of the rendered page: it embeds a <style> block
+   whose values are the app's real design tokens (tokens.css) HARDCODED to concrete light-theme values, so
+   the file renders identically WITHOUT the app — a centered Notion-width document column, the icon + title
+   at the top, an optional cover, and every block type (paragraph · heading 1/2/3 · lists · to-do · toggle ·
+   quote · callout · code · divider · image · bookmark · table · database · equation · TOC · storage/subpage/
+   embed/initiative reference cards) styled to match how PageEditor + pages.css/views.css draw it on screen.
+   Inline marks (**bold** *italic* `code` ~~strike~~ [t](u)) are rendered with the SAME regex the editor's
+   mentionRender uses, as real <strong>/<em>/<code>/<s>/<a>. Per-block color/background/align/depth honoured.
+
+   PDF == HTML == the page: exportPagePdf writes the IDENTICAL blocksToHtml() document into a hidden iframe
+   and calls print(). The embedded @media-print rules (A4/Letter @page margins, print-color-adjust:exact so
+   backgrounds/colours survive, page-break-inside:avoid on cards/tables) are the ONLY thing that differs, and
+   they only tune paging — so "Save as PDF" reproduces exactly what the HTML file (and the screen) shows. */
 
 import { downloadBlob } from '@/lib/tableExport';
 
@@ -16,30 +28,82 @@ function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-
-// inline markdown → HTML (order matters: code first so ** inside `code` isn't parsed)
-function inlineToHtml(s) {
-  let t = esc(s || '');
-  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
-  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, txt, url) => `<a href="${esc(url)}" target="_blank" rel="noreferrer">${txt}</a>`);
+// strip inline markdown markers (for TOC labels / bookmark host fallbacks) → plain visible text
+function stripMarks(s) {
+  let t = String(s == null ? '' : s);
+  t = t.replace(/\[([^\]\n]+?)\]\(([^)\s\n]+?)\)/g, '$1');   // [txt](url) → txt
+  t = t.replace(/\*\*([^\n*]+?)\*\*/g, '$1').replace(/~~([^\n~]+?)~~/g, '$1')
+       .replace(/`([^\n`]+?)`/g, '$1').replace(/\*([^\n*]+?)\*/g, '$1');
   return t;
 }
 
+// ── per-block colour / background / alignment (mirrors PageEditor: COLOR_HEX text colour on the text
+//    island, BG_HEX tint on the block body, align on the body). BG tints are the concrete rgba equivalents
+//    of the app's color-mix(in oklab, <hex> ~15%, transparent). ────────────────────────────────────────
+const COLOR_HEX = {
+  gray: '#8a8478', brown: '#9b6b43', red: '#c0492b', orange: '#b8742f', yellow: '#b8862f',
+  green: '#2f9e6b', blue: '#3b7dd8', purple: '#7a5bd8', pink: '#c0568f',
+};
+const BG_TINT = {
+  gray: 'rgba(138,132,120,.15)', brown: 'rgba(155,107,67,.15)', red: 'rgba(192,73,43,.14)',
+  orange: 'rgba(184,116,47,.15)', yellow: 'rgba(184,134,47,.16)', green: 'rgba(47,158,107,.15)',
+  blue: 'rgba(59,125,216,.14)', purple: 'rgba(122,91,216,.14)', pink: 'rgba(192,86,143,.14)',
+};
+
+// ── INLINE MARKS → HTML — the SAME priority/regex as mentionRender.marksHtml (bold › strike › code ›
+//    italic › link). An incomplete pair stays literal (matches nothing), exactly like the editor. Plain
+//    segments + each mark's inner text are HTML-escaped; marks never nest (the editor's regex forbids it).
+//    @mentions are stored in the raw text as literal "@Name" and render as that literal text here (the
+//    export has no member roster to resolve chips), which is character-for-character the on-screen text. ──
+const MARK_RE = /(\*\*([^\n*]+?)\*\*)|(~~([^\n~]+?)~~)|(`([^\n`]+?)`)|(\*([^\n*]+?)\*)|(\[([^\]\n]+?)\]\(([^)\s\n]+?)\))/g;
+function inlineToHtml(s) {
+  const t = String(s == null ? '' : s);
+  let out = ''; let last = 0; let m;
+  MARK_RE.lastIndex = 0;
+  while ((m = MARK_RE.exec(t))) {
+    if (m.index > last) out += esc(t.slice(last, m.index));
+    if (m[1] != null) out += `<strong>${esc(m[2])}</strong>`;
+    else if (m[3] != null) out += `<s>${esc(m[4])}</s>`;
+    else if (m[5] != null) out += `<code>${esc(m[6])}</code>`;
+    else if (m[7] != null) out += `<em>${esc(m[8])}</em>`;
+    else if (m[9] != null) out += `<a href="${esc(m[11])}" target="_blank" rel="noreferrer">${esc(m[10])}</a>`;
+    last = m.index + m[0].length;
+  }
+  if (last < t.length) out += esc(t.slice(last));
+  return out;
+}
+
+// ── shared value helpers ───────────────────────────────────────────────────────
+const SRC_LABEL = {
+  recording: 'Recording', initiative: 'Initiative', report: 'Report', chat: 'Chat',
+  page: 'Page', scrape: 'Web scrape', upload: 'Upload',
+};
+function fmtBytes(n) {
+  n = Number(n || 0);
+  if (n <= 0) return '';
+  const u = ['B', 'KB', 'MB', 'GB']; const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const v = n / Math.pow(1024, i);
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
+}
+function fmtDate(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  return Number.isNaN(+d) ? String(s) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
 // resolve a database/table cell value (select/status/multi_select ids → names) — mirrors the editor's
-// aiDatabaseCellText so exported tables show human-readable values, not raw option ids.
+// aiDatabaseCellText so exported tables show human-readable values, not raw option ids. (Used by Markdown.)
 function dbCell(prop, val) {
   if (val === null || val === undefined) return '';
   const opts = Array.isArray(prop && prop.options) ? prop.options : [];
   const name = (id) => { const o = opts.find((x) => x.id === id || x.name === id); return o ? o.name : String(id); };
   if (prop && (prop.type === 'select' || prop.type === 'status')) return name(val);
   if (prop && prop.type === 'multi_select') return (Array.isArray(val) ? val : [val]).map(name).join(', ');
-  if (Array.isArray(val)) return val.join(', ');
+  if (Array.isArray(val)) return val.map((x) => (x && typeof x === 'object' ? (x.name || x.id || '') : x)).filter(Boolean).join(', ');
   if (typeof val === 'object') { try { return JSON.stringify(val); } catch { return ''; } }
   return String(val);
 }
 
+// ── Markdown ──────────────────────────────────────────────────────────────────
 function tableMd(header, rows) {
   const h = Array.isArray(header) ? header : [];
   const cols = h.length || ((rows && rows[0] && rows[0].length) || 0);
@@ -61,8 +125,6 @@ function databaseMd(b) {
   if (b.dbtitle) out.push(`**${b.dbtitle}**`, '');
   return out.concat(tableMd(header, body));
 }
-
-// ── Markdown ──────────────────────────────────────────────────────────────────
 export function blocksToMarkdown(blocks, { title, icon } = {}) {
   const out = [];
   if (title) out.push(`# ${icon ? icon + ' ' : ''}${title}`, '');
@@ -71,7 +133,7 @@ export function blocksToMarkdown(blocks, { title, icon } = {}) {
     if (!b || !b.type) return;
     const t = b.type;
     const indent = '  '.repeat(Math.max(0, b.depth || 0));
-    const text = b.text || '';
+    const text = b.text || '';   // raw text already carries **bold** *italic* `code` ~~strike~~ [t](u)
     if (t !== 'numbered_list_item') num = 0;
     switch (t) {
       case 'heading_1': out.push(`# ${text}`, ''); break;
@@ -101,113 +163,330 @@ export function blocksToMarkdown(blocks, { title, icon } = {}) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 
-// ── HTML ──────────────────────────────────────────────────────────────────────
+// ── HTML ────────────────────────────────────────────────────────────────────────
+// Concrete light-theme values lifted verbatim from tokens.css (the design contract) + the block typography
+// from pages.css .doc-editable[data-btype] / views.css .doc*/.callout/.tbl. Self-contained: the file renders
+// identically with no app CSS. --blk-c is the optional per-block text colour (set inline only when present).
 const PRINT_CSS = `
+:root{
+  --x-sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+  --x-mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  --x-text:#292929;--x-strong:#1b1815;--x-t2:#6c665e;--x-t3:#9a948c;
+  --x-accent:#ff6300;--x-accent-weak:rgba(255,99,0,.12);--x-accent-line:rgba(255,99,0,.28);
+  --x-fill:#f7f6f5;--x-fill2:#efece8;--x-hairline:rgba(34,23,11,.09);--x-border:#e7e3de;--x-frame:#d4d0ca;
+  --x-code-bg:#f4f1ee;--x-success:#2f8e5e;--x-danger:#c0432f;
+}
 *{box-sizing:border-box}
-body{margin:0;background:#fff;color:#1a1a1a;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.pg-export{max-width:820px;margin:0 auto;padding:48px 40px 80px}
-.pg-export h1{font-size:32px;line-height:1.2;margin:0 0 24px;font-weight:700}
-.pg-export h2{font-size:24px;margin:32px 0 8px;font-weight:650}
-.pg-export h3{font-size:19px;margin:24px 0 6px;font-weight:600}
-.pg-export h4{font-size:16px;margin:20px 0 6px;font-weight:600}
-.pg-export p{margin:8px 0}
-.pg-export ul,.pg-export ol{margin:8px 0;padding-left:26px}
-.pg-export li{margin:3px 0}
-.pg-export blockquote{margin:12px 0;padding:6px 0 6px 16px;border-left:3px solid #d9d9d6;color:#4a4a46}
-.pg-export .callout{margin:12px 0;padding:12px 14px;background:#f5f4f1;border-radius:8px;display:flex;gap:10px}
-.pg-export pre{margin:12px 0;padding:14px 16px;background:#f5f4f1;border-radius:8px;overflow:auto;font:13px/1.5 "SFMono-Regular",Menlo,Consolas,monospace;page-break-inside:avoid}
-.pg-export code{background:#f0efeb;border-radius:4px;padding:1px 5px;font:0.9em "SFMono-Regular",Menlo,Consolas,monospace}
-.pg-export pre code{background:none;padding:0}
-.pg-export hr{border:0;border-top:1px solid #e4e3df;margin:24px 0}
-.pg-export table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;page-break-inside:avoid}
-.pg-export th,.pg-export td{border:1px solid #e4e3df;padding:7px 10px;text-align:left;vertical-align:top}
-.pg-export th{background:#f5f4f1;font-weight:600}
-.pg-export figure{margin:16px 0;page-break-inside:avoid}
-.pg-export img{max-width:100%;height:auto;border-radius:6px}
-.pg-export figcaption{color:#6a6a66;font-size:13px;margin-top:6px}
-.pg-export .todo{list-style:none;padding-left:0}
-.pg-export a{color:#2f74e0;text-decoration:none}
-@media print{.pg-export{padding:0}h2,h3,h4{page-break-after:avoid}}
+html,body{margin:0;padding:0}
+body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.5px;line-height:1.5;letter-spacing:-.011em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pgx{max-width:760px;margin:0 auto;padding:54px 40px 96px}
+.pgx-cover{height:200px;border-radius:8px;margin:0 0 24px;background-size:cover;background-position:center;background-color:var(--x-fill)}
+.pgx-head{margin:0 0 12px}
+.pgx-icon{font-size:44px;line-height:1;margin-bottom:8px}
+.pgx-title{font-size:34px;font-weight:600;letter-spacing:-.03em;line-height:1.2;color:var(--x-strong);margin:0}
+.pgx-body{margin-top:8px}
+
+/* per-block wrapper (depth indent · background tint · alignment · colour) */
+.pgx-blk{margin:0}
+
+/* text blocks */
+.pgx-p{font-size:15px;line-height:1.75;color:var(--blk-c,var(--x-text));margin:2px 0}
+.pgx-empty{min-height:1.35em}
+.pgx-h1{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.25;margin:24px 0 2px;color:var(--blk-c,var(--x-strong))}
+.pgx-h2{font-size:22px;font-weight:600;letter-spacing:-.015em;line-height:1.3;margin:18px 0 2px;color:var(--blk-c,var(--x-strong))}
+.pgx-h3{font-size:18px;font-weight:600;line-height:1.35;margin:14px 0 2px;color:var(--blk-c,var(--x-strong))}
+
+/* inline marks */
+.pgx strong,.pgx b{font-weight:600;color:var(--x-strong)}
+.pgx em,.pgx i{font-style:italic}
+.pgx s{text-decoration:line-through}
+.pgx a{color:var(--x-accent);text-decoration:underline;text-underline-offset:2px}
+.pgx code{font-family:var(--x-mono);font-size:.88em;background:var(--x-fill);border:1px solid var(--x-hairline);border-radius:4px;padding:1px 5px}
+
+/* lists */
+.pgx-ul,.pgx-ol{font-size:15px;line-height:1.75;color:var(--x-text);margin:4px 0;padding-left:26px}
+.pgx-ul>li,.pgx-ol>li{margin:2px 0}
+.pgx-todo{list-style:none;margin:4px 0;padding-left:2px}
+.pgx-todo>li{display:flex;align-items:flex-start;gap:8px;font-size:15px;line-height:1.75;margin:3px 0}
+.pgx-check{flex:none;width:16px;height:16px;margin-top:4px;border:1.5px solid var(--x-frame);border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;line-height:1;color:#fff}
+.pgx-check--on{background:var(--x-accent);border-color:var(--x-accent)}
+.pgx-todo-done{color:var(--x-t3);text-decoration:line-through}
+
+/* quote */
+.pgx-quote{border-left:3px solid var(--x-strong);padding:2px 0 2px 16px;margin:14px 0;font-size:15px;color:var(--blk-c,var(--x-text))}
+
+/* callout */
+.pgx-callout{display:flex;gap:11px;background:var(--x-fill);border:1px solid var(--x-hairline);padding:13px 15px;border-radius:8px;margin:14px 0;font-size:13.5px;color:var(--blk-c,var(--x-text));line-height:1.6;page-break-inside:avoid}
+.pgx-callout--accent{background:var(--x-accent-weak);border-color:var(--x-accent-line)}
+.pgx-callout-i{flex:none;font-size:16px;line-height:1.4}
+.pgx-callout-b{min-width:0}
+
+/* code */
+.pgx-code{position:relative;margin:10px 0;border:1px solid var(--x-hairline);border-radius:8px;background:var(--x-code-bg);page-break-inside:avoid}
+.pgx-code pre{margin:0;padding:14px 16px;overflow-x:auto}
+.pgx-code code{font-family:var(--x-mono);font-size:13px;line-height:1.65;background:none;border:0;padding:0;color:var(--blk-c,var(--x-text));white-space:pre-wrap;word-break:break-word;tab-size:2}
+.pgx-code-lang{position:absolute;top:7px;right:11px;font-family:var(--x-mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--x-t3)}
+
+/* toggle */
+.pgx-toggle{display:flex;gap:8px;align-items:flex-start;margin:2px 0}
+.pgx-toggle-caret{flex:none;color:var(--x-t3);font-size:11px;line-height:1.75}
+.pgx-toggle-b{font-size:15px;line-height:1.75;color:var(--blk-c,var(--x-text));min-width:0}
+
+/* divider */
+.pgx-divider{height:1px;background:var(--x-hairline);border:0;margin:22px 0}
+
+/* equation */
+.pgx-eq{margin:12px 0;padding:14px;text-align:center;font-family:var(--x-mono);font-size:14px;color:var(--x-text);background:var(--x-fill);border:1px solid var(--x-hairline);border-radius:8px;overflow-x:auto;page-break-inside:avoid}
+
+/* image */
+.pgx-fig{margin:16px 0;page-break-inside:avoid}
+.pgx-fig img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--x-hairline);display:block}
+.pgx-cap{margin-top:6px;font-size:11.5px;color:var(--x-t3)}
+
+/* bookmark */
+.pgx-bookmark{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;padding:11px 14px;border:1px solid var(--x-border);border-radius:8px;text-decoration:none;color:var(--x-text);page-break-inside:avoid}
+.pgx-bookmark-t{font-size:12.5px;color:var(--x-text)}
+.pgx-bookmark-h{font-family:var(--x-mono);font-size:11.5px;color:var(--x-t3);white-space:nowrap}
+
+/* reference cards (subpage · storage file · embed · initiative dashboard) */
+.pgx-ref{display:flex;align-items:center;gap:10px;margin:8px 0;padding:11px 12px;border:1px solid var(--x-border);border-radius:8px;background:var(--x-fill);page-break-inside:avoid}
+.pgx-ref-ico{flex:none;font-size:18px;line-height:1}
+.pgx-ref-main{display:flex;flex-direction:column;min-width:0;gap:1px;flex:1}
+.pgx-ref-t{font-size:12.5px;color:var(--x-strong);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pgx-ref-s{font-size:10.5px;color:var(--x-t3)}
+.pgx-ref-cta{flex:none;color:var(--x-t3);font-size:14px}
+
+/* tables (simple grid + database) */
+.pgx-tblwrap{margin:12px 0;overflow-x:auto;page-break-inside:avoid}
+.pgx-db-title{font-size:15px;font-weight:600;color:var(--x-strong);margin:0 0 6px}
+.pgx-tbl{width:100%;border-collapse:collapse;font-size:12.5px;border:1px solid var(--x-hairline)}
+.pgx-tbl thead th{font-family:var(--x-mono);font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);text-align:left;padding:9px 12px;border-bottom:1px solid var(--x-border);border-right:1px solid var(--x-hairline);background:var(--x-fill);white-space:nowrap;vertical-align:bottom}
+.pgx-tbl thead th:last-child{border-right:0}
+.pgx-tbl tbody td{padding:9px 12px;border-bottom:1px solid var(--x-hairline);border-right:1px solid var(--x-hairline);vertical-align:top;color:var(--x-text)}
+.pgx-tbl tbody td:last-child{border-right:0}
+.pgx-tbl tbody tr:last-child td{border-bottom:0}
+.pgx-pill{display:inline-block;padding:1px 8px;border-radius:4px;font-size:11.5px;color:var(--x-strong);background:var(--x-fill2);margin:1px 3px 1px 0;white-space:nowrap}
+.pgx-chip{display:inline-block;padding:1px 8px;border-radius:8px;border:1px solid var(--x-border);font-size:11.5px;color:var(--x-t2);margin:1px 3px 1px 0;white-space:nowrap}
+.pgx-num{font-family:var(--x-mono)}
+
+/* table of contents */
+.pgx-toc{margin:12px 0;display:flex;flex-direction:column;gap:1px}
+.pgx-toc-item{display:block;color:var(--x-t2);text-decoration:none;font-size:12.5px;padding:3px 0;line-height:1.4}
+.pgx-toc-item:hover{color:var(--x-accent)}
+.pgx-toc-l1{font-weight:500;color:var(--x-text);font-size:13px}
+.pgx-toc-empty{color:var(--x-t3);font-size:12.5px}
+.pgx-muted{color:var(--x-t3)}
+
+@media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  @page{margin:16mm 14mm}
+  html,body{background:#fff}
+  .pgx{max-width:none;margin:0;padding:0}
+  .pgx-h1,.pgx-h2,.pgx-h3,.pgx-title{page-break-after:avoid}
+  .pgx-callout,.pgx-code,.pgx-tblwrap,.pgx-fig,.pgx-ref,.pgx-eq,.pgx-bookmark,.pgx-cover{page-break-inside:avoid}
+  .pgx-tbl tr{page-break-inside:avoid}
+}
 `;
 
-function blockHtml(b) {
-  const t = b.type;
-  const text = inlineToHtml(b.text || '');
-  switch (t) {
-    case 'heading_1': return `<h1>${text}</h1>`;
-    case 'heading_2': return `<h2>${text}</h2>`;
-    case 'heading_3': return `<h3>${text}</h3>`;
-    case 'quote': return `<blockquote>${text}</blockquote>`;
-    case 'callout': return `<div class="callout"><span>${esc(b.icon || '💡')}</span><span>${text}</span></div>`;
-    case 'code': return `<pre><code>${esc(b.text || '')}</code></pre>`;
-    case 'divider': return '<hr/>';
-    case 'equation': return `<pre>${esc(b.latex || '')}</pre>`;
-    case 'toggle': return `<p><strong>▸ </strong>${text}</p>`;
-    case 'image': return b.url ? `<figure><img src="${esc(b.url)}" alt="${esc(b.caption || '')}"/>${b.caption ? `<figcaption>${esc(b.caption)}</figcaption>` : ''}</figure>` : '';
-    case 'bookmark': return `<p><a href="${esc(b.url || '')}" target="_blank" rel="noreferrer">${esc(b.title || b.url || '')}</a></p>`;
-    case 'subpage': return `<p>${esc(b.icon ? b.icon + ' ' : '')}${esc(b.label || 'Untitled')}</p>`;
-    case 'storage_file': return `<p>📎 ${esc(b.name || 'File')}</p>`;
-    case 'embed': case 'initiative_view': return b.label ? `<blockquote>${esc(b.label)}</blockquote>` : '';
-    case 'table': return tableHtml(b.header, b.rows);
-    case 'database': return databaseHtml(b);
-    case 'table_of_contents': return '';
-    case 'paragraph': default: return (b.text || '').trim() ? `<p>${text}</p>` : '';
-  }
+// ── database cell rendering (colours / dates / checkboxes / people / pills) ──────
+// option colour ids (PageDatabase.OPTION_COLORS) → hex, used to tint select/status/multi_select pills
+const DB_OPTION_HEX = {
+  gray: '#9aa0a6', blue: '#4c8bf5', green: '#33b679', purple: '#a142f4', pink: '#e84f8e',
+  red: '#e06055', orange: '#f4924f', yellow: '#e6b800', teal: '#26a69a',
+};
+function optInfo(prop, id) {
+  const o = (prop.options || []).find((x) => x.id === id || x.name === id);
+  return o ? { name: o.name, color: o.color } : { name: String(id), color: 'gray' };
 }
-function tableHtml(header, rows) {
-  const h = Array.isArray(header) ? header : [];
-  const cols = h.length || ((rows && rows[0] && rows[0].length) || 0);
-  if (!cols) return '';
-  const head = (h.length ? h : Array.from({ length: cols }, (_, i) => `Col ${i + 1}`)).map((c) => `<th>${esc(c)}</th>`).join('');
-  const body = (rows || []).map((r) => `<tr>${(Array.isArray(r) ? r : []).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+function pillHtml(name, colorId) {
+  const hex = DB_OPTION_HEX[colorId] || DB_OPTION_HEX.gray;
+  // a light tint of the option colour with dark ink (readable across every hue), like Notion's select pills;
+  // color-mix degrades gracefully to the flat fill background on the rare renderer without it.
+  return `<span class="pgx-pill" style="background:color-mix(in srgb, ${hex} 24%, #ffffff)">${esc(name)}</span>`;
+}
+function databaseCell(prop, row) {
+  const t = prop.type;
+  const raw = (row.cells || {})[prop.id];
+  if (t === 'checkbox') { const on = !!raw; return `<span class="pgx-check${on ? ' pgx-check--on' : ''}">${on ? '✓' : ''}</span>`; }
+  if (t === 'select' || t === 'status') { if (raw == null || raw === '') return ''; const o = optInfo(prop, raw); return pillHtml(o.name, o.color); }
+  if (t === 'multi_select') { const ids = Array.isArray(raw) ? raw : (raw ? [raw] : []); return ids.map((id) => { const o = optInfo(prop, id); return pillHtml(o.name, o.color); }).join(' '); }
+  if (t === 'date') return esc(fmtDate(raw));
+  if (t === 'created_time') return esc(fmtDate(row.created_at));
+  if (t === 'last_edited_time') return esc(fmtDate(row.updated_at || row.created_at));
+  if (t === 'person') { const names = Array.isArray(raw) ? raw.map((x) => (x && x.name) || x).filter(Boolean) : (raw ? [raw] : []); return names.map((n) => `<span class="pgx-chip">${esc(String(n))}</span>`).join(' '); }
+  if (t === 'number') return `<span class="pgx-num">${esc(raw == null || raw === '' ? '' : String(raw))}</span>`;
+  if (t === 'formula') return '';   // formulas can't be evaluated without the editor's engine — leave blank
+  return inlineToHtml(raw == null ? '' : String(raw));   // text/url/email/phone → inline marks + mentions
 }
 function databaseHtml(b) {
   const props = Array.isArray(b.props) ? b.props : [];
   const rows = Array.isArray(b.rows) ? b.rows : [];
   if (!props.length) return '';
-  const head = props.map((p) => `<th>${esc(p.name || p.id)}</th>`).join('');
-  const body = rows.map((r) => `<tr>${props.map((p) => `<td>${esc(dbCell(p, (r.cells || {})[p.id]))}</td>`).join('')}</tr>`).join('');
-  const cap = b.dbtitle ? `<p><strong>${esc(b.dbtitle)}</strong></p>` : '';
-  return `${cap}<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  const cap = b.dbtitle ? `<div class="pgx-db-title">${esc(b.dbtitle)}</div>` : '';
+  const head = props.map((p) => `<th>${esc(p.name || p.id || '')}</th>`).join('');
+  const body = rows.map((r) => `<tr>${props.map((p) => `<td>${databaseCell(p, r)}</td>`).join('')}</tr>`).join('');
+  return `<div class="pgx-tblwrap">${cap}<table class="pgx-tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function tableHtml(b) {
+  const h = Array.isArray(b.header) ? b.header : [];
+  const rows = Array.isArray(b.rows) ? b.rows : [];
+  const cols = h.length || ((rows[0] && rows[0].length) || 0);
+  if (!cols) return '';
+  const cap = b.dbtitle ? `<div class="pgx-db-title">${esc(b.dbtitle)}</div>` : '';
+  const head = (h.length ? h : Array.from({ length: cols }, (_, i) => `Col ${i + 1}`)).map((c) => `<th>${inlineToHtml(c)}</th>`).join('');
+  const body = rows.map((r) => `<tr>${(Array.isArray(r) ? r : []).map((c) => `<td>${inlineToHtml(c)}</td>`).join('')}</tr>`).join('');
+  return `<div class="pgx-tblwrap">${cap}<table class="pgx-tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-export function blocksToHtml(blocks, { title, icon } = {}) {
+// ── reference cards + media ──────────────────────────────────────────────────────
+const HEADING_LEVEL = { heading_1: 1, heading_2: 2, heading_3: 3 };
+function collectHeadings(arr) {
+  const out = [];
+  (arr || []).forEach((b) => {
+    if (!b) return;
+    const lvl = HEADING_LEVEL[b.type];
+    const txt = lvl ? stripMarks(b.text).trim() : '';
+    if (lvl && txt) out.push({ id: b.id, level: lvl, text: txt });
+  });
+  return out;
+}
+function tocHtml(headings) {
+  if (!headings.length) return '<div class="pgx-toc-empty">Table of contents — add headings to populate</div>';
+  const items = headings.map((h) =>
+    `<a class="pgx-toc-item pgx-toc-l${h.level}" href="#pgx-h-${esc(h.id)}" style="padding-left:${(h.level - 1) * 16}px">${esc(h.text)}</a>`).join('');
+  return `<nav class="pgx-toc" aria-label="Table of contents">${items}</nav>`;
+}
+function imageHtml(b) {
+  if (!b.url) return '';
+  const cap = b.caption ? `<figcaption class="pgx-cap">${esc(b.caption)}</figcaption>` : '';
+  return `<figure class="pgx-fig"><img src="${esc(b.url)}" alt="${esc(b.caption || '')}"/>${cap}</figure>`;
+}
+function bookmarkHtml(b) {
+  const url = b.url || '';
+  if (!url) return '';
+  let host = url; try { host = new URL(url).hostname.replace('www.', ''); } catch { /* keep */ }
+  return `<a class="pgx-bookmark" href="${esc(url)}" target="_blank" rel="noreferrer"><span class="pgx-bookmark-t">${esc(b.title || url)}</span><span class="pgx-bookmark-h">${esc(host)}</span></a>`;
+}
+function refCard(ico, title, sub, cta) {
+  return `<div class="pgx-ref"><span class="pgx-ref-ico">${ico}</span><span class="pgx-ref-main"><span class="pgx-ref-t">${esc(title)}</span>${sub ? `<span class="pgx-ref-s">${esc(sub)}</span>` : ''}</span>${cta ? `<span class="pgx-ref-cta">${cta}</span>` : ''}</div>`;
+}
+const EMBED_ICON = { initiative: '🎯', product: '📦' };
+function embedCard(b) {
+  const kind = b.kind || 'initiative';
+  const ico = EMBED_ICON[kind] || '🔗';
+  const kindLabel = kind ? kind[0].toUpperCase() + kind.slice(1) : 'Item';
+  const sub = kindLabel + (b.meta && b.meta.sub ? ` · ${b.meta.sub}` : '');
+  return refCard(ico, b.label || 'Linked item', sub, '↗');
+}
+function storageCard(b) {
+  const sub = (SRC_LABEL[b.source] || b.source || 'File') + (b.size_bytes ? ` · ${fmtBytes(b.size_bytes)}` : '');
+  return refCard('📎', b.name || 'Untitled file', sub, '');
+}
+
+// ── one block → HTML (element only; the wrapper adds depth/colour/bg/align) ──────
+function blockHtml(b, headings) {
+  const t = b.type;
+  const text = inlineToHtml(b.text || '');
+  switch (t) {
+    case 'heading_1': return `<h1 id="pgx-h-${esc(b.id)}" class="pgx-h1">${text}</h1>`;
+    case 'heading_2': return `<h2 id="pgx-h-${esc(b.id)}" class="pgx-h2">${text}</h2>`;
+    case 'heading_3': return `<h3 id="pgx-h-${esc(b.id)}" class="pgx-h3">${text}</h3>`;
+    case 'quote': return `<blockquote class="pgx-quote">${text}</blockquote>`;
+    case 'callout': {
+      const accent = b.color === 'blue' || b.color === 'accent';
+      return `<div class="pgx-callout${accent ? ' pgx-callout--accent' : ''}"><span class="pgx-callout-i">${esc(b.icon || '💡')}</span><div class="pgx-callout-b">${text}</div></div>`;
+    }
+    case 'code': return `<div class="pgx-code"><span class="pgx-code-lang">${esc(b.language || 'code')}</span><pre><code>${esc(b.text || '')}</code></pre></div>`;
+    case 'toggle': return `<div class="pgx-toggle"><span class="pgx-toggle-caret">▸</span><div class="pgx-toggle-b">${text}</div></div>`;
+    case 'divider': return '<hr class="pgx-divider"/>';
+    case 'equation': { const l = (b.latex || '').trim(); return `<div class="pgx-eq">${l ? esc(l) : '<span class="pgx-muted">Empty equation</span>'}</div>`; }
+    case 'image': return imageHtml(b);
+    case 'bookmark': return bookmarkHtml(b);
+    case 'table': return tableHtml(b);
+    case 'database': return databaseHtml(b);
+    case 'table_of_contents': return tocHtml(headings);
+    case 'subpage': return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›');
+    case 'storage_file': return storageCard(b);
+    case 'embed': return embedCard(b);
+    case 'initiative_view': return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '');
+    case 'paragraph': default:
+      return (b.text || '').trim() ? `<p class="pgx-p">${text}</p>` : '<p class="pgx-p pgx-empty"></p>';
+  }
+}
+
+// wrap a block's html with its depth indent + optional colour / background tint / alignment (the way
+// PageEditor styles .pg-blockbody + the text island's inline colour). --blk-c is inherited by the
+// content classes (which read var(--blk-c, <default>)) so a coloured heading/paragraph/etc. shows its ink.
+function wrapBlock(b, inner) {
+  const st = [];
+  const depth = Math.max(0, b.depth || 0);
+  if (depth) st.push(`margin-left:${depth * 24}px`);
+  const col = b.color && COLOR_HEX[b.color];
+  if (col) st.push(`--blk-c:${col}`);
+  const bg = b.bg && BG_TINT[b.bg];
+  if (bg) st.push(`background:${bg};border-radius:6px;padding:3px 10px`);
+  if (b.align) st.push(`text-align:${b.align}`);
+  const s = st.length ? ` style="${st.join(';')}"` : '';
+  return `<div class="pgx-blk"${s}>${inner}</div>`;
+}
+
+// a run of same-type list items (grouped into one <ul>/<ol>/todo list, each item indented by its depth)
+function listHtml(type, items) {
+  const tag = type === 'numbered_list_item' ? 'ol' : 'ul';
+  const cls = type === 'to_do' ? 'pgx-todo' : (tag === 'ol' ? 'pgx-ol' : 'pgx-ul');
+  const lis = items.map((b) => {
+    const st = [];
+    const depth = Math.max(0, b.depth || 0);
+    if (depth) st.push(`margin-left:${depth * 24}px`);
+    const col = b.color && COLOR_HEX[b.color];
+    if (col) st.push(`color:${col}`);
+    const bg = b.bg && BG_TINT[b.bg];
+    if (bg) st.push(`background:${bg};border-radius:6px;padding:1px 8px`);
+    if (b.align) st.push(`text-align:${b.align}`);
+    const s = st.length ? ` style="${st.join(';')}"` : '';
+    if (type === 'to_do') {
+      const box = `<span class="pgx-check${b.checked ? ' pgx-check--on' : ''}">${b.checked ? '✓' : ''}</span>`;
+      const inner = b.checked ? `<span class="pgx-todo-done">${inlineToHtml(b.text)}</span>` : `<span>${inlineToHtml(b.text)}</span>`;
+      return `<li${s}>${box}${inner}</li>`;
+    }
+    return `<li${s}>${inlineToHtml(b.text)}</li>`;
+  }).join('');
+  return `<${tag} class="${cls}">${lis}</${tag}>`;
+}
+
+export function blocksToHtml(blocks, { title, icon, cover } = {}) {
   const arr = blocks || [];
+  const headings = collectHeadings(arr);
   const parts = [];
   let i = 0;
   while (i < arr.length) {
-    const b = arr[i];
-    const t = b && b.type;
+    const b = arr[i] || {};
+    const t = b.type;
     if (t === 'bulleted_list_item' || t === 'numbered_list_item' || t === 'to_do') {
-      const tag = t === 'numbered_list_item' ? 'ol' : 'ul';
-      const cls = t === 'to_do' ? ' class="todo"' : '';
       const items = [];
-      while (i < arr.length && arr[i].type === t) {
-        const bb = arr[i];
-        const box = t === 'to_do' ? `<input type="checkbox" disabled${bb.checked ? ' checked' : ''}/> ` : '';
-        items.push(`<li>${box}${inlineToHtml(bb.text)}</li>`);
-        i += 1;
-      }
-      parts.push(`<${tag}${cls}>${items.join('')}</${tag}>`);
+      while (i < arr.length && arr[i] && arr[i].type === t) { items.push(arr[i]); i += 1; }
+      parts.push(listHtml(t, items));
       continue;
     }
-    const html = blockHtml(b || {});
-    if (html) parts.push(html);
+    const html = blockHtml(b, headings);
+    if (html) parts.push(wrapBlock(b, html));
     i += 1;
   }
-  const heading = title ? `<h1>${icon ? esc(icon) + ' ' : ''}${esc(title)}</h1>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pg-export">${heading}${parts.join('\n')}</article></body></html>`;
+  const coverHtml = cover ? `<div class="pgx-cover" style="background-image:url('${esc(cover)}')"></div>` : '';
+  const head = `<header class="pgx-head">${icon ? `<div class="pgx-icon">${esc(icon)}</div>` : ''}<div class="pgx-title">${esc(title || 'Untitled')}</div></header>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx">${coverHtml}${head}<div class="pgx-body">${parts.join('\n')}</div></article></body></html>`;
 }
 
-// ── downloads / print ───────────────────────────────────────────────────────────
+// ── downloads / print ─────────────────────────────────────────────────────────────
 export function exportPageMarkdown(blocks, meta) {
   downloadBlob(`${slug(meta && meta.title)}.md`, blocksToMarkdown(blocks, meta || {}), 'text/markdown;charset=utf-8');
 }
 export function exportPageHtml(blocks, meta) {
   downloadBlob(`${slug(meta && meta.title)}.html`, blocksToHtml(blocks, meta || {}), 'text/html;charset=utf-8');
 }
-// PDF = Notion's "Print → Save as PDF": render the export HTML in a hidden iframe and print it.
+// PDF = Notion's "Print → Save as PDF": render the EXACT SAME blocksToHtml() document (whose embedded
+// @media-print rules give A4/Letter @page margins, print-color-adjust:exact and page-break avoidance) in a
+// hidden iframe and print it. HTML file == PDF == on-screen page, because all three share one HTML string.
 export function exportPagePdf(blocks, meta) {
   try {
     const html = blocksToHtml(blocks, meta || {});
