@@ -1365,7 +1365,7 @@ def _lookup(kg, query, em, context=""):
     if config.LOOKUP_AGENT:
         from . import lookup_agent
         return lookup_agent.run(kg, query, em, context)
-    from .. import embedder
+    from . import embed_client as embedder   # warm-worker embedding (falls back to local)
     qv = embedder.embed([query])[0]
     sigs = kg.topk_signals(qv, k=12)
     hits = [{"id": nid, "label": kg.label(nid), "score": round(c, 3),

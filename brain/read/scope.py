@@ -22,7 +22,8 @@ import json
 import os
 import re
 
-from .. import config, embedder
+from .. import config
+from . import embed_client as embedder   # warm-worker embedding (falls back to local); §investigation-slowness fix
 from . import llm, recall_universe
 
 _HYP_CACHE_DIR = os.path.expanduser(os.environ.get("READ_HYP_CACHE_DIR", "~/.cache/atmos_kg"))

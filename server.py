@@ -22,6 +22,7 @@ import os
 import re
 import json
 import hashlib
+import signal
 import threading
 import contextvars
 import queue as _queue
@@ -9724,69 +9725,163 @@ def db_autofill_ep(req: DbAutofillReq):
 
 
 class DbGenerateReq(BaseModel):
-    columns: list = []       # [{ name, type, options:[{name}] }] — the table's column schema
-    instruction: str = ""    # what the rows should be about (empty → plausible example rows)
-    count: int = 5           # how many rows to generate
+    columns: list = []          # [{ name, type, options:[{name}] }] — the table's CURRENT column schema
+    instruction: str = ""       # what to generate / how to edit the table
+    count: int = 5              # how many rows to generate / append (a cap the model returns up to)
+    mode: str = "auto"          # "generate" (empty table → may PROPOSE columns + rows) | "edit" (add cols / append rows) | "auto"
+    sample_rows: list = []      # [{ "<Col Name>": "display text" }] — a sample of EXISTING rows (edit context)
+    row_count: int = 0          # how many rows the table currently has (0 → empty → generate mode)
+    propose_columns: bool = True  # allow the model to return NEW typed columns implied by the instruction
 
 
 @app.post("/api/pages/db/generate")
 def db_generate_ep(req: DbGenerateReq):
-    """AI-generate whole ROWS for an empty table/database. Given the column schema (+ an optional
-    instruction) return `count` rows, each a {ColumnName: value} object whose values match the column TYPE
-    (select/status → one option name; multi_select → array of option names; number/date/checkbox native;
-    text/url/email/phone → short string). Reuses the autofill primitives so a value lands in the correct
-    cell type. Grounded in the instruction; no instruction → plausible example rows."""
+    """AI-generate OR EDIT a table/database from a natural-language instruction.
+
+    Two behaviours, chosen by the table's state (`mode`/`row_count`):
+      • GENERATE (empty/near-empty): from the instruction, optionally PROPOSE typed columns
+        (name/type/options) the instruction implies, and return up to `count` rows.
+      • EDIT (populated): given existing columns + a sample of existing rows, return NEW columns to ADD
+        and/or NEW rows to APPEND — never modifies or duplicates existing data.
+
+    Response: {ok, columns:[{name,type,options:[{name}]}], rows:[{ColumnName: value}]}. `columns` holds
+    ONLY columns not already present (the frontend creates them, merging by name); every row value is
+    normalized to its column's native type; only the model's returned cells are written."""
     # Bound the request: 1..25 rows, ~12 columns — keeps the prompt + response small and the model honest.
     count = max(1, min(25, int(req.count or 5)))
     cols = []
+    seen_names = set()
     for col in (req.columns or [])[:12]:
         if not isinstance(col, dict):
             continue
         cname = str(col.get("name") or "").strip()[:120]
-        if not cname:
+        if not cname or cname.lower() in seen_names:
             continue
         ctype = col.get("type") if col.get("type") in _PAGE_DB_TYPES else "text"
         copts = [str(o.get("name") or "")[:80] for o in (col.get("options") or [])
                  if isinstance(o, dict) and o.get("name")][:40]
         cols.append({"name": cname, "type": ctype, "options": copts})
-    if not cols:
-        return {"ok": True, "rows": []}
-    # Describe each column so the model returns a value of the RIGHT native JSON type per cell.
-    lines = []
-    for c in cols:
+        seen_names.add(cname.lower())
+
+    row_count = max(0, int(req.row_count or 0))
+    mode = (req.mode or "auto").strip().lower()
+    if mode not in ("generate", "edit"):
+        mode = "edit" if (row_count > 0 or (req.sample_rows or [])) else "generate"
+    room = max(0, 12 - len(cols))                    # spare column slots for proposals (cap total ~12)
+    propose = bool(req.propose_columns) and room > 0
+    _type_menu = "text, number, select, status, multi_select, date, checkbox, url, email, phone"
+
+    def _col_line(c):
         if c["options"] and c["type"] in ("select", "status"):
-            lines.append(f'- "{c["name"]}" (select): exactly one of {c["options"]}')
-        elif c["options"] and c["type"] == "multi_select":
-            lines.append(f'- "{c["name"]}" (multi_select): a JSON array of zero or more of {c["options"]}')
-        else:
-            shape = {
-                "number": "a JSON number", "date": "an ISO date (YYYY-MM-DD)",
-                "checkbox": "a JSON boolean", "url": "a URL", "email": "an email",
-                "phone": "a phone number", "multi_select": "a JSON array of short strings",
-            }.get(c["type"], "a short string (a few words at most)")
-            lines.append(f'- "{c["name"]}" ({c["type"]}): {shape}')
-    col_names = [c["name"] for c in cols]
-    ctype_by_name = {c["name"]: c["type"] for c in cols}
-    sys = ("You generate example rows for a database table. Return ONLY one valid JSON array of exactly "
-           f"{count} objects, in order. Each object has EXACTLY these keys: {col_names}. Each value uses "
-           "its column's native JSON type as specified. No prose, no markdown, no extra keys.")
-    usr = (f"Generate {count} rows.\nColumns:\n" + "\n".join(lines) +
-           "\n\nInstruction (ground the rows in this; if empty, invent plausible realistic examples): "
-           f"{(req.instruction or '')[:600]}\n\nReturn a JSON array of {count} row objects.")
+            return f'- "{c["name"]}" (select): exactly one of {c["options"]}'
+        if c["options"] and c["type"] == "multi_select":
+            return f'- "{c["name"]}" (multi_select): a JSON array of zero or more of {c["options"]}'
+        shape = {
+            "number": "a JSON number", "date": "an ISO date (YYYY-MM-DD)",
+            "checkbox": "a JSON boolean", "url": "a URL", "email": "an email",
+            "phone": "a phone number", "multi_select": "a JSON array of short strings",
+        }.get(c["type"], "a short string (a few words at most)")
+        return f'- "{c["name"]}" ({c["type"]}): {shape}'
+
+    existing_desc = "\n".join(_col_line(c) for c in cols) or "(none yet)"
+    sample = _page_autofill_rows(req.sample_rows)[:8] if mode == "edit" else []
+    col_rule = ""
+    if propose:
+        col_rule = (
+            f' You MAY also PROPOSE up to {room} NEW columns the instruction implies but that are NOT already '
+            f'listed above, each as {{"name","type","options"}} where type is one of: {_type_menu} '
+            f'(include "options" only for select/status/multi_select). Reuse an existing column by its EXACT '
+            f'name; never duplicate one. Prefer a small, sensible schema.'
+        )
+    else:
+        col_rule = ' Do NOT invent new columns; use ONLY the existing columns above.'
+
+    sys = ('You build and edit database tables. Return ONLY one valid JSON OBJECT with two keys: '
+           '"columns" (an array of NEW column definitions to add, possibly empty) and "rows" (an array of '
+           'row objects to add, possibly empty). Each row object is keyed by COLUMN NAME (existing or newly '
+           'proposed) with the value in that column\'s native JSON type (select/status → one option name; '
+           'multi_select → an array of option names; number/checkbox native; date → YYYY-MM-DD; '
+           'text/url/email/phone → a short string). No prose, no markdown, no extra keys.')
+
+    if mode == "edit":
+        usr = (
+            f"EDIT this existing table.\nExisting columns:\n{existing_desc}\n"
+            + (f"\nSample of existing rows (do NOT repeat, remove, or modify these):\n{json.dumps(sample)[:3000]}\n" if sample else "")
+            + f"\nInstruction: {(req.instruction or '')[:600]}\n"
+            + col_rule
+            + f" Append AT MOST {count} new rows (fewer, or zero, if the instruction implies so). Only add the "
+              "columns and rows the instruction asks for; return an empty array for whichever isn't needed."
+            + '\n\nReturn ONE JSON object: {"columns":[...], "rows":[...]}.'
+        )
+    else:
+        usr = (
+            f"GENERATE a table for this instruction.\nExisting columns:\n{existing_desc}\n"
+            + f"\nInstruction (ground everything in this; if empty, invent plausible realistic examples): "
+              f"{(req.instruction or '')[:600]}\n"
+            + col_rule
+            + f" Return up to {count} rows."
+            + '\n\nReturn ONE JSON object: {"columns":[...], "rows":[...]}.'
+        )
+
+    def _first_json_object(text):
+        """Extract the first complete JSON OBJECT from the model response (tolerates leading prose/fences)."""
+        dec = json.JSONDecoder()
+        for i, ch in enumerate(text or ""):
+            if ch != "{":
+                continue
+            try:
+                val, _ = dec.raw_decode(text[i:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(val, dict):
+                return val
+        return None
+
     try:
         raw = _pages_ai_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                                 max_tokens=2600, seed=13)
+                                 max_tokens=3200, seed=13)
         raw = _strip_model_reasoning(raw)      # peel any chain-of-thought a reasoning model wrote into content
-        arr = _json_array_from_model(raw)
-        if arr is None:
-            raise ValueError("model did not return a JSON array")
-        rows = []
-        for item in arr[:count]:
+        obj = _first_json_object(raw)
+        if obj is None:
+            arr = _json_array_from_model(raw)   # tolerate a model that returned a bare rows array
+            if arr is None:
+                raise ValueError("model did not return a JSON object or array")
+            obj = {"columns": [], "rows": arr}
+        # ── NEW columns (validated + capped to the remaining room; never duplicate an existing name) ──
+        out_cols = []
+        added_names = {c["name"].lower() for c in cols}
+        if propose:
+            for c in (obj.get("columns") or []):
+                if not isinstance(c, dict) or len(out_cols) >= room:
+                    continue
+                cname = str(c.get("name") or "").strip()[:120]
+                if not cname or cname.lower() in added_names:
+                    continue
+                ctype = c.get("type") if c.get("type") in _PAGE_DB_TYPES else "text"
+                copts = []
+                for o in (c.get("options") or []):
+                    on = str((o.get("name") if isinstance(o, dict) else o) or "").strip()[:80]
+                    if on:
+                        copts.append({"name": on})
+                out_cols.append({"name": cname, "type": ctype, "options": copts[:40]})
+                added_names.add(cname.lower())
+        # combined type map (existing + newly proposed) so every returned cell normalizes to its column type
+        ctype_by_name = {c["name"]: c["type"] for c in cols}
+        for c in out_cols:
+            ctype_by_name[c["name"]] = c["type"]
+        # ── rows to APPEND (only keys that map to a known/new column; normalized to that column's type) ──
+        out_rows = []
+        for item in (obj.get("rows") if isinstance(obj.get("rows"), list) else [])[:count]:
             if not isinstance(item, dict):
                 continue
-            # normalize each cell to its column's native type (reuses the autofill normalizer).
-            rows.append({cname: _normalize_autofill_value(item.get(cname), ctype_by_name[cname]) for cname in col_names})
-        return {"ok": True, "rows": rows}
+            row = {}
+            for k, v in item.items():
+                name = str(k)
+                if name in ctype_by_name:
+                    row[name] = _normalize_autofill_value(v, ctype_by_name[name])
+            if row:
+                out_rows.append(row)
+        return {"ok": True, "columns": out_cols, "rows": out_rows}
     except Exception as e:                                    # noqa: BLE001
         print("db_generate failed:", e)
         return {"ok": False, "error": "AI table generation is unavailable right now."}
@@ -15066,7 +15161,8 @@ def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
             except Exception:
                 pass
         arcade_kg(
-            "UPDATE brain_status SET id='current', state=:s, updated_at=:t UPSERT WHERE id='current'",
+            # stop=false: clear any stale force-stop flag so this fresh run isn't halted immediately.
+            "UPDATE brain_status SET id='current', stop=false, state=:s, updated_at=:t UPSERT WHERE id='current'",
             {"s": json.dumps({"running": True, "current": "starting", "stages": [], "counts": {}}),
              "t": now_iso()},
         )
@@ -15110,6 +15206,80 @@ def brain_status():
         return {"running": False, "started": False, "stages": [], "counts": {},
                 "message": "No brain run yet — click Run AI Brain."}
     return status
+
+
+@app.post("/api/brain/stop")
+def brain_stop(ctx=Depends(_iam_authz.require("brain.run"))):
+    """Force-stop a running AI-Brain build. Two-pronged so the stop is BOTH clean and immediate:
+    (1) set the cooperative `stop` control flag → run_all halts at the next stage boundary with a
+    clean 'stopped' receipt; (2) SIGTERM the run's detached process group (the pid run_all recorded)
+    so a long stage aborts at its next checkpoint, then SIGKILL after a grace if it ignores TERM.
+    Safe to hard-kill mid-stage: every stage is idempotent + self-resetting and a re-run is a full
+    clean rebuild, so partial writes are discarded by the next run's reset."""
+    status = _read_brain_status()
+    if not status or not status.get("running"):
+        return {"ok": False, "status": "not_running", "message": "No AI-Brain build is running."}
+
+    # (1) cooperative flag — a SEPARATE column run_all's per-stage flush never overwrites.
+    try:
+        arcade_kg("UPDATE brain_status SET stop = true UPSERT WHERE id = 'current'")
+    except Exception as e:
+        print("[brain_stop] flag set failed:", e)
+
+    # (2) hard kill the detached run (start_new_session ⇒ the pid leads its own process group,
+    # so killpg also stops any model subprocess it spawned).
+    pid = status.get("pid")
+    killed = False
+    if pid and _pid_alive(pid):
+        try:
+            pgid = os.getpgid(int(pid))
+        except Exception:
+            pgid = None
+        try:
+            if pgid:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                os.kill(int(pid), signal.SIGTERM)
+            killed = True
+        except Exception as e:
+            print("[brain_stop] SIGTERM failed:", e)
+        # escalate to SIGKILL after a short grace if it's still alive (uninterruptible C call)
+        def _reap(_pid, _pgid):
+            try:
+                time.sleep(6)
+                if _pid_alive(_pid):
+                    if _pgid:
+                        os.killpg(_pgid, signal.SIGKILL)
+                    else:
+                        os.kill(int(_pid), signal.SIGKILL)
+            except Exception:
+                pass
+        threading.Thread(target=_reap, args=(pid, pgid), daemon=True).start()
+
+    # write a stopped receipt now so the UI flips immediately even if the child dies before flushing.
+    try:
+        st = dict(status)
+        st["running"] = False
+        st["stopped"] = True
+        st["finished_at"] = now_iso()
+        if st.get("current") and isinstance(st.get("stages"), list):
+            for s in st["stages"]:
+                if s.get("id") == st["current"] and s.get("status") == "running":
+                    s["status"] = "stopped"
+        arcade_kg("UPDATE brain_status SET state=:s, updated_at=:t UPSERT WHERE id='current'",
+                  {"s": json.dumps(st, default=str), "t": now_iso()})
+    except Exception as e:
+        print("[brain_stop] stopped receipt failed:", e)
+
+    # the KG changed partway → drop any resident worker so the next read loads a consistent graph.
+    try:
+        _kill_kg_worker()
+    except Exception:
+        pass
+    activity.record("brain.stop", title="Stopped the AI Brain build", category="data",
+                    target_type="pipeline", target_label="AI Brain")
+    return {"ok": True, "status": "stopping",
+            "message": "Stopping the AI-Brain build.", "killed": killed}
 
 
 @app.get("/health")

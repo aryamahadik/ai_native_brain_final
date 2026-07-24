@@ -2183,14 +2183,17 @@ html[data-theme="dark"] .iv-pill--rose {
    the four stats became a full-width divided VITALS strip instead of four numbers
    crushed into the header's right margin. */
 .iv-dhcard {
-    /* flex:none — .iv-detail-main is a flex COLUMN; a header must never shrink */
+    /* flex:none — .iv-detail-main is a flex COLUMN; a header must never shrink.
+       Since 2026-07-24 this card wraps the identity/problem header ALONE (the phase nav moved
+       out to the compact top-left box) and renders ONLY on the Overview tab — so it now carries
+       its own bottom padding (the nav row used to supply the bottom edge). */
     flex: none;
     background: var(--over);
     border: 1px solid var(--hairline);
     border-radius: var(--r-lg);
-    padding: 16px 22px 0;
+    padding: 18px 22px;
     margin-bottom: var(--s4);
-    overflow: hidden;              /* clips the full-bleed nav row to the card radius */
+    overflow: hidden;
 }
 .iv-dh { padding: 0; border: 0; margin: 0; }
 .iv-dh-top {
@@ -2414,8 +2417,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 }
 @media (max-width: 980px) {
     .iv-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .iv-dhcard { padding: 16px 16px 0; }
-    .iv-dhcard > .iv-nav { margin: 14px -16px 0; }
+    .iv-dhcard { padding: 16px 16px; }
 }
 
 /* Decide: a strict four-column decision receipt.  It deliberately uses one type scale per role so
@@ -2759,6 +2761,16 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     margin-top: 12px;
     margin-bottom: 0;
 }
+/* one-line caption above the distribution bar — a quiet, muted single line that says what the
+   coloured strip below represents (source spread + status). */
+.iv-idcl-desc {
+    margin-top: 8px;
+    font-size: var(--t-xs);
+    line-height: 1.4;
+    color: var(--text-3);
+}
+/* the caption sits directly on top of the bar, so tighten the bar's own top gap when it follows */
+.iv-idcl-desc + .iv-idcl-mix { margin-top: 8px; }
 
 /* ── THE CLUSTERS PANEL (2026-07-22) — head (title · count · scope · one Filter dropdown)
    + explainer + groups on ONE surface. Replaces the two stacked segmented pill bands
@@ -10687,9 +10699,83 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     .iv-nav__sep { margin: 0 4px; }
 }
 
+/* ── THE DETAIL TOP ROW (2026-07-24) — the full-width `.iv-dhcard` nav row is gone ────────
+   The header no longer stacks [identity card] over [full-bleed nav]. Instead the top of the
+   detail is a single flex row, `space-between`, whose middle is intentionally EMPTY:
+
+     [ compact phase-nav box ]        (blank)        [ Files · Activity ]
+        top-left, sized to                              top-right, quiet
+        its own button list                             cluster of two
+
+   The identity/problem card (`.iv-dhcard` → DetailHeader) is rendered by the caller BELOW
+   this row and ONLY on the Overview tab. */
+.iv-navbar {
+    flex: none;                       /* .iv-detail-main is a flex COLUMN — never shrink the row */
+    display: flex;
+    align-items: flex-start;          /* both boxes hug the top; each is its own height */
+    justify-content: space-between;   /* box hard-left · cluster hard-right · gap in the middle */
+    gap: 12px;
+    margin: 0 0 var(--s4);
+}
+/* the two compact, self-contained boxes — sized to their buttons, no vertical stretch.
+   `.iv-navbox` also carries `.iv-nav` so the PhaseNav `.phasetab` styling still applies; the
+   rules here (later in source) override `.iv-nav`'s full-width row treatment (bottom rule,
+   margin, block flex) into a boxed inline strip. */
+.iv-navbox,
+.iv-navaux {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    width: max-content;               /* content width, NOT the whole row */
+    max-width: 100%;
+    margin: 0;
+    padding: 2px 4px;
+    border: 1px solid var(--hairline);/* overrides .iv-nav's bottom-only rule → a full box */
+    border-radius: var(--r);
+    background: var(--over);
+    overflow-x: auto;                 /* scrolls sideways under width pressure, never wraps/stretches */
+    scrollbar-width: none;
+}
+.iv-navbox::-webkit-scrollbar,
+.iv-navaux::-webkit-scrollbar { display: none; }
+.iv-navaux { gap: 4px; }
+/* inside a compact rounded box the active mark is a filled PILL, not a bottom underline — an
+   underline (`.iv-nav__view.is-on::after` / `.phasetab--active::after`) would float above the
+   box's own bottom border. Suppress it and fill the active control instead. */
+.iv-navbox .iv-nav__view,
+.iv-navbox .iv-nav .phasetab,
+.iv-navbox .phasetab,
+.iv-navaux .iv-nav__view {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--r-sm);
+    transition: background var(--d1), color var(--d1);
+}
+.iv-navbox .iv-nav__view.is-on::after,
+.iv-navbox .phasetab.phasetab--active::after,
+.iv-navaux .iv-nav__view.is-on::after { display: none; }
+.iv-navbox .iv-nav__view:hover,
+.iv-navbox .phasetab:hover,
+.iv-navaux .iv-nav__view:hover { background: var(--fill); }
+.iv-navbox .iv-nav__view.is-on,
+.iv-navbox .phasetab.phasetab--active,
+.iv-navaux .iv-nav__view.is-on {
+    background: var(--fill);
+    color: var(--text-strong);
+}
+/* a thin divider between the Overview button and the phase pipeline inside the box */
+.iv-navbox > .phasenav { position: relative; padding-left: 5px; margin-left: 3px; }
+.iv-navbox > .phasenav::before {
+    content: ""; position: absolute; left: 0; top: 7px; bottom: 7px;
+    width: 1px; background: var(--hairline);
+}
+@media (max-width: 720px) {
+    .iv-navbar { flex-wrap: wrap; }   /* very narrow: the cluster drops under the box, still left/right */
+}
+
 /* (The InitiativeSidebar block — 26 `.iv-ds-*` rules for the 236px detail rail — was removed
-   2026-07-22 with the component. Its destinations live in `.iv-nav` above: two view buttons
-   flanking the PhaseNav stepper.) */
+   2026-07-22 with the component. Its destinations live in `.iv-navbar` above: the compact
+   phase-nav box + the Files/Activity cluster.) */
 
 /* ── ActivityTab ── */
 .iv-act {
@@ -11541,16 +11627,16 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    elsewhere in this file — so rules written against .iv-th / .iv-td / .iv-tr silently did nothing
    here. Everything below targets the table that is actually rendered.
 
-   ALIGNMENT: the panel head pads 22px, but table cells padded 10px, so every column sat 12px
-   left of the title and the row rules ran full-bleed past it. The body now carries the same 22px
-   inset and the outer cells drop their own side padding, so the first column's text starts on
-   EXACTLY the same vertical line as "Initiatives", the last column ends level with it, and the
-   row dividers span that same measure instead of the whole card. */
+   ALIGNMENT: the table BOX carries the same 22px inset as the head, so the row dividers span the
+   full title-to-title measure. But the cell TEXT is inset a further 12px — the same convention
+   every other table in the app uses (Reports' .tbl--card, Team's roster, the base .tbl) — so the
+   "Initiative" header and each name read as content INSIDE the table rather than dead-flush with
+   the big "Initiatives" title. Only the text moves; the box + dividers stay aligned with the head. */
 .iv-panel__body { padding-left: 22px; padding-right: 22px; }
 .iv-panel__body .ini-tbl thead th:first-child,
-.iv-panel__body .ini-tbl tbody td:first-child { padding-left: 0; }
+.iv-panel__body .ini-tbl tbody td:first-child { padding-left: 12px; }
 .iv-panel__body .ini-tbl thead th:last-child,
-.iv-panel__body .ini-tbl tbody td:last-child { padding-right: 0; }
+.iv-panel__body .ini-tbl tbody td:last-child { padding-right: 12px; }
 
 /* TYPE: the headers were 9.5px UPPERCASE letterspaced MONO at the faintest ink — that reads as
    metadata. The reference reads as a table you scan: sentence case, sized with the body text,

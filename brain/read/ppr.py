@@ -22,7 +22,8 @@ Everything here is deterministic given the graph + seeds.
 
 import re
 
-from .. import config, embedder
+from .. import config
+from . import embed_client as embedder   # warm-worker embedding (falls back to local); §investigation-slowness fix
 from . import graph
 
 

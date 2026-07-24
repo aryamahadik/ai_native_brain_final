@@ -391,8 +391,30 @@
   display:flex; flex-direction:column;
 }
 
-.stg-fv__stage{ flex:1 1 auto; display:flex; align-items:center; justify-content:center; padding:20px; min-height:0; }
-.stg-fv__img{ max-width:100%; max-height:100%; object-fit:contain; }
+/* ── IMAGE PREVIEW — full resolution, full colour ─────────────────────────────
+   The image sits on a clean, opaque, NON-composited stage. NOTHING in this subtree
+   promotes a GPU compositing layer — no transform / opacity<1 / filter / will-change,
+   and the body's scroll layer is dropped (`--img` sets overflow:hidden; an
+   object-fit:contain image never overflows). So Chrome paints the ORIGINAL bytes on
+   the COLOUR-MANAGED ROOT COMPOSITOR. That is the fix for the "dull / not-original-HD
+   colour" bug: a wide-gamut (Display-P3 / embedded-ICC) <img> inside a composited layer
+   is clamped to a flat sRGB; on the root layer it renders at its true gamut. */
+.stg-fv__body--img{
+  overflow:hidden;              /* contain image never scrolls → no scroll compositing layer */
+  background:var(--bg);         /* opaque neutral; a transparent PNG shows this, never a tinted fill */
+}
+.stg-fv__stage{
+  flex:1 1 auto; min-height:0;
+  display:flex; align-items:center; justify-content:center;
+  padding:20px;
+}
+.stg-fv__img{
+  display:block;
+  max-width:100%; max-height:100%;
+  object-fit:contain;
+  /* explicit clean paint — no colour-altering effects, no layer promotion */
+  filter:none; opacity:1; mix-blend-mode:normal; transform:none; will-change:auto; image-rendering:auto;
+}
 .stg-fv__frame{ flex:1 1 auto; width:100%; height:100%; border:0; background:var(--bg); }
 .stg-fv__audio{ display:flex; align-items:center; justify-content:center; padding:56px 24px; }
 .stg-fv__audio audio{ width:min(520px,100%); }

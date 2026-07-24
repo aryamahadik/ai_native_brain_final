@@ -3,18 +3,19 @@
 /* PageHistory — a NON-MODAL slide-in right panel: premium version history for a page.
    No page dimming / no full-screen scrim — the panel simply docks on the right and the page stays
    fully visible and interactive behind it. Close via the header ✕ or Escape.
-   LEFT: an Activity-style vertical TIMELINE of versions (day-grouped, a quiet 1px rail threading
-   through small author-avatar nodes, relative time + muted size, a "current" badge on the newest).
+   LEFT: a quiet vertical TIMELINE listing ONLY the versions' TIMING (day-grouped, a 1px rail through
+   small dot nodes, relative time + an exact clock, a "current" badge on the newest). No author and no
+   content preview in the sidebar — timing only.
    RIGHT: the SELECTED version rendered read-only and DIFFED against the PREVIOUS (next-older) version —
-   only TWO highlights: content ADDED in this version tinted green, content REMOVED (spliced back into
-   position from the previous version) tinted red + struck. Nothing else is tinted. Restoring re-saves
-   the old blocks as a NEW current rev (itself undoable), then tells the editor to reload.
+   only TWO highlights: content ADDED in this version gets a light GREEN background, content REMOVED
+   (spliced back into position from the previous version) gets a light RED background + struck. Nothing
+   else is tinted. Restoring re-saves the old blocks as a NEW current rev (itself undoable), then tells
+   the editor to reload.
    Structurally mirrors PageComments.js. */
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { listPageHistory, getPageRevision, restorePageRevision } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
-import UserAvatar from '@/components/UserAvatar';
 import { IconButton, Button, Icon } from '@/components/atmos-ui';
 import ReadonlyBlocks from './ReadonlyBlocks';
 import './pageHistory.css';
@@ -37,7 +38,10 @@ function rel(ts) {
   if (s < 604800) return `${Math.round(s / 86400)}d ago`;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
-function kb(n) { return n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n || 0} B`; }
+function clock(ts) {
+  const d = toDate(ts); if (!d) return '';
+  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
 function dayKey(ts) {
   const d = toDate(ts); if (!d) return 'x';
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString().slice(0, 10);
@@ -223,22 +227,11 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
                         onClick={() => setSel(r.id)}
                         className={`pgh-row${sel === r.id ? ' pgh-row--sel' : ''}`}
                       >
-                        <span className="pgh-node">
-                          {/* plain avatar (no id) so the whole row is uniformly selectable */}
-                          <UserAvatar
-                            user={{ name: r.author?.name, email: r.author?.email, avatar: r.author?.avatar }}
-                            size={22} showStatus={false} avatarStyle={{ borderRadius: '50%' }}
-                          />
-                        </span>
-                        <span className="pgh-row-body">
-                          <span className="pgh-row-top">
-                            <span className="pgh-row-name">{r.author?.name || 'Someone'}</span>
-                            {r.id === newestId ? <span className="pgh-cur">current</span> : null}
-                          </span>
-                          <span className="pgh-row-sub">
-                            {rel(r.updated_at)}<span className="pgh-dot">·</span>{kb(r.size_bytes)}
-                          </span>
-                        </span>
+                        {/* timing only — a small timeline dot, the relative time, a muted exact clock */}
+                        <span className="pgh-dotn" aria-hidden="true" />
+                        <span className="pgh-row-time">{rel(r.updated_at)}</span>
+                        {r.id === newestId ? <span className="pgh-cur">current</span> : null}
+                        <span className="pgh-row-clock">{clock(r.updated_at)}</span>
                       </button>
                     ))}
                   </div>

@@ -831,6 +831,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [commentCount, setCommentCount] = useState(0);
   const [coverBusy, setCoverBusy] = useState(false);
   const coverFileRef = useRef(null);
+  const hlTimer = useRef(null);   // temporary yellow-highlight timer for a clicked comment's anchor
   const hist = useRef({ past: [], future: [], lastT: 0 });   // block-array undo/redo history (Ctrl/Cmd+Z)
   const blocksStateRef = useRef([]);   // latest committed blocks (read synchronously by undo/redo)
   const [importing, setImporting] = useState(false);
@@ -1406,6 +1407,59 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setCommentAnchor({ block_id: tb.id, quote: stripMarks(tb.text || '').slice(0, 600), top: tb.selTop || null });
     setShowComments(true); setTb(null);
   }, [tb]);
+  // — comment-panel bridge (item: aligned comments + click-to-highlight) —
+  // the live viewport rect of a block, so the comments sidebar can position each comment on the row of
+  // the text it's anchored to.
+  const getBlockRect = useCallback((id) => { const el = blockEls.current.get(id); return el ? el.getBoundingClientRect() : null; }, []);
+  // the live rect of the exact quoted PASSAGE inside its block (top = the row to align the comment to,
+  // left = the horizontal position, so same-row comments can be ordered left→right). Falls back to the
+  // block rect when the quote can't be located.
+  const getAnchorRect = useCallback((id, quote) => {
+    const el = blockEls.current.get(id); if (!el) return null;
+    const q = stripMarks(quote || '').trim();
+    if (q) {
+      const text = el.textContent || ''; const idx = text.indexOf(q);
+      if (idx >= 0) {
+        try {
+          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          let acc = 0; let tn; let sN = null; let sO = 0; let eN = null; let eO = 0; const end = idx + q.length;
+          while ((tn = tw.nextNode())) { const len = tn.nodeValue.length; if (sN == null && acc + len > idx) { sN = tn; sO = idx - acc; } if (acc + len >= end) { eN = tn; eO = end - acc; break; } acc += len; }
+          if (sN && eN) { const r = document.createRange(); r.setStart(sN, sO); r.setEnd(eN, eO); const rr = r.getBoundingClientRect(); if (rr && (rr.top || rr.left)) return rr; }
+        } catch { /* fall through */ }
+      }
+    }
+    return el.getBoundingClientRect();
+  }, []);
+  // clicking a comment highlights the exact passage it was added on, in YELLOW, in the editor.
+  const highlightAnchor = useCallback((anchor) => {
+    if (!anchor || !anchor.block_id) return;
+    const el = blockEls.current.get(anchor.block_id); if (!el) return;
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
+    const quote = stripMarks(anchor.quote || '').trim();
+    const clearIn = (ms) => { clearTimeout(hlTimer.current); hlTimer.current = setTimeout(() => { try { if (window.CSS && CSS.highlights) CSS.highlights.delete('pg-comment-hl'); } catch { /* ignore */ } el.classList.remove('pg-anchor-flash'); }, ms); };
+    // Prefer the CSS Custom Highlight API (no DOM mutation → never disturbs the contentEditable)
+    if (quote && typeof window !== 'undefined' && window.CSS && CSS.highlights && typeof Highlight !== 'undefined') {
+      const text = el.textContent || ''; const idx = text.indexOf(quote);
+      if (idx >= 0) {
+        try {
+          const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          let acc = 0; let tn; let sN = null; let sO = 0; let eN = null; let eO = 0; const end = idx + quote.length;
+          while ((tn = tw.nextNode())) {
+            const len = tn.nodeValue.length;
+            if (sN == null && acc + len > idx) { sN = tn; sO = idx - acc; }
+            if (acc + len >= end) { eN = tn; eO = end - acc; break; }
+            acc += len;
+          }
+          if (sN && eN) {
+            const range = document.createRange(); range.setStart(sN, sO); range.setEnd(eN, eO);
+            CSS.highlights.set('pg-comment-hl', new Highlight(range)); clearIn(2800); return;
+          }
+        } catch { /* fall through to the flash */ }
+      }
+    }
+    el.classList.add('pg-anchor-flash'); clearIn(2800);   // fallback: flash the whole block yellow
+  }, []);
+  useEffect(() => () => clearTimeout(hlTimer.current), []);
   useEffect(() => { const h = () => { const ae = document.activeElement; if (ae && ae.closest && ae.closest('.pg-seltb')) return; const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);
 
   // drag-reorder
@@ -1879,7 +1933,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         onMark={onMark} onTurn={onTurnSel} onColor={onColorSel} onAlign={onAlignSel}
         onLink={onLinkSel} onComment={onCommentSel}
         onAi={(action) => { const id = tb && tb.id; setTb(null); if (!id) return; if (action === 'generate') openAiGen(id); else onAi(id, action); }} />
-      {showComments ? <PageComments pid={pid} anchor={commentAnchor} onClose={() => { setShowComments(false); setCommentAnchor(null); }} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
+      {showComments ? <PageComments pid={pid} anchor={commentAnchor} getBlockRect={getBlockRect} getAnchorRect={getAnchorRect} onHighlightAnchor={highlightAnchor} onClose={() => { setShowComments(false); setCommentAnchor(null); }} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
       {showHistory ? <PageHistory pid={pid} currentBlocks={blocks} onClose={() => setShowHistory(false)} onRestore={onRestoreVersion} /> : null}
     </div>
   );

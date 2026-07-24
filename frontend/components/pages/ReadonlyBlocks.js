@@ -3,8 +3,8 @@
 /* ReadonlyBlocks — a compact, read-only renderer for the flat `{id, type, text, …}` block array.
    Extracted from the initiatives FilesView `Blocks` renderer so a version-history preview looks like
    the real page. Optional `diffStatus(block) → 'same'|'added'|'changed'|'removed'` marks each block for
-   a Word-like diff with only TWO colors: 'added' AND 'changed' both = green wash + green left-bar (new
-   content), 'removed' = red wash + strikethrough, 'same' = normal. The diff CSS lives in pageHistory.css
+   a Word-like diff with only TWO colors: 'added' AND 'changed' both = light green background (new
+   content), 'removed' = light red background + strikethrough, 'same' = normal. The diff CSS lives in pageHistory.css
    (the only caller that passes diffStatus imports it); a caller that omits diffStatus renders plainly. */
 
 import FileThumb from '@/components/common/FileThumb';

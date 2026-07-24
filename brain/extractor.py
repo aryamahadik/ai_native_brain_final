@@ -11,12 +11,11 @@ head/tail entity TYPES are recovered by mapping the relation strings back to the
 NER pass. Schema-guided (fixed entity types + fixed predicate list) keeps it
 grounded — the model can only emit sanctioned types/predicates.
 """
-import threading
-
 from . import config
+from .embedder import MODEL_LOAD_LOCK  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _model = None
-_lock = threading.Lock()
+_lock = MODEL_LOAD_LOCK   # serialize GLiNER2's load with EmbeddingGemma/DeBERTa (background pre-warm safety)
 
 
 def _device():

@@ -128,27 +128,39 @@ def load_index():
     return index
 
 
-def insert_identity(h, guard, integration, stream, external_id, raw_id):
+# PERF (2026-07-24): every write below takes an optional BatchWriter. When one is passed (the
+# run() path) the statement is buffered and flushed as a sqlscript batch — ONE HTTP round-trip per
+# ~200 statements instead of one per row (was ~24k serial round-trips for a 12k-row rebuild). This
+# is BYTE-IDENTICAL: the in-memory `index`/`seen_count` drive every dedup verdict and are updated
+# regardless of flush timing; buffered statements run IN ORDER inside the sqlscript (INSERT-before-
+# bump, cumulative last-write-wins seen_count preserved); and insert_identity's `@rid` return is
+# stored in index[...]["rid"] but never read anywhere (matching uses first_seen_raw_id + guard), so
+# discarding it in the batch path changes nothing.
+def insert_identity(h, guard, integration, stream, external_id, raw_id, bw=None):
     ts = now_iso()
-    res = arcade.command(
-        "INSERT INTO signal_dedup_index SET content_hash = :h, guard_prefix = :g, "
-        "integration = :i, stream = :s, external_id = :e, first_seen_raw_id = :r, "
-        "seen_count = 1, created_at = :t, updated_at = :t",
-        {"h": h, "g": guard, "i": integration, "s": stream, "e": external_id, "r": raw_id, "t": ts},
-    )
+    sql = ("INSERT INTO signal_dedup_index SET content_hash = :h, guard_prefix = :g, "
+           "integration = :i, stream = :s, external_id = :e, first_seen_raw_id = :r, "
+           "seen_count = 1, created_at = :t, updated_at = :t")
+    params = {"h": h, "g": guard, "i": integration, "s": stream, "e": external_id, "r": raw_id, "t": ts}
+    if bw is not None:
+        bw.add(sql, params)
+        return None
+    res = arcade.command(sql, params)
     return (res[0].get("@rid") if res else None)
 
 
-def bump_seen(first_seen_raw_id, new_count):
+def bump_seen(first_seen_raw_id, new_count, bw=None):
     # first_seen_raw_id is unique per identity (the raw row that created it).
-    arcade.command(
-        "UPDATE signal_dedup_index SET seen_count = :c, updated_at = :t "
-        "WHERE first_seen_raw_id = :r",
-        {"c": int(new_count), "t": now_iso(), "r": first_seen_raw_id},
-    )
+    sql = ("UPDATE signal_dedup_index SET seen_count = :c, updated_at = :t "
+           "WHERE first_seen_raw_id = :r")
+    params = {"c": int(new_count), "t": now_iso(), "r": first_seen_raw_id}
+    if bw is not None:
+        bw.add(sql, params)
+        return
+    arcade.command(sql, params)
 
 
-def mark_raw(raw_id, status, duplicate_of=None, dedup_stage=None, supersedes=None):
+def mark_raw(raw_id, status, duplicate_of=None, dedup_stage=None, supersedes=None, bw=None):
     sets = ["pipeline_status = :st"]
     params = {"st": status, "r": raw_id}
     if duplicate_of is not None:
@@ -160,7 +172,11 @@ def mark_raw(raw_id, status, duplicate_of=None, dedup_stage=None, supersedes=Non
     if supersedes is not None:
         sets.append("supersedes_raw_id = :sup")
         params["sup"] = supersedes
-    arcade.command(f"UPDATE integration_raw SET {', '.join(sets)} WHERE raw_id = :r", params)
+    sql = f"UPDATE integration_raw SET {', '.join(sets)} WHERE raw_id = :r"
+    if bw is not None:
+        bw.add(sql, params)
+        return
+    arcade.command(sql, params)
 
 
 def reset():
@@ -202,6 +218,9 @@ def run(dry_run=False, do_reset=False, limit=None):
         "resumed": 0, "updates": 0, "errors": 0, "hash_collisions": 0,
     }
 
+    # PERF: one BatchWriter for all writes → ~200x fewer HTTP round-trips (byte-identical output).
+    bw = arcade.BatchWriter() if not dry_run else None
+
     for rec in rows:
         status = rec.get("pipeline_status")
         if status in _PROCESSED:
@@ -218,7 +237,7 @@ def run(dry_run=False, do_reset=False, limit=None):
         if canon is None:
             stats["errors"] += 1
             if not dry_run:
-                mark_raw(raw_id, STATUS_ERROR)
+                mark_raw(raw_id, STATUS_ERROR, bw=bw)
             continue
 
         h = content_hash(canon)
@@ -242,7 +261,7 @@ def run(dry_run=False, do_reset=False, limit=None):
         if matched and matched[0] == "self":
             stats["resumed"] += 1
             if not dry_run:
-                mark_raw(raw_id, STATUS_NEW)
+                mark_raw(raw_id, STATUS_NEW, bw=bw)
             continue
 
         if matched and matched[0] == "dup":
@@ -250,9 +269,9 @@ def run(dry_run=False, do_reset=False, limit=None):
             e["seen_count"] += 1
             stats["exact_dups"] += 1
             if not dry_run:
-                bump_seen(e["first_seen_raw_id"], e["seen_count"])
+                bump_seen(e["first_seen_raw_id"], e["seen_count"], bw=bw)
                 mark_raw(raw_id, STATUS_DUP, duplicate_of=e["first_seen_raw_id"],
-                         dedup_stage=DEDUP_STAGE_EXACT)
+                         dedup_stage=DEDUP_STAGE_EXACT, bw=bw)
             continue
 
         # ── Flow 2: update / supersede (opt-in per stream; default never fires) ──
@@ -262,8 +281,8 @@ def run(dry_run=False, do_reset=False, limit=None):
             if prior and prior["content_hash"] != h:
                 stats["updates"] += 1
                 if not dry_run:
-                    insert_identity(h, g, integration, stream, external_id, raw_id)
-                    mark_raw(raw_id, STATUS_UPDATE, supersedes=prior["first_seen_raw_id"])
+                    insert_identity(h, g, integration, stream, external_id, raw_id, bw=bw)
+                    mark_raw(raw_id, STATUS_UPDATE, supersedes=prior["first_seen_raw_id"], bw=bw)
                 index.setdefault(h, []).append({
                     "rid": None, "guard": g, "integration": integration, "stream": stream,
                     "external_id": external_id, "first_seen_raw_id": raw_id, "seen_count": 1,
@@ -273,7 +292,7 @@ def run(dry_run=False, do_reset=False, limit=None):
 
         # ── Flow 3: brand-new content identity ──
         stats["new_signals"] += 1
-        rid = insert_identity(h, g, integration, stream, external_id, raw_id) if not dry_run else None
+        rid = insert_identity(h, g, integration, stream, external_id, raw_id, bw=bw) if not dry_run else None
         index.setdefault(h, []).append({
             "rid": rid, "guard": g, "integration": integration, "stream": stream,
             "external_id": external_id, "first_seen_raw_id": raw_id, "seen_count": 1,
@@ -281,8 +300,10 @@ def run(dry_run=False, do_reset=False, limit=None):
         if UPDATABLE_STREAMS and f"{integration}:{stream}" in UPDATABLE_STREAMS and external_id:
             entity[(integration, stream, external_id)] = {"content_hash": h, "first_seen_raw_id": raw_id}
         if not dry_run:
-            mark_raw(raw_id, STATUS_NEW)
+            mark_raw(raw_id, STATUS_NEW, bw=bw)
 
+    if bw is not None:
+        bw.flush()
     stats["identities"] = sum(len(v) for v in index.values())
     return stats
 

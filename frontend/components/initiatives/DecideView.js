@@ -193,16 +193,17 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
           <div className="iv-rc__title">
             <span className="iv-rc__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</span>
             {isLive && <TagPill tone="accent">LIVE</TagPill>}
+          </div>
+
+          {/* ② JUDGEMENT — one pill per verdict, on ONE horizontal row. The status tag
+              (POST-CREATION PROPOSAL / TASK CREATED) rides here too so it reads inline with
+              "aligns · worth it · R 7.0" instead of stacked on its own line above the title. */}
+          <div className="iv-rc__verdict">
             {isProposal && (
               <TagPill tone={reviewAccepted ? 'success' : 'warn'}>
                 {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
               </TagPill>
             )}
-          </div>
-
-          {/* ② JUDGEMENT — one pill per verdict. Bordered and gapped so "aligns", "worth it"
-              and the R-score are three separate readable facts, not one run-on word. */}
-          <div className="iv-rc__verdict">
             <TagPill mono={false} tone={rel.tone}>{rel.label}</TagPill>
             <TagPill mono={false} tone={w.tone}>{w.label}</TagPill>
             {worthScore && <TagPill tone="muted" title="Worth score, out of 10">{worthScore}</TagPill>}
@@ -257,7 +258,7 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
       )}
       {canEdit && !reviewAccepted && (
         <div className="iv-rc__act">
-          <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
+          <Button size="sm" icon="check" disabled={acceptBusy || !canAccept}
             onClick={() => onAccept && onAccept(a)}>
             {acceptBusy ? 'Adding…' : 'Accept · create task'}
           </Button>

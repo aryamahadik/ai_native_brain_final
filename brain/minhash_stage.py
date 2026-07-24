@@ -166,8 +166,42 @@ def _reset(status_in, status_out, dedup_stage, sig_column):
     arcade.command(f"UPDATE signal_dedup_index REMOVE {sig_column}")
 
 
+def _load_reuse_sigs(reuse_sig_column, raw_ids):
+    """PERF (2026-07-24): bulk-load a PRIOR stage's persisted 128-perm signatures for `raw_ids`.
+
+    Stage 1.3 (loose) reads exactly Stage 1.2's (tight) survivors and would otherwise re-shingle +
+    re-hash every one from scratch — but the MinHash signature is a function of ONLY the 3-word
+    shingles + NUM_PERM, and BOTH stages use the identical shingles and NUM_PERM (only the LSH
+    query threshold differs). integration_raw payloads are immutable and normalize is deterministic,
+    so the tight signature Stage 1.2 already stored IS bit-for-bit the signature Stage 1.3 would
+    recompute. Reconstructing it from the stored hashvalues (no shingling, no 128-perm hashing —
+    the stage's dominant cost) is therefore an exact reuse, not an approximation. Any row missing a
+    stored signature (no-text passthroughs never persist one) falls back to a fresh make_item."""
+    import numpy as np
+    sigs = {}
+    for i in range(0, len(raw_ids), 500):
+        chunk = raw_ids[i:i + 500]
+        rows = arcade.query(
+            f"SELECT first_seen_raw_id, {reuse_sig_column} FROM signal_dedup_index "
+            f"WHERE first_seen_raw_id IN :ids AND {reuse_sig_column} IS NOT NULL",
+            {"ids": chunk},
+        )
+        for s in rows:
+            sig = s.get(reuse_sig_column)
+            if isinstance(sig, str):
+                try:
+                    sig = json.loads(sig)
+                except Exception:
+                    sig = None
+            if sig:
+                sigs[s.get("first_seen_raw_id")] = MinHash(
+                    num_perm=NUM_PERM, hashvalues=np.array(sig, dtype=np.uint64))
+    return sigs
+
+
 def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
-              dry_run=False, do_reset=False, limit=None, incremental=False):
+              dry_run=False, do_reset=False, limit=None, incremental=False,
+              reuse_sig_column=None):
     """Run one MinHash near-dup stage.
 
     Reads integration_raw rows at `status_in` (to process) plus `status_out`
@@ -178,6 +212,9 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
 
     Survivors advance to `status_out` and get their signature stored in
     `sig_column`; near-dups become 'duplicate' (dedup_stage, duplicate_of_raw_id).
+
+    `reuse_sig_column` (Stage 1.3): reuse a prior stage's persisted signatures
+    instead of recomputing them from scratch — see `_load_reuse_sigs`.
     """
     if do_reset and not dry_run:
         _reset(status_in, status_out, dedup_stage, sig_column)
@@ -202,21 +239,37 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
         seen = {r.get("raw_id") for r in rows}
         seed_by_scope = _load_survivor_sig_seeds(sig_column, set(scopes.keys()), seen)
 
+    # PERF: reuse the prior stage's persisted signatures for this batch's rows (see _load_reuse_sigs).
+    reuse_sigs = {}
+    if reuse_sig_column:
+        reuse_sigs = _load_reuse_sigs(reuse_sig_column, [r["raw_id"] for r in rows])
+
     stats = {
         "dry_run": dry_run, "reset": bool(do_reset), "threshold": threshold,
         "scanned": len(rows), "scopes": len(scopes), "survivors": 0,
         "near_dups": 0, "no_text_passthrough": 0, "kept_existing": 0,
         "seeded_survivors": sum(len(v) for v in seed_by_scope.values()),
+        "reused_sigs": len(reuse_sigs),
     }
 
     bw = arcade.BatchWriter() if not dry_run else None
     for scope_key, members in scopes.items():
         items = list(seed_by_scope.get(scope_key, []))
         for order, r in members:
-            text = normalize.normalized_text(r.get("payload"))
+            rid = r["raw_id"]
             pre = (r.get("pipeline_status") == status_out)
-            items.append(make_item(r["raw_id"], order, text, preexisting_survivor=pre,
-                                    external_id=r.get("external_id")))
+            mh = reuse_sigs.get(rid)
+            if mh is not None:
+                # exact reuse of the prior stage's signature (text-bearing survivor)
+                items.append({
+                    "key": rid, "order": order, "minhash": mh, "has_text": True,
+                    "preexisting_survivor": pre,
+                    "ext": (str(r.get("external_id")) if r.get("external_id") not in (None, "") else None),
+                })
+            else:
+                text = normalize.normalized_text(r.get("payload"))
+                items.append(make_item(rid, order, text, preexisting_survivor=pre,
+                                       external_id=r.get("external_id")))
 
         verdicts = assign_near_dups(items, threshold)
 

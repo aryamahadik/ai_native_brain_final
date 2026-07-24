@@ -115,10 +115,20 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
   }, [item.id, kind]);
 
   let body;
+  let bodyMod = '';
   if (kind === 'image') {
+    // Full-resolution ORIGINAL bytes: `inlineUrl` = /download?inline=1, which the backend serves as
+    // the stored file untouched (no thumbnail, no downscale, no re-encode — the embedded ICC profile
+    // is preserved). The stage below promotes NO GPU compositing layer (no transform / opacity<1 /
+    // filter / will-change / overflow-scroll), and the body gets `--img` to drop its scroll layer, so
+    // Chrome paints the image on the COLOUR-MANAGED ROOT COMPOSITOR. That is the fix for the "dull /
+    // not-HD colour" bug: a wide-gamut (Display-P3 / embedded-ICC) <img> inside a composited layer is
+    // clamped to a flat sRGB; on the root layer it keeps its true gamut. The <img> carries zero
+    // colour-altering effects.
+    bodyMod = ' stg-fv__body--img';
     body = (
       <div className="stg-fv__stage">
-        <img src={inlineUrl} alt={item.name} className="stg-fv__img" />
+        <img src={inlineUrl} alt={item.name} className="stg-fv__img" draggable="false" />
       </div>
     );
   } else if (kind === 'pdf') {
@@ -186,7 +196,7 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
           <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close preview" />
         </div>
       </header>
-      <div className="stg-fv__body">{body}</div>
+      <div className={`stg-fv__body${bodyMod}`}>{body}</div>
     </div>,
     host,
   );

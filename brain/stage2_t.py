@@ -103,7 +103,21 @@ def run(dry_run=False, do_reset=False, limit=None):
              "entity_candidates_dropped": 0, "entity_candidates_ungrounded": 0,
              "relation_candidates_dropped": 0}
 
-    results = extractor.extract_many([r.get("normalized_text") for r in rows])  # batched inference
+    # PERF (2026-07-24): dedup identical normalized_text before NER. GLiNER2 is deterministic over
+    # a given string, so running NER+RE once per DISTINCT text and fanning the result to duplicates
+    # is BYTE-IDENTICAL (templated notifications / bot messages / repeated webhook bodies share text
+    # at 15-40% rates). The per-row filters (_allowed / _literal_mention) still run per row against
+    # that row's own integration + fields; only the model forward passes are deduped. res is treated
+    # read-only per row (never mutated), so sharing one res object across duplicates is safe.
+    _texts = [r.get("normalized_text") for r in rows]
+    _uidx, _utexts = {}, []
+    for _t in _texts:
+        _k = _t if _t is not None else ""
+        if _k not in _uidx:
+            _uidx[_k] = len(_utexts)
+            _utexts.append(_t)
+    _ures = extractor.extract_many(_utexts)                                     # batched inference
+    results = [_ures[_uidx[(_t if _t is not None else "")]] for _t in _texts]
     bw = None if dry_run else arcade.BatchWriter()
     marks = []
     for r, res in zip(rows, results):

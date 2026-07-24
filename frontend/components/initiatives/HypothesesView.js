@@ -1023,7 +1023,9 @@ function evidenceStats(h) {
 }
 
 function EvidenceBlock({ h, iid }) {
-  const [open, setOpen] = useState(true);
+  // Collapsed by default — the evidence row list stays hidden behind the header disclosure
+  // (chevron + "N EVIDENCE" count) until the user expands it.
+  const [open, setOpen] = useState(false);
   const invFor = h.investigation_evidence_for || [];
   const invAgainst = h.investigation_evidence_against || [];
   const postFor = h.post_evidence_for || [];

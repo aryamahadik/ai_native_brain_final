@@ -31,39 +31,42 @@
   letter-spacing: .06em; text-transform: uppercase; color: var(--text-3);
 }
 .pgh-tl-rows { position: relative; }
-/* the quiet 1px rail that threads through the avatar nodes */
+/* the quiet 1px rail that threads through the small time-dot nodes */
 .pgh-tl-rows::before {
-  content: ''; position: absolute; top: 4px; bottom: 8px; left: 25px; width: 1px;
+  content: ''; position: absolute; top: 6px; bottom: 8px; left: 15px; width: 1px;
   background: var(--hairline); z-index: 0;
 }
 
 .pgh-row {
   position: relative; z-index: 1; width: 100%;
-  display: flex; align-items: flex-start; gap: 9px;
-  padding: 6px 12px 6px 13px; border: 0; background: none; text-align: left;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; border: 0; background: none; text-align: left;
   cursor: pointer; color: var(--text); transition: background .12s var(--ease, ease);
 }
 .pgh-row:hover { background: color-mix(in oklab, var(--canvas), var(--text) 5%); }
 .pgh-row--sel { background: color-mix(in oklab, var(--canvas), var(--accent) 9%); }
 
-/* the avatar sits ON the rail as a node; the canvas ring masks the line behind it */
-.pgh-node {
-  flex: none; position: relative; display: inline-flex; line-height: 0;
-  border-radius: 50%; background: var(--canvas); box-shadow: 0 0 0 2px var(--canvas);
+/* a small dot sits ON the rail as the timeline node; the canvas ring masks the line behind it */
+.pgh-dotn {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: color-mix(in oklab, var(--canvas), var(--text) 30%);
+  box-shadow: 0 0 0 3px var(--canvas);
 }
-.pgh-row--sel .pgh-node {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, var(--canvas));
+.pgh-row--sel .pgh-dotn {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, var(--canvas));
 }
 
-.pgh-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-top: 1px; }
-.pgh-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pgh-row-name {
-  min-width: 0; flex: 0 1 auto; font-size: var(--t-xs); font-weight: 550; color: var(--text);
+/* timing only: the relative time, then a muted exact clock pushed to the far right */
+.pgh-row-time {
+  flex: 0 1 auto; min-width: 0; font-size: var(--t-xs); font-weight: 550; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.pgh-row--sel .pgh-row-name { color: var(--text-strong); }
-.pgh-row-sub { font-size: var(--t-2xs); color: var(--text-3); white-space: nowrap; }
-.pgh-row-sub .pgh-dot { opacity: .5; margin: 0 4px; }
+.pgh-row--sel .pgh-row-time { color: var(--text-strong); }
+.pgh-row-clock {
+  flex: none; margin-left: auto; font-size: var(--t-2xs); color: var(--text-3);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 
 .pgh-cur {
   flex: none; font-size: 9px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
@@ -104,10 +107,11 @@
 div.pgh-diff { padding: 3px 9px; margin: 2px -6px; transition: background .12s var(--ease, ease); }
 li.pgh-diff { padding: 1px 6px; }
 
-/* only TWO diff marks — green (added, incl. changed=new content) and red (removed). Nothing else tints. */
-.pgh-diff--added   { background: var(--success-weak); box-shadow: inset 2px 0 0 var(--success); }
+/* only TWO highlights — a light GREEN background (added, incl. changed=new content) and a light RED
+   background (removed, struck). A simple background tint, no left-bars. Nothing else tints. */
+.pgh-diff--added   { background: var(--success-weak); }
 .pgh-diff--removed {
-  background: var(--danger-weak); box-shadow: inset 2px 0 0 var(--danger); color: var(--text-3);
+  background: var(--danger-weak); color: var(--text-3);
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--danger) 55%, transparent);
 }

@@ -2113,16 +2113,17 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : openCluster ? (
             <>
-              {/* ONE CARD: identity · vitals · phase nav. The header used to be a bare band with a
-                  hairline under it while every panel below sat on a rounded surface, so the page
-                  opened on the one element that wasn't on the grid — the same thing that was wrong
-                  on the integration detail, fixed the same way. */}
-              <div className="iv-dhcard">
-                <DetailHeader it={data} />
-                <InitiativeNav tab={tab} onTab={onTabChange}
-                  stageIdx={STAGES.indexOf(normStage(data.stage))}
-                  complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
-              </div>
+              {/* TOP ROW: the compact phase-nav box (top-left, sized to its buttons) + the
+                  Files/Activity cluster (top-right). The identity/problem header no longer lives
+                  in this row — it sits BELOW, and ONLY on the Overview tab. */}
+              <InitiativeNav tab={tab} onTab={onTabChange}
+                stageIdx={STAGES.indexOf(normStage(data.stage))}
+                complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              {tab === "Overview" && (
+                <div className="iv-dhcard">
+                  <DetailHeader it={data} />
+                </div>
+              )}
               <ClusterRecordsView
                 iid={id}
                 cluster={openCluster}
@@ -2151,16 +2152,17 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
             </>
           ) : (
             <>
-              {/* ONE CARD: identity · vitals · phase nav. The header used to be a bare band with a
-                  hairline under it while every panel below sat on a rounded surface, so the page
-                  opened on the one element that wasn't on the grid — the same thing that was wrong
-                  on the integration detail, fixed the same way. */}
-              <div className="iv-dhcard">
-                <DetailHeader it={data} />
-                <InitiativeNav tab={tab} onTab={onTabChange}
-                  stageIdx={STAGES.indexOf(normStage(data.stage))}
-                  complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
-              </div>
+              {/* TOP ROW: the compact phase-nav box (top-left, sized to its buttons) + the
+                  Files/Activity cluster (top-right). The identity/problem header no longer lives
+                  in this row — it sits BELOW, and ONLY on the Overview tab. */}
+              <InitiativeNav tab={tab} onTab={onTabChange}
+                stageIdx={STAGES.indexOf(normStage(data.stage))}
+                complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              {tab === "Overview" && (
+                <div className="iv-dhcard">
+                  <DetailHeader it={data} />
+                </div>
+              )}
               <div className="iv-detail-body">
                 {tab === "Overview" && (
                   <OverviewTab data={data} onGoToTab={onTabChange} />
@@ -2284,14 +2286,26 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
     current: !complete && i === stageIdx,
     state: tab === label ? 'active' : (complete || i < stageIdx) ? 'done' : i === stageIdx ? 'current' : '',
   }));
+  /* NEW LAYOUT (2026-07-24) — no longer a single full-width row inside the header card:
+       ┌ top-left ─────────────┐                        ┌ top-right ┐
+       │ Overview · ①②③④⑤ phases │      (blank width)     │ Files·Act │
+       └───────────────────────┘                        └───────────┘
+     The pipeline lives in a COMPACT self-contained box sized to its own button list
+     (`.iv-navbox`, height = the buttons, no vertical stretch); Files/Activity are two
+     small quiet buttons pinned to the upper-right (`.iv-navaux`). Both boxes are the
+     SAME height and sit on one flex row (`.iv-navbar`, space-between → the middle is
+     deliberately empty). The identity/problem header (DetailHeader) is rendered by the
+     caller BELOW this row and ONLY on the Overview tab. */
   return (
-    <nav className="iv-nav iv-nav--split" aria-label="Initiative">
-      <button type="button" className={`iv-nav__view${tab === 'Overview' ? ' is-on' : ''}`}
-        aria-current={tab === 'Overview' ? 'page' : undefined} onClick={() => onTab('Overview')}>
-        <AtmosIcon name="home" size={14} /><span>Overview</span>
-      </button>
-      <PhaseNav className="iv-nav__phases" phases={phases} value={tab} onChange={onTab} />
-      <span className="iv-nav__aux">
+    <div className="iv-navbar">
+      <nav className="iv-nav iv-navbox" aria-label="Initiative">
+        <button type="button" className={`iv-nav__view${tab === 'Overview' ? ' is-on' : ''}`}
+          aria-current={tab === 'Overview' ? 'page' : undefined} onClick={() => onTab('Overview')}>
+          <AtmosIcon name="home" size={14} /><span>Overview</span>
+        </button>
+        <PhaseNav className="iv-nav__phases" phases={phases} value={tab} onChange={onTab} />
+      </nav>
+      <span className="iv-navaux">
         <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Files' ? ' is-on' : ''}`} title="Files"
           aria-current={tab === 'Files' ? 'page' : undefined} onClick={() => onTab('Files')}>
           <AtmosIcon name="file" size={14} /><span>Files</span>
@@ -2301,7 +2315,7 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
           <AtmosIcon name="activity" size={14} /><span>Activity</span>
         </button>
       </span>
-    </nav>
+    </div>
   );
 }
 
@@ -2936,6 +2950,14 @@ function ClusterCard({ cluster, onOpen }) {
 
   const sparkH = clusterSparkHeights(cluster);
 
+  // One-line caption for the distribution bar below, derived from the cluster's own data:
+  // how many sources the signals span + this card's TO-VALIDATE status. Keeps the multi-segment
+  // bar from being an unexplained coloured strip.
+  const srcCount = mix.length;
+  const clusterDesc = srcCount
+    ? `Signals across ${srcCount} source${srcCount === 1 ? "" : "s"}, grouped by integration — awaiting validation`
+    : "Signals awaiting validation";
+
   return (
     <section className="iv-idcl">
       {/* header: dot + title + sources | TO VALIDATE + impact badge */}
@@ -2963,6 +2985,9 @@ function ClusterCard({ cluster, onOpen }) {
           )}
         </div>
       </div>
+
+      {/* one-line caption so the distribution bar below isn't an unexplained coloured strip */}
+      <div className="iv-idcl-desc">{clusterDesc}</div>
 
       {/* source bar (which integration the data came from) + compact chips below */}
       {mix.length > 0 && (

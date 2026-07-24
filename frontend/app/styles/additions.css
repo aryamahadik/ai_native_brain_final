@@ -401,3 +401,23 @@ kbd:where(:not(.auic, .auic *)), samp:where(:not(.auic, .auic *)),
   background: var(--fill-2);
 }
 
+/* ── Popup / dropdown / modal / drawer CTAs are NEUTRAL, never accent-colored ──────────────────────
+   The accent is user-selectable (Settings → Appearance, 34 colors incl. blue), so an accent-filled
+   button inside a popup reads as a "blue/colorful" button. Per the user, popup buttons must be plain.
+   Scoped to popup CONTAINERS only, so page-level primary CTAs keep the accent. Destructive (.btn--danger)
+   stays red. */
+.menu .btn--accent, .menu .btn--primary,
+.modal .btn--accent, .modal .btn--primary,
+.drawer .btn--accent, .drawer .btn--primary,
+.pg-seltb .btn--accent, .pg-block-menu .btn--accent, .pg-aigen .btn--accent,
+.piv-railpick .btn--accent, .pg-tag-dd .btn--accent, .pgp-menu .btn--accent {
+  background: var(--over); color: var(--text); border-color: var(--border);
+}
+.menu .btn--accent:hover, .menu .btn--primary:hover,
+.modal .btn--accent:hover, .modal .btn--primary:hover,
+.drawer .btn--accent:hover, .drawer .btn--primary:hover,
+.pg-seltb .btn--accent:hover, .pg-block-menu .btn--accent:hover, .pg-aigen .btn--accent:hover,
+.piv-railpick .btn--accent:hover, .pg-tag-dd .btn--accent:hover, .pgp-menu .btn--accent:hover {
+  background: var(--fill); color: var(--text-strong); border-color: var(--border); filter: none;
+}
+

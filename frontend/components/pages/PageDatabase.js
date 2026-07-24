@@ -77,6 +77,9 @@ const TYPE_LABEL = Object.fromEntries(PROP_TYPES.map((t) => [t.value, t.label]))
 const TYPE_ICON = Object.fromEntries(PROP_TYPES.map((t) => [t.value, t.icon]));
 const OPTION_TYPES = ['select', 'status', 'multi_select'];
 const READONLY_TYPES = ['formula', 'created_time', 'last_edited_time'];
+// column types the AI may PROPOSE (mirrors the server's _PAGE_DB_TYPES) — everything else falls back to text.
+const AI_COL_TYPES = new Set(['text', 'number', 'select', 'status', 'multi_select', 'date', 'checkbox', 'url', 'email', 'phone']);
+const MAX_DB_COLS = 12;
 const OPTION_COLORS = [
   { id: 'gray', hex: '#9aa0a6' }, { id: 'blue', hex: '#4c8bf5' }, { id: 'green', hex: '#33b679' },
   { id: 'purple', hex: '#a142f4' }, { id: 'pink', hex: '#e84f8e' }, { id: 'red', hex: '#e06055' },
@@ -593,9 +596,13 @@ export default function PageDatabase({ block, onChange, locked = false }) {
     setBusyAI(null);
   };
 
-  // Fill-with-AI (item 32) — generate whole ROWS for an empty/near-empty database. dbGenerate returns rows
-  // keyed by column NAME with native, type-matched values; we map each into the block via the SAME cell-writer
-  // (coerceCellValue) autofill uses, resolving/creating options by name, and commit ONCE against CURRENT state.
+  // Fill-with-AI — from one instruction the model determines the ROWS and (when the table is empty/near-empty
+  // or the instruction implies a new field) the COLUMNS. On an EMPTY table it GENERATES fresh (proposing typed
+  // columns + rows); on a POPULATED table it EDITS (appends rows and/or adds columns, never touching existing
+  // data). Returned rows are keyed by column NAME with native, type-matched values; NEW columns arrive typed.
+  // We create any new columns (merged by name), then map every cell via the SAME cell-writer (coerceCellValue)
+  // autofill uses — resolving/creating select/status/multi options by name — and commit ONCE against CURRENT
+  // state (blockRef) so a concurrent edit is never clobbered.
   const runGenerate = async (instruction, rawCount) => {
     if (locked || genBusy) return;
     const inst = String(instruction || '').trim();
@@ -604,17 +611,56 @@ export default function PageDatabase({ block, onChange, locked = false }) {
     setTool(null);        // close the instruction popup — the over-table loading animation takes over now
     setGenBusy(true);
     try {
-      const payloadProps = props.map((p) => ({ name: p.name, type: p.type, options: (p.options || []).map((o) => ({ name: o.name })) }));
-      const res = await dbGenerate({ instruction: inst, props: payloadProps, count: n });
+      // snapshot the CURRENT table for the request (columns + a sample of existing rows for edit context)
+      const snap = blockRef.current || block;
+      const snapProps = (snap.props && snap.props.length) ? snap.props : props;
+      const snapRows = snap.rows || [];
+      const hasData = snapRows.length > 0;
+      const payloadProps = snapProps.map((p) => ({ name: p.name, type: p.type, options: (p.options || []).map((o) => ({ name: o.name })) }));
+      const sampleRows = hasData ? snapRows.slice(0, 8).map((r) => {
+        const o = {};
+        for (const p of snapProps) { const t = cellText(p, snapProps, r); if (t) o[p.name] = String(t).slice(0, 200); }
+        return o;
+      }) : [];
+      const res = await dbGenerate({
+        instruction: inst, props: payloadProps, count: n,
+        mode: hasData ? 'edit' : 'generate', sample_rows: sampleRows, row_count: snapRows.length,
+      });
       const genRows = (res && Array.isArray(res.rows)) ? res.rows : [];
-      if (!genRows.length) { toast('AI returned no rows', { type: 'info' }); setGenBusy(false); return; }
+      const genCols = (res && Array.isArray(res.columns)) ? res.columns : [];
+      if (!genRows.length && !genCols.length) { toast('AI returned nothing to add', { type: 'info' }); setGenBusy(false); return; }
+
+      // re-read live state at commit time (rows/cols may have changed during the request)
       const live = blockRef.current || block;
       const liveProps = (live.props && live.props.length) ? live.props : props;
       const liveRows = live.rows || [];
-      const newOptsByProp = {};   // propId → new options accumulated across rows (a name is reused, not duped)
+
+      // 1) build NEW columns the model proposed — skip any name already present, cap the table at ~12 columns
+      const haveName = new Set(liveProps.map((p) => (p.name || '').trim().toLowerCase()));
+      const newProps = [];
+      for (const c of genCols) {
+        if (!c || typeof c !== 'object') continue;
+        const name = String(c.name || '').trim();
+        const key = name.toLowerCase();
+        if (!name || haveName.has(key)) continue;
+        if (liveProps.length + newProps.length >= MAX_DB_COLS) break;
+        const type = AI_COL_TYPES.has(c.type) ? c.type : 'text';
+        const np = { id: uid('c'), name: name.slice(0, 120), type };
+        if (OPTION_TYPES.includes(type)) {
+          np.options = (Array.isArray(c.options) ? c.options : [])
+            .map((o, i) => { const on = String((typeof o === 'string' ? o : (o && o.name)) || '').trim(); return on ? { id: uid('o'), name: on.slice(0, 60), color: OPTION_COLORS[i % OPTION_COLORS.length].id } : null; })
+            .filter(Boolean);
+        }
+        newProps.push(np);
+        haveName.add(key);
+      }
+      const mergedProps = [...liveProps, ...newProps];
+
+      // 2) build the rows to APPEND over the MERGED column set (coerceCellValue resolves/creates options by name)
+      const newOptsByProp = {};   // propId → options created across rows (a repeated name is reused, not duped)
       const built = genRows.slice(0, n).map((gr) => {
         const cells = {};
-        for (const p of liveProps) {
+        for (const p of mergedProps) {
           if (READONLY_TYPES.includes(p.type)) continue;
           const raw = (gr && typeof gr === 'object') ? gr[p.name] : undefined;
           const bucket = (newOptsByProp[p.id] = newOptsByProp[p.id] || []);
@@ -623,12 +669,17 @@ export default function PageDatabase({ block, onChange, locked = false }) {
         }
         return { id: uid('r'), cells, created_at: nowISO(), updated_at: nowISO() };
       });
-      let nextProps = liveProps;
-      if (Object.keys(newOptsByProp).some((k) => newOptsByProp[k].length)) {
-        nextProps = liveProps.map((p) => ((newOptsByProp[p.id] && newOptsByProp[p.id].length) ? { ...p, options: [...(p.options || []), ...newOptsByProp[p.id]] } : p));
-      }
-      onChange(block.id, { props: nextProps, rows: [...liveRows, ...built] });
-      toast(`AI added ${built.length} row${built.length === 1 ? '' : 's'}`, { type: 'success' });
+
+      // 3) fold any generated options back onto their props (new props keep their seed options)
+      const finalProps = mergedProps.map((p) => ((newOptsByProp[p.id] && newOptsByProp[p.id].length) ? { ...p, options: [...(p.options || []), ...newOptsByProp[p.id]] } : p));
+
+      // functional commit against CURRENT state — add columns and append rows, never removing existing data
+      onChange(block.id, { props: finalProps, rows: [...liveRows, ...built] });
+
+      const parts = [];
+      if (built.length) parts.push(`${built.length} row${built.length === 1 ? '' : 's'}`);
+      if (newProps.length) parts.push(`${newProps.length} column${newProps.length === 1 ? '' : 's'}`);
+      toast(parts.length ? `AI added ${parts.join(' and ')}` : 'AI made no changes', { type: 'success' });
     } catch (e) { toast(e.message || 'AI generation failed', { type: 'error' }); }
     setGenBusy(false);
   };
@@ -707,7 +758,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
           </div>
           <div style={{ position: 'relative' }}>
             <Button size="sm" variant="ghost" icon="spark" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
-            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu defaultCount={Math.max(1, Math.min(25, rows.length ? Math.min(rows.length, 5) : 5))} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
+            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu hasData={rows.length > 0} defaultCount={5} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
           </div>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
         </div>
@@ -724,7 +775,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
         ) : (
           <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
         )}
-        {(busyAI || genBusy) ? <AiThinkOverlay label={genBusy ? 'Filling the table with AI…' : 'Filling the column with AI…'} /> : null}
+        {(busyAI || genBusy) ? <AiThinkOverlay label={genBusy ? (rows.length ? 'Updating the table with AI…' : 'Building the table with AI…') : 'Filling the column with AI…'} /> : null}
       </div>
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
@@ -797,7 +848,7 @@ function AiThinkOverlay({ label = 'Filling the table with AI…' }) {
 // which is this file's centralized outside-click + Escape "rule" every transient popup inherits. The card ALSO
 // carries its own document-mousedown + Escape dismissal (self-contained) — anchor-aware like Floating so
 // clicking the "Fill with AI" trigger toggles cleanly instead of closing-then-reopening. ──
-function GenAiMenu({ defaultCount = 5, onRun, onClose, anchorEl }) {
+function GenAiMenu({ hasData = false, defaultCount = 5, onRun, onClose, anchorEl }) {
   const cardRef = useRef(null);
   const [instruction, setInstruction] = useState('');
   const [count, setCount] = useState(defaultCount);
@@ -813,25 +864,32 @@ function GenAiMenu({ defaultCount = 5, onRun, onClose, anchorEl }) {
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [onClose, anchorEl]);
+  // one instruction box, behaviour ADAPTS to whether the table already has data: an empty table is GENERATED
+  // fresh (the AI picks columns + rows); a populated one is EDITED (add columns / append rows).
+  const title = hasData ? 'Edit table with AI' : 'Build a table with AI';
+  const placeholder = hasData
+    ? "Add columns or rows — e.g. “add a Priority column” or “add 3 more rows about X”…"
+    : "Describe the table — e.g. “top 5 SaaS CRMs with price and rating”…";
   return (
-    <div ref={cardRef} style={{ width: 296, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div ref={cardRef} style={{ width: 316, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="row gap1" style={{ alignItems: 'center' }}>
         <Icon name="spark" size={13} />
-        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Generate rows with AI</span>
+        <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{title}</span>
       </div>
-      <textarea className="input" rows={3} autoFocus placeholder="Describe the rows to generate…" value={instruction}
+      <textarea className="input" rows={3} autoFocus placeholder={placeholder} value={instruction}
         onChange={(e) => setInstruction(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
         style={{ width: '100%', resize: 'vertical', fontSize: 'var(--t-sm)', borderRadius: 'var(--r-sm)' }} />
       <div className="row gap2 between" style={{ alignItems: 'center' }}>
-        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</label>
+        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>{hasData ? 'Max rows to add' : 'Rows'}</label>
         <input id="db-gen-rows" className="input" type="number" min={1} max={25} value={count}
           onChange={(e) => setCount(Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))))}
           style={{ width: 66, height: 28, borderRadius: 'var(--r-sm)' }} />
       </div>
+      {hasData ? <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: -2 }}>Existing rows and columns are kept — the AI only adds.</div> : null}
       <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button size="sm" variant="primary" icon="spark" disabled={!canRun} onClick={submit}>Generate</Button>
+        <Button size="sm" variant="primary" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>
       </div>
     </div>
   );

@@ -7,12 +7,11 @@ top_k=None) -> [{label: entailment|neutral|contradiction, score}].
 Only TEXT-lane (T / H-body) relation triples need this; structured-lane facts are
 already field-grounded and skip NLI (see stage2_v).
 """
-import threading
-
 from . import config
+from .embedder import MODEL_LOAD_LOCK  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _pipe = None
-_lock = threading.Lock()
+_lock = MODEL_LOAD_LOCK   # serialize DeBERTa-NLI's load with EmbeddingGemma/GLiNER2 (background pre-warm safety)
 
 
 def _device():

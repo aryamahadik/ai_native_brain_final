@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
-import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/chatApi';
+import { getIntegrations, runBrain, getBrainStatus, getBrainTrace, stopBrain } from '@/lib/chatApi';
 import IntegrationConnect from './integrations/IntegrationConnect';
 import { Button, Chip, Spinner, BrandLogo, Icon } from '@/components/atmos-ui';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
@@ -113,6 +113,7 @@ function StageRow({ s, i }) {
 function BrainRun({ onExit }) {
   const [data, setData] = useState(null);
   const [running, setRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const pollTimer = useRef(null);
@@ -138,8 +139,9 @@ function BrainRun({ onExit }) {
     if (s) {
       setStatus(s);
       if (s.running) seenRunning.current = true;
-      if (seenRunning.current && !s.running) {       // run finished
+      if (seenRunning.current && !s.running) {       // run finished (or force-stopped)
         setRunning(false);
+        setStopping(false);
         getIntegrations().then(setData);
         getBrainTrace().then((t) => { if (t && !t.error) setTrace(t); });  // fresh random example each run
         return;
@@ -150,6 +152,7 @@ function BrainRun({ onExit }) {
 
   const onRun = async () => {
     setRunning(true);
+    setStopping(false);
     setStatus(null);
     setError(null);
     seenRunning.current = false;
@@ -160,6 +163,16 @@ function BrainRun({ onExit }) {
       return;
     }
     pollLoop();
+  };
+
+  const onStop = async () => {
+    setStopping(true);
+    const r = await stopBrain();
+    if (!r.ok && r.status !== 'not_running') {
+      setStopping(false);
+      setError(r.message || 'Could not stop the build.');
+    }
+    // the poll loop will observe running:false (the stopped receipt) and reset `running`.
   };
 
   const counts = status?.counts || {};
@@ -185,10 +198,20 @@ function BrainRun({ onExit }) {
             {/* history first (wherever you came from), the old hardcoded tab flip as the fallback */}
             <Button variant="ghost" icon="chevLeft" onClick={() => navBack(onExit)}>Integrations</Button>
             <div className="col gap1" style={{ alignItems: 'flex-end' }}>
-              <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
-                {running ? 'Running…' : 'Run AI Brain'}
-              </Button>
-              <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>15 stages · a few minutes</span>
+              <div className="row gap1">
+                {running && (
+                  <Button variant="danger" pill onClick={onStop} disabled={stopping}
+                          icon={stopping ? <Spinner size={14} /> : 'x'} title="Force-stop the build (safe — the next run is a clean rebuild)">
+                    {stopping ? 'Stopping…' : 'Stop'}
+                  </Button>
+                )}
+                <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
+                  {running ? 'Running…' : 'Run AI Brain'}
+                </Button>
+              </div>
+              <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>
+                {running ? 'runs in the background — safe to leave' : '15 stages · a few minutes · runs in the background'}
+              </span>
             </div>
           </div>
         </div>

@@ -349,15 +349,26 @@ export default function DataGraphView({
   // you — the canvas draw calls still execute; only compositing is skipped.) Now the solve causes ZERO
   // re-renders: one at the start (show loader) and one at the end (reveal graph).
   const progressRef = useRef(null);
-  const [layoutReady, setLayoutReady] = useState(true);
+  // THE FLASH FIX. The stage is revealed ONLY when the data currently in state has been fully solved AND
+  // fitted — expressed as a DERIVED value off a "which data object did we solve" marker, not as a boolean
+  // flipped inside the solve effect. That distinction is the whole bug: a boolean set to false in a
+  // useEffect turns false only AFTER the commit that introduced the new `data` has already PAINTED, so
+  // there was exactly one visible frame of the raw, un-pinned graph — ForceGraph's own spiral-init
+  // positions, fit by its onEngineStop into a roundish "organized-looking" blob — before the effect hid
+  // the stage to solve. That reveal → hide → (solve) → reveal is precisely the "organized graph for
+  // milliseconds then it disappears" glitch. Because `solvedData` still points at the PREVIOUS data object
+  // the instant new `data` lands, `layoutReady` computes false in the very SAME render that sets the new
+  // data — the stage never paints an unsolved frame. It flips true only when the solve calls
+  // setSolvedData(data), AFTER fitting (see below). Empty data reveals immediately (nothing to solve).
+  const [solvedData, setSolvedData] = useState(null);
+  const layoutReady = !data.nodes.length || solvedData === data;
   useEffect(() => {
-    if (!data.nodes.length) { setLayoutReady(true); return undefined; }
+    if (!data.nodes.length) return undefined;   // layoutReady (derived) is already true for empty data
     let cancelled = false;
-    setLayoutReady(false);
     fittedRef.current = false;
     (async () => {
       let d3;
-      try { d3 = await import('d3-force-3d'); } catch { setLayoutReady(true); return; }   // degrade: show it
+      try { d3 = await import('d3-force-3d'); } catch { setSolvedData(data); return; }   // degrade: reveal unsolved
       if (cancelled) return;
       // Solve on lightweight COPIES so we never mutate `data`'s own link objects — d3's forceLink
       // rewrites source/target from id → node reference, and ForceGraph re-ingests the same array.
@@ -404,16 +415,18 @@ export default function DataGraphView({
         n.fx = s.x; n.fy = s.y;              // PIN: ForceGraph's own sim can never move it
       });
       graphCountsRef.current = { nodes: data.nodes.length, links: data.links.length };
-      setLayoutReady(true);
-      // FIT AFTER SOLVING — not on engine-stop. With cooldownTicks=0 ForceGraph's engine stops on the
-      // first ingest frame, i.e. BEFORE this solve finishes, so its onEngineStop would zoom-to-fit the
-      // nodes' initial (unpositioned) coordinates and leave the real graph off-screen. We own the fit
-      // now: one frame after the positions land and the canvas is revealed. Instant (0ms) so even the
-      // camera doesn't animate.
+      // FIT WHILE STILL HIDDEN, THEN REVEAL — the second half of the flash fix. The old code revealed the
+      // stage first and fit one rAF LATER, so for one frame the solved graph painted at the PREVIOUS camera
+      // (the fit ForceGraph's own onEngineStop had applied to the un-pinned spiral-init coords) and then
+      // snapped to the real fit — a visible jump. With cooldownTicks=0 that stale onEngineStop fit is
+      // unavoidable, so here we run the REAL fit on the pinned positions while the stage is still hidden,
+      // and only THEN mark this data solved so `layoutReady` (derived) turns true. The first visible frame
+      // is therefore already correctly framed. Instant (0ms) so the camera doesn't animate either.
       requestAnimationFrame(() => {
         if (cancelled) return;
         fitGraphRef.current?.(0);
         fittedRef.current = true;
+        setSolvedData(data);   // reveal: layoutReady becomes true for THIS exact data object
       });
     })();
     return () => { cancelled = true; };

@@ -109,12 +109,18 @@ export async function dbAutofill({ rows, target, instruction = '' }) {
   return d.values || [];
 }
 
-// AI-generate whole rows for a table/database from a natural-language instruction. `props` = the columns
-// [{name,type,options?}]. Returns [{ "<Column Name>": nativeValue }] (values already typed per column).
-export async function dbGenerate({ instruction = '', props = [], count = 5 }) {
-  const d = await call('/api/pages/db/generate', { method: 'POST', body: { columns: props, instruction, count } });
+// AI-generate OR EDIT a table/database from a natural-language instruction. `props` = the CURRENT columns
+// [{name,type,options?}]. `mode` = 'generate' (empty table → the model may propose columns) | 'edit'
+// (populated table → append rows / add columns) | 'auto'. `sample_rows` = [{ "<Col Name>": "text" }] gives
+// the model edit context. Returns { rows:[{ "<Column Name>": nativeValue }], columns:[{name,type,options:[{name}]}] }
+// where `columns` are NEW columns to create (the frontend merges them by name before writing rows).
+export async function dbGenerate({ instruction = '', props = [], count = 5, mode = 'auto', sample_rows = [], row_count = 0 }) {
+  const d = await call('/api/pages/db/generate', {
+    method: 'POST',
+    body: { columns: props, instruction, count, mode, sample_rows, row_count },
+  });
   if (!d?.ok) throw new Error(d?.error || 'AI table generation is unavailable');
-  return d.rows || [];
+  return { rows: Array.isArray(d.rows) ? d.rows : [], columns: Array.isArray(d.columns) ? d.columns : [] };
 }
 
 // Inline AI writing assistant — rewrite/summarize/continue/fix/translate/generate a block. `block_type`

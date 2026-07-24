@@ -30,6 +30,16 @@ export async function getBrainStatus() {
   } catch { return null; }
 }
 
+export async function stopBrain() {
+  try {
+    const r = await fetch(`${API_BASE}/api/brain/stop`, { method: 'POST' });
+    if (!r.ok) return { ok: false, message: `Backend returned HTTP ${r.status}` };
+    return await r.json();
+  } catch {
+    return { ok: false, message: `Could not reach the backend at ${API_BASE}.` };
+  }
+}
+
 // One signal's full journey through the pipeline (random rich example if no id).
 export async function getBrainTrace(signalId) {
   try {

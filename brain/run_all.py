@@ -15,6 +15,8 @@ launches it as a detached subprocess; or run directly:  python3 -m brain.run_all
 """
 import json
 import os
+import threading
+import time
 import traceback
 from datetime import datetime, timezone
 
@@ -22,6 +24,47 @@ from . import (arcade, schema, stage0_drift, stage1_exact, stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
                stage2_scrape_scope, stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
                stage4_topics, stage3b_edges)
+
+
+# ── PARALLEL MODEL PRE-WARM ───────────────────────────────────────────────────
+# The three heavy encoders each cost ~30-60s to load on first use, and today they load LAZILY the
+# moment their stage first runs — so that latency lands INSIDE §1.4 (EmbeddingGemma), §2.T (GLiNER2)
+# and §2.V (DeBERTa-NLI), stalling the visible stage. The early stages (§1.1 exact + §1.2/§1.3
+# MinHash, ~3 min) are model-FREE CPU work, so we kick off the loads in a background thread at
+# pipeline start: the models warm DURING that CPU work and each stage's own get_model() then returns
+# the already-resident singleton instantly. Ordered by first use (EmbeddingGemma soonest). Fully
+# best-effort — any load error is swallowed and the stage loads it lazily as before. Serialized by
+# the shared MODEL_LOAD_LOCK, so this can never race a stage's own load (the meta-tensor fix, §0au).
+# Accuracy-preserving: identical models, only loaded EARLIER; nothing about the outputs changes.
+def _prewarm_models():
+    def _run():
+        for name, load in (("EmbeddingGemma", _warm_embed),
+                           ("GLiNER2", _warm_gliner),
+                           ("DeBERTa-NLI", _warm_nli)):
+            t0 = time.time()
+            try:
+                load()
+                print(f"[run_all] pre-warmed {name} in {time.time() - t0:.1f}s", flush=True)
+            except Exception as e:
+                print(f"[run_all] pre-warm {name} skipped ({type(e).__name__}: {e})", flush=True)
+    th = threading.Thread(target=_run, name="brain-prewarm", daemon=True)
+    th.start()
+    return th
+
+
+def _warm_embed():
+    from . import embedder
+    embedder.get_model()
+
+
+def _warm_gliner():
+    from . import extractor
+    extractor.get_model()
+
+
+def _warm_nli():
+    from . import verifier
+    verifier.get_pipe()
 
 
 def now_iso():
@@ -96,6 +139,7 @@ def _ensure_type():
     for ddl in (
         "CREATE DOCUMENT TYPE brain_status IF NOT EXISTS",
         "CREATE PROPERTY brain_status.id IF NOT EXISTS STRING",
+        "CREATE PROPERTY brain_status.stop IF NOT EXISTS BOOLEAN",   # force-stop control flag
         "CREATE INDEX IF NOT EXISTS ON brain_status (id) UNIQUE",
     ):
         try:
@@ -111,12 +155,79 @@ def _flush(state):
     )
 
 
+# ── FORCE STOP ────────────────────────────────────────────────────────────────
+# Two independent paths, so a stop is BOTH clean and immediate:
+#   1. Cooperative flag — /api/brain/stop sets brain_status.stop=true (a SEPARATE column the
+#      per-stage `_flush` never overwrites). `_stop_requested()` is checked between stages, so the
+#      run halts at the next boundary having finished the current stage's writes cleanly. This is a
+#      module global too (the SIGTERM handler sets it) so a long stage that polls it can bail early.
+#   2. Hard kill — /api/brain/stop also SIGTERMs the run's process group; the handler below flips
+#      the flag and lets the loop unwind to a clean "stopped" flush, and a follow-up SIGKILL (after
+#      a grace) guarantees the process dies even if a C-level model call is uninterruptible.
+# A hard kill mid-stage is SAFE: every stage is idempotent + self-resetting and a re-run is a full
+# clean rebuild, so partial writes are discarded by the next run's reset. No corruption risk.
+_STOP = False
+
+
+def _stop_requested():
+    """True if a force-stop was requested (the SIGTERM handler flag OR the DB control column)."""
+    if _STOP:
+        return True
+    try:
+        r = arcade.query("SELECT stop FROM brain_status WHERE id = 'current'")
+        return bool(r and r[0].get("stop"))
+    except Exception:
+        return False
+
+
+def _install_stop_handler():
+    import signal
+
+    def _on_term(signum, frame):
+        global _STOP
+        _STOP = True   # let the between-stages / in-stage checks unwind to a clean 'stopped' flush
+    for _sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(_sig, _on_term)
+        except Exception:
+            pass
+
+
+def _flush_stopped(state, by_id):
+    """Write a clean 'stopped' receipt (running=false) so the UI shows the run as force-stopped
+    rather than crashed, and a later run isn't blocked by a stale running marker."""
+    state["running"] = False
+    state["stopped"] = True
+    state["finished_at"] = now_iso()
+    if state.get("current") and state["current"] in by_id and by_id[state["current"]]["status"] == "running":
+        by_id[state["current"]]["status"] = "stopped"
+    try:
+        state["counts"] = _counts()
+    except Exception:
+        pass
+    _flush(state)
+    # clear the control flag so the NEXT run starts clean
+    try:
+        arcade.command("UPDATE brain_status SET stop = false UPSERT WHERE id = 'current'")
+    except Exception:
+        pass
+    print("[run_all] STOPPED by request.", flush=True)
+
+
 def run_all():
     _ensure_type()
+    _install_stop_handler()
+    # Warm the heavy encoders in the background so their load overlaps the model-free early stages.
+    _prewarm_models()
+    # clear any stale stop flag from a prior run so this fresh run isn't halted immediately
+    try:
+        arcade.command("UPDATE brain_status SET stop = false UPSERT WHERE id = 'current'")
+    except Exception:
+        pass
     state = {
         "running": True, "mode": "full", "initialized": False, "pid": os.getpid(),
         "started_at": now_iso(), "finished_at": None,
-        "current": None, "error": None,
+        "current": None, "error": None, "stopped": False,
         "stages": [{"id": sid, "label": lbl, "status": "pending", "stats": None} for sid, lbl, _ in PIPELINE],
         "counts": _counts(),
     }
@@ -125,6 +236,10 @@ def run_all():
 
     try:
         for sid, _lbl, fn in PIPELINE:
+            # FORCE STOP — honored at every stage boundary (a hard kill covers mid-stage).
+            if _stop_requested():
+                _flush_stopped(state, by_id)
+                return state
             state["current"] = sid
             by_id[sid]["status"] = "running"
             by_id[sid]["started_at"] = now_iso()
@@ -137,6 +252,10 @@ def run_all():
             state["counts"] = _counts()
             _flush(state)
             print(f"[run_all] {sid} done: {json.dumps(stats, default=str)}", flush=True)
+    except KeyboardInterrupt:
+        # a SIGINT/SIGTERM landed mid-stage → clean stopped receipt, no scary traceback.
+        _flush_stopped(state, by_id)
+        return state
     except Exception:
         # Do NOT surface the raw exception (ArcadeDB errors embed the offending
         # SQL template + internal DB detail) to clients via /api/brain/status.

@@ -501,6 +501,13 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
 @keyframes pg-ai-blink { 0%, 100% { opacity: .25; transform: scale(.78); } 45% { opacity: 1; transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .pg-ai-think__dot { animation: none; opacity: .8; } .pg-live__dot { animation: none; } }
 
+/* item — clicking a comment highlights its anchored passage YELLOW in the editor (CSS Custom Highlight
+   API → no DOM mutation; a whole-block flash is the fallback). */
+::highlight(pg-comment-hl) { background-color: #ffe37a; color: inherit; }
+html[data-theme="dark"] ::highlight(pg-comment-hl), :root[data-theme="dark"] ::highlight(pg-comment-hl) { background-color: #6b5a1e; color: inherit; }
+.pg-anchor-flash { animation: pg-anchor-flash 2.6s var(--ease) both; border-radius: var(--r-sm); }
+@keyframes pg-anchor-flash { 0%, 78% { background-color: color-mix(in oklab, #ffe37a 70%, transparent); } 100% { background-color: transparent; } }
+
 /* item 24 + 25 — pages buttons use the app's universal subtle radius (no pill / over-curved borders) */
 .pg-editor-pad .btn, .pg-aigen .btn { border-radius: var(--r-sm); }
 .pg-tag-dd .menu__list { max-height: 260px; }

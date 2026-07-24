@@ -485,9 +485,21 @@ def _finalize_name(raw, fallback_kw, used):
 
 
 # ── write helpers ─────────────────────────────────────────────────────────────
+# PERF (2026-07-24): the HAS_TOPIC / SUBTOPIC_OF / ENTITY_TOPIC / TOPIC_AFFINITY edges + the
+# member-count updates were one `arcade.command` (HTTP round-trip) EACH — ~one per signal plus one
+# per entity, i.e. ~15-30k serial round-trips at 12k signals, this stage's dominant wall-clock.
+# `_BW` (a module-level BatchWriter set for the duration of run()) buffers EDGE + member-count
+# writes and flushes them as sqlscript batches (~200x fewer round-trips). Topic NODE inserts
+# (`_new_topic`) stay IMMEDIATE and un-batched — they are few (~dozens of topics) and each edge's
+# `SELECT FROM kg_nodes WHERE node_id=:f/:t` must find its endpoints, so the node must be committed
+# before its edges are buffered. Byte-identical: topic assignment is decided in memory (sig_topic /
+# topic_members) before any write; batching changes only transport, not which edges exist.
+_BW = None
+
+
 def _new_topic(node_type, label, keywords, centroid, member_count):
     nid = str(uuid.uuid4())
-    arcade.command(
+    arcade.command(   # IMMEDIATE — edges reference this node by id, so it must exist first
         "INSERT INTO kg_nodes SET node_id=:nid, node_type=:nt, label=:lbl, keywords=:kw, "
         "embedding=:emb, member_count=:mc, provenance='stage4_topics', created_at=:t",
         {"nid": nid, "nt": node_type, "lbl": _clean_name(label)[:80], "kw": json.dumps(keywords),
@@ -498,17 +510,47 @@ def _new_topic(node_type, label, keywords, centroid, member_count):
 
 
 def _set_member_count(node_id, n):
-    arcade.command("UPDATE kg_nodes SET member_count=:m WHERE node_id=:n", {"m": int(n), "n": node_id})
+    sql = "UPDATE kg_nodes SET member_count=:m WHERE node_id=:n"
+    params = {"m": int(n), "n": node_id}
+    if _BW is not None:
+        _BW.add(sql, params)
+        return
+    arcade.command(sql, params)
 
 
 def _edge(from_id, to_id, edge_type, method=None, score=None):
-    arcade.command(
-        "CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
-        "TO (SELECT FROM kg_nodes WHERE node_id=:t) "
-        "SET edge_id=:eid, edge_type=:et, status='active', valid_from=:vf, method=:m, score=:s",
-        {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type,
-         "vf": now_iso(), "m": method, "s": (round(float(score), 4) if score is not None else None)},
-    )
+    sql = ("CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
+           "TO (SELECT FROM kg_nodes WHERE node_id=:t) "
+           "SET edge_id=:eid, edge_type=:et, status='active', valid_from=:vf, method=:m, score=:s")
+    params = {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type,
+              "vf": now_iso(), "m": method, "s": (round(float(score), 4) if score is not None else None)}
+    if _BW is not None:
+        _BW.add(sql, params)
+        return
+    arcade.command(sql, params)
+
+
+def _stop_check(i, every=1500):
+    """Cooperative force-stop inside stage4's long write loops: every `every` iterations, read the
+    brain_status.stop control flag; if set, flush the pending batch (leaving a consistent partial
+    graph — the next run resets it anyway) and raise to unwind to run_all's clean 'stopped' receipt.
+    Cheap (one read per `every` iters). The SIGTERM hard-kill is the backstop for the C-level
+    HDBSCAN fit, which can't be interrupted cooperatively."""
+    if i % every:
+        return
+    try:
+        r = arcade.query("SELECT stop FROM brain_status WHERE id = 'current'")
+        if r and r[0].get("stop"):
+            if _BW is not None:
+                try:
+                    _BW.flush()
+                except Exception:
+                    pass
+            raise KeyboardInterrupt("stage4 force-stopped")
+    except KeyboardInterrupt:
+        raise
+    except Exception:
+        pass
 
 
 def _top_affinity_indices(sims, k):
@@ -544,9 +586,12 @@ def _confident_topic(counter):
 
 
 def run(dry_run=False, do_reset=False, limit=None):
+    global _BW
     import numpy as np
     if not dry_run:
         reset()  # idempotency: a real run always rebuilds the topic layer from scratch
+    # PERF: batch all EDGE + member-count writes (nodes stay immediate). None under dry_run.
+    _BW = None if dry_run else arcade.BatchWriter()
 
     route, text, etext = _load_routes_text()
     ids, Xn, txt, integ = _load_text_signals(route, text)
@@ -706,7 +751,8 @@ def run(dry_run=False, do_reset=False, limit=None):
         text signals inherits their topic. The hub guard still applies to the AGGREGATE,
         so a lone spread-out hub entity can't drag a signal into a wrong bucket."""
         placed = 0
-        for sid in all_ids:
+        for _si, sid in enumerate(all_ids):
+            _stop_check(_si)
             if sid in sig_topic:
                 continue
             agg = Counter()
@@ -733,7 +779,8 @@ def run(dry_run=False, do_reset=False, limit=None):
         #      and require the HIGHER measured "meaningful" floor (0.60): a 'checkout_failed'
         #      event (cos ~0.65 to the checkout topic) joins it, routine funnel telemetry
         #      (cos <0.60) does not. So events become CONNECTED, grounded, no noise.
-        for sid in all_ids:
+        for _si, sid in enumerate(all_ids):
+            _stop_check(_si)
             if sid in sig_topic:
                 continue
             k = idx[sid]
@@ -830,6 +877,7 @@ def run(dry_run=False, do_reset=False, limit=None):
     affinity_signals = set()
     if config.TOPIC_AFFINITY and Cmat is not None and len(leaf_order):
         for i, sid in enumerate(all_ids):
+            _stop_check(i)
             if sid in sig_topic:
                 continue
             sims = Cmat @ allXn[i]
@@ -871,6 +919,11 @@ def run(dry_run=False, do_reset=False, limit=None):
         _set_member_count(tnid, n)
     for u, leaves in umb_members.items():
         _set_member_count(umb_node[u], sum(topic_members.get(topic_node[c], 0) for c in leaves))
+
+    # flush the batched edge/count writes, then release the module-level writer.
+    if _BW is not None:
+        _BW.flush()
+        _BW = None
 
     stats["signals_total"] = len(all_ids)
     stats["signals_with_topic"] = len(sig_topic)

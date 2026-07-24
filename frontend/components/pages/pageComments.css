@@ -1,15 +1,14 @@
-/* pageComments.css — the Pages "Comments" NON-MODAL slide-in panel, styled to the Activity-log
-   editorial aesthetic: a quiet monochrome feed (thin thread rail, small avatar, "<Author>"
-   line + relative time on the right, muted body), plus per-passage quoted anchors. Tokens-only,
-   subtle radii (--r / --r-sm), the ONE accent (orange) reserved for the passage bar + CTA.
-   Works in light + dark (every colour is a token that swaps). Scoped under `.pc-*`.
+/* pageComments.css — the Pages "Comments" NON-MODAL slide-in panel, rebuilt Google-Docs style:
+   an ALIGNED comment layout where each card sits on the row of the text it's anchored to (positioned
+   absolutely inside the .pc-lane canvas by JS), never overlapping, ordered left→right on shared rows.
+   Tokens-only, subtle radii (--r-sm), the ONE accent (orange). Light + dark (every colour is a token
+   that swaps — NO blue). Scoped under `.pc-*`.
 
-   NON-MODAL: there is NO scrim — the panel never dims or blocks the editor, so the user can keep
-   selecting text to add anchored comments while it's open. The anchored compose card floats just
-   left of the panel, aligned to the selected line's row. */
+   NON-MODAL: there is NO scrim — the panel never dims or blocks the editor, so the user keeps selecting
+   text to add anchored comments while it's open. The compose box lives INSIDE the panel. */
 
 /* ── portal root + panel shell ───────────────────────────────────────────── */
-.pc-root { --pc-w: 352px; --pc-gap: 14px; }
+.pc-root { --pc-w: 348px; }
 .pc-panel {
   position: fixed; top: 0; right: 0; bottom: 0;
   width: var(--pc-w); max-width: 96vw; z-index: 60;
@@ -27,65 +26,68 @@
   padding: 14px 12px 14px 18px;
   border-bottom: 1px solid var(--hairline);
 }
-.pc-head-title { font-size: var(--t-body); font-weight: 650; letter-spacing: -.01em; color: var(--text-strong); }
+.pc-head-title { font-size: var(--t-body); font-weight: 650; letter-spacing: -.01em; color: var(--text-strong, var(--text)); }
 .pc-count {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 20px; height: 20px; padding: 0 6px;
   font-size: var(--t-2xs); font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--text-2); background: var(--fill); border-radius: 999px;
+  color: var(--text-2); background: var(--fill, var(--over)); border-radius: 999px;
 }
 .pc-head-spacer { flex: 1; }
 
-/* ── scroll body ─────────────────────────────────────────────────────────── */
-.pc-body {
-  flex: 1; min-height: 0; overflow-y: auto;
-  padding: 8px 18px 18px;
+/* ── the aligned lane (positioning canvas for absolutely-placed cards) ─────── */
+.pc-lane {
+  flex: 1; min-height: 0; position: relative;
 }
-.pc-muted {
-  color: var(--text-3); font-size: var(--t-sm); line-height: 1.55;
-  padding: 22px 2px;
+.pc-lane--aligned { overflow: hidden; }                 /* aligned mode: cards are absolutely placed */
+.pc-lane:not(.pc-lane--aligned) {                        /* fallback (no rect getters): a plain list */
+  overflow-y: auto; padding: 10px 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
 }
-.pc-empty {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 26px 2px 20px; color: var(--text-3);
-}
+
+/* loading / empty states (normal flow inside the lane) */
+.pc-state { padding: 22px 18px; }
+.pc-muted { color: var(--text-3); font-size: var(--t-sm); line-height: 1.55; }
+.pc-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: var(--text-3); }
 .pc-empty-ico { color: var(--text-3); opacity: .8; }
 .pc-empty-t { font-size: var(--t-sm); color: var(--text-2); line-height: 1.55; max-width: 26ch; }
 
-/* ── the thread feed (quiet 1px rail behind the avatars) ─────────────────── */
-.pc-thread { position: relative; }
-.pc-thread::before {
-  content: ''; position: absolute; left: 13px; top: 10px; bottom: 12px;
-  width: 1px; background: var(--hairline);
+/* ── a comment card ──────────────────────────────────────────────────────── */
+.pc-card {
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  padding: 10px 12px 9px;
+  box-shadow: 0 1px 2px rgba(20, 15, 8, .04);
+  transition: border-color var(--d1, .12s) var(--ease, ease), box-shadow var(--d1, .12s) var(--ease, ease);
 }
+/* positioned (aligned) cards float on the lane at their computed row */
+.pc-card--pos {
+  position: absolute; left: 14px; right: 14px;
+  box-shadow: 0 3px 10px -6px rgba(20, 15, 8, .22), 0 1px 2px rgba(20, 15, 8, .05);
+}
+.pc-card--link { cursor: pointer; }
+.pc-card--link:hover {
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--hairline));
+  box-shadow: 0 6px 16px -8px rgba(20, 15, 8, .26), 0 1px 2px rgba(20, 15, 8, .06);
+}
+.pc-card--active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 6px 18px -8px color-mix(in oklab, var(--accent) 30%, transparent);
+}
+.pc-card--resolved { opacity: .6; }
+.pc-card--resolved:hover { opacity: .82; }
 
-.pc-item {
-  position: relative; display: flex; gap: 11px;
-  padding: 11px 0;
-}
-.pc-item + .pc-item { border-top: 1px solid color-mix(in oklab, var(--hairline) 70%, transparent); }
-.pc-item--resolved { opacity: .62; }
-
-.pc-av {
-  flex: none; position: relative; z-index: 1; line-height: 0;
-  border-radius: 50%;
-  /* a canvas halo masks the thread rail cleanly behind the round avatar */
-  box-shadow: 0 0 0 4px var(--canvas);
-}
-
-.pc-main { flex: 1; min-width: 0; }
-.pc-line {
-  display: flex; align-items: baseline; gap: 8px;
-  margin-bottom: 3px;
-}
+/* author line */
+.pc-line { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+.pc-av { flex: none; line-height: 0; border-radius: 50%; }
 .pc-author {
   font-size: var(--t-sm); font-weight: 600; color: var(--text);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 .pc-resolved-tag {
   display: inline-flex; align-items: center; gap: 3px; flex: none;
-  font-size: var(--t-2xs); font-weight: 600; color: var(--success);
-  letter-spacing: -.005em;
+  font-size: var(--t-2xs); font-weight: 600; color: var(--success); letter-spacing: -.005em;
 }
 .pc-time {
   flex: none; margin-left: auto;
@@ -93,13 +95,12 @@
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 
-/* quoted passage the comment refers to (existing + pending share this look) */
+/* the quoted passage the comment refers to — small, italic, accent left-bar */
 .pc-quote {
-  margin: 2px 0 6px;
+  margin: 0 0 6px;
   padding: 2px 0 2px 9px;
-  border-left: 2px solid var(--accent-line);
-  color: var(--text-2); font-size: var(--t-xs); line-height: 1.5;
-  font-style: italic;
+  border-left: 2px solid var(--accent-line, var(--accent));
+  color: var(--text-2); font-size: var(--t-xs); line-height: 1.5; font-style: italic;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
@@ -108,38 +109,69 @@
   white-space: pre-wrap; word-break: break-word;
 }
 
-/* per-comment actions — the "Done" (resolve) action is clear + always visible; delete is subtle */
-.pc-actions {
-  display: flex; align-items: center; gap: 5px;
-  margin-top: 8px; margin-left: -8px;
-}
+/* per-card actions — "Done" (resolve) is a clear chip; delete is subtle, appears on hover */
+.pc-actions { display: flex; align-items: center; gap: 5px; margin-top: 8px; margin-left: -6px; }
 .pc-act {
   display: inline-flex; align-items: center; gap: 5px;
   height: 25px; padding: 0 9px;
   border: 0; background: none; cursor: pointer;
   font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-2);
   border-radius: var(--r-sm);
-  transition: background var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease);
+  transition: background var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease), border-color var(--d1, .12s) var(--ease, ease);
 }
 .pc-act svg { flex: none; }
-/* Done — a clear, always-visible chip that resolves the comment */
-.pc-act--done {
-  border: 1px solid var(--hairline); background: var(--over);
-}
+.pc-act--done { border: 1px solid var(--hairline); background: var(--over); }
 .pc-act--done:hover { color: var(--success); border-color: color-mix(in oklab, var(--success) 40%, var(--hairline)); }
-/* Reopen (a resolved comment's action) reads quieter */
-.pc-item--resolved .pc-act--done { background: none; border-color: transparent; }
-.pc-item--resolved .pc-act--done:hover { color: var(--text); background: var(--over); border-color: var(--hairline); }
-/* Delete — subtle, lifts on row hover, danger on its own hover */
-.pc-act--del { padding: 0 7px; opacity: .5; transition: opacity var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease); }
-.pc-item:hover .pc-act--del, .pc-item:focus-within .pc-act--del { opacity: 1; }
+.pc-card--resolved .pc-act--done { background: none; border-color: transparent; }
+.pc-card--resolved .pc-act--done:hover { color: var(--text); background: var(--over); border-color: var(--hairline); }
+.pc-act--del { padding: 0 7px; opacity: .45; }
+.pc-card:hover .pc-act--del, .pc-card:focus-within .pc-act--del { opacity: 1; }
 .pc-act--del:hover { color: var(--danger); background: var(--over); }
 
-/* show / hide resolved toggle */
-.pc-resolved-toggle {
-  display: inline-flex; align-items: center; gap: 6px;
-  margin: 12px 0 2px; padding: 0;
+/* ── the anchored compose card (slotted into the aligned layout) ──────────── */
+.pc-card--compose {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--hairline));
+  box-shadow: 0 10px 30px -12px rgba(20, 15, 8, .3), 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
+  animation: pc-pop .16s var(--ease, cubic-bezier(.22, .61, .36, 1));
+}
+@keyframes pc-pop { from { transform: translateY(4px) scale(.99); opacity: 0; } to { transform: none; opacity: 1; } }
+.pc-cc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pc-cc-label {
+  flex: 1; min-width: 0;
+  font-size: var(--t-micro, 9.5px); font-weight: 700;
+  text-transform: uppercase; letter-spacing: .08em; color: var(--accent);
+}
+.pc-cc-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin: -2px -3px -2px 0;
+  border: 0; background: none; cursor: pointer; color: var(--text-3);
+  border-radius: var(--r-sm);
+  transition: color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease);
+}
+.pc-cc-x:hover { color: var(--text); background: var(--over); }
+.pc-cc-ta { min-height: 56px; margin-top: 2px; }
+.pc-cc-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.pc-cc-cancel {
   border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-3);
+  padding: 4px 6px; border-radius: var(--r-sm);
+  transition: color var(--d1, .12s) var(--ease, ease);
+}
+.pc-cc-cancel:hover { color: var(--text-2); }
+
+/* ── footer strip (resolved toggle · backlinks · general composer) ────────── */
+.pc-foot {
+  flex: none;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: flex; flex-direction: column; gap: 10px;
+}
+
+.pc-resolved-toggle {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0; border: 0; background: none; cursor: pointer;
   font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-3);
   transition: color var(--d1, .12s) var(--ease, ease);
 }
@@ -147,15 +179,16 @@
 .pc-resolved-toggle svg { flex: none; transition: transform var(--d1, .12s) var(--ease, ease); }
 .pc-resolved-toggle[data-open="true"] svg { transform: rotate(90deg); }
 
-/* ── backlinks ("Linked from") ───────────────────────────────────────────── */
-.pc-links { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hairline); }
+/* backlinks ("Linked from") */
+.pc-links { border-top: 1px solid color-mix(in oklab, var(--hairline) 70%, transparent); padding-top: 10px; }
 .pc-eyebrow {
   font-size: var(--t-micro, 9.5px); font-weight: 600; text-transform: uppercase;
-  letter-spacing: .09em; color: var(--text-3); margin-bottom: 8px;
+  letter-spacing: .09em; color: var(--text-3); margin-bottom: 6px;
 }
+.pc-links-scroll { max-height: 116px; overflow-y: auto; margin: 0 -8px; }
 .pc-link {
   display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 7px 8px; margin: 0 -8px;
+  padding: 7px 8px;
   border: 0; background: none; cursor: pointer; text-align: left;
   border-radius: var(--r-sm); color: var(--text);
   transition: background var(--d1, .12s) var(--ease, ease);
@@ -168,13 +201,7 @@
 }
 .pc-link svg { flex: none; color: var(--text-3); }
 
-/* ── compose dock (general, un-anchored comment) ─────────────────────────── */
-.pc-dock {
-  flex: none; position: relative;
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--hairline);
-  background: var(--canvas);
-}
+/* general (un-anchored) composer */
 .pc-composer { display: flex; align-items: flex-end; gap: 8px; }
 .pc-ta {
   flex: 1; min-width: 0;
@@ -187,64 +214,13 @@
 }
 .pc-ta::placeholder { color: var(--text-3); }
 .pc-ta:focus {
-  outline: none; border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-weak);
+  outline: none; border-color: var(--accent-line, var(--accent));
+  box-shadow: 0 0 0 3px var(--accent-weak, color-mix(in oklab, var(--accent) 18%, transparent));
 }
 .pc-send { flex: none; }
 
-/* ── anchored compose card (floats left of the panel, aligned to the selected row) ─── */
-.pc-anchored {
-  position: fixed; z-index: 61;
-  right: calc(var(--pc-w) + var(--pc-gap));
-  width: 320px;
-  max-width: min(340px, calc(100vw - var(--pc-w) - (var(--pc-gap) * 2)));
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 12px 13px 13px;
-  background: var(--canvas);
-  border: 1px solid var(--hairline);
-  border-radius: var(--r);
-  box-shadow: 0 14px 40px -14px rgba(20, 15, 8, .34), 0 2px 8px -3px rgba(20, 15, 8, .16);
-  animation: pc-pop .16s var(--ease, cubic-bezier(.22, .61, .36, 1));
-}
-@keyframes pc-pop { from { transform: translateY(4px) scale(.985); opacity: 0; } to { transform: none; opacity: 1; } }
-
-.pc-anchored-head { display: flex; align-items: center; gap: 8px; }
-.pc-anchored-label {
-  flex: 1; min-width: 0;
-  font-size: var(--t-micro, 9.5px); font-weight: 600;
-  text-transform: uppercase; letter-spacing: .08em; color: var(--accent);
-}
-.pc-anchored-x {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; margin: -2px -3px -2px 0;
-  border: 0; background: none; cursor: pointer; color: var(--text-3);
-  border-radius: var(--r-sm);
-  transition: color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease);
-}
-.pc-anchored-x:hover { color: var(--text); background: var(--over); }
-
-/* the quoted passage this comment is anchored to — small, italic, accent left-bar */
-.pc-anchored-q {
-  padding: 3px 0 3px 10px;
-  border-left: 2px solid var(--accent-line);
-  color: var(--text-2); font-size: var(--t-xs); line-height: 1.5; font-style: italic;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-}
-.pc-anchored-ta { min-height: 56px; }
-
-.pc-anchored-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.pc-anchored-cancel {
-  border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: var(--t-xs); font-weight: 500; color: var(--text-3);
-  padding: 4px 6px; border-radius: var(--r-sm);
-  transition: color var(--d1, .12s) var(--ease, ease);
-}
-.pc-anchored-cancel:hover { color: var(--text-2); }
-
-/* on a narrow viewport there's no room to the left of the panel — dock the card near the panel edge */
+/* on a narrow viewport the panel takes most of the width — just keep everything usable */
 @media (max-width: 720px) {
-  .pc-anchored {
-    right: 8px; left: auto; top: auto !important; bottom: calc(var(--pc-gap) + 62px);
-    width: min(320px, calc(96vw - 16px)); max-width: none;
-  }
+  .pc-root { --pc-w: 92vw; }
+  .pc-card--pos { left: 12px; right: 12px; }
 }

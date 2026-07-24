@@ -1,28 +1,39 @@
 'use client';
 
-/* PageComments — a NON-MODAL slide-in right panel: discussion comments on a page (page-level,
-   per-block, and per-PASSAGE), plus the page's backlinks ("Linked from"). Add / resolve / delete.
+/* PageComments — a NON-MODAL slide-in right panel: Google-Docs-style ALIGNED comments on a page.
 
    NON-MODAL by design: opening comments never dims or blocks the editor (there is no scrim). The
    user keeps selecting text in the editor to add more anchored comments while the panel stays open.
    The panel closes ONLY via the header ✕ or Escape (no click-outside-to-close).
 
-   ANCHORED COMPOSE: when the `anchor` prop is set ({ block_id, quote, top }), a small floating
-   compose card appears to the LEFT of the panel, vertically aligned to the selected line's row
-   (Google-Docs style, clamped on-screen). When there is no anchor, the normal bottom dock composes
-   a general comment.
+   ALIGNED LAYOUT (the core idea): comments are NOT a plain top-to-bottom list. Each comment card is
+   positioned vertically aligned to the ROW of the text it's anchored to, computed live from
+   `getAnchorRect(block_id, quote)` (viewport coords). A stacking pass sorts by (anchorTop, anchorLeft)
+   and places each card at max(anchorTop, prevBottom + gap) so cards never overlap yet keep reading
+   order. We re-layout on mount, on any editor scroll (capture-phase window scroll), and on resize.
+   Comments whose block is gone / general (block_id empty) drop into a small "General" group pinned to
+   the bottom.
 
-   Styled to the Activity-log editorial aesthetic (components/activity/ActivityLog.js): a quiet
-   monochrome feed — a thin thread rail behind small avatars, an "<Author> · time" line, muted body,
-   and an optional quoted passage the comment refers to. See pageComments.css. */
+   CLICK-TO-HIGHLIGHT: clicking a card calls `onHighlightAnchor({block_id, quote})` → the editor
+   highlights that exact passage in yellow.
+
+   COMPOSE IN THE SIDEBAR: when the `anchor` prop is set ({block_id, quote, top}) a compose card
+   appears INSIDE the panel, slotted into the aligned layout at the anchor's row, showing the quoted
+   passage and an auto-focused textarea. Submit → addComment(pid, text, block_id, quote). A general
+   (un-anchored) comment can still be composed in the bottom dock.
+
+   See pageComments.css. Tokens-only, light + dark, subtle radii, the ONE accent (orange). */
 import './pageComments.css';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { listComments, addComment, updateComment, deleteComment, listBacklinks } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import MentionMenu from './MentionMenu';
 import UserAvatar from '@/components/UserAvatar';
 import { IconButton, Button, Icon } from '@/components/atmos-ui';
+
+const GAP = 10;       // vertical gap kept between stacked cards
+const TOP_PAD = 10;   // inset from the top of the lane
 
 function rel(ts) {
   if (!ts) return '';
@@ -43,7 +54,17 @@ function detectMention(el) {
   return { q: m[1], at: caret, start: caret - m[1].length - 1, rect: { bottom: r.top, left: r.left } };
 }
 
-export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor }) {
+// shallow-compare two {key: top} maps so re-layout never loops on identical output
+function sameLayout(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a); const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) { if (!(k in b)) return false; if (Math.abs((a[k] || 0) - (b[k] || 0)) > 0.5) return false; }
+  return true;
+}
+
+export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor, getBlockRect, getAnchorRect, onHighlightAnchor }) {
   const [comments, setComments] = useState(null);
   const [backlinks, setBacklinks] = useState([]);
   const [draft, setDraft] = useState('');          // bottom dock (general) compose
@@ -52,18 +73,91 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
   const [busy, setBusy] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
   const [mention, setMention] = useState(null);
-  const taRef = useRef(null);   // bottom dock textarea
-  const aRef = useRef(null);    // anchored card textarea
+  const [activeId, setActiveId] = useState(null);   // the card currently highlighted in the editor
+  const [layout, setLayout] = useState({});         // key → computed top (px, relative to the lane)
+
+  const taRef = useRef(null);              // bottom dock textarea
+  const aRef = useRef(null);               // anchored card textarea
+  const laneRef = useRef(null);            // the positioning canvas the aligned cards live in
+  const cardRefs = useRef({});             // key → card element (for height measurement)
+  const setCardRef = (key) => (el) => { if (el) cardRefs.current[key] = el; else delete cardRefs.current[key]; };
+
+  // the panel can only align when the editor wired up the rect getters; otherwise fall back to a list
+  const canAlign = !!(getAnchorRect || getBlockRect);
+
+  const all = comments || [];
+  const visible = all.filter((c) => showResolved || !c.resolved);
+  const unresolvedCount = all.filter((c) => !c.resolved).length;
+  const resolvedCount = all.filter((c) => c.resolved).length;
+
+  // keep the pieces relayout() needs in refs so it stays a stable callback (listeners never re-bind)
+  const stateRef = useRef({});
+  stateRef.current = { visible, pending, getAnchorRect, getBlockRect, canAlign };
+
+  const rectFor = (bid, quote) => {
+    const { getAnchorRect: ga, getBlockRect: gb } = stateRef.current;
+    if (!bid) return null;
+    let r = null;
+    try { r = ga ? ga(bid, quote) : null; } catch { r = null; }
+    if (!r) { try { r = gb ? gb(bid) : null; } catch { r = null; } }
+    return r || null;
+  };
+
+  // THE STACKING PASS. Measure each card's height (live DOM), read each anchor's live viewport rect,
+  // sort anchored cards by (top, left), place each at max(anchorTop, prevBottom + gap). Un-anchored /
+  // block-gone cards drop into a group pinned to the bottom of the lane.
+  const relayout = useCallback(() => {
+    const { visible: vis, pending: pend, canAlign: ca } = stateRef.current;
+    const lane = laneRef.current;
+    if (!ca || !lane) return;
+    const laneRect = lane.getBoundingClientRect();
+    const laneTop = laneRect.top;
+    const laneH = lane.clientHeight;
+
+    const items = [];
+    if (pend) {
+      const r = rectFor(pend.block_id, pend.quote);
+      const el = cardRefs.current['__compose'];
+      items.push({ key: '__compose', top: r ? r.top - laneTop : null, left: r ? r.left : Infinity, h: el ? el.offsetHeight : 150 });
+    }
+    for (const c of vis) {
+      const r = c.block_id ? rectFor(c.block_id, c.anchor_quote) : null;
+      const el = cardRefs.current[c.id];
+      items.push({ key: c.id, top: r ? r.top - laneTop : null, left: r ? r.left : Infinity, h: el ? el.offsetHeight : 72 });
+    }
+
+    const anchored = items.filter((i) => i.top != null);
+    const unanchored = items.filter((i) => i.top == null);
+    anchored.sort((a, b) => (a.top - b.top) || (a.left - b.left));
+
+    const next = {};
+    let cursor = TOP_PAD;
+    for (const it of anchored) {
+      const y = Math.max(it.top, cursor);   // never above its row; never overlapping the card before it
+      next[it.key] = y;
+      cursor = y + it.h + GAP;
+    }
+    // General group: if there are anchored cards, pin the group to the bottom of the lane; otherwise
+    // (a page with only general comments) just flow it from the top so it doesn't clump oddly.
+    if (unanchored.length) {
+      const uh = unanchored.reduce((s, it) => s + it.h, 0) + GAP * (unanchored.length - 1);
+      let y = anchored.length ? Math.max(cursor + 6, laneH - uh - TOP_PAD) : TOP_PAD;
+      for (const it of unanchored) { next[it.key] = y; y += it.h + GAP; }
+    }
+
+    setLayout((prev) => (sameLayout(prev, next) ? prev : next));
+  }, []); // reads everything from refs → stable
 
   // typing in the bottom dock
   const onDraftChange = (e) => {
     setDraft(e.target.value); autosize(e.target);
     const mm = detectMention(e.target); setMention(mm ? { ...mm, field: 'dock' } : null);
   };
-  // typing in the anchored card
+  // typing in the anchored card — grows the textarea → re-run the stacking pass so cards below shift
   const onADraftChange = (e) => {
     setADraft(e.target.value); autosize(e.target);
     const mm = detectMention(e.target); setMention(mm ? { ...mm, field: 'anchor' } : null);
+    requestAnimationFrame(relayout);
   };
   const pickMention = (member) => {
     const mm = mention;   // read from closure — never mutate inside a setState updater (StrictMode double-invokes)
@@ -87,29 +181,52 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     return () => { live = false; };
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A new selection arrived from the editor → open the anchored compose card at that row and focus it.
+  // A new selection arrived from the editor → open the anchored compose IN the sidebar at that row,
+  // focus it, and highlight the passage in the editor.
   useEffect(() => {
     if (anchor && anchor.quote) {
       setPending({ block_id: anchor.block_id || '', quote: anchor.quote, top: anchor.top ?? null });
       setADraft('');
       setTimeout(() => aRef.current && aRef.current.focus(), 0);
+      if (onHighlightAnchor && anchor.block_id) { try { onHighlightAnchor({ block_id: anchor.block_id, quote: anchor.quote }); } catch { /* ignore */ } }
     }
-  }, [anchor]);
+  }, [anchor]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Esc closes the mention picker first if open, else closes the panel. (Cancel the anchored card
-  // with its own ✕ — a non-modal panel keeps the editor selectable.)
+  // Esc closes the mention picker first, then the anchored compose if open, else closes the panel.
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
-      if (mention) setMention(null); else onClose && onClose();
+      if (mention) setMention(null);
+      else if (pending) { setPending(null); setADraft(''); }
+      else onClose && onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [mention, onClose]);
+  }, [mention, pending, onClose]);
 
   // report the unresolved count to the parent AFTER render (never inside a setState updater)
   useEffect(() => { if (comments && onCount) onCount(comments.filter((x) => !x.resolved).length); }, [comments]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // RE-LAYOUT triggers ────────────────────────────────────────────────────────
+  // a signature of the visible set + pending + resolved-toggle → re-stack whenever the card set changes
+  const sig = `${(comments || []).map((c) => `${c.id}:${c.resolved ? 1 : 0}`).join(',')}|${pending ? pending.block_id + '§' + pending.quote : ''}|${showResolved ? 1 : 0}`;
+  useLayoutEffect(() => {
+    if (!canAlign) return;
+    relayout();
+    const id = requestAnimationFrame(relayout);   // a second pass catches late height (avatar image, fonts)
+    return () => cancelAnimationFrame(id);
+  }, [sig, canAlign, relayout]);
+
+  // ANY editor scroll (capture-phase, since scroll doesn't bubble) or a resize → re-stack, rAF-throttled.
+  useEffect(() => {
+    if (!canAlign) return;
+    let raf = 0;
+    const on = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; relayout(); }); };
+    window.addEventListener('scroll', on, true);
+    window.addEventListener('resize', on);
+    return () => { window.removeEventListener('scroll', on, true); window.removeEventListener('resize', on); if (raf) cancelAnimationFrame(raf); };
+  }, [canAlign, relayout]);
 
   // add a general (bottom-dock) comment
   const add = async () => {
@@ -148,50 +265,95 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     try { await deleteComment(c.id); } catch { /* keep */ }
   };
 
-  const all = comments || [];
-  const visible = all.filter((c) => showResolved || !c.resolved);
-  const unresolvedCount = all.filter((c) => !c.resolved).length;
-  const resolvedCount = all.filter((c) => c.resolved).length;
+  // click a card (anywhere except an action button) → highlight the anchored passage in the editor
+  const onCardClick = (c) => {
+    if (!c.block_id) return;
+    setActiveId(c.id);
+    if (onHighlightAnchor) { try { onHighlightAnchor({ block_id: c.block_id, quote: c.anchor_quote }); } catch { /* ignore */ } }
+  };
 
-  const CommentRow = (c) => (
-    <div key={c.id} className={`pc-item${c.resolved ? ' pc-item--resolved' : ''}`}>
-      <UserAvatar
-        className="pc-av"
-        user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }}
-        size={28} title={c.author?.name} avatarStyle={{ borderRadius: '50%' }}
-      />
-      <div className="pc-main">
+  // ── a comment card ─────────────────────────────────────────────────────────
+  const renderCard = (c) => {
+    const top = layout[c.id];
+    const style = canAlign
+      ? { top: top != null ? top : 0, visibility: top != null ? 'visible' : 'hidden' }
+      : undefined;
+    const clickable = !!c.block_id;
+    return (
+      <div
+        key={c.id}
+        ref={setCardRef(c.id)}
+        className={`pc-card${canAlign ? ' pc-card--pos' : ''}${c.resolved ? ' pc-card--resolved' : ''}${activeId === c.id ? ' pc-card--active' : ''}${clickable ? ' pc-card--link' : ''}`}
+        style={style}
+        onClick={clickable ? () => onCardClick(c) : undefined}
+        role={clickable ? 'button' : undefined}
+        tabIndex={clickable ? 0 : undefined}
+        onKeyDown={clickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCardClick(c); } } : undefined}
+      >
         <div className="pc-line">
+          <UserAvatar
+            className="pc-av"
+            user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }}
+            size={22} title={c.author?.name} avatarStyle={{ borderRadius: '50%' }}
+          />
           <span className="pc-author">{c.author?.name || 'Someone'}</span>
-          {c.resolved ? (
-            <span className="pc-resolved-tag"><Icon name="check" size={11} />Resolved</span>
-          ) : null}
+          {c.resolved ? <span className="pc-resolved-tag"><Icon name="check" size={11} />Resolved</span> : null}
           <span className="pc-time">{rel(c.created_at)}</span>
         </div>
-        {c.anchor_quote ? (
-          <div className="pc-quote" title={c.anchor_quote}>{c.anchor_quote}</div>
-        ) : null}
+        {c.anchor_quote ? <div className="pc-quote" title={c.anchor_quote}>{c.anchor_quote}</div> : null}
         <div className="pc-text">{c.text}</div>
         <div className="pc-actions">
-          <button type="button" className="pc-act pc-act--done" onClick={() => toggleResolve(c)}>
+          <button type="button" className="pc-act pc-act--done" onClick={(e) => { e.stopPropagation(); toggleResolve(c); }}>
             {c.resolved ? (<><Icon name="reply" size={13} />Reopen</>) : (<><Icon name="check" size={13} />Done</>)}
           </button>
-          <button type="button" className="pc-act pc-act--del" onClick={() => remove(c)} aria-label="Delete comment" title="Delete">
+          <button type="button" className="pc-act pc-act--del" onClick={(e) => { e.stopPropagation(); remove(c); }} aria-label="Delete comment" title="Delete">
             <Icon name="trash" size={13} />
           </button>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
-  // the anchored card's vertical position — pin it to the selected line's viewport row, clamped
-  // so the whole card stays on-screen; if the selection carried no `top`, sit it below the header.
-  const anchoredTop = pending && pending.top != null ? Math.round(pending.top) : 92;
-  const anchoredStyle = { top: `clamp(12px, ${anchoredTop}px, calc(100vh - 224px))` };
+  // ── the anchored compose card (slotted into the aligned layout) ──────────────
+  const renderCompose = () => {
+    if (!pending) return null;
+    const top = layout['__compose'];
+    const style = canAlign
+      ? { top: top != null ? top : 0, visibility: top != null ? 'visible' : 'hidden', zIndex: 6 }
+      : undefined;
+    return (
+      <div ref={setCardRef('__compose')} className={`pc-card pc-card--compose${canAlign ? ' pc-card--pos' : ''}`} style={style} role="dialog" aria-label="Comment on selection">
+        <div className="pc-cc-head">
+          <span className="pc-cc-label">New comment</span>
+          <button type="button" className="pc-cc-x" onClick={cancelAnchored} aria-label="Cancel comment" title="Cancel">
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+        {pending.quote ? <div className="pc-quote" title={pending.quote}>{pending.quote}</div> : null}
+        <textarea
+          ref={aRef}
+          className="pc-ta pc-cc-ta"
+          value={aDraft}
+          placeholder="Add your comment… (@ to mention)"
+          rows={2}
+          autoFocus
+          onChange={onADraftChange}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addAnchored(); } }}
+        />
+        <div className="pc-cc-foot">
+          <button type="button" className="pc-cc-cancel" onClick={cancelAnchored}>Cancel</button>
+          <Button className="pc-send" variant="accent" size="sm" onClick={addAnchored} disabled={!aDraft.trim() || busy}>
+            {busy ? '…' : 'Comment'}
+          </Button>
+        </div>
+      </div>
+    );
+  };
 
-  // Portal to <body> so the panel + card escape the editor's zoomed `.app` ancestor (app.css
-  // `.app{zoom:…}`), which would otherwise push their edges off-screen (same fix as Floating.js).
-  // NOTE: there is deliberately NO scrim — the panel is non-modal and the editor stays interactive.
+  const isEmpty = comments !== null && visible.length === 0 && !pending;
+
+  // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`),
+  // which would otherwise push its edge off-screen (same fix as Floating.js). No scrim — non-modal.
   return createPortal(
     <div className="atmos-ui pc-root">
       <aside aria-label="Comments" className="pc-panel">
@@ -204,11 +366,12 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
           </IconButton>
         </div>
 
-        <div className="pc-body">
+        {/* the aligned lane — the positioning canvas for every comment + the anchored compose card */}
+        <div className={`pc-lane${canAlign ? ' pc-lane--aligned' : ''}`} ref={laneRef}>
           {comments === null ? (
-            <div className="pc-muted">Loading…</div>
-          ) : visible.length === 0 ? (
-            <div className="pc-empty">
+            <div className="pc-state pc-muted">Loading…</div>
+          ) : isEmpty ? (
+            <div className="pc-state pc-empty">
               <span className="pc-empty-ico"><Icon name="inbox" size={22} /></span>
               <div className="pc-empty-t">
                 {all.length === 0
@@ -217,11 +380,15 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
               </div>
             </div>
           ) : (
-            <div className="pc-thread">
-              {visible.map((c) => CommentRow(c))}
-            </div>
+            <>
+              {renderCompose()}
+              {visible.map((c) => renderCard(c))}
+            </>
           )}
+        </div>
 
+        {/* footer strip — resolved toggle, backlinks, and the general (un-anchored) composer */}
+        <div className="pc-foot">
           {resolvedCount > 0 ? (
             <button type="button" className="pc-resolved-toggle" data-open={showResolved} onClick={() => setShowResolved((v) => !v)}>
               <Icon name="arrowR" size={12} />
@@ -232,25 +399,24 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
           {backlinks.length > 0 ? (
             <div className="pc-links">
               <div className="pc-eyebrow">Linked from</div>
-              {backlinks.map((b) => (
-                <button type="button" key={b.id} className="pc-link" onClick={() => onOpenPage && onOpenPage(b.id)}>
-                  <span className="pc-link-ico">{b.icon || '📄'}</span>
-                  <span className="pc-link-t">{b.title || 'Untitled'}</span>
-                  <Icon name="arrowR" size={13} />
-                </button>
-              ))}
+              <div className="pc-links-scroll">
+                {backlinks.map((b) => (
+                  <button type="button" key={b.id} className="pc-link" onClick={() => onOpenPage && onOpenPage(b.id)}>
+                    <span className="pc-link-ico">{b.icon || '📄'}</span>
+                    <span className="pc-link-t">{b.title || 'Untitled'}</span>
+                    <Icon name="arrowR" size={13} />
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
-        </div>
 
-        {/* bottom dock — a general (un-anchored) comment */}
-        <div className="pc-dock">
           <div className="pc-composer">
             <textarea
               ref={taRef}
               className="pc-ta"
               value={draft}
-              placeholder="Add a comment… (@ to mention)"
+              placeholder="Add a general comment… (@ to mention)"
               rows={1}
               onChange={onDraftChange}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
@@ -261,35 +427,6 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
           </div>
         </div>
       </aside>
-
-      {/* anchored compose — floats just left of the panel, aligned to the selected line's row */}
-      {pending ? (
-        <div className="pc-anchored" style={anchoredStyle} role="dialog" aria-label="Comment on selection">
-          <div className="pc-anchored-head">
-            <span className="pc-anchored-label">Commenting on</span>
-            <button type="button" className="pc-anchored-x" onClick={cancelAnchored} aria-label="Cancel comment" title="Cancel">
-              <Icon name="x" size={13} />
-            </button>
-          </div>
-          <div className="pc-anchored-q" title={pending.quote}>{pending.quote}</div>
-          <textarea
-            ref={aRef}
-            className="pc-ta pc-anchored-ta"
-            value={aDraft}
-            placeholder="Add your comment… (@ to mention)"
-            rows={2}
-            autoFocus
-            onChange={onADraftChange}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addAnchored(); } }}
-          />
-          <div className="pc-anchored-foot">
-            <button type="button" className="pc-anchored-cancel" onClick={cancelAnchored}>Cancel</button>
-            <Button className="pc-send" variant="accent" size="sm" onClick={addAnchored} disabled={!aDraft.trim() || busy}>
-              {busy ? '…' : 'Comment'}
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
     </div>,
