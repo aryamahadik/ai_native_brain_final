@@ -421,7 +421,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
               Create pages and folders, drag items between folders, and write like in Notion — headings, lists,
               to-dos, tables, databases, equations and more. Everything is stored as structured blocks, not files.
               <div style={{ marginTop: 16 }}>
-                <Button variant="accent" pill icon="plus" onClick={() => createWith({})}>New page</Button>
+                <Button variant="accent" icon="plus" onClick={() => createWith({})}>New page</Button>
               </div>
             </EmptyState>
           </div>

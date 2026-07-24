@@ -48,6 +48,7 @@ import VernaisLoader from '@/components/VernaisLoader';
 import authApi from '@/lib/authApi';
 import workspaceApi from '@/lib/workspaceApi';
 import { inboxUnread } from '@/lib/meetingsApi';
+import { getUnread as getLiveChatUnread } from '@/lib/livechatApi';
 import iamApi from '@/lib/iamApi';
 import { clearShellNav } from '@/lib/shellNav';
 import { pathForState, stateFromPath, SECTIONS } from '@/lib/appRoutes';
@@ -853,16 +854,50 @@ export default function AppShell() {
     if (!activeWorkspaceId) { setInboxCount(0); return undefined; }
     let alive = true;
     const tick = () => { inboxUnread().then((n) => { if (alive) setInboxCount(n || 0); }).catch(() => {}); };
+    // The inbox dispatches `atmos-inbox-changed` after every read/archive/delete. If it carries the
+    // new count in detail.unread, apply it INSTANTLY (optimistic) so the badge disappears the moment
+    // the user clears it — the round-trip re-poll below then just reconciles. Without the detail the
+    // badge lagged by one API round-trip (the "dot disappears late" bug).
+    const onChanged = (e) => {
+      const n = e && e.detail && typeof e.detail.unread === 'number' ? e.detail.unread : null;
+      // A carried count comes from the user's OWN local read/archive/delete — it is authoritative,
+      // so apply it and do NOT immediately re-poll: a poll racing the just-fired mark-read POST could
+      // return the stale higher count and flicker the badge back up. The 45s poll + focus reconcile
+      // any cross-device drift. Only re-poll when no count was carried (a bare/legacy trigger).
+      if (n !== null) { if (alive) setInboxCount(n); return; }
+      tick();
+    };
     tick();
     const onFocus = () => { if (document.visibilityState !== 'hidden') tick(); };
     window.addEventListener('focus', onFocus);
-    window.addEventListener('atmos-inbox-changed', tick);
+    window.addEventListener('atmos-inbox-changed', onChanged);
     const t = setInterval(onFocus, 45000);
     return () => {
       alive = false; clearInterval(t);
       window.removeEventListener('focus', onFocus);
-      window.removeEventListener('atmos-inbox-changed', tick);
+      window.removeEventListener('atmos-inbox-changed', onChanged);
     };
+  }, [activeWorkspaceId]);
+
+  // Live-chat unread total for the sidebar badge (Discord/Slack-style). The kept-alive LiveChatPage
+  // holds the authoritative per-conversation unread map (kept fresh in real time by its WebSocket)
+  // and broadcasts the summed total on `atmos-livechat-unread`; we mirror it here so the badge is
+  // live from ANY section. A poll seeds it before LiveChatPage has emitted (e.g. right after entering).
+  const [liveChatUnread, setLiveChatUnread] = useState(0);
+  useEffect(() => {
+    if (!activeWorkspaceId) { setLiveChatUnread(0); return undefined; }
+    let alive = true;
+    const onLc = (e) => {
+      const n = e && e.detail && typeof e.detail.total === 'number' ? e.detail.total : null;
+      if (n !== null && alive) setLiveChatUnread(n);
+    };
+    window.addEventListener('atmos-livechat-unread', onLc);
+    getLiveChatUnread().then((m) => {
+      if (!alive) return;
+      const total = Object.values(m || {}).reduce((s, v) => s + (Number(v && v.unread) || 0), 0);
+      setLiveChatUnread(total);
+    }).catch(() => {});
+    return () => { alive = false; window.removeEventListener('atmos-livechat-unread', onLc); };
   }, [activeWorkspaceId]);
 
   // Sections that render their OWN full-height layout (their own `.main` + `.view` + header/command
@@ -871,10 +906,51 @@ export default function AppShell() {
   // & Initiatives). Every other ("bare") section renders into the shell's `.view`.
   const SELF_LAYOUT = new Set(['products', 'initiatives', 'integrations', 'launches', 'help', 'pages']);
   const shell = (content) => {
+    const self = SELF_LAYOUT.has(activeSection);
+    const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
+    const onChat = activeSection === 'chat' && !sectionBlocked('chat');
+
+    /* KEEP-ALIVE CHAT LAYER — the AI chat + Live chat, mounted ONCE and hidden (display:none)
+       off-section so their in-memory threads, any in-flight streamed reply, and the live-chat
+       WebSocket all survive a section switch. It is rendered as the FIRST CHILD of BOTH the
+       settings `.app` and the normal `.app` at the SAME position, so React preserves the single
+       instance even across the Settings short-circuit below (which otherwise replaces the whole
+       tree and unmounted the chat — the "chat vanishes when I open Settings" bug). It sits INSIDE
+       `.app`, so the `.app[data-route="chat"|"livechat"]` layout CSS still applies; `.shell-keep`
+       gives it `order:9` so it lays out AFTER the master rail, and it only occupies space when its
+       own section is active. */
+    const keepAlive = (
+      <div className="main shell-keep" style={{ display: (onChat || onLiveChat) ? undefined : 'none' }}>
+        <div className="view">
+          {entered && !sectionBlocked('livechat') && (
+            <div style={{ display: onLiveChat ? 'contents' : 'none' }}>
+              <LiveChatPage
+                key={activeWorkspaceId}
+                user={session?.user}
+                workspaceName={activeWorkspace?.name}
+                openTarget={pendingLiveChat}
+                onConsumeOpen={() => setPendingLiveChat(null)}
+                openConversationId={liveChatOpenId}
+                onConsumeConversation={() => setLiveChatOpenId(null)}
+                onOpenChange={onLiveChatOpenChange}
+              />
+            </div>
+          )}
+          {entered && !sectionBlocked('chat') && (
+            <div style={{ display: onChat ? 'contents' : 'none' }}>
+              <AiChatPage key={activeWorkspaceId} />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+
     /* SETTINGS IS ITS OWN DESTINATION (2026-07-21) — like Jira's or Amplitude's settings: it
        replaces the whole app chrome (master panel + breadcrumb bar) with a dedicated rail led by
        "Back to app". So it short-circuits the normal shell entirely rather than rendering into a
-       section slot. `billing` rides along because SettingsPage owns that pane too. */
+       section slot. `billing` rides along because SettingsPage owns that pane too.
+       The keep-alive chat is rendered here TOO (first child), so opening Settings no longer
+       unmounts the chat. */
     const inSettings = activeSection === 'settings' || activeSection === 'billing';
     if (inSettings || settingsLeaving) {
       // `frozen` = the exit beat: we have already navigated away, but we keep rendering the
@@ -888,21 +964,23 @@ export default function AppShell() {
              data-collapsed="0"
              data-leaving={frozen ? '1' : undefined}
              style={{ '--zoom': String(zoom) }}>
+          {keepAlive}
           {/* No transition loader here — settings opens instantly (the loader was tried and
               removed 2026-07-21: it made a local nav change feel slower than it is). */}
           {frozen ? lastSettingsRef.current.node : content}
         </div>
       );
     }
-    const self = SELF_LAYOUT.has(activeSection);
-    const onLiveChat = activeSection === 'livechat' && !sectionBlocked('livechat');
-    const onChat = activeSection === 'chat' && !sectionBlocked('chat');
     return (
       <div className="app atmos-app" data-route={activeSection} data-collapsed={sidebarCollapsed ? '1' : '0'} style={{ '--zoom': String(zoom) }}>
+        {/* First child, SAME position as in the settings branch above, so React keeps this one
+            instance mounted across a Settings open/close (the fix for chat vanishing). */}
+        {keepAlive}
         <MasterPanel
           activeSection={activeSection}
           onSectionChange={navigateTo}
           reviewCount={inboxCount}
+          liveChatCount={liveChatUnread}
           workspaces={workspaces}
           activeWorkspaceId={activeWorkspaceId}
           user={session?.user}
@@ -917,12 +995,10 @@ export default function AppShell() {
           onToggleTheme={toggleTheme}
         />
         {/* Shell main = TopBar + the single scrolling view, holding every "bare" section. When a
-            self-layout section owns the column it is display:none'd (which keeps the kept-alive
-            Live chat mounted — display:none does not unmount) without taking a flex slot.
-            AI chat renders WITHOUT the breadcrumb bar — it owns its full column (its own thread
-            rail + header carry the context), so the bar would be dead chrome above it. */}
-        <main className="main" style={self ? { display: 'none' } : undefined}>
-          {!self && !onChat && (
+            self-layout section (or chat/livechat, now hoisted into `keepAlive`) owns the column it
+            is display:none'd without taking a flex slot. */}
+        <main className="main" style={(self || onChat || onLiveChat) ? { display: 'none' } : undefined}>
+          {!self && !onChat && !onLiveChat && (
             <TopBar
               section={activeSection}
               onNavigate={navigateTo}
@@ -931,29 +1007,6 @@ export default function AppShell() {
             />
           )}
           <div className="view" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`}>
-            {/* Live chat is kept mounted (hidden via display:none off-section) so its WebSocket stays
-                connected — new messages + notifications arrive from any section, exactly like Discord/Slack. */}
-            {entered && !sectionBlocked('livechat') && (
-              <div style={{ display: onLiveChat ? 'contents' : 'none' }}>
-                <LiveChatPage
-                  key={activeWorkspaceId}
-                  user={session.user}
-                  workspaceName={activeWorkspace?.name}
-                  openTarget={pendingLiveChat}
-                  onConsumeOpen={() => setPendingLiveChat(null)}
-                  openConversationId={liveChatOpenId}
-                  onConsumeConversation={() => setLiveChatOpenId(null)}
-                  onOpenChange={onLiveChatOpenChange}
-                />
-              </div>
-            )}
-            {/* AI chat is kept mounted too (hidden via display:none off-section) so in-memory
-                threads + any in-flight streamed reply survive section switches. */}
-            {entered && !sectionBlocked('chat') && (
-              <div style={{ display: onChat ? 'contents' : 'none' }}>
-                <AiChatPage key={activeWorkspaceId} />
-              </div>
-            )}
             {!self && !onLiveChat && !onChat && content}
           </div>
         </main>
@@ -963,12 +1016,16 @@ export default function AppShell() {
             Keyed by workspace so a switch remounts + refetches. */}
         {self && (
           <main className="main" key={`${activeWorkspaceId || 'none'}:${sectionNonce}`} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-            <TopBar
-              section={activeSection}
-              onNavigate={navigateTo}
-              onOpenEntity={openEntity}
-              hiddenSections={hiddenSections}
-            />
+            {/* Pages is a full document workspace with its own left rail + breadcrumb — the shell TopBar
+                (Back + crumb) is redundant chrome there, so it's suppressed for pages only. */}
+            {activeSection !== 'pages' && (
+              <TopBar
+                section={activeSection}
+                onNavigate={navigateTo}
+                onOpenEntity={openEntity}
+                hiddenSections={hiddenSections}
+              />
+            )}
             {content}
           </main>
         )}

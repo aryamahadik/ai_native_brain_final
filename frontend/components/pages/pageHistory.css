@@ -1,0 +1,116 @@
+/* PageHistory — premium version-history panel.
+   LEFT: an Activity-style vertical TIMELINE of versions (quiet 1px rail through small avatar
+   nodes, day-grouped Today/Yesterday/date, relative time). RIGHT: the selected version rendered
+   read-only and DIFFED against the previous version — ADDED content tinted green, REMOVED content
+   tinted red + struck. All fresh `pgh-*` classes — does NOT reuse pages.css `.pg-vh-*`.
+   Token-driven, light + dark, subtle radii only, no blue. */
+
+.pgh-panel { display: flex; flex-direction: column; }
+
+/* ── header ── */
+.pgh-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px 16px; border-bottom: 1px solid var(--hairline); flex: none;
+}
+.pgh-head-t {
+  font-weight: 600; letter-spacing: -.01em; color: var(--text-strong);
+  font-size: var(--t-body, 13.5px);
+}
+
+/* ── two-pane body ── */
+.pgh-body { display: flex; flex: 1; min-height: 0; }
+
+/* ── left timeline ── */
+.pgh-tl {
+  width: 196px; flex: none; overflow-y: auto;
+  border-right: 1px solid var(--hairline); padding: 4px 0 14px;
+}
+.pgh-tl-day {
+  position: sticky; top: 0; z-index: 2; background: var(--canvas);
+  padding: 10px 14px 5px; font-size: var(--t-2xs); font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--text-3);
+}
+.pgh-tl-rows { position: relative; }
+/* the quiet 1px rail that threads through the avatar nodes */
+.pgh-tl-rows::before {
+  content: ''; position: absolute; top: 4px; bottom: 8px; left: 25px; width: 1px;
+  background: var(--hairline); z-index: 0;
+}
+
+.pgh-row {
+  position: relative; z-index: 1; width: 100%;
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 6px 12px 6px 13px; border: 0; background: none; text-align: left;
+  cursor: pointer; color: var(--text); transition: background .12s var(--ease, ease);
+}
+.pgh-row:hover { background: color-mix(in oklab, var(--canvas), var(--text) 5%); }
+.pgh-row--sel { background: color-mix(in oklab, var(--canvas), var(--accent) 9%); }
+
+/* the avatar sits ON the rail as a node; the canvas ring masks the line behind it */
+.pgh-node {
+  flex: none; position: relative; display: inline-flex; line-height: 0;
+  border-radius: 50%; background: var(--canvas); box-shadow: 0 0 0 2px var(--canvas);
+}
+.pgh-row--sel .pgh-node {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, var(--canvas));
+}
+
+.pgh-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-top: 1px; }
+.pgh-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pgh-row-name {
+  min-width: 0; flex: 0 1 auto; font-size: var(--t-xs); font-weight: 550; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pgh-row--sel .pgh-row-name { color: var(--text-strong); }
+.pgh-row-sub { font-size: var(--t-2xs); color: var(--text-3); white-space: nowrap; }
+.pgh-row-sub .pgh-dot { opacity: .5; margin: 0 4px; }
+
+.pgh-cur {
+  flex: none; font-size: 9px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--accent); line-height: 1.5; padding: 0 5px; border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* ── right main pane ── */
+.pgh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pgh-main-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 16px; border-bottom: 1px solid var(--hairline);
+}
+.pgh-main-when {
+  min-width: 0; font-size: var(--t-xs); color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pgh-legend { display: flex; align-items: center; gap: 10px; flex: none; }
+.pgh-lg { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-2xs); color: var(--text-3); }
+.pgh-sw { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.pgh-sw--add { background: var(--success-weak); box-shadow: inset 0 0 0 1px var(--success); }
+.pgh-sw--rem { background: var(--danger-weak); box-shadow: inset 0 0 0 1px var(--danger); }
+
+.pgh-doc { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 16px; }
+.pgh-hint { font-size: var(--t-xs); color: var(--text-3); padding: 0 0 10px; }
+.pgh-empty { font-size: var(--t-sm); color: var(--text-3); padding: 16px; }
+
+/* ── footer ── */
+.pgh-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-top: 1px solid var(--hairline);
+}
+.pgh-foot-note { font-size: var(--t-xs); color: var(--text-3); }
+
+/* ── diff marks (rendered by ReadonlyBlocks) ── */
+.pgh-diff { position: relative; border-radius: var(--r-sm); }
+div.pgh-diff { padding: 3px 9px; margin: 2px -6px; transition: background .12s var(--ease, ease); }
+li.pgh-diff { padding: 1px 6px; }
+
+.pgh-diff--added   { background: var(--success-weak); box-shadow: inset 2px 0 0 var(--success); }
+.pgh-diff--changed {
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--success) 55%, var(--hairline));
+}
+.pgh-diff--removed {
+  background: var(--danger-weak); box-shadow: inset 2px 0 0 var(--danger); color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 55%, transparent);
+}

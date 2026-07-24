@@ -2,8 +2,10 @@
 
 /* ReadonlyBlocks — a compact, read-only renderer for the flat `{id, type, text, …}` block array.
    Extracted from the initiatives FilesView `Blocks` renderer so a version-history preview looks like
-   the real page. Optional `diffStatus(block) → 'same'|'changed'|'removed'` marks each block against the
-   live document for a Word-like diff (a left accent bar for changed, muted/struck for removed). */
+   the real page. Optional `diffStatus(block) → 'same'|'added'|'changed'|'removed'` marks each block for
+   a Word-like diff: 'added' = green wash + green left-bar, 'changed' = soft green (new content),
+   'removed' = red wash + strikethrough, 'same' = normal. The diff CSS lives in pageHistory.css (the
+   only caller that passes diffStatus imports it); a caller that omits diffStatus renders plainly. */
 
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
@@ -12,27 +14,38 @@ import { toFileItem } from '@/components/common/fileRecord';
 function inline(text) {
   const t = String(text == null ? '' : text);
   const parts = [];
-  const re = /(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)/g;
+  const re = /(\*\*([^*]+)\*\*|~~([^~]+)~~|`([^`]+)`|\*([^*]+)\*|\[([^\]]+)\]\(([^)\s]+)\))/g;
   let last = 0, m, i = 0;
   while ((m = re.exec(t))) {
     if (m.index > last) parts.push(t.slice(last, m.index));
     if (m[2] != null) parts.push(<strong key={i++}>{m[2]}</strong>);
-    else if (m[3] != null) parts.push(<code key={i++} className="mono">{m[3]}</code>);
-    else if (m[4] != null) parts.push(<em key={i++}>{m[4]}</em>);
+    else if (m[3] != null) parts.push(<s key={i++}>{m[3]}</s>);
+    else if (m[4] != null) parts.push(<code key={i++} className="mono">{m[4]}</code>);
+    else if (m[5] != null) parts.push(<em key={i++}>{m[5]}</em>);
+    else if (m[6] != null) parts.push(<a key={i++} href={m[7]} target="_blank" rel="noreferrer">{m[6]}</a>);
     last = m.index + m[0].length;
   }
   if (last < t.length) parts.push(t.slice(last));
   return parts;
 }
 
-const DIFF_CLASS = { changed: 'pg-vh-diff pg-vh-diff--changed', removed: 'pg-vh-diff pg-vh-diff--removed', same: '' };
+// fresh diff classes (styled in pageHistory.css). 'changed'/'removed' KEYS are preserved for any
+// existing caller; 'added' is new. `same` (and an unknown status) → no class → plain render.
+const DIFF_CLASS = {
+  added: 'pgh-diff pgh-diff--added',
+  changed: 'pgh-diff pgh-diff--changed',
+  removed: 'pgh-diff pgh-diff--removed',
+  same: '',
+};
 
 export default function ReadonlyBlocks({ blocks, diffStatus }) {
   const out = [];
   let i = 0;
   const arr = blocks || [];
+  // resolve a block's diff class (empty when no diffStatus, or status is 'same'/unknown)
+  const diffCls = (block) => ((diffStatus && block) ? (DIFF_CLASS[diffStatus(block)] || '') : '');
   const wrap = (key, node, block) => {
-    const cls = (diffStatus && block) ? DIFF_CLASS[diffStatus(block)] : '';
+    const cls = diffCls(block);
     return cls ? <div key={key} className={cls}>{node}</div> : node;
   };
   while (i < arr.length) {
@@ -42,9 +55,17 @@ export default function ReadonlyBlocks({ blocks, diffStatus }) {
       const ordered = t === 'numbered_list_item';
       const items = [];
       const start = i;
-      while (i < arr.length && arr[i].type === t) { items.push(arr[i].text); i++; }
+      // collect the BLOCKS (not just text) so each <li> can carry its own diff mark
+      while (i < arr.length && arr[i].type === t) { items.push(arr[i]); i++; }
       const Tag = ordered ? 'ol' : 'ul';
-      out.push(<Tag key={`l${start}`} style={{ paddingLeft: 20, fontSize: 'var(--t-sm)' }}>{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
+      out.push(
+        <Tag key={`l${start}`} style={{ paddingLeft: 20, fontSize: 'var(--t-sm)' }}>
+          {items.map((blk, j) => {
+            const cls = diffCls(blk);
+            return <li key={j} className={cls || undefined}>{inline(blk.text)}</li>;
+          })}
+        </Tag>,
+      );
       continue;
     }
     let node;

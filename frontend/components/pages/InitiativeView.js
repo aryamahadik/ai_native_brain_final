@@ -6,14 +6,16 @@
   short text — never raw signal records — so a page rendering an initiative backed by millions of signals
   can never crash. Stored on the block as { type:'initiative_view', ref_id, label }.
 
-  When ref_id is empty (inserted via the slash menu) it shows a SCOPED initiative picker, exactly like
-  EmbedBlock. Once linked, it renders: header + confidence + key metrics · problem statement · signals by
-  integration (the core "counts by category") · outcome breakdown · themes/clusters · primary hypothesis.
+  EMPTY state  → a "Map an initiative" trigger that opens a minimal FLOATING dropdown (search + recents).
+  LINKED       → a tidy dashboard: header + KPI strip · problem · signals by integration · outcome ·
+                 themes · primary hypothesis. Every number comes from the same /summary payload.
 */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { listInitiatives, getInitiativeSummary } from '@/lib/initiativesApi';
-import { Icon, Chip } from '@/components/atmos-ui';
+import { Icon } from '@/components/atmos-ui';
+import Floating from './Floating';
+import './pagePickers.css';
 
 const STAGE_LABEL = {
   discovered: 'Discovered', measured: 'Measured', validated: 'Validated',
@@ -41,30 +43,36 @@ function confTone(pct) {
 
 export default function InitiativeView({ block, onChange, locked = false }) {
   const refId = block.ref_id || '';
-  const [picking, setPicking] = useState(!refId && !locked);
+  const [pick, setPick] = useState(null);     // DOMRect anchor while the dropdown is open, else null
   const [items, setItems] = useState(null);
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);     // the summary
   const [state, setState] = useState('idle'); // idle | loading | error | gone
-  const pickRef = useRef(null);
+  const trigRef = useRef(null);
 
-  // load the picker list
+  // load the picker list whenever the dropdown opens
   useEffect(() => {
-    if (!picking) return undefined;
-    setItems(null);
+    if (!pick) return undefined;
+    setItems(null); setQ('');
     let alive = true;
     listInitiatives()
-      .then((r) => { if (alive) setItems((r.items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: STAGE_LABEL[i.stage] || i.stage || '', signals: i.signals }))); })
+      .then((r) => { if (alive) setItems((r.items || []).slice(0, 40).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: STAGE_LABEL[i.stage] || i.stage || '', signals: i.signals }))); })
       .catch(() => { if (alive) setItems([]); });
     return () => { alive = false; };
-  }, [picking]);
+  }, [pick]);
 
-  // close the picker on outside click (only if already linked)
+  // outside-click / Escape close (portaled menu matched by class; trigger ref-checked)
   useEffect(() => {
-    if (!picking) return undefined;
-    const h = (e) => { if (pickRef.current && !pickRef.current.contains(e.target) && refId) setPicking(false); };
-    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
-  }, [picking, refId]);
+    if (!pick) return undefined;
+    const h = (e) => {
+      if (e.target.closest && e.target.closest('.pgp-menu')) return;
+      if (trigRef.current && trigRef.current.contains(e.target)) return;
+      setPick(null);
+    };
+    const k = (e) => { if (e.key === 'Escape') setPick(null); };
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [pick]);
 
   // fetch the live summary for the linked initiative
   const load = useCallback(() => {
@@ -78,75 +86,109 @@ export default function InitiativeView({ block, onChange, locked = false }) {
   }, [refId]);
   useEffect(() => load(), [load]);
 
+  const open = (el) => { if (!locked) setPick(pick ? null : (el || trigRef.current).getBoundingClientRect()); };
   const choose = (it) => {
-    if (!locked && onChange) onChange(block.id, { ref_id: it.id, label: it.label });
-    setPicking(false);
+    if (onChange && !locked) onChange(block.id, { ref_id: it.id, label: it.label });
+    setPick(null);
   };
 
-  if (!refId && locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No initiative mapped.</div>;
-
-  // ── PICKER ──
-  if (picking) {
-    const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
-    return (
-      <div className="card card--fill" style={{ margin: '6px 0', padding: 10 }} ref={pickRef}>
-        <div className="row gap2 strong" style={{ padding: '2px 4px 8px', fontSize: 'var(--t-sm)' }}><span>🎯</span> Map an initiative</div>
-        <input className="input" style={{ width: '100%', marginBottom: 8 }} autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="col gap1" style={{ maxHeight: 240, overflowY: 'auto' }}>
-          {items === null ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>Loading…</div>
-            : filtered.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No initiatives yet. Create one from a completed investigation.</div>
-              : filtered.map((it) => (
-                <button type="button" key={it.id} className="menu__item" onClick={() => choose(it)}>
-                  <span>🎯</span>
-                  <span className="col" style={{ minWidth: 0 }}>
-                    <span className="menu__item-t" style={{ fontWeight: 500 }}>{it.label}</span>
-                    {it.sub ? <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{it.sub}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span> : null}
-                  </span>
-                </button>
-              ))}
-        </div>
+  const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
+  const dropdown = pick ? (
+    <Floating anchor={pick} className="menu menu--search pgp-menu" zIndex={260} gap={4} onDismiss={() => setPick(null)}>
+      <div className="menu__search">
+        <Icon name="target" size={13} />
+        <input className="menu__sinput" autoFocus placeholder="Search initiatives…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      <div className="menu__list">
+        {items === null ? <div className="menu__empty">Loading…</div>
+          : filtered.length === 0 ? <div className="menu__empty">{q ? `No initiatives match “${q}”.` : 'No initiatives yet. Create one from a completed investigation.'}</div>
+            : filtered.map((it) => (
+              <button type="button" key={it.id} className="menu__item pgp-item" onClick={() => choose(it)}>
+                <span className="pgp-item-emoji">🎯</span>
+                <span className="pgp-item-t">
+                  <span className="pgp-item-name">{it.label}</span>
+                  <span className="pgp-item-sub">{it.sub || 'initiative'}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span>
+                </span>
+              </button>
+            ))}
+      </div>
+    </Floating>
+  ) : null;
+
+  // ── EMPTY ──
+  if (!refId) {
+    if (locked) return <div className="pgp-locked">No initiative mapped.</div>;
+    return (
+      <>
+        <button type="button" ref={trigRef} className="pgp-trigger" onClick={() => open()} title="Map an initiative">
+          <span className="pgp-trigger__ico">🎯</span>
+          <span className="pgp-trigger__t">
+            <span className="pgp-trigger__title">Map an initiative</span>
+            <span className="pgp-trigger__hint">Embed a live dashboard of its signals & metrics</span>
+          </span>
+          <span className="pgp-trigger__cta"><Icon name="plus" size={13} /></span>
+        </button>
+        {dropdown}
+      </>
     );
   }
 
-  // ── LOADING / ERROR / GONE ──
+  const changeBtn = onChange && !locked
+    ? <button type="button" ref={trigRef} className="pgd-change" onClick={(e) => open(e.currentTarget)} title="Map a different initiative"><Icon name="refresh" size={13} /> Change</button>
+    : null;
+
+  // ── LOADING ──
   if (state === 'loading' && !data) {
     return (
-      <div className="card card--fill" style={{ margin: '6px 0', padding: 16 }}>
-        <div className="col gap2">
-          <div style={{ height: 14, width: '40%', borderRadius: 4, background: 'var(--fill-2)' }} />
-          <div style={{ height: 40, borderRadius: 4, background: 'var(--fill-2)' }} />
-          <div style={{ height: 14, width: '70%', borderRadius: 4, background: 'var(--fill-2)' }} />
+      <>
+        <div className="card card--fill pgd">
+          <div className="pgd-skel">
+            <span style={{ height: 16, width: '46%' }} />
+            <span style={{ height: 44 }} />
+            <span style={{ height: 12, width: '72%' }} />
+            <span style={{ height: 12, width: '60%' }} />
+          </div>
         </div>
-      </div>
+        {dropdown}
+      </>
     );
   }
+  // ── GONE ──
   if (state === 'gone') {
     return (
-      <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 14 }}>
-        <span style={{ fontSize: 18 }}>🎯</span>
-        <div className="grow">
-          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>{block.label || 'This initiative'} is no longer available</div>
-          <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>It may have been deleted.</div>
+      <>
+        <div className="card card--fill pgd">
+          <div className="pgd-status">
+            <span className="pgd-status__i">🎯</span>
+            <div className="pgd-status__main">
+              <div className="pgd-status__t">{block.label || 'This initiative'} is no longer available</div>
+              <div className="pgd-status__s">It may have been deleted.</div>
+            </div>
+            {onChange && !locked ? <button type="button" ref={trigRef} className="pgd-change" onClick={(e) => open(e.currentTarget)}>Pick another</button> : null}
+          </div>
         </div>
-        {onChange && !locked ? <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={() => setPicking(true)}>Pick another</button> : null}
-      </div>
+        {dropdown}
+      </>
     );
   }
+  // ── ERROR ──
   if (state === 'error' && !data) {
     return (
-      <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 14 }}>
-        <span style={{ fontSize: 18 }}>⚠️</span>
-        <div className="grow">
-          <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Couldn't load {block.label || 'this initiative'}</div>
-          <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>The server may be starting up.</div>
+      <div className="card card--fill pgd">
+        <div className="pgd-status">
+          <span className="pgd-status__i">⚠️</span>
+          <div className="pgd-status__main">
+            <div className="pgd-status__t">Couldn't load {block.label || 'this initiative'}</div>
+            <div className="pgd-status__s">The server may be starting up.</div>
+          </div>
+          <button type="button" className="pgd-change" onClick={load}><Icon name="refresh" size={13} /> Retry</button>
         </div>
-        <button type="button" className="chip" style={{ cursor: 'pointer' }} onClick={load}>Retry</button>
       </div>
     );
   }
   if (!data) return null;
 
+  // ── LINKED DASHBOARD ──
   const ev = data.events || {};
   const neutral = Math.max(0, (ev.total || 0) - (ev.succeeded || 0) - (ev.failed || 0));
   const byInteg = data.by_integration || [];
@@ -157,134 +199,142 @@ export default function InitiativeView({ block, onChange, locked = false }) {
   const tc = data.tc || {};
   const ps = data.problem || {};
   const hasProblem = ps.who || ps.what || ps.when || ps.impact;
-  // only show the outcome breakdown when there's a real success/failure split — an all-"Other" bar is noise
   const showOutcome = (ev.succeeded || 0) > 0 || (ev.failed || 0) > 0;
   const evTotal = Math.max(1, ev.total || 0);
+  const integCount = (data.integrations || []).length || byInteg.length;
 
   return (
-    <div className="card card--fill" style={{ margin: '10px 0', padding: 16 }}>
-      {/* header */}
-      <div className="row gap2" style={{ marginBottom: 14 }}>
-        <span style={{ fontSize: 22 }}>🎯</span>
-        <div className="grow">
-          <div className="strong" style={{ fontSize: 'var(--t-lg)' }}>{data.name}</div>
-          <div className="row gap1 wrap" style={{ marginTop: 4 }}>
-            {data.stage ? <span className="chip chip--mono">{STAGE_LABEL[data.stage] || data.stage}</span> : null}
-            {data.category ? <span className="chip chip--mono">{CAT_LABEL[data.category] || data.category}</span> : null}
-            {data.impact ? <span className="chip chip--mono">{data.impact} impact</span> : null}
+    <>
+      <div className="card card--fill pgd">
+        {/* header */}
+        <div className="pgd-head">
+          <span className="pgd-head__ico">🎯</span>
+          <div className="pgd-head__main">
+            <div className="pgd-title">{data.name}</div>
+            <div className="pgd-chips">
+              {data.stage ? <span className="pgd-chip">{STAGE_LABEL[data.stage] || data.stage}</span> : null}
+              {data.category ? <span className="pgd-chip">{CAT_LABEL[data.category] || data.category}</span> : null}
+              {data.impact ? <span className="pgd-chip">{data.impact} impact</span> : null}
+            </div>
+          </div>
+          {changeBtn}
+        </div>
+
+        {/* KPI strip */}
+        <div className="pgd-kpis">
+          <div className="pgd-kpi">
+            <div className="pgd-kpi__n">{fmt(data.signals_total)}</div>
+            <div className="pgd-kpi__l">Signals</div>
+          </div>
+          <div className="pgd-kpi">
+            <div className="pgd-kpi__n">{fmt(ev.total)}</div>
+            <div className="pgd-kpi__l">Events</div>
+          </div>
+          <div className="pgd-kpi">
+            <div className="pgd-kpi__n">{fmt(integCount)}</div>
+            <div className="pgd-kpi__l">Integrations</div>
+          </div>
+          <div className="pgd-kpi">
+            <div className="pgd-kpi__n" style={{ color: tone }}>{pct}%</div>
+            <div className="pgd-kpi__l">Confidence</div>
+            <div className="pgd-kpi__meter"><span style={{ width: `${pct}%`, background: tone }} /></div>
           </div>
         </div>
-        {onChange && !locked ? <button type="button" className="chip" style={{ cursor: 'pointer', flex: 'none' }} title="Map a different initiative" onClick={() => setPicking(true)}>Change</button> : null}
-      </div>
 
-      {/* key metrics */}
-      <div className="row gap3 wrap" style={{ marginBottom: 14 }}>
-        <div className="col" style={{ minWidth: 90 }}>
-          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt(data.signals_total)}</div>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Signals</div>
-        </div>
-        <div className="col" style={{ minWidth: 90 }}>
-          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt(ev.total)}</div>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Events</div>
-        </div>
-        <div className="col" style={{ minWidth: 90 }}>
-          <div className="mono strong" style={{ fontSize: 'var(--t-xl)' }}>{fmt((data.integrations || []).length || byInteg.length)}</div>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Integrations</div>
-        </div>
-        <div className="col" style={{ minWidth: 90 }}>
-          <div className="mono strong" style={{ fontSize: 'var(--t-xl)', color: tone }}>{pct}%</div>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.06em' }}>Confidence</div>
-          <div style={{ height: 3, width: 60, borderRadius: 2, background: 'var(--fill-2)', marginTop: 4, overflow: 'hidden' }}>
-            <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: tone }} />
+        {/* problem statement */}
+        {hasProblem ? (
+          <div className="pgd-sec">
+            <div className="pgd-sec__h">Problem statement</div>
+            <div className="pgd-prob">
+              {[['Who', ps.who], ['What', ps.what], ['When', ps.when], ['Impact', ps.impact]]
+                .filter(([, v]) => v)
+                .map(([k, v]) => (
+                  <div key={k} style={{ display: 'contents' }}>
+                    <div className="pgd-prob__k">{k}</div>
+                    <div className="pgd-prob__v">{v}</div>
+                  </div>
+                ))}
+            </div>
           </div>
-        </div>
-      </div>
+        ) : null}
 
-      {/* problem statement — who / what / when / impact (the stored schema) */}
-      {hasProblem ? (
-        <div className="col gap1" style={{ marginBottom: 14, fontSize: 'var(--t-sm)', color: 'var(--text-2)' }}>
-          {[['Who', ps.who], ['What', ps.what], ['When', ps.when], ['Impact', ps.impact]]
-            .filter(([, v]) => v).map(([k, v]) => <p key={k} style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>{k}</b> {v}</p>)}
-        </div>
-      ) : null}
+        {/* signals by integration */}
+        {byInteg.length ? (
+          <div className="pgd-sec">
+            <div className="pgd-sec__h">Signals by integration</div>
+            <div className="pgd-bars">
+              {byInteg.map((m) => {
+                const total = m.total || 0;
+                const ok = m.success || 0, bad = m.failure || 0;
+                return (
+                  <div className="pgd-bar-row" key={m.integration}>
+                    <span className="pgd-bar-lab"><i className="pgd-dot" style={{ background: dotColor(m.integration) }} /><span>{m.integration}</span></span>
+                    <span className="pgd-bar-track"><span style={{ width: `${Math.round((total / maxInteg) * 100)}%`, background: dotColor(m.integration) }} /></span>
+                    <span className="pgd-bar-val">
+                      {fmt(total)}
+                      {ok ? <span style={{ color: 'var(--success)', marginLeft: 6 }}>{fmt(ok)}✓</span> : null}
+                      {bad ? <span style={{ color: 'var(--danger)', marginLeft: 4 }}>{fmt(bad)}✗</span> : null}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
-      {/* signals by integration — the core "counts by category" */}
-      {byInteg.length ? (
-        <div style={{ marginBottom: 14 }}>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Signals by integration</div>
-          <div className="col gap2">
-            {byInteg.map((m) => {
-              const total = m.total || 0;
-              const ok = m.success || 0, bad = m.failure || 0;
-              return (
-                <div className="row gap2" key={m.integration}>
-                  <span className="row gap1" style={{ width: 100, flex: 'none', fontSize: 'var(--t-xs)' }}><span className="dot" style={{ background: dotColor(m.integration) }} />{m.integration}</span>
-                  <span className="grow" style={{ height: 6, borderRadius: 3, background: 'var(--fill-2)', overflow: 'hidden' }}>
-                    <span style={{ display: 'block', height: '100%', width: `${Math.round((total / maxInteg) * 100)}%`, background: dotColor(m.integration) }} />
-                  </span>
-                  <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none', minWidth: 60, textAlign: 'right' }}>
-                    {fmt(total)}
-                    {(ok || bad) ? <span style={{ marginLeft: 6 }}>{ok ? <span style={{ color: 'var(--success)' }}>{fmt(ok)}✓</span> : null}{bad ? <span style={{ color: 'var(--danger)', marginLeft: 4 }}>{fmt(bad)}✗</span> : null}</span> : null}
+        {/* events by outcome */}
+        {showOutcome ? (
+          <div className="pgd-sec">
+            <div className="pgd-sec__h">Events by outcome</div>
+            <div className="pgd-out">
+              {ev.succeeded ? <span style={{ width: `${Math.round((ev.succeeded / evTotal) * 100)}%`, background: 'var(--success)' }} title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
+              {ev.failed ? <span style={{ width: `${Math.round((ev.failed / evTotal) * 100)}%`, background: 'var(--danger)' }} title={`Failed ${fmt(ev.failed)}`} /> : null}
+              {neutral ? <span style={{ width: `${Math.round((neutral / evTotal) * 100)}%`, background: 'var(--fill-2)' }} title={`Other ${fmt(neutral)}`} /> : null}
+            </div>
+            <div className="pgd-out-key">
+              {ev.succeeded ? <span><i className="pgd-dot" style={{ background: 'var(--success)' }} />Succeeded {fmt(ev.succeeded)}</span> : null}
+              {ev.failed ? <span><i className="pgd-dot" style={{ background: 'var(--danger)' }} />Failed {fmt(ev.failed)}</span> : null}
+              {neutral ? <span><i className="pgd-dot" style={{ background: 'var(--text-3)' }} />Other {fmt(neutral)}</span> : null}
+            </div>
+          </div>
+        ) : null}
+
+        {/* themes */}
+        {clusters.length ? (
+          <div className="pgd-sec">
+            <div className="pgd-sec__h">Themes <span className="mono">{clusters.length}</span></div>
+            <div className="pgd-themes">
+              {clusters.map((c, i) => (
+                <div className="pgd-theme" key={i}>
+                  <span className="pgd-theme__n">{fmt(c.count)}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span className="pgd-theme__t">{c.title}</span>
+                    {(c.source_mix || []).length ? (
+                      <span className="pgd-theme__mix">
+                        {(c.source_mix || []).slice(0, 6).map((s) => (
+                          <span key={s.integration}><i className="pgd-dot" style={{ background: dotColor(s.integration) }} />{s.integration} {fmt(s.total)}</span>
+                        ))}
+                      </span>
+                    ) : null}
                   </span>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {/* outcome breakdown — only when there's a real success/failure split */}
-      {showOutcome ? (
-        <div style={{ marginBottom: 14 }}>
-          <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Events by outcome</div>
-          <div>
-            <div className="row" style={{ height: 8, borderRadius: 4, overflow: 'hidden' }}>
-              {ev.succeeded ? <span style={{ display: 'block', height: '100%', width: `${Math.round((ev.succeeded / evTotal) * 100)}%`, background: 'var(--success)' }} title={`Succeeded ${fmt(ev.succeeded)}`} /> : null}
-              {ev.failed ? <span style={{ display: 'block', height: '100%', width: `${Math.round((ev.failed / evTotal) * 100)}%`, background: 'var(--danger)' }} title={`Failed ${fmt(ev.failed)}`} /> : null}
-              {neutral ? <span style={{ display: 'block', height: '100%', width: `${Math.round((neutral / evTotal) * 100)}%`, background: 'var(--fill-2)' }} title={`Other ${fmt(neutral)}`} /> : null}
-            </div>
-            <div className="row gap3" style={{ marginTop: 6, fontSize: 'var(--t-xs)' }}>
-              {ev.succeeded ? <span className="row gap1"><i className="dot" style={{ background: 'var(--success)' }} />Succeeded {fmt(ev.succeeded)}</span> : null}
-              {ev.failed ? <span className="row gap1"><i className="dot" style={{ background: 'var(--danger)' }} />Failed {fmt(ev.failed)}</span> : null}
-              {neutral ? <span className="row gap1"><i className="dot" style={{ background: 'var(--text-3)' }} />Other {fmt(neutral)}</span> : null}
+              ))}
             </div>
           </div>
+        ) : null}
+
+        {/* primary hypothesis */}
+        {data.primary_hypothesis ? (
+          <div className="pgd-hyp"><span className="pgd-hyp__i">🧠</span><span className="pgd-hyp__t">{data.primary_hypothesis}</span></div>
+        ) : null}
+
+        {/* footer */}
+        <div className="pgd-foot">
+          Live counts from the Initiatives engine · no raw signals stored on this page
+          {tc && (tc.i || tc.e) ? <span> · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
         </div>
-      ) : null}
-
-      {/* themes / clusters */}
-      {clusters.length ? (
-        <div style={{ marginBottom: 14 }}>
-          <div className="row gap2 faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Themes <span className="mono">{clusters.length}</span></div>
-          <div className="col gap2">
-            {clusters.map((c, i) => (
-              <div className="row gap2" key={i}>
-                <span className="mono faint" style={{ fontSize: 'var(--t-xs)', flex: 'none', width: 32, textAlign: 'right' }}>{fmt(c.count)}</span>
-                <span className="col grow" style={{ minWidth: 0 }}>
-                  <span style={{ fontSize: 'var(--t-sm)' }}>{c.title}</span>
-                  {(c.source_mix || []).length ? (
-                    <span className="row gap2 wrap" style={{ marginTop: 3 }}>
-                      {(c.source_mix || []).slice(0, 6).map((s) => (
-                        <span className="faint row gap1" style={{ fontSize: 9 }} key={s.integration}><span className="dot" style={{ background: dotColor(s.integration) }} />{s.integration} {fmt(s.total)}</span>
-                      ))}
-                    </span>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {/* primary hypothesis */}
-      {data.primary_hypothesis ? (
-        <div className="callout"><span className="callout__i">🧠</span><span>{data.primary_hypothesis}</span></div>
-      ) : null}
-
-      <div className="faint mono" style={{ fontSize: 9, marginTop: 12 }}>
-        Live counts from the Initiatives engine · no raw signals stored on this page
-        {tc && (tc.i || tc.e) ? <span> · internal {fmt(tc.i)} · events {fmt(tc.e)}</span> : null}
       </div>
-    </div>
+      {dropdown}
+    </>
   );
 }

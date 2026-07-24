@@ -77,6 +77,13 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
   useEffect(() => { viewRef.current = view; }, [view]);
   useEffect(() => { unreadRef.current = unread; }, [unread]);
+  // Broadcast the summed unread total to the shell so the sidebar "Live chat" badge stays live
+  // from ANY section (Discord/Slack-style). This page is kept mounted with a live WebSocket, so
+  // the count updates in real time; AppShell mirrors it onto the MasterPanel nav item.
+  useEffect(() => {
+    const total = Object.values(unread || {}).reduce((s, v) => s + (Number(v && v.unread) || 0), 0);
+    try { window.dispatchEvent(new CustomEvent('atmos-livechat-unread', { detail: { total } })); } catch { /* noop */ }
+  }, [unread]);
   useEffect(() => { try { localStorage.setItem('lc_rail_open', railOpen ? '1' : '0'); } catch { /* */ } }, [railOpen]);
   // rail EXIT: it slid in from the right edge and then vanished in a single paint on close.
   // Hold it mounted, flagged, for one beat so `rail-out-right` can play it back out to that same

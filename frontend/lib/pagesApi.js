@@ -109,11 +109,35 @@ export async function dbAutofill({ rows, target, instruction = '' }) {
   return d.values || [];
 }
 
-// Inline AI writing assistant — rewrite/summarize/continue/fix/translate a block of text. Returns the new text.
-export async function pageAi({ action = 'improve', text = '', instruction = '', context = '' }) {
-  const d = await call('/api/pages/ai', { method: 'POST', body: { action, text, instruction, context } });
+// AI-generate whole rows for a table/database from a natural-language instruction. `props` = the columns
+// [{name,type,options?}]. Returns [{ "<Column Name>": nativeValue }] (values already typed per column).
+export async function dbGenerate({ instruction = '', props = [], count = 5 }) {
+  const d = await call('/api/pages/db/generate', { method: 'POST', body: { columns: props, instruction, count } });
+  if (!d?.ok) throw new Error(d?.error || 'AI table generation is unavailable');
+  return d.rows || [];
+}
+
+// Inline AI writing assistant — rewrite/summarize/continue/fix/translate/generate a block. `block_type`
+// tunes the prompt per block (a heading, code block, list item, callout … get different treatment).
+export async function pageAi({ action = 'improve', text = '', instruction = '', context = '', block_type = '' }) {
+  const d = await call('/api/pages/ai', { method: 'POST', body: { action, text, instruction, context, block_type } });
   if (!d?.ok) throw new Error(d?.error || 'AI is unavailable');
   return d.text || '';
+}
+
+// Upload a page COVER image (multipart). Returns a servable inline URL (also sets the page cover meta).
+export async function uploadPageCover(pid, file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/pages/${encodeURIComponent(pid)}/cover`, { method: 'POST', credentials: 'include', body: fd });
+  } catch {
+    throw new Error('Could not reach the server.');
+  }
+  let data = null; try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok || !data?.ok || !data.url) throw new Error((data && (data.error || data.detail)) || 'Could not upload the cover image');
+  return data.url;
 }
 
 // ── comments ──
@@ -121,8 +145,8 @@ export async function listComments(pid) {
   const d = await call(`/api/pages/${encodeURIComponent(pid)}/comments`);
   return (d && d.comments) || [];
 }
-export async function addComment(pid, text, block_id = '') {
-  const d = await call(`/api/pages/${encodeURIComponent(pid)}/comments`, { method: 'POST', body: { text, block_id } });
+export async function addComment(pid, text, block_id = '', quote = '') {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/comments`, { method: 'POST', body: { text, block_id, quote } });
   if (!d?.ok) throw new Error(d?.error || 'Could not add comment');
   return d.comment;
 }

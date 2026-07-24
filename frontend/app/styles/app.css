@@ -308,6 +308,11 @@
 /* THE MAIN CARD (2026-07-21). Everything the section owns — breadcrumb bar included — lives on
    ONE rounded surface floating on the app frame, instead of the bar and the page each carrying
    their own background. `overflow:hidden` clips the content to the curve. */
+/* The kept-alive AI-chat / Live-chat column (AppShell `keepAlive`). It is the FIRST child of
+   `.app` (so React preserves it across the Settings short-circuit), so `order:9` lays it out
+   AFTER the master rail rather than before it. It only occupies space when its own section is
+   active (else display:none from JS). */
+.shell-keep{ order:9; }
 .main{
   flex:1; min-width:0; height:calc(100% - 2 * var(--frame-pad));
   margin:var(--frame-pad) var(--frame-pad) var(--frame-pad) 0;
@@ -1102,10 +1107,11 @@
    the products route's catalog grid so the shared .ptile / .ptile-grid elsewhere (Storage folders,
    the product-detail banner, etc.) is untouched. */
 /* Products cards sit BIGGER than the shared .ptile (2026-07-21) — the catalog is a short list of
-   flagship products, so 276px tiles left them looking like thumbnails on a wide screen. */
-.app[data-route="products"] .ptile-grid{ grid-template-columns:repeat(auto-fill,minmax(318px,1fr)); gap:16px; }
-.app[data-route="products"] .ptile-grid .ptile__art{ aspect-ratio:560/262; }
-.app[data-route="products"] .ptile-grid .ptile__body{ padding:13px 15px 14px; gap:8px; }
+   flagship products. Nudged a touch smaller (2026-07-24): 318→292 min tile + a slightly shorter art
+   and marginally tighter body, so the grid reads a little more compact without becoming thumbnails. */
+.app[data-route="products"] .ptile-grid{ grid-template-columns:repeat(auto-fill,minmax(292px,1fr)); gap:15px; }
+.app[data-route="products"] .ptile-grid .ptile__art{ aspect-ratio:560/250; }
+.app[data-route="products"] .ptile-grid .ptile__body{ padding:12px 14px 13px; gap:7px; }
 
 /* ===== correlation / grounding graph card ===== */
 .cgraph-card{ border:1px solid var(--hairline); border-radius:var(--r-lg); background:var(--bg-elev); padding:8px 10px 0; overflow:hidden; }

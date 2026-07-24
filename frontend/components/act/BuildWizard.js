@@ -11,8 +11,6 @@ const FLOW_OPTS = [
   { value: 'design', label: 'Design', dot: FLOW_META.design.color },
 ];
 
-const FLOW_ORDER = ['tech', 'design', 'nontech'];
-
 // An in-place editable line that grows with its content — the title/description read as typeset
 // copy instead of form fields, but stay fully editable. `single` blocks the newline on a title.
 function AutoText({ value, onChange, single, ...rest }) {
@@ -96,8 +94,6 @@ export default function BuildWizard({ iid, solution, onCreated }) {
   const named = rows.filter((r) => (r.title || '').trim());
   const n = named.length;
   const techN = named.filter((r) => r.flow === 'tech').length;
-  const hours = named.reduce((s, r) => s + (Number(r.dev_hours) || 0), 0);
-  const split = FLOW_ORDER.map((f) => ({ f, c: named.filter((r) => r.flow === f).length })).filter((x) => x.c);
   const statement = (solution || {}).statement || '';
 
   return (
@@ -113,24 +109,6 @@ export default function BuildWizard({ iid, solution, onCreated }) {
             <p className="bwz-sol__t">{statement}</p>
           </div>
         )}
-        <div className="bwz-stats">
-          <div className="bwz-stat">
-            <span className="bwz-stat__v">{n}</span>
-            <span className="bwz-stat__l">task{n === 1 ? '' : 's'}</span>
-          </div>
-          {split.map((x) => (
-            <div className="bwz-stat" key={x.f}>
-              <span className="bwz-stat__v">
-                <i className="bwz-dot" style={{ '--flow': (FLOW_META[x.f] || FLOW_META.tech).color }} />{x.c}
-              </span>
-              <span className="bwz-stat__l">{(FLOW_META[x.f] || FLOW_META.tech).short}</span>
-            </div>
-          ))}
-          <div className="bwz-stat">
-            <span className="bwz-stat__v">{hours}h</span>
-            <span className="bwz-stat__l">estimate</span>
-          </div>
-        </div>
       </div>
 
       <div className="bwz-list">

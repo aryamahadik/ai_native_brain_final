@@ -13,7 +13,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { evalFormula, FORMULA_FUNCS } from './dbFormula';
-import { dbAutofill } from '@/lib/pagesApi';
+import { dbAutofill, dbGenerate } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import { avatarSvgString } from '@/lib/avatars';
 import { loadMembers, cachedMembers } from './MentionMenu';
@@ -87,13 +87,34 @@ const fmtDate = (s) => { if (!s) return ''; const d = new Date(s); return Number
 
 // ── value helpers ──
 function optName(prop, id) { const o = (prop.options || []).find((x) => x.id === id); return o ? o.name : ''; }
+// vars for a row's formula evaluation. Non-formula props are eager; FORMULA props are resolved lazily via a
+// Proxy so a formula can reference ANOTHER formula's computed value (dependency order), with a cycle guard
+// (a cyclic ref resolves to '' instead of recursing forever).
 function formulaVars(props, row) {
-  const v = {};
+  const base = {};
+  const formulaByName = {};
   for (const p of props) {
-    if (p.type === 'formula') continue;
-    v[p.name] = displayVal(p, (row.cells || {})[p.id], row);
+    if (p.type === 'formula') { if (!(p.name in formulaByName)) formulaByName[p.name] = p; }
+    else base[p.name] = displayVal(p, (row.cells || {})[p.id], row);
   }
-  return v;
+  const cache = {};
+  const stack = new Set();
+  let proxy;
+  const resolve = (name) => {
+    if (name in base) return base[name];
+    if (name in cache) return cache[name];
+    const fp = formulaByName[name];
+    if (!fp) return undefined;
+    if (stack.has(name)) { cache[name] = ''; return ''; }   // cyclic reference → ''
+    stack.add(name);
+    let out;
+    try { out = evalFormula(fp.formula, proxy); } catch { out = ''; }
+    stack.delete(name);
+    cache[name] = out;
+    return out;
+  };
+  proxy = new Proxy({}, { get: (_t, key) => (typeof key === 'string' ? resolve(key) : undefined) });
+  return proxy;
 }
 // the "logical" value used for formulas/filter/sort/group/aggregate (option ids → names, etc.)
 function displayVal(prop, raw, row) {
@@ -108,10 +129,12 @@ function displayVal(prop, raw, row) {
   return raw == null ? '' : raw;
 }
 function computed(prop, props, row) {
+  if (!prop) return '';   // guard: a deleted prop (e.g. still referenced by a stale group/sort/filter) must not crash
   if (prop.type === 'formula') return evalFormula(prop.formula, formulaVars(props, row));
   return displayVal(prop, (row.cells || {})[prop.id], row);
 }
 function cellText(prop, props, row) {
+  if (!prop) return '';   // guard: never index into an undefined prop
   const v = computed(prop, props, row);
   if (v == null) return '';
   if (Array.isArray(v)) return v.join(', ');
@@ -131,10 +154,26 @@ const OPS_BY_KIND = {
 };
 const OP_LABEL = { contains: 'contains', not_contains: 'does not contain', is: 'is', is_not: 'is not', empty: 'is empty', not_empty: 'is not empty', eq: '=', neq: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤', before: 'is before', after: 'is after', is_checked: 'is checked', is_unchecked: 'is unchecked' };
 function kindOf(type) { if (type === 'number') return 'number'; if (OPTION_TYPES.includes(type)) return type === 'multi_select' ? 'multi' : 'option'; if (type === 'date' || type === 'created_time' || type === 'last_edited_time') return 'date'; if (type === 'checkbox') return 'checkbox'; return 'text'; }
+const NUMERIC_OPS = ['eq', 'neq', 'gt', 'lt', 'gte', 'lte'];
 function matchFilter(f, prop, props, row) {
   const v = computed(prop, props, row);
   const s = (Array.isArray(v) ? v.join(', ') : (v == null ? '' : String(v))).toLowerCase();
   const fv = String(f.value ?? '').toLowerCase();
+  // numeric comparisons: an EMPTY cell is NOT 0 — exclude it (Number(null)===0 wrongly matched >-1 / <5 / =0 / ≤0)
+  if (NUMERIC_OPS.includes(f.op)) {
+    if (v == null || v === '' || (Array.isArray(v) && v.length === 0)) return false;
+    const n = Number(v); const m = Number(f.value);
+    if (!Number.isFinite(n)) return false;
+    switch (f.op) {
+      case 'eq': return n === m;
+      case 'neq': return n !== m;
+      case 'gt': return n > m;
+      case 'lt': return n < m;
+      case 'gte': return n >= m;
+      case 'lte': return n <= m;
+      default: return true;
+    }
+  }
   switch (f.op) {
     case 'contains': return s.includes(fv);
     case 'not_contains': return !s.includes(fv);
@@ -142,18 +181,30 @@ function matchFilter(f, prop, props, row) {
     case 'is_not': return s !== fv;
     case 'empty': return s === '';
     case 'not_empty': return s !== '';
-    case 'eq': return Number(v) === Number(f.value);
-    case 'neq': return Number(v) !== Number(f.value);
-    case 'gt': return Number(v) > Number(f.value);
-    case 'lt': return Number(v) < Number(f.value);
-    case 'gte': return Number(v) >= Number(f.value);
-    case 'lte': return Number(v) <= Number(f.value);
     case 'before': return new Date(v) < new Date(f.value);
     case 'after': return new Date(v) > new Date(f.value);
     case 'is_checked': return v === true;
     case 'is_unchecked': return v !== true;
     default: return true;
   }
+}
+// numeric coercion helper: number → itself, numeric string → number, everything else → null (not 0)
+function numVal(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+  return null;
+}
+// the effective FILTER/SORT kind of a column. A formula column whose values are all numeric behaves as a
+// NUMBER column (offers number ops, sorts numerically); otherwise text.
+function effectiveKind(prop, props, rows) {
+  if (prop.type !== 'formula') return kindOf(prop.type);
+  let sawNum = false;
+  for (const r of (rows || [])) {
+    const v = computed(prop, props, r);
+    if (v == null || v === '') continue;
+    if (numVal(v) != null) sawNum = true; else return 'text';
+  }
+  return sawNum ? 'number' : 'text';
 }
 
 // ── aggregations (column footer) ──
@@ -186,6 +237,36 @@ function aggregate(kind, prop, props, rows) {
     case 'pct_checked': return rows.length ? `${Math.round((vals.filter((v) => v === true).length / rows.length) * 100)}%` : '0%';
     default: return '';
   }
+}
+
+// coerce an AI-returned raw value into the STORED cell value for a prop's type. Creates & collects new
+// select/status/multi-select options (matched/created by NAME) into `newOpts` (a mutable array shared across
+// rows so a repeated name is reused, not duplicated). Returns undefined to SKIP (empty / invalid). Shared by
+// AI Autofill (a column) and Fill-with-AI (the whole table) so both use IDENTICAL cell-writer logic.
+function coerceCellValue(prop, v, newOpts) {
+  if (v == null || v === '') return undefined;
+  const t = prop.type;
+  if (t === 'number') { const n = Number(v); return Number.isFinite(n) ? n : undefined; }
+  if (t === 'checkbox') return typeof v === 'boolean' ? v : /true|yes|1|✓/i.test(String(v));
+  if (t === 'date') { const s = String(v); const m = s.match(/^\d{4}-\d{2}-\d{2}/); return m ? m[0] : s; }
+  if (t === 'select' || t === 'status') {
+    const all = [...(prop.options || []), ...newOpts];
+    let opt = all.find((o) => o.name.toLowerCase() === String(v).toLowerCase());
+    if (!opt) { opt = { id: uid('o'), name: String(v).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id }; newOpts.push(opt); }
+    return opt.id;
+  }
+  if (t === 'multi_select') {
+    const requested = Array.isArray(v) ? v : String(v).split(',').map((x) => x.trim()).filter(Boolean);
+    const ids = [];
+    for (const val of requested) {
+      const all = [...(prop.options || []), ...newOpts];
+      let opt = all.find((o) => o.name.toLowerCase() === String(val).toLowerCase());
+      if (!opt) { opt = { id: uid('o'), name: String(val).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id }; newOpts.push(opt); }
+      if (!ids.includes(opt.id)) ids.push(opt.id);
+    }
+    return ids.length ? ids : undefined;
+  }
+  return v;   // text · url · email · phone · person(raw)
 }
 
 // ── select / status / multi-select editor cell (popover PORTALED so it never clips inside the table) ──
@@ -228,6 +309,41 @@ function OptionCell({ prop, value, multi, onSet, onAddOption }) {
   );
 }
 
+// ── NUMBER cell — keeps the RAW STRING while editing (so "0.5"/"-"/"1." don't collapse via an eager
+// Number() on every keystroke); coerces to a Number only on blur/commit (empty → '', never NaN). ──
+function NumberCell({ raw, onSet }) {
+  const fromRaw = () => (raw == null || raw === '' ? '' : String(raw));
+  const [local, setLocal] = useState(fromRaw);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { if (!editing) setLocal(raw == null || raw === '' ? '' : String(raw)); }, [raw, editing]);
+  const commit = () => {
+    setEditing(false);
+    const s = local.trim();
+    if (s === '' || s === '-' || s === '.' || s === '-.') { onSet(''); return; }
+    const n = Number(s);
+    onSet(Number.isFinite(n) ? n : '');
+  };
+  return (
+    <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type="text" inputMode="decimal"
+      value={editing ? local : fromRaw()}
+      onFocus={() => { setEditing(true); setLocal(fromRaw()); }}
+      onChange={(e) => setLocal(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setLocal(fromRaw()); e.currentTarget.blur(); } }} />
+  );
+}
+
+// ── TITLE editor — renders the CORRECT typed editor for the first column (bug: a plain text input wrote
+// free text into a typed title cell — select/status/date/number/etc). String-ish types keep a styled
+// input; everything else reuses the full <Cell> editor. ──
+function TitleCell({ row, titleProp, props, onSet, onAddOption, inputStyle, placeholder = 'Untitled', autoFocus }) {
+  const t = titleProp.type;
+  if (t === 'text' || t === 'url' || t === 'email' || t === 'phone') {
+    return <input className="input" style={inputStyle} value={(row.cells || {})[titleProp.id] || ''} placeholder={placeholder} autoFocus={autoFocus} type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : t === 'url' ? 'url' : 'text'} onChange={(e) => onSet(e.target.value)} />;
+  }
+  return <Cell prop={titleProp} props={props} row={row} onSet={onSet} onAddOption={onAddOption} />;
+}
+
 // ── one editable cell by type ──
 function Cell({ prop, props, row, onSet, onAddOption, wrap }) {
   const t = prop.type;
@@ -237,7 +353,7 @@ function Cell({ prop, props, row, onSet, onAddOption, wrap }) {
     return <div className="mono faint" style={{ fontSize: 'var(--t-xs)', padding: '3px 4px' }}>{txt || <span>—</span>}</div>;
   }
   if (t === 'checkbox') return <div style={{ padding: '3px 4px' }}><input type="checkbox" checked={!!raw} onChange={(e) => onSet(e.target.checked)} /></div>;
-  if (t === 'number') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type="number" value={raw ?? ''} onChange={(e) => onSet(e.target.value === '' ? '' : Number(e.target.value))} />;
+  if (t === 'number') return <NumberCell raw={raw} onSet={onSet} />;
   if (t === 'date') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type="date" value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
   if (t === 'url' || t === 'email' || t === 'phone') return <input className="input" style={{ border: 0, background: 'none', width: '100%' }} type={t === 'email' ? 'email' : t === 'phone' ? 'tel' : 'url'} placeholder={t === 'url' ? 'https://…' : t === 'email' ? 'name@…' : '+1…'} value={raw || ''} onChange={(e) => onSet(e.target.value)} />;
   if (t === 'select' || t === 'status') return <OptionCell prop={prop} value={raw} onSet={onSet} onAddOption={onAddOption} />;
@@ -386,18 +502,22 @@ export default function PageDatabase({ block, onChange, locked = false }) {
   const calc = block.calc || {};
   const freeze = block.freeze || 0;
   const group = block.group || null;
-  const [hidden, setHidden] = useState(() => new Set());
+  // hidden columns are PERSISTED on each prop (props[].hidden) so they survive reload/remount (was local state)
+  const hidden = new Set(props.filter((p) => p.hidden).map((p) => p.id));
   const [menuFor, setMenuFor] = useState(null);
-  const [showHidden, setShowHidden] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterAnchor, setFilterAnchor] = useState(null);
-  const [viewMenu, setViewMenu] = useState(false);
   const [busyAI, setBusyAI] = useState(null);
+  const [genBusy, setGenBusy] = useState(false);
   const [openRowId, setOpenRowId] = useState(null);
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [tool, setTool] = useState(null);        // open toolbar popover: 'sort' | 'props' | 'ai' | 'new'
+  const [tool, setTool] = useState(null);        // open toolbar popover: 'sort' | 'props' | 'ai' | 'gen'
   const [toolAnchor, setToolAnchor] = useState(null);
+  // always points at the LATEST block, so async commits (AI autofill / generate) merge against CURRENT state
+  // instead of the pre-await render closure (prevents clobbering edits made during the request).
+  const blockRef = useRef(block);
+  blockRef.current = block;
 
   const patch = (p) => onChange(block.id, p);
   const setProps = (next) => patch({ props: next });
@@ -410,11 +530,34 @@ export default function PageDatabase({ block, onChange, locked = false }) {
   const dupRow = (rowId) => { const src = rows.find((r) => r.id === rowId); if (!src) return; const idx = rows.findIndex((r) => r.id === rowId); const np = { id: uid('r'), cells: { ...(src.cells || {}) }, created_at: nowISO(), updated_at: nowISO() }; setRows([...rows.slice(0, idx + 1), np, ...rows.slice(idx + 1)]); };
   const addProp = () => setProps([...props, { id: uid('c'), name: `Property ${props.length + 1}`, type: 'text' }]);
   const insertProp = (idx, dir) => { const np = { id: uid('c'), name: 'New property', type: 'text' }; const at = dir < 0 ? idx : idx + 1; setProps([...props.slice(0, at), np, ...props.slice(at)]); };
-  const duplicateProp = (idx) => { const src = props[idx]; const np = { ...src, id: uid('c'), name: `${src.name} copy`, options: src.options ? src.options.map((o) => ({ ...o })) : undefined }; setProps([...props.slice(0, idx + 1), np, ...props.slice(idx + 1)]); };
-  const deleteProp = (propId) => { if (props.length <= 1) return; setProps(props.filter((p) => p.id !== propId)); };
+  // duplicate a column AND copy the source column's cell VALUES into the new id (was an empty column: new id,
+  // cells still keyed by the old id). Options keep their ids so copied option-id cells still resolve.
+  const duplicateProp = (idx) => {
+    const src = props[idx]; if (!src) return;
+    const nid = uid('c');
+    const np = { ...src, id: nid, name: `${src.name} copy`, hidden: false, options: src.options ? src.options.map((o) => ({ ...o })) : undefined };
+    const nextProps = [...props.slice(0, idx + 1), np, ...props.slice(idx + 1)];
+    const nextRows = rows.map((r) => (((r.cells || {})[src.id] !== undefined) ? { ...r, cells: { ...(r.cells || {}), [nid]: (r.cells || {})[src.id] } } : r));
+    patch({ props: nextProps, rows: nextRows });
+  };
+  // delete a column AND clear every reference to it (group/board-group/sort/filter/calc) so nothing renders a
+  // dangling prop id (which crashed the grouped table via cellText(undefined,…), and re-crashed on reload).
+  const deleteProp = (propId) => {
+    if (props.length <= 1) return;
+    const idx = props.findIndex((p) => p.id === propId);
+    const p = { props: props.filter((x) => x.id !== propId) };
+    if (group === propId) p.group = null;
+    if (block.boardGroup === propId) p.boardGroup = null;
+    if (sorts.some((s) => s.propId === propId)) p.sorts = sorts.filter((s) => s.propId !== propId);
+    if (filters.some((f) => f.propId === propId)) p.filters = filters.filter((f) => f.propId !== propId);
+    if (calc[propId] != null) { const c = { ...calc }; delete c[propId]; p.calc = c; }
+    if (freeze > 0 && idx >= 0 && idx < freeze) p.freeze = freeze - 1;   // keep the freeze boundary consistent
+    patch(p);
+    setMenuFor(null);
+  };
   const setSort = (propId, dir) => patch({ sorts: [{ propId, dir }] });
   const setCalc = (propId, kind) => patch({ calc: { ...calc, [propId]: kind } });
-  const addFilter = (propId) => { const p = props.find((x) => x.id === propId); const k = kindOf(p.type); patch({ filters: [...filters, { id: uid('f'), propId, op: OPS_BY_KIND[k][0], value: '' }] }); setFilterOpen(true); };
+  const addFilter = (propId) => { const p = props.find((x) => x.id === propId); if (!p) return; const k = effectiveKind(p, props, rows); patch({ filters: [...filters, { id: uid('f'), propId, op: OPS_BY_KIND[k][0], value: '' }] }); setFilterOpen(true); };
   const updFilter = (id, pp) => patch({ filters: filters.map((f) => (f.id === id ? { ...f, ...pp } : f)) });
   const delFilter = (id) => patch({ filters: filters.filter((f) => f.id !== id) });
 
@@ -425,41 +568,69 @@ export default function PageDatabase({ block, onChange, locked = false }) {
       const ctx = rows.map((r) => { const o = {}; for (const p of props) { if (p.id === prop.id) continue; o[p.name] = cellText(p, props, r); } return o; });
       const target = { name: prop.name, type: prop.type, options: prop.options || [] };
       const vals = await dbAutofill({ rows: ctx, target });
-      let curProps = props; const newOpts = [];
-      const nextRows = rows.map((r, i) => {
-        const v = vals[i]; if (v == null || v === '') return r;
-        let cellVal = v;
-        if (prop.type === 'number') {
-          const number = Number(v);
-          if (!Number.isFinite(number)) return r;
-          cellVal = number;
-        } else if (prop.type === 'checkbox') cellVal = typeof v === 'boolean' ? v : /true|yes|1|✓/i.test(String(v));
-        else if (prop.type === 'select' || prop.type === 'status') {
-          const all = [...(prop.options || []), ...newOpts];
-          let opt = all.find((o) => o.name.toLowerCase() === String(v).toLowerCase());
-          if (!opt) { opt = { id: uid('o'), name: String(v).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id }; newOpts.push(opt); }
-          cellVal = opt.id;
-        } else if (prop.type === 'multi_select') {
-          const requested = Array.isArray(v) ? v : String(v).split(',').map((part) => part.trim()).filter(Boolean);
-          const ids = [];
-          for (const value of requested) {
-            const all = [...(prop.options || []), ...newOpts];
-            let opt = all.find((o) => o.name.toLowerCase() === String(value).toLowerCase());
-            if (!opt) {
-              opt = { id: uid('o'), name: String(value).slice(0, 60), color: OPTION_COLORS[all.length % OPTION_COLORS.length].id };
-              newOpts.push(opt);
-            }
-            if (!ids.includes(opt.id)) ids.push(opt.id);
-          }
-          cellVal = ids;
-        }
+      // map pre-await ROW ID → returned value (rows may have been edited/added/removed during the request)
+      const byId = {};
+      rows.forEach((r, i) => { byId[r.id] = vals[i]; });
+      // commit against the CURRENT block state (not the stale render closure) so we never clobber edits made
+      // while the request was in flight.
+      const live = blockRef.current || block;
+      const liveProps = (live.props && live.props.length) ? live.props : props;
+      const liveRows = live.rows || [];
+      const curProp = liveProps.find((p) => p.id === prop.id);
+      if (!curProp) { toast('Column was removed', { type: 'info' }); setBusyAI(null); return; }
+      const newOpts = [];
+      const nextRows = liveRows.map((r) => {
+        if (!(r.id in byId)) return r;
+        const cellVal = coerceCellValue(curProp, byId[r.id], newOpts);
+        if (cellVal === undefined) return r;
         return { ...r, cells: { ...(r.cells || {}), [prop.id]: cellVal }, updated_at: nowISO() };
       });
-      if (newOpts.length) curProps = props.map((p) => (p.id === prop.id ? { ...p, options: [...(p.options || []), ...newOpts] } : p));
-      onChange(block.id, { props: curProps, rows: nextRows });
+      const patchObj = { rows: nextRows };
+      if (newOpts.length) patchObj.props = liveProps.map((p) => (p.id === prop.id ? { ...p, options: [...(p.options || []), ...newOpts] } : p));   // only rewrite props when there ARE new options
+      onChange(block.id, patchObj);
       toast(`AI filled "${prop.name}"`, { type: 'success' });
     } catch (e) { toast(e.message || 'AI autofill failed', { type: 'error' }); }
     setBusyAI(null);
+  };
+
+  // Fill-with-AI (item 32) — generate whole ROWS for an empty/near-empty database. dbGenerate returns rows
+  // keyed by column NAME with native, type-matched values; we map each into the block via the SAME cell-writer
+  // (coerceCellValue) autofill uses, resolving/creating options by name, and commit ONCE against CURRENT state.
+  const runGenerate = async (instruction, rawCount) => {
+    if (locked || genBusy) return;
+    const inst = String(instruction || '').trim();
+    if (!inst) return;
+    const n = Math.max(1, Math.min(25, Math.round(Number(rawCount) || 5)));
+    setGenBusy(true);
+    try {
+      const payloadProps = props.map((p) => ({ name: p.name, type: p.type, options: (p.options || []).map((o) => ({ name: o.name })) }));
+      const res = await dbGenerate({ instruction: inst, props: payloadProps, count: n });
+      const genRows = (res && Array.isArray(res.rows)) ? res.rows : [];
+      if (!genRows.length) { toast('AI returned no rows', { type: 'info' }); setGenBusy(false); return; }
+      const live = blockRef.current || block;
+      const liveProps = (live.props && live.props.length) ? live.props : props;
+      const liveRows = live.rows || [];
+      const newOptsByProp = {};   // propId → new options accumulated across rows (a name is reused, not duped)
+      const built = genRows.slice(0, n).map((gr) => {
+        const cells = {};
+        for (const p of liveProps) {
+          if (READONLY_TYPES.includes(p.type)) continue;
+          const raw = (gr && typeof gr === 'object') ? gr[p.name] : undefined;
+          const bucket = (newOptsByProp[p.id] = newOptsByProp[p.id] || []);
+          const cv = coerceCellValue(p, raw, bucket);
+          if (cv !== undefined) cells[p.id] = cv;
+        }
+        return { id: uid('r'), cells, created_at: nowISO(), updated_at: nowISO() };
+      });
+      let nextProps = liveProps;
+      if (Object.keys(newOptsByProp).some((k) => newOptsByProp[k].length)) {
+        nextProps = liveProps.map((p) => ((newOptsByProp[p.id] && newOptsByProp[p.id].length) ? { ...p, options: [...(p.options || []), ...newOptsByProp[p.id]] } : p));
+      }
+      onChange(block.id, { props: nextProps, rows: [...liveRows, ...built] });
+      toast(`AI added ${built.length} row${built.length === 1 ? '' : 's'}`, { type: 'success' });
+      setTool(null);
+    } catch (e) { toast(e.message || 'AI generation failed', { type: 'error' }); }
+    setGenBusy(false);
   };
 
   // computed view rows: filter → sort
@@ -467,11 +638,20 @@ export default function PageDatabase({ block, onChange, locked = false }) {
   if (search.trim()) { const sq = search.trim().toLowerCase(); viewRows = viewRows.filter((r) => props.some((p) => cellText(p, props, r).toLowerCase().includes(sq))); }
   if (sorts.length) {
     viewRows = [...viewRows].sort((a, b) => {
-      for (const s of sorts) { const p = props.find((x) => x.id === s.propId); if (!p) continue; const av = computed(p, props, a); const bv = computed(p, props, b); let cmp = (p.type === 'number') ? ((Number(av) || 0) - (Number(bv) || 0)) : String(av ?? '').localeCompare(String(bv ?? '')); if (cmp) return s.dir === 'desc' ? -cmp : cmp; }
+      for (const s of sorts) {
+        const p = props.find((x) => x.id === s.propId); if (!p) continue;
+        const av = computed(p, props, a); const bv = computed(p, props, b);
+        const na = numVal(av); const nb = numVal(bv);
+        // number columns, and formula columns whose BOTH values are numeric, sort NUMERICALLY (not lexically: 10<9)
+        const numeric = p.type === 'number' || (p.type === 'formula' && na != null && nb != null);
+        const cmp = numeric ? ((na ?? 0) - (nb ?? 0)) : String(av ?? '').localeCompare(String(bv ?? ''));
+        if (cmp) return s.dir === 'desc' ? -cmp : cmp;
+      }
       return 0;
     });
   }
-  const visibleProps = props.filter((p) => !hidden.has(p.id));
+  // hidden columns filtered out here; never collapse to zero columns (fall back to the first prop).
+  const visibleProps = (() => { const v = props.filter((p) => !p.hidden); return v.length ? v : [props[0]]; })();
   const titleProp = props[0];
   const sortDir = (id) => { const s = sorts.find((x) => x.propId === id); return s ? s.dir : null; };
 
@@ -479,7 +659,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
     prop: p, props, calcKind: calc[p.id], frozen: freeze > 0 && i < freeze,
     onClose: () => setMenuFor(null), onPatch: (pp) => patchProp(p.id, pp),
     onSort: (dir) => { setSort(p.id, dir); setMenuFor(null); },
-    onHide: () => { setHidden((h) => new Set([...h, p.id])); setMenuFor(null); },
+    onHide: () => { if (visibleProps.length <= 1) return; patchProp(p.id, { hidden: true }); setMenuFor(null); },
     onInsert: (dir) => { insertProp(props.findIndex((x) => x.id === p.id), dir); setMenuFor(null); },
     onDuplicate: () => { duplicateProp(props.findIndex((x) => x.id === p.id)); setMenuFor(null); },
     onDelete: () => { deleteProp(p.id); setMenuFor(null); },
@@ -510,7 +690,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
             <IconButton size="sm" variant="ghost" title="Filter" onClick={(e) => { setFilterAnchor(e.currentTarget); setFilterOpen((v) => !v); }}>
               <MI k="filter" />{filters.length ? <span className="chip chip--mono" style={{ position: 'absolute', top: -4, right: -4, fontSize: 8, padding: '0 4px' }}>{filters.length}</span> : null}
             </IconButton>
-            {filterOpen ? <Floating anchorEl={filterAnchor} onClose={() => setFilterOpen(false)}><FilterBar filters={filters} props={props} onAdd={addFilter} onUpd={updFilter} onDel={delFilter} /></Floating> : null}
+            {filterOpen ? <Floating anchorEl={filterAnchor} onClose={() => setFilterOpen(false)}><FilterBar filters={filters} props={props} rows={rows} onAdd={addFilter} onUpd={updFilter} onDel={delFilter} /></Floating> : null}
           </div>
           <div style={{ position: 'relative' }}>
             <IconButton size="sm" variant="ghost" title="Sort" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'sort' ? null : 'sort'); }}><MI k="sort" /></IconButton>
@@ -523,7 +703,11 @@ export default function PageDatabase({ block, onChange, locked = false }) {
           </div>
           <div style={{ position: 'relative' }}>
             <IconButton size="sm" variant="ghost" title="Properties" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'props' ? null : 'props'); }}><MI k="settings" /></IconButton>
-            {tool === 'props' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><PropsMenu props={props} hidden={hidden} onToggle={(id) => setHidden((h) => { const n = new Set(h); if (n.has(id)) n.delete(id); else n.add(id); return n; })} /></Floating> : null}
+            {tool === 'props' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><PropsMenu props={props} hidden={hidden} onToggle={(id) => { const cur = props.find((x) => x.id === id); if (!cur) return; if (!cur.hidden && visibleProps.length <= 1) return; patchProp(id, { hidden: !cur.hidden }); }} /></Floating> : null}
+          </div>
+          <div style={{ position: 'relative' }}>
+            <Button size="sm" variant="ghost" icon="spark" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
+            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => { if (!genBusy) setTool(null); }}><GenAiMenu defaultCount={Math.max(1, Math.min(25, rows.length ? Math.min(rows.length, 5) : 5))} busy={genBusy} onRun={runGenerate} /></Floating> : null}
           </div>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
         </div>
@@ -532,18 +716,19 @@ export default function PageDatabase({ block, onChange, locked = false }) {
       {view === 'table' ? (
         <TableView {...{ visibleProps, props, viewRows, group, calc, freeze, hidden, sortDir, menuFor, setMenuFor, colMenuProps, setCell, addOption, addRow, delRow, dupRow, addProp, busyAI, onOpenRow: setOpenRowId }} />
       ) : view === 'board' ? (
-        <BoardView {...{ block, props, viewRows, titleProp, onChange, patch, addRow, setCell, onOpenRow: setOpenRowId }} />
+        <BoardView {...{ block, props, viewRows, titleProp, onChange, patch, addRow, setCell, addOption, onOpenRow: setOpenRowId }} />
       ) : view === 'gallery' ? (
-        <CardsView grid {...{ props, viewRows, titleProp, setCell, addRow, onOpenRow: setOpenRowId }} />
+        <CardsView grid {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
       ) : (
-        <CardsView {...{ props, viewRows, titleProp, setCell, addRow, onOpenRow: setOpenRowId }} />
+        <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
       )}
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
 
-      {showHidden && hidden.size ? (
-        <div className="row gap1 wrap" style={{ padding: '6px 10px' }}>
-          {[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id} className="chip" style={{ cursor: 'pointer' }} onClick={() => setHidden((h) => { const n = new Set(h); n.delete(id); return n; })}>Show "{p.name}"</button> : null; })}
+      {hidden.size ? (
+        <div className="row gap1 wrap" style={{ padding: '6px 10px', borderTop: '1px solid var(--hairline)' }}>
+          <span className="faint" style={{ fontSize: 'var(--t-xs)', alignSelf: 'center' }}>Hidden</span>
+          {[...hidden].map((id) => { const p = props.find((x) => x.id === id); return p ? <button type="button" key={id} className="chip" style={{ cursor: 'pointer' }} onClick={() => patchProp(id, { hidden: false })}>{`Show "${p.name}"`}</button> : null; })}
         </div>
       ) : null}
     </div>
@@ -560,7 +745,7 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
     <div className="modal-scrim" style={{ position: 'fixed', inset: 0, background: 'var(--scrim)', zIndex: 1200, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '6vh' }} onMouseDown={onClose}>
       <div className="modal" style={{ width: 560, maxHeight: '86vh', overflowY: 'auto' }} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="row gap2 between" style={{ padding: '14px 18px', borderBottom: '1px solid var(--hairline)' }}>
-          <input className="input" style={{ flex: 1, border: 0, background: 'none', fontSize: 'var(--t-xl)', fontWeight: 600, padding: 0 }} value={(row.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => onSetCell(titleProp.id, e.target.value)} autoFocus />
+          <div className="grow"><TitleCell row={row} titleProp={titleProp} props={props} autoFocus inputStyle={{ width: '100%', border: 0, background: 'none', fontSize: 'var(--t-xl)', fontWeight: 600, padding: 0 }} onSet={(v) => onSetCell(titleProp.id, v)} onAddOption={(o) => onAddOption(titleProp.id, o)} /></div>
           <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></IconButton>
         </div>
         <div className="col gap2" style={{ padding: '14px 18px' }}>
@@ -577,8 +762,29 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
   );
 }
 
+// ── Fill-with-AI popover — in-block instruction + row-count input (item 32; NO window.prompt) ──
+function GenAiMenu({ defaultCount = 5, busy, onRun }) {
+  const [instruction, setInstruction] = useState('');
+  const [count, setCount] = useState(defaultCount);
+  const submit = () => { if (!busy && instruction.trim()) onRun(instruction.trim(), count); };
+  return (
+    <div style={{ minWidth: 268, padding: 10 }}>
+      <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>✦ Fill table with AI</div>
+      <textarea className="input" rows={2} autoFocus placeholder="Describe the rows to generate…" value={instruction}
+        onChange={(e) => setInstruction(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
+        style={{ width: '100%', marginBottom: 8, fontSize: 'var(--t-sm)' }} />
+      <div className="row gap2" style={{ marginBottom: 10, alignItems: 'center' }}>
+        <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</span>
+        <input className="input" type="number" min={1} max={25} value={count} onChange={(e) => setCount(Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))))} style={{ width: 64, height: 28 }} />
+      </div>
+      <Button size="sm" variant="primary" disabled={busy || !instruction.trim()} onClick={submit}>{busy ? 'Generating…' : 'Generate'}</Button>
+    </div>
+  );
+}
+
 // ── filter bar popover (rendered inside a Floating portal — outside-click handled there) ──
-function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
+function FilterBar({ filters, props, rows, onAdd, onUpd, onDel }) {
   const [pick, setPick] = useState(false);
   return (
     <div style={{ minWidth: 280, padding: 10 }}>
@@ -586,7 +792,7 @@ function FilterBar({ filters, props, onAdd, onUpd, onDel }) {
       {filters.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', marginBottom: 8 }}>No filters yet</div> : null}
       {filters.map((f) => {
         const p = props.find((x) => x.id === f.propId); if (!p) return null;
-        const ops = OPS_BY_KIND[kindOf(p.type)];
+        const ops = OPS_BY_KIND[effectiveKind(p, props, rows)];
         const needsVal = !['empty', 'not_empty', 'is_checked', 'is_unchecked'].includes(f.op);
         return (
           <div className="row gap2" key={f.id} style={{ marginBottom: 6 }}>
@@ -657,13 +863,23 @@ function AiMenu({ props, onPick }) {
 }
 
 // ── TABLE view ──
+const FROZEN_COL_W = 200;
 function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir, menuFor, setMenuFor, colMenuProps, setCell, addOption, addRow, delRow, dupRow, addProp, busyAI, onOpenRow }) {
   const [colAnchor, setColAnchor] = useState(null);
   const groupProp = group ? props.find((p) => p.id === group) : null;
+  // freeze = number of LEADING visible columns pinned. To make sticky `left` deterministic (and aligned across
+  // grouped tables), frozen columns get a fixed width so their cumulative left offset needs no measurement.
+  const colW = (i) => (visibleProps[i] && visibleProps[i].width) || FROZEN_COL_W;
+  const frozenLeft = (i) => { let acc = 0; for (let j = 0; j < i; j += 1) acc += colW(j); return acc; };
+  const frozenCell = (i, header) => (freeze > 0 && i < freeze ? {
+    position: 'sticky', left: frozenLeft(i), zIndex: header ? 6 : 4, background: 'var(--fill)',
+    width: colW(i), minWidth: colW(i), maxWidth: colW(i),
+    boxShadow: i === freeze - 1 ? '1px 0 0 var(--hairline)' : undefined,
+  } : null);
   const Header = () => (
     <thead><tr>
       {visibleProps.map((p, i) => (
-        <th key={p.id} style={{ position: 'relative' }}>
+        <th key={p.id} style={{ position: 'relative', ...(frozenCell(i, true) || {}) }}>
           <button type="button" className="row gap1" style={{ border: 0, background: 'none', cursor: 'pointer', width: '100%', textAlign: 'left', padding: '9px 10px' }} onClick={(e) => { setColAnchor(e.currentTarget); setMenuFor(menuFor === p.id ? null : p.id); }}>
             <span className="faint">{TYPE_ICON[p.type]}</span><span className="grow">{p.name}</span>
             {busyAI === p.id ? <span className="mono faint" style={{ fontSize: 9 }}>…</span> : null}
@@ -680,7 +896,7 @@ function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir
       {visibleProps.map((p, i) => {
         const isTitle = i === 0;
         return (
-          <td key={p.id}>
+          <td key={p.id} style={frozenCell(i, false) || undefined}>
             <div className="row gap1" style={{ position: 'relative' }}>
               <div className="grow"><Cell prop={p} props={props} row={r} wrap={p.wrap} onSet={(v) => setCell(r.id, p.id, v)} onAddOption={(o) => addOption(p.id, o)} /></div>
               {isTitle ? <IconButton size="sm" variant="ghost" title="Open as page" onClick={() => onOpenRow(r.id)}><Icon name="arrowUp" size={12} style={{ transform: 'rotate(45deg)' }} /></IconButton> : null}
@@ -697,10 +913,11 @@ function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir
     </tr>
   );
   const Footer = () => (Object.values(calc).some((v) => v && v !== 'none') ? (
-    <tfoot><tr>{visibleProps.map((p) => <td key={p.id} className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{calc[p.id] && calc[p.id] !== 'none' ? <span>{aggregate(calc[p.id], p, props, viewRows)}<span style={{ marginLeft: 4 }}>{(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
+    <tfoot><tr>{visibleProps.map((p, i) => <td key={p.id} className="mono faint" style={{ fontSize: 'var(--t-xs)', ...(frozenCell(i, false) || {}) }}>{calc[p.id] && calc[p.id] !== 'none' ? <span>{aggregate(calc[p.id], p, props, viewRows)}<span style={{ marginLeft: 4 }}>{(AGGS.find((a) => a.id === calc[p.id]) || {}).label}</span></span> : null}</td>)}<td /></tr></tfoot>
   ) : null);
 
-  const groups = group ? (() => { const m = new Map(); for (const r of viewRows) { const k = cellText(groupProp, props, r) || '∅'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m.entries()]; })() : null;
+  // group only when the grouping prop still EXISTS (a deleted grouped column left a dangling id → guard it)
+  const groups = (group && groupProp) ? (() => { const m = new Map(); for (const r of viewRows) { const k = cellText(groupProp, props, r) || '∅'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m.entries()]; })() : null;
 
   return (
     <>
@@ -726,7 +943,7 @@ function TableView({ visibleProps, props, viewRows, group, calc, freeze, sortDir
 }
 
 // ── BOARD (Kanban) view — drag cards to change the group property ──
-function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }) {
+function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell, addOption }) {
   const groupId = block.boardGroup || (props.find((p) => p.type === 'status') || props.find((p) => p.type === 'select') || {}).id || null;
   const gp = props.find((p) => p.id === groupId);
   const [drag, setDrag] = useState(null);
@@ -745,7 +962,19 @@ function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }
       {cols.map((c) => {
         const cr = viewRows.filter((r) => (gp.type === 'multi_select' ? (Array.isArray((r.cells || {})[groupId]) ? (r.cells || {})[groupId].includes(c.id) : !c.id) : ((r.cells || {})[groupId] || '') === c.id));
         return (
-          <div className="card card--fill" style={{ width: 240, flex: 'none', padding: 8 }} key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) { setCell(drag, groupId, gp.type === 'multi_select' ? (c.id ? [c.id] : []) : c.id); setDrag(null); } }}>
+          <div className="card card--fill" style={{ width: 240, flex: 'none', padding: 8 }} key={c.id || 'none'} onDragOver={(e) => e.preventDefault()} onDrop={() => {
+            if (!drag) return;
+            if (gp.type === 'multi_select') {
+              // ADD the target group id to the row's multi-select (dedup) — don't replace the whole array (losing other selections)
+              const dragRow = viewRows.find((r) => r.id === drag);
+              const cur = Array.isArray(dragRow && dragRow.cells ? dragRow.cells[groupId] : null) ? dragRow.cells[groupId] : [];
+              const next = c.id ? (cur.includes(c.id) ? cur : [...cur, c.id]) : [];   // dropping into "No X" clears the grouping
+              setCell(drag, groupId, next);
+            } else {
+              setCell(drag, groupId, c.id);
+            }
+            setDrag(null);
+          }}>
             <div className="row gap2 between" style={{ padding: '4px 4px 8px' }}>
               <span className="row gap1 strong"><span className="dot" style={{ background: colorHex(c.color) }} />{c.name}</span>
               <span className="mono faint">{cr.length}</span>
@@ -753,7 +982,7 @@ function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }
             <div className="col gap2">
               {cr.map((r) => (
                 <div className="card" style={{ padding: 10, cursor: 'grab' }} key={r.id} draggable onDragStart={() => setDrag(r.id)} onDragEnd={() => setDrag(null)}>
-                  <input className="input" style={{ border: 0, background: 'none', width: '100%', fontWeight: 500, padding: 0, marginBottom: 6 }} value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+                  <div style={{ marginBottom: 6 }}><TitleCell row={r} titleProp={titleProp} props={props} inputStyle={{ border: 0, background: 'none', width: '100%', fontWeight: 500, padding: 0 }} onSet={(v) => setCell(r.id, titleProp.id, v)} onAddOption={(o) => addOption(titleProp.id, o)} /></div>
                   <div className="row gap1 wrap">{cardOf(r).map((p) => { const t = cellText(p, props, r); return t ? <span className="chip" key={p.id}>{t}</span> : null; })}</div>
                 </div>
               ))}
@@ -767,7 +996,7 @@ function BoardView({ block, props, viewRows, titleProp, patch, addRow, setCell }
 }
 
 // ── GALLERY / LIST view ──
-function CardsView({ grid, props, viewRows, titleProp, setCell, addRow, onOpenRow }) {
+function CardsView({ grid, props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow }) {
   const meta = (r) => props.filter((p) => p.id !== titleProp.id).slice(0, grid ? 5 : 6).map((p) => ({ p, t: cellText(p, props, r) })).filter((x) => x.t);
   return (
     <>
@@ -775,7 +1004,7 @@ function CardsView({ grid, props, viewRows, titleProp, setCell, addRow, onOpenRo
         {viewRows.map((r) => (
           <div className="card" style={grid ? { width: 220, padding: 12 } : { padding: 12 }} key={r.id}>
             <div className="row gap1 between">
-              <input className="input" style={{ border: 0, background: 'none', fontWeight: 500, padding: 0, flex: 1 }} value={(r.cells || {})[titleProp.id] || ''} placeholder="Untitled" onChange={(e) => setCell(r.id, titleProp.id, e.target.value)} />
+              <div className="grow"><TitleCell row={r} titleProp={titleProp} props={props} inputStyle={{ border: 0, background: 'none', fontWeight: 500, padding: 0, width: '100%' }} onSet={(v) => setCell(r.id, titleProp.id, v)} onAddOption={(o) => addOption && addOption(titleProp.id, o)} /></div>
               {onOpenRow ? <IconButton size="sm" variant="ghost" title="Open as page" onClick={() => onOpenRow(r.id)}><Icon name="arrowUp" size={12} style={{ transform: 'rotate(45deg)' }} /></IconButton> : null}
             </div>
             <div className="col gap1" style={{ marginTop: 6 }}>{meta(r).map(({ p, t }) => <span className="faint" style={{ fontSize: 'var(--t-xs)' }} key={p.id}><span className="strong" style={{ color: 'var(--text-2)' }}>{p.name}</span> {t}</span>)}</div>

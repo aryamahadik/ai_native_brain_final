@@ -104,7 +104,6 @@ import {
 import { useMemo, useState, type FC, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { ModelSelector } from "@/components/assistant-ui/model-selector";
-import { ContextMeter } from "@/components/assistant-ui/context-meter";
 import { useModelStore, useHydrateModelStore } from "@/components/aichat/model-store";
 import { docsModelOptions } from "@/components/docs/assistant/docs-model-options";
 import { DEFAULT_MODEL_ID } from "@/constants/model";
@@ -743,7 +742,6 @@ const ComposerAction: FC = () => {
         <ModelPicker />
       </div>
       <div className="flex items-center gap-1.5">
-        <ContextMeter />
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <AuiIf condition={(s) => s.composer.dictation == null}>
             <ComposerPrimitive.Dictate asChild>

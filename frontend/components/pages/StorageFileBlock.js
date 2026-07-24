@@ -2,10 +2,10 @@
 
 /*
   StorageFileBlock — attach a file FROM the Storage section into a Page (slash: "Storage file").
-  When no file is chosen it shows a searchable picker of the workspace's storage files. Once chosen it
-  renders a compact file card with View (a universal Quick Look that previews any type inline), Download,
-  and "Open in Storage" (deep-links to the Storage section, opening this file). Stores only the reference
-  + light metadata on the block — never the bytes.
+  EMPTY state  → a compact "Attach a file from Storage" trigger that opens a minimal FLOATING dropdown
+                 (debounced storage search + recent files as FileThumb rows).
+  ATTACHED     → the file card (View / Download / Open in Storage / Change). Stores only the reference
+                 + light metadata on the block — never the bytes.
 */
 
 import { useState, useEffect, useRef } from 'react';
@@ -13,7 +13,9 @@ import { listStorage, storageDownloadUrl } from '@/lib/storageApi';
 import FileViewer from '../storage/FileViewer';
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
-import { Button } from '@/components/atmos-ui';
+import { Button, Icon } from '@/components/atmos-ui';
+import Floating from './Floating';
+import './pagePickers.css';
 
 const SRC_LABEL = {
   recording: 'Recording', initiative: 'Initiative', report: 'Report', chat: 'Chat',
@@ -29,16 +31,16 @@ function fmtBytes(n) {
 
 export default function StorageFileBlock({ block, onChange, onNavigate, locked = false }) {
   const hasFile = !!block.file_id;
-  const [picking, setPicking] = useState(!hasFile && !locked);
+  const [pick, setPick] = useState(null);   // DOMRect anchor while the dropdown is open, else null
   const [items, setItems] = useState(null);
   const [q, setQ] = useState('');
   const [viewing, setViewing] = useState(false);
-  const pickRef = useRef(null);
+  const trigRef = useRef(null);
   const debRef = useRef(null);
 
-  // load the picker list (debounced search)
+  // load the picker list (debounced search) while the dropdown is open
   useEffect(() => {
-    if (!picking) return undefined;
+    if (!pick) return undefined;
     let alive = true;
     if (debRef.current) clearTimeout(debRef.current);
     debRef.current = setTimeout(() => {
@@ -47,65 +49,93 @@ export default function StorageFileBlock({ block, onChange, onNavigate, locked =
         .catch(() => { if (alive) setItems([]); });
     }, 220);
     return () => { alive = false; clearTimeout(debRef.current); };
-  }, [picking, q]);
+  }, [pick, q]);
 
-  // close the picker on outside click (only if already linked)
+  // outside-click / Escape close (portaled menu matched by class; trigger ref-checked)
   useEffect(() => {
-    if (!picking) return undefined;
-    const h = (e) => { if (pickRef.current && !pickRef.current.contains(e.target) && hasFile) setPicking(false); };
-    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
-  }, [picking, hasFile]);
+    if (!pick) return undefined;
+    const h = (e) => {
+      if (e.target.closest && e.target.closest('.pgp-menu')) return;
+      if (trigRef.current && trigRef.current.contains(e.target)) return;
+      setPick(null);
+    };
+    const k = (e) => { if (e.key === 'Escape') setPick(null); };
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [pick]);
 
+  const open = (el) => { if (!locked) setPick(pick ? null : (el || trigRef.current).getBoundingClientRect()); };
   const choose = (it) => {
-    if (!locked && onChange) onChange(block.id, {
+    if (onChange && !locked) onChange(block.id, {
       file_id: it.id, name: it.name, mime: it.mime || '', file_kind: it.file_kind || 'file',
       ext: it.ext || '', source: it.source || '', size_bytes: it.size_bytes || 0,
     });
-    setPicking(false);
+    setPick(null);
   };
 
-  if (picking) {
-    return (
-      <div className="card card--fill" style={{ margin: '6px 0', padding: 10 }} ref={pickRef}>
-        <div className="row gap2 strong" style={{ padding: '2px 4px 8px', fontSize: 'var(--t-sm)' }}><span>📎</span> Attach a file from Storage</div>
-        <input className="input" style={{ width: '100%', marginBottom: 8 }} autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="col gap1" style={{ maxHeight: 260, overflowY: 'auto' }}>
-          {items === null ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>Loading…</div>
-            : items.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No files yet. Upload one in the Storage section.</div>
-              : items.map((it) => (
-                <button type="button" key={it.id} className="menu__item" style={{ height: 'auto', padding: '7px 9px' }} onClick={() => choose(it)}>
-                  {/* the picker row IS a storage item — show the file itself, not a type square */}
-                  <FileThumb it={it} size={26} />
-                  <span className="col" style={{ minWidth: 0 }}>
-                    <span className="menu__item-t" style={{ fontWeight: 500 }}>{it.name}</span>
-                    <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
-                  </span>
-                </button>
-              ))}
-        </div>
+  const dropdown = pick ? (
+    <Floating anchor={pick} className="menu menu--search pgp-menu" zIndex={260} gap={4} onDismiss={() => setPick(null)}>
+      <div className="menu__search">
+        <Icon name="search" size={13} />
+        <input className="menu__sinput" autoFocus placeholder="Search your storage…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      <div className="menu__list">
+        {items === null ? <div className="menu__empty">Loading…</div>
+          : items.length === 0 ? <div className="menu__empty">{q ? `No files match “${q}”.` : 'No files yet. Upload one in the Storage section.'}</div>
+            : items.map((it) => (
+              <button type="button" key={it.id} className="menu__item pgp-item" onClick={() => choose(it)}>
+                <FileThumb it={it} size={26} />
+                <span className="pgp-item-t">
+                  <span className="pgp-item-name">{it.name}</span>
+                  <span className="pgp-item-sub">{SRC_LABEL[it.source] || it.source || 'File'}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
+                </span>
+              </button>
+            ))}
+      </div>
+    </Floating>
+  ) : null;
+
+  // ── EMPTY, read-only ──
+  if (!hasFile && locked) return <div className="pgp-locked">No file attached.</div>;
+
+  // ── EMPTY — the "attach a file" trigger ──
+  if (!hasFile) {
+    return (
+      <>
+        <button type="button" ref={trigRef} className="pgp-trigger" onClick={() => open()} title="Attach a file from Storage">
+          <span className="pgp-trigger__ico"><Icon name="paperclip" size={15} /></span>
+          <span className="pgp-trigger__t">
+            <span className="pgp-trigger__title">Attach a file from Storage</span>
+            <span className="pgp-trigger__hint">Reference a document, image or recording</span>
+          </span>
+          <span className="pgp-trigger__cta"><Icon name="plus" size={13} /></span>
+        </button>
+        {dropdown}
+      </>
     );
   }
 
-  if (!hasFile && locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No file attached.</div>;
-
+  // ── ATTACHED — the file card ──
   const item = { ...toFileItem(block, { id: block.file_id, name: block.name || 'File' }), source: block.source || '' };
 
   return (
-    <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 12 }}>
-      <FileThumb it={item} size={36} />
-      <div className="col grow" style={{ minWidth: 0 }}>
-        <div className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={block.name}>{block.name || 'Untitled file'}</div>
-        <div className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
+    <>
+      <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 12 }}>
+        <FileThumb it={item} size={36} />
+        <div className="col grow" style={{ minWidth: 0 }}>
+          <div className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={block.name}>{block.name || 'Untitled file'}</div>
+          <div className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>
+        </div>
+        <div className="row gap1" style={{ flex: 'none' }}>
+          <Button size="sm" variant="ghost" onClick={() => setViewing(true)} title="View">View</Button>
+          <a className="btn btn--sm btn--ghost" href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
+          {onNavigate ? <Button size="sm" variant="ghost" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</Button> : null}
+          {onChange && !locked ? <Button size="sm" variant="ghost" ref={trigRef} onClick={(e) => open(e.currentTarget)} title="Replace">Change</Button> : null}
+        </div>
+        {viewing && <FileViewer item={item} onClose={() => setViewing(false)}
+                                onOpenInStorage={onNavigate ? () => onNavigate('storage', block.file_id) : null} />}
       </div>
-      <div className="row gap1" style={{ flex: 'none' }}>
-        <Button size="sm" variant="ghost" onClick={() => setViewing(true)} title="View">View</Button>
-        <a className="btn btn--sm btn--ghost" href={storageDownloadUrl(block.file_id)} download={block.name} title="Download">Download</a>
-        {onNavigate ? <Button size="sm" variant="ghost" onClick={() => onNavigate('storage', block.file_id)} title="Open in Storage">Storage ↗</Button> : null}
-        {onChange && !locked ? <Button size="sm" variant="ghost" onClick={() => setPicking(true)} title="Replace">Change</Button> : null}
-      </div>
-      {viewing && <FileViewer item={item} onClose={() => setViewing(false)}
-                              onOpenInStorage={onNavigate ? () => onNavigate('storage', block.file_id) : null} />}
-    </div>
+      {dropdown}
+    </>
   );
 }

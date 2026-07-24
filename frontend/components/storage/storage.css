@@ -362,11 +362,14 @@
   display:flex; flex-direction:column;
   background:var(--over);
   overflow:hidden;
-  /* local keyframe on purpose: the shared `fade` also translateY(4px), which on a full-bleed
-     surface flashes 4px of the app at the top. Opacity only. (Never edit the shared one.) */
-  opacity:0; animation:stg-fv-in var(--d2) var(--ease) forwards;
 }
-@keyframes stg-fv-in{ to{ opacity:1; } }
+/* NO opacity fade-in on the full-bleed surface. An opacity animation promotes the whole subtree to a
+   GPU compositing layer, and Chrome then paints a wide-gamut (Display-P3 / embedded-ICC) <img> inside
+   that layer CLAMPED to sRGB — the "full-screen image looks dull / not original HD colour" bug. Letting
+   the surface paint on the normal layer restores full-gamut colour. A soft fade is applied to the CHROME
+   only (the header), which never holds the image. */
+.stg-fv__head{ animation:stg-fv-in var(--d2) var(--ease); }
+@keyframes stg-fv-in{ from{ opacity:0; } to{ opacity:1; } }
 .stg-fv__head{
   flex:0 0 auto;
   display:flex; align-items:center; justify-content:space-between; gap:12px;

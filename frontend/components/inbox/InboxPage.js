@@ -762,10 +762,18 @@ export default function InboxPage({
 
   const viewingArchived = filter === 'archived';
 
-  // Keep the MasterPanel inbox badge in sync — dispatched after every read/archive/delete so the
-  // sidebar count updates immediately instead of waiting for its 45s poll (page.js listens for this).
-  const emitChanged = useCallback(() => {
-    try { window.dispatchEvent(new Event('atmos-inbox-changed')); } catch { /* noop */ }
+  // Keep the MasterPanel inbox badge in sync — dispatched after every read/archive/delete. Carrying
+  // the NEW unread count in `detail.unread` lets the shell drop the badge INSTANTLY (optimistic)
+  // instead of waiting a full API round-trip for its re-poll — the "dot disappears late" fix.
+  // Callers that already know the post-change active list pass its count; otherwise it falls back to
+  // the freshest rendered items (via a ref, since setItems is async).
+  const itemsRef = useRef([]);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+  const emitChanged = useCallback((unread) => {
+    const n = typeof unread === 'number'
+      ? unread
+      : (itemsRef.current || []).filter((x) => !x.read).length;
+    try { window.dispatchEvent(new CustomEvent('atmos-inbox-changed', { detail: { unread: n } })); } catch { /* noop */ }
   }, []);
 
   const load = useCallback(async (showBusy) => {
@@ -843,33 +851,36 @@ export default function InboxPage({
   const select = (n) => {
     setSelId(n.id);
     if (!viewingArchived && !n.read) {
-      setItems((prev) => (prev || []).map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+      const next = (items || []).map((x) => (x.id === n.id ? { ...x, read: true } : x));
+      setItems(next);
       markInboxRead([n.id]);
-      emitChanged();
+      emitChanged(next.filter((x) => !x.read).length);
     }
   };
 
   const markAll = () => {
     setItems((prev) => (prev || []).map((x) => ({ ...x, read: true })));
     markInboxRead();
-    emitChanged();
+    emitChanged(0);
   };
 
   const handleMarkUnread = async () => {
     if (!selected) return;
-    setItems((prev) => (prev || []).map((x) => (x.id === selected.id ? { ...x, read: false } : x)));
+    const next = (items || []).map((x) => (x.id === selected.id ? { ...x, read: false } : x));
+    setItems(next);
+    emitChanged(next.filter((x) => !x.read).length);
     await markInboxUnread([selected.id]);
-    emitChanged();
   };
 
   const handleArchive = async () => {
     if (!selected) return;
     const it = selected;
-    setItems((prev) => (prev || []).filter((x) => x.id !== it.id));
+    const next = (items || []).filter((x) => x.id !== it.id);
+    setItems(next);
     setArchivedItems((prev) => [{ ...it, archived: true }, ...(prev || []).filter((x) => x.id !== it.id)]);
     setSelId(null);
+    emitChanged(next.filter((x) => !x.read).length);
     await archiveInbox([it.id]);
-    emitChanged();
     toast('Archived', { kind: 'success' });
   };
 
@@ -887,11 +898,12 @@ export default function InboxPage({
   const handleDelete = async () => {
     if (!selected) return;
     const id = selected.id;
-    setItems((prev) => (prev || []).filter((x) => x.id !== id));
+    const next = (items || []).filter((x) => x.id !== id);
+    setItems(next);
     setArchivedItems((prev) => (prev || []).filter((x) => x.id !== id));
     setSelId(null);
+    emitChanged(next.filter((x) => !x.read).length);
     await deleteInbox([id]);
-    emitChanged();
     toast('Deleted', { kind: 'danger' });
   };
 

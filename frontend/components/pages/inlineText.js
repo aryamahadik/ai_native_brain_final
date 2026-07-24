@@ -1,6 +1,7 @@
 /* inlineText — tiny helpers for the marker-based inline format (**bold**, *italic*, `code`). */
 export function stripMarks(s) {
   return String(s || '')
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')   // [label](url) → label
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/\*(.+?)\*/g, '$1')
     .replace(/`(.+?)`/g, '$1')

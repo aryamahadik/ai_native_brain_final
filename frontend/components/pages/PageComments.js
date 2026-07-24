@@ -1,7 +1,12 @@
 'use client';
 
-/* PageComments — a slide-in right panel: discussion comments on a page (page-level + per-block),
-   plus the page's backlinks ("Linked from"). Add / resolve / delete. */
+/* PageComments — a slide-in right panel: discussion comments on a page (page-level, per-block,
+   and per-PASSAGE), plus the page's backlinks ("Linked from"). Add / resolve / delete.
+
+   Redesigned to the Activity-log editorial aesthetic (components/activity/ActivityLog.js): a quiet
+   monochrome feed — a thin thread rail behind small avatars, an "<Author> · time" line, muted body,
+   and an optional quoted passage the comment refers to. See pageComments.css. */
+import './pageComments.css';
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { listComments, addComment, updateComment, deleteComment, listBacklinks } from '@/lib/pagesApi';
@@ -10,7 +15,6 @@ import MentionMenu from './MentionMenu';
 import UserAvatar from '@/components/UserAvatar';
 import { IconButton, Button, Icon } from '@/components/atmos-ui';
 
-function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
 function rel(ts) {
   if (!ts) return '';
   const d = new Date(String(ts).replace(' ', 'T')); const s = (Date.now() - d.getTime()) / 1000;
@@ -20,19 +24,22 @@ function rel(ts) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
+export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor }) {
   const [comments, setComments] = useState(null);
   const [backlinks, setBacklinks] = useState([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
   const [mention, setMention] = useState(null);
+  // the passage the user selected in the editor and is about to comment on (from the `anchor` prop)
+  const [pendingQuote, setPendingQuote] = useState('');
+  const [pendingBlock, setPendingBlock] = useState('');
   const taRef = useRef(null);
 
   // detect "@query" before the caret in the comment box → open the member picker
   const onDraftChange = (e) => {
     const v = e.target.value;
-    setDraft(v); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
+    setDraft(v); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(132, e.target.scrollHeight)}px`;
     const caret = e.target.selectionStart;
     const m = v.slice(0, caret).match(/(?:^|\s)@([\p{L}\p{N}_.'-]*)$/u);
     if (m) { const r = e.target.getBoundingClientRect(); setMention({ q: m[1], at: caret, start: caret - m[1].length - 1, rect: { bottom: r.top, left: r.left } }); }
@@ -55,6 +62,16 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
     return () => { live = false; };
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A new selection arrived from the editor → enter "comment on this passage" mode: pin the quoted
+  // snippet above the composer and focus the box so the user can just type.
+  useEffect(() => {
+    if (anchor && anchor.quote) {
+      setPendingQuote(anchor.quote);
+      setPendingBlock(anchor.block_id || '');
+      setTimeout(() => taRef.current && taRef.current.focus(), 0);
+    }
+  }, [anchor]);
+
   // Esc closes the panel (or the mention picker first, if it's open).
   useEffect(() => {
     const onKey = (e) => {
@@ -72,10 +89,14 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
   const add = async () => {
     const t = draft.trim(); if (!t || busy) return;
     setBusy(true);
+    const q = pendingQuote; const bid = pendingBlock;
     try {
-      const c = await addComment(pid, t);
-      setComments((prev) => [...(prev || []), c]);
-      setDraft(''); if (taRef.current) taRef.current.style.height = 'auto';
+      const c = await addComment(pid, t, bid || '', q || '');
+      // optimistic merge so the anchored passage renders instantly even if the payload lags
+      const row = { ...c, anchor_quote: c?.anchor_quote ?? (q || ''), block_id: c?.block_id ?? (bid || '') };
+      setComments((prev) => [...(prev || []), row]);
+      setDraft(''); setPendingQuote(''); setPendingBlock('');
+      if (taRef.current) taRef.current.style.height = 'auto';
     } catch (e) { toast(e.message || 'Could not add comment', { type: 'error' }); }
     setBusy(false);
   };
@@ -87,90 +108,130 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage }) {
     setComments((prev) => (prev || []).filter((x) => x.id !== c.id));
     try { await deleteComment(c.id); } catch { /* keep */ }
   };
+  const clearPending = () => { setPendingQuote(''); setPendingBlock(''); };
 
   const all = comments || [];
   const visible = all.filter((c) => showResolved || !c.resolved);
+  const unresolvedCount = all.filter((c) => !c.resolved).length;
   const resolvedCount = all.filter((c) => c.resolved).length;
+
+  const CommentRow = (c) => (
+    <div key={c.id} className={`pc-item${c.resolved ? ' pc-item--resolved' : ''}`}>
+      <UserAvatar
+        className="pc-av"
+        user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }}
+        size={28} title={c.author?.name} avatarStyle={{ borderRadius: '50%' }}
+      />
+      <div className="pc-main">
+        <div className="pc-line">
+          <span className="pc-author">{c.author?.name || 'Someone'}</span>
+          {c.resolved ? (
+            <span className="pc-resolved-tag"><Icon name="check" size={11} />Resolved</span>
+          ) : null}
+          <span className="pc-time">{rel(c.created_at)}</span>
+        </div>
+        {c.anchor_quote ? (
+          <div className="pc-quote" title={c.anchor_quote}>{c.anchor_quote}</div>
+        ) : null}
+        <div className="pc-text">{c.text}</div>
+        <div className="pc-actions">
+          <button type="button" className="pc-act pc-act--done" onClick={() => toggleResolve(c)}>
+            {c.resolved ? (<><Icon name="reply" size={13} />Reopen</>) : (<><Icon name="check" size={13} />Done</>)}
+          </button>
+          <button type="button" className="pc-act pc-act--del" onClick={() => remove(c)} aria-label="Delete comment" title="Delete">
+            <Icon name="trash" size={13} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`),
   // which would otherwise push its right edge (the close button) off-screen (same fix as Floating.js).
   return createPortal(
     <div className="atmos-ui">
       {/* click-outside scrim — closes the panel */}
-      <div aria-hidden="true" onClick={onClose}
-        style={{ position: 'fixed', inset: 0, zIndex: 59, background: 'rgba(0,0,0,.28)' }} />
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Comments"
-        className="card"
-        style={{
-          position: 'fixed', top: 0, right: 0, bottom: 0, width: 340, maxWidth: '96vw', zIndex: 60,
-          display: 'flex', flexDirection: 'column', borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
-          background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.18)',
-        }}
-      >
-      <div className="row gap2 between" style={{ padding: '14px 16px', borderBottom: '1px solid var(--hairline)', flex: 'none' }}>
-        <span className="strong">Comments</span>
-        <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close comments" title="Close (Esc)"><Icon name="x" size={16} /></IconButton>
-      </div>
+      <div aria-hidden="true" className="pc-scrim" onClick={onClose} />
 
-      <div className="col gap3" style={{ flex: 1, overflowY: 'auto', padding: '14px 16px' }}>
-        {comments === null ? (
-          <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>Loading…</div>
-        ) : visible.length === 0 ? (
-          <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>No comments yet. Start the discussion below.</div>
-        ) : (
-          visible.map((c) => (
-            <div key={c.id} className="card card--fill" style={{ padding: 12 }}>
-              <div className="row gap2" style={{ marginBottom: 6 }}>
-                <UserAvatar user={{ id: c.author?.id, name: c.author?.name, email: c.author?.email, avatar: c.author?.avatar }} size={26} />
-                <span className="strong grow" style={{ fontSize: 'var(--t-sm)' }}>{c.author?.name || 'Someone'}</span>
-                <span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>{rel(c.created_at)}</span>
-              </div>
-              <div style={{ fontSize: 'var(--t-sm)', color: 'var(--text)', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{c.text}</div>
-              <div className="row gap2" style={{ marginTop: 8 }}>
-                <Button variant="ghost" size="sm" onClick={() => toggleResolve(c)}>{c.resolved ? 'Reopen' : 'Resolve'}</Button>
-                <Button variant="danger" size="sm" onClick={() => remove(c)}>Delete</Button>
+      <aside role="dialog" aria-modal="true" aria-label="Comments" className="pc-panel">
+        <div className="pc-head">
+          <span className="pc-head-title">Comments</span>
+          {unresolvedCount > 0 ? <span className="pc-count">{unresolvedCount}</span> : null}
+          <span className="pc-head-spacer" />
+          <IconButton size="sm" variant="ghost" onClick={onClose} aria-label="Close comments" title="Close (Esc)">
+            <Icon name="x" size={16} />
+          </IconButton>
+        </div>
+
+        <div className="pc-body">
+          {comments === null ? (
+            <div className="pc-muted">Loading…</div>
+          ) : visible.length === 0 ? (
+            <div className="pc-empty">
+              <span className="pc-empty-ico"><Icon name="inbox" size={22} /></span>
+              <div className="pc-empty-t">
+                {all.length === 0
+                  ? 'No comments yet. Select a passage or start the discussion below.'
+                  : 'No open comments. Everything here is resolved.'}
               </div>
             </div>
-          ))
-        )}
-        {resolvedCount > 0 ? (
-          <button type="button" className="faint" style={{ border: 0, background: 'none', cursor: 'pointer', fontSize: 'var(--t-xs)', textAlign: 'left' }} onClick={() => setShowResolved((v) => !v)}>
-            {showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved
-          </button>
-        ) : null}
+          ) : (
+            <div className="pc-thread">
+              {visible.map((c) => CommentRow(c))}
+            </div>
+          )}
 
-        {backlinks.length > 0 ? (
-          <div style={{ marginTop: 6, paddingTop: 12, borderTop: '1px solid var(--hairline)' }}>
-            <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 6 }}>Linked from</div>
-            <div className="col gap1">
+          {resolvedCount > 0 ? (
+            <button type="button" className="pc-resolved-toggle" data-open={showResolved} onClick={() => setShowResolved((v) => !v)}>
+              <Icon name="arrowR" size={12} />
+              {showResolved ? 'Hide' : 'Show'} {resolvedCount} resolved
+            </button>
+          ) : null}
+
+          {backlinks.length > 0 ? (
+            <div className="pc-links">
+              <div className="pc-eyebrow">Linked from</div>
               {backlinks.map((b) => (
-                <button type="button" key={b.id} className="menu__item" onClick={() => onOpenPage && onOpenPage(b.id)}>
-                  <span>{b.icon || '📄'}</span>
-                  <span className="menu__item-t">{b.title || 'Untitled'}</span>
+                <button type="button" key={b.id} className="pc-link" onClick={() => onOpenPage && onOpenPage(b.id)}>
+                  <span className="pc-link-ico">{b.icon || '📄'}</span>
+                  <span className="pc-link-t">{b.title || 'Untitled'}</span>
+                  <Icon name="arrowR" size={13} />
                 </button>
               ))}
             </div>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
 
-      <div className="row gap2" style={{ padding: '12px 16px', borderTop: '1px solid var(--hairline)', flex: 'none', alignItems: 'flex-end', position: 'relative' }}>
-        <textarea
-          ref={taRef}
-          className="input grow"
-          style={{ resize: 'none', fontSize: 'var(--t-sm)', minHeight: 36 }}
-          value={draft}
-          placeholder="Add a comment… (@ to mention)"
-          rows={1}
-          onChange={onDraftChange}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
-        />
-        <Button variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>{busy ? '…' : 'Comment'}</Button>
-      </div>
-      {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
+        <div className="pc-dock">
+          {pendingQuote ? (
+            <div className="pc-pending">
+              <div className="pc-pending-body">
+                <span className="pc-pending-label">Commenting on</span>
+                <div className="pc-pending-q" title={pendingQuote}>“{pendingQuote}”</div>
+              </div>
+              <button type="button" className="pc-pending-x" onClick={clearPending} aria-label="Clear selected passage" title="Clear passage">
+                <Icon name="x" size={14} />
+              </button>
+            </div>
+          ) : null}
+
+          <div className="pc-composer">
+            <textarea
+              ref={taRef}
+              className="pc-ta"
+              value={draft}
+              placeholder={pendingQuote ? 'Comment on this passage… (@ to mention)' : 'Add a comment… (@ to mention)'}
+              rows={1}
+              onChange={onDraftChange}
+              onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
+            />
+            <Button className="pc-send" variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>
+              {busy ? '…' : 'Comment'}
+            </Button>
+          </div>
+        </div>
+
+        {mention && <MentionMenu state={mention} onPick={pickMention} onClose={() => setMention(null)} />}
       </aside>
     </div>,
     document.body

@@ -10,7 +10,7 @@
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, memo, createContext, useContext } from 'react';
 import Floating from './Floating';
-import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
@@ -114,6 +114,20 @@ function setCaret(el, offset) {
     acc += len;
   }
   range.selectNodeContents(el); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);
+}
+// select the visible-text range [start,end) inside el (offsets in the raw/visible-text space, hidden
+// markers counted) — used by the selection toolbar to keep the text selected after applying a mark.
+function setSelection(el, start, end) {
+  el.focus();
+  const sel = window.getSelection(); const range = document.createRange();
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null); let acc = 0; let tn; let sSet = false;
+  while ((tn = tw.nextNode())) {
+    const len = tn.nodeValue.length;
+    if (!sSet && acc + len >= start) { range.setStart(tn, Math.max(0, Math.min(len, start - acc))); sSet = true; }
+    if (acc + len >= end) { range.setEnd(tn, Math.max(0, Math.min(len, end - acc))); sel.removeAllRanges(); sel.addRange(range); return; }
+    acc += len;
+  }
+  if (sSet) { range.setEnd(el, el.childNodes.length); sel.removeAllRanges(); sel.addRange(range); }
 }
 // real caret position (falls back to the block's own rect) — used to anchor the slash/mention popovers.
 // `x` mirrors `left` (a real DOMRect carries both) since <Floating> reads `anchor.x` for its horizontal clamp.
@@ -269,17 +283,38 @@ const TYPES = [
   // ── tag the WHOLE page to an initiative as a captured signal (not a block — opens the picker) ──
   { type: 'tag:initiatives', label: 'Send page to initiative', hint: 'Tag this whole page to an initiative as a signal', icon: '🎯' },
 ];
-// AI writing-assistant actions (block menu → Ask AI)
+// AI writing-assistant actions (block menu / selection toolbar → Ask AI). "Generate with AI" is ALWAYS
+// the first option (per the design ask). The rest are tuned PER BLOCK TYPE by aiActionsFor().
+const AI_GENERATE = { id: 'generate', label: 'Generate with AI…', icon: '✦' };
 const AI_ACTIONS = [
+  AI_GENERATE,
   { id: 'improve', label: 'Improve writing', icon: '✨' }, { id: 'fix', label: 'Fix grammar', icon: '✓' },
   { id: 'shorten', label: 'Make shorter', icon: '⤡' }, { id: 'lengthen', label: 'Make longer', icon: '⤢' },
   { id: 'summarize', label: 'Summarize', icon: '≣' }, { id: 'simplify', label: 'Simplify', icon: '◎' },
   { id: 'continue', label: 'Continue writing', icon: '⟶' },
 ];
-// What the running-AI placeholder says. 6 of the 7 actions rewrite the block IN PLACE — only
-// `continue` adds a new paragraph below — so the wording must not imply new content below.
+// The AI action set shown for a given block type — only relevant actions appear (item: AI must be tuned
+// per block type). "Generate with AI" is first everywhere; the backend also tunes the prompt by block_type.
+function aiActionsFor(type) {
+  const pick = (ids, relabel = {}) => [AI_GENERATE, ...AI_ACTIONS.filter((a) => a.id !== 'generate' && ids.includes(a.id)).map((a) => (relabel[a.id] ? { ...a, label: relabel[a.id] } : a))];
+  if (type === 'code') return pick(['improve', 'fix', 'continue'], { improve: 'Improve code', fix: 'Fix / debug', continue: 'Add more code' });
+  if (['heading_1', 'heading_2', 'heading_3'].includes(type)) return pick(['improve', 'fix', 'shorten'], { improve: 'Improve heading' });
+  if (['bulleted_list_item', 'numbered_list_item', 'to_do'].includes(type)) return pick(['improve', 'fix', 'continue', 'summarize'], { continue: 'Add more items' });
+  if (type === 'quote' || type === 'callout') return pick(['improve', 'fix', 'shorten', 'simplify']);
+  return AI_ACTIONS;   // paragraph & default → full set
+}
+// text-compatible turn-into targets shown in the selection toolbar
+const SEL_TURN = [
+  { type: 'paragraph', label: 'Text', icon: '¶' }, { type: 'heading_1', label: 'Heading 1', icon: 'H₁' },
+  { type: 'heading_2', label: 'Heading 2', icon: 'H₂' }, { type: 'heading_3', label: 'Heading 3', icon: 'H₃' },
+  { type: 'bulleted_list_item', label: 'Bulleted list', icon: '•' }, { type: 'numbered_list_item', label: 'Numbered', icon: '1.' },
+  { type: 'to_do', label: 'To-do', icon: '☑' }, { type: 'quote', label: 'Quote', icon: '"' },
+  { type: 'callout', label: 'Callout', icon: '💡' }, { type: 'code', label: 'Code', icon: '</>' },
+];
+// What the running-AI placeholder says. Most actions rewrite the block IN PLACE — only `continue`
+// adds a new paragraph below — so the wording must not imply new content below.
 const AI_BUSY_LABEL = {
-  improve: 'Improving this text…', fix: 'Fixing the grammar…', shorten: 'Making this shorter…',
+  generate: 'Generating…', improve: 'Improving this text…', fix: 'Fixing the grammar…', shorten: 'Making this shorter…',
   lengthen: 'Making this longer…', summarize: 'Summarizing this text…', simplify: 'Simplifying this text…',
   continue: 'Continuing — the new paragraph lands here…',
 };
@@ -298,6 +333,42 @@ const COLORS = [
   { key: 'purple', label: 'Purple', sw: '#7a5bd8' }, { key: 'pink', label: 'Pink', sw: '#c0568f' },
 ];
 const COLOR_HEX = { gray: '#8a8478', brown: '#9b6b43', red: '#c0492b', orange: '#b8742f', yellow: '#b8862f', green: '#2f9e6b', blue: '#3b7dd8', purple: '#7a5bd8', pink: '#c0568f' };
+// soft background tints (Notion-style "Background") — stored on block.bg, applied to the block body wrapper
+const BG_COLORS = [
+  { key: '', label: 'None', sw: 'transparent' }, { key: 'gray', label: 'Gray' }, { key: 'brown', label: 'Brown' },
+  { key: 'red', label: 'Red' }, { key: 'orange', label: 'Orange' }, { key: 'yellow', label: 'Yellow' },
+  { key: 'green', label: 'Green' }, { key: 'blue', label: 'Blue' }, { key: 'purple', label: 'Purple' }, { key: 'pink', label: 'Pink' },
+];
+const BG_HEX = {
+  gray: 'color-mix(in oklab, #8a8478 15%, transparent)', brown: 'color-mix(in oklab, #9b6b43 15%, transparent)',
+  red: 'color-mix(in oklab, #c0492b 14%, transparent)', orange: 'color-mix(in oklab, #b8742f 15%, transparent)',
+  yellow: 'color-mix(in oklab, #b8862f 16%, transparent)', green: 'color-mix(in oklab, #2f9e6b 15%, transparent)',
+  blue: 'color-mix(in oklab, #3b7dd8 14%, transparent)', purple: 'color-mix(in oklab, #7a5bd8 14%, transparent)',
+  pink: 'color-mix(in oklab, #c0568f 14%, transparent)',
+};
+// which block types can take a text/background color (text-bearing blocks only) — the Color control is
+// hidden for the rest (dividers, tables, images, embeds, …) so it never appears where it does nothing.
+const COLORABLE = ['paragraph', 'heading_1', 'heading_2', 'heading_3', 'bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle', 'quote', 'callout', 'code'];
+const isColorable = (t) => COLORABLE.includes(t);
+
+// ── block CONVERSION MATRIX (item: only offer turn-into targets that make sense for this block; every
+// listed transition is handled by onAction('turn', …)). Text-family blocks convert freely among
+// themselves (text carries over) plus a divider; non-text blocks offer only their few sensible targets
+// (each handled) — turning into a fresh type just blanks the content, so we never offer a broken option.
+const TEXT_FAMILY = ['paragraph', 'heading_1', 'heading_2', 'heading_3', 'bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle', 'quote', 'callout', 'code'];
+const NONTEXT_TURN = {
+  table: ['database', 'paragraph'], database: ['table', 'paragraph'],
+  image: ['bookmark', 'paragraph'], bookmark: ['image', 'paragraph'],
+  equation: ['code', 'paragraph'], divider: ['paragraph'], table_of_contents: ['paragraph'],
+  storage_file: ['paragraph'], embed: ['paragraph'], initiative_view: ['paragraph'], subpage: ['paragraph'],
+};
+function TURN_MENU(type) {
+  const meta = TYPES.find((x) => x.type === type) || null;
+  const metaOf = (t) => TYPES.find((x) => x.type === t) || { type: t, label: t.replace(/_/g, ' '), icon: '¶' };
+  if (TEXT_FAMILY.includes(type)) return [...TEXT_FAMILY.filter((t) => t !== type), 'divider'].map(metaOf);
+  const targets = NONTEXT_TURN[type] || ['paragraph'];
+  return targets.map(metaOf).filter((m) => m.type !== type || m !== meta);
+}
 
 // markdown shortcuts at block start → {type, extra}
 function mdShortcut(text) {
@@ -321,6 +392,8 @@ const CollabCaretCtx = createContext(null);
 const EditableText = memo(function EditableText({ block, n, ph, locked, members, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, registerEl }) {
   const ref = useRef(null);
   const last = useRef(block.text || '');
+  const composing = useRef(false);   // IME composition in flight → don't re-render mid-compose
+  const plain = block.type === 'code';   // code blocks render raw (no inline-mark styling / mentions)
   const collabCaret = useContext(CollabCaretCtx);
   const caretRel = useRef(null);   // the local caret as a Y.Text relative position, captured while typing
   // Snapshot the local caret as a CRDT relative position so it can survive a concurrent remote merge into
@@ -330,9 +403,14 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
       try { caretRel.current = collabCaret.rel(block.id, caretOffset(ref.current)); } catch { /* ignore */ }
     }
   };
-  useEffect(() => {
-    if (ref.current) { renderInto(ref.current, block.text || '', members); last.current = block.text || ''; registerEl(block.id, ref.current); }
-    return () => registerEl(block.id, null);
+  // Register the DOM node via a REF CALLBACK — it fires during the commit phase, BEFORE any layout
+  // effect — so the parent's "focus the block created by Enter" layout effect always finds the freshly
+  // created block's element. (Registering in a passive useEffect ran AFTER the parent focused → the
+  // element was missing → the caret never moved to the new line. This is the fix for that.)
+  const setRef = useCallback((node) => { ref.current = node; registerEl(block.id, node || null); }, [block.id, registerEl]);
+  // initial paint in a LAYOUT effect (runs after the ref callback attaches the node, before the parent focuses)
+  useLayoutEffect(() => {
+    if (ref.current) { renderInto(ref.current, block.text || '', members, plain); last.current = block.text || ''; }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // LIVE REMOTE REPAINT (the fix for "a peer's edit only shows after switching pages and back"): this island's
   // DOM is contentEditable — React never rewrites its text; only these effects do. A LOCAL edit already sets
@@ -347,23 +425,33 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
     if (!ref.current || (block.text || '') === last.current) return;
     const focused = document.activeElement === ref.current;
     if (!focused) {
-      renderInto(ref.current, block.text || '', members); last.current = block.text || '';
+      renderInto(ref.current, block.text || '', members, plain); last.current = block.text || '';
     } else if (collabCaret) {
       const off = collabCaret.idx(block.id, caretRel.current);
-      renderInto(ref.current, block.text || '', members); last.current = block.text || '';
+      renderInto(ref.current, block.text || '', members, plain); last.current = block.text || '';
       if (off != null) { try { setCaret(ref.current, off); caretRel.current = collabCaret.rel(block.id, off); } catch { /* ignore */ } }
+    } else {
+      // The FOCUSED block's text diverged from what its DOM shows because of a LOCAL, non-typing mutation
+      // that reached it: an Enter mid-text SPLIT (the block becomes the "before" half), an UNDO/REDO, or an
+      // AI rewrite. Repaint it and keep the caret at a sane offset (clamped to the new length). Without this
+      // the DOM keeps the stale text and the next keystroke re-commits it (duplicating content / undoing the
+      // undo). Normal typing never reaches here — onInput keeps last.current == block.text so we early-return.
+      let prevOff = null; try { prevOff = caretOffset(ref.current); } catch { /* ignore */ }
+      renderInto(ref.current, block.text || '', members, plain); last.current = block.text || '';
+      const len = (ref.current.textContent || '').length;
+      try { setCaret(ref.current, prevOff == null ? len : Math.min(prevOff, len)); } catch { /* ignore */ }
     }
   }, [block.text]); // eslint-disable-line react-hooks/exhaustive-deps
   // re-render mention chips once the member list loads (only when this block isn't being edited)
   useEffect(() => {
-    if (ref.current && document.activeElement !== ref.current) renderInto(ref.current, block.text || '', members);
+    if (ref.current && document.activeElement !== ref.current) renderInto(ref.current, block.text || '', members, plain);
   }, [members]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const wrap = (mark) => {
     const r = selRange(ref.current); if (!r) return;
-    const t = ref.current.textContent;
-    if (r.start === r.end) { const nt = t.slice(0, r.start) + mark + mark + t.slice(r.start); ref.current.textContent = nt; last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.start + mark.length); }
-    else { const nt = t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end); ref.current.textContent = nt; last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.end + mark.length * 2); }
+    const t = ref.current.textContent;   // === raw string (hidden markers are counted)
+    if (r.start === r.end) { const nt = t.slice(0, r.start) + mark + mark + t.slice(r.start); renderInto(ref.current, nt, members, plain); last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.start + mark.length); }
+    else { const nt = t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end); renderInto(ref.current, nt, members, plain); last.current = nt; onChange(block.id, { text: nt }); setCaret(ref.current, r.end + mark.length * 2); }
   };
 
   const onInput = () => {
@@ -371,6 +459,15 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
     const sc = mdShortcut(t);
     if (sc) { onMd(block.id, sc); onSlash(null); return; }   // markdown auto-format
     last.current = t; onChange(block.id, { text: t }); snapCaret();
+    // Live inline-mark render: when the text contains marker chars, a completed pair (**x**, `x`, *x*,
+    // ~~x~~, [t](u)) should snap to styled without showing the markers. renderInto keeps textContent
+    // 1:1 with `t` so the caret offset is stable; restore it after the repaint. Guarded on composition
+    // (IME) and gated on marker chars so plain paragraphs never re-render.
+    if (!plain && !composing.current && /[*`~[]/.test(t)) {
+      const off = caretOffset(ref.current);
+      renderInto(ref.current, t, members, false);
+      setCaret(ref.current, off);
+    }
     onSlash(t.startsWith('/') ? { id: block.id, el: ref.current, q: t.slice(1), rect: caretRect(ref.current) } : null);
     // @-mention detection: an @ at the start or after whitespace, followed by an in-progress name
     if (onMention) {
@@ -396,11 +493,13 @@ const EditableText = memo(function EditableText({ block, n, ph, locked, members,
   };
   const color = block.color && COLOR_HEX[block.color];
   return (
-    <div ref={ref} className="doc-editable" contentEditable={!locked} suppressContentEditableWarning spellCheck
+    <div ref={setRef} className="doc-editable" contentEditable={!locked} suppressContentEditableWarning spellCheck
       data-ph={locked ? '' : (n != null ? `${n}.` : (ph || PLACEHOLDER[block.type] || ''))} data-btype={block.type} role="textbox"
       style={{ outline: 'none', color: color || undefined }}
       onInput={locked ? undefined : onInput} onKeyDown={locked ? undefined : onKeyDown}
       onKeyUp={locked ? undefined : snapCaret}
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; onInput(); }}
       onMouseUp={locked ? undefined : () => { onSelToolbar(block.id, ref.current); snapCaret(); }}
       onBlur={() => { onSlash(null); if (onMention) setTimeout(() => onMention(null), 120); }} />
   );
@@ -483,7 +582,30 @@ function SubpageBlock({ block, onOpenPage }) {
   );
 }
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, aiBusy, locked, onOpenPage, onNavigate }) {
+// A compact 3×3 dot-grid drag grip (replaces the single dots icon) — small, so it matches the shortest
+// block's height, and reads clearly as a "grab to move" affordance.
+function DotGrid({ size = 11 }) {
+  return (
+    <svg width={size} height={size + 3} viewBox="0 0 8 11" aria-hidden="true" style={{ display: 'block' }}>
+      {[1.6, 5.5, 9.4].map((cy) => [1.5, 4, 6.5].map((cx) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="0.92" fill="currentColor" />))}
+    </svg>
+  );
+}
+
+// A continuously-running "AI is working" indicator: a field of small dots blinking in shades of light
+// blue / purple / white (no line, no progress bar) — it just marks WHERE the AI output will land.
+function AiThinking({ label }) {
+  return (
+    <div className="pg-ai-think" role="status" aria-live="polite">
+      <span className="pg-ai-think__dots" aria-hidden="true">
+        {Array.from({ length: 8 }).map((_, i) => <span key={i} className="pg-ai-think__dot" style={{ animationDelay: `${i * 0.13}s` }} />)}
+      </span>
+      <span className="pg-ai-think__label">{label}</span>
+    </div>
+  );
+}
+
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const [menuRect, setMenuRect] = useState(null);   // fixed-position anchor for the block menu (escapes column/gutter clipping)
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
@@ -499,12 +621,24 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'table') body = <fieldset disabled={locked} style={{ border: 0, minWidth: 0, margin: 0, padding: 0 }}><EditableTable block={block} onChange={onChange} /></fieldset>;
   else if (block.type === 'image' || block.type === 'bookmark') body = <MediaBlock block={block} onChange={onChange} locked={locked} />;
   else if (block.type === 'to_do') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><input type="checkbox" disabled={locked} style={{ marginTop: 6 }} checked={!!block.checked} onChange={(e) => onChange(block.id, { checked: e.target.checked })} /><div className="grow" style={block.checked ? { color: 'var(--text-3)', textDecoration: 'line-through' } : undefined}>{text}</div></div>;
-  else if (block.type === 'toggle') body = <details className="doc__toggle" open={!block.collapsed}><summary onClick={(e) => { if (locked) return; e.preventDefault(); onToggleCollapse(block.id); }}><Icon name="chevRight" size={14} />{text}</summary><div className="doc__inner">{block.body}</div></details>;
+  else if (block.type === 'toggle') body = (
+    <div className="pg-toggle row gap2" style={{ alignItems: 'flex-start' }}>
+      <button type="button" className="pg-toggle-caret" disabled={locked} aria-label={block.collapsed ? 'Expand' : 'Collapse'}
+        style={{ transform: block.collapsed ? 'none' : 'rotate(90deg)' }}
+        onMouseDown={(e) => { e.preventDefault(); if (!locked) onToggleCollapse(block.id); }}><Icon name="chevRight" size={13} /></button>
+      <div className="grow">{text}</div>
+    </div>
+  );
   else if (block.type === 'callout') body = <div className={`callout${block.color === 'blue' || block.color === 'accent' ? ' callout--accent' : ''}`}><button type="button" disabled={locked} className="callout__i" style={{ border: 0, background: 'none', cursor: locked ? 'default' : 'pointer', padding: 0 }} onClick={() => onChange(block.id, { icon: nextIcon(block.icon) })} title="Change icon">{block.icon || '💡'}</button><div className="grow">{text}</div></div>;
-  else if (block.type === 'bulleted_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="faint" style={{ marginTop: 2 }}>•</span><div className="grow">{text}</div></div>;
-  else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint" style={{ marginTop: 2 }}>{n}.</span><div className="grow">{text}</div></div>;
+  else if (block.type === 'bulleted_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="faint pg-bullet" style={{ marginTop: 2 }}>•</span><div className="grow">{text}</div></div>;
+  else if (block.type === 'numbered_list_item') body = <div className="row gap2" style={{ alignItems: 'flex-start' }}><span className="mono faint pg-bullet" style={{ marginTop: 2 }}>{n}.</span><div className="grow">{text}</div></div>;
   else if (block.type === 'quote') body = <div className="doc__quote">{text}</div>;
-  else if (block.type === 'code') body = <div className="mono" style={{ background: 'var(--fill)', border: '1px solid var(--hairline)', borderRadius: 'var(--r)', padding: '10px 13px', fontSize: 'var(--t-sm)', whiteSpace: 'pre-wrap' }}>{text}</div>;
+  else if (block.type === 'code') body = (
+    <div className="pg-code">
+      <span className="pg-code__lang">{block.language || 'code'}</span>
+      {text}
+    </div>
+  );
   else body = text;
 
   const pad = (block.depth || 0) * 24;
@@ -521,7 +655,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
       {menu === 'main' && (<>
         {!NON_TEXT_TYPES.includes(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('ai'); }}><span>✦</span><span className="menu__item-t">Ask AI</span><span className="faint">›</span></div> : null}
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
-        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div>
+        {isColorable(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div> : null}
         <div className="menu__sep" />
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
@@ -532,32 +666,34 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
       </>)}
       {menu === 'ai' && (<>
         <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
-        {AI_ACTIONS.map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={!!aiBusy} onMouseDown={(e) => { e.preventDefault(); onAi(block.id, a.id); setMenu(null); }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
+        {aiActionsFor(block.type).map((a) => (<div key={a.id} className="menu__item" role="button" aria-disabled={!!aiBusy} onMouseDown={(e) => { e.preventDefault(); setMenu(null); if (a.id === 'generate') { onAiGen && onAiGen(block.id); } else { onAi(block.id, a.id); } }}><span>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
       </>)}
-      {menu === 'turn' && TYPES.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span>{t.icon}</span><span className="menu__item-t">{t.label}</span></div>))}
-      {menu === 'color' && COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: c.sw, display: 'inline-block' }} /><span className="menu__item-t">{c.label}</span></div>))}
+      {menu === 'turn' && TURN_MENU(block.type).map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'turn', t.type); setMenu(null); }}><span style={{ width: 20, textAlign: 'center', flex: 'none' }}>{t.icon}</span><span className="menu__item-t">{t.label}</span>{t.type === block.type ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+      {menu === 'color' && (<>
+        <div className="menu__group pg-cgroup">Text color</div>
+        {COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { color: c.key }); setMenu(null); }}><span style={{ width: 14, height: 14, borderRadius: '50%', background: c.sw, display: 'inline-block', flex: 'none', border: c.key === '' ? '1px solid var(--hairline)' : undefined }} /><span className="menu__item-t">{c.label}</span>{(block.color || '') === c.key ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+        <div className="menu__sep" />
+        <div className="menu__group pg-cgroup">Background</div>
+        {BG_COLORS.map((c) => (<div key={`bg${c.key}`} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { bg: c.key }); setMenu(null); }}><span style={{ width: 14, height: 14, borderRadius: 4, background: c.key ? (BG_HEX[c.key] || 'transparent') : 'transparent', border: '1px solid var(--hairline)', display: 'inline-block', flex: 'none' }} /><span className="menu__item-t">{c.label}</span>{(block.bg || '') === c.key ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+      </>)}
     </Floating>
   ) : null;
+  const bg = block.bg && BG_HEX[block.bg];
   return (
     <div className="doc__row" style={{ paddingLeft: pad, opacity: dragging ? 0.4 : undefined, transition: 'opacity var(--d1)' }}>
       <span className="doc__handle pg-gutter">
         {!locked && <>
-        <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={14} /></button>
-        <button type="button" className="pg-gutter-btn pg-gutter-btn--grab" title="Drag beside a block to make columns, or above/below to move · click for actions"
+        <button type="button" className="pg-gutter-btn" title="Add block below" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'add'); }}><Icon name="plus" size={15} /></button>
+        <button type="button" className="pg-gutter-btn pg-gutter-btn--grab" title="Drag to move · click for actions"
           onPointerDown={(e) => { if (onMoveStart) onMoveStart(e); }}
           onClick={(e) => { if (dragMovedRef && dragMovedRef.current) { dragMovedRef.current = false; return; } setMenuRect(e.currentTarget.getBoundingClientRect()); setMenu((m) => (m ? null : 'main')); }}
-          onBlur={() => setTimeout(() => setMenu(null), 160)}><Icon name="dots" size={14} /></button>
+          onBlur={() => setTimeout(() => setMenu(null), 160)}><DotGrid /></button>
         {blockMenu}
         </>}
       </span>
-      <div style={{ minWidth: 0 }}>
+      <div className="pg-blockbody" style={{ minWidth: 0, textAlign: block.align || undefined, background: bg || undefined, borderRadius: bg ? 'var(--r-sm)' : undefined, padding: bg ? '3px 10px' : undefined }}>
         {body}
-        {aiBusy ? (
-          <div className="pg-ai-ph" role="status" aria-live="polite">
-            <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
-            <span className="pg-ai-ph__label">{AI_BUSY_LABEL[aiBusy] || 'Rewriting this text…'}</span>
-          </div>
-        ) : null}
+        {aiBusy ? <AiThinking label={AI_BUSY_LABEL[aiBusy] || 'Working…'} /> : null}
       </div>
     </div>
   );
@@ -583,14 +719,82 @@ function SlashMenu({ state, onPick, onClose }) {
   );
 }
 
-function SelToolbar({ tb, onMark }) {
+// The Notion-style selection toolbar: turn-into · bold/italic/strike/code · link · color · align ·
+// comment · Ask AI. Buttons use onMouseDown+preventDefault so the text selection is never lost; the
+// selection ops act on the STORED range (tb.start/end) so a submenu stealing focus is harmless.
+function SelToolbar({ tb, block, onMark, onTurn, onColor, onAlign, onLink, onComment, onAi }) {
+  const [sub, setSub] = useState(null);   // 'turn' | 'color' | 'align' | 'link' | 'ai'
+  const [linkVal, setLinkVal] = useState('');
+  const key = tb ? `${tb.id}:${tb.start}:${tb.end}` : '';
+  useEffect(() => { setSub(null); setLinkVal(''); }, [key]);
   if (!tb) return null;
+  const type = block ? block.type : 'paragraph';
+  const cur = SEL_TURN.find((t) => t.type === type) || SEL_TURN[0];
+  const aiActions = aiActionsFor(type);
+  const B = (props) => <button type="button" className="pg-seltb__b" onMouseDown={(e) => e.preventDefault()} {...props} />;
   return (
-    <div className="row gap1" style={{ position: 'fixed', top: tb.top, left: tb.left, zIndex: 300, background: 'var(--ink-panel)', borderRadius: 'var(--r-sm)', padding: 4, boxShadow: 'var(--shadow)' }}>
-      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer' }} onMouseDown={(e) => { e.preventDefault(); onMark('**'); }}><b>B</b></button>
-      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer' }} onMouseDown={(e) => { e.preventDefault(); onMark('*'); }}><i>i</i></button>
-      <button type="button" style={{ border: 0, background: 'none', color: '#fff', width: 26, height: 26, cursor: 'pointer', fontFamily: 'var(--mono)' }} onMouseDown={(e) => { e.preventDefault(); onMark('`'); }}>{'<>'}</button>
+    <div className="pg-seltb" style={{ position: 'fixed', top: tb.top, left: tb.left, zIndex: 320 }} onMouseDown={(e) => e.preventDefault()}>
+      <B className="pg-seltb__b pg-seltb__turn" title="Turn into" onClick={() => setSub((s) => (s === 'turn' ? null : 'turn'))}><span className="pg-seltb__ico">{cur.icon}</span>{cur.label}<span className="pg-seltb__caret">▾</span></B>
+      <span className="pg-seltb__sep" />
+      <B title="Bold (⌘B)" onClick={() => onMark('**')}><b>B</b></B>
+      <B title="Italic (⌘I)" onClick={() => onMark('*')}><i style={{ fontFamily: 'Georgia, serif' }}>i</i></B>
+      <B title="Strikethrough" onClick={() => onMark('~~')}><s>S</s></B>
+      <B className="pg-seltb__b pg-seltb__mono" title="Inline code (⌘E)" onClick={() => onMark('`')}>{'<>'}</B>
+      <B title="Link" onClick={() => setSub((s) => (s === 'link' ? null : 'link'))}><Icon name="link" size={13} /></B>
+      <span className="pg-seltb__sep" />
+      <B className="pg-seltb__b pg-seltb__color" title="Color" onClick={() => setSub((s) => (s === 'color' ? null : 'color'))}><span style={{ borderBottom: `2px solid ${block && block.color ? (COLOR_HEX[block.color] || 'currentColor') : 'currentColor'}`, lineHeight: 1 }}>A</span><span className="pg-seltb__caret">▾</span></B>
+      <B title="Align" onClick={() => setSub((s) => (s === 'align' ? null : 'align'))}><span style={{ fontSize: 14, lineHeight: 1 }}>≣</span><span className="pg-seltb__caret">▾</span></B>
+      <span className="pg-seltb__sep" />
+      <B title="Comment on selection" onClick={onComment}><span style={{ fontSize: 13 }}>💬</span></B>
+      <B className="pg-seltb__b pg-seltb__ai" title="Ask AI" onClick={() => setSub((s) => (s === 'ai' ? null : 'ai'))}><Icon name="ai" size={13} />AI</B>
+
+      {sub === 'turn' && (
+        <div className="pg-seltb__menu menu">
+          {SEL_TURN.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onTurn(t.type); }}><span style={{ width: 20, textAlign: 'center', flex: 'none' }}>{t.icon}</span><span className="menu__item-t">{t.label}</span>{t.type === type ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+        </div>
+      )}
+      {sub === 'color' && (
+        <div className="pg-seltb__menu menu">
+          {COLORS.map((c) => (<div key={c.key} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onColor(c.key); }}><span style={{ width: 14, height: 14, borderRadius: '50%', background: c.sw, display: 'inline-block', flex: 'none' }} /><span className="menu__item-t">{c.label}</span>{(block && (block.color || '')) === c.key ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+        </div>
+      )}
+      {sub === 'align' && (
+        <div className="pg-seltb__menu menu">
+          {[['', 'Left'], ['center', 'Center'], ['right', 'Right']].map(([v, l]) => (<div key={v || 'left'} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAlign(v); }}><span className="menu__item-t">{l}</span>{((block && block.align) || '') === v ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}</div>))}
+        </div>
+      )}
+      {sub === 'ai' && (
+        <div className="pg-seltb__menu menu">
+          {aiActions.map((a) => (<div key={a.id} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAi(a.id); }}><span style={{ width: 18, textAlign: 'center', flex: 'none' }}>{a.icon}</span><span className="menu__item-t">{a.label}</span></div>))}
+        </div>
+      )}
+      {sub === 'link' && (
+        <div className="pg-seltb__menu menu" style={{ padding: 8 }}>
+          <input className="input" autoFocus placeholder="Paste a link, press Enter" value={linkVal} style={{ width: 220 }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onChange={(e) => setLinkVal(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const u = linkVal.trim(); if (u) onLink(u); } if (e.key === 'Escape') setSub(null); }} />
+        </div>
+      )}
     </div>
+  );
+}
+
+// The "Generate with AI" inline prompt — a small floating input anchored to the block. Enter / Generate
+// runs pageAi(action:'generate') and writes the result into the block. No browser popups.
+function AiGenPrompt({ state, onSubmit, onClose }) {
+  const [v, setV] = useState('');
+  if (!state || !state.rect) return null;
+  return (
+    <Floating anchor={state.rect} className="menu pg-aigen" zIndex={1200} gap={6} onDismiss={onClose} style={{ padding: 10, minWidth: 320, maxWidth: 420 }}>
+      <div className="row gap2" style={{ marginBottom: 8, fontSize: 'var(--t-xs)', color: 'var(--accent)', fontWeight: 600 }}><Icon name="ai" size={13} /> Generate with AI</div>
+      <input className="input" autoFocus placeholder="Describe what to write…" value={v} onChange={(e) => setV(e.target.value)} style={{ width: '100%' }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(v.trim()); } if (e.key === 'Escape') onClose(); }} />
+      <div className="row gap2" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
+        <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button size="sm" variant="accent" onClick={() => onSubmit(v.trim())}>Generate</Button>
+      </div>
+    </Floating>
   );
 }
 
@@ -616,8 +820,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [verified, setVerified] = useState(false);
   const [aiBusy, setAiBusy] = useState(null);     // { id, action } of the block currently being AI-processed
   const [showComments, setShowComments] = useState(false);
+  const [commentAnchor, setCommentAnchor] = useState(null);   // { block_id, quote } when commenting on a selection
   const [showHistory, setShowHistory] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const coverFileRef = useRef(null);
+  const hist = useRef({ past: [], future: [], lastT: 0 });   // block-array undo/redo history (Ctrl/Cmd+Z)
+  const blocksStateRef = useRef([]);   // latest committed blocks (read synchronously by undo/redo)
   const [importing, setImporting] = useState(false);
   const overId = useRef(null);
   const importRef = useRef(null);
@@ -830,6 +1039,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const commit = useCallback((updater) => {
     setBlocks((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (next !== prev) {
+        // record undo history — coalesce a burst of edits (within 500ms) into ONE undo step by snapshotting
+        // only the state at the burst START. A new commit clears the redo stack.
+        const h = hist.current; const t = Date.now();
+        if (!(h.past.length && (t - h.lastT) < 500)) { h.past.push(prev); if (h.past.length > 150) h.past.shift(); h.future = []; }
+        h.lastT = t;
+      }
       if (collabActiveRef.current && collabRef.current) {
         try { collabRef.current.applyLocalBlocks(next, prev); } catch { queueSave(next); }
       } else {
@@ -838,6 +1054,43 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       return next;
     });
   }, [queueSave]);
+  // keep a synchronous mirror of the latest blocks for undo/redo
+  useEffect(() => { blocksStateRef.current = blocks; }, [blocks]);
+  // apply a history snapshot without recording it (undo/redo target); persists like a normal edit
+  const applyHistoryBlocks = useCallback((snap) => {
+    setBlocks(snap);
+    if (collabActiveRef.current && collabRef.current) { try { collabRef.current.applyLocalBlocks(snap); } catch { queueSave(snap); } }
+    else queueSave(snap);
+  }, [queueSave]);
+  const doUndo = useCallback(() => {
+    const h = hist.current; if (!h.past.length) return;
+    const cur = blocksStateRef.current; const snap = h.past.pop();
+    h.future.push(cur); h.lastT = 0; applyHistoryBlocks(snap);
+  }, [applyHistoryBlocks]);
+  const doRedo = useCallback(() => {
+    const h = hist.current; if (!h.future.length) return;
+    const cur = blocksStateRef.current; const snap = h.future.pop();
+    h.past.push(cur); h.lastT = 0; applyHistoryBlocks(snap);
+  }, [applyHistoryBlocks]);
+  // Ctrl/Cmd+Z = undo · Ctrl/Cmd+Shift+Z or Ctrl+Y = redo (block-level; native contentEditable undo only
+  // undoes text within one island, so we own the document-wide undo). Only fires when the focus is inside
+  // this editor (or nowhere), so it never hijacks another section's inputs.
+  useEffect(() => {
+    if (locked) return undefined;
+    const onKey = (e) => {
+      const meta = e.metaKey || e.ctrlKey; if (!meta) return;
+      const k = e.key.toLowerCase();
+      const isUndo = k === 'z' && !e.shiftKey;
+      const isRedo = (k === 'z' && e.shiftKey) || (e.ctrlKey && k === 'y');
+      if (!isUndo && !isRedo) return;
+      const root = blocksRef.current; const ae = document.activeElement;
+      if (root && !(root.contains(ae) || ae === document.body || ae == null)) return;
+      e.preventDefault();
+      if (isRedo) doRedo(); else doUndo();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [doUndo, doRedo, locked]);
 
   // Restore a version → adopt the restore's fresh blocks + rev (drop any in-flight autosave so it can't
   // clobber the restore with a stale rev). Mirrors the uploadPageDoc adopt path.
@@ -994,11 +1247,21 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (locked) return;
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const cur = prev[i];
-      const carry = ['bulleted_list_item', 'numbered_list_item', 'to_do', 'toggle'].includes(cur.type);
-      if (carry && !before && !after) { focusAfter.current = { id, caret: 0 }; return prev.map((b) => (b.id === id ? { ...b, type: 'paragraph', depth: undefined } : b)); }
-      const nb = { id: uid(), type: carry && cur.type !== 'toggle' ? cur.type : 'paragraph', text: after, depth: cur.depth };
-      if (nb.type === 'to_do') nb.checked = false;
-      const arr = [...prev]; arr[i] = { ...cur, text: before }; arr.splice(i + 1, 0, nb);
+      const listy = ['bulleted_list_item', 'numbered_list_item', 'to_do'].includes(cur.type);
+      // Enter on an EMPTY list item exits the list (→ a plain paragraph at the same depth).
+      if (listy && !before && !after) { focusAfter.current = { id, caret: 0 }; return prev.map((b) => (b.id === id ? { ...b, type: 'paragraph' } : b)); }
+      let nb;
+      if (cur.type === 'toggle') {
+        // Enter inside a toggle creates its first CHILD (a paragraph indented one level) — this is the
+        // collapsible content under the toggle heading. Subsequent children stay at that depth.
+        nb = { id: uid(), type: 'paragraph', text: after, depth: (cur.depth || 0) + 1 };
+      } else {
+        nb = { id: uid(), type: listy ? cur.type : 'paragraph', text: after, depth: cur.depth };
+        if (nb.type === 'to_do') nb.checked = false;
+      }
+      // auto-expand a collapsed toggle when adding its first child, else the child is in the hidden set →
+      // never rendered → not registered → the caret can't move to it.
+      const arr = [...prev]; arr[i] = cur.type === 'toggle' ? { ...cur, text: before, collapsed: false } : { ...cur, text: before }; arr.splice(i + 1, 0, nb);
       focusAfter.current = { id: nb.id, caret: 0 }; return arr;
     });
   }, [commit, locked]);
@@ -1007,7 +1270,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (locked) return;
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i <= 0) return prev; const prevB = prev[i - 1];
-      if (['divider', 'table', 'image', 'bookmark'].includes(prevB.type)) { focusAfter.current = { id, caret: 0 }; return prev.filter((_, j) => j !== i - 1); }
+      if (isNonText(prevB.type)) {
+        // a non-text block sits above: NEVER text-join (that used to swallow this paragraph's text into the
+        // non-text block's ignored `.text` and delete the paragraph). Delete a trivial block on backspace;
+        // for a data block (table/database/embed/…) do nothing so nothing is lost.
+        if (['divider', 'image', 'bookmark'].includes(prevB.type)) { focusAfter.current = { id, caret: 0 }; return prev.filter((_, j) => j !== i - 1); }
+        return prev;
+      }
       const joinAt = (prevB.text || '').length; const arr = [...prev];
       arr[i - 1] = { ...prevB, text: (prevB.text || '') + (prev[i].text || '') }; arr.splice(i, 1);
       focusAfter.current = { id: prevB.id, caret: joinAt }; return arr;
@@ -1057,6 +1326,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         if (arg === 'divider') return { id: b.id, type: 'divider' };
         if (arg === 'image' || arg === 'bookmark') return { id: b.id, type: arg, url: '' };
         const nb = { id: b.id, type: arg, text: b.text || '', depth: b.depth };
+        if (b.color) nb.color = b.color; if (b.bg) nb.bg = b.bg; if (b.align) nb.align = b.align;   // carry formatting across a text→text turn
         if (arg === 'to_do') nb.checked = false; if (arg === 'toggle') nb.collapsed = false;
         if (arg === 'code') nb.language = ''; if (arg === 'callout') nb.icon = '💡';
         return nb;
@@ -1080,8 +1350,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setSlash(null);
     if (type === 'tag:initiatives') {                 // '/initiatives' → tag the WHOLE page to an initiative (a captured signal)
       commit((prev) => prev.map((b) => (b.id === id ? { ...b, text: '' } : b)));   // wipe the typed "/initiatives"
+      const el0 = blockEls.current.get(id);
+      const r0 = el0 ? el0.getBoundingClientRect() : null;
       setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
-      if (openTagRef.current) openTagRef.current();
+      if (openTagRef.current) openTagRef.current(r0 ? { top: r0.top, bottom: r0.bottom, left: r0.left, x: r0.left } : null);
       return;
     }
     onAction(id, 'turn', type);
@@ -1095,20 +1367,41 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
   const addAtEnd = useCallback(() => { if (locked) return; const nb = { id: uid(), type: 'paragraph', text: '' }; focusAfter.current = { id: nb.id, caret: 0 }; commit((prev) => [...prev, nb]); }, [commit, locked]);
 
-  // selection toolbar
+  // ── selection toolbar (Notion-style: turn-into · marks · link · color · align · comment · AI) ──
   const onSelToolbar = useCallback((id, el) => {
     const r = selRange(el);
     if (!r || r.start === r.end) { setTb(null); return; }
     const sel = window.getSelection(); if (!sel.rangeCount) { setTb(null); return; }
     const rect = sel.getRangeAt(0).getBoundingClientRect();
-    setTb({ id, el, top: rect.top - 40, left: Math.max(8, rect.left) });
+    const raw = (el.textContent || '').slice(r.start, r.end);
+    setTb({ id, el, top: rect.top - 46, left: Math.max(8, rect.left), start: r.start, end: r.end, text: raw });
   }, []);
+  // apply an inline mark to the STORED selection range and keep it selected (marks can be chained even
+  // after a submenu steals focus — we never re-read the live selection).
   const onMark = useCallback((mark) => {
-    if (locked || !tb) return; const el = tb.el; const r = selRange(el); if (!r) return; const t = el.textContent;
-    const nt = r.start === r.end ? t.slice(0, r.start) + mark + mark + t.slice(r.start) : t.slice(0, r.start) + mark + t.slice(r.start, r.end) + mark + t.slice(r.end);
-    el.textContent = nt; onChange(tb.id, { text: nt }); setCaret(el, r.end + mark.length * 2); setTb(null);
-  }, [tb, onChange, locked]);
-  useEffect(() => { const h = () => { const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);
+    if (locked || !tb) return; const el = tb.el; const t = el.textContent;
+    const s = tb.start; const e = Math.max(tb.start, tb.end); if (s === e) return;
+    const nt = t.slice(0, s) + mark + t.slice(s, e) + mark + t.slice(e);
+    renderInto(el, nt, members); onChange(tb.id, { text: nt });
+    const ns = s + mark.length; const ne = e + mark.length;
+    setSelection(el, ns, ne); setTb((prev) => (prev ? { ...prev, start: ns, end: ne, text: t.slice(s, e) } : prev));
+  }, [tb, onChange, locked, members]);
+  // wrap the STORED selection as a link [text](url)
+  const onLinkSel = useCallback((url) => {
+    if (locked || !tb || !url) return; const el = tb.el; const t = el.textContent;
+    const s = tb.start; const e = Math.max(tb.start, tb.end); if (s === e) return;
+    const nt = `${t.slice(0, s)}[${t.slice(s, e)}](${url})${t.slice(e)}`;
+    renderInto(el, nt, members); onChange(tb.id, { text: nt }); setTb(null);
+  }, [tb, onChange, locked, members]);
+  const onTurnSel = useCallback((type) => { if (!tb) return; onAction(tb.id, 'turn', type); setTb(null); }, [tb, onAction]);
+  const onColorSel = useCallback((color) => { if (!tb) return; onChange(tb.id, { color }); }, [tb, onChange]);
+  const onAlignSel = useCallback((align) => { if (!tb) return; onChange(tb.id, { align: align || undefined }); setTb(null); }, [tb, onChange]);
+  const onCommentSel = useCallback(() => {
+    if (!tb) return;
+    setCommentAnchor({ block_id: tb.id, quote: stripMarks(tb.text || '').slice(0, 600) });
+    setShowComments(true); setTb(null);
+  }, [tb]);
+  useEffect(() => { const h = () => { const ae = document.activeElement; if (ae && ae.closest && ae.closest('.pg-seltb')) return; const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);
 
   // drag-reorder
   const dragApi = {
@@ -1136,12 +1429,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
   // ── Tag this page to initiative(s): the whole page is sent to each as a signal (correlate + classify + attach) ──
   const [tagOpen, setTagOpen] = useState(false);
+  const [tagAnchor, setTagAnchor] = useState(null);  // floating-dropdown anchor rect
   const [tagInits, setTagInits] = useState(null);   // null = loading
   const [tagQ, setTagQ] = useState('');
   const [tagSel, setTagSel] = useState([]);          // selected initiative ids
   const [tagBusy, setTagBusy] = useState(false);
-  const openTagPicker = useCallback(() => {
-    setTagOpen(true); setTagSel([]); setTagQ('');
+  const openTagPicker = useCallback((anchor) => {
+    setTagAnchor(anchor || null); setTagOpen(true); setTagSel([]); setTagQ('');
     if (tagInits === null) {
       listInitiatives().then((r) => setTagInits((r.items || []).filter((i) => !i.archived)))
         .catch(() => setTagInits([]));
@@ -1194,27 +1488,40 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setVerified((v) => { const n = !v; saveMeta({ verified: n }); return n; });
   }, [saveMeta, canManage]);
 
-  // ── inline AI writing assistant — rewrite/continue a block's text in place ──
-  const onAi = useCallback(async (id, action) => {
+  // ── inline AI writing assistant — rewrite / continue / GENERATE a block's text in place ──
+  // Tuned PER BLOCK TYPE via `block_type` (the backend gives a heading, code block, list, callout etc.
+  // a different prompt). `generate` writes fresh content into an (often empty) block from an instruction.
+  const [aiGen, setAiGen] = useState(null);   // { id, rect } → the "Generate with AI" inline prompt
+  const onAi = useCallback(async (id, action, instruction = '') => {
     if (locked || aiBusy) return;
-    const b = blocks.find((x) => x.id === id); if (!b || !String(b.text || '').trim()) { toast('Write some text first', { type: 'info' }); return; }
+    const b = blocks.find((x) => x.id === id); if (!b) return;
+    if (action !== 'generate' && !String(b.text || '').trim()) { toast('Write some text first', { type: 'info' }); return; }
     setAiBusy({ id, action });
     try {
       const ctx = nearbyPageAiText(blocks, id);
-      const out = await pageAi({ action, text: b.text || '', context: ctx });
+      const out = await pageAi({ action, text: b.text || '', instruction, context: ctx, block_type: b.type });
       if (out) {
         if (action === 'continue') {
           // append as a NEW paragraph after the block
           commit((prev) => { const i = prev.findIndex((x) => x.id === id); if (i < 0) return prev; const arr = [...prev]; const nb = { id: uid(), type: 'paragraph', text: out }; arr.splice(i + 1, 0, nb); return arr; });
         } else {
-          const el = blockEls.current.get(id); if (el) el.textContent = out;
+          const el = blockEls.current.get(id); if (el) renderInto(el, out, members);
           onChange(id, { text: out });
         }
         toast('AI updated the text', { type: 'success' });
       }
     } catch (e) { toast(e.message || 'AI is unavailable', { type: 'error' }); }
     setAiBusy(null);
-  }, [blocks, commit, onChange, locked, aiBusy]);
+  }, [blocks, commit, onChange, locked, aiBusy, members]);
+  // open the "Generate with AI" inline prompt anchored to a block (or run immediately with an instruction)
+  const openAiGen = useCallback((id) => {
+    const el = blockEls.current.get(id); const rect = el ? el.getBoundingClientRect() : null;
+    setAiGen({ id, rect: rect ? { top: rect.top, bottom: rect.bottom, left: rect.left, x: rect.left } : null });
+  }, []);
+  const runAiGen = useCallback((instruction) => {
+    const g = aiGen; setAiGen(null);
+    if (g && g.id) onAi(g.id, 'generate', instruction || '');
+  }, [aiGen, onAi]);
 
   // jump to a heading block (TOC) — scroll it into view + focus
   const onJump = useCallback((id) => { const el = blockEls.current.get(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); } }, []);
@@ -1293,6 +1600,23 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setImporting(false);
   }, [pid, locked]);
 
+  // upload a cover IMAGE file (item: cover can be uploaded, not just linked). Reuses the workspace storage
+  // + a page-scoped inline URL, then sets the cover meta so it renders for anyone who can view the page.
+  const onCoverFile = useCallback(async (e) => {
+    if (locked) return;
+    const f = e.target.files && e.target.files[0]; if (e.target) e.target.value = '';
+    if (!f) return;
+    setCoverBusy(true);
+    try {
+      const url = await uploadPageCover(pid, f);
+      setCover(url); setCoverEdit(false);
+      if (collabActiveRef.current && collabRef.current) { try { collabRef.current.sendMeta({ cover: url }); } catch { /* ignore */ } }
+      if (onMeta) { try { onMeta({ id: pid, cover: url }); } catch { /* ignore */ } }
+      toast('Cover updated', { type: 'success' });
+    } catch (err3) { toast(err3.message || 'Could not upload the cover image', { type: 'error' }); }
+    setCoverBusy(false);
+  }, [pid, locked, onMeta]);
+
   if (err) return <div className="view__pad" style={{ marginInline: 'auto' }}><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
   if (!page) return <div className="view__pad" style={{ paddingTop: 18, marginInline: 'auto' }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
 
@@ -1340,12 +1664,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (!seenPresence.has(uid)) { seenPresence.add(uid); presenceAvatars.push(u); }
   }
   return (
-    <div className="view__pad view__pad--wide" style={{ paddingTop: 18, paddingLeft: 52 }}>
+    <div className="view__pad view__pad--wide pg-editor-pad" style={{ paddingTop: 18 }}>
       <div className="row gap2" style={{ marginBottom: 8 }}>
         {verified ? <Chip mono title="This page is marked verified">✔ Verified</Chip> : null}
         {lockField ? <Chip mono title="This page is locked (read-only) — unlock it from the ⋯ menu">🔒 Locked</Chip> : null}
         {!lockField && !canEditShare ? <Chip mono title="You can view this page. The owner hasn’t shared it for editing.">👁 View only</Chip> : null}
-        {collabOn && canEditShare ? <Chip mono title="Live collaboration is on — edits sync in real time">👥 Live</Chip> : null}
+        {collabOn && canEditShare ? <span className="pg-live" title="Live collaboration is on — edits sync in real time"><span className="pg-live__dot" aria-hidden="true" />Live</span> : null}
         {wordCount > 0 ? <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
         <span className="grow" />
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</span>
@@ -1396,8 +1720,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
                   <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                   <div className="menu__sep" />
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); openTagPicker(); }}><span>🎯</span><span className="menu__item-t">Tag to initiative</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setCommentAnchor(null); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
@@ -1438,55 +1761,42 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
           </div>
-          {coverEdit && (<div style={{ width: '100%' }}><input className="input" autoFocus disabled={locked} placeholder="Paste a cover image URL…" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { setCover(e.target.value); saveMeta({ cover: e.target.value }); setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} /></div>)}
+          {coverEdit && (
+            <div className="row gap2" style={{ width: '100%', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+              <Button size="sm" variant="ghost" icon={<span>⬆</span>} disabled={locked || coverBusy} onClick={() => coverFileRef.current && coverFileRef.current.click()}>{coverBusy ? 'Uploading…' : 'Upload image'}</Button>
+              <input className="input grow" style={{ minWidth: 160 }} autoFocus disabled={locked} placeholder="…or paste an image URL and press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { const v = e.target.value.trim(); if (v) { setCover(v); saveMeta({ cover: v }); } setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} />
+              <input ref={coverFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={onCoverFile} />
+            </div>
+          )}
         </div>
 
         {tagOpen && (
-          <div className="scrim" onClick={() => !tagBusy && setTagOpen(false)}>
-            <div className="modal" role="dialog" aria-modal="true" style={{ width: 460 }} onClick={(e) => e.stopPropagation()}>
-              <div className="modal__head">
-                <div>
-                  <div className="eyebrow eyebrow--accent" style={{ marginBottom: 6 }}>SEND TO INITIATIVE</div>
-                  <h2 style={{ fontSize: 19 }}>🎯 Send this page to initiative(s)</h2>
-                </div>
-                <IconButton icon="x" variant="ghost" onClick={() => setTagOpen(false)} aria-label="Close" />
-              </div>
-              <div className="modal__body">
-                <p className="muted" style={{ fontSize: 'var(--t-sm)', marginBottom: 14 }}>The whole page is sent as a signal — analyzed for relevance and routed into the initiative (correlations, hypotheses, Decide), just like a live-chat tag.</p>
-                <span className="search" style={{ marginBottom: 10 }}><Icon name="search" size={14} /><input className="input" autoFocus placeholder="Search initiatives…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></span>
-                <div className="col gap1" style={{ maxHeight: 260, overflowY: 'auto' }}>
-                  {tagInits === null ? (
-                    <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>Loading initiatives…</div>
-                  ) : (() => {
-                    const qq = tagQ.trim().toLowerCase();
-                    const opts = (tagInits || []).filter((i) => !qq || (i.name || '').toLowerCase().includes(qq)).slice(0, 60);
-                    if (!opts.length) return <div className="muted" style={{ fontSize: 'var(--t-sm)', padding: '8px 0' }}>{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
-                    return opts.map((i) => {
-                      const on = tagSel.includes(i.id);
-                      return (
-                        <button key={i.id} type="button" className="row gap2 between"
-                          style={{ width: '100%', textAlign: 'left', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm)', padding: '8px 10px', background: on ? 'var(--fill-2)' : 'var(--over)', cursor: 'pointer' }}
-                          onClick={() => setTagSel((s) => on ? s.filter((x) => x !== i.id) : [...s, i.id])}>
-                          <span style={{ width: 14, flex: 'none', color: 'var(--accent)' }}>{on ? <Icon name="check" size={11} /> : ''}</span>
-                          <span className="grow" style={{ fontSize: 'var(--t-sm)' }}>{i.name || 'Untitled initiative'}</span>
-                          {i.stage && <span className="chip chip--mono">{i.stage}</span>}
-                        </button>
-                      );
-                    });
-                  })()}
-                </div>
-              </div>
-              <div className="modal__foot" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="muted" style={{ fontSize: 'var(--t-xs)' }}>{tagSel.length} selected</span>
-                <div className="row gap2">
-                  <Button variant="ghost" onClick={() => setTagOpen(false)} disabled={tagBusy}>Cancel</Button>
-                  <Button variant="accent" pill onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>
-                    {tagBusy ? 'Sending…' : `Send to ${tagSel.length || ''} initiative${tagSel.length === 1 ? '' : 's'}`}
-                  </Button>
-                </div>
-              </div>
+          <Floating anchor={tagAnchor || { top: 130, bottom: 130, left: 220, x: 220 }} className="menu menu--search piv-railpick pg-tag-dd" zIndex={1200} gap={6} onDismiss={() => { if (!tagBusy) setTagOpen(false); }}>
+            <div className="menu__search"><Icon name="target" size={13} /><input className="menu__sinput" autoFocus placeholder="Send page to an initiative…" value={tagQ} onChange={(e) => setTagQ(e.target.value)} /></div>
+            <div className="menu__list">
+              {tagInits === null ? (
+                <div className="menu__item muted" style={{ cursor: 'default' }}>Loading…</div>
+              ) : (() => {
+                const qq = tagQ.trim().toLowerCase();
+                const opts = (tagInits || []).filter((i) => !qq || (i.name || '').toLowerCase().includes(qq)).slice(0, 60);
+                if (!opts.length) return <div className="menu__item muted" style={{ cursor: 'default' }}>{tagInits.length ? 'No match.' : 'No initiatives yet.'}</div>;
+                return opts.map((i) => {
+                  const on = tagSel.includes(i.id);
+                  return (
+                    <div key={i.id} className="menu__item" role="button" onClick={() => setTagSel((s) => (on ? s.filter((x) => x !== i.id) : [...s, i.id]))}>
+                      <span style={{ width: 14, flex: 'none', color: 'var(--accent)' }}>{on ? <Icon name="check" size={12} /> : ''}</span>
+                      <span className="menu__item-t">{i.name || 'Untitled initiative'}</span>
+                      {i.stage ? <span className="chip chip--mono">{i.stage}</span> : null}
+                    </div>
+                  );
+                });
+              })()}
             </div>
-          </div>
+            <div className="row gap2 between" style={{ padding: '8px 10px', borderTop: '1px solid var(--hairline)' }}>
+              <span className="muted" style={{ fontSize: 'var(--t-xs)' }}>{tagSel.length} selected</span>
+              <Button size="sm" variant="accent" onClick={sendPageToInitiatives} disabled={tagBusy || !tagSel.length}>{tagBusy ? 'Sending…' : 'Send'}</Button>
+            </div>
+          </Floating>
         )}
 
         <div className="row gap2" style={{ alignItems: 'center', marginBottom: 4 }}>
@@ -1506,10 +1816,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
           {pageAiBusy === 'summarize' ? (
-            <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginBottom: 10 }}>
-              <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
-              <span className="pg-ai-ph__label">Summarizing the page — the summary will appear here…</span>
-            </div>
+            <div style={{ marginBottom: 10 }}><AiThinking label="Summarizing the page — the summary will appear here…" /></div>
           ) : null}
           {rows.map((row) => (
             <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
@@ -1540,7 +1847,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
                           onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
-                          headings={headings} onJump={onJump} onAi={onAi} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
+                          headings={headings} onJump={onJump} onAi={onAi} onAiGen={openAiGen} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
                       </div>
                     );
                   })}
@@ -1549,10 +1856,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </div>
           ))}
           {pageAiBusy === 'actions' ? (
-            <div className="pg-ai-ph pg-ai-ph--page" role="status" aria-live="polite" style={{ marginTop: 10 }}>
-              <span className="pg-ai-ph__spark" aria-hidden="true"><Icon name="ai" size={13} /></span>
-              <span className="pg-ai-ph__label">Extracting action items — they'll be added here…</span>
-            </div>
+            <div style={{ marginTop: 10 }}><AiThinking label="Extracting action items — they'll be added here…" /></div>
           ) : null}
         </div>
         </CollabCaretCtx.Provider>
@@ -1564,9 +1868,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         ) : null}
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}
+      {aiGen && <AiGenPrompt state={aiGen} onSubmit={runAiGen} onClose={() => setAiGen(null)} />}
       {mention && <MentionMenu state={mention} onPick={onMentionPick} onClose={() => setMention(null)} />}
-      <SelToolbar tb={tb} onMark={onMark} />
-      {showComments ? <PageComments pid={pid} onClose={() => setShowComments(false)} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
+      <SelToolbar tb={tb} block={tb ? blocks.find((b) => b.id === tb.id) : null}
+        onMark={onMark} onTurn={onTurnSel} onColor={onColorSel} onAlign={onAlignSel}
+        onLink={onLinkSel} onComment={onCommentSel}
+        onAi={(action) => { const id = tb && tb.id; setTb(null); if (!id) return; if (action === 'generate') openAiGen(id); else onAi(id, action); }} />
+      {showComments ? <PageComments pid={pid} anchor={commentAnchor} onClose={() => { setShowComments(false); setCommentAnchor(null); }} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
       {showHistory ? <PageHistory pid={pid} currentBlocks={blocks} onClose={() => setShowHistory(false)} onRestore={onRestoreVersion} /> : null}
     </div>
   );

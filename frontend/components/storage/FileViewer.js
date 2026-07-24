@@ -71,7 +71,7 @@ function canOpenInline(it) {
 }
 
 export default function FileViewer({ item, onClose, onOpenInStorage, backLabel = 'Back' }) {
-  const { host, density } = useAtmos();
+  const { host } = useAtmos();
   const [text, setText] = useState(null);
   const [textErr, setTextErr] = useState(false);
   // office → converted-PDF preview readiness: 'probing' | 'ready' | 'unavailable'.
@@ -162,8 +162,11 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
 
   if (!host) return null;
 
+  // NO `zoom: density` on the surface below — a zoom'd ancestor promotes the <img> to a composite layer
+  // that Chrome paints clamped to sRGB (the "dull colours" bug). It's a full-bleed inset:0 overlay portaled
+  // outside the app's zoom, so native 1× is correct and keeps images full-gamut.
   return createPortal(
-    <div className="stg-fv" role="dialog" aria-modal="true" aria-label={`Preview of ${item.name}`} style={{ zoom: density }}>
+    <div className="stg-fv" role="dialog" aria-modal="true" aria-label={`Preview of ${item.name}`}>
       <header className="stg-fv__head">
         <div className="stg-fv__lead">
           <Button size="sm" variant="ghost" onClick={onClose} title={`Back to ${backLabel}`}>

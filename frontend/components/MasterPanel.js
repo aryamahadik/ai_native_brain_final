@@ -35,7 +35,7 @@ export const NAV_GROUPS = [
     { id: 'products',     label: 'Products',          icon: 'grid' },
     { id: 'initiatives',  label: 'Initiatives',       icon: 'star' },
     { id: 'launches',     label: 'Launches',          icon: 'rocket' },
-    { id: 'livechat',     label: 'Live chat',         icon: 'users' },
+    { id: 'livechat',     label: 'Live chat',         icon: 'users', badge: true },
     { id: 'pages',        label: 'Pages',             icon: 'file' },
     { id: 'calendar',     label: 'Calendar',          icon: 'calendar' },
   ] },
@@ -65,6 +65,7 @@ export default function MasterPanel({
   activeSection,
   onSectionChange,
   reviewCount = 0,
+  liveChatCount = 0,
   workspaces = [],
   activeWorkspaceId = null,
   user = null,
@@ -201,6 +202,10 @@ export default function MasterPanel({
             {!collapsed && <div className="nav-group__title">{group.title}</div>}
             {items.map((item) => {
               const active = activeSection === item.id;
+              // per-item unread: inbox uses reviewCount, livechat uses liveChatCount
+              const count = item.badge
+                ? (item.id === 'livechat' ? liveChatCount : reviewCount)
+                : 0;
               return (
                 <button
                   key={item.id}
@@ -213,13 +218,13 @@ export default function MasterPanel({
                   <span className="nav-item__icon">
                     <Icon name={item.icon} size={16} />
                     {/* collapsed rail — the count can't fit, so show a small accent dot instead */}
-                    {item.badge && reviewCount > 0 && collapsed && (
-                      <span className="nav-item__dot" aria-label={`${reviewCount} unread`} />
+                    {count > 0 && collapsed && (
+                      <span className="nav-item__dot" aria-label={`${count} unread`} />
                     )}
                   </span>
                   {!collapsed && <span className="nav-item__label">{item.label}</span>}
-                  {item.badge && reviewCount > 0 && !collapsed && (
-                    <span className="nav-item__badge">{reviewCount > 99 ? '99+' : reviewCount}</span>
+                  {count > 0 && !collapsed && (
+                    <span className="nav-item__badge">{count > 99 ? '99+' : count}</span>
                   )}
                 </button>
               );

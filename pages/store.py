@@ -920,6 +920,9 @@ def _shape_comment(r):
         "id": r.get("id"), "page_id": r.get("page_id"), "block_id": r.get("block_id") or "",
         "author": r.get("author") if isinstance(r.get("author"), dict) else {},
         "text": r.get("text") or "", "resolved": bool(r.get("resolved")),
+        # ANCHORED COMMENTS: the exact snippet of block text the comment is pinned to (Notion/Docs-style
+        # highlight anchor). Additive + schemaless; legacy comments with no field surface "".
+        "anchor_quote": r.get("anchor_quote") or "",
         "created_at": r.get("created_at"), "updated_at": r.get("updated_at"),
     }
 
@@ -952,7 +955,7 @@ def _comment_can_edit(page_row, comment_row):
     return bool(page_row) and _is_owner(page_row)
 
 
-def add_comment(pid, text, block_id="", target=None):
+def add_comment(pid, text, block_id="", quote="", target=None):
     target = ensure_schema(target)
     text = (text or "").strip()[:4000]
     if not text:
@@ -965,8 +968,11 @@ def add_comment(pid, text, block_id="", target=None):
     except Exception:
         pass
     now = _now()
+    # `anchor_quote` = the highlighted snippet the comment is pinned to (additive/schemaless; capped 600
+    # so the doc stays small — the block_id already carries WHICH block, this carries WHERE within it).
     doc = {"id": f"cm_{uuid.uuid4().hex[:12]}", "page_id": pid, "workspace_id": _active_workspace_id(),
-           "block_id": str(block_id or "")[:64], "author": _author(), "text": text, "resolved": False,
+           "block_id": str(block_id or "")[:64], "anchor_quote": str(quote or "")[:600],
+           "author": _author(), "text": text, "resolved": False,
            "created_at": now, "updated_at": now}
     try:
         _arcade(f"INSERT INTO {_COMMENTS} CONTENT :doc", {"doc": doc}, target, kind="command")

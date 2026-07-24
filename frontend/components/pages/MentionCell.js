@@ -7,7 +7,7 @@ import { useRef, useEffect, useState } from 'react';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import { renderInto, caretOffset, setCaret } from './mentionRender';
 
-export default function MentionCell({ value, onChange, className = '', placeholder = '' }) {
+export default function MentionCell({ value, onChange, className = '', style, placeholder = '' }) {
   const ref = useRef(null);
   const last = useRef(value || '');
   const [members, setMembers] = useState(cachedMembers());
@@ -43,7 +43,8 @@ export default function MentionCell({ value, onChange, className = '', placehold
 
   return (
     <>
-      <div ref={ref}  contentEditable suppressContentEditableWarning role="textbox"
+      <div ref={ref} contentEditable suppressContentEditableWarning role="textbox"
+        className={className} style={style}
         data-ph={placeholder} spellCheck
         onInput={onInput}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') setMention(null); }}
