@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import authApi from '@/lib/authApi';
+import { back as navBack } from '@/lib/navStack';
 import workspaceApi from '@/lib/workspaceApi';
 import codebaseApi from '@/lib/codebaseApi';
 import billingApi from '@/lib/billingApi';
@@ -193,7 +194,12 @@ export default function SettingsPage({
      the Settings-embedded contexts (and any future inline use) keep the original layout. */
   const railNav = (
     <nav className="set-rail" aria-label="Settings">
-      <button type="button" className="set-rail__back" onClick={() => onNavigate?.('dashboard')}>
+      {/* Back to WHERE YOU CAME FROM, not to a hardcoded Dashboard: opening Settings from Act and
+          closing it used to dump you on the Dashboard, losing your place. Walks the browser history
+          (lib/navStack) so it agrees with the browser's own Back; the old hardcoded jump survives as
+          the FALLBACK, for the case where Settings was opened directly by URL and there is no
+          previous in-app place. */}
+      <button type="button" className="set-rail__back" onClick={() => navBack(() => onNavigate?.('dashboard'))}>
         <Icon name="back" size={15} />
         <span>Back to app</span>
       </button>

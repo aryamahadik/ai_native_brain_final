@@ -229,6 +229,10 @@ export default function CreateTaskModal({
     <Modal
       open={open}
       onClose={onClose}
+      // item 4 — a shorter, curvier dialog. The base `.modal` forces min-height:400px and has NO
+      // max-height (a tall form runs off-screen with nothing to scroll); `.modal--act-create` drops
+      // the floor, caps the height to the viewport, gives the BODY the scroll, and rounds the corners.
+      className="modal--act-create"
       eyebrow={`ACT · NEW ${d.mode === 'bug' ? 'BUG' : parentId ? 'SUBTASK' : 'TASK'}`}
       title={d.mode === 'bug' ? 'File a bug' : parentId ? 'Create a subtask' : 'Create a task'}
       width={560}

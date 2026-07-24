@@ -46,7 +46,7 @@ import { cn } from "@/lib/utils";
 
 /* ── shared bits ─────────────────────────────────────────────────────────── */
 
-function hostOf(url?: string): string {
+export function hostOf(url?: string): string {
   if (!url) return "";
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -70,29 +70,49 @@ function friendlyReadError(err?: string): string {
   return "This page couldn't be read.";
 }
 
-// DuckDuckGo's icon service returns a clean square favicon; on failure we swap to a
-// muted globe tile so a broken domain never shows a broken-image glyph.
-function Favicon({ domain, size = 18 }: { domain: string; size?: number }) {
+// ONE favicon path for the whole chat: the same-origin relay at app/api/favicon/route.js.
+//
+// It replaced a DuckDuckGo hotlink whose fallback could never fire: measured,
+// icons.duckduckgo.com/ip3/<unknown>.ico answers 200 with a ZERO-BYTE text/plain body, so
+// `onError` never runs and the user sees a broken-image glyph. The relay answers a BODY-LESS
+// 404 on failure, which cannot decode, so onError is deterministic. Same-origin also means
+// the browser never talks to a third party — the server fetches once and caches for a week.
+//
+// Fallback is a monogram tile with a hue derived from the domain, not a globe: a Grok-style
+// grid of identical globes reads as broken, whereas a stable per-domain colour reads as a mark.
+export function Favicon({ domain, size = 18 }: { domain: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const px = `${size}px`;
   if (!domain || failed) {
+    const clean = (domain || "?").replace(/^www\./, "");
+    let h = 0;
+    for (let i = 0; i < clean.length; i += 1) h = (h * 31 + clean.charCodeAt(i)) >>> 0;
     return (
       <span
+        aria-hidden
         className="aui-ws-favicon aui-ws-favicon--fallback"
-        style={{ width: px, height: px }}
+        style={
+          {
+            width: px,
+            height: px,
+            fontSize: `${size * 0.55}px`,
+            "--mono-h": String(h % 360),
+          } as React.CSSProperties
+        }
       >
-        <GlobeIcon style={{ width: size * 0.62, height: size * 0.62 }} />
+        {clean.charAt(0).toUpperCase() || "?"}
       </span>
     );
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={`https://icons.duckduckgo.com/ip3/${domain}.ico`}
+      src={`/api/favicon?domain=${encodeURIComponent(domain)}`}
       alt=""
       width={size}
       height={size}
       loading="lazy"
+      referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className="aui-ws-favicon"
       style={{ width: px, height: px }}

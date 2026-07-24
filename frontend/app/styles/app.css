@@ -351,6 +351,25 @@
 .topbar__search svg{ left:13px; width:16px; height:16px; }
 @media (max-width:1200px){ .topbar__search{ width:260px; } }
 @media (max-width:900px){ .topbar__search{ width:190px; } }
+/* UNIVERSAL BACK — one control, every section. It walks the BROWSER's history (see lib/navStack),
+   so it goes wherever you actually came from instead of a per-page hardcoded parent, and it can
+   never disagree with the browser's own Back button. Hidden entirely when there is nowhere to go
+   back to (the first place after entering a workspace, or a hard-loaded deep link), so it never
+   offers a dead action. */
+.topbar__back{
+  display:inline-flex; align-items:center; gap:4px; flex:none; max-width:190px;
+  height:28px; padding:0 9px 0 6px; margin-left:-6px;
+  border:1px solid transparent; border-radius:var(--r-sm);
+  background:transparent; color:var(--text-2); font:inherit; font-size:var(--t-xs); cursor:pointer;
+  transition:background .12s, color .12s, border-color .12s;
+}
+.topbar__back:hover{ background:var(--fill); border-color:var(--hairline); color:var(--text-strong); }
+.topbar__back:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.topbar__back svg{ flex:none; color:var(--text-3); }
+.topbar__back:hover svg{ color:var(--text-2); }
+.topbar__back-t{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:900px){ .topbar__back-t{ display:none; } .topbar__back{ padding:0 6px; } }
+
 .crumb{ display:flex; align-items:center; gap:8px; min-width:0; flex:0 1 auto; overflow:hidden; font-size:var(--t-sm); color:var(--text-2); }
 .crumb b{ color:var(--text-strong); font-weight:500; }
 .crumb__link{ color:var(--text-2); text-decoration:none; cursor:pointer; border-radius:0; transition:color .12s ease; white-space:nowrap; }
@@ -374,7 +393,7 @@
   .topbar{ gap:8px; }
   .crumb{ gap:6px; font-size:var(--t-xs); }
   .topbar__back{ margin-left:4px !important; padding:4px 6px !important; }
-  .topbar__back-label{ display:none; }
+  .topbar__back-t{ display:none; }
   .cmd{ min-width:30px; width:30px; padding:0; justify-content:center; }
   .cmd span, .cmd kbd{ display:none; }
 }

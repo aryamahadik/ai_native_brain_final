@@ -257,9 +257,9 @@ def _text_detail(old, new):
     """
     o, n = _clip(old, 250), _clip(new, 250)
     if not n:
-        return f"cleared (was “{o}”)" if o else "cleared"
+        return f"“{o}” → " if o else "cleared"
     if not o:
-        return f"“{n}”"
+        return f" → “{n}”"
     return f"“{o}” → “{n}”"
 
 
@@ -267,6 +267,7 @@ def _text_detail(old, new):
 _TASK_FIELD_LABELS = [
     ("title", "title"), ("overview", "overview"), ("description", "description"),
     ("acceptance", "acceptance criteria"), ("tech", "technical notes"), ("flow", "type"),
+    ("priority", "priority"),
     ("due", "due date"), ("dev_hours", "estimate"), ("rationale", "rationale"),
 ]
 
@@ -279,8 +280,8 @@ def _diff_task_fields(before, after):
         old, new = before.get(key), after.get(key)
         if (old or "") == (new or ""):
             continue
-        if key in ("title", "flow", "due", "dev_hours"):
-            detail = f"{_clip(old) or '—'} → {_clip(new) or '—'}"
+        if key in ("title", "flow", "priority", "due", "dev_hours"):
+            detail = f"{_clip(old)} → {_clip(new)}"
         else:
             # long-form fields report the REAL text (see _text_detail), never a character count
             detail = _text_detail(old, new)
@@ -291,18 +292,90 @@ def _diff_task_fields(before, after):
         old_n = (before.get("assignee") or {}).get("name") or "Unassigned"
         new_n = (after.get("assignee") or {}).get("name") or "Unassigned"
         out.append(("act.task_assignee_changed", "Changed the assignee", f"{old_n} → {new_n}"))
+    # reporter is a person too (same shape as assignee) — compare identity, report display names
+    old_r = (before.get("reporter") or {}).get("id") or ""
+    new_r = (after.get("reporter") or {}).get("id") or ""
+    if old_r != new_r:
+        out.append(("act.task_reporter_changed", "Changed the reporter",
+                    f"{(before.get('reporter') or {}).get('name') or 'None'} → "
+                    f"{(after.get('reporter') or {}).get('name') or 'None'}"))
+    # labels is a LIST — _clip'ing it raw would journal a python repr, so render it as a joined tag line
+    old_l, new_l = list(before.get("labels") or []), list(after.get("labels") or [])
+    if old_l != new_l:
+        out.append(("act.task_labels_changed", "Updated the labels",
+                    f"{_clip(', '.join(old_l)) or 'none'} → {_clip(', '.join(new_l)) or 'none'}"))
     return out
 
 
 def _cascade(iid, meta):
-    """Re-stamp the read-only priority/label/version mirror onto every child task (initiative is source of truth)."""
+    """Re-stamp the read-only priority/label/version mirror onto every child task (initiative is source of truth).
+
+    EXCEPT priority on a task the user explicitly re-prioritised on its own ticket (`priority_overridden`).
+    The cascade is deliberate and stays intact for every task nobody has touched; without this opt-out a
+    per-ticket priority edit would be reverted by the next plan-settings save, which is exactly the kind of
+    silent-drop the whole fix is about. Same idiom as dev_hours_meta.overridden for the estimate."""
     for t in store.list_tasks(iid):
         changed = False
         for k in ("priority", "label", "version"):
+            if k == "priority" and t.get("priority_overridden"):
+                continue
             if t.get(k) != meta.get(k):
                 t[k] = meta.get(k); changed = True
         if changed:
             store.persist_task(t)
+
+
+# a sub-bug is always Tech (the standing guard in act_update_task + store.new_task_doc). It may be moved
+# onto a tech / bug / custom-tag board, but never onto the Non-tech or Design engine flow.
+_SUBBUG_FORBIDDEN_TYPES = {"nontech", "design"}
+
+
+def _stage_name(wf, sid):
+    """Human label of a state, read from the workflow that actually owns it (falls back to the act enum)."""
+    if wf and flows.wf_has_state(wf, sid):
+        return flows.wf_status_label(wf, sid)
+    return flows.STATUS_LABEL.get(sid, sid or "—")
+
+
+def _rebind_workflow(t, *, workflow_id="", flow=""):
+    """ITEM 9 — change WHICH workflow governs a task, and carry the task safely onto it.
+
+    Why both inputs: `workflow_resolve.task_workflow_id` binds by an explicit `workflow_id` FIRST, and the
+    cockpit stamps one onto every task on every read — so editing `flow` alone left the task pinned to the
+    OLD board and the type change did nothing visible. An explicit board pick wins; a bare flow change
+    re-resolves the active workflow of that tag.
+
+    Mutates `t` in place ONLY on success: workflow_id · flow (only when the target's tag is a real engine
+    flow — a custom-tag board keeps the engine flow it had) · status HEALED onto a state the new workflow
+    actually contains (heal_status preserves the cat band, so an In-Progress task lands in an active column
+    rather than being dumped back to the start, and is never stranded on a status its workflow lacks) ·
+    status_cat (the cat-only signal the scheduler/Gantt read).
+
+    Returns (ok, err, old_wf, new_wf)."""
+    iid = t.get("initiative_id") or ""
+    all_wfs, board = workflow_resolve.resolve_board(iid)
+    old_wid = workflow_resolve.task_workflow_id(t, board, all_wfs)
+    old_wf = (workflow_resolve.workflow_by_id(all_wfs, (t.get("workflow_id") or "").strip())
+              or workflow_resolve.workflow_by_id(board, old_wid))
+    if workflow_id:
+        new_wf = (workflow_resolve.workflow_by_id(board, workflow_id)
+                  or workflow_resolve.workflow_by_id(all_wfs, workflow_id))
+        if not new_wf:
+            return False, "unknown_workflow", old_wf, None
+    else:
+        new_wf = workflow_resolve.active_for_flow(board, flow) or flows.builtin_workflow(flow)
+    wtype = (new_wf.get("type") or "").lower()
+    if t.get("kind") == "subbug" and wtype in _SUBBUG_FORBIDDEN_TYPES:
+        return False, "subbug_is_tech", old_wf, None
+    t["workflow_id"] = str(new_wf.get("id") or "")[:40]
+    if wtype in store.FLOWS and t.get("kind") != "subbug":
+        t["flow"] = wtype
+    st = t.get("status") or ""
+    if st and "canceled" not in (t.get("cross_flags") or []):
+        t["status"] = workflow_resolve.heal_status(new_wf, st, old_wf)
+    _s = flows.wf_state(new_wf, t.get("status"))
+    t["status_cat"] = (_s.get("cat") if _s else None) or "todo"
+    return True, "", old_wf, new_wf
 
 
 # ── TECHNICAL task → code-analysis pipeline (grounded issues → locate code → finalize the task) ──────────
@@ -443,10 +516,6 @@ def _decompose_fallback(sol):
     h, hm = drafting._hours_meta("tech")
     return [{"title": f"Implement: {stmt[:140]}", "flow": "tech", "description": stmt[:300],
              "rationale": "Build the chosen solution.", "dev_hours": h, "dev_hours_meta": hm}]
-
-
-_DRAFT_NOTE = ("The AI analysed the investigation evidence and your chosen solution, and proposed these tasks. "
-               "Edit, add, or remove — technical tasks will analyse the codebase once you create them.")
 
 
 def _decompose_solution(it, sol):
@@ -1380,14 +1449,14 @@ def register(app):
         cache = meta.get("draft_cache") if isinstance(meta.get("draft_cache"), dict) else {}
         if cache.get("tasks") and cache.get("solution_id") == sid:     # same solution → serve the cached plan
             return {"ok": True, "tasks": cache["tasks"], "from_solution": sid,
-                    "source": cache.get("source") or "cache", "cached": True, "note": _DRAFT_NOTE}
+                    "source": cache.get("source") or "cache", "cached": True}
         tasks, source = _decompose_solution(it, sol)
         if meta:                                                       # cache it (Act is started → meta exists)
             try:
                 store.upsert_meta(iid, {"draft_cache": {"solution_id": sid, "tasks": tasks, "source": source}})
             except Exception as e:
                 print("[act] draft cache write failed:", e)
-        return {"ok": True, "tasks": tasks, "from_solution": sid, "source": source, "cached": False, "note": _DRAFT_NOTE}
+        return {"ok": True, "tasks": tasks, "from_solution": sid, "source": source, "cached": False}
 
     @app.get("/api/act/{iid}/tasks")
     def act_list_tasks(iid: str):
@@ -1601,9 +1670,13 @@ def register(app):
         # has to copy the fields it compares (a shallow ref would just compare a value to itself).
         _before = {k: t.get(k) for k, _ in _TASK_FIELD_LABELS}
         _before["assignee"] = dict(t.get("assignee") or {})
+        _before["reporter"] = dict(t.get("reporter") or {})
+        _before["labels"] = list(t.get("labels") or [])
         _before_atts = list(t.get("attachments") or [])
+        _before_status = t.get("status") or ""
         old_assignee = (t.get("assignee") or {}).get("id") or ""
-        # WHITELIST — priority/label/version are read-only cascades (never writable on a task)
+        # WHITELIST — `label`/`version` stay read-only cascade mirrors of the initiative (nothing in the
+        # ticket edits them). `priority` IS writable as an explicit per-ticket override (see below).
         if patch.get("title") is not None:
             t["title"] = patch["title"].strip()[:240]
         if patch.get("overview") is not None:
@@ -1617,10 +1690,31 @@ def register(app):
             t["acceptance"] = patch["acceptance"][:6000]
         if patch.get("tech") is not None:
             t["tech"] = patch["tech"][:8000]
-        if patch.get("flow") in store.FLOWS and t["kind"] != "subbug":
-            t["flow"] = patch["flow"]      # a sub-bug is always Tech
+        # WORKFLOW · type (ITEM 9) — an explicit board pick or a flow/type change re-binds the task onto
+        # that workflow AND heals its status onto a state the workflow actually contains. A rejected change
+        # (unknown workflow / a sub-bug pushed at a non-Tech flow) leaves the task untouched and reports a
+        # `note` rather than failing the whole save — the other fields in the same patch still land.
+        _wf_note = ""
+        _wf_old = _wf_new = None
+        _wid_in = str(patch.get("workflow_id") or "").strip()[:40]
+        _flow_in = patch["flow"] if patch.get("flow") in store.FLOWS else ""
+        if _wid_in or _flow_in:
+            _wf_ok, _wf_note, _wf_old, _wf_new = _rebind_workflow(
+                t, workflow_id=_wid_in, flow=_flow_in or (t.get("flow") or "tech"))
+            if not _wf_ok:
+                _wf_new = None
         if patch.get("assignee") is not None:
             t["assignee"] = store.norm_person(patch["assignee"])
+        if patch.get("reporter") is not None:
+            t["reporter"] = store.norm_person(patch["reporter"])
+        if patch.get("priority") in store.PRIORITIES:
+            # A per-ticket priority is an explicit OVERRIDE of the initiative cascade (act_set_meta →
+            # _cascade), not a hole in it: the flag opts THIS task out so a later plan-settings save stops
+            # reverting the edit. Every task nobody overrode still mirrors the initiative.
+            t["priority"] = patch["priority"]
+            t["priority_overridden"] = True
+        if isinstance(patch.get("labels"), list):
+            t["labels"] = store.norm_labels(patch["labels"])
         if patch.get("dev_hours") is not None:
             t["dev_hours"] = store._num(patch["dev_hours"], t.get("dev_hours") or 0)
             meta = (t.get("dev_hours_meta") or {})
@@ -1634,8 +1728,10 @@ def register(app):
             t["rationale"] = patch["rationale"][:600]
         if patch.get("position") is not None:
             t["position"] = patch["position"]
-        if patch.get("due") is not None:
-            t["due"] = patch["due"].strip()[:20]
+        # `in patch`, not `is not None`: the DatePicker's Clear sends an explicit null, and the old
+        # guard silently skipped it — the date was re-persisted while the UI reported it cleared.
+        if "due" in req.model_fields_set:
+            t["due"] = (patch.get("due") or "").strip()[:20]
         if isinstance(patch.get("attachments"), list):
             # ATTACHMENTS were missing from TaskIn entirely, so the drawer's save({attachments: […]})
             # was silently dropped by the whitelist and every upload vanished. Store only the fields
@@ -1662,6 +1758,16 @@ def register(app):
         # journal every field that actually changed onto the ticket's own history
         for _action, _title, _detail in _diff_task_fields(_before, t):
             _tlog(t, _action, _title, _detail)
+        if _wf_new is not None:
+            _oldn = (_wf_old or {}).get("name") or (_wf_old or {}).get("type") or "—"
+            _newn = _wf_new.get("name") or _wf_new.get("type") or "—"
+            if ((_wf_old or {}).get("id") or "") != (_wf_new.get("id") or ""):
+                _tlog(t, "act.task_workflow_changed", "Changed the workflow", f"{_oldn} → {_newn}")
+            # the heal is a REAL stage move (the old status may not exist on the new board) — say so,
+            # otherwise the ticket silently appears in a different column with no history entry.
+            if (t.get("status") or "") != _before_status:
+                _tlog(t, "act.task_status_healed", "Moved onto the new workflow's stage",
+                      f"{_stage_name(_wf_old, _before_status)} → {_stage_name(_wf_new, t.get('status'))}")
         _now_atts = list(t.get("attachments") or [])
         if len(_now_atts) != len(_before_atts):
             _old_names = [a.get("name") for a in _before_atts]
@@ -1672,7 +1778,9 @@ def register(app):
             else:
                 _removed = [n for n in _old_names if n not in _new_names] or ["a file"]
                 _tlog(t, "act.task_attachment_removed", "Removed an attachment", _clip(", ".join(map(str, _removed))))
-        return {"ok": True, "task": store.get_task(tid)}
+        # `note` is set only when a requested workflow change was refused (unknown_workflow /
+        # subbug_is_tech) — every other field in the same patch still saved.
+        return {"ok": True, "task": store.get_task(tid), "note": (_wf_note if _wf_new is None else "")}
 
     @app.delete("/api/act/tasks/{tid}")
     def act_delete_task(tid: str):

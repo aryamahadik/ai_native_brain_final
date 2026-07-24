@@ -446,6 +446,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [openId, setOpenId] = useState(null); // an open initiative DETAIL (master→detail)
   const [openTab, setOpenTab] = useState(null); // optional tab when opened via deep link (e.g. Launches → Measure)
   const [openTaskId, setOpenTaskId] = useState(null); // optional Act task to open (My tasks → Act ticket)
+  const [navSeq, setNavSeq] = useState(0);            // bumped on every inbound URL signal (see below)
   const [openSolutionId, setOpenSolutionId] = useState(null); // optional Decide solution (/initiative/:id/decide/:sid)
   const [openHypId, setOpenHypId] = useState(null); // optional Validate hypothesis (/initiative/:id/validate/:hid)
 
@@ -492,6 +493,11 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       setOpenId(deepLink.id);
       setOpenTab(deepLink.tab || null);
       setOpenTaskId(deepLink.taskId || null);
+      // Every inbound URL signal is a NEW navigation even when the ids are identical to the state
+      // we already hold (browser Back from /act/TASK-9 to /act delivers taskId=undefined ≡ null).
+      // The counter is what lets the detail view react to "the URL said so" rather than to a value
+      // change it may never see.
+      setNavSeq((n) => n + 1);
       setOpenSolutionId(deepLink.solutionId || null);
       setOpenHypId(deepLink.hypId || null);
       onDeepLinkConsumed?.();
@@ -674,6 +680,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         id={openId}
         initialTab={openTab}
         initialTaskId={openTaskId}
+        navSeq={navSeq}
         initialSolutionId={openSolutionId}
         initialHypId={openHypId}
         onSubPathChange={onSubChange}
@@ -1939,7 +1946,7 @@ const DETAIL_TABS = [
 const VALID_TABS = new Set(DETAIL_TABS);
 const safeTab = (t) => (t && VALID_TABS.has(t) ? t : "Overview");
 
-function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, initialSolutionId = null, initialHypId = null, onSubPathChange, can = () => true, onInitiativeUpdated }) {
+function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, initialSolutionId = null, initialHypId = null, navSeq = 0, onSubPathChange, can = () => true, onInitiativeUpdated }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
   const [tab, setTab] = useState(safeTab(initialTab)); // default to the Overview workspace pane (app2)
@@ -1953,7 +1960,14 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   const [nestedNav, setNestedNav] = useState(null);
   // The open leaf-entity id (task / solution / hypothesis) within the CURRENT tab, fed up from the
   // panes, so the shell can keep /initiative/:id/:tab/:entityId in the URL.
-  const [openEntityId, setOpenEntityId] = useState(null);
+  /* The open entity INSIDE the current tab (an Act ticket, a Decide solution, a Validate hypothesis).
+     Seeded from the inbound deep link so a hard-loaded /initiative/X/act/TASK-9 — and every browser
+     Back/Forward, which re-delivers the same prop — drives the SAME state the URL is written from. */
+  const [openEntityId, setOpenEntityId] = useState(initialTaskId || null);
+  /* Re-sync the open entity from the URL on every inbound navigation (Back / Forward / deep link).
+     Keyed on navSeq, not on the value, so a Back that clears the id closes the drawer even though
+     `initialTaskId` was already null. */
+  useEffect(() => { setOpenEntityId(initialTaskId || null); }, [navSeq]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Dynamic navigation to a hypothesis from another tab (e.g. Decide → Validate)
   const [dynamicInitHypId, setDynamicInitHypId] = useState(null);
   // Can the CURRENT user edit this initiative's workflow (generate/mark/decide/act/measure buttons)?
@@ -1961,13 +1975,15 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   // Members without it should not SEE those mutating buttons (they 403 on click).
   const canEdit = !!data?.is_owner || can("initiative.edit_any");
 
+  /* LOAD is keyed on the INITIATIVE ONLY. `initialTab` used to be a dependency, so a browser Back
+     that merely changed the sub-tab (/act → /validate) blanked `data`, tore down every pane and
+     refetched the whole initiative — the user saw skeletons for a navigation that needed no I/O. */
   useEffect(() => {
     let live = true;
     setData(null);
     setErr(null);
     setOpenCluster(null);
     setNestedNav(null);
-    setTab(safeTab(initialTab));
     getInitiative(id)
       .then((it) => {
         if (live) setData(it);
@@ -1978,7 +1994,12 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     return () => {
       live = false;
     };
-  }, [id, initialTab]);
+  }, [id]);
+
+  /* The tab follows the URL on its own — including a Back that only moves between tabs. navSeq
+     makes an inbound signal re-apply even when `initialTab` is unchanged (the same reason
+     openEntityId watches it), and no data is discarded. */
+  useEffect(() => { setTab(safeTab(initialTab)); }, [id, initialTab, navSeq]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const onTabChange = useCallback((nextTab) => {
     setNestedNav(null);
@@ -2166,7 +2187,13 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     data={data}
                     members={members}
                     search={search}
-                    selectedTaskId={initialTaskId}
+                    /* ONE source of truth for "which ticket is open". It used to be two: the URL was
+                       written from `openEntityId` (set by ActTab on a click) while the drawer was
+                       driven by `initialTaskId` (set ONLY from a deep link). A ticket opened by
+                       CLICKING therefore never appeared in `initialTaskId`, so a browser Back that
+                       cleared the id had nothing to clear — the URL went back to /act while the
+                       drawer stayed open. Feeding `openEntityId` back down closes that loop. */
+                    selectedTaskId={openEntityId}
                     onOpenTaskChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
                     canEdit={canEdit}

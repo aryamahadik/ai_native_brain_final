@@ -64,7 +64,14 @@ export async function createTasks(iid, rows) {
   return call(`/api/act/${encodeURIComponent(iid)}/tasks`, { method: 'POST', body: { tasks: rows } });
 }
 
-// Update a task (whitelist excludes priority/label/version — those cascade read-only from the initiative).
+// Update a task. Persisted keys: title · overview · description · acceptance · tech · flow ·
+// workflow_id · assignee · reporter · priority · labels · dev_hours · dev_hours_meta · cross_flags ·
+// rationale · position · due · attachments. (`label`/`version` stay read-only cascade mirrors of the
+// initiative; `priority` is writable and flags the task as overridden so the cascade stops re-stamping
+// it; `blocked_by` and `status` have their own endpoints — setBlockedBy / transitionTask.)
+// `workflow_id` (or a `flow` change) RE-BINDS the task's governing workflow and heals its status onto a
+// state that workflow contains — the response carries `note` when a change was refused
+// ('unknown_workflow' | 'subbug_is_tech'); every other field in the same patch still saves.
 export async function updateTask(tid, patch) {
   return call(`/api/act/tasks/${encodeURIComponent(tid)}`, { method: 'POST', body: patch });
 }

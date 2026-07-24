@@ -145,7 +145,10 @@ export default function ComposeView({
       : rt.e2ee ? 'Encrypted message'
         : ((rt.content || '').replace(/\s+/g, ' ').trim()
           || ((rt.attachments && rt.attachments.length) ? 'Attachment' : 'Message'));
-    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: body.slice(0, 160) };
+    // the quote clamps to ONE line in the UI and "Show more" expands it (QuotedText), so the full
+    // message has to travel with it — a 160-char cut made "more" reveal a truncated quote.
+    // Kept in step with ChatArea.js's replyPreview, which feeds the identical <MessageItem>.
+    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: body.slice(0, 1200) };
   };
 
   const grouped = groupMessages(messages);

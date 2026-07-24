@@ -16487,6 +16487,11 @@ def _webscrape_kg_tick(final=False, explicit=False):
     if sync.get("scrape_id") != sid:
         sync = _new_scrape_kg_sync(sid)
         _WEBSCRAPE["kg_sync"] = sync
+    # A user-cancelled ingest must not be resurrected by the next status poll (every poll ticks).
+    # `_new_scrape_kg_sync` above clears this for a NEW scrape id, so the next scrape is unaffected;
+    # `explicit=True` (the manual /api/webscrape/ingest route) deliberately overrides it.
+    if sync.get("cancelled") and not explicit:
+        return _scrape_kg_public_status()
     _read_scrape_kg_worker(sync)
 
     item_count = len(_webscrape_items())
@@ -16531,6 +16536,30 @@ def _webscrape_kg_tick(final=False, explicit=False):
     else:
         sync.update({"status": "error", "last_error": "Could not start the KG ingestion worker",
                      "updated_at": now_iso()})
+    return _scrape_kg_public_status()
+
+
+def _webscrape_kg_cancel():
+    """STOP MEANS STOP — including the KG-ingest worker the scrape spawned.
+
+    Pressing Stop used to call `_webscrape_kg_tick(final=True)`, which SCHEDULES one more full
+    ingest pass, so the scrape reported "stopped" while a `brain.ingest_scrape` subprocess kept
+    running (measured: 159 items still `phase=pipeline` 40s after Stop, with the panel still
+    showing work in progress). Nothing is lost by killing it: the rows already written stay, the
+    child dedups on a stable source hash so a later pass never double-inserts, and
+    `POST /api/webscrape/ingest` finishes the join on demand.
+    """
+    import signal as _signal
+    sync = _WEBSCRAPE.get("kg_sync") or {}
+    pid = sync.get("pid")
+    if pid:
+        try:
+            os.kill(int(pid), _signal.SIGTERM)
+        except Exception:                                             # noqa: BLE001 — already gone
+            pass
+    sync.update({"pid": None, "queued": False, "final_requested": False, "cancelled": True,
+                 "status": "stopped", "phase": "stopped", "updated_at": now_iso()})
+    _WEBSCRAPE["kg_sync"] = sync
     return _scrape_kg_public_status()
 
 
@@ -16986,6 +17015,33 @@ def _attach_scraper_log_capture(aws):
     aws.log._ui_buf = True
 
 
+_SCRAPE_TOPIC_STOP = {
+    "the", "a", "an", "and", "or", "of", "for", "in", "on", "to", "with", "best", "top", "new",
+    "reviews", "review", "public", "sources", "source", "data", "info", "about", "com", "www",
+    "scrape", "scraping", "search", "find", "latest", "online", "site", "sites", "page", "pages",
+}
+
+
+def _scrape_same_topic(a: str, b: str) -> bool:
+    """Is `a` the same SUBJECT as `b` (tolerating a rephrase), for the /search idempotency cache?
+
+    The cache exists because the model rephrases between calls ('jiffy.com shirts' →
+    'jiffy shirts public sources'), so exact-match is too strict — but ignoring the query entirely
+    let one topic's URLs answer another topic's search. Content-word overlap ≥ half the smaller
+    query is the middle ground: deterministic, no LLM, and it costs nothing.
+    """
+    def toks(s):
+        return {t for t in re.split(r"[^a-z0-9]+", (s or "").lower()) if len(t) > 2 and t not in _SCRAPE_TOPIC_STOP}
+    ta, tb = toks(a), toks(b)
+    if not ta or not tb:
+        return (a or "").strip().lower() == (b or "").strip().lower()
+    shared, smaller = len(ta & tb), min(len(ta), len(tb))
+    # Two shared words, not one: 'best crm software' and 'best project management software' overlap on
+    # 'software' alone and are not the same subject. Deliberately biased STRICT — a false positive serves
+    # the wrong topic's URLs silently, a false negative just costs one re-search.
+    return shared / smaller >= 0.5 and (shared >= 2 or smaller == 1)
+
+
 @app.post("/api/webscrape/search")
 async def webscrape_search(req: WebScrapeSearchReq, request: Request):
     """SEARCH ONLY — SearXNG over genre-aware variations → quality URL filter → classify into PUBLIC
@@ -17003,7 +17059,14 @@ async def webscrape_search(req: WebScrapeSearchReq, request: Request):
     # 'jiffy shirts public sources'), which would slip past an exact-query check and re-show the paid question
     # every turn. A NEW scrape request clears these results (the STEP-1 wizard), so this only caches WITHIN one
     # flow (search → confirm → start). The tool uses `cached` to NOT re-emit the paid Include/Skip question.
+    # …but it MUST still be the same TOPIC. The old condition never looked at the incoming `q` at all,
+    # so once any search was cached, a search for a completely different subject returned the previous
+    # one's URLs (measured: "best running shoes 2026" → jiffy.com seeds). The phase machine used to hide
+    # this by clearing state on a new scrape request; the assistant-ui config card calls /search directly
+    # and has no phase machine, so nothing cleared it. `_scrape_same_topic` keeps the rephrase tolerance
+    # this cache exists for while refusing a topic change.
     if (_scrape_owned_by_caller(request) and _WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
+            and _scrape_same_topic(q, _WEBSCRAPE.get("search_query") or "")
             and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
         return {"ok": True, "query": q, "cached": True,
                 "total": len(_WEBSCRAPE["public_urls"]) + len(_WEBSCRAPE.get("paid") or []),
@@ -17452,16 +17515,20 @@ def webscrape_stop(request: Request):
             pass
         _WEBSCRAPE["status"] = "stopped"
         _WEBSCRAPE["pid"] = None
-        _webscrape_kg_tick(final=True)
+        _webscrape_kg_cancel()
         _webscrape_persist()
         return {"ok": True, "kg_ingest": _scrape_kg_public_status()}
     aws.request_stop()
     t = _WEBSCRAPE.get("task")
     if t is not None and not t.done():
         t.cancel()
+    # the live KG bridge re-ticks on a timer — cancel it too, or it re-queues the ingest we just killed
+    w = _WEBSCRAPE.get("kg_task")
+    if w is not None and not w.done():
+        w.cancel()
     if _WEBSCRAPE["status"] == "running":
         _WEBSCRAPE["status"] = "stopped"
-    _webscrape_kg_tick(final=True)
+    _webscrape_kg_cancel()
     return {"ok": True, "kg_ingest": _scrape_kg_public_status()}
 
 

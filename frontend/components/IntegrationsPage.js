@@ -4,6 +4,7 @@ import { getIntegrations, runBrain, getBrainStatus, getBrainTrace } from '@/lib/
 import IntegrationConnect from './integrations/IntegrationConnect';
 import { Button, Chip, Spinner, BrandLogo, Icon } from '@/components/atmos-ui';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
+import { back as navBack } from '@/lib/navStack';
 
 function fmt(n) {
   if (n == null) return '…';
@@ -181,7 +182,8 @@ function BrainRun({ onExit }) {
             </p>
           </div>
           <div className="row gap2">
-            <Button variant="ghost" icon="chevLeft" onClick={onExit}>Integrations</Button>
+            {/* history first (wherever you came from), the old hardcoded tab flip as the fallback */}
+            <Button variant="ghost" icon="chevLeft" onClick={() => navBack(onExit)}>Integrations</Button>
             <div className="col gap1" style={{ alignItems: 'flex-end' }}>
               <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
                 {running ? 'Running…' : 'Run AI Brain'}

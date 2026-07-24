@@ -177,8 +177,9 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
             onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } },
           }
           : {})}>
-        {/* a FILE signal leads with the file's own content (its extracted text — an initiative
-            file keeps no bytes); every other source keeps its kind icon. */}
+        {/* a FILE signal leads with the file itself, typeset from the text the signal carries
+            (an initiative file keeps no bytes, so there is nothing to rasterize); every other
+            source keeps its kind icon. No text → the type glyph. */}
         <span className="iv-rc__lead" aria-hidden="true">
           {a.source === 'file'
             ? <FileThumb size={22} it={toFileItem({ name: a.label || 'File' },

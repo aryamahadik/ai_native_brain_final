@@ -19,6 +19,9 @@ import {
   ToolGroupRoot,
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
+import { ScrapeConfigCard, ScrapeConfigDock } from "@/components/assistant-ui/scrape-config-card";
+import { MessageSources } from "@/components/assistant-ui/message-sources";
+import { SidePanel } from "@/components/assistant-ui/side-panel";
 import {
   ThreadList,
   ThreadListItems,
@@ -123,6 +126,11 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
       return ["group-chainOfThought", "group-investigation"];
     if (name === "web_search" || name === "read_web_page")
       return ["group-chainOfThought", "group-web"];
+    // The scrape wizard is an INTERACTIVE form — it must never be buried inside the
+    // collapsed "N tool calls" group (which is closed by default). Ungrouped = full width.
+    // NOTE: `display:"standalone"` does NOT achieve this here — that flag is read by
+    // groupPartByType, which this app replaced with cotGroupBy.
+    if (name === "web_scrape_config") return [];
     return ["group-chainOfThought", "group-tool"];
   }
   return [];
@@ -130,7 +138,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 // Stable fingerprint so <GroupedParts> memoizes the group tree on [parts, key].
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v2-investigation";
+] = "atmos-cot-groupby-v3-scrape-config";
 
 const Logo: FC = () => {
   return (
@@ -297,6 +305,12 @@ const WebToolUIs: FC = () => {
     render: InvestigationStepCard,
     display: "standalone",
   });
+  // the AI-web-scraping config wizard (asks pages + intensity, then starts the scrape)
+  useAssistantToolUI({
+    toolName: "web_scrape_config",
+    render: ScrapeConfigCard,
+    display: "standalone",
+  });
   return null;
 };
 
@@ -351,6 +365,10 @@ const Thread: FC = () => {
           )}
         >
           <ThreadScrollToBottom />
+          {/* An open question docks ON the composer (Claude Code / Codex put the thing you
+              must answer against the input, not up the transcript where a streaming reply
+              scrolls it away). Above <Composer /> so it reads as one control. */}
+          <ScrapeConfigDock />
           <Composer />
           <AuiIf condition={isNewChatView}>
             <div className="aui-thread-welcome-suggestions-shell min-h-19">
@@ -937,11 +955,20 @@ const AssistantMessage: FC = () => {
                 return <AssistantWorkingIndicator />;
               case "data":
                 return part.dataRendererUI;
+              case "source":
+                // Individual source parts render NOTHING here — they are aggregated once by
+                // <MessageSources/> below. Explicit (rather than falling to `default`) so a
+                // future default: change cannot silently start rendering raw source nodes.
+                // Do NOT render `children` in this case — a leaf part throws if you do.
+                return null;
               default:
                 return null;
             }
           }}
         </MessagePrimitive.GroupedParts>
+        {/* the Grok-style favicon stack + "N sources" chip, after the timeline AND the
+            answer text (both live inside GroupedParts), before the error + action bar */}
+        <MessageSources />
         <MessageError />
       </div>
 
@@ -1135,6 +1162,14 @@ export const Base: FC = () => {
             <Thread />
           </main>
         </div>
+      </div>
+      {/* The right rail (live scrape detail · source detail). A sibling of the thread
+          column, so that column SHRINKS instead of being overlapped — it is flex-1 with
+          overflow-hidden, which zeroes its min-width:auto — and the composer re-centres
+          itself for free (it is mx-auto within its own max-width). Hidden below lg so a
+          narrow viewport keeps the full thread width. */}
+      <div className="hidden p-2 pl-0 lg:block">
+        <SidePanel />
       </div>
     </div>
   );

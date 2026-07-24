@@ -16,8 +16,8 @@
    RIGHT (.tkt-side, sticky): .tkt-props "Details" with .tkt-prop rows —
      Stage · Assignee (inline fit-ranked PeoplePicker) · Reporter ·
      Workflow · type · Priority · Estimate · Due · Blocked by · Labels —
-     then the DEVELOPMENT rail (tech tasks) and a "Move to <next>" primary
-     button + "Cancel task".
+     then the DEVELOPMENT rail (tech tasks) and Cancel / Delete. Stage is the ONE
+     control that moves a ticket — there is no separate "Move to <next>" button.
 
    Every control is wired to actApi: Stage/Move → transitionTask; Assignee →
    updateTask({assignee}); Estimate/Due/Labels → updateTask; Blocked by →
@@ -36,10 +36,12 @@ import { Ic } from './icons';
 import api from '@/lib/actApi';
 import {
   FLOW_META, FLOW_COLUMNS, STATUS_LABEL, PRIORITY_META, ActAvatar,
-  isClosed, childrenOf, fmtDateTime,
+  isClosed, childrenOf, fmtDate, fmtDateTime,
   wfColumns, wfAutoStates, wfNext, wfLabel, wfDoneStates,
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
+import { back as navBack, previousEntry as navPrevious, useNavStack } from '@/lib/navStack';
+import RichText from './RichText';
 import { uploadWithProgress, storageDownloadUrl } from '@/lib/storageApi';
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
@@ -69,8 +71,51 @@ const AUTO = { tech: new Set(['in_progress', 'in_review', 'merged']) };
 /* label pool offered by the ticket rail's Labels dropdown. */
 const LABEL_POOL = ['checkout', 'caching', 'mobile', 'billing', 'infra', 'copy', 'a11y', 'perf', 'telemetry'];
 
-/* a task is "techy" (shows TECHNICAL DETAILS + the dev box) when it's tech-flow. */
+/* the server's refusal codes for a workflow re-bind, in words a PM can act on. */
+const WF_NOTE = {
+  unknown_workflow: 'That workflow is no longer available on this product.',
+  subbug_is_tech: 'A bug stays on an engineering workflow — it can’t move to Non-tech or Design.',
+};
+
+/* a task is "techy" (owns the git → PR → merge → Sentry pipeline) when it's tech ENGINE flow. */
 const isTechy = (t) => t.flow === 'tech';
+
+/* ── PER-WORKFLOW TICKET LAYOUT ────────────────────────────────────────────────────────────────
+   A ticket is not one fixed form: which sections it shows is a property of the WORKFLOW governing
+   it, so switching "Workflow · type" in the Details rail re-shapes the page (item 9). Keyed on the
+   workflow's binding TAG (`type`) — the same key act/workflow_resolve binds tasks with — so a
+   renamed built-in ("Content") or a product-authored workflow still resolves.
+
+   `notes` re-LABELS the one free-form notes field the backend already persists (`tech`, 8000 chars):
+   the same column reads as Technical details on an engineering ticket, Steps to reproduce on a bug,
+   Design notes on a design ticket. No new backend field, no migration, nothing silently dropped —
+   and the label change is journaled by the existing "technical notes" diff entry.
+   `dev` additionally requires the tech ENGINE flow, because the Development panel is driven by
+   git/Sentry data that only exists for it. */
+const TICKET_LAYOUT = {
+  tech: {
+    acceptance: 'ACCEPTANCE CRITERIA', acceptancePh: 'When is this done? List the criteria…',
+    notes: 'TECHNICAL DETAILS', notesPh: 'Approach, design notes, risks…', dev: true,
+  },
+  design: {
+    acceptance: 'DESIGN ACCEPTANCE', acceptancePh: 'What must the final design satisfy? States, a11y, responsive…',
+    notes: 'DESIGN NOTES', notesPh: 'Flows, states, handoff links, references…', dev: false,
+  },
+  bug: {
+    acceptance: 'FIX VERIFICATION', acceptancePh: 'How do we prove it is fixed? The check that must pass…',
+    notes: 'STEPS TO REPRODUCE', notesPh: '1. … 2. … — then expected vs actual', dev: true,
+  },
+  nontech: {
+    acceptance: 'ACCEPTANCE CRITERIA', acceptancePh: 'When is this done? List the criteria…',
+    notes: '', dev: false,
+  },
+  custom: {
+    acceptance: 'ACCEPTANCE CRITERIA', acceptancePh: 'When is this done? List the criteria…',
+    notes: 'NOTES', notesPh: 'Anything the team needs on this ticket…', dev: false,
+  },
+};
+const layoutFor = (wf, t) => TICKET_LAYOUT[String((wf && wf.type) || t.flow || '').toLowerCase()]
+  || TICKET_LAYOUT.custom;
 // The backend uses comments only as an idempotent replacement boundary. They are implementation metadata, not
 // task prose, so never make the user edit or even see them in the description editor.
 const descriptionForEditor = (value) => String(value || '')
@@ -78,7 +123,7 @@ const descriptionForEditor = (value) => String(value || '')
   .trim();
 
 /* --------------------------------------------------------------------------- */
-export default function TaskDrawer({ iid, task, tasks, members, workflow, workflows, onClose, onOpen, onChanged }) {
+export default function TaskDrawer({ iid, task, tasks, members, workflow, workflows, backTo = null, onClose, onOpen, onChanged }) {
   const t = task;
   const wf = workflow || null;   // the WORKFLOW governing this task (its states = the stage ladder)
   const fm = FLOW_META[t.flow] || FLOW_META.tech;
@@ -93,6 +138,8 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
   const canceled = (t.cross_flags || []).includes('canceled');
   const done = isDoneState(t.status);
   const techy = isTechy(t);
+  const lay = layoutFor(wf, t);                       // which sections THIS workflow's ticket shows
+  const showDev = lay.dev && techy;                   // the git/Sentry panel needs the tech engine flow
   const kids = childrenOf(t.id, tasks);
   const subDone = kids.filter(isClosed).length;
   const wfName = wf ? wf.name : fm.label;
@@ -179,10 +226,16 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [iid, t.id, (members || []).length]);
 
-  /* ---- persistence helper — best-effort updateTask, reload on success -------- */
+  /* ---- persistence helper — best-effort updateTask, reload on success --------
+     A REFUSED workflow re-bind still comes back `ok:true` (by design — every other field in the same
+     patch did save), so `note` is the ONLY signal that the change didn't take. Surfacing it is what
+     stops the Workflow row silently snapping back to its old value with no explanation. */
   const save = useCallback(async (patch) => {
-    try { await api.updateTask(t.id, patch); onChanged(); }
-    catch (e) { toast(e.message); }
+    try {
+      const r = await api.updateTask(t.id, patch);
+      if (r && r.note) toast(WF_NOTE[r.note] || 'That change could not be applied.', { kind: 'warn' });
+      onChanged();
+    } catch (e) { toast(e.message); }
   }, [t.id, onChanged]);
 
   /* ---- stage / transition ----------------------------------------------------
@@ -194,11 +247,17 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
       const ok = await confirmDialog('Cancel this task?', { confirmLabel: 'Cancel task', danger: true });
       if (!ok) return;
     }
+    // MOVING STRAIGHT TO DONE IS HONOURED DIRECTLY — no confirmation (item 12). Marking a ticket done
+    // is an explicit statement that the work is finished; the branch → merge → verify ceremony is the
+    // AUTOMATED path, not a gate to argue with the person telling the board. `direct` only skips the
+    // workflow's legality check server-side — its REAL guards (an open child bug, cancelation) still
+    // apply and still surface as a toast. Same rule as dropping a card on the board's Done column.
+    const direct = force || isDoneState(to);
     try {
-      const r = await api.transitionTask(t.id, to, force);
+      const r = await api.transitionTask(t.id, to, direct);
       if (!r.ok) {
         const illegal = (r.events || []).some((e) => e.kind === 'illegal');
-        if (illegal && !force) {
+        if (illegal && !direct) {
           const ok = await confirmDialog(`Skip the normal flow and move this task straight to “${stLabel(to)}”? (bypasses branch / merge / verification)`, { confirmLabel: `Skip → ${stLabel(to)}` });
           if (ok) return move(to, true);
           return;
@@ -309,12 +368,36 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
   /* attachments — grounded in t.attachments (no invented producer). */
   const attachments = t.attachments || [];
 
+  /* BACK (item 13) — the previous place, never a hardcoded one.
+     `backTo` is the ticket UNDERNEATH this one in Act's own stack (ActTab owns it), so the label
+     tells the truth before the button is pressed: the parent ticket you drilled in from, else the
+     board. Navigation prefers the BROWSER's Back when its previous entry is that same place — then
+     this button and the browser's own Back are one action and can never disagree — and falls back
+     to popping Act's stack when it isn't (a ticket deep-linked from My tasks, a hard load). */
+  useNavStack();                                   // re-render when the stack moves (label freshness)
+  const backLabel = backTo ? (backTo.human_id || backTo.task_ref || 'Parent') : 'Board';
+  const goBack = () => {
+    const prev = navPrevious();
+    const wantSub = backTo ? `act/${backTo.id}` : 'act';
+    if (prev && prev.section === 'initiatives' && prev.detailId === iid && String(prev.sub || '') === wantSub) {
+      navBack(onClose); return;
+    }
+    onClose();
+  };
+
   return (
     <div className="tkt fade-in">
       {/* ---- top bar / breadcrumb ---- */}
       <div className="tkt-bar">
-        <button className="btn btn--sm btn--ghost" onClick={onClose} style={{ paddingLeft: 6 }}>
-          <Icon name="chevLeft" size={14} />Board
+        {/* BACK = wherever you actually came from (item 13). It walks the BROWSER history, so the
+            in-app button and the browser's own Back are literally the same action and can never
+            disagree: a sub-ticket opened from its parent returns to that parent, a ticket opened
+            from the board returns to the board. `onClose` (pop Act's own stack → board) is the
+            FALLBACK, used only when there is no previous in-app entry — i.e. this ticket URL was
+            hard-loaded — which is exactly when "Board" is the right answer. */}
+        <button className="btn btn--sm btn--ghost" onClick={goBack} style={{ paddingLeft: 6 }}
+          title={`Back to ${backLabel}`}>
+          <Icon name="chevLeft" size={14} />{backLabel}
         </button>
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{t.human_id || t.task_ref}</span>
         {t.kind === 'subbug' && (
@@ -341,7 +424,9 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
         onBlur={() => commit('title', title.trim() || t.title, t.title)}
         onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
 
-      <div className="tkt-grid" style={{ gridTemplateColumns: 'minmax(0,1fr) 320px' }}>
+      {/* the rail's width lives in act.css (.tkt-grid) so one place owns it and the responsive
+          stack below 1080px keeps working — an inline override here silently beat both. */}
+      <div className="tkt-grid">
         {/* ============================ LEFT · main ============================ */}
         <div className="tkt-main">
           {openBlockers.length > 0 && (
@@ -368,13 +453,17 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
             <RichSec eyebrow="DESCRIPTION" value={desc} onChange={setDesc}
               onBlur={() => commit('description', desc, descriptionForEditor(t.description))}
               placeholder="Add a description — context, goal, acceptance…" />
-            <RichSec eyebrow="ACCEPTANCE CRITERIA" value={acceptance} onChange={setAcceptance}
+            <RichSec eyebrow={lay.acceptance} value={acceptance} onChange={setAcceptance}
               onBlur={() => commit('acceptance', acceptance, t.acceptance)}
-              placeholder="When is this done? List the criteria…" />
-            {techy && (
-              <RichSec eyebrow="TECHNICAL DETAILS" value={tech} onChange={setTech}
+              placeholder={lay.acceptancePh} />
+            {/* the 4th prose section is the WORKFLOW's — Technical details / Steps to reproduce /
+                Design notes / Notes, or nothing at all on a non-tech ticket (item 9). One backend
+                field (`tech`), relabelled per workflow: switching the workflow re-shapes the page
+                without moving or dropping a single stored value. */}
+            {lay.notes && (
+              <RichSec eyebrow={lay.notes} value={tech} onChange={setTech}
                 onBlur={() => commit('tech', tech, t.tech)}
-                placeholder="Approach, design notes, risks…" />
+                placeholder={lay.notesPh} />
             )}
 
             {techy && <CodeAnalysisPanel analysis={(analysisTask || t).code_analysis || {}} />}
@@ -416,139 +505,146 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
 
         {/* ============================ RIGHT · rail ============================ */}
         <aside className="tkt-side">
+          {/* DETAILS — grouped, not a 9-row table. The old flat list with a hairline under every row
+              read as a spreadsheet; four small groups (state · people · planning · links) let the eye
+              land on the field it wants. Each value is ONE full-width control, so the click target is
+              the whole row and every value starts on the same line. */}
           <div className="tkt-props">
-            <div className="tkt-props__h">Details</div>
+            <div className="tkt-props__h"><Ic k="layers" size={12} />Details</div>
 
-            {/* Stage — per-flow ladder via Menu → transitionTask */}
-            <Prop icon="check" label="Stage" value={
-              <button className="tkt-edit" onClick={(e) => stageMenu(e.currentTarget)}>
-                <span className="spill__dot" style={{ background: canceled ? 'var(--text-3)' : done ? 'var(--success)' : fm.color }} />
-                {canceled ? 'Canceled' : stLabel(t.status)}<Icon name="chevDown" size={11} />
-              </button>
-            } />
+            <div className="tkt-props__grp">
+              {/* Stage — the workflow's ladder via Menu → transitionTask */}
+              <Prop icon="check" label="Stage" value={
+                <button className="tkt-edit" onClick={(e) => stageMenu(e.currentTarget)}>
+                  <span className="tkt-pill" style={{ ['--pc']: canceled ? 'var(--text-3)' : done ? 'var(--success)' : fm.color }}>
+                    <span className="tkt-pill__dot" />{canceled ? 'Canceled' : stLabel(t.status)}
+                  </span>
+                  <Icon name="chevDown" size={11} />
+                </button>
+              } />
 
-            {/* Assignee — clean searchable member dropdown (floating) */}
-            <Prop icon="user" label="Assignee" value={
-              <button className="tkt-edit" onClick={(e) => assignMenu(e.currentTarget)}>
-                {t.assignee?.id
-                  ? <><ActAvatar person={t.assignee} size={18} /> <span>{(t.assignee.name || '').split(' ')[0]}</span></>
-                  : <span className="faint">Unassigned</span>}
-                <Icon name="chevDown" size={11} />
-              </button>
-            } />
+              {/* Workflow — swapping it re-binds the ticket AND re-shapes this page (item 9) */}
+              <Prop icon="layers" label="Workflow" value={
+                <button className="tkt-edit" disabled={!wf || !workflows || workflows.length < 2}
+                  title={workflows && workflows.length > 1 ? 'Move this ticket to another workflow' : 'The only workflow on this product'}
+                  onClick={(e) => {
+                    if (!wf || !workflows || workflows.length < 2) return;
+                    openMenu(e.currentTarget, workflows.map((w) => ({
+                      label: w.name || w.type || 'Workflow',
+                      sub: w.type,
+                      dot: w.active ? 'var(--success)' : 'var(--text-3)',
+                      selected: (wf.id || wf.type) === (w.id || w.type),
+                      onClick: () => save({ workflow_id: w.id }),
+                    })));
+                  }}>
+                  <span className="tchip" style={{ ['--tc']: fm.color }}>{fm.short || fm.label}</span>
+                  <span className="tkt-edit__t">{wfName}</span>
+                  {workflows && workflows.length > 1 && <Icon name="chevDown" size={11} />}
+                </button>
+              } />
 
-            {/* Reporter — FIXED (the creator); read-only. The reporter assigns the per-task Assignee above. */}
-            <Prop icon="edit" label="Reporter" value={
-              t.reporter?.id || t.reporter?.name
-                ? <span className="row gap2"><ActAvatar person={t.reporter} size={18} /> <span>{(t.reporter.name || '').split(' ')[0]}</span></span>
-                : <span className="faint">—</span>
-            } />
+              {/* Priority — read-only here (it cascades from the initiative's plan settings) */}
+              <Prop icon="flag" label="Priority" value={
+                <span className="tkt-edit tkt-edit--ro" title={priTitle}>
+                  <span className="tkt-pill" style={{ ['--pc']: pm.color }}>
+                    <span className="tkt-pill__dot" />{pm.label}
+                  </span>
+                </span>
+              } />
+            </div>
 
-            {/* Workflow · type — editable via menu (swap between workflows) */}
-            <Prop icon="layers" label="Workflow · type" value={
-              <button className="tkt-edit" onClick={(e) => {
-                if (!wf || !workflows || workflows.length < 2) return;
-                openMenu(e.currentTarget, workflows.map((w) => ({
-                  label: w.name || w.type || 'Workflow',
-                  sub: w.type,
-                  dot: w.active ? 'var(--success)' : 'var(--text-3)',
-                  selected: (wf.id || wf.type) === (w.id || w.type),
-                  onClick: () => save({ workflow_id: w.id }),
-                })));
-              }}>
-                <span className="tchip" style={{ ['--tc']: fm.color }}>{fm.label}</span>
-                <span style={{ fontSize: 'var(--t-sm)' }}>{wfName}</span>
-                {workflows && workflows.length > 1 && <Icon name="chevDown" size={11} />}
-              </button>
-            } />
+            <div className="tkt-props__grp">
+              {/* Assignee — searchable, AI fit-ranked member dropdown */}
+              <Prop icon="user" label="Assignee" value={
+                <button className="tkt-edit" onClick={(e) => assignMenu(e.currentTarget)}>
+                  {t.assignee?.id
+                    ? <><ActAvatar person={t.assignee} size={20} /><span className="tkt-edit__t">{t.assignee.name || t.assignee.email}</span></>
+                    : <><span className="tkt-edit__ph"><Icon name="user" size={12} /></span><span className="tkt-edit__t faint">Unassigned</span></>}
+                  <Icon name="chevDown" size={11} />
+                </button>
+              } />
 
-            {/* Priority — read-only (inherited from the initiative) */}
-            <Prop icon="flag" label="Priority" value={
-              <span className="row gap1" title={priTitle}>
-                <span className="prio__dot" style={{ background: pm.color }} />{pm.label}
-              </span>
-            } />
+              {/* Reporter — the creator; read-only (the reporter assigns the Assignee above) */}
+              <Prop icon="edit" label="Reporter" value={
+                <span className="tkt-edit tkt-edit--ro">
+                  {t.reporter?.id || t.reporter?.name
+                    ? <><ActAvatar person={t.reporter} size={20} /><span className="tkt-edit__t">{t.reporter.name || t.reporter.email}</span></>
+                    : <span className="tkt-edit__t faint">Not recorded</span>}
+                </span>
+              } />
+            </div>
 
-            {/* Estimate — inline input → updateTask({dev_hours}) */}
-            <Prop icon="clock" label="Estimate" value={
-              <span className="row gap1">
-                <input className="tkt-input" value={est} style={{ width: 54 }}
-                  onChange={(e) => setEst(e.target.value.replace(/[^0-9]/g, ''))}
-                  onBlur={() => { if (Number(est) !== t.dev_hours) save({ dev_hours: Number(est) || 0 }); }}
-                  onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />h
-              </span>
-            } />
+            <div className="tkt-props__grp">
+              {/* Estimate — inline field → updateTask({dev_hours}) */}
+              <Prop icon="clock" label="Estimate" value={
+                <span className="tkt-num">
+                  <input className="tkt-num__in" value={est} inputMode="numeric" aria-label="Estimate in hours"
+                    onChange={(e) => setEst(e.target.value.replace(/[^0-9]/g, ''))}
+                    onBlur={() => { if (Number(est) !== t.dev_hours) save({ dev_hours: Number(est) || 0 }); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
+                  <span className="tkt-num__u">hours</span>
+                </span>
+              } />
 
-            {/* Due — DatePicker → updateTask({due}) */}
-            <Prop icon="calendar" label="Due" value={
-              <button className="tkt-edit" onClick={(e) => dueBtn(e.currentTarget)}>
-                {t.due ? <span>{t.due}</span> : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Add date</span>}
-                <Icon name="chevDown" size={11} />
-              </button>
-            } />
+              {/* Due — DatePicker → updateTask({due}) */}
+              <Prop icon="calendar" label="Due" value={
+                <button className="tkt-edit" onClick={(e) => dueBtn(e.currentTarget)}>
+                  {t.due
+                    ? <span className="tkt-edit__t">{fmtDate(t.due) || t.due}</span>
+                    : <span className="tkt-edit__t faint">Add a date</span>}
+                  <Icon name="chevDown" size={11} />
+                </button>
+              } />
+            </div>
 
-            {/* Blocked by — Menu → setBlockedBy */}
-            <Prop icon="link" label="Blocked by" value={
-              <button className="tkt-edit" onClick={(e) => blockMenu(e.currentTarget)}>
-                {blockedIds.length
-                  ? blockedIds.map((id) => {
-                      const b = tasks.find((x) => x.id === id) || {};
-                      return <span key={id} className="chip chip--mono">{b.human_id || b.task_ref || id.slice(-5)}</span>;
-                    })
-                  : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>None</span>}
-                <Icon name="chevDown" size={11} />
-              </button>
-            } />
+            <div className="tkt-props__grp">
+              {/* Blocked by — Menu → setBlockedBy */}
+              <Prop icon="link" label="Blocked by" value={
+                <button className="tkt-edit" onClick={(e) => blockMenu(e.currentTarget)}>
+                  <span className="tkt-edit__chips">
+                    {blockedIds.length
+                      ? blockedIds.map((id) => {
+                          const b = tasks.find((x) => x.id === id) || {};
+                          return <span key={id} className="chip chip--mono">{b.human_id || b.task_ref || id.slice(-5)}</span>;
+                        })
+                      : <span className="tkt-edit__t faint">Nothing</span>}
+                  </span>
+                  <Icon name="chevDown" size={11} />
+                </button>
+              } />
 
-            {/* Labels — Menu (toggle) → updateTask({labels}) */}
-            <Prop icon="star" label="Labels" value={
-              <button className="tkt-edit" onClick={(e) => labelMenu(e.currentTarget)}>
-                {labels.length
-                  ? labels.map((l) => <span key={l} className="lbl">{l}</span>)
-                  : <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>Add</span>}
-                <Icon name="chevDown" size={11} />
-              </button>
-            } />
+              {/* Labels — Menu (toggle) → updateTask({labels}) */}
+              <Prop icon="star" label="Labels" value={
+                <button className="tkt-edit" onClick={(e) => labelMenu(e.currentTarget)}>
+                  <span className="tkt-edit__chips">
+                    {labels.length
+                      ? labels.map((l) => <span key={l} className="lbl">{l}</span>)
+                      : <span className="tkt-edit__t faint">Add a label</span>}
+                  </span>
+                  <Icon name="chevDown" size={11} />
+                </button>
+              } />
+            </div>
           </div>
 
-          {/* DEV BOX — tech tasks only: the branch→PR→merge→verify→done pipeline + the REAL Sentry gate. */}
-          {techy && !canceled && <DevPanel t={t} tasks={tasks} onOpen={onOpen} onSkip={() => move('done')}
-            onMove={move} statusMoves={legal.filter((s) => s !== 'canceled' && s !== t.status).map((s) => ({ to: s, label: stLabel(s) }))}
+          {/* DEV BOX — the git → PR → merge → verify → done pipeline + the REAL Sentry gate. Shown when
+              the governing workflow calls for it AND the task is on the tech engine flow (the only one
+              that has git/Sentry data behind it). */}
+          {showDev && !canceled && <DevPanel t={t} tasks={tasks} onOpen={onOpen} onSkip={() => move('done')}
             onChanged={onChanged} />}
 
-          {/* rail actions — Cancel / Reopen + Delete. For a TECH task the DEVELOPMENT panel above is the
-              single source of forward progression (Create branch → Merge → gate) — so the redundant/
-              confusing "Move to <next>" / "Advance…" status dropdown is hidden here (it duplicated the
-              Merge → main button). Non-tech / design flows (which have no Development panel) keep it. */}
+          {/* rail actions — Cancel / Reopen + Delete.
+              The "Move to <next>" / "Advance…" button that used to sit here is GONE (item 7): it was a
+              third way to do what the Details rail's Stage row and the board's own status control
+              already do, directly above and beside it. One control per job — Stage moves the ticket. */}
           <div className="tkt-acts">
-            {!canceled && !techy && (() => {
-              const nexts = legal.filter((s) => s !== 'canceled');
-              if (nexts.length === 1) {
-                return (
-                  <button className="btn btn--sm btn--primary" style={{ justifyContent: 'center' }}
-                    onClick={() => move(nexts[0])}>
-                    <Icon name="arrowR" size={13} />Move to {stLabel(nexts[0])}
-                  </button>
-                );
-              }
-              if (nexts.length > 1) {
-                return (
-                  <button className="btn btn--sm btn--primary" style={{ justifyContent: 'center' }}
-                    onClick={(e) => openMenu(e.currentTarget, nexts.map((s) => ({
-                      label: 'Move to ' + stLabel(s), dot: isDoneState(s) ? 'var(--success)' : fm.color,
-                      onClick: () => move(s),
-                    })))}>
-                    <Icon name="arrowR" size={13} />Advance…
-                  </button>
-                );
-              }
-              return null;
-            })()}
-
+            {/* `canceled` is a CROSS-FLAG, not a workflow state, so `wfNext()` can never list it —
+                gating this button on `legal.includes('canceled')` meant it NEVER rendered and a
+                ticket could not be cancelled from its own page. Gate on the real condition instead. */}
             {canceled ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
                 onClick={() => move(ladder[0])}>Reopen</button>
-            ) : legal.includes('canceled') ? (
+            ) : !done ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
                 onClick={() => move('canceled')}>Cancel task</button>
             ) : null}
@@ -609,19 +705,36 @@ function Prop({ icon, label, value }) {
   );
 }
 
-/* Labelled rich-text section (eyebrow + textarea). MODULE-SCOPE so its <textarea>
-   never remounts on a keystroke (which would drop focus). */
+/* Labelled rich-text section (eyebrow + editor). MODULE-SCOPE so the editor never remounts on a
+   keystroke (which would drop focus and the caret).
+   The plain <textarea> is now a real formatting surface (item 3) — bold · italic · text size ·
+   lists · quote · link · TABLE. It still reads and emits MARKDOWN, so the stored value, the board
+   card's snippet, the AI regenerate path and the code-analysis append are all unchanged. */
 function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action }) {
   return (
     <div className="tkt-sec">
       <div className="row between" style={{ alignItems: 'center' }}>
         <div className="eyebrow">{eyebrow}</div>{action}
       </div>
-      <textarea className="tkt-desc" value={value} placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
+      <RichText value={value} onChange={onChange} onBlur={onBlur} placeholder={placeholder} />
     </div>
   );
 }
+
+/* One icon per PHASE of the code-analysis run (item 10) — the log used to be five identical accent
+   dots, which said nothing about which step you were reading. The keys are the exact `kind` values
+   the backend worker emits (act/api_routes `_append_event`): started · evidence · searching ·
+   located · waiting · complete · failed. */
+const LOG_STEP = {
+  started: { icon: 'spark', tone: 'run', title: 'Started' },
+  evidence: { icon: 'target', tone: 'run', title: 'Grounded the focus areas' },
+  searching: { icon: 'search', tone: 'run', title: 'Searching the repository' },
+  located: { icon: 'node', tone: 'run', title: 'Located code references' },
+  waiting: { icon: 'clock', tone: 'wait', title: 'Waiting out a rate limit' },
+  complete: { icon: 'check', tone: 'ok', title: 'Complete' },
+  failed: { icon: 'x', tone: 'bad', title: 'Failed' },
+  _: { icon: 'dot', tone: 'run', title: 'Processing update' },
+};
 
 function CodeAnalysisPanel({ analysis }) {
   const ca = analysis || {};
@@ -671,12 +784,16 @@ function CodeAnalysisPanel({ analysis }) {
         <div className="tkt-analysis__group tkt-analysis__logwrap">
           <span className="tkt-analysis__label">Processing log</span>
           <ol className="tkt-analysis__log">
-            {log.slice(-8).map((entry, i) => (
-              <li key={`${entry.at || 'event'}-${i}`}>
-                <span>{entry.message || entry.kind || 'Processing update'}</span>
-                {entry.at ? <time>{fmtDateTime(entry.at)}</time> : null}
-              </li>
-            ))}
+            {log.slice(-8).map((entry, i) => {
+              const st = LOG_STEP[entry.kind] || LOG_STEP._;
+              return (
+                <li key={`${entry.at || 'event'}-${i}`} className={`tkt-analysis__step--${st.tone}`}>
+                  <span className="tkt-analysis__stepic" title={st.title}><Icon name={st.icon} size={12} /></span>
+                  <span>{entry.message || entry.kind || 'Processing update'}</span>
+                  {entry.at ? <time>{fmtDateTime(entry.at)}</time> : null}
+                </li>
+              );
+            })}
           </ol>
         </div>
       )}
@@ -895,7 +1012,7 @@ function _fmtLeft(ms) {
   return `${Math.max(0, Math.floor(ms / 1000))}s`;
 }
 
-function DevPanel({ t, tasks, onOpen, onSkip, onMove, statusMoves, onChanged }) {
+function DevPanel({ t, tasks, onOpen, onSkip, onChanged }) {
   const g = t.gate || {}, sen = g.sentry || {}, git = t.git || {};
   const verifying = t.status === 'verifying';
   const [busy, setBusy] = useState('');
@@ -932,14 +1049,14 @@ function DevPanel({ t, tasks, onOpen, onSkip, onMove, statusMoves, onChanged }) 
   };
 
   return (
-    <div className="tkt-props tkt-props--dev" style={{ marginTop: 12 }}>
+    <div className="tkt-props tkt-props--dev">
       <div className="tkt-props__h"><Ic k="branch" size={13} />Development</div>
       <DevStepper status={t.status} />
       <DevRollup t={t} now={now} />
       <DevRows t={t} tasks={tasks} onOpen={onOpen} onNewBranch={() => setDlg(true)} />
       {verifying && <GateBody t={t} now={now} onChanged={onChanged} />}
       <DevMaster t={t} busy={busy} refreshing={refreshing} merge={merge} verify={verify} scan={scan}
-        refresh={refresh} onSkip={onSkip} onNewBranch={() => setDlg(true)} onMove={onMove} statusMoves={statusMoves} />
+        refresh={refresh} onSkip={onSkip} onNewBranch={() => setDlg(true)} />
       <DemoSeam t={t} onChanged={onChanged} />
       {dlg && <CreateBranchDialog t={t} onClose={() => setDlg(false)} onChanged={onChanged} />}
     </div>
@@ -992,7 +1109,7 @@ function DevRollup({ t, now }) {
 
 /* The ONE master action button + a ▾ dropdown holding every other action for the stage. GitHub-style
    split button — the primary is the obvious "move this forward", the caret reveals the rest. */
-function DevMaster({ t, busy, refreshing, merge, verify, scan, refresh, onSkip, onNewBranch, onMove, statusMoves }) {
+function DevMaster({ t, busy, refreshing, merge, verify, scan, refresh, onSkip, onNewBranch }) {
   const openMenu = useMenu();
   const g = t.git || {}, qa = (t.gate || {}).qa || {};
   const hasBranch = !!g.branch;
@@ -1387,6 +1504,44 @@ function DemoSeam({ t, onChanged }) {
   );
 }
 
+/* ── ACTIVITY DIFF (item 6) ────────────────────────────────────────────────────────────────────
+   Every "what changed" line the backend journals is one string in a fixed shape — `_diff_task_fields`
+   in act/api_routes.py writes "<old> → <new>" for scalars and `_text_detail` writes “old” → “new”
+   (or `cleared (was “old”)`) for prose. There are no separate old/new COLUMNS on activity_events, so
+   the split happens here, on the ONE format our own backend produces.
+   Split on the FIRST arrow: each side is clipped to 250 chars server-side, so a value that itself
+   contains an arrow is the only ambiguity and the first occurrence is the correct read. When the
+   line isn't a diff at all (a comment excerpt, an attachment name) we fall through and render it
+   verbatim — never guess. */
+const IS_CHANGE = /^act\.task_.*(_changed|_healed)$/;
+const DIFF_ARROW = ' → ';
+const unquote = (s) => String(s == null ? '' : s).trim()
+  .replace(/^[“”"']+/, '').replace(/[“”"']+$/, '').trim();
+
+function activityDiff(detail) {
+  const d = String(detail || '');
+  if (!d) return null;
+  const i = d.indexOf(DIFF_ARROW);
+  if (i >= 0) {
+    const from = unquote(d.slice(0, i));
+    const to = unquote(d.slice(i + DIFF_ARROW.length));
+    return (from || to) ? { from, to } : null;
+  }
+  const cleared = /^cleared\s*\(\s*was\s*([\s\S]*?)\s*\)\s*$/i.exec(d);
+  if (cleared) { const from = unquote(cleared[1]); return from ? { from, to: '' } : null; }
+  return null;
+}
+
+function ActivityDiff({ diff }) {
+  return (
+    <div className="tkt-diff">
+      <span className={`tkt-diff__v tkt-diff__v--old${diff.from ? '' : ' is-none'}`}>{diff.from || 'empty'}</span>
+      <Icon name="arrowR" size={11} className="tkt-diff__arw" />
+      <span className={`tkt-diff__v tkt-diff__v--new${diff.to ? '' : ' is-none'}`}>{diff.to || 'empty'}</span>
+    </div>
+  );
+}
+
 /* The emoji set offered on a comment — deliberately small (Slack/GitHub keep the quick bar short). */
 const REACTIONS = ['👍', '🎉', '👀', '🚀', '❤️', '😄', '😕'];
 
@@ -1506,17 +1661,22 @@ function Comments({ t }) {
             </p>
           )}
           {(activities || []).map((a, i) => {
-            // A short detail reads fine inline ("To Do → In Progress"). A text edit now carries the
-            // REAL content, which can be a paragraph — that gets its own quoted block instead of
-            // being crushed onto the end of the sentence.
-            const long = (a.detail || '').length > 60;
+            // A change reads as an OLD → NEW pair: what it was in red, what it became in green
+            // (item 6). Anything that isn't a diff (a comment excerpt, an attachment name) keeps
+            // the old treatment — short inline, long in its own quoted block.
+            // ONLY a real field change is a diff. `act.task_commented` journals the raw comment
+            // body as `detail`, and "move this from To Do → In Progress" would otherwise render as
+            // a struck-red / green pair. The action id is authoritative; the string is not.
+            const diff = IS_CHANGE.test(a.action || '') ? activityDiff(a.detail) : null;
+            const long = !diff && (a.detail || '').length > 60;
             return (
               <div key={a.id || i} className="tkt-act tkt-act--log">
                 <span className="tkt-act__a"><ActAvatar person={a.actor?.name ? a.actor : { name: 'System' }} size={20} /></span>
                 <div className="tkt-act__b" style={{ fontSize: 'var(--t-sm)' }}>
                   <b className="strong">{a.actor?.name || 'System'}</b> {a.title}
-                  {a.detail && !long ? <span className="faint"> — {a.detail}</span> : null}
+                  {a.detail && !diff && !long ? <span className="faint"> — {a.detail}</span> : null}
                   <span className="mono faint tkt-cmt__ts">{a.ts ? fmtDateTime(a.ts) : ''}</span>
+                  {diff ? <ActivityDiff diff={diff} /> : null}
                   {a.detail && long ? <div className="tkt-act__detail">{a.detail}</div> : null}
                 </div>
               </div>

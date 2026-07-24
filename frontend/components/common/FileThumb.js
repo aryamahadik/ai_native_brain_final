@@ -18,7 +18,7 @@
    `thumbUrl`/`mediaUrl` resolvers (live chat serves /api/livechat/files/{id}/
    thumbnail) and normalizes its record with `toFileItem` (./fileRecord).
    ──────────────────────────────────────────────────────────────────────────── */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { storageDownloadUrl, storageThumbUrl } from '@/lib/storageApi';
 import { isTextFamily } from './fileRecord';
 import './filethumb.css';
@@ -75,13 +75,16 @@ export default function FileThumb({
   const kind = it.file_kind || 'file';
   const ext = (it.ext || '').toLowerCase();
   const tUrl = thumbUrl(it) || '';
+  // a host can swap the RECORD without remounting (the page block's "Change" button) — a stale
+  // failure from the previous file would otherwise glyph the new one forever
+  useEffect(() => { setErr(false); }, [tUrl]);
 
   // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the text sheet.
   const isImg = !err && it.has_content && !!tUrl && ext !== 'svg' && mime !== 'image/svg+xml'
     && (kind === 'image' || mime.startsWith('image/'));
   const isPdf = !err && it.has_content && !!tUrl
     && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || OFFICE_EXTS.includes(ext));
-  const isVid = it.has_content && !!mediaUrl(it) && (kind === 'video' || mime.startsWith('video/'));
+  const isVid = !err && it.has_content && !!mediaUrl(it) && (kind === 'video' || mime.startsWith('video/'));
   const text = (it.preview || '').trim();
   // an extracted preview is free (no request) and always wins; a record that holds BYTES but no
   // extracted text (a live-chat attachment) gets the backend's typeset sheet instead.
@@ -105,9 +108,12 @@ export default function FileThumb({
   } else if (isVid) {
     body = (
       <>
-        {/* #t=0.001 nudges Safari to actually paint the first frame on metadata load */}
+        {/* #t=0.001 nudges Safari to actually paint the first frame on metadata load; a route
+            that only serves the file as a download (live chat) can refuse to decode it, so the
+            error surfaces as the glyph rather than an empty black box */}
         <video className="fthumb__vid" src={`${mediaUrl(it)}#t=0.001`}
-               preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" />
+               preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true"
+               onError={() => setErr(true)} />
         <span className="fthumb__play" aria-hidden="true">
           <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg>
         </span>

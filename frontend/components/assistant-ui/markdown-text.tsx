@@ -9,10 +9,14 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
-import { type FC, memo, useState } from "react";
+import { type FC, memo, useMemo, useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { useAuiState } from "@assistant-ui/react";
+import { usePanel } from "@/components/aichat/panel-store";
+import { collectSources } from "@/components/assistant-ui/message-sources";
+import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
 
 // The official assistant-ui registry markdown-text component (r.assistant-ui.com/
@@ -31,6 +35,84 @@ const MarkdownTextImpl = () => {
 };
 
 export const MarkdownText = memo(MarkdownTextImpl);
+
+/* CITATION PILL (G). The model already cites as `([techcrunch.com](https://…))`
+   (see ROUTER_GUIDE), so rather than inventing a new `[N]` convention the model would have
+   to comply with, we render the links it ALREADY emits: if a link's href matches one of this
+   message's source parts, it becomes a pill carrying that site's real favicon + its index.
+   Everything else stays an ordinary link.
+
+   Why the `a` override and nothing fancier: rehype-raw is not installed, so any injected raw
+   HTML would render as escaped text, and GFM footnotes would need the model to reliably emit
+   matching definition blocks. This path needs no new markdown machinery.
+
+   MUST live at module scope and read state via useAuiState — defaultComponents is wrapped by
+   memoizeMarkdownComponents, so a closure-captured prop would be frozen. */
+function normalizeUrl(u?: string): string {
+  if (!u) return "";
+  try {
+    const x = new URL(u);
+    x.hash = "";
+    x.search = "";
+    return (x.origin + x.pathname).replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return (u || "").replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children, ...props }) => {
+  const parts = useAuiState((s: any) => s.message?.parts);
+  const sources = useMemo(() => collectSources(parts), [parts]);
+  const hit = useMemo(() => {
+    if (!href || sources.length === 0) return null;
+    const n = normalizeUrl(href);
+    // exact URL first, then host — a trailing slash or a utm_ tail must still resolve
+    return (
+      sources.find((s) => normalizeUrl(s.url) === n) ??
+      sources.find((s) => s.domain && s.domain === hostOf(href)) ??
+      null
+    );
+  }, [href, sources]);
+
+  if (!hit) {
+    return (
+      <a
+        className={cn(
+          "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
+          className,
+        )}
+        href={href}
+        // was missing: a citation click used to navigate the whole chat away in-tab
+        target="_blank"
+        rel="noopener noreferrer"
+        {...props}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <a
+      className={cn("aui-md-cite", className)}
+      href={hit.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      role="doc-noteref"
+      aria-label={`Source ${hit.index}: ${hit.domain} — ${hit.title}`}
+      title={`${hit.domain} — ${hit.title}`}
+      onClick={(e) => {
+        e.preventDefault();
+        usePanel.getState().openSources(sources, hit.url);
+      }}
+      {...props}
+    >
+      <Favicon domain={hit.domain} size={13} />
+      <span className="aui-md-cite-n">{hit.index}</span>
+    </a>
+  );
+};
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
   const { isCopied, copyToClipboard } = useCopyToClipboard();
@@ -144,15 +226,7 @@ const defaultComponents = memoizeMarkdownComponents({
       {...props}
     />
   ),
-  a: ({ className, ...props }) => (
-    <a
-      className={cn(
-        "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
-        className,
-      )}
-      {...props}
-    />
-  ),
+  a: CitationLink,
   blockquote: ({ className, ...props }) => (
     <blockquote
       className={cn(

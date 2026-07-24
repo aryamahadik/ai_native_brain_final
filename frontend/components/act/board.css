@@ -1,0 +1,38 @@
+/* ============================================================================
+   ACT BOARD — card additions (component-scoped, imported by BoardView.js).
+   Lives here rather than in app/styles/act.css so the board card can grow
+   without touching the shared sheet (the initiatives.css / livechat.css
+   pattern). Tokens only — dark + light both derive from them.
+   ============================================================================ */
+
+/* STATUS pill — the card's top-right corner. Replaced the bare "move" glyph: an
+   icon never said WHICH state the card was in, and on a custom workflow the
+   column header is the only other place the state name appears. It is still the
+   change-status trigger, so the affordance is kept (hover + chevron). --sc is
+   the phase/gate color, set inline from the card's own workflow. */
+.act-card__status{
+  flex:none; display:inline-flex; align-items:center; gap:5px; max-width:60%;
+  height:19px; padding:0 6px; border:0; border-radius:99px;
+  background:var(--fill); color:var(--text-2); font:inherit; font-size:10.5px; line-height:1;
+  white-space:nowrap; cursor:pointer;
+  transition:background .12s, color .12s;
+}
+.act-card__status:hover{ background:var(--fill-2); color:var(--text-strong); }
+.act-card__status:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.act-card__status-dot{ width:6px; height:6px; border-radius:99px; background:var(--sc, var(--text-3)); flex:none; }
+.act-card__status-t{ overflow:hidden; text-overflow:ellipsis; }
+.act-card__status svg{ flex:none; opacity:.45; margin:0 -2px 0 -1px; }
+
+/* CHILD card — a sub-task / bug shown on the board next to its parent. The rail +
+   indent read as "belongs to something", and the parent line names what. Without
+   both, a child is an anonymous duplicate-looking sibling card. */
+.act-card--child{ margin-left:12px; border-left:2px solid var(--accent-line); }
+.act-card__parent{
+  display:flex; align-items:center; gap:5px; width:100%; min-width:0; padding:0; margin:0;
+  border:0; background:transparent; font:inherit; font-size:10px; color:var(--text-3);
+  text-align:left; cursor:pointer;
+}
+.act-card__parent:hover{ color:var(--text); }
+.act-card__parent svg{ flex:none; opacity:.7; }
+.act-card__parent-id{ font-family:var(--mono); flex:none; }
+.act-card__parent-t{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }

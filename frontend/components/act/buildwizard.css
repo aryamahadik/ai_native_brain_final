@@ -1,0 +1,139 @@
+/* ============================================================================
+   BuildWizard — the AI task-plan review surface (.bwz-*)
+   Token-driven, dark + light. Lives inside ActTab's `.card.card--pad`, so every
+   surface here has to read as ELEVATED against that card (border + shadow), not
+   as another flat panel. Each task is a real card: title first, description
+   directly under it, meta in a footer strip, delete as a quiet corner action.
+   ============================================================================ */
+
+.bwz{ display:flex; flex-direction:column; gap:var(--s5); }
+
+/* ── header ──────────────────────────────────────────────────────────────── */
+.bwz-head{ display:flex; flex-direction:column; gap:12px; }
+.bwz-head__id{ display:flex; flex-direction:column; gap:4px; }
+.bwz-head__t{ letter-spacing:-.02em; color:var(--text-strong); }
+
+/* the chosen solution — quoted against an accent rule so the plan reads as a
+   response TO it, not as another paragraph of chrome */
+.bwz-sol{
+  display:flex; flex-direction:column; gap:4px;
+  padding:10px 14px; border-radius:var(--r);
+  background:var(--fill); border:1px solid var(--hairline);
+  border-left:2px solid var(--accent);
+}
+.bwz-sol__l{
+  font-family:var(--mono); font-size:var(--t-micro); font-weight:500;
+  text-transform:uppercase; letter-spacing:.14em; color:var(--text-3);
+}
+.bwz-sol__t{ font-size:var(--t-sm); line-height:1.55; color:var(--text); }
+
+/* the plan at a glance — count · per-flow split · total estimate */
+.bwz-stats{ display:flex; align-items:stretch; flex-wrap:wrap; row-gap:10px; }
+.bwz-stat{
+  display:flex; flex-direction:column; gap:2px; justify-content:center;
+  padding-right:16px; margin-right:16px; border-right:1px solid var(--hairline);
+}
+.bwz-stat:last-child{ padding-right:0; margin-right:0; border-right:0; }
+.bwz-stat__v{
+  display:inline-flex; align-items:center; gap:6px;
+  font-family:var(--mono); font-size:var(--t-lg); font-feature-settings:"tnum" 1;
+  color:var(--text-strong); line-height:1.1;
+}
+.bwz-stat__l{
+  font-family:var(--mono); font-size:var(--t-micro); font-weight:500;
+  text-transform:uppercase; letter-spacing:.12em; color:var(--text-3);
+}
+.bwz-dot{ width:7px; height:7px; border-radius:50%; background:var(--flow, var(--accent)); flex:none; }
+
+/* ── the task cards ──────────────────────────────────────────────────────── */
+.bwz-list{ display:flex; flex-direction:column; gap:10px; }
+
+.bwz-card{
+  --flow:var(--accent);
+  position:relative; display:flex; flex-direction:column;
+  background:var(--over); border:1px solid var(--border); border-radius:var(--r-lg);
+  box-shadow:var(--shadow-sm); overflow:hidden;
+  transition:border-color var(--d1) var(--ease), box-shadow var(--d1) var(--ease);
+}
+/* the flow rail — inside the radius, so it reads as part of the card edge */
+.bwz-card::before{
+  content:''; position:absolute; left:0; top:0; bottom:0; width:3px;
+  background:var(--flow); pointer-events:none;
+}
+.bwz-card:hover{ border-color:color-mix(in oklab, var(--border) 55%, var(--flow)); box-shadow:var(--shadow-pop); }
+.bwz-card:focus-within{ border-color:var(--frame); box-shadow:var(--shadow-pop); }
+
+.bwz-card__body{ display:flex; flex-direction:column; gap:2px; padding:13px 15px 12px 21px; }
+.bwz-card__top{ display:flex; align-items:center; gap:8px; min-height:22px; }
+.bwz-card__n{
+  font-family:var(--mono); font-size:var(--t-micro); font-weight:500;
+  letter-spacing:.12em; color:var(--text-3); font-feature-settings:"tnum" 1;
+}
+/* delete recedes until the card is engaged — it must never compete with the title */
+.bwz-card__del{ margin-left:auto; opacity:.4; transition:opacity var(--d1); }
+.bwz-card:hover .bwz-card__del,
+.bwz-card:focus-within .bwz-card__del,
+.bwz-card__del:focus-visible{ opacity:1; }
+/* specificity bumped past `.btn--ghost:hover` so the danger tint wins regardless of sheet order */
+.bwz-card .bwz-card__del:hover{ color:var(--danger); }
+
+/* title + description are editable in place: chromeless until touched, so the
+   card reads as typeset content rather than a stack of form fields */
+.bwz-title,
+.bwz-desc{
+  /* the -9px bleed (8px padding + 1px border) keeps the TEXT flush with the card's
+     content edge while the hover/focus box still has room to breathe around it */
+  display:block; width:calc(100% + 18px); margin:0 -9px;
+  padding:4px 8px; border:1px solid transparent; border-radius:var(--r-sm);
+  background:transparent; font-family:inherit; resize:none; overflow:hidden;
+  transition:background var(--d1), border-color var(--d1);
+}
+.bwz-title:hover, .bwz-desc:hover{ background:var(--fill); }
+.bwz-title:focus, .bwz-desc:focus{ outline:none; background:var(--field); border-color:var(--frame); }
+.bwz-title::placeholder, .bwz-desc::placeholder{ color:var(--text-3); }
+
+.bwz-title{
+  font-size:var(--t-subtitle); font-weight:550; letter-spacing:-.015em;
+  line-height:1.35; color:var(--text-strong);
+}
+.bwz-title::placeholder{ font-weight:400; }
+.bwz-desc{ font-size:var(--t-sm); line-height:1.55; color:var(--text-2); }
+
+/* the AI's "why this area needs work" — a third tier, present but quiet */
+.bwz-why{ display:flex; align-items:flex-start; gap:8px; margin-top:6px; }
+.bwz-why__l{
+  flex:none; padding-top:1px;
+  font-family:var(--mono); font-size:var(--t-micro); font-weight:500;
+  text-transform:uppercase; letter-spacing:.12em; color:var(--text-3);
+}
+.bwz-why__t{ font-size:var(--t-xs); line-height:1.5; color:var(--text-3); }
+
+/* ── the meta strip ──────────────────────────────────────────────────────── */
+.bwz-meta{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  padding:9px 15px 9px 21px;
+  border-top:1px solid var(--hairline); background:var(--fill);
+}
+.bwz-chip{
+  display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 8px;
+  border:1px solid var(--hairline); border-radius:var(--r-sm); background:var(--over);
+  font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-2); white-space:nowrap;
+}
+.bwz-chip svg{ color:var(--text-3); }
+.bwz-chip__n{ color:var(--text-strong); font-feature-settings:"tnum" 1; }
+
+/* ── footer action row ───────────────────────────────────────────────────── */
+.bwz-foot{
+  display:flex; align-items:center; gap:var(--s4); flex-wrap:wrap;
+  padding-top:var(--s4); border-top:1px solid var(--hairline);
+}
+.bwz-foot__r{ display:flex; align-items:center; gap:14px; margin-left:auto; }
+.bwz-foot__note{
+  font-size:var(--t-xs); line-height:1.45; color:var(--text-3);
+  max-width:420px; text-align:right;
+}
+
+@media (max-width:640px){
+  .bwz-foot__r{ margin-left:0; width:100%; justify-content:space-between; }
+  .bwz-foot__note{ text-align:left; }
+}

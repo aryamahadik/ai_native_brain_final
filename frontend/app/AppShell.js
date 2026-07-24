@@ -51,6 +51,7 @@ import { inboxUnread } from '@/lib/meetingsApi';
 import iamApi from '@/lib/iamApi';
 import { clearShellNav } from '@/lib/shellNav';
 import { pathForState, stateFromPath, SECTIONS } from '@/lib/appRoutes';
+import * as navStack from '@/lib/navStack';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
@@ -66,6 +67,32 @@ function isBoundIam(iam, userId, workspaceId) {
 function iamFromSession(payload) {
   const snapshot = payload?.iam;
   return isBoundIam(snapshot, payload?.user?.id, payload?.active_workspace_id) ? snapshot : null;
+}
+
+// ── history-entry helpers (see the URL ⇆ section sync block below) ───────────────────────────
+// One canonical string for "which place is this", so the URL reader can cheaply tell a real
+// navigation from a redundant re-notification of the place we are already on.
+function placeSig(path, s) {
+  return `${path}|${s?.section || ''}|${s?.detailId || ''}|${s?.sub || ''}|${s?.settingsCat || ''}`;
+}
+
+// Which PLACE a state is, for the push-vs-replace decision. `sub` is "<tab>" or "<tab>/<entityId>"
+// (e.g. 'act/TASK-9'); the tab alone is a view of the SAME place, but the entity after it is a new
+// one — so Back closes an open task/solution drawer, while flipping between tabs does not pile up
+// one history entry per click.
+function placeKey({ section, detailId, sub } = {}) {
+  const entity = String(sub || '').split('/').slice(1).join('/');
+  return `${section || ''}|${detailId || ''}|${entity}`;
+}
+
+// The app state we STORED in the current history entry — the exact place the user was, not a
+// re-derivation from the path. Falls back to parsing the path (a foreign / pre-app entry, or a
+// hard reload, where nothing was stored).
+function readEntry(path) {
+  let stored = null;
+  try { stored = (window.history.state && window.history.state.__atmos) || null; } catch { /* ignore */ }
+  if (stored && stored.path === path) return stored;
+  return stateFromPath(path) || {};
 }
 
 // App root. Gates the whole product behind auth + onboarding:
@@ -359,9 +386,32 @@ export default function AppShell() {
   // report is routed through this guard (only propagates to detailId while livechat is the active view).
   const liveSectionRef = useRef(activeSection);
   useEffect(() => { liveSectionRef.current = activeSection; }, [activeSection]);
-  const onLiveChatOpenChange = useCallback((id) => {
-    if (liveSectionRef.current === 'livechat') setDetailId(id);
+
+  // ── the section's report of WHICH detail it has open ──
+  // A section that has just (re)mounted publishes its EMPTY state one render BEFORE it applies the
+  // deep link the URL asked for (its onOpenChange effect fires with the initial null). Taken at face
+  // value that null is a navigation: it rewrites the URL to the section root and — since opening a
+  // detail is now its own history entry — pushes a junk entry, which on a Back into another
+  // section's detail would also destroy the forward history. So while a URL restore is still
+  // settling, that one echo is ignored; the moment the section reports the id we asked for, the
+  // latch clears and it is authoritative again. Time-bounded so a detail that never loads (deleted
+  // record) can't leave the shell deaf to a real close.
+  // The latch is deliberately NOT keyed on the active section: a remounting child's effects run
+  // BEFORE the parent's, so any ref the shell updates in an effect is still one render stale here.
+  // It is scoped instead by being short-lived — the section reports the id we asked for on the very
+  // next render, which clears it, so a real close a moment later is still honoured.
+  const restoreRef = useRef(null);   // { detailId, at } the URL restored, not yet echoed back
+  const reportOpen = useCallback((id) => {
+    const r = restoreRef.current;
+    if (r && Date.now() - r.at < 6000) {
+      if (!id) return;                                                  // the mount-time echo — drop it
+      if (String(id) === String(r.detailId)) restoreRef.current = null;  // caught up → authoritative again
+    }
+    setDetailId(id);
   }, []);
+  const onLiveChatOpenChange = useCallback((id) => {
+    if (liveSectionRef.current === 'livechat') reportOpen(id);
+  }, [reportOpen]);
   const prevSectionRef = useRef(activeSection);
   // Set true right before WE change the URL, so the URL→state reader ignores that one change and we
   // don't fight our own write.
@@ -604,41 +654,99 @@ export default function AppShell() {
   // hard load or browser Back/Forward. Every app URL renders the SAME shell (one optional catch-all
   // route), so this never remounts the shell or the keep-alive Live chat.
   //
+  // Signature of the place we last SETTLED on, in either direction. The reader skips a path it has
+  // already applied (so popstate + the pathname effect firing for the SAME Back is harmless), and
+  // the writer refreshes it so navigating away and coming back is still seen as a real move.
+  const lastPlaceRef = useRef(null);
+
+  // Seed the navigation stack the moment a workspace is entered (and re-seed on a switch): stamp the
+  // CURRENT entry with our state so a Back that lands here restores exactly, and make it the BOTTOM
+  // of the stack so an in-app Back can never walk out of the app.
+  const seedKeyRef = useRef(null);
+  useEffect(() => {
+    if (!entered) { seedKeyRef.current = null; navStack.reset(null); return; }
+    const key = String(activeWorkspaceId || '');
+    if (seedKeyRef.current === key) return;
+    seedKeyRef.current = key;
+    let current = '/';
+    try { current = window.location.pathname || '/'; } catch { /* ignore */ }
+    const entry = { seq: navStack.nextSeq(), path: current, section: activeSection,
+                    detailId: detailId || null, sub: detailSub || null,
+                    settingsCat: settingsCategory || null, label: NAV_LABELS[activeSection] || activeSection };
+    // Keep Next's own history payload — dropping it makes its router treat a later popstate as a
+    // foreign entry and hard-navigate.
+    try { window.history.replaceState({ ...(window.history.state || {}), __atmos: entry }, '', current); } catch { /* ignore */ }
+    navStack.reset(entry);
+    lastPlaceRef.current = placeSig(current, entry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entered, activeWorkspaceId]);
+
   // WRITE: state → URL. Deliberately does NOT depend on `pathname`, so a Back/Forward (which changes
-  // the URL first) can't be instantly overwritten. Same-section moves (list⇆detail, settings panes)
-  // use replaceState so they don't spam browser history.
+  // the URL first) can't be instantly overwritten.
+  // PUSH vs REPLACE is decided by whether this is a different PLACE (section or open detail changed)
+  // rather than merely a different section: opening a detail is a place you can go Back FROM, while
+  // switching a detail's tab or a settings pane is not — that keeps browser Back meaningful without
+  // one history entry per tab click.
+  // Each entry also CARRIES the app state (`__atmos`), so restoring it on Back is a replay of what we
+  // stored, not a lossy re-derivation from the path.
   useEffect(() => {
     if (!entered) return;
     const desired = pathForState({ section: activeSection, detailId, sub: detailSub, settingsCat: settingsCategory });
     let current = '/';
     try { current = window.location.pathname || '/'; } catch { /* ignore */ }
     if (desired === current) return;
+    const here = { section: activeSection, detailId, sub: detailSub };
+    const newPlace = placeKey(readEntry(current)) !== placeKey(here);
+    const entry = { seq: navStack.nextSeq(), path: desired, section: activeSection,
+                    detailId: detailId || null, sub: detailSub || null,
+                    settingsCat: settingsCategory || null, label: NAV_LABELS[activeSection] || activeSection };
     urlWroteRef.current = true;   // the pathname change this causes is ours → the reader skips it
     try {
-      const sameSection = stateFromPath(desired)?.section === stateFromPath(current)?.section;
-      const histState = window.history.state;
-      if (sameSection) window.history.replaceState(histState, '', desired);
-      else window.history.pushState(histState, '', desired);
+      const next = { ...(window.history.state || {}), __atmos: entry };   // preserve Next's internals
+      if (newPlace) window.history.pushState(next, '', desired);
+      else window.history.replaceState(next, '', desired);
     } catch { /* ignore */ }
+    navStack.record(entry, newPlace ? 'push' : 'replace');
+    lastPlaceRef.current = placeSig(desired, entry);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entered, activeSection, detailId, detailSub, settingsCategory]);
 
-  // READ: URL → state. Fires on initial load and on browser Back/Forward (usePathname changes),
-  // skipping the single change our own WRITE just made.
-  useEffect(() => {
-    if (urlWroteRef.current) { urlWroteRef.current = false; return; }
-    const t = stateFromPath(pathname);
+  // READ: URL → state. ONE implementation shared by the initial load, browser Back/Forward and any
+  // router-driven pathname change, so all three restore identically. Idempotent (see lastPlaceRef),
+  // which is what makes it safe for both readers below to fire for a single Back.
+  const applyUrl = useCallback((path) => {
+    const p = path || '/';
+    const t = readEntry(p);
     if (!t || !t.section) return;
-    if (t.section !== activeSection) setActiveSection(t.section);
-    if (t.section === 'settings') {
-      if (t.settingsCat && t.settingsCat !== settingsCategory) setSettingsCategory(t.settingsCat);
+    const sig = placeSig(p, t);
+    if (lastPlaceRef.current === sig) return;
+    lastPlaceRef.current = sig;
+    setActiveSection(t.section);
+    // We are restoring the ENTIRE place from the URL, so stop the section-change effect below from
+    // wiping the detail we are about to restore in the same commit.
+    prevSectionRef.current = t.section;
+    if (t.section === 'settings' || t.section === 'billing') {
+      if (t.settingsCat) setSettingsCategory(t.settingsCat);
+      setDetailId(null);
+      setDetailSub(null);
       return;
     }
     // Route the URL's open detail (+ sub-tab) to the active section's inbound open-signal, so a hard
     // load / Back-Forward of /section/:id opens (or re-opens) that detail.
     const id = t.detailId || null, sub = t.sub || null;
+    // Latch what we just restored, so the section's mount-time "nothing is open" echo can't undo it
+    // (see reportOpen). Cleared for a list restore — there is nothing to protect.
+    restoreRef.current = id ? { detailId: id, at: Date.now() } : null;
+    setDetailId(id);
     setDetailSub(sub);
-    if (!id) return;
+    if (!id) {
+      // Back to a section's LIST while its detail is open: ask the section to close it, reusing the
+      // very "go to my root" action it already registers for the breadcrumb — so this works for
+      // every section that has one, with no per-section wiring here.
+      const nav = getShellNav();
+      if (nav.section === t.section && typeof nav.onRoot === 'function') nav.onRoot();
+      return;
+    }
     if (t.section === 'initiatives') {
       // sub = 'tab' or 'tab/entityId' → e.g. 'act/TASK-9', 'decide/SOL-3', 'validate/HYP-2'. The URL
       // tab is lowercase; the detail's tab values are Capitalized (DETAIL_TABS), so restore the case.
@@ -662,8 +770,35 @@ export default function AppShell() {
     else if (t.section === 'data') setDataOpenNode(id);
     else if (t.section === 'help') setHelpDeepLink(id);
     else if (t.section === 'integrations') setIntegrationsDeepLink({ slug: id, tab: sub });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+  }, []);
+
+  // READER 1 — browser Back / Forward. This is the ONE that has to be right: a raw history.pushState
+  // does not go through the Next app-router, so `usePathname()` never re-fires for OUR url writes —
+  // which left `urlWroteRef` latched TRUE, and the user's next real Back was then swallowed by that
+  // stale guard (measured: URL changed to /initiatives while the app kept rendering Products).
+  // popstate fires for real traversals ONLY (never for our own push/replaceState), so reading
+  // window.location here is both sufficient and unspoofable by our own writes.
+  useEffect(() => {
+    const onPop = () => {
+      let path = '/';
+      try { path = window.location.pathname || '/'; } catch { /* ignore */ }
+      urlWroteRef.current = false;   // a real traversal — any pending "that change was ours" marker is stale
+      let stored = null;
+      try { stored = (window.history.state && window.history.state.__atmos) || null; } catch { /* ignore */ }
+      navStack.syncToSeq(stored ? stored.seq : null);   // Back AND Forward both just move the pointer
+      applyUrl(path);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [applyUrl]);
+
+  // READER 2 — the initial load, plus any pathname change the Next router itself makes. Kept as a
+  // second entry point (it is what restores a hard-loaded deep URL); `urlWroteRef` still stops our
+  // own writes feeding back, and applyUrl's idempotence means overlapping with READER 1 is a no-op.
+  useEffect(() => {
+    if (urlWroteRef.current) { urlWroteRef.current = false; return; }
+    applyUrl(pathname);
+  }, [pathname, applyUrl]);
 
   // On a section CHANGE (not on mount, not on open/close within a section), forget the open-detail
   // id + sub so returning to a section starts on its list and doesn't leave a stale /section/:id in
@@ -677,15 +812,15 @@ export default function AppShell() {
 
   // Command-palette (⌘K) entity open — routes each search hit to its section's deep-link.
   const openEntity = (sec, deep = {}, item) => {
-    if (sec === 'initiatives') { setInitiativeDeepLink({ id: deep.id }); setActiveSection('initiatives'); return; }
+    if (sec === 'initiatives') { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id: deep.id }); setActiveSection('initiatives'); return; }
     if (sec === 'tasks') {
-      if (deep.iid) { setInitiativeDeepLink({ id: deep.iid, tab: 'Act', taskId: deep.id }); setActiveSection('initiatives'); }
-      else setActiveSection('tasks');
+      if (deep.iid) { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id: deep.iid, tab: 'Act', taskId: deep.id }); setActiveSection('initiatives'); }
+      else { setDetailId(null); setDetailSub(null); setActiveSection('tasks'); }
       return;
     }
-    if (sec === 'calendar') { setPendingCalEvent(deep.eid || null); setActiveSection('calendar'); return; }
-    if (sec === 'data') { setPendingDataFilter(deep.node_id ? { node_ids: [deep.node_id] } : null); setActiveSection('data'); return; }
-    if (sec === 'livechat') { setPendingLiveChat(deep || null); setActiveSection('livechat'); return; }
+    if (sec === 'calendar') { setDetailId(null); setDetailSub(null); setPendingCalEvent(deep.eid || null); setActiveSection('calendar'); return; }
+    if (sec === 'data') { setDetailId(null); setDetailSub(null); setPendingDataFilter(deep.node_id ? { node_ids: [deep.node_id] } : null); setActiveSection('data'); return; }
+    if (sec === 'livechat') { setDetailId(null); setDetailSub(null); setPendingLiveChat(deep || null); setActiveSection('livechat'); return; }
     // products · pages · team · storage · integrations · reports — jump to the section.
     // These carry NO deep-link state of their own, so they go through navigateTo like every other
     // in-app jump: without it the stale detailId of the section being LEFT is still set when the URL
@@ -855,10 +990,10 @@ export default function AppShell() {
         user={session?.user}
         onNavigate={navigateTo}
         onOpenEntity={openEntity}
-        onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        onOpenInitiative={(id) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
       />
     );
-    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={setDetailId} onSubChange={setDetailSub} />;
+    else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={reportOpen} onSubChange={setDetailSub} />;
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} can={can} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
     else if (activeSection === 'products') content = (
@@ -868,10 +1003,10 @@ export default function AppShell() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onNavigate={navigateTo}
-        onOpenInitiative={(id) => { setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        onOpenInitiative={(id) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
         openId={productDeepLink}
         onConsumeOpen={() => setProductDeepLink(null)}
-        onOpenChange={setDetailId}
+        onOpenChange={reportOpen}
         onSubChange={setDetailSub}
         can={can}
       />
@@ -882,7 +1017,7 @@ export default function AppShell() {
         onNavigate={navigateTo}
         deepLink={initiativeDeepLink}
         onDeepLinkConsumed={() => setInitiativeDeepLink(null)}
-        onOpenChange={setDetailId}
+        onOpenChange={reportOpen}
         onSubChange={setDetailSub}
         can={can}
       />
@@ -892,7 +1027,7 @@ export default function AppShell() {
     else if (activeSection === 'tasks') content = (
       <MyTasksPage
         key={activeWorkspaceId}
-        onOpenTask={(iid, taskId) => { setInitiativeDeepLink({ id: iid, tab: 'Act', taskId }); setActiveSection('initiatives'); }}
+        onOpenTask={(iid, taskId) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id: iid, tab: 'Act', taskId }); setActiveSection('initiatives'); }}
       />
     );
     else if (activeSection === 'launches') content = (
@@ -904,10 +1039,10 @@ export default function AppShell() {
         can={can}
       />
     );
-    else if (activeSection === 'reports') content = <ReportsPage openId={reportDeepLink} onConsumeOpen={() => setReportDeepLink(null)} onOpenChange={setDetailId} can={can} />;
-    else if (activeSection === 'help') content = <HelpPage onNavigate={navigateTo} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={setDetailId} />;
-    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); navigateTo(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={setDetailId} />;
-    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} onOpenChange={setDetailId} />;
+    else if (activeSection === 'reports') content = <ReportsPage openId={reportDeepLink} onConsumeOpen={() => setReportDeepLink(null)} onOpenChange={reportOpen} can={can} />;
+    else if (activeSection === 'help') content = <HelpPage onNavigate={navigateTo} openId={helpDeepLink} onConsumeOpen={() => setHelpDeepLink(null)} onOpenChange={reportOpen} />;
+    else if (activeSection === 'pages') content = <PagesPage key={activeWorkspaceId} onNavigate={(section, fileId) => { if (section === 'storage') setPendingStorageFile(fileId || null); navigateTo(section); }} openId={pageDeepLink} onConsumeOpen={() => setPageDeepLink(null)} onOpenChange={reportOpen} />;
+    else if (activeSection === 'calendar') content = <CalendarPage key={activeWorkspaceId} openEventId={pendingCalEvent} onConsumeOpen={() => setPendingCalEvent(null)} onOpenChange={reportOpen} />;
     // Live chat is rendered PERSISTENTLY in the shell (kept mounted across section switches so its
     // WebSocket stays connected — background delivery + notifications). content stays null here.
     else if (activeSection === 'livechat') content = null;
@@ -922,8 +1057,8 @@ export default function AppShell() {
         onNavigate={navigateTo}
       />
     );
-    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} openNodeId={dataOpenNode} onConsumeNode={() => setDataOpenNode(null)} onOpenChange={setDetailId} can={can} />;
-    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={navigateTo} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={setDetailId} can={can} />;
+    else if (activeSection === 'data') content = <DataPage openFilters={pendingDataFilter} onConsumeOpen={() => setPendingDataFilter(null)} openNodeId={dataOpenNode} onConsumeNode={() => setDataOpenNode(null)} onOpenChange={reportOpen} can={can} />;
+    else if (activeSection === 'storage') content = <StoragePage key={activeWorkspaceId} onNavigate={navigateTo} openFileId={pendingStorageFile} onConsumeOpen={() => setPendingStorageFile(null)} onOpenChange={reportOpen} can={can} />;
     else if (activeSection === 'settings' || activeSection === 'billing') content = (
       <SettingsPage
         standalone

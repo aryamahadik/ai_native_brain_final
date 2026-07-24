@@ -7,9 +7,11 @@ import React, { useMemo, useState } from 'react';
 import { toast } from '@/lib/notify';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
-  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, taskWorkflow, ActAvatar, fmtDate, cardDesc,
+  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, wfDoneStates,
+  taskWorkflow, ActAvatar, fmtDate, cardDesc,
 } from './util';
 import { Icon, useMenu } from '@/components/atmos-ui';
+import './board.css';
 
 // ---- Act atoms (reference ActTypeChip / ActPrioTag) — the exact act.css classes -----------------
 function ActTypeChip({ flow, bug, sub }) {
@@ -29,27 +31,31 @@ function ActPrioTag({ priority }) {
 const ActLabels = ({ labels }) => (labels && labels.length
   ? labels.map((l) => <span key={l} className="lbl">{l}</span>) : null);
 
-// live gate badge on a Verifying tech card — reflects the Sentry gate state (poller/scan writes it back).
-function GateBadge({ t }) {
-  if (t.status !== 'verifying' || t.flow !== 'tech') return null;
+/* The card's CURRENT STATUS, as text — the workflow state's own label (so a custom workflow shows
+   ITS state name, never a hardcoded ladder), colored by that state's universal phase.
+   The Sentry verifying gate REPLACES the plain "Verifying" text with what the gate actually found
+   (Regression / N to review / Verified) instead of sitting beside it as a second, competing badge —
+   the gate IS the status of a card in that state. */
+function cardStatus(wf, t) {
+  const label = wfLabel(wf, t.status);
+  const ph = PHASE_META[wfPhaseOf(wf, t.status)] || PHASE_META.todo;
+  const base = { text: label, color: ph.color, title: `Status · ${label}` };
+  if (t.status !== 'verifying' || t.flow !== 'tech') return base;
   const sen = (t.gate || {}).sentry || {};
   const review = (sen.candidates || []).filter((c) => c.tier === 'medium').length;
-  let color = 'var(--accent)'; let text = 'Verifying';
-  if (sen.state === 'fired') { color = 'var(--danger)'; text = 'Regression'; }
-  else if (review) { color = 'var(--warn)'; text = `${review} to review`; }
-  else if (sen.state === 'clean') { color = 'var(--success)'; text = 'Verified'; }
-  return (
-    <span className="spill" title="Sentry verifying gate">
-      <span className="spill__dot" style={{ background: color }} />{text}
-    </span>
-  );
+  if (sen.state === 'fired') return { text: 'Regression', color: 'var(--danger)', title: 'Verifying gate · Sentry attributed a regression to this task' };
+  if (review) return { text: `${review} to review`, color: 'var(--warn)', title: `Verifying gate · ${review} Sentry candidate${review > 1 ? 's' : ''} to review` };
+  if (sen.state === 'clean') return { text: 'Verified', color: 'var(--success)', title: 'Verifying gate · clean' };
+  return { ...base, title: `Status · ${label} — soaking on the Sentry gate` };
 }
 
 const isBug = (t) => t.kind === 'subbug';
 const isBlocked = (t) => (t.blocked_by || []).length > 0
   || (t.cross_flags || []).includes('blocked') || (t.cross_flags || []).includes('blocked_in_progress');
-// due date — the scheduled end (or the done day), same source the My Tasks board card shows.
-const dueOf = (t) => fmtDate((t.sched && t.sched.ends_at) || t.done_day || '');
+// due date — the ticket's OWN due date first (an explicit human commitment beats a computed one,
+// and requirement 8 asks for the field edited in the rail to show up on the card), then the
+// scheduled end, then the day it was completed.
+const dueOf = (t) => fmtDate(t.due || (t.sched && t.sched.ends_at) || t.done_day || '');
 
 // board sort — by phase, then priority, then id (reference compareTickets).
 const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -57,7 +63,7 @@ const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 // column header icon per universal phase (mirrors the My Tasks / Initiatives kanban icon chips).
 const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
 
-export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, onOpen, onTransition }) {
+export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, canEdit = true, onOpen, onTransition }) {
   const [drag, setDrag] = useState(null);
   const [overCol, setOverCol] = useState(null);    // column being drag-hovered → drop affordance
   const openMenu = useMenu();                       // card "move to…" menu (portaled, zoom-correct)
@@ -65,12 +71,20 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
   const wf = workflow || null;
   const cols = useMemo(() => wfColumns(wf), [wf]);         // ordered state ids = the columns
   const auto = useMemo(() => wfAutoStates(wf), [wf]);      // git-advanced (locked) columns
+  const doneCols = useMemo(() => wfDoneStates(wf), [wf]);  // the workflow's terminal (Done) states
   const initial = wfInitial(wf);
 
   // tasks that belong to THIS workflow's board (explicit workflow_id, else flow→tag match).
+  // A CHILD follows its PARENT's board: a sub-task/bug belongs next to the work it hangs off,
+  // whatever flow tag it happens to carry (an auto-filed bug is always flow=tech). Parent lookup
+  // uses the FULL tree, so a child still lands correctly when its parent is filtered out.
+  const boardWf = (t) => {
+    const p = t.parent_id ? tree.find((x) => x.id === t.parent_id) : null;
+    return taskWorkflow(p || t, wfBy, workflows);
+  };
   const inType = useMemo(
-    () => tasks.filter((t) => !t.parent_id && wf && (taskWorkflow(t, wfBy, workflows) || {}).id === wf.id),
-    [tasks, wf, wfBy, workflows],
+    () => tasks.filter((t) => wf && (boardWf(t) || {}).id === wf.id),
+    [tasks, tree, wf, wfBy, workflows],   // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const cmp = (a, b) => (
@@ -85,6 +99,24 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
     const ph = wfPhaseOf(wf, status);
     return cols.find((c) => wfPhaseOf(wf, c) === ph) || initial;
   };
+  /* Keep a child card DIRECTLY under its parent when both sit in the same column (real nesting where
+     the statuses allow it); a child whose parent is elsewhere stays in its own column and carries the
+     parent line instead. Stable — it only re-orders, never drops. */
+  const nest = (list) => {
+    const here = new Set(list.map((t) => t.id));
+    const kids = {};
+    list.forEach((t) => { if (t.parent_id && here.has(t.parent_id)) (kids[t.parent_id] = kids[t.parent_id] || []).push(t); });
+    // walk the whole subtree, not just one generation: a bug filed under a sub-task is two levels
+    // down, and emitting only direct children DROPPED it from the board and from the column count.
+    const out = [];
+    const emit = (t, depth) => {
+      out.push(t);
+      if (depth > 6) return;                              // cycle guard on self-referential data
+      (kids[t.id] || []).forEach((k) => emit(k, depth + 1));
+    };
+    list.forEach((t) => { if (!(t.parent_id && here.has(t.parent_id))) emit(t, 0); });
+    return out;
+  };
   const byCol = useMemo(() => {
     const m = {}; cols.forEach((c) => { m[c] = []; });
     inType.forEach((t) => {
@@ -92,7 +124,7 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
       const k = canceled ? null : (m[t.status] ? t.status : colForUnknown(t.status));
       if (k && m[k]) m[k].push(t);
     });
-    Object.keys(m).forEach((k) => m[k].sort(cmp));
+    Object.keys(m).forEach((k) => { m[k] = nest(m[k].sort(cmp)); });
     return m;
   }, [inType, cols, initial]);   // eslint-disable-line
 
@@ -103,6 +135,12 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
     // column and any move the workflow doesn't allow, so the git → PR → merge → Verifying engine still owns
     // those transitions while To Do / In Progress / Done are freely draggable.
     if (auto.has(to)) { toast(`“${wfLabel(wf, to)}” advances automatically from git.`); return; }
+    // MOVING TO DONE IS ALWAYS HONOURED, DIRECTLY — no confirm, no rejection. Dropping a card on the
+    // Done column is an explicit statement that the work is finished; the branch/merge/verify ceremony
+    // is the AUTOMATED path, not a gate on the person telling the board. `force` skips the legality
+    // check server-side (act/engine.transition); its real guards — an open child bug, cancelation —
+    // still apply and still surface as a toast.
+    if (doneCols.has(to)) { onTransition(id, to, true); return; }
     if (auto.has(t.status) && to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
       toast('This column advances from git — move only along an allowed path.'); return;
     }
@@ -114,11 +152,21 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
   const endDrag = () => { setDrag(null); setOverCol(null); };
   const drop = (to) => { const t = drag; endDrag(); if (!t) return; move(t.id, to); };
 
-  // the card's "move to…" menu — the legal onward states of THIS task on the current workflow.
+  // the card's "move to…" menu — the legal onward states of THIS task on the current workflow, PLUS
+  // the workflow's Done state even when it isn't one arrow away (same rule as the drop above: closing
+  // a task is always one direct tap, never a ceremony to argue with).
   const openMoveMenu = (el, t) => {
-    const targets = wfNext(wf, t.status).filter((to) => !auto.has(to));
+    const legal = wfNext(wf, t.status).filter((to) => !auto.has(to));
+    const skip = [...doneCols].filter((d) => d !== t.status && !legal.includes(d));
+    const targets = [...legal, ...skip];
+    const item = (to) => ({
+      label: wfLabel(wf, to),
+      dot: (PHASE_META[wfPhaseOf(wf, to)] || PHASE_META.todo).color,
+      sub: legal.includes(to) ? undefined : 'skip ahead',
+      onClick: () => move(t.id, to),
+    });
     openMenu(el, targets.length
-      ? targets.map((to) => ({ label: wfLabel(wf, to), dot: PHASE_META[wfPhaseOf(wf, to)].color, onClick: () => move(t.id, to) }))
+      ? targets.map(item)
       : [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }]);
   };
 
@@ -170,8 +218,8 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
               <div className="act-kcol__body">
                 {items.length
                   ? items.map((t) => (
-                    <ActBoardCard key={t.id} t={t} tree={tree} onOpen={onOpen}
-                      draggable={!auto.has(t.status)}
+                    <ActBoardCard key={t.id} t={t} tree={tree} wf={wf} onOpen={onOpen} canEdit={canEdit}
+                      draggable={canEdit && !auto.has(t.status)}
                       dragging={!!drag && drag.id === t.id}
                       onDragStart={() => setDrag(t)}
                       onDragEnd={endDrag}
@@ -187,28 +235,45 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
   );
 }
 
-export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart, onDragEnd, onMoveMenu }) {
+export function ActBoardCard({ t, tree, wf = null, canEdit = true, onOpen, draggable, dragging, onDragStart, onDragEnd, onMoveMenu }) {
   const bug = isBug(t);
   const openBugs = childrenOf(t.id, tree).filter((k) => k.kind === 'subbug' && !isClosed(k)).length;
   const due = dueOf(t);
   const desc = cardDesc(t);
+  const st = cardStatus(wf, t);
+  const parent = t.parent_id ? (tree || []).find((x) => x.id === t.parent_id) : null;
   return (
-    <div className={`kcard act-card ${dragging ? 'is-drag' : ''}`} data-card={t.id} draggable={draggable}
+    <div className={`kcard act-card ${t.parent_id ? 'act-card--child ' : ''}${dragging ? 'is-drag' : ''}`} data-card={t.id} draggable={draggable}
       onDragStart={(e) => { try { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* ignore */ } onDragStart && onDragStart(); }}
       onDragEnd={onDragEnd}
       onClick={(e) => { if (e.target.closest('button')) return; onOpen(t); }} role="button" tabIndex={0}>
-      {/* TOP — identity on the left, the status-change control pinned to the upper-right corner. */}
+      {/* TOP — identity + the bug/blocked flags on the left (both keep their tooltip), the card's
+          CURRENT STATUS as readable text in the upper-right corner. The pill is still the
+          change-status trigger the move icon used to be. */}
       <div className="act-card__top">
         <span className="act-card__id">{t.human_id || t.task_ref || t.id}</span>
         <ActTypeChip flow={t.flow} bug={bug} sub={t.kind === 'subtask'} />
         {bug && <span className="kb-flag" title="Bug"><Icon name="flag" size={10} /></span>}
         {isBlocked(t) && <span className="kb-block" title="Blocked"><Icon name="link" size={10} /></span>}
         <span className="grow" />
-        <button className="act-card__move" title="Change status — move to…"
-          onClick={(e) => { e.stopPropagation(); onMoveMenu(e.currentTarget); }}>
-          <Icon name="move" size={12} />
+        <button className="act-card__status" style={{ '--sc': st.color }} disabled={!canEdit}
+          title={canEdit ? `${st.title} — change status` : st.title}
+          onClick={(e) => { e.stopPropagation(); if (canEdit) onMoveMenu(e.currentTarget); }}>
+          <span className="act-card__status-dot" />
+          <span className="act-card__status-t">{st.text}</span>
+          {canEdit && <Icon name="chevDown" size={10} />}
         </button>
       </div>
+      {/* a CHILD names the ticket it hangs off (and jumps to it) — otherwise a sub-task/bug reads as
+          an anonymous duplicate of its parent when the board shows both. */}
+      {parent && (
+        <button type="button" className="act-card__parent" title={`Sub-item of ${parent.title}`}
+          onClick={(e) => { e.stopPropagation(); onOpen && onOpen(parent); }}>
+          <Icon name="subtask" size={10} />
+          <span className="act-card__parent-id">{parent.human_id || parent.task_ref || parent.id}</span>
+          <span className="act-card__parent-t">{parent.title}</span>
+        </button>
+      )}
       <div className={`act-card__t ${isClosed(t) ? 'lst-title--done' : ''}`}>{t.title}</div>
       {/* the DEFINITION — the task's description, clamped to two quiet lines. The style is
           INLINE, atomic with the markup: a dev tab can hold a stale global-CSS chunk while
@@ -225,8 +290,7 @@ export function ActBoardCard({ t, tree, onOpen, draggable, dragging, onDragStart
         <ActPrioTag priority={t.priority} />
         {t.dev_hours ? <span className="act-card__est"><Icon name="clock" size={10} />{t.dev_hours}h</span> : null}
         {due ? <span className="act-card__due" title={`Due · ${due}`}>{due}</span> : null}
-        {openBugs > 0 && <span className="lbl"><Icon name="flag" size={10} /> {openBugs}</span>}
-        <GateBadge t={t} />
+        {openBugs > 0 && <span className="lbl" title={`${openBugs} open bug${openBugs > 1 ? 's' : ''}`}><Icon name="flag" size={10} /> {openBugs}</span>}
         <span className="grow" />
         {t.assignee && t.assignee.id
           ? (

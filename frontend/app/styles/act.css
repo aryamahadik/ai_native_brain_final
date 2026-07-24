@@ -33,6 +33,10 @@
 .actx-fbtn.is-on,
 .actx-fbtn.is-sel{ border-color:var(--text-strong); color:var(--text-strong); background:var(--fill); }
 .actx-fbtn--clear{ color:var(--text-3); }
+/* Board workflow SWITCHER — sits beside the Filter button (it scopes the board, it is not a filter).
+   Sized to the .btn the Filter trigger uses so the pair reads as one control group. */
+.actx-wfsel.dd{ height:30px; border-radius:var(--r-sm); background:var(--over); }
+.actx-wfsel.dd:hover{ border-color:var(--frame); }
 
 /* Search box = one clean self-contained pill: the box lives on the .actx-search wrapper; the
    icon is IN-FLOW (override the global .search{svg:absolute}) so it never overlaps the input. */
@@ -200,7 +204,11 @@
 /* ============================ TICKET PAGE ============================ */
 .tkt-bar{ display:flex; align-items:center; gap:10px; padding:2px 0 10px; }
 .tkt-title{ width:100%; border:0; background:transparent; font-size:25px; letter-spacing:-.04em; color:var(--text-strong); outline:0; padding:2px 0 14px; }
-.tkt-grid{ display:grid; grid-template-columns:minmax(0,1fr) 292px; gap:26px; align-items:start; }
+/* the rail is WIDER (292 → 368px): a workflow name beside its type chip, a full assignee name and a
+   date all had to truncate at 292, which is what made the panel read as cramped. Owned here, not
+   inline in the component, so the 1080px stack below keeps working. */
+.tkt-grid{ display:grid; grid-template-columns:minmax(0,1fr) 368px; gap:24px; align-items:start; }
+@media (max-width:1320px){ .tkt-grid{ grid-template-columns:minmax(0,1fr) 330px; gap:20px; } }
 .tkt-main{ min-width:0; display:flex; flex-direction:column; gap:16px; }
 .tkt-banner{ display:flex; gap:9px; align-items:center; padding:10px 13px; background:color-mix(in srgb, var(--warn) 11%, transparent); border:1px solid color-mix(in srgb, var(--warn) 28%, transparent); color:var(--text); font-size:12px; }
 .tkt-banner svg{ color:var(--warn); flex:none; }
@@ -266,8 +274,10 @@
 
 /* ---- ticket: comment thread (reply + reactions) ---- */
 .tkt-cmt{ display:flex; gap:10px; margin:12px 0; }
-/* a reply is indented under its parent and hangs off a quiet rail, so the thread reads at a glance */
-.tkt-cmt--reply{ margin-left:34px; padding-left:12px; border-left:2px solid var(--hairline); }
+/* A reply is placed under its parent by INDENT alone (item 5) — the vertical rail that used to run
+   down the left of every reply is gone. The avatar column + offset already say "this hangs off the
+   comment above"; the extra line only added visual noise to a short thread. */
+.tkt-cmt--reply{ margin-left:34px; }
 .tkt-cmt__b{ min-width:0; flex:1; }
 .tkt-cmt__head{ display:flex; align-items:baseline; gap:8px; }
 .tkt-cmt__ts{ font-size:var(--t-2xs); color:var(--text-3); }
@@ -300,21 +310,89 @@
 .tkt-input{ height:30px; border:1px solid var(--border); border-radius:7px; padding:0 9px; font:inherit; font-size:12px; background:var(--bg); outline:0; color:var(--text); }
 .tkt-input:focus{ border-color:var(--frame); }
 
-.tkt-side{ position:sticky; top:8px; }
-.tkt-props{ border:1px solid var(--border); background:var(--bg); box-shadow:var(--shadow-sm); }
+/* ============================================================================
+   TICKET RAIL — the Details panel. Rebuilt: WIDER, grouped, and every value is a
+   real control rather than loose text on a table row.
+
+   What was wrong: 292px was too narrow for a workflow name + a type chip (the
+   "Workflow · type" label collided with its own value), a hairline under all nine
+   rows made it read as a spreadsheet, and the values were a mix of bare text,
+   dots and half-width inputs so nothing lined up. Now: four small groups, one
+   full-width control per row, a single alignment line for every value.
+   ========================================================================== */
+.tkt-side{ position:sticky; top:8px; display:flex; flex-direction:column; gap:12px; }
+.tkt-props{
+  border:1px solid var(--border); border-radius:var(--r-lg); background:var(--bg);
+  box-shadow:var(--shadow-sm); overflow:hidden;
+}
 /* labelled header so the panel reads as "Details", not a loose stack of rows */
-.tkt-props__h{ display:flex; align-items:center; gap:7px; padding:10px 14px; border-bottom:1px solid var(--border); font-family:var(--mono); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--text-2); background:var(--bg-elev); }
+.tkt-props__h{
+  display:flex; align-items:center; gap:7px; padding:11px 14px;
+  border-bottom:1px solid var(--border); background:var(--bg-elev);
+  font-family:var(--mono); font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--text-2);
+}
+.tkt-props__h svg{ opacity:.6; }
+/* GROUPS, not per-row rules — state · people · planning · links */
+.tkt-props__grp{ padding:7px 8px; }
+.tkt-props__grp + .tkt-props__grp{ border-top:1px solid var(--hairline); }
 /* value column aligns: every "answer" starts on the same vertical line */
-.tkt-prop{ display:grid; grid-template-columns:108px 1fr; align-items:center; gap:10px; padding:11px 14px; border-bottom:1px solid var(--hairline); }
-.tkt-prop:last-child{ border-bottom:0; }
-.tkt-prop__k{ display:inline-flex; align-items:center; gap:7px; font-size:11.5px; color:var(--text-2); white-space:nowrap; }
-.tkt-prop__k svg{ opacity:.7; }
-.tkt-prop__v{ font-size:12px; color:var(--text); text-align:left; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
-.tkt-edit{ display:inline-flex; align-items:center; gap:6px; flex:1 1 auto; width:100%; max-width:none; border:0; background:transparent; color:var(--text); font:inherit; font-size:12px; text-align:left; cursor:pointer; padding:3px 6px; border-radius:6px; margin-left:-6px; }
-.tkt-edit:hover{ background:var(--fill); }
-.tkt-edit svg{ opacity:.6; flex:none; }
+.tkt-prop{ display:grid; grid-template-columns:98px minmax(0,1fr); align-items:center; gap:8px; padding:2px 4px; }
+.tkt-prop__k{
+  display:inline-flex; align-items:center; gap:7px; padding-left:2px;
+  font-size:11.5px; color:var(--text-3); white-space:nowrap;
+}
+.tkt-prop__k svg{ opacity:.75; flex:none; }
+.tkt-prop__v{ font-size:12px; color:var(--text); min-width:0; display:flex; align-items:center; }
+
+/* the interactive VALUE — one control, full row width, quiet until pointed at */
+.tkt-edit{
+  display:inline-flex; align-items:center; gap:7px; width:100%; min-width:0; min-height:30px;
+  padding:4px 8px; border:1px solid transparent; border-radius:var(--r-sm);
+  background:transparent; color:var(--text); font:inherit; font-size:12px; text-align:left; cursor:pointer;
+  transition:background .12s, border-color .12s;
+}
+.tkt-edit:hover{ background:var(--fill); border-color:var(--hairline); }
+.tkt-edit:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.tkt-edit:disabled{ cursor:default; }
+.tkt-edit:disabled:hover{ background:transparent; border-color:transparent; }
+/* a read-only value keeps the ROW RHYTHM (same height, same left edge) without pretending to be a button */
+.tkt-edit--ro{ cursor:default; }
+.tkt-edit--ro:hover{ background:transparent; border-color:transparent; }
+.tkt-edit svg{ opacity:.55; flex:none; }
 .tkt-edit svg:last-child{ margin-left:auto; }
-.tkt-acts{ display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+.tkt-edit__t{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tkt-edit__chips{ display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; }
+.tkt-edit__ph{
+  display:inline-flex; align-items:center; justify-content:center; flex:none; width:20px; height:20px;
+  border:1px dashed var(--frame); border-radius:50%; color:var(--text-3);
+}
+.tkt-edit__ph svg{ opacity:1; }
+
+/* status / priority pill — the same grammar as the board card's, so a ticket and its card agree */
+.tkt-pill{
+  display:inline-flex; align-items:center; gap:6px; min-width:0; height:21px; padding:0 9px;
+  border-radius:99px; font-size:11px; white-space:nowrap; border:0;
+  color:var(--pc, var(--text));
+  background:color-mix(in srgb, var(--pc, var(--fill)) 13%, transparent);
+}
+.tkt-pill__dot{ width:6px; height:6px; border-radius:99px; background:var(--pc, var(--text-3)); flex:none; }
+
+/* estimate — a real field with its unit inside, instead of a bare 54px input and a loose "h" */
+.tkt-num{
+  display:inline-flex; align-items:center; gap:2px; height:30px; padding:0 4px 0 8px;
+  border:1px solid var(--border); border-radius:var(--r-sm); background:var(--bg);
+  transition:border-color .12s;
+}
+.tkt-num:focus-within{ border-color:var(--frame); background:var(--field); }
+.tkt-num__in{
+  width:44px; border:0; background:transparent; outline:0; color:var(--text);
+  font:inherit; font-size:12px; font-family:var(--mono); font-feature-settings:"tnum" 1;
+}
+.tkt-num__u{ font-size:11px; color:var(--text-3); padding-right:4px; }
+
+/* rail actions — full-width, evenly stacked under the panels */
+.tkt-acts{ display:flex; flex-direction:column; gap:8px; }
+.tkt-acts .btn{ justify-content:center; width:100%; }
 
 /* ============================ NEW-TASK MODAL ============================ */
 .ntm{ display:flex; flex-direction:column; gap:14px; }
@@ -652,3 +730,151 @@ a.dev-row__main:hover .dev-row__label, button.dev-row__main:hover .dev-row__labe
 
 /* ── ghost danger hover for Reject button (Issue 15) ────────────────────── */
 .btn--ghost.btn--ghost-danger:hover{ color:var(--danger); background:var(--danger-weak); }
+
+/* ============================================================================
+   RICH TEXT (item 3) — the ticket's prose sections are a real formatting
+   surface: bold · italic · strike · code · text size · lists · quote · link ·
+   table. Tokens only, so it tracks dark + light with the rest of the app.
+   The editor must read as TYPESET COPY, not a form field: no box at rest, the
+   toolbar only materialises on hover/focus, so a ticket you are READING is as
+   quiet as it was before the editor existed.
+   ========================================================================== */
+.rte{ margin-top:7px; }
+.rte-bar{
+  display:flex; align-items:center; gap:1px; flex-wrap:wrap;
+  padding:3px; margin:0 -4px 4px; border:1px solid transparent; border-radius:var(--r-sm);
+  opacity:0; transform:translateY(-1px); pointer-events:none;
+  transition:opacity .14s var(--ease), transform .14s var(--ease), background .14s, border-color .14s;
+}
+/* keyboard users get it too — :focus-within covers tabbing straight into the body */
+.rte:hover .rte-bar,
+.rte:focus-within .rte-bar{
+  opacity:1; transform:none; pointer-events:auto;
+  background:var(--fill); border-color:var(--hairline);
+}
+.rte-b{
+  display:inline-flex; align-items:center; justify-content:center; gap:2px;
+  min-width:26px; height:24px; padding:0 5px; border:0; border-radius:var(--r-xs);
+  background:transparent; color:var(--text-2); font:inherit; cursor:pointer;
+  transition:background .12s, color .12s;
+}
+.rte-b:hover{ background:var(--over); color:var(--text-strong); }
+.rte-b:active{ background:var(--fill-2); }
+.rte-b--wide{ min-width:40px; }
+.rte-sep{ width:1px; height:15px; margin:0 4px; background:var(--hairline); flex:none; }
+/* the text glyphs (B / I / S / </> / Aa) — the shared icon set has no formatting icons */
+.rte-g{ font-size:12.5px; line-height:1; letter-spacing:.01em; }
+.rte-g--b{ font-weight:750; }
+.rte-g--i{ font-style:italic; font-family:var(--serif, Georgia, serif); }
+.rte-g--s{ text-decoration:line-through; }
+.rte-g--c{ font-family:var(--mono); font-size:10px; letter-spacing:-.04em; }
+.rte-g--aa{ font-size:12px; letter-spacing:-.01em; }
+
+.rte-body{
+  min-height:62px; outline:0; font-size:13px; line-height:1.62; color:var(--text);
+  border:1px solid transparent; border-radius:var(--r-sm); padding:4px 6px; margin:0 -6px;
+  transition:background .12s, border-color .12s;
+  overflow-wrap:anywhere;
+}
+.rte-body:focus{ background:var(--field); border-color:var(--frame); }
+.rte-body.is-empty::before{
+  content:attr(data-ph); color:var(--text-3); pointer-events:none; display:block;
+}
+/* typography INSIDE the editor — headings stay clearly smaller than the ticket title */
+.rte-body > :first-child{ margin-top:0; }
+.rte-body > :last-child{ margin-bottom:0; }
+.rte-body p{ margin:0 0 .5em; }
+.rte-body h1{ font-size:18px; }
+.rte-body h2{ font-size:16px; }
+.rte-body h3{ font-size:14px; }
+.rte-body h1, .rte-body h2, .rte-body h3{
+  font-weight:600; letter-spacing:-.015em; color:var(--text-strong); line-height:1.3; margin:.7em 0 .35em;
+}
+.rte-body ul, .rte-body ol{ margin:.25em 0 .6em; padding-left:20px; }
+.rte-body li{ margin:.12em 0; }
+.rte-body blockquote{
+  margin:.4em 0; padding:2px 0 2px 11px; border-left:2px solid var(--accent-line, var(--hairline));
+  color:var(--text-2);
+}
+.rte-body code{
+  font-family:var(--mono); font-size:11.5px; padding:1px 5px; border-radius:var(--r-xs);
+  background:var(--fill-2); color:var(--text-strong);
+}
+.rte-body pre{
+  font-family:var(--mono); font-size:11.5px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere;
+  margin:.4em 0; padding:9px 11px; border:1px solid var(--hairline); border-radius:var(--r-sm);
+  background:var(--fill);
+}
+.rte-body a{ color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
+.rte-body table{
+  border-collapse:collapse; width:100%; margin:.5em 0; font-size:12px;
+  table-layout:fixed; word-break:break-word;
+}
+.rte-body th, .rte-body td{
+  border:1px solid var(--border); padding:6px 9px; text-align:left; vertical-align:top; min-width:40px;
+}
+.rte-body th{ background:var(--fill); font-weight:600; color:var(--text-strong); }
+.rte-body hr{ border:0; border-top:1px solid var(--hairline); margin:.7em 0; }
+.rte--ro .rte-body{ padding:0; margin:0; }
+
+/* ============================================================================
+   CREATE TASK / BUG / SUBTASK dialog (item 4) — shorter + curvier.
+   ========================================================================== */
+/* `.modal.` (not a bare `.modal--act-create`) — additions.css pins `.modal{border-radius:var(--r-xl)}`
+   at equal specificity and loads after this file, so the radius below only wins when we outrank it. */
+.modal.modal--act-create{
+  min-height:0;                                  /* base .modal forces min-height:400px */
+  max-height:calc(100dvh - 56px);                /* base .modal sets none → a tall form ran off-screen */
+  border-radius:22px;                            /* curvier than the app's --r-xl (16px) */
+}
+.modal.modal--act-create .modal__head,
+.modal.modal--act-create .modal__foot{ flex:none; }
+.modal.modal--act-create .modal__body{ overflow:auto; min-height:0; }
+/* tighter rhythm so the same fields need less height */
+.modal--act-create .ntm{ gap:11px; }
+.modal--act-create .ntm-grid{ gap:11px; }
+.modal--act-create .ntm-ta{ min-height:44px; }
+.modal--act-create .ntm-pick{ height:33px; border-radius:12px; }
+
+/* ============================================================================
+   ACTIVITY DIFF (item 6) — what it WAS in red, what it BECAME in green.
+   Tinted surfaces (not bare colored text) so the pair reads at a glance and
+   still passes contrast in both themes.
+   ========================================================================== */
+.tkt-diff{ display:flex; align-items:flex-start; flex-wrap:wrap; gap:7px; margin-top:6px; }
+.tkt-diff__arw{ color:var(--text-3); flex:none; margin-top:3px; }
+.tkt-diff__v{
+  max-width:100%; padding:2px 8px; border-radius:var(--r-sm);
+  font-size:var(--t-xs); line-height:1.5; overflow-wrap:anywhere; white-space:pre-wrap;
+  border:1px solid transparent;
+}
+.tkt-diff__v--old{
+  color:var(--danger); background:color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color:color-mix(in srgb, var(--danger) 24%, transparent);
+  text-decoration:line-through; text-decoration-thickness:1px; text-decoration-color:color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.tkt-diff__v--new{
+  color:var(--success); background:color-mix(in srgb, var(--success) 12%, transparent);
+  border-color:color-mix(in srgb, var(--success) 26%, transparent);
+}
+/* "empty" is a state, not a value — say so quietly instead of shouting it in red/green */
+.tkt-diff__v.is-none{ font-style:italic; opacity:.75; text-decoration:none; }
+
+/* ============================================================================
+   CODE-ANALYSIS PROCESSING LOG (item 10) — one icon per PHASE instead of five
+   identical accent dots.
+   ========================================================================== */
+.tkt-analysis__log li::before{ content:none; }        /* retire the uniform dot */
+.tkt-analysis__log li{ align-items:flex-start; gap:9px; }
+/* NOTE the selector: the pre-existing `.tkt-analysis__log li span{ flex:1 }` (two element
+   selectors) out-specifies a bare `.tkt-analysis__stepic`, which stretched the icon chip into a
+   full-width bar. Matching it as `li span.tkt-analysis__stepic` wins, and the message span below
+   stays the flexible one. */
+.tkt-analysis__log li span.tkt-analysis__stepic{
+  display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
+  width:20px; height:20px; margin-top:-1px; border-radius:var(--r-sm);
+  background:color-mix(in srgb, var(--accent) 12%, transparent); color:var(--accent);
+}
+.tkt-analysis__log li.tkt-analysis__step--wait span.tkt-analysis__stepic{ background:color-mix(in srgb, var(--warn) 15%, transparent); color:var(--warn); }
+.tkt-analysis__log li.tkt-analysis__step--ok span.tkt-analysis__stepic{ background:color-mix(in srgb, var(--success) 15%, transparent); color:var(--success); }
+.tkt-analysis__log li.tkt-analysis__step--bad span.tkt-analysis__stepic{ background:color-mix(in srgb, var(--danger) 15%, transparent); color:var(--danger); }

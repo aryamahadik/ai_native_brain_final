@@ -530,3 +530,275 @@
 
 /* soft note (blocked page / no results) */
 .auic .aui-ws-note { color: var(--aui-muted-foreground); font-size: 12.5px; padding: 0 0 5px 23px; }
+
+/* ══ AI-WEB-SCRAPE WIZARD · RIGHT SIDE PANEL · SOURCES · CITATION PILLS ═══════
+   All .auic-scoped and token-driven, matching the block above. The panel reuses the
+   app's GLOBAL rail-in-right / rail-out-right keyframes (app.css) but NOT the
+   `.split__rail` class — that rule is unlayered app CSS, so it would beat every
+   Tailwind utility here and drag the app palette (--bg) into the chat's own
+   --aui-background. Only the motion is shared. */
+
+/* ── the one right rail ──────────────────────────────────────────────────── */
+.auic .aui-side-panel {
+  width: 340px; flex: none; height: 100%; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--aui-background);
+  border: 1px solid var(--aui-border); border-radius: .5rem;
+  animation: rail-in-right var(--d3) var(--ease) both;
+  will-change: transform;
+}
+.auic .aui-side-panel:focus { outline: none; }
+.auic .aui-side-panel[data-leaving="1"] {
+  animation: rail-out-right var(--d2) var(--ease) both; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auic .aui-side-panel, .auic .aui-side-panel[data-leaving="1"] { animation: none; }
+}
+.auic .aui-side-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px 16px; }
+
+.auic .aui-panel-head {
+  display: flex; align-items: flex-start; gap: 8px; flex: none;
+  padding: 12px 12px 10px 14px; border-bottom: 1px solid var(--aui-border);
+}
+.auic .aui-panel-title {
+  font-size: 13.5px; font-weight: 600; color: var(--aui-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auic .aui-panel-sub {
+  display: flex; align-items: center; gap: 6px; margin-top: 3px;
+  font-size: 11.5px; color: var(--aui-muted-foreground);
+}
+.auic .aui-panel-x, .auic .aui-panel-stop {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  border: 1px solid transparent; border-radius: 7px; background: none;
+  color: var(--aui-muted-foreground); cursor: pointer;
+}
+.auic .aui-panel-x { padding: 4px; }
+.auic .aui-panel-x:hover { background: var(--aui-accent); color: var(--aui-foreground); }
+.auic .aui-panel-stop {
+  padding: 4px 9px; font-size: 11.5px; font-weight: 550;
+  border-color: color-mix(in oklab, #e5484d 45%, transparent);
+  color: #e5484d;
+}
+.auic .aui-panel-stop:hover:not(:disabled) { background: color-mix(in oklab, #e5484d 12%, transparent); }
+.auic .aui-panel-stop:disabled { opacity: .6; cursor: default; }
+
+.auic .aui-panel-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  text-transform: capitalize; letter-spacing: .01em;
+  background: var(--aui-muted); color: var(--aui-muted-foreground);
+}
+.auic .aui-panel-pill--running { background: color-mix(in oklab, #1863dc 16%, transparent); color: #1863dc; }
+.auic .aui-panel-pill--done,
+.auic .aui-panel-pill--persisted { background: color-mix(in oklab, #12a150 16%, transparent); color: #12a150; }
+.auic .aui-panel-pill--stopped { background: color-mix(in oklab, #f5a524 18%, transparent); color: #b26a00; }
+.auic .aui-panel-pill--error { background: color-mix(in oklab, #e5484d 16%, transparent); color: #e5484d; }
+
+.auic .aui-panel-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.auic .aui-panel-stats > div {
+  border: 1px solid var(--aui-border); border-radius: 8px; padding: 8px 9px;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.auic .aui-panel-stats b { font-size: 17px; font-weight: 620; color: var(--aui-foreground); font-variant-numeric: tabular-nums; }
+.auic .aui-panel-stats span { font-size: 10.5px; color: var(--aui-muted-foreground); }
+
+.auic .aui-panel-sec {
+  margin: 14px 0 6px; font-size: 10.5px; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--aui-muted-foreground);
+}
+.auic .aui-panel-kg, .auic .aui-panel-note, .auic .aui-panel-err {
+  margin-top: 9px; padding: 7px 9px; border-radius: 7px; font-size: 11.5px; line-height: 1.5;
+}
+.auic .aui-panel-kg   { background: var(--aui-muted); color: var(--aui-muted-foreground); }
+.auic .aui-panel-note { background: color-mix(in oklab, #f5a524 12%, transparent); color: var(--aui-foreground); }
+.auic .aui-panel-err  { background: color-mix(in oklab, #e5484d 12%, transparent); color: #e5484d; }
+.auic .aui-panel-empty { color: var(--aui-muted-foreground); font-size: 11.5px; padding: 6px 0; }
+
+.auic .aui-scrape-log {
+  max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--aui-border); border-radius: 8px; padding: 7px 9px;
+  font-size: 11px; line-height: 1.55; font-variant-numeric: tabular-nums;
+  color: var(--aui-muted-foreground);
+}
+.auic .aui-scrape-log-line { white-space: pre-wrap; word-break: break-word; }
+
+.auic .aui-panel-seeds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.auic .aui-panel-seeds li {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  font-size: 11.5px; color: var(--aui-muted-foreground);
+}
+
+/* ── sources detail (kind="sources") ─────────────────────────────────────── */
+.auic .aui-src-detail { border: 1px solid var(--aui-border); border-radius: 9px; padding: 11px 12px; }
+.auic .aui-src-detail-top { display: flex; align-items: flex-start; gap: 10px; }
+.auic .aui-src-detail-title { font-size: 13px; font-weight: 600; color: var(--aui-foreground); line-height: 1.35; }
+.auic .aui-src-detail-domain { font-size: 11.5px; color: var(--aui-muted-foreground); margin-top: 2px; }
+.auic .aui-src-detail-snip { margin: 9px 0 0; font-size: 12px; line-height: 1.55; color: var(--aui-muted-foreground); }
+.auic .aui-src-detail-url {
+  margin-top: 8px; font-size: 10.5px; color: var(--aui-muted-foreground);
+  word-break: break-all; opacity: .8;
+}
+.auic .aui-src-open {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 10px;
+  padding: 4px 10px; border: 1px solid var(--aui-border); border-radius: 7px;
+  font-size: 11.5px; font-weight: 550; color: var(--aui-foreground); text-decoration: none;
+}
+.auic .aui-src-open:hover { background: var(--aui-accent); }
+
+.auic .aui-src-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.auic .aui-src-tile {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+  padding: 7px 9px; border: 1px solid transparent; border-radius: 8px;
+  background: none; text-align: start; cursor: pointer;
+}
+.auic .aui-src-tile:hover { background: var(--aui-accent); }
+.auic .aui-src-tile.is-on { border-color: var(--aui-border); background: var(--aui-muted); }
+.auic .aui-src-idx {
+  flex: none; width: 17px; height: 17px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--aui-muted); color: var(--aui-muted-foreground);
+  font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.auic .aui-src-tile-title {
+  display: block; font-size: 12px; color: var(--aui-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auic .aui-src-tile-domain { display: block; font-size: 10.5px; color: var(--aui-muted-foreground); }
+
+/* ── the "N sources" strip under an answer ───────────────────────────────── */
+.auic .aui-sources-strip {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 10px;
+  padding: 4px 11px 4px 6px; border: 1px solid var(--aui-border); border-radius: 999px;
+  background: none; cursor: pointer;
+}
+.auic .aui-sources-strip:hover { background: var(--aui-accent); }
+.auic .aui-sources-stack { display: inline-flex; align-items: center; }
+.auic .aui-sources-stack-item {
+  display: inline-flex; margin-right: -6px;
+  border-radius: 999px; padding: 2px; background: var(--aui-background);
+  box-shadow: 0 0 0 1px var(--aui-border);
+}
+.auic .aui-sources-stack-item:last-child { margin-right: 0; }
+.auic .aui-sources-count { font-size: 12px; font-weight: 550; color: var(--aui-muted-foreground); }
+
+/* ── inline citation pill ────────────────────────────────────────────────── */
+/* NOTE it carries its OWN background/border rather than a text colour: --aui-primary and
+   --aui-foreground are byte-identical in dark mode, so a "coloured" link reads as plain. */
+.auic .aui-md-cite {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 5px 1px 3px; margin: 0 1px;
+  border: 1px solid var(--aui-border); border-radius: 999px;
+  background: color-mix(in oklab, var(--aui-muted) 55%, transparent);
+  text-decoration: none; vertical-align: baseline; line-height: 1;
+}
+.auic .aui-md-cite:hover { background: var(--aui-accent); }
+.auic .aui-md-cite-n {
+  font-size: 10.5px; font-weight: 600; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── monogram favicon fallback (replaces the old globe tile) ─────────────── */
+.auic .aui-ws-favicon--fallback {
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px; font-weight: 650; letter-spacing: -.02em;
+  color: #fff;
+  background: oklch(.60 .11 calc(var(--mono-h, 0) * 1deg));
+}
+
+/* ── the scrape config wizard card ───────────────────────────────────────── */
+.auic .aui-scrape-card {
+  border: 1px solid var(--aui-border); border-radius: 10px;
+  padding: 11px 12px; margin: 6px 0;
+  font-size: 12.5px; color: var(--aui-foreground);
+}
+.auic .aui-scrape-card--done,
+.auic .aui-scrape-card--err,
+.auic .aui-scrape-card--muted { display: flex; align-items: center; gap: 8px; }
+.auic .aui-scrape-card--muted { color: var(--aui-muted-foreground); }
+.auic .aui-scrape-card--err { color: #e5484d; border-color: color-mix(in oklab, #e5484d 35%, var(--aui-border)); }
+.auic .aui-scrape-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.auic .aui-scrape-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+.auic .aui-scrape-label { flex: none; width: 92px; font-size: 11.5px; color: var(--aui-muted-foreground); }
+.auic .aui-scrape-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.auic .aui-scrape-seg-btn {
+  display: inline-flex; flex-direction: column; align-items: center;
+  padding: 4px 10px; border: 1px solid var(--aui-border); border-radius: 7px;
+  background: none; color: var(--aui-muted-foreground);
+  font-size: 11.5px; font-weight: 550; cursor: pointer; line-height: 1.3;
+}
+.auic .aui-scrape-seg-btn:hover:not(:disabled) { background: var(--aui-accent); }
+.auic .aui-scrape-seg-btn.is-on {
+  background: var(--aui-muted); color: var(--aui-foreground);
+  border-color: color-mix(in oklab, var(--aui-foreground) 26%, var(--aui-border));
+}
+.auic .aui-scrape-seg-btn:disabled { opacity: .55; cursor: default; }
+.auic .aui-scrape-seg-hint { font-size: 9.5px; font-weight: 450; opacity: .75; }
+.auic .aui-scrape-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--aui-border);
+}
+.auic .aui-scrape-note { font-size: 10.5px; color: var(--aui-muted-foreground); }
+.auic .aui-scrape-err { margin-top: 8px; font-size: 11.5px; color: #e5484d; }
+.auic .aui-scrape-start, .auic .aui-scrape-open {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 5px 12px; border-radius: 7px; border: 1px solid transparent;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+  background: var(--aui-primary); color: var(--aui-primary-foreground);
+}
+.auic .aui-scrape-start:disabled { opacity: .7; cursor: default; }
+.auic .aui-scrape-open {
+  background: none; border-color: var(--aui-border); color: var(--aui-foreground);
+  font-weight: 550; font-size: 11.5px;
+}
+.auic .aui-scrape-open:hover { background: var(--aui-accent); }
+
+/* ── the config question, DOCKED on the composer ──────────────────────────────
+   Claude Code / Codex put the thing you must answer against the input, not up the
+   transcript where a streaming reply scrolls it out of view. The tool part keeps the
+   COMMITTED record in the thread; only the open question moves here. */
+.auic .aui-scrape-dock { margin-bottom: -8px; }   /* footer gap is 16px → nets a tight 8px */
+.auic .aui-scrape-dock .aui-scrape-card--form {
+  margin: 0;
+  padding: 13px 14px;
+  border-radius: 16px;
+  /* the composer's own surface, so the two read as ONE control stacked together */
+  background: var(--composer-bg, var(--aui-background));
+  border-color: color-mix(in oklab, var(--aui-foreground) 13%, var(--aui-border));
+  box-shadow: 0 6px 22px -12px rgb(0 0 0 / .18), 0 1px 2px rgb(0 0 0 / .04);
+}
+[data-theme="dark"] .auic .aui-scrape-dock .aui-scrape-card--form { box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .auic .aui-scrape-dock { animation: aui-scrape-dock-in 150ms ease-out both; }
+}
+@keyframes aui-scrape-dock-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ── composer SEND / STOP — a solid ChatGPT-style circle ──────────────────────
+   `rounded-full size-7` gave the SHAPE but no chrome: the ported TooltipIconButton has no
+   variant styles (the same trap that made the scroll-to-bottom button an invisible floating
+   arrow), so `variant="default"` painted no background at all and the arrow floated bare.
+   Spelled out here, filled, with a real disabled state. */
+.auic .aui-composer-send,
+.auic .aui-composer-cancel {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; flex: none;
+  border: 0; border-radius: 9999px;
+  background: var(--aui-primary); color: var(--aui-primary-foreground);
+  cursor: pointer;
+  transition: background .14s ease, transform .12s ease;
+}
+.auic .aui-composer-send:hover:not(:disabled),
+.auic .aui-composer-cancel:hover {
+  background: color-mix(in oklab, var(--aui-primary), var(--aui-foreground) 18%);
+}
+.auic .aui-composer-send:active:not(:disabled),
+.auic .aui-composer-cancel:active { transform: scale(.93); }
+/* nothing to send → a quiet filled disc, not a dead-looking hole (ChatGPT's behaviour) */
+.auic .aui-composer-send:disabled {
+  background: color-mix(in oklab, var(--aui-muted-foreground) 28%, transparent);
+  color: var(--aui-background); cursor: default;
+}
+.auic .aui-composer-send-icon { width: 18px; height: 18px; }

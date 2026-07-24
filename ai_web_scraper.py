@@ -2155,6 +2155,13 @@ async def scrape_multiple_urls_to_file(
 
 INTENSITY_CAPS = {"none": 1, "low": 6, "med": 20, "high": None}
 
+# How many SEED URLs each intensity is allowed to end up with. INTENSITY_CAPS only ever capped the
+# number of QUERY VARIATIONS, and each variation pulls SCRAPER_RESULTS_PER_QUERY (40) × SEARXNG_PAGES
+# (3) candidates — so "Quick" and "Deep" landed on a near-identical seed count and the intensity the
+# user picked barely changed the job. The seed count is what actually decides how long a scrape takes
+# (~15-20s per page per site), so it is the thing intensity has to control. None = uncapped.
+INTENSITY_URL_CAPS = {"none": 10, "low": 40, "med": 120, "high": None}
+
 
 # ─── Source-to-domain mapping for paid API sources ───────────────────────────
 # When a paid source is selected, we restrict searches to that domain via DuckDuckGo
@@ -2183,9 +2190,12 @@ FREE_SOURCE_DOMAIN_MAP = {
     "Indie Hackers":             "indiehackers.com",
 }
 
-# Platforms that BLOCK scraping and need their OFFICIAL API (the "paid sources" — skipped from the public
-# scraper by default; the user can opt to include them, and they'd route to that platform's API). Everything
-# else (Trustpilot/G2/Reddit/blogs/news) is public-scrapable.
+# Platforms that BLOCK scraping and need their OFFICIAL API. These are now a pure DENYLIST: their URLs
+# are DROPPED outright by classify_urls — never offered to the user, never scraped. (They used to be
+# offered as an opt-in "include paid sources?" step; that question is gone.) Everything else
+# (Trustpilot/G2/Reddit/blogs/news) is public-scrapable.
+# KEEP this dict populated — emptying it would let these URLs fall through into `public` and actually
+# get scraped, which is the exact opposite of the intent.
 PAID_API_DOMAINS = {
     "twitter.com": "X / Twitter API v2", "x.com": "X / Twitter API v2",
     "apps.apple.com": "App Store reviews", "play.google.com": "Play Store reviews",
@@ -2197,22 +2207,23 @@ PAID_API_DOMAINS = {
 
 
 def classify_urls(urls: list) -> dict:
-    """Split candidate URLs into PUBLIC (scrapable) and PAID (API-gated platforms). Returns
-    {public:[url...], paid:[{url,source}...], paid_sources:[names...]}."""
-    public, paid, paid_sources = [], [], set()
+    """Filter candidate URLs down to the PUBLIC (scrapable) set.
+
+    API-gated platforms (PAID_API_DOMAINS) are DROPPED outright — never offered to the user,
+    never scraped. The `paid`/`paid_sources` keys are kept in the return shape (always empty)
+    purely for wire compatibility with existing callers, which all already have a working
+    zero-paid branch; `include_paid` therefore becomes a no-op naturally rather than needing
+    every call site rewritten."""
+    public = []
     for u in (urls or []):
         try:
             host = _norm_domain(urlparse(u).netloc)
         except Exception:
             host = ""
-        src = next((name for dom, name in PAID_API_DOMAINS.items()
-                    if host == dom or host.endswith("." + dom)), None)
-        if src:
-            paid.append({"url": u, "source": src})
-            paid_sources.add(src)
-        else:
-            public.append(u)
-    return {"public": public, "paid": paid, "paid_sources": sorted(paid_sources)}
+        if any(host == dom or host.endswith("." + dom) for dom in PAID_API_DOMAINS):
+            continue                     # API-gated → dropped, silently
+        public.append(u)
+    return {"public": public, "paid": [], "paid_sources": []}
 
 
 async def gather_urls(query: str, intensity: str = "low", keywords: list | None = None,
@@ -2234,6 +2245,23 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
                     if r.get("href")]
 
     batches = await asyncio.gather(*[_one(v) for v in variations])
+    # Dedup on a TRACKING-PARAM-FREE key. Bing hands back the same page with a fresh `msockid` per
+    # result, so one homepage arrived as 5 "distinct" URLs and ate the whole per-domain diversity
+    # budget below (measured: jiffy.com/?msockid=… ×5 in a 6-seed allowance). Only the dedup KEY is
+    # normalised — the original URL is what gets scraped, so nothing depends on the rewrite.
+    _TRACK = ("utm_", "msockid", "gclid", "gbraid", "wbraid", "fbclid", "mc_cid", "mc_eid",
+              "igshid", "_ga", "yclid", "dclid", "ref_", "spm")
+    def _key(u: str) -> str:
+        try:
+            p = urlparse(u)
+            host = (p.netloc or "").lower().replace("www.", "")
+            path = (p.path or "/").rstrip("/") or "/"
+            qs = "&".join(sorted(
+                kv for kv in (p.query or "").split("&")
+                if kv and not any(kv.lower().startswith(t) for t in _TRACK)))
+            return f"{host}{path}" + (f"?{qs}" if qs else "")
+        except Exception:                                    # noqa: BLE001
+            return (u or "").strip().lower()
     # RANK-PRESERVING ROUND-ROBIN: take the #1 result of EVERY query, then every #2, … so each query's TOP
     # results surface together. Crucially we do NOT lead with the raw "best X" query — on a search backend that
     # word-matches (e.g. only Bing is up), the raw query returns junk ("best" → Best Buy, dictionaries) while
@@ -2245,8 +2273,9 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
         for b in batches:
             if _rank < len(b):
                 u = b[_rank]
-                if u and u not in seen:
-                    seen.add(u)
+                k = _key(u)
+                if u and k not in seen:
+                    seen.add(k)
                     uniq.append(u)
     # DOMAIN DIVERSITY cap: a single site (e.g. the official jiffy.com) often ranks #1 on EVERY variation and
     # would take the whole top of the list, burying diverse quality sources (reddit, trustpilot, g2, …) that
@@ -2278,7 +2307,17 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
     # up from the RAW QUERY's own results FIRST (batches[0] — the highest-quality, on-topic Google results),
     # then the rest of the rank-merged list. Raw-query results are the SEO-quality URLs the user wants, so the
     # top-ups stay relevant rather than re-adding the off-topic junk the filter just dropped. Knob SCRAPER_MIN_URLS.
-    floor = int(os.getenv("SCRAPER_MIN_URLS", "200"))
+    # A FLOOR, NOT A TARGET. The default was 200 — above any realistic candidate pool — so
+    # `len(filtered) < floor` was ALWAYS true and the loop ran to exhaustion, re-adding every URL
+    # ai_filter_urls had just rejected. Measured on "jiffy shirts"/low: the AI kept 55 of 110 and the
+    # floor put all 110 back. That silently disabled the quality filter and is why a Quick scrape
+    # still shipped the whole URL list. 25 is a real safety net for the non-deterministic filter
+    # collapsing to ~8, and it can never exceed what the pool actually holds.
+    url_cap = INTENSITY_URL_CAPS.get(intensity, INTENSITY_URL_CAPS["low"])
+    floor = int(os.getenv("SCRAPER_MIN_URLS", "25"))
+    if url_cap is not None:
+        floor = min(floor, url_cap)                         # never top up past the intensity's budget
+    floor = min(floor, len(heur))                           # nor past what the pool actually has
     if len(filtered) < floor:
         seen2 = set(filtered)
         for u in heur:                                      # rank-merged (good variations' top results lead)
@@ -2288,6 +2327,12 @@ async def gather_urls(query: str, intensity: str = "low", keywords: list | None 
                 seen2.add(u)
                 filtered.append(u)
         log.info(f"📈 URL floor: topped up to {len(filtered)} seed URLs (floor={floor})")
+    # INTENSITY BUDGET — the AI filter's picks are in quality order, so truncating keeps the best.
+    if url_cap is not None and len(filtered) > url_cap:
+        log.info(f"✂️  Intensity '{intensity}': {len(filtered)} → {url_cap} seed URLs")
+        filtered = filtered[:url_cap]
+    log.info(f"🌐 {len(filtered)} seed URLs for intensity '{intensity}' "
+             f"(AI-filtered from {len(heur)} vetted candidates)")
     return filtered
 
 PUBLIC_SOURCE_DOMAIN_MAP = {
@@ -2713,7 +2758,10 @@ def build_keyword_aware_variations(
 
     # ── 1. Base system query variations (always run) ──────────────────────────
     _add(_with_exc(base_query))
-    base_variations = _llm_query_variations(base_query, n=(cap if cap is not None else 12))
+    # cap=None means "high" (uncapped). It used to ask for 12 — FEWER than med's 20 — so Deep
+    # searched fewer angles than Standard, inverting the control the user had just set.
+    _n = cap if cap is not None else int(os.getenv("SCRAPER_HIGH_VARIATIONS", "30"))
+    base_variations = _llm_query_variations(base_query, n=_n)
     if cap is not None:
         base_variations = base_variations[:cap]
     for v in base_variations:

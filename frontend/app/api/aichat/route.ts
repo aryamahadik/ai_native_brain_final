@@ -187,7 +187,14 @@ function parseCommand(
 }
 
 /* ── workspace data tools (the agentic loop's tool belt) ─────────────────────── */
-function makeTools(cookie: string) {
+
+// What a web tool actually retrieved this turn. Collected into a per-request sink so the
+// handler can emit `source-url` parts AFTER the run finishes — that is the only place the
+// USED-source set exists (deliberately not a broader "encountered" list, which is the
+// mistake that makes citation panels full of pages the model never read).
+export type SourceHit = { title?: string; url?: string; snippet?: string; domain?: string };
+
+function makeTools(cookie: string, sink: SourceHit[]) {
   return {
     lookup_integration_data: tool({
       description:
@@ -410,6 +417,7 @@ function makeTools(cookie: string) {
             max_results: input.max_results ?? 8,
           },
         });
+        for (const r of (d.results ?? []) as SourceHit[]) if (r?.url) sink.push(r);
         return {
           ok: !!d.ok,
           queries: d.queries ?? queries,
@@ -456,6 +464,11 @@ function makeTools(cookie: string) {
               })),
           ),
         );
+        for (const pg of pages) {
+          if (pg.ok !== false && pg.url) {
+            sink.push({ url: pg.url, title: (pg as SourceHit).title, domain: (pg as SourceHit).domain });
+          }
+        }
         return { ok: pages.some((p) => p.ok), pages };
       },
     }),
@@ -915,10 +928,13 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
 }
 
 /* ═══ LANE: AI web scraping (:command[ai webscraping]) ════════════════════════
-   Real two-step kickoff rendered as tool cards: source search (SearXNG + quality
-   filter) → scrape start (background). The scrape itself runs for minutes; the
-   user queries results later via search_scraped_data. */
-function webScrapeResponse(messages: unknown[], query: string, cookie: string) {
+   CONFIG-FIRST. This lane fires NOTHING — it emits a single PARKED tool part
+   (`web_scrape_config`, no output written) which renders as an interactive card
+   asking for pages + intensity. The card itself calls /api/webscrape/search then
+   /start from the browser and then opens the live side panel. Nothing is scraped
+   until the user presses Start, and API-gated ("paid") platforms are dropped by
+   the scraper itself now, so there is no paid question either. */
+function webScrapeResponse(messages: unknown[], query: string, _cookie: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
     execute: async ({ writer }) => {
@@ -929,108 +945,29 @@ function webScrapeResponse(messages: unknown[], query: string, cookie: string) {
       writer.write({
         type: "reasoning-delta",
         id: rid,
-        delta: `Setting up an AI web scrape for “${query}”. Finding quality public sources first, then starting the scrape in the background.`,
+        delta: `Setting up an AI web scrape for \u201c${query}\u201d. Asking for the depth settings before anything runs \u2014 nothing is scraped until you choose.`,
       });
       writer.write({ type: "reasoning-end", id: rid });
 
-      type Obj = Record<string, unknown>;
-      const emitText = async (text: string) => {
-        await typeOut(writer, "scrape-text", text); // paced typewriter (writes, not pops)
-        writer.write({ type: "finish-step" });
-        writer.write({ type: "finish" });
-      };
-
-      // ① SOURCE SEARCH — a real tool card
-      const searchId = `call-${crypto.randomUUID().slice(0, 8)}`;
-      const searchInput = { query, intensity: "med", max_pages: 5 };
-      writer.write({ type: "tool-input-start", toolCallId: searchId, toolName: "web_scrape_search" });
+      // A PARKED tool part: input is written but NO output, so the part stays in the
+      // "input-available" state and its registered UI (ScrapeConfigCard) renders as a
+      // live form. The card calls addResult() itself once the user commits, which both
+      // freezes the card and records the choice in the persisted thread.
+      const cfgId = `call-${crypto.randomUUID().slice(0, 8)}`;
+      writer.write({ type: "tool-input-start", toolCallId: cfgId, toolName: "web_scrape_config" });
       writer.write({
         type: "tool-input-available",
-        toolCallId: searchId,
-        toolName: "web_scrape_search",
-        input: searchInput,
-      });
-      let search: Obj;
-      try {
-        search = await backendJson(cookie, "/api/webscrape/search", {
-          method: "POST",
-          body: { query, intensity: "med", keywords: [], max_pages: 5 },
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : "search failed";
-        writer.write({ type: "tool-output-error", toolCallId: searchId, errorText: msg });
-        await emitText(`I couldn't search for sources: ${msg}`);
-        return;
-      }
-      const publicUrls = (search.public_urls ?? []) as string[];
-      const paidSources = (search.paid_sources ?? []) as string[];
-      writer.write({
-        type: "tool-output-available",
-        toolCallId: searchId,
-        output: {
-          ok: !!search.ok,
-          public_sources: publicUrls.length,
-          paid_sources_skipped: paidSources,
-          sample_urls: publicUrls.slice(0, 6),
-        },
-      });
-      if (!search.ok || publicUrls.length === 0) {
-        await emitText(
-          `I couldn't find scrapeable public sources for “${query}”${search.error ? ` (${search.error})` : ""}. Try a more specific topic.`,
-        );
-        return;
-      }
-
-      // ② START THE SCRAPE — background job on the backend
-      const startId = `call-${crypto.randomUUID().slice(0, 8)}`;
-      const startInput = { query, max_pages: 5, intensity: "med", include_paid: false };
-      writer.write({ type: "tool-input-start", toolCallId: startId, toolName: "web_scrape_start" });
-      writer.write({
-        type: "tool-input-available",
-        toolCallId: startId,
-        toolName: "web_scrape_start",
-        input: startInput,
-      });
-      let started: Obj;
-      try {
-        started = await backendJson(cookie, "/api/webscrape/start", {
-          method: "POST",
-          body: {
-            query,
-            max_pages: 5,
-            intensity: "med",
-            match_keywords: [],
-            public_urls: publicUrls,
-            include_paid: false,
-          },
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : "start failed";
-        writer.write({ type: "tool-output-error", toolCallId: startId, errorText: msg });
-        await emitText(`Source search worked (${publicUrls.length} public sources) but the scrape could not start: ${msg}`);
-        return;
-      }
-      writer.write({
-        type: "tool-output-available",
-        toolCallId: startId,
-        output: { ok: !!started.ok, error: started.error },
+        toolCallId: cfgId,
+        toolName: "web_scrape_config",
+        input: { query },
       });
 
-      if (started.ok) {
-        await emitText(
-          `🌐 **Web scrape started** for “${query}” across **${publicUrls.length} public sources**` +
-            (paidSources.length
-              ? ` (skipped ${paidSources.length} API-gated source${paidSources.length === 1 ? "" : "s"}: ${paidSources.slice(0, 4).join(", ")})`
-              : "") +
-            `.\n\nIt runs in the background for a few minutes — watch live progress in **Data → Scrapes**. ` +
-            `Once items land, ask me things like _"what are people saying about ${query}?"_ and I'll search the scraped corpus.`,
-        );
-      } else {
-        await emitText(
-          `The scrape didn't start: ${started.error || "unknown error"}. ` +
-            `If one is already running, check **Data → Scrapes** for its progress.`,
-        );
-      }
+      // MUST still close the run. `isRunning` is derived as
+      // status === "submitted" || "streaming" || hasExecutingTools — returning without
+      // these two leaves the thread "streaming" forever: composer disabled, stop button
+      // stuck, and every follow-up silently swallowed by the isRunning guard in base.tsx.
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish" });
     },
   });
   return createUIMessageStreamResponse({ stream });
@@ -1243,6 +1180,9 @@ export async function POST(req: Request) {
   // → activeTools:[]) so the model MUST synthesize a text answer instead of stopping
   // mid-tool-call — which is what left a web-research turn with cards but NO answer.
   const MAX_STEPS = 10;
+  // Everything the web tools actually retrieved this turn, filled in as the run proceeds
+  // and drained into `source-url` parts once it finishes (see below).
+  const sourceSink: SourceHit[] = [];
   const result = streamText({
     model: provider.chatModel(model.id),
     system: [
@@ -1254,7 +1194,7 @@ export async function POST(req: Request) {
       .filter(Boolean)
       .join("\n\n"),
     messages: await convertToModelMessages(messages),
-    tools: guardToolErrors(makeTools(cookie)),
+    tools: guardToolErrors(makeTools(cookie, sourceSink)),
     stopWhen: stepCountIs(MAX_STEPS),
     // A model that runs out of native tool-call attempts writes the call as PROSE.
     // Never let that machinery render as the answer.
@@ -1267,9 +1207,16 @@ export async function POST(req: Request) {
       stepNumber >= MAX_STEPS - 1 ? { activeTools: [] } : {},
   });
 
-  return result.toUIMessageStreamResponse({
-    sendReasoning: true,
-    // If the run still errors mid-stream, surface a readable line instead of the raw
+  // Wrap the run so we can append `source-url` parts AFTER it completes. These drive the
+  // Sources strip under the answer, the source detail panel, and the inline citation pills.
+  //
+  // NOT `toUIMessageStreamResponse({ sendSources: true })` — that flag only forwards
+  // PROVIDER-NATIVE source parts, and our web search is a custom tool, so it is a silent
+  // no-op here. And `sendFinish: false` is load-bearing: we close the run ourselves, after
+  // the sources are written, or they would land after the stream had already finished.
+  const stream = createUIMessageStream({
+    originalMessages: messages as never,
+    // If the run errors mid-stream, surface a readable line instead of the raw
     // "network error" (the model may already have streamed useful tool cards above).
     onError: (error) => {
       const msg = error instanceof Error ? error.message : String(error);
@@ -1277,7 +1224,34 @@ export async function POST(req: Request) {
         ? "The model connection dropped mid-response — please send that again."
         : "Something went wrong generating the answer — please try again.";
     },
+    execute: async ({ writer }) => {
+      writer.merge(result.toUIMessageStream({ sendReasoning: true, sendFinish: false }));
+      await result.finishReason;          // the run is over → sourceSink is complete
+
+      const seen = new Set<string>();
+      let i = 0;
+      for (const hit of sourceSink) {
+        const url = hit.url;
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        i += 1;
+        writer.write({
+          type: "source-url",
+          sourceId: `src-${i}`,
+          url,
+          title: hit.title || hit.domain || url,
+          // SourceMessagePart has no snippet/index field, so the bits the panel and the
+          // citation pill need ride in providerMetadata (which must be nested one level:
+          // Record<string, Record<string, JSONValue>>).
+          providerMetadata: {
+            atmos: { index: i, domain: hit.domain ?? "", snippet: hit.snippet ?? "" },
+          },
+        });
+      }
+      writer.write({ type: "finish" });
+    },
   });
+  return createUIMessageStreamResponse({ stream });
 }
 
 // tiny helper: a plain one-shot text response (lane guardrails)

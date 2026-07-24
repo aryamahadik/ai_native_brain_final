@@ -10679,7 +10679,10 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     border: 0; background: transparent; box-shadow: none;
     color: var(--text-3);
 }
-.iv-nav .phasetab:hover .phasetab__i--icon { color: var(--text-2); }
+/* `:not(--iscur)` is load-bearing: a bare `.phasetab:hover .phasetab__i--icon` is (0,4,0) and
+   OUT-SPECIFIES the current-phase rule below (0,3,0), so hovering the phase you are actually on
+   turned its green mark grey — the one moment the marker matters most. */
+.iv-nav .phasetab:not(.phasetab--iscur):hover .phasetab__i--icon { color: var(--text-2); }
 /* GREEN means exactly one thing: the phase the initiative is currently ON. Done and
    upcoming phases keep the neutral ink — colouring the past too would make the mark
    mean "reached", which the label and the active underline already say. */

@@ -1,0 +1,365 @@
+"use client";
+
+/* The chat's ONE right-docked side panel. Two contents share the mount:
+     kind="scrape"  → live scrape detail: status, pages/items scraped, current source,
+                      the log feed, the seed list, and a STOP button.
+     kind="sources" → Grok-style source detail: a tile list plus the selected source's
+                      full title/domain/snippet/URL.
+
+   RIGHT, not left: the left slot in base.tsx is already the thread-list rail, and Grok /
+   ChatGPT / Perplexity all dock sources on the right. One mount = one animation contract.
+
+   Motion reuses the app's global rail-in-right / rail-out-right KEYFRAMES only — never the
+   `.split__rail` class, whose unlayered app CSS would beat every Tailwind utility here and
+   drag the app palette into the chat's own token set. */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ExternalLinkIcon,
+  GlobeIcon,
+  Loader2Icon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
+import { EXIT_MS, reducedMotion } from "@/lib/motion";
+import { usePanel } from "@/components/aichat/panel-store";
+import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
+import { cn } from "@/lib/utils";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+
+type ScrapeStatus = {
+  ok?: boolean;
+  status?: string;
+  query?: string;
+  scrape_id?: string;
+  error?: string | null;
+  logs?: string[];
+  kg_ingest?: { status?: string; phase?: string; received_items?: number } | null;
+};
+type ScrapeResult = {
+  ok?: boolean;
+  status?: string;
+  source?: string;
+  page_count?: number;
+  item_count?: number;
+  query?: string;
+};
+
+// The scraper narrates the site it is on; there is no dedicated field for it.
+function currentSource(logs: string[] | undefined): string {
+  for (let i = (logs?.length ?? 0) - 1; i >= 0; i -= 1) {
+    const m = logs![i].match(/(?:Navigating\s*→|🌐\s*Processing:)\s*(\S+)/);
+    if (m) return hostOf(m[1]) || m[1];
+  }
+  return "";
+}
+
+function StatusPill({ status }: { status?: string }) {
+  const s = (status || "idle").toLowerCase();
+  return (
+    <span className={cn("aui-panel-pill", `aui-panel-pill--${s}`)}>
+      {s === "running" && <Loader2Icon className="size-3 animate-spin" />}
+      {s}
+    </span>
+  );
+}
+
+function ScrapeBody() {
+  const { query, seeds } = usePanel();
+  const [status, setStatus] = useState<ScrapeStatus | null>(null);
+  const [result, setResult] = useState<ScrapeResult | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const logRef = useRef<HTMLDivElement | null>(null);
+
+  // Self-rescheduling setTimeout, NOT setInterval: a slow response can then never stack
+  // requests. `alive` guards every setState after unmount. The terminal-status early return
+  // is what stops an eternal poll on a finished scrape. And the visibility gate matters
+  // because the shell hides the chat with display:none, which pauses PAINT but not JS —
+  // without it this would hammer the backend from every other section of the app.
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (!alive) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        timer = setTimeout(tick, 4000);
+        return;
+      }
+      try {
+        const [st, rs] = await Promise.all([
+          fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json()),
+          fetch(`${API_BASE}/api/webscrape/result`).then((r) => r.json()),
+        ]);
+        if (!alive) return;
+        setStatus(st);
+        setResult(rs);
+        if (st?.status !== "running") return; // terminal → stop scheduling
+      } catch {
+        /* ride over a blip and keep polling */
+      }
+      timer = setTimeout(tick, 2000);
+    };
+    tick();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  const logs = status?.logs ?? [];
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [logs.length]);
+
+  const running = status?.status === "running";
+  const here = currentSource(logs);
+
+  const stop = async () => {
+    setStopping(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/webscrape/stop`, { method: "POST" }).then((x) =>
+        x.json(),
+      );
+      // The backend sets status:"stopped" BEFORE returning, so the next poll is
+      // authoritative; only un-stick the button if it refused outright.
+      if (!r?.ok) setStopping(false);
+    } catch {
+      setStopping(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title">
+            {query || status?.query || "Web scrape"}
+          </div>
+          <div className="aui-panel-sub">
+            <StatusPill status={status?.status} />
+            {here && <span className="truncate">· {here}</span>}
+          </div>
+        </div>
+        {running && (
+          <button
+            type="button"
+            className="aui-panel-stop"
+            onClick={stop}
+            disabled={stopping}
+            title="Stop the scrape (partial results are kept)"
+          >
+            <SquareIcon className="size-3" fill="currentColor" />
+            {stopping ? "Stopping…" : "Stop"}
+          </button>
+        )}
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+
+      <div className="aui-side-panel-body">
+        <div className="aui-panel-stats">
+          <div>
+            <b>{result?.page_count ?? 0}</b>
+            <span>pages scraped</span>
+          </div>
+          <div>
+            <b>{result?.item_count ?? 0}</b>
+            <span>items extracted</span>
+          </div>
+          <div>
+            <b>{seeds.length || "—"}</b>
+            <span>sources</span>
+          </div>
+        </div>
+
+        {/* the not-owner /status branch omits kg_ingest entirely → always optional-chain */}
+        {status?.kg_ingest?.status && (
+          <div className="aui-panel-kg">
+            Knowledge graph: {status.kg_ingest.phase || status.kg_ingest.status}
+            {typeof status.kg_ingest.received_items === "number"
+              ? ` · ${status.kg_ingest.received_items} items`
+              : ""}
+          </div>
+        )}
+        {status?.error && <div className="aui-panel-err">{status.error}</div>}
+        {status?.status === "stopped" && (
+          <div className="aui-panel-note">
+            Stopped — the {result?.page_count ?? 0} pages already scraped are kept.
+          </div>
+        )}
+
+        <div className="aui-panel-sec">Activity</div>
+        <div className="aui-scrape-log" ref={logRef}>
+          {logs.length === 0 ? (
+            <div className="aui-panel-empty">Waiting for the first page…</div>
+          ) : (
+            logs.slice(-400).map((l, i) => (
+              <div key={`${i}-${l.slice(0, 24)}`} className="aui-scrape-log-line">
+                {l}
+              </div>
+            ))
+          )}
+        </div>
+
+        {seeds.length > 0 && (
+          <>
+            <div className="aui-panel-sec">Sources being scraped</div>
+            <ul className="aui-panel-seeds">
+              {seeds.slice(0, 60).map((u) => (
+                <li key={u}>
+                  <Favicon domain={hostOf(u)} size={14} />
+                  <span className="truncate">{hostOf(u)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function SourcesBody() {
+  const { sources, activeUrl } = usePanel();
+  const active = useMemo(
+    () => sources.find((s) => s.url === activeUrl) ?? sources[0],
+    [sources, activeUrl],
+  );
+
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title">
+            Sources
+          </div>
+          <div className="aui-panel-sub">
+            {sources.length} site{sources.length === 1 ? "" : "s"} used for this answer
+          </div>
+        </div>
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+
+      <div className="aui-side-panel-body">
+        {active && (
+          <div className="aui-src-detail">
+            <div className="aui-src-detail-top">
+              <Favicon domain={active.domain} size={28} />
+              <div className="min-w-0">
+                <div className="aui-src-detail-title">{active.title}</div>
+                <div className="aui-src-detail-domain">{active.domain}</div>
+              </div>
+            </div>
+            {active.snippet && <p className="aui-src-detail-snip">{active.snippet}</p>}
+            <a
+              className="aui-src-open"
+              href={active.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLinkIcon className="size-3.5" /> Open in new tab
+            </a>
+            <div className="aui-src-detail-url">{active.url}</div>
+          </div>
+        )}
+
+        <div className="aui-panel-sec">All sources</div>
+        <ul className="aui-src-list">
+          {sources.map((s) => (
+            <li key={s.url}>
+              <button
+                type="button"
+                className={cn("aui-src-tile", s.url === active?.url && "is-on")}
+                onClick={() => usePanel.getState().openSources(sources, s.url)}
+              >
+                <span className="aui-src-idx">{s.index}</span>
+                <Favicon domain={s.domain} size={16} />
+                <span className="min-w-0 flex-1">
+                  <span className="aui-src-tile-title">{s.title}</span>
+                  <span className="aui-src-tile-domain">{s.domain}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </>
+  );
+}
+
+export function SidePanel() {
+  const open = usePanel((s) => s.open);
+  const kind = usePanel((s) => s.kind);
+
+  // flag → animate → unmount.
+  //
+  // `mounted` is a SEPARATE state from `open`, and that separation is the whole trick: React
+  // renders before it runs effects, so gating the return on `open || leaving` would unmount
+  // the panel on the very render where open flips false — the exit effect would then set
+  // `leaving` on an element that no longer exists and no animation would ever play. (The
+  // livechat rail avoids this because its PARENT holds it mounted; here the component owns
+  // its own lifetime, so it has to hold itself.) `mounted` only goes false on the timer.
+  const [leaving, setLeaving] = useState(false);
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      setLeaving(false);
+      return undefined;
+    }
+    if (!mounted) return undefined;          // was never open — nothing to animate out
+    if (reducedMotion()) {
+      setMounted(false);
+      return undefined;
+    }
+    setLeaving(true);
+    const t = setTimeout(() => {
+      setLeaving(false);
+      setMounted(false);
+    }, EXIT_MS);
+    return () => clearTimeout(t);
+    // `mounted` is read but deliberately not a dep: re-running on its own change would
+    // restart the exit timer mid-flight.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const headRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (open && headRef.current) headRef.current.focus();
+  }, [open, kind]);
+
+  if (!mounted || !kind) return null;
+
+  return (
+    <aside
+      ref={headRef}
+      tabIndex={-1}
+      className="aui-side-panel"
+      data-leaving={leaving ? "1" : undefined}
+      role="dialog"
+      aria-labelledby="aui-panel-title"
+      /* deliberately NOT aria-modal and no focus trap — the thread stays usable */
+    >
+      {kind === "scrape" ? <ScrapeBody /> : <SourcesBody />}
+    </aside>
+  );
+}
+
+export function PanelEmptyIcon() {
+  return <GlobeIcon className="size-4" />;
+}
