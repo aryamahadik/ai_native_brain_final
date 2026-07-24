@@ -2343,7 +2343,13 @@ function filterSignalClusterBySearch(cluster, q) {
 }
 
 function IdentifyTab({ data, onOpenCluster, search = "" }) {
-  const clusters = data.clusters || [];
+  // "Orphan signals" is the server's catch-all bucket for signals the clusterer could not group
+  // (HDBSCAN noise / LLM-dropped / unembeddable — server.py `_cluster_dict("Orphan signals", …)`).
+  // It is bookkeeping, not evidence, so it is dropped here — and dropped BEFORE the counts derive
+  // from it, so the "Clusters" tally always matches what is actually on screen.
+  const clusters = (data.clusters || []).filter(
+    (c) => (c?.title || "").trim().toLowerCase() !== "orphan signals",
+  );
   const total = data.signals_total || data.signals || 0;
   // phase = the data's ORIGIN — Pre (the investigation's own clusters, formed before this initiative
   // existed) vs Post (everything captured/tagged after creation: chat tags, transcripts, pages).
@@ -2467,10 +2473,6 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
 
           {phase === "pre" ? (
             <>
-              <p className="iv-idblock-sub">
-                Signals Vernais clustered <b>before this initiative was created</b>{" "}
-                — the evidence that surfaced the problem.
-              </p>
               {clusters.length === 0 ? (
                 <EmptyState icon="flag" title="No signal clusters yet">
                   Grouped signals appear here once an investigation with telemetry

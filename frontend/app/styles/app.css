@@ -679,9 +679,9 @@
 .metastrip{ gap:11px; margin-top:1px; }
 .metastrip .ms__div{ width:1px; height:13px; background:var(--frame); opacity:.7; }
 .ms__item{ display:inline-flex; align-items:center; gap:6px; font-size:var(--t-sm); color:var(--text-2); white-space:nowrap; }
-/* entity code — the identity anchor, an accent mono tick */
-.ms__code{ font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.04em; font-weight:600; color:var(--accent); position:relative; padding-left:9px; }
-.ms__code::before{ content:""; position:absolute; left:0; top:50%; transform:translateY(-50%); width:3px; height:13px; border-radius:2px; background:var(--accent); }
+/* entity code — the identity anchor, plain accent mono text. The accent `::before` tick that
+   used to sit beside it was removed with every other id-tick in the app (2026-07-23). */
+.ms__code{ font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.04em; font-weight:600; color:var(--accent); }
 /* type — colored dot + colored label */
 .ms__type{ font-weight:500; }
 .ms__type .ms__tdot{ width:6px; height:6px; border-radius:50%; }

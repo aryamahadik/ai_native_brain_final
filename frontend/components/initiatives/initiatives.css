@@ -2272,25 +2272,14 @@ html[data-theme="dark"] .iv-pill--rose {
     color: var(--a2-text2);
     white-space: nowrap;
 }
+/* entity code — plain accent mono text. The accent `::before` tick that used to sit beside it
+   was removed with every other id-tick in the app (2026-07-23). */
 .iv-ms-code {
     font-family: var(--a2-mono, var(--font-mono));
     font-size: var(--a2-t-2xs);
     letter-spacing: 0.04em;
     font-weight: 600;
     color: var(--accent);
-    position: relative;
-    padding-left: 9px;
-}
-.iv-ms-code::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 3px;
-    height: 13px;
-    border-radius: 2px;
-    background: var(--accent);
 }
 .iv-ms-type { font-weight: 500; }
 .iv-ms-tdot { width: 6px; height: 6px; border-radius: 50%; }
@@ -9685,33 +9674,21 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     flex-wrap: wrap;
     margin-bottom: 10px;
 }
+/* No vertical accent rule beside the code (2026-07-23). It used to be drawn by an
+   `::before` bar here and suppressed per-hero by an `--bare` modifier; the user wants the
+   entity code to read as plain text everywhere, so the bar is gone from the BASE class and
+   `--bare` is kept only as a harmless no-op for the call sites that still pass it. */
 .iv-hero-code {
     font-size: var(--t-2xs);
     font-weight: 650;
     letter-spacing: .08em;
     text-transform: uppercase;
     color: var(--accent);
-    position: relative;
-    padding-left: 9px;
 }
-.iv-hero-code::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 3px;
-    height: 12px;
-    border-radius: 2px;
-    background: var(--accent);
-}
-/* The hypothesis hero drops the accent rule before its code (2026-07-23) — scoped to a
-   modifier, NOT the base class, because the Decide solution hero still uses it. */
 .iv-hero-code--bare { padding-left: 0; }
-.iv-hero-code--bare::before { content: none; }
-/* A bare code is the FIRST thing in the row, so a following flag must not draw its divider
-   against nothing — the flag's border-left is the separator now. */
-.iv-hero-code--bare + .iv-hero-flag { border-left: 0; padding-left: 0; }
+/* The code is the FIRST thing in the row, so a following flag must not draw its divider
+   against nothing — the row gap is the separator now. */
+.iv-hero-code + .iv-hero-flag { border-left: 0; padding-left: 0; }
 .iv-hero-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--frame); flex: none; }
 .iv-hero-status {
     display: inline-flex;
@@ -11300,6 +11277,18 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .tagpill--accent, .tagpill--success, .tagpill--warn, .tagpill--danger, .tagpill--muted {
     background: color-mix(in oklab, var(--tp) 13%, var(--fill-2));
 }
+/* DARK + a semantic tone: `--tp` must be RE-DECLARED here, not just the fill. `[data-theme="dark"]
+   .tagpill` above is (0,2,0) and beats the plain `.tagpill--accent` (0,1,0), so in dark every toned
+   pill was resolving `--tp` to the hashed `oklch(0.80 0.10 var(--tp-h))`. A toned pill carries NO
+   inline `--tp-h` (TagPill.js skips the hash whenever `tone` is set), so it fell back to the base
+   `--tp-h: 210` — measured: accent/success/warn/danger/muted ALL rendered the same blue, fill
+   included. These rules are (0,2,1) so the tone wins; the dark tokens are already dark-tuned
+   (--accent #ff7a33, --success #4cae7a, --warn #d39a3a, --danger #e06a55). Fixed 2026-07-23. */
+[data-theme="dark"] .tagpill--accent  { --tp: var(--accent); }
+[data-theme="dark"] .tagpill--success { --tp: var(--success); }
+[data-theme="dark"] .tagpill--warn    { --tp: var(--warn); }
+[data-theme="dark"] .tagpill--danger  { --tp: var(--danger); }
+[data-theme="dark"] .tagpill--muted   { --tp: var(--text-3); }
 [data-theme="dark"] .tagpill--accent,
 [data-theme="dark"] .tagpill--success,
 [data-theme="dark"] .tagpill--warn,
@@ -11314,6 +11303,76 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-attrib__src { color: var(--text-3); }
 .iv-attrib__sep { color: var(--text-3); opacity: .55; }
 .iv-attrib__when { font-size: 10px; }
+
+/* ── ROUTE CARD (Decide · one proposed/attached signal) ───────────────────────
+   Replaces the shared `.att-row` layout this card used to borrow from app.css. That
+   class is the Files view's row (nowrap + ellipsis title, one flat meta line), so a
+   long filename truncated and nine unrelated facts — verdict, routing, state chips,
+   counts — ran together on a single line with nothing separating them.
+
+   The card is now four stacked tiers inside one left gutter, each answering ONE
+   question: WHAT (title) → VERDICT (assessment) → ROUTING (+state) → WHO
+   (provenance) → ACTIONS. Its own namespace, so the Files view is untouched.
+   All spacing/colour comes from the design tokens the rest of the section uses. */
+.iv-rc {
+    border-top: 1px solid var(--hairline);
+    padding: 11px 0 0;
+}
+.iv-rc:first-child { border-top: 0; padding-top: 3px; }
+
+.iv-rc__head { display: flex; align-items: flex-start; gap: 10px; }
+.iv-rc__head--x { cursor: pointer; }
+.iv-rc__head--x:hover .iv-rc__t { color: var(--text-strong); }
+.iv-rc__lead {
+    flex: none; display: flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: var(--r-sm, 6px);
+    background: var(--fill); color: var(--text-3); margin-top: 1px;
+}
+.iv-rc__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+/* the title WRAPS — a truncated filename or quoted sentence is unusable evidence */
+.iv-rc__t {
+    font-size: var(--t-sm);
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+.iv-rc__go { flex: none; display: flex; color: var(--text-3); margin-top: 3px; transition: transform var(--d1, .15s); }
+.iv-rc__go--open { transform: rotate(180deg); }
+
+/* ② VERDICT — the assessment scale. Dot-led so the colour reads as the meaning and the
+   labels stay quiet; separated by real gaps rather than butted hairlines. */
+.iv-rc__verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-xs); }
+.iv-rc__v { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); white-space: nowrap; }
+.iv-rc__dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.iv-rc__score { font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+/* ③ ROUTING — its own line: `matches IN-5-S1 · addresses IN-5-H1 · match 92%` is long
+   enough to push every chip after it off the end of a shared row. */
+.iv-rc__route { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: var(--t-xs); }
+.iv-rc__target { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.iv-rc__target svg { flex: none; }
+
+.iv-rc__note { font-size: var(--t-xs); line-height: 1.45; color: var(--text-3); }
+
+/* expanded detail — indented to the body edge (lead box + gap), not a magic number */
+.iv-rc__how,
+.iv-rc__members { margin: 8px 0 0 34px; }
+.iv-rc__how { font-size: var(--t-xs); line-height: 1.55; color: var(--text-3); }
+.iv-rc__members { display: flex; flex-direction: column; gap: 5px; }
+.iv-rc__member { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--text-3); }
+.iv-rc__member-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ⑤ ACTIONS — one padded row on the body's left edge, clear of the tiers above */
+.iv-rc__act {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    margin: 10px 0 0 34px; padding-bottom: 12px;
+}
+.iv-rc__hint { font-size: var(--t-xs); color: var(--text-3); }
+
+@media (max-width: 620px) {
+    .iv-rc__how, .iv-rc__members, .iv-rc__act { margin-left: 0; }
+}
 
 /* ── EVIDENCE METADATA GRID ───────────────────────────────────────────────────
    The full receipt shown when an evidence item is opened. */

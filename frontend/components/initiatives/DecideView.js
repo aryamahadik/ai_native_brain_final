@@ -6,7 +6,6 @@ import { getSolutions, getHypotheses, getInitiative, selectSolution, removeSolut
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
-import { dataLinkProps, hasDataFilter, kgSignalIds } from './dataLink';
 import TagPill, { TagPills } from './TagPill';
 import UserAvatar from '@/components/UserAvatar';
 
@@ -17,11 +16,8 @@ const WORTH = {
   grey:   { color: 'var(--text-3)', label: 'neutral' },
   red:    { color: 'var(--danger)', label: 'not worth it' },
 };
-// confidence band → dot colour (mirrors HypothesesView's BAND: high=accent, medium=warn, low=muted)
-const BAND_COLOR = { high: 'var(--accent)', medium: 'var(--warn)', low: 'var(--text-3)' };
 // The Alignment panel renders the SAME row as the Validate hypothesis list, so it needs that
-// list's OWN maps verbatim — deliberately NOT BAND_COLOR above (whose `high` is accent, not
-// success; it colours the solution band dot at ~line 609 and must not change).
+// list's OWN maps verbatim (high = success, not the accent the solution band dot used).
 const HYP_BAND = { high: 'var(--success)', medium: 'var(--warn)', low: 'var(--text-3)' };
 const HYP_STATUS_TONE = {
   validated: 'success', supported: 'success', confirmed: 'success',
@@ -130,6 +126,21 @@ function relTime(v) {
   return new Date(t).toLocaleDateString();
 }
 
+/* ── ROUTE CARD ───────────────────────────────────────────────────────────────────
+   One proposed/attached signal. It was a single run-on meta line that jammed nine
+   unrelated facts together — judgement ("aligns", "worth it", "R 7.0"), routing
+   ("matches IN-5-S1 · addresses IN-5-H1 · match 92%"), state chips, counts — behind a
+   title that ellipsised. Rebuilt (2026-07-23) as four labelled tiers, each answering
+   ONE question, so the card is scannable top-to-bottom:
+
+     ① WHAT   title (wraps — a filename/quote must read in full) + source + time
+     ② VERDICT  the assessment: relation · worth · worth score
+     ③ ROUTING  where it goes + its state chips (own line — this string is long)
+     ④ WHO    provenance (person, source, when)
+     ⑤ ACTIONS accept / reject
+
+   Its own `iv-rc-*` namespace rather than the shared `.att-row` from app.css, which
+   the Files view also uses — restyling that would have changed an unrelated surface. */
 function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept, canEdit = true }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
@@ -139,83 +150,98 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const memberCount = a.member_count || (a.members ? a.members.length : 0);
   const worthScore = a.worth_score != null ? `R ${Number(a.worth_score).toFixed(1)}` : null;
   const reviewAccepted = a.review_origin === 'post_initiative_solution' && a.review_status === 'accepted';
-  // one shared left gutter for the expanded rows + action row — equals the lead-icon box (20px emoji)
-  // plus the flex gap (10px) plus a hair, so everything lines up under the main text, not a magic number.
-  const IND = 34;
+  const isProposal = a.review_origin === 'post_initiative_solution';
+  const showRouting = !!(routing && !routing.hideTarget);
+  const expandable = !!(a.how || (a.members && a.members.length > 0));
   return (
-    <div className="att-row-wrap">
-      <div className="att-row" onClick={() => setOpen(!open)} role="button" tabIndex={0}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } }}>
-        <span className="att-row__lead" aria-hidden="true"><Icon name={src.icon} size={14} /></span>
-        <div className="att-row__main">
-          <div className="att-row__t">{a.label || 'Signal'}{a.count > 1 ? ` (×${a.count})` : ''}</div>
-          <div className="tag-group" style={{ ...xs, flexWrap: 'wrap' }}>
-            <span style={{ color: rel.color }}>{rel.label}</span>
-            <span style={{ color: w.color }}>{w.label}</span>
-            {worthScore && (
-              <span className="mono">{worthScore}</span>
-            )}
-            {routing && !routing.hideTarget && (
-              <span style={{ color: routing.color }}><Icon name="arrowR" size={11} /> {routing.label}</span>
-            )}
-            {isLive && (
-              <span className="chip chip--mono" style={{ ...xs, color: 'var(--accent)' }}>LIVE</span>
-            )}
-            {a.review_origin === 'post_initiative_solution' && (
-              <>
-                <span className="chip chip--mono" style={{ ...xs, color: reviewAccepted ? 'var(--success)' : undefined }}>
-                  {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
-                </span>
-                {a.match_reason && (
-                  <span title={a.match_reason} style={{ color: 'var(--text-2)' }}>{a.alignment_status === 'matched' ? 'same intervention' : 'not auto-attached'}</span>
-                )}
-              </>
-            )}
-            {a.count > 0 && (
-              <span>{a.count} record{a.count > 1 ? 's' : ''}</span>
-            )}
-            {memberCount > 0 && (
-              <span>{memberCount} attached</span>
-            )}
+    <div className="iv-rc">
+      <div className={`iv-rc__head${expandable ? ' iv-rc__head--x' : ''}`}
+        {...(expandable
+          ? {
+            onClick: () => setOpen(!open),
+            role: 'button',
+            tabIndex: 0,
+            'aria-expanded': open,
+            onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } },
+          }
+          : {})}>
+        <span className="iv-rc__lead" aria-hidden="true"><Icon name={src.icon} size={15} /></span>
+        <div className="iv-rc__body">
+          {/* ① WHAT — wraps to as many lines as it needs; a truncated filename is useless */}
+          <div className="iv-rc__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</div>
+
+          {/* ② VERDICT — the three assessment facts, dot-led so the colour reads as a scale */}
+          <div className="iv-rc__verdict">
+            <span className="iv-rc__v" style={{ color: rel.color }}>
+              <span className="iv-rc__dot" style={{ background: rel.color }} />{rel.label}
+            </span>
+            <span className="iv-rc__v" style={{ color: w.color }}>
+              <span className="iv-rc__dot" style={{ background: w.color }} />{w.label}
+            </span>
+            {worthScore && <span className="iv-rc__v mono iv-rc__score">{worthScore}</span>}
+            {memberCount > 0 && <span className="iv-rc__v">{memberCount} attached</span>}
           </div>
-          {/* PROVENANCE — where this came from and WHO it came from. A post-creation proposal is
-              somebody's suggestion, so the person (with their avatar) is part of the evidence. */}
-          <SignalAttribution a={a} src={src} />
-          {a.review_origin === 'post_initiative_solution' && a.alignment_status !== 'matched' && a.match_reason && (
-            <div className="faint" style={{ ...xs, marginTop: 4, lineHeight: 1.35 }}>
-              Not linked to a hypothesis automatically: {a.match_reason}
+
+          {/* ③ ROUTING + state — on its own line because `matches … · addresses … · match N%`
+              is long enough to shove everything after it off the verdict row */}
+          {(showRouting || isLive || isProposal) && (
+            <div className="iv-rc__route">
+              {showRouting && (
+                <span className="iv-rc__target" style={{ color: routing.color }}>
+                  <Icon name="arrowR" size={11} />{routing.label}
+                </span>
+              )}
+              {isLive && <TagPill tone="accent">LIVE</TagPill>}
+              {isProposal && (
+                <TagPill tone={reviewAccepted ? 'success' : 'warn'}>
+                  {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
+                </TagPill>
+              )}
             </div>
           )}
+
+          {/* ④ WHO — where this came from and who it came from. A post-creation proposal is
+              somebody's suggestion, so the person (with their avatar) is part of the evidence. */}
+          <SignalAttribution a={a} src={src} />
+
+          {isProposal && a.alignment_status !== 'matched' && a.match_reason && (
+            <div className="iv-rc__note">Not linked to a hypothesis automatically: {a.match_reason}</div>
+          )}
         </div>
-        <span className="att-row__go"><Icon name="chevDown" size={14} /></span>
+        {expandable && (
+          <span className={`iv-rc__go${open ? ' iv-rc__go--open' : ''}`}><Icon name="chevDown" size={14} /></span>
+        )}
       </div>
-      {open && a.how && <div className="ev-note" style={{ margin: '0 0 10px', marginLeft: IND }}>{a.how}</div>}
+
+      {open && a.how && <div className="iv-rc__how">{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
-        <div className="col gap1" style={{ margin: '0 0 10px', marginLeft: IND }}>
+        <div className="iv-rc__members">
           {a.members.map((m, mi) => (
-            <div className="row gap2 faint" style={xs} key={mi}>
-              <span aria-hidden="true" className="row"><Icon name={src.icon} size={14} /></span>
-              <span>{m.label}</span>
+            <div className="iv-rc__member" key={mi}>
+              <span aria-hidden="true" className="row"><Icon name={src.icon} size={13} /></span>
+              <span className="iv-rc__member-t">{m.label}</span>
               {m.count > 1 && <span className="mono">×{m.count}</span>}
             </div>
           ))}
         </div>
       )}
+
+      {/* ⑤ ACTIONS */}
       {canEdit && reviewAccepted && (
-        <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="chip chip--mono" style={{ ...xs, color: 'var(--success)' }}>✓ REVIEW COMPLETED</span>
-          <span className="faint" style={xs}>{a.review_task_ref ? `Act task ${a.review_task_ref} was created.` : 'An Act task was created.'}</span>
+        <div className="iv-rc__act">
+          <TagPill tone="success">✓ REVIEW COMPLETED</TagPill>
+          <span className="iv-rc__hint">{a.review_task_ref ? `Act task ${a.review_task_ref} was created.` : 'An Act task was created.'}</span>
         </div>
       )}
       {canEdit && !reviewAccepted && (
-        <div className="row gap2" style={{ padding: '0 0 12px', paddingLeft: IND, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="iv-rc__act">
           <Button variant="accent" size="sm" icon="check" disabled={acceptBusy || !canAccept}
             onClick={() => onAccept && onAccept(a)}>
             {acceptBusy ? 'Adding…' : 'Accept · create task'}
           </Button>
           <Button variant="ghost" size="sm" className="btn--ghost-danger" disabled={rejectBusy}
             onClick={() => onReject && onReject(a)}>Reject</Button>
-          <span className="faint" style={xs}>{a.worth === 'green' ? 'recommended' : 'review first'}</span>
+          <span className="iv-rc__hint">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
         </div>
       )}
     </div>
@@ -491,7 +517,6 @@ function anchoredHypothesis(initiative) {
 
 function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRemove, onDeleteAtt, onAddSignal, addBusySig,
   attBusy, busy, onMoveToAct, moveBusy, addBusyId, canEdit = true }) {
-  const atts = sol.attachments || [];
   const pend = pendingSignals || [];
   const tm = initiative?.tracking_metric;
   const ps = initiative?.problem_statement || {};
@@ -505,22 +530,14 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
   const hyp = alignedHyp || anchoredHypothesis(initiative);
   const math = chainMath(sol, hyps || []);
 
-  // Solution evidence → Data deep-link. Attachments/members are a MIX of KG signal ids and captured
-  // `if_…` file ids; kgSignalIds keeps only the browsable KG ones (else the stat stays inert).
-  const solSignalIds = kgSignalIds([
-    ...atts.map((a) => a && a.signal_id),
-    ...atts.flatMap((a) => (a && a.members ? a.members.map((m) => m && m.signal_id) : [])),
-  ]);
-  const solFilter = { nodeIds: solSignalIds, title: `${sol.human_id || 'Solution'} · evidence` };
-  const solClickable = hasDataFilter(solFilter);
-
   return (
     <div className="fade-in">
       <div className="detail-grid">
         <div className="col" style={{ gap: 0 }}>
           {/* solution header — the header-card grammar: accent code → status dot → quiet
-              flags, statement as the display line, the how-it-works detail as calm body copy
-              (the old version was three boxed pills + a cramped faint paragraph) */}
+              flags, statement as the display line. The `sol.detail` paragraph used to repeat
+              here directly under the heading AND again in the HOW IT WORKS block below; the
+              hero copy was dropped (2026-07-23) so the explanation appears once, under its label. */}
           <div className="detail-hero iv-hero">
             <div className="iv-hero-eyerow">
               <span className="iv-hero-code">{sol.human_id || sol.id}</span>
@@ -539,7 +556,6 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
               {sol.origin === 'signal' && <span className="iv-hero-flag">From signal</span>}
             </div>
             <h2 className="iv-hero-t">{sol.statement}</h2>
-            {sol.detail && <p className="iv-hero-d">{sol.detail}</p>}
           </div>
 
           <div className="block-card">
@@ -600,63 +616,16 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
               </div>
             )}
 
-            <div className="block block--box">
-              <div className="block__head"><span className="eyebrow">ATTACHED SIGNALS · {atts.length}</span></div>
-              {atts.length > 0 ? (
-                <div className="col">
-                  {atts.map((a) => (
-                    <RouteCard key={a.signal_id} a={a}
-                      routing={{ label: 'this solution', color: 'var(--accent)', hideTarget: true }}
-                      onAccept={onAddSignal ? () => onAddSignal(a) : null}
-                      onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
-                      acceptBusy={addBusySig === a.signal_id}
-                      rejectBusy={attBusy === a.signal_id}
-                      canAccept={!!sol.is_current} canEdit={canEdit} />
-                  ))}
-                </div>
-              ) : (
-                <p className="faint" style={xs}>No signals attached yet.</p>
-              )}
-            </div>
           </div>
         </div>
 
         <div className="drail">
+          {/* `.drail-card` draws its own border, so it is gated on having something to hold —
+              with AT A GLANCE gone (2026-07-23) the hypothesis card is its only child, and an
+              ungated wrapper would render an empty bordered box on a solution with no hypothesis. */}
+          {hyp?.statement && (
           <div className="drail-card">
-            <div className="drail__card">
-              <span className="eyebrow">AT A GLANCE</span>
-              <div className="statgrid">
-                <div className={`col gap1 lstat ${solClickable ? 'iv-datalink' : ''}`} {...(solClickable ? dataLinkProps(solFilter) : {})}>
-                  <span className="metric__label">Signals</span>
-                  <span className="metric__value" style={{ fontSize: 23 }}>{atts.length}</span>
-                </div>
-                <div className={`col gap1 lstat ${solClickable ? 'iv-datalink' : ''}`} {...(solClickable ? dataLinkProps(solFilter) : {})}>
-                  <span className="metric__label">Support</span>
-                  <span className="metric__value" style={{ fontSize: 23 }}>{sol.support || 0}</span>
-                </div>
-                <div className="col gap1 lstat">
-                  <span className="metric__label">Chain confidence</span>
-                  <span className="metric__value row gap1" style={{ fontSize: 23, alignItems: 'center' }}>
-                    {math.evidenceReady ? (
-                      <>
-                        <span className="dot" style={{ background: BAND_COLOR[sol.band] || 'var(--text-3)' }} />
-                        {math.chainPct}%
-                      </>
-                    ) : <span className="faint" style={{ fontSize: 15 }}>awaiting evidence</span>}
-                  </span>
-                </div>
-                <div className="col gap1 lstat">
-                  <span className="metric__label">Origin</span>
-                  <span className="metric__value" style={{ fontSize: 15 }}>{sol.origin === 'signal' ? 'Signal' : 'Default'}</span>
-                </div>
-                <div className="col gap1 lstat">
-                  <span className="metric__label">Status</span>
-                  <span className="metric__value" style={{ fontSize: 15 }}>{sol.is_current ? 'Current' : 'Candidate'}</span>
-                </div>
-              </div>
-            </div>
-
-            {hyp?.statement && (() => {
+            {(() => {
               const pct = hyp.confidence_pct != null
                 ? hyp.confidence_pct
                 : (typeof hyp.confidence === 'number' ? Math.round(hyp.confidence * 100) : null);
@@ -712,6 +681,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
               );
             })()}
           </div>
+          )}
           {canEdit && (
             <div className="drail__card">
               <span className="eyebrow">ACTIONS</span>
