@@ -340,21 +340,37 @@
    class `shimmer`; this paints a moving highlight through the cloned text. The
    class was referenced by the ported components but never defined — the live
    labels sat static. Scoped to .auic (portaled overlays re-apply the class). */
-/* CRISPNESS FIX: the old effect painted a gradient-clipped CLONE of the label on top
-   of the real one. Two stacked copies of the same glyphs antialias slightly
-   differently, so every live label read BLURRY/doubled. Now the clone is hidden and
-   the (single) label wrapper gets a clean opacity pulse — same "this is live" signal,
-   perfectly sharp text. `:has()` targets the wrapper that holds the clone. */
-.auic .shimmer { display: none !important; }
-.auic span:has(> .shimmer) {
-  animation: aui-live-pulse 1.5s ease-in-out infinite;
+/* CRISPNESS: the blur was NOT the gradient — it was painting the glyphs TWICE (the
+   real label + the gradient-clipped clone on top of it). Two copies of the same text
+   antialias slightly differently, so every live label read doubled/fuzzy.
+   Fix: the wrapper goes `color: transparent` (which hides the base copy — whether it's
+   an inner <span> or a bare text node), so the CLONE is the only painted copy and it
+   carries the wave. One set of glyphs → perfectly sharp, with a real moving highlight.
+   `:has()` targets the wrapper that holds the clone.
+   The gradient TILES (background-repeat defaults to repeat) and both ends are the same
+   dim colour, so the loop is seamless AND the glyphs are always painted — a `no-repeat`
+   gradient would leave un-backed areas, i.e. invisible text at the sweep extremes. */
+.auic span:has(> .shimmer) { color: transparent; }
+.auic .shimmer {
+  background-image: linear-gradient(
+    100deg,
+    var(--aui-muted-foreground) 22%,
+    var(--aui-foreground) 38%,
+    var(--aui-muted-foreground) 54%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: aui-shimmer 1.7s linear infinite;
 }
-@keyframes aui-live-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
+@keyframes aui-shimmer {
+  to { background-position: -300% 0; }
 }
+/* Reduced motion: no sweep at all — restore the single, statically-coloured label. */
 @media (prefers-reduced-motion: reduce) {
-  .auic span:has(> .shimmer) { animation: none; opacity: 0.75; }
+  .auic span:has(> .shimmer) { color: inherit; }
+  .auic .shimmer { display: none; }
 }
 
 /* ── Chain-of-thought TIMELINE (base.tsx group-chainOfThought) ───────────────

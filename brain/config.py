@@ -879,9 +879,68 @@ LOOKUP_FIELD_PATHS = {
     # The 3 product-analytics tools had NO entry at all, so their records carried no logical fields —
     # every one rendered as bare text+date. Their payloads are flat: the event NAME is the record's
     # identity, and mixpanel carries the actor on `$properties.$user_id`.
-    "mixpanel": {"title": ["event"], "user": ["$properties.$user_id"]},
-    "posthog": {"title": ["event"], "user": ["distinct_id"]},
+    "mixpanel": {"title": ["event"], "user": ["$properties.$user_id", "distinct_id"]},
+    "posthog": {"title": ["event", "name"], "user": ["distinct_id", "distinct_ids"]},
     "amplitude": {"title": ["name", "event_type"]},
+}
+
+# ── SECONDARY-STREAM PATHS (2026-07-23) ───────────────────────────────────────────────
+# Measured across all 63 live (integration, stream) pairs: 28 of them resolved NO logical
+# field at all, so their records rendered as bare text with no metadata anywhere in the UI.
+# Those are mostly the reference streams (users, channels, teams, projects, permissions,
+# pipelines, comments…) whose payload shape differs from the integration's primary stream.
+#
+# STRICTLY ADDITIVE: every path below is APPENDED to an existing logical name (or adds a new
+# one). `_filterable_fields` takes the FIRST path that RESOLVES, so a primary-stream record
+# still reads its own field exactly as before — an appended path is only ever reached when
+# every path ahead of it returned nothing. Verified by a before/after diff over all 63 pairs.
+for _slug, _extra in {
+    "confluence": {"title": ["displayName"], "author": ["displayName"], "email": ["email"]},
+    "gdrive":     {"title": ["content", "displayName"], "author": ["author.displayName"],
+                   "status": ["resolved"], "role": ["role"]},
+    "github":     {"type": ["type", "language"], "author": ["actor.login"], "title": ["name", "message"]},
+    "gitlab":     {"status": ["status"], "title": ["name"], "stage": ["stage"], "ref": ["ref"],
+                   "author": ["author_name", "committer_name"]},
+    "intercom":   {"title": ["name"], "industry": ["industry"], "email": ["email"], "role": ["role"]},
+    "linear":     {"status": ["state"], "title": ["name", "body"], "author": ["user.name"]},
+    "notion":     {"title": ["title.plain_text", "rich_text.plain_text", "properties.Name.title.plain_text", "name"],
+                   "type": ["type"]},
+    "posthog":    {"status": ["active"], "key": ["key"]},
+    "sentry":     {"title": ["name", "shortVersion", "version"], "version": ["version"]},
+    "slack":      {"title": ["name", "real_name"], "channel": ["name"], "author": ["real_name"]},
+    "stripe":     {"title": ["name", "type"], "email": ["email"], "type": ["type"]},
+    "teams":      {"title": ["displayName"], "author": ["displayName"], "role": ["jobTitle"]},
+    "figma":      {"title": ["message"], "author": ["author.displayName"]},
+}.items():
+    _cat = LOOKUP_FIELD_PATHS.setdefault(_slug, {})
+    for _logical, _paths in _extra.items():
+        _cur = _cat.setdefault(_logical, [])
+        for _p in _paths:
+            if _p not in _cur:
+                _cur.append(_p)          # APPEND — never insert ahead of an existing path
+del _slug, _extra, _cat, _logical, _paths, _cur, _p
+
+# The HUMAN reference for a record — the id a person actually quotes (jira `AT-338`,
+# linear `ENG-220`, sentry `CHECKOUT-4`, github `#126`), which is NOT `external_id` (that
+# holds the opaque API id: jira 10374, sentry 200004). Grounded in the real payloads.
+# First path that resolves wins; falls back to external_id when none do.
+LOOKUP_REF_PATHS = {
+    "jira":     ["key"],
+    "linear":   ["identifier"],
+    "sentry":   ["shortId", "shortVersion", "version", "slug"],
+    "github":   ["number", "sha"],
+    "gitlab":   ["iid", "sha"],
+    "gdrive":   ["name"],
+    "posthog":  ["short_id", "key"],
+    "figma":    ["key"],
+}
+# Per-PATH display rule, not per-integration: github resolves `number` → `#126` but `sha` →
+# a short hash, and `#e5e2e99…` would be plain wrong (a SHA is not an issue number).
+#   prefix = leading marker · short = truncate to N chars (commit hashes)
+LOOKUP_REF_STYLE = {
+    "number": {"prefix": "#"},
+    "iid":    {"prefix": "!"},
+    "sha":    {"short": 7},
 }
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -2091,7 +2091,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   opened on the one element that wasn't on the grid — the same thing that was wrong
                   on the integration detail, fixed the same way. */}
               <div className="iv-dhcard">
-                <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+                <DetailHeader it={data} />
                 <InitiativeNav tab={tab} onTab={onTabChange}
                   stageIdx={STAGES.indexOf(normStage(data.stage))}
                   complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
@@ -2129,14 +2129,14 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   opened on the one element that wasn't on the grid — the same thing that was wrong
                   on the integration detail, fixed the same way. */}
               <div className="iv-dhcard">
-                <DetailHeader it={data} members={members} onGoToTab={onTabChange} onReassignOwner={reassignOwner} />
+                <DetailHeader it={data} />
                 <InitiativeNav tab={tab} onTab={onTabChange}
                   stageIdx={STAGES.indexOf(normStage(data.stage))}
                   complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
               </div>
               <div className="iv-detail-body">
                 {tab === "Overview" && (
-                  <OverviewTab data={data} members={members} onGoToTab={onTabChange} />
+                  <OverviewTab data={data} onGoToTab={onTabChange} />
                 )}
                 {tab === "Identify" && (
                   <IdentifyTab data={data} onOpenCluster={setOpenCluster} canEdit={canEdit} search={search} />
@@ -2262,182 +2262,39 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
   );
 }
 
-function DetailHeader({ it, members, onGoToTab, onReassignOwner }) {
+/* The header is now IDENTITY ONLY (eyebrow + name).
+   NOTE: the Owner chip used to be the ONE place an initiative's owner could be reassigned
+   (menu → identity-confirm modal). Removing the Owner/Reporter chips removed that entry
+   point with them, so the reassignment UI + its confirm modal are gone too — the backend
+   route is untouched and a control can be re-added anywhere it's wanted. */
+function DetailHeader({ it }) {
   const tm = TYPE_META[it.type] || TYPE_META.problem;
-  const im = IMPACT_META[it.impact] || IMPACT_META.medium;
-  const stageIdx = STAGES.indexOf(normStage(it.stage));
-  const signals = it.signals_total || it.signals || 0;
-  const conf = (it.confidence_pct || 0) / 100;
-  const lifecycle = lifecycleMeta(it.lifecycle_status);
-  const complete = ['shipped', 'rolled_back'].includes(it.lifecycle_status);
-  const openMenu = useMenu();
-  // the current OWNER, the fixed REPORTER, or a platform admin may change the owner (server re-enforces). is_owner
-  // is stamped by get_initiative_ep = owner OR reporter OR admin, so it's the single "can manage" gate.
-  const canChangeOwner = !!it.is_owner && typeof onReassignOwner === "function";
-  const [pendingOwner, setPendingOwner] = useState(null); // a picked member awaiting identity confirmation
-  const [confirmBusy, setConfirmBusy] = useState(false);
-  const pickOwner = (e) => {
-    e.stopPropagation();
-    openMenu(
-      e.currentTarget,
-      (members || []).map((u) => ({
-        label: u.name,
-        avatarId: u.avatar,
-        avatarSeed: u.email || u.name,
-        selected: (it.owner?.id && it.owner.id === u.id) || (!it.owner?.id && it.owner?.name === u.name),
-        onClick: () => setPendingOwner(u),
-      })),
-    );
-  };
-  const confirmOwner = async () => {
-    if (!pendingOwner) return;
-    setConfirmBusy(true);
-    await onReassignOwner({ id: pendingOwner.id, name: pendingOwner.name, email: pendingOwner.email, avatar: pendingOwner.avatar });
-    setConfirmBusy(false);
-    setPendingOwner(null);
-  };
   const iniCode =
     it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
-  const stageMeta = STAGE_META[normStage(it.stage)] || STAGE_META.identify;
   return (
     <>
     <header className="iv-dh">
-      {/* ── ROW 1 · IDENTITY. Who this record is (eyebrow → name → facts) on the left,
-          the PEOPLE on it on the right. Owner/Reporter used to be squeezed into the
-          meta strip, which is what pushed it onto a second line. ── */}
+      {/* ── IDENTITY, and nothing else. The eyebrow carries PRODUCT → code → type, then the
+          name. The meta strip (type · product · impact), the Owner/Reporter chips and the
+          four vitals cards (Signals · Confidence · Phase · Mode) were removed — every one of
+          those facts is already on the phase tabs, the Overview rail or the list row. ── */}
       <div className="iv-dh-top">
         <div className="iv-dh-title-col">
           <div className="eyebrow iv-dh-eyebrow">
+            {it.product_name ? (
+              <>
+                <span className="iv-dh-prod">{it.product_name}</span>
+                <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
+              </>
+            ) : null}
             <span className="iv-dh-code">{iniCode}</span>
             <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
             {tm.label} initiative
           </div>
           <div className="iv-dh-name">{it.name}</div>
-          <div className="iv-dh-metastrip">
-            <span
-              className={`iv-ms-item iv-ms-type ${it.type === "opportunity" ? "is-opp" : "is-problem"}`}
-            >
-              <span className="iv-ms-tdot" />
-              {tm.label}
-            </span>
-            <span className="iv-ms-div" />
-            <span className="iv-ms-item iv-ms-product">
-              <span
-                className="iv-ms-pdot"
-                style={{ background: colorFor(it.product_id || it.product_name || "?") }}
-              />
-              {it.product_name || "Unknown product"}
-            </span>
-            <span className="iv-ms-div" />
-            <span className={`iv-ms-item iv-ms-impact iv-ms-impact--${it.impact || "medium"}`}>
-              <ImpactBars impact={it.impact} />
-              {im.label} impact
-            </span>
-          </div>
-        </div>
-        <div className="iv-dh-people">
-          {it.owner?.name ? (
-            canChangeOwner ? (
-              <button type="button" className="iv-ms-owner iv-ms-owner--btn" onClick={pickOwner}
-                title="Change owner">
-                <Avatar name={it.owner.name} person={it.owner} members={members} size={26} />
-                <span className="iv-ms-owner-txt">
-                  <span className="iv-ms-owner-k">Owner</span>
-                  <span className="iv-ms-owner-n">{it.owner.name}</span>
-                </span>
-                <Ic k="chevDown" size={12} />
-              </button>
-            ) : (
-              <span className="iv-ms-owner" title={`Owner · ${it.owner.name}`}>
-                <Avatar name={it.owner.name} person={it.owner} members={members} size={26} />
-                <span className="iv-ms-owner-txt">
-                  <span className="iv-ms-owner-k">Owner</span>
-                  <span className="iv-ms-owner-n">{it.owner.name}</span>
-                </span>
-              </span>
-            )
-          ) : null}
-          {it.reporter?.name ? (
-            <span className="iv-ms-owner" title={`Reporter · ${it.reporter.name}`}>
-              <Avatar name={it.reporter.name} person={it.reporter} members={members} size={26} />
-              <span className="iv-ms-owner-txt">
-                <span className="iv-ms-owner-k">Reporter</span>
-                <span className="iv-ms-owner-n">{it.reporter.name}</span>
-              </span>
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      {/* ── ROW 2 · THE VITALS — the four facts you open an initiative to check, as a
-          full-width divided strip (the integration-detail ig-vitals pattern), instead
-          of four numbers crushed into the header's right margin. ── */}
-      <div className="iv-vitals">
-        <button
-          className="iv-vital iv-vital--link"
-          type="button"
-          title="Open the captured signals in Identify"
-          onClick={() => onGoToTab && onGoToTab("Identify")}
-        >
-          <span className="iv-vital__l">Signals</span>
-          <span className="iv-vital__v iv-vital__v--accent">{signals.toLocaleString()}</span>
-          <span className="iv-vital__s">captured evidence <Ic k="arrowR" size={10} /></span>
-        </button>
-        <div className="iv-vital">
-          <span className="iv-vital__l">Confidence</span>
-          <span className="iv-vital__v">{it.confidence_pct ? `${Math.round(it.confidence_pct)}%` : "—"}</span>
-          <span className="iv-vital__s">
-            <span className="iv-vital__meter" aria-hidden="true">
-              <i style={{ width: `${Math.max(0, Math.min(100, it.confidence_pct || 0))}%` }} />
-            </span>
-          </span>
-        </div>
-        <div className="iv-vital">
-          <span className="iv-vital__l">Phase</span>
-          <span className="iv-vital__v iv-vital__v--sm">{complete ? "Complete" : stageMeta.label}</span>
-          <span className="iv-vital__s"><DhLadder stageIdx={stageIdx} complete={complete} /> {complete ? "5" : Math.min(stageIdx + 1, 5)} of 5</span>
-        </div>
-        <div className="iv-vital" title="Portfolio lifecycle status">
-          <span className="iv-vital__l">Mode</span>
-          <span className="iv-vital__v iv-vital__v--sm iv-vital__v--mode">
-            <span className="dot" style={{ background: lifecycle.color }} />
-            {lifecycle.label}
-          </span>
-          <span className="iv-vital__s">lifecycle</span>
         </div>
       </div>
     </header>
-    {pendingOwner && (
-      <Modal
-        open
-        onClose={() => !confirmBusy && setPendingOwner(null)}
-        width={440}
-        eyebrow="CONFIRM OWNER CHANGE"
-        title="Confirm the new owner"
-        footer={
-          <>
-            <Button pill onClick={() => setPendingOwner(null)} disabled={confirmBusy}>
-              Cancel
-            </Button>
-            <Button variant="primary" pill onClick={confirmOwner} disabled={confirmBusy}>
-              {confirmBusy ? "Changing…" : "Confirm change"}
-            </Button>
-          </>
-        }
-      >
-        <div className="iv-idconfirm">
-          <Avatar name={pendingOwner.name} person={pendingOwner} members={members} size={54} />
-          <div className="iv-idconfirm-who">
-            <div className="iv-idconfirm-name">{pendingOwner.name}</div>
-            {pendingOwner.email && <div className="iv-idconfirm-email">{pendingOwner.email}</div>}
-          </div>
-          <p className="iv-idconfirm-note">
-            Make <b>{pendingOwner.name}</b> the owner of &ldquo;{it.name}&rdquo;? They take over this
-            initiative. The reporter{it.reporter?.name ? ` (${it.reporter.name})` : ""} stays unchanged.
-          </p>
-        </div>
-      </Modal>
-    )}
     </>
   );
 }
@@ -2488,10 +2345,8 @@ function filterSignalClusterBySearch(cluster, q) {
 }
 
 function IdentifyTab({ data, onOpenCluster, search = "" }) {
-  const ps = data.problem_statement || {};
   const clusters = data.clusters || [];
   const total = data.signals_total || data.signals || 0;
-  const hasPs = ps.who || ps.what || ps.when || ps.impact;
   // phase = the data's ORIGIN — Pre (the investigation's own clusters, formed before this initiative
   // existed) vs Post (everything captured/tagged after creation: chat tags, transcripts, pages).
   // kind = within Post, whether a captured signal was AI-classified as an actionable solution/task
@@ -2507,10 +2362,6 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
       title: c.title || "Signal cluster",
     });
   };
-  const sourceMix = data.source_mix || [];
-  const sourceCount = sourceMix.length;
-  const psLead =
-    ps.what || [ps.who, ps.when, ps.impact].filter(Boolean).join(" · ");
   const sc = data.signal_clusters || [];
   const relatedBucket = sc.find((c) => c.related) || null;
   const unrelatedBucket = sc.find((c) => !c.related) || null;
@@ -2543,54 +2394,9 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
     <div className="iv-idgrid">
       {/* ── main column ── */}
       <div className="iv-idmain">
-        {/* AI problem statement — framed editorial card */}
-        <section className="iv-idps">
-          <div className="iv-idps-top">
-            <span className="iv-id-eyebrow2">AI PROBLEM STATEMENT</span>
-            <span className="iv-thinking" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
-          {hasPs ? (
-            <>
-              {psLead && <p className="iv-idps-lead">{psLead}</p>}
-              {ps.what && (ps.who || ps.when || ps.impact) && (
-                <div className="iv-idps-meta">
-                  {ps.who && (
-                    <span className="iv-idps-mi">
-                      <span className="iv-idps-ml">Who</span> {ps.who}
-                    </span>
-                  )}
-                  {ps.when && (
-                    <span className="iv-idps-mi">
-                      <span className="iv-idps-ml">When</span> {ps.when}
-                    </span>
-                  )}
-                  {ps.impact && (
-                    <span className="iv-idps-mi">
-                      <span className="iv-idps-ml">Impact</span> {ps.impact}
-                    </span>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="iv-idps-lead iv-muted">
-              No problem statement yet.
-            </p>
-          )}
-          <div className="iv-idps-foot">
-            <Ic k="spark" size={11} />
-            Synthesized from <b>{total.toLocaleString()}</b> signals
-            {sourceCount > 0 && (
-              <>
-                {" "}across <b>{sourceCount}</b> source{sourceCount !== 1 ? "s" : ""}
-              </>
-            )}
-          </div>
-        </section>
+        {/* The "AI PROBLEM STATEMENT" card (lead + Who/When/Impact + "Synthesized from N
+            signals across M sources") was removed — Identify opens straight on the signal
+            clusters, which are the evidence the statement was summarising. */}
 
         {/* ── Signal clusters — ONE panel. The head carries the title, the live count and the
             single Filter control; the Pre/Post + Solutions/Statements segmented pills that used
@@ -3295,7 +3101,7 @@ function MetricStrip({ metrics }) {
 }
 
 // ── Overview tab — mirrors frontend_map paneOverview layout (KPI row + main col + right rail) ──
-function OverviewTab({ data, members, onGoToTab }) {
+function OverviewTab({ data, onGoToTab }) {
   // The metric SET (north-star + supporting + external) renders via <MetricStrip> / initiativeMetrics(data).
 
   // TC snapshot — Events measured (tcE) is surfaced in the rail's "flow so far" list.
@@ -3425,38 +3231,11 @@ function OverviewTab({ data, members, onGoToTab }) {
             )}
           </div>
 
-          {/* NEXT BEST ACTIONS */}
-          <div className="iv-ov-block">
-            <div className="iv-ov-block-head">
-              <span className="iv-eyebrow">NEXT BEST ACTIONS</span>
-              <span className="iv-ov-block-sub">What to do now</span>
-            </div>
-            <div className="iv-ov-actions">
-              <div className="iv-ov-action">
-                <span className="iv-ov-action-n">1</span>
-                <span className="iv-ov-action-t">Unblock the critical chain in Act</span>
-              </div>
-              <div className="iv-ov-action">
-                <span className="iv-ov-action-n">2</span>
-                <span className="iv-ov-action-t">Confirm the anchored hypothesis with one more source</span>
-              </div>
-              <div className="iv-ov-action">
-                <span className="iv-ov-action-n">3</span>
-                <span className="iv-ov-action-t">Assign an owner to the open Decide candidate</span>
-              </div>
-            </div>
-          </div>
+          {/* The "NEXT BEST ACTIONS" block was removed — its three lines were hardcoded
+              copy, not derived from this initiative, so they read as real advice while
+              saying the same thing on every record. The Act/Validate CTA pair went with
+              it; both stages are one click away on the phase nav. */}
           </div>{/* /iv-ov-blockcard */}
-
-          {/* Action buttons */}
-          <div className="iv-ov-cta">
-            <Button variant="accent" pill iconRight="arrowR" onClick={() => onGoToTab("Act")}>
-              Open the Act cockpit
-            </Button>
-            <Button pill onClick={() => onGoToTab("Validate")}>
-              Review validation
-            </Button>
-          </div>
         </div>
 
         {/* ── Right rail ── */}
@@ -3499,30 +3278,8 @@ function OverviewTab({ data, members, onGoToTab }) {
               </div>
             </div>
 
-            {/* TEAM — the initiative's people (Owner + Reporter), plain display. Owner reassignment lives in the
-                detail header's Owner chip (owner/reporter/admin-gated, with an avatar confirm); this rail just
-                shows who's on the initiative. */}
-            <div className="iv-ov-rail-group">
-              <span className="iv-eyebrow">TEAM</span>
-              {data.owner?.name && (
-                <div className="iv-ov-person">
-                  <span className="iv-ov-person-lbl">Owner</span>
-                  <span className="iv-ov-person-row">
-                    <Avatar name={data.owner.name} person={data.owner} members={members} size={24} />
-                    <span>{data.owner.name}</span>
-                  </span>
-                </div>
-              )}
-              {data.reporter?.name && (
-                <div className="iv-ov-person">
-                  <span className="iv-ov-person-lbl">Reporter</span>
-                  <span className="iv-ov-person-row">
-                    <Avatar name={data.reporter.name} person={data.reporter} members={members} size={24} />
-                    <span>{data.reporter.name}</span>
-                  </span>
-                </div>
-              )}
-            </div>
+            {/* The TEAM group (Owner + Reporter) was removed here and from the detail header —
+                the people on an initiative are shown on the list row's Team column. */}
           </div>
         </div>
       </div>
@@ -3805,6 +3562,10 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                         <div className="iv-rc-sub">
                           {INT_LABEL(r.integration)} · {r.stream}
                         </div>
+                        {/* The record's OWN metadata — status / priority / assignee / … —
+                            resolved per integration by the backend. This is what a PM reads
+                            a signal for; it used to be invisible unless you opened the row. */}
+                        <RecordMeta meta={r.meta} />
                       </div>
                     </div>
                     <div className="iv-rec-td iv-rc-route">
@@ -3815,7 +3576,11 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
                       </span>
                     </div>
                     <div className="iv-rec-td iv-rc-ext">
-                      <span className="iv-recmono">{r.external_id || ""}</span>
+                      {/* the reference a PERSON quotes (AT-338 / ENG-220 / #126), not the
+                          opaque API id that external_id holds (jira 10374, sentry 200004) */}
+                      <span className="iv-recmono" title={r.external_id || ""}>
+                        {r.ref || r.external_id || ""}
+                      </span>
                     </div>
                     <div className="iv-rec-td iv-rc-src">
                       {r.source_url ? (
@@ -3889,6 +3654,48 @@ function ClusterRecordsView({ iid, cluster, isOwner, onClose, onDeleted }) {
   );
 }
 
+/* ── A record's own metadata, inline on the row ────────────────────────────────────────
+   `meta` is {logical_field: value} resolved server-side from the per-integration catalog
+   (jira → status/priority/assignee/type, sentry → status/severity, stripe → status/money…),
+   so ONE component covers all 18 integrations with no per-tool branching here.
+   `title` is skipped — it is already the row's label — and the list is capped so a record
+   with a dozen fields can't push the row into a wall of text (the drawer has the rest). */
+const META_SHOW = ["status", "priority", "severity", "assignee", "type", "author", "owner",
+                   "user", "team", "version", "money", "category", "channel", "labels", "tags"];
+// status words worth a colour: the outcome is the thing you scan a list for.
+const META_TONE = {
+  done: "ok", closed: "ok", resolved: "ok", succeeded: "ok", complete: "ok", completed: "ok",
+  merged: "ok", active: "ok", current: "ok",
+  failed: "bad", error: "bad", blocked: "bad", unresolved: "bad", canceled: "bad", cancelled: "bad",
+  open: "warn", "in progress": "warn", pending: "warn", submitted: "warn", high: "warn",
+  urgent: "bad", critical: "bad",
+};
+function RecordMeta({ meta }) {
+  const entries = useMemo(() => {
+    if (!meta || typeof meta !== "object") return [];
+    const out = [];
+    for (const k of META_SHOW) {
+      const v = meta[k];
+      if (v != null && String(v).trim() && k !== "title") out.push([k, String(v)]);
+    }
+    return out.slice(0, 4);
+  }, [meta]);
+  if (!entries.length) return null;
+  return (
+    <div className="iv-rc-meta">
+      {entries.map(([k, v]) => {
+        const tone = META_TONE[v.toLowerCase()] || "";
+        return (
+          <span key={k} className={`iv-rc-mchip${tone ? ` iv-rc-mchip--${tone}` : ""}`} title={`${k}: ${v}`}>
+            <span className="iv-rc-mk">{k}</span>
+            <span className="iv-rc-mv">{v.length > 26 ? `${v.slice(0, 26)}…` : v}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function RecordDrawer({ row, onClose }) {
   return (
     <Drawer
@@ -3911,11 +3718,28 @@ function RecordDrawer({ row, onClose }) {
             <Ic k="external" size={14} /> Open in {INT_LABEL(row.integration)}
           </a>
         )}
-        {(row.fields || []).length > 0 && (
+        {/* Fields arrive with the RESOLVED per-integration metadata first (flagged `logical`),
+            then the raw payload leaves. They used to be the raw TOP-LEVEL structured_fields
+            items, which for a jira issue is only {expand, self, id, key, fields} — i.e. a REST
+            URL, an API header and one truncated JSON blob, and no status/priority anywhere. */}
+        {(row.fields || []).some((f) => f.logical) && (
           <div className="iv-drawer-sec">
-            <div className="iv-drawer-sec-lbl">Fields</div>
+            <div className="iv-drawer-sec-lbl">Details</div>
             <div className="iv-kv">
-              {row.fields.map((f, i) => (
+              {row.fields.filter((f) => f.logical).map((f, i) => (
+                <div className="iv-kv-row" key={`l${i}`}>
+                  <span className="iv-kv-k">{f.k}</span>
+                  <span className="iv-kv-v iv-kv-v--strong">{f.v}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {(row.fields || []).some((f) => !f.logical) && (
+          <div className="iv-drawer-sec">
+            <div className="iv-drawer-sec-lbl">All fields</div>
+            <div className="iv-kv">
+              {row.fields.filter((f) => !f.logical).map((f, i) => (
                 <div className="iv-kv-row" key={i}>
                   <span className="iv-kv-k">{f.k}</span>
                   <span className="iv-kv-v">{f.v}</span>

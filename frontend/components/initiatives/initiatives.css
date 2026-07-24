@@ -2207,6 +2207,12 @@ html[data-theme="dark"] .iv-pill--rose {
     gap: 8px;
 }
 .iv-dh-code { color: var(--accent); font-weight: 650; letter-spacing: .08em; }
+/* PRODUCT leads the eyebrow (left of the code) — plain text, no colour dot: the eyebrow is a
+   breadcrumb (product › record › kind), and a tinted dot there read as a status it isn't. */
+.iv-dh-prod {
+    color: var(--text-2); font-weight: 600; max-width: 240px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .iv-dh-eyebrow-sep {
     width: 3px; height: 3px; border-radius: 50%;
     background: var(--frame); flex: none;
@@ -3605,6 +3611,32 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     font-size: var(--t-xs);
     color: var(--ink-4);
 }
+/* ── a record's OWN metadata, inline on the row ────────────────────────────────
+   status · priority · assignee · type, resolved per integration by the backend.
+   Key is quiet + mono, value is the readable part; a status word that carries an
+   outcome (done / failed / open) gets a tone so the column can be scanned. */
+.iv-rc-meta {
+    display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px;
+}
+.iv-rc-mchip {
+    display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%;
+    padding: 2px 7px; border: 1px solid var(--hairline); border-radius: 5px;
+    background: var(--fill); line-height: 1.35;
+}
+.iv-rc-mk {
+    font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--ink-4); flex: none;
+}
+.iv-rc-mv {
+    font-size: var(--t-xs); color: var(--ink); font-weight: 500;
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.iv-rc-mchip--ok   { border-color: color-mix(in srgb, var(--success) 30%, transparent); background: color-mix(in srgb, var(--success) 9%, transparent); }
+.iv-rc-mchip--ok   .iv-rc-mv { color: var(--success); }
+.iv-rc-mchip--warn { border-color: color-mix(in srgb, var(--warn) 32%, transparent);    background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.iv-rc-mchip--warn .iv-rc-mv { color: var(--warn); }
+.iv-rc-mchip--bad  { border-color: color-mix(in srgb, var(--danger) 28%, transparent);  background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.iv-rc-mchip--bad  .iv-rc-mv { color: var(--danger); }
 .iv-route {
     display: inline-flex;
     align-items: center;
@@ -3766,6 +3798,8 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     color: var(--ink);
     word-break: break-word;
 }
+/* the resolved per-integration metadata (Details) reads stronger than the raw payload dump */
+.iv-kv-v--strong { color: var(--ink); font-weight: 550; }
 
 /* ════════════════════════ VALIDATE TAB ════════════════════════ */
 .iv-card {

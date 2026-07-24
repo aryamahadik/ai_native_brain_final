@@ -117,6 +117,19 @@
 /* Details — Owner · Health · Area · Status in ONE row of four equal columns.
    Grid (not flex-grow) so a long value can't push its neighbours out of column;
    collapses to 2-up when the pane gets narrow. */
-.pset-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.pset-grid4 .field { min-width: 0; }
+/* align-items:start is load-bearing, not cosmetic: without it the four cells resolved to
+   an END alignment (measured — the labels sat on different lines while the controls'
+   BOTTOMS lined up), so Owner rendered ~14px above Health/Area/Status and the row read as
+   crooked. Pinning every cell to the row's start makes the four labels and the four
+   controls share one baseline whatever a cell happens to contain. */
+.pset-grid4 {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+  align-items: start;
+}
+.pset-grid4 .field { min-width: 0; align-self: start; }
+/* views.css:517 `.set-sec .field + .field { margin-top:14px }` is the STACKED-form rule —
+   inside a grid ROW it pushed cells 2-4 down 14px while the first stayed put, which is
+   exactly the crooked row. `.set-2col` already carries the same override for its own
+   2-up grid; this is the 4-up equivalent. */
+.set-sec .pset-grid4 .field + .field { margin-top: 0; }
 @media (max-width: 860px) { .pset-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

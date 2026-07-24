@@ -711,7 +711,13 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                   <td>
                     <div className="ini-name">
                       <span className="ini-name__t" style={{ fontSize: 'var(--t-sm)' }}>{cleanLabel(n.label) || '(untitled)'}</span>
-                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>{n.id}</span>
+                      {/* the record's OWN metadata (status · priority · assignee · …) resolved
+                          per integration server-side, plus the reference a person quotes
+                          (AT-338 / ENG-220 / #126) instead of only the opaque node id. */}
+                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>
+                        {n.ref ? `${n.ref} · ` : ''}{n.id}
+                      </span>
+                      <SignalMeta meta={n.meta} />
                     </div>
                   </td>
                   <td>
@@ -736,6 +742,44 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
         </tbody>
       </table>
     </div>
+  );
+}
+
+/* ── a signal's own metadata, inline in the Node cell ────────────────────────────────
+   `meta` is {logical_field: value}, resolved server-side from the per-integration catalog
+   (brain.config.LOOKUP_FIELD_PATHS) — the SAME resolution the chat lookup and the read
+   path use, so one component covers all 18 integrations with no per-tool branching.
+   Before this, a jira record's status/priority/assignee lived only inside the raw payload
+   blob in the drawer, so the table showed a name and nothing else to judge it by. */
+const SIG_META_SHOW = ['status', 'priority', 'severity', 'assignee', 'type', 'author', 'user', 'version'];
+const SIG_META_TONE = {
+  done: 'ok', closed: 'ok', resolved: 'ok', succeeded: 'ok', complete: 'ok', completed: 'ok',
+  merged: 'ok', active: 'ok', current: 'ok',
+  failed: 'bad', error: 'bad', blocked: 'bad', unresolved: 'bad', canceled: 'bad', cancelled: 'bad',
+  urgent: 'bad', critical: 'bad',
+  open: 'warn', 'in progress': 'warn', pending: 'warn', submitted: 'warn', high: 'warn', todo: 'warn',
+};
+function SignalMeta({ meta }) {
+  if (!meta || typeof meta !== 'object') return null;
+  const items = [];
+  for (const k of SIG_META_SHOW) {
+    const v = meta[k];
+    if (v != null && String(v).trim()) items.push([k, String(v)]);
+    if (items.length >= 4) break;
+  }
+  if (!items.length) return null;
+  return (
+    <span className="data-meta">
+      {items.map(([k, v]) => {
+        const tone = SIG_META_TONE[v.toLowerCase()] || '';
+        return (
+          <span key={k} className={`data-mchip${tone ? ` data-mchip--${tone}` : ''}`} title={`${k}: ${v}`}>
+            <span className="data-mk">{k}</span>
+            <span className="data-mv">{v.length > 24 ? `${v.slice(0, 24)}…` : v}</span>
+          </span>
+        );
+      })}
+    </span>
   );
 }
 

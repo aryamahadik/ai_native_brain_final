@@ -123,7 +123,17 @@
    portalled/absolute, i.e. OUTSIDE the page card, so the entry above cannot reach them. */
 .cal-pop, .cal-evpop, .cal-daypop, .cal-mw-pop, .cal-bell-pop, .cal-gresults,
 .ws-menu, .iv-menu, .iv-modal, .lc-pop, .ibx-wallpop, .gsearch__pop, .toast,
-.lc-compose__sugg{
+.lc-compose__sugg,
+/* White panels in SELF-LAYOUT sections (the initiative DETAIL renders straight into
+   `.main` with no `.view__pad` at all, so the page-card entry above cannot reach it).
+   Found by a 141-agent sweep of all 251 var(--hover) consumers, then re-measured here:
+     · .iv-hyppanel  — Validate (hypothesis rows) + Decide (solution candidates)
+     · .actx.iv-actx — the detail's Act tab (list rows + plan table)
+     · .lc__head     — live-chat conversation header (var(--bg): white in LIGHT only)
+   NOTE this also corrects the exclusion comment above: `.hyplist` was listed there as a
+   "bordered-but-transparent box on the grey canvas", but in the detail it sits on the WHITE
+   .iv-hyppanel — so its rows needed the drop, not the lift. */
+.iv-hyppanel, .actx.iv-actx, .lc__head{
   --hover:var(--hover-2);
 }
 

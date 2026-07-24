@@ -151,3 +151,28 @@
   font-size: var(--t-xs);
   color: var(--text-3);
 }
+
+/* ── a signal's own metadata, inline in the Data table's Node cell ───────────────
+   status · priority · assignee · type, resolved per integration by the backend.
+   Quiet mono key + readable value; a status word that carries an outcome
+   (done / failed / open) is toned so the column can be scanned at a glance. */
+.data-meta { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 4px; }
+.data-mchip {
+  display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%;
+  padding: 1px 6px; border: 1px solid var(--hairline); border-radius: 5px;
+  background: var(--fill); line-height: 1.35;
+}
+.data-mk {
+  font-family: var(--font-mono); font-size: 9px; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--ink-4); flex: none;
+}
+.data-mv {
+  font-size: var(--t-xs); color: var(--ink); font-weight: 500;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.data-mchip--ok   { border-color: color-mix(in srgb, var(--success) 30%, transparent); background: color-mix(in srgb, var(--success) 9%, transparent); }
+.data-mchip--ok   .data-mv { color: var(--success); }
+.data-mchip--warn { border-color: color-mix(in srgb, var(--warn) 32%, transparent);    background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.data-mchip--warn .data-mv { color: var(--warn); }
+.data-mchip--bad  { border-color: color-mix(in srgb, var(--danger) 28%, transparent);  background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.data-mchip--bad  .data-mv { color: var(--danger); }

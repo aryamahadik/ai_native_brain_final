@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { AtmosphorLogo } from '../AtmosphorLogo';
+import { AtmosphorLogo, AtmosphorMark } from '../AtmosphorLogo';
 import IdentityGrid from '@/components/identity/IdentityGrid';
 import { Avatar, resolveAvatarId } from '@/lib/avatars';
 import authApi from '@/lib/authApi';

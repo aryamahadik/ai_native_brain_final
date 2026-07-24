@@ -3330,6 +3330,128 @@ def _scalar(v):
     return ("" if v is None else str(v))[:400]
 
 
+# ── per-integration record METADATA (status · priority · assignee · …) ────────────────
+# A record's meaningful metadata is almost never at the top level of `structured_fields`:
+# a jira issue's top level is only {expand, self, id, key, fields} — everything a PM reads
+# (status/priority/assignee/type/labels) sits under `fields.*`. Rendering the raw top-level
+# items therefore showed API plumbing (`self` = a REST URL, `expand` = a header) plus one
+# truncated JSON blob, and NO actual metadata — for all 18 integrations.
+#
+# The resolution rules already exist and are already used by the read path: the curated
+# per-integration dot-path catalog `brain.config.LOOKUP_FIELD_PATHS` + `s_mapper`'s typed
+# triples. This reuses BOTH verbatim (import, never re-implement) so the initiative UI, the
+# chat lookup and the evidence tools can never drift apart. `_dig`/`_as_text` are the same
+# helpers `lookup_tools._filterable_fields` walks them with; the only difference here is
+# that we already hold `structured_fields` in memory, so no KG round-trip is needed.
+_LOGICAL_ORDER = ("status", "priority", "severity", "type", "assignee", "author", "owner",
+                  "user", "team", "customer", "version", "money", "labels", "tags",
+                  "category", "channel", "space", "role", "stage", "ref", "email", "title")
+
+
+def _logical_fields(integ, stream, sf):
+    """{logical_field: display_value} for one record — the SAME resolution the read path uses.
+    Never raises: a bad payload just yields fewer fields."""
+    if not isinstance(sf, dict) or not sf:
+        return {}
+    integ = (integ or "").lower()
+    out = {}
+    try:
+        from brain import config as _bcfg
+        from brain.read.lookup_tools import _dig as _bdig, _as_text as _btext
+    except Exception:
+        return {}
+    try:
+        for logical, dotpaths in (_bcfg.LOOKUP_FIELD_PATHS.get(integ) or {}).items():
+            for dp in dotpaths:
+                txt = _btext(_bdig(sf, dp.split(".")))
+                if txt:
+                    out[logical] = str(txt)[:200]
+                    break
+    except Exception:
+        pass
+    # s_mapper fills the OTHER typed fields it knows (version/customer/money/event/person),
+    # but must never overwrite a catalog-owned name — same precedence as _filterable_fields.
+    # `external_id` is skipped: the record already carries it as its own column/Reference, and
+    # a value already shown under a catalog name is not repeated under an s_mapper alias
+    # (github/commits resolved author="arya" AND person="arya" — one fact, printed twice).
+    try:
+        from brain import s_mapper as _smap
+        shown = set(out.values())
+        for t in (_smap.map_fields(integ, stream, sf) or {}).get("triples", []):
+            tail, tt = t.get("tail"), t.get("tail_type")
+            if not tail or not tt or tt in out or tt == "external_id":
+                continue
+            val = str(tail)[:200]
+            if val in shown:
+                continue
+            out[tt] = val
+            shown.add(val)
+    except Exception:
+        pass
+    return out
+
+
+def _record_ref(integ, sf, external_id):
+    """The reference a PERSON quotes — jira `AT-338`, linear `ENG-220`, sentry `CHECKOUT-4`,
+    github `#126`. `external_id` holds the opaque API id (jira 10374, sentry 200004), which is
+    why the Reference column read as a meaningless number. Falls back to external_id."""
+    try:
+        from brain import config as _bcfg
+        from brain.read.lookup_tools import _dig as _bdig, _as_text as _btext
+    except Exception:
+        return external_id or ""
+    slug = (integ or "").lower()
+    if isinstance(sf, dict):
+        for dp in (_bcfg.LOOKUP_REF_PATHS.get(slug) or []):
+            txt = _btext(_bdig(sf, dp.split(".")))
+            if txt:
+                style = _bcfg.LOOKUP_REF_STYLE.get(dp, {})
+                txt = str(txt)[:style.get("short", 60)]
+                return f"{style.get('prefix', '')}{txt}"
+    return external_id or ""
+
+
+def _display_fields(integ, stream, sf):
+    """Ordered [{k, v}] for the record drawer: the resolved LOGICAL metadata first (the
+    fields a person reads), then any remaining raw leaves for completeness. Nested objects
+    are walked instead of being json-dumped-and-truncated into an unreadable blob."""
+    logical = _logical_fields(integ, stream, sf)
+    rows, seen = [], set()
+    for name in _LOGICAL_ORDER:
+        if logical.get(name):
+            rows.append({"k": name, "v": logical[name], "logical": True})
+            seen.add(logical[name])
+    for name, val in logical.items():           # any logical field not in the display order
+        if name not in _LOGICAL_ORDER and val:
+            rows.append({"k": name, "v": val, "logical": True})
+            seen.add(val)
+    # raw leaves — flattened (depth 3) so `fields.status.name` shows as a real value, and
+    # noisy API plumbing (self-links, expand headers, avatars) is dropped.
+    def _leaves(obj, prefix="", depth=0):
+        if depth > 3 or len(rows) >= 40:
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if kl in ("self", "expand", "avatarurls", "iconurl", "node_id", "url",
+                          "html_url", "web_url", "_links") or kl.endswith("_url"):
+                    continue
+                _leaves(v, f"{prefix}.{k}" if prefix else str(k), depth + 1)
+        elif isinstance(obj, list):
+            if obj and not isinstance(obj[0], (dict, list)):
+                _leaves(", ".join(str(x) for x in obj[:6]), prefix, depth + 1)
+        else:
+            v = _scalar(obj)
+            if v and v not in seen and len(rows) < 40:
+                rows.append({"k": prefix, "v": v})
+                seen.add(v)
+    try:
+        _leaves(sf if isinstance(sf, dict) else {})
+    except Exception:
+        pass
+    return rows
+
+
 def _signal_label(sf, pl, ntext, stream):
     for src in (sf, pl):
         if not isinstance(src, dict):
@@ -3400,11 +3522,26 @@ def _fetch_signal_rows(ids):
         if not r:
             continue
         sf, pl, ig = r.get("_sf") or {}, payloads.get(r.get("raw_id")) or {}, r.get("integration")
+        # metadata is resolved from BOTH structured_fields and the raw payload — a few streams
+        # carry the useful keys only on the payload (the envelope keeps a thinner projection).
+        meta = _logical_fields(ig, r.get("stream"), sf) or _logical_fields(ig, r.get("stream"), pl)
+        ref = _record_ref(ig, sf, r.get("external_id"))
+        label = _signal_label(sf, pl, r.get("normalized_text"), r.get("stream"))
+        # `_signal_label` scans TOP-LEVEL keys, but a jira issue keeps its summary at
+        # `fields.summary` — so it fell through to `key` and the row read "AT-206" with the
+        # reference printed twice and the actual subject nowhere. The resolved title is the
+        # per-integration answer to "what is this record called", so it wins when the scan
+        # only found the record's own id/reference.
+        title = (meta.get("title") or "").strip()
+        if title and label.strip() in (ref, r.get("external_id") or "", ""):
+            label = title[:200]
         rows.append({
             "id": sid, "integration": ig, "stream": r.get("stream"), "route": r.get("route"),
             "external_id": r.get("external_id"),
-            "label": _signal_label(sf, pl, r.get("normalized_text"), r.get("stream")),
-            "fields": [{"k": k, "v": _scalar(v)} for k, v in list(sf.items())[:24]],
+            "ref": ref,
+            "label": label,
+            "meta": meta,
+            "fields": _display_fields(ig, r.get("stream"), sf if sf else pl),
             "facts": (facts_by.get(sid) or [])[:6],
             "source_url": _source_links.build_source_url(ig, r.get("stream"), r.get("external_id"), pl, auth.get(ig)),
         })
@@ -5782,7 +5919,7 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
 # the starting one. New signals are classified (cheap LLM: solution vs statement/yapping) + deduped (count),
 # and a SOLUTION signal that's correlated (or PM-marked) attaches to a solution: aligns→current, contradicts
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
-_DEC_BUILD_VERSION = 3   # bump → rebuild solution cards (v3 carries `from_hyp_id` = the grounded hypothesis link)
+_DEC_BUILD_VERSION = 4   # bump → rebuild solution cards (v4 carries each attachment's integration/stream/ref)
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")   # returns valid JSON with the existing call format
@@ -6128,6 +6265,46 @@ def _generate_default_solutions(result, problem_statement, name):
         return _template_solutions()
 
 
+def _attachment_origins(src):
+    """{signal_id: {integration, stream, ref}} for every signal attached to a solution.
+
+    The stored attachment only ever carried {signal_id, relation, worth, how, count, source,
+    label, at} — so `DecideView`'s attribution line, which renders `a.integration` / `a.stream`,
+    had nothing to show and silently fell back to the generic source word. Resolved here in ONE
+    batched lookup at card-build time (the cards are cached behind _DEC_BUILD_VERSION, so this
+    runs once per initiative, not per request). Never raises — no origins just means the old
+    fallback text."""
+    sids = []
+    for s in src:
+        if not isinstance(s, dict):
+            continue
+        for a in (s.get("attachments") or []):
+            if isinstance(a, dict) and a.get("signal_id"):
+                sids.append(str(a["signal_id"])[:40])
+    sids = list(dict.fromkeys(sids))[:400]
+    if not sids:
+        return {}
+    inlist = ", ".join("'" + i.replace("'", "") + "'" for i in sids)
+    out = {}
+    try:
+        for r in arcade_kg(f"SELECT signal_id, integration, stream, external_id, structured_fields "
+                           f"FROM signal_clean WHERE signal_id IN [{inlist}]") or []:
+            sf = r.get("structured_fields")
+            if isinstance(sf, str):
+                try:
+                    sf = json.loads(sf)
+                except Exception:
+                    sf = {}
+            out[r.get("signal_id")] = {
+                "integration": r.get("integration"),
+                "stream": r.get("stream"),
+                "ref": _record_ref(r.get("integration"), sf if isinstance(sf, dict) else {}, r.get("external_id")),
+            }
+    except Exception as e:                                                # noqa: BLE001
+        print("solution attachment origins failed:", e)
+    return out
+
+
 def _build_initiative_solutions(it):
     """Build the Decide solution cards from solutions_src (+ the PM's current pick + attached signals). Pure
     derivation — no LLM. support = Σ attachment counts; current first, then by support."""
@@ -6136,6 +6313,7 @@ def _build_initiative_solutions(it):
     ids = {s.get("id") for s in src if isinstance(s, dict)}
     if current and current not in ids:
         current = ""
+    origins = _attachment_origins(src)
     cards = []
     for s in src:
         if not isinstance(s, dict):
@@ -6156,6 +6334,9 @@ def _build_initiative_solutions(it):
                 "members": [{"signal_id": m.get("signal_id"), "label": m.get("label") or "", "count": int(m.get("count") or 1)}
                             for m in (a.get("members") or []) if isinstance(m, dict) and m.get("signal_id")],
                 "source": a.get("source") or "chat", "label": a.get("label") or "", "at": a.get("at") or "",
+                # where the attached signal actually came from (jira / issues / AT-338) — the
+                # attribution line has always rendered these, they were just never populated.
+                **{k: v for k, v in (origins.get(a.get("signal_id")) or {}).items() if v},
             } for a in atts],
             "created_at": s.get("created_at") or "",
         })
@@ -14846,9 +15027,66 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
             })
     except Exception as e:
         print("data_rows failed:", e)
+    _attach_signal_meta(rows)
     total_pages = max(1, (total + page_size - 1) // page_size)
     return {"rows": rows, "total": total, "page": page, "page_size": page_size,
             "total_pages": total_pages, "has_more": page < total_pages}
+
+
+# The metadata the Data table actually shows as chips. Kept slim on purpose: this endpoint
+# returns the WHOLE node pool in one response (the section paginates client-side), so sending
+# every resolved field — `title` in particular, which just repeats the row's own label —
+# would add ~0.5 MB of duplicate prose for no visible gain.
+_DATA_META_KEYS = ("status", "priority", "severity", "assignee", "type", "author", "user", "version")
+_DATA_META_MAX = int(os.environ.get("DATA_META_MAX", "5000"))
+_DATA_META_CHUNK = 500
+
+
+def _attach_signal_meta(rows):
+    """Stamp each SIGNAL row with its per-integration metadata (`meta`) + human `ref`.
+
+    `kg_nodes` carries no `structured_fields` — that lives on `signal_clean` — so a record's
+    status/priority/assignee could never reach this table however the row was rendered.
+    A signal node's node_id IS its signal_id (§13a), so the join is a batched IN-list.
+
+    CHUNKED, not capped-and-skipped: the Data section requests the entire pool in one call
+    (page_size up to 5000) and paginates in the browser, so a small `cap` that bailed out
+    would disable the metadata on exactly the page that needs it. Measured on the real KG:
+    3,000 signals resolve in ~0.3 s / 1.8 MB across 500-id chunks. Best-effort throughout —
+    a failed chunk just leaves those rows bare."""
+    sids = [r.get("id") for r in rows
+            if r.get("node_type") == "signal" and r.get("id")][:_DATA_META_MAX]
+    if not sids:
+        return rows
+    by_sid = {}
+    for i in range(0, len(sids), _DATA_META_CHUNK):
+        part = sids[i:i + _DATA_META_CHUNK]
+        inlist = ", ".join("'" + str(x).replace("'", "") + "'" for x in part)
+        try:
+            for r in arcade_kg(f"SELECT signal_id, integration, stream, external_id, structured_fields "
+                               f"FROM signal_clean WHERE signal_id IN [{inlist}]") or []:
+                sf = r.get("structured_fields")
+                if isinstance(sf, str):
+                    try:
+                        sf = json.loads(sf)
+                    except Exception:
+                        sf = {}
+                by_sid[r.get("signal_id")] = (r, sf if isinstance(sf, dict) else {})
+        except Exception as e:                                            # noqa: BLE001
+            print("data_rows meta chunk failed:", e)
+    for row in rows:
+        hit = by_sid.get(row.get("id"))
+        if not hit:
+            continue
+        rec, sf = hit
+        full = _logical_fields(rec.get("integration"), rec.get("stream"), sf)
+        slim = {k: full[k] for k in _DATA_META_KEYS if full.get(k)}
+        if slim:
+            row["meta"] = slim
+        ref = _record_ref(rec.get("integration"), sf, rec.get("external_id"))
+        if ref and ref != rec.get("external_id"):
+            row["ref"] = ref          # only when it beats the id the row already carries
+    return rows
 
 
 def _node_label(r):
