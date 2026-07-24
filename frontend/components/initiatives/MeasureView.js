@@ -10,15 +10,17 @@
   the metric grows via readings (recompute the same recipe over a current window).
 
   Restyled onto the app3 "Measure pane" language (POST-SHIP outcome graphs): an eyebrow +
-  title header, an outcome-graph card (sparkline + baseline→current + IMPROVING/REGRESSING
-  tag) in the main column, and a sticky right rail (TARGET vs ACTUAL + VERDICT). Data/logic
+  title header carrying the SHIPPED action (other resolutions + Unlock sit behind the ⋯ beside
+  it), then full-width outcome-graph cards (sparkline + baseline→current + IMPROVING/REGRESSING
+  tag). The old Resolution row and the TARGET-vs-ACTUAL / VERDICT rail are gone — the graph
+  already tells the baseline→current story and reveals the full math on hover. Data/logic
   unchanged.
 */
 
 import { useState, useRef } from 'react';
 import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { Button, Chip, EmptyState, Icon, DrailCard, DrailSection } from '@/components/atmos-ui';
+import { Button, Chip, EmptyState, Icon } from '@/components/atmos-ui';
 import { DataLink, hasDataFilter } from './dataLink';
 
 const xs = { fontSize: 'var(--t-xs)' };
@@ -387,35 +389,45 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
   const status = measure.status || 'tracking';
   const sm = STATUS_META[status] || STATUS_META.tracking;
   const baseline = main.baseline || {};
-  const lower = active.direction === 'lower_better';
-  const snaps = main.snapshots || [];
-  const last = snaps[snaps.length - 1];
-  const d = last && last.delta_from_baseline;
-  const nBad = slots.reduce((n, s) => {
-    const ss = s.snapshots || []; const ls = ss[ss.length - 1];
-    const dd = ls && ls.delta_from_baseline;
-    const lwr = (s.metric || {}).direction === 'lower_better';
-    return n + (typeof dd === 'number' && !(lwr ? dd < 0 : dd > 0) ? 1 : 0);
-  }, 0);
+
+  /* Unlock is its own button beside Done — a rare, deliberate act, but shown directly rather than
+     tucked behind an overflow. It clears the baseline + readings (the derived metric stays). */
+  const unlockBaseline = async () => {
+    if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
+      run('unlock', () => unlockMeasure(iid));
+    }
+  };
 
   return (
     <div className="fade-in">
-      {/* header — POST-SHIP eyebrow + Outcome graphs title */}
+      {/* header — POST-SHIP eyebrow + Outcome graphs title + the Shipped action */}
       <div className="block__head">
         <div className="col gap1">
           <span className="eyebrow">{locked ? 'Post-ship' : `Tracking metrics · derived at investigation${slots.length > 1 ? ` · ${slots.length}` : ''}`}</span>
           <h3>{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
         <span className="grow" />
-        {locked
-          ? <span className="status"><span className="dot" style={{ background: sm.color }} /> {sm.label}</span>
-          : <span className="chip chip--mono"><Icon name="flask" size={13} /> Candidate</span>}
+        {!locked
+          ? <span className="chip chip--mono"><Icon name="flask" size={13} /> Candidate</span>
+          : canAct ? (
+            <div className="row gap2" style={{ alignItems: 'center' }}>
+              <Button
+                variant={status === 'shipped' ? 'ghost' : 'accent'} size="sm" pill
+                icon={status === 'shipped' ? 'check' : 'rocket'}
+                disabled={busy === 'sshipped' || status === 'shipped'}
+                title={status === 'shipped' ? 'Already marked done' : 'Mark this initiative done'}
+                onClick={() => run('sshipped', () => setMeasureStatus(iid, 'shipped'))}>
+                {busy === 'sshipped' ? 'Saving…' : 'Done'}
+              </Button>
+              <Button variant="ghost" size="sm" pill icon="unlock" disabled={busy === 'unlock'}
+                title="Clears the baseline + readings (the derived metric stays)"
+                onClick={unlockBaseline}>
+                {busy === 'unlock' ? 'Unlocking…' : 'Unlock the baseline'}
+              </Button>
+            </div>
+          )
+          : <span className="status"><span className="dot" style={{ background: sm.color }} /> {sm.label}</span>}
       </div>
-      {locked && (
-        <p className="faint" style={{ ...xs, margin: '-8px 0 18px' }}>
-          The metric set this initiative set out to move, tracked since ship. This rolls up into Launches.
-        </p>
-      )}
 
       {!locked ? (
         <>
@@ -444,108 +456,39 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
           )}
         </>
       ) : (
-        <div className="detail-grid">
-          {/* main column */}
-          <div className="col" style={{ gap: 0 }}>
-            <div className="block-card">
-              <OutcomeGraphCard active={active} baseline={baseline} measure={{ snapshots: main.snapshots }} />
-            </div>
-
-            {/* supporting + external outcome graphs */}
-            {rest.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, marginTop: 12 }}>
-                {rest.map((s) => (
-                  <div key={s.slot_id} className="block-card">
-                    <OutcomeGraphCard active={s.metric} baseline={s.baseline} measure={{ snapshots: s.snapshots }} />
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* take a reading — recomputes EVERY tracked metric ("update the baseline") — admins/managers only */}
-            {canAct && (
-              <div className="row gap2" style={{ margin: '14px 0' }}>
-                <Button icon="refresh" disabled={busy === 'read'}
-                  onClick={() => run('read', async () => {
-                    const out = await takeMeasureReading(iid, { current: true });
-                    const n = (out?.readings || []).length;
-                    toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
-                    return out;
-                  })}>
-                  {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
-                </Button>
-              </div>
-            )}
-
-            {/* the math now lives in the growth-graph HOVER overlay (OutcomeGraphCard) — the standalone
-                card was too chaotic. The graph above reveals the full formula/numerator/why on hover. */}
-
-            {/* resolve — admins/managers only */}
-            {canAct && (
-            <div className="row between iv-me-resolve">
-              <span className="eyebrow">Resolution</span>
-              <div className="row gap2">
-                {['shipped', 'rolled_back', 'tracking'].map((s) => (
-                  <span key={s} className={`chip chip--mono${status === s ? ' chip--accent' : ''}`} role="button" tabIndex={0}
-                    style={{ cursor: 'pointer' }}
-                    aria-disabled={busy === 's' + s}
-                    onClick={() => busy === 's' + s ? null : run('s' + s, () => setMeasureStatus(iid, s))}>
-                    {(STATUS_META[s] || {}).label || s}
-                  </span>
-                ))}
-              </div>
-              <Button variant="ghost" size="sm" disabled={busy === 'unlock'}
-                onClick={async () => {
-                  if (await confirmDialog('Unlock the baseline? The derived metric stays, but the baseline + readings are cleared.')) {
-                    run('unlock', () => unlockMeasure(iid));
-                  }
-                }}>Unlock</Button>
-            </div>
-            )}
+        <div className="col" style={{ gap: 0 }}>
+          <div className="block-card">
+            <OutcomeGraphCard active={active} baseline={baseline} measure={{ snapshots: main.snapshots }} />
           </div>
 
-          {/* right rail — target vs actual + verdict */}
-          <div className="drail">
-            <div className="drail-card">
-              <div className="drail__card">
-                <span className="eyebrow">Target vs actual</span>
-                <div className="row between" style={{ marginTop: 8 }}>
-                  <div className="col gap1">
-                    <span className="metric__label">Baseline (at investigation)</span>
-                    <span className="faint" style={xs}>{(baseline.locked_at || '').slice(0, 10) ? `locked ${(baseline.locked_at || '').slice(0, 10)}` : 'locked'}</span>
-                  </div>
-                  <span className="num strong">{baseline.value_display || ''}</span>
+          {/* supporting + external outcome graphs */}
+          {rest.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, marginTop: 12 }}>
+              {rest.map((s) => (
+                <div key={s.slot_id} className="block-card">
+                  <OutcomeGraphCard active={s.metric} baseline={s.baseline} measure={{ snapshots: s.snapshots }} />
                 </div>
-                <div className="row between" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--hairline)' }}>
-                  <div className="col gap1">
-                    <span className="metric__label">Latest reading</span>
-                    <span className="faint" style={xs}>
-                      {last ? (typeof d === 'number'
-                        ? `${d > 0 ? '+' : ''}${active.type === 'rate' || active.type === 'percentage' ? `${(d * 100).toFixed(1)}pp` : d} vs baseline`
-                        : (last.at || '').slice(0, 10)) : 'no readings yet'}
-                    </span>
-                  </div>
-                  <span className="num strong" style={{ color: 'var(--accent)' }}>
-                    {(last && last.value_display) || ''}
-                  </span>
-                </div>
-              </div>
-
-              <div className="drail__card">
-                <span className="eyebrow">Verdict</span>
-                <div className="row gap2" style={{ marginTop: 8, alignItems: 'flex-start' }}>
-                  <span className="dot" style={{ marginTop: 6, background: !last ? 'var(--text-3)' : nBad ? 'var(--danger)' : 'var(--success)' }} />
-                  <span style={{ fontSize: 'var(--t-sm)' }}>
-                    {!last
-                      ? 'No readings yet — update the baseline to see how the metrics are moving.'
-                      : nBad
-                        ? `${nBad} metric${nBad > 1 ? 's' : ''} regressing — hold before closing.`
-                        : 'Goals trending in the right direction. Holding for one more cycle before closing.'}
-                  </span>
-                </div>
-              </div>
+              ))}
             </div>
-          </div>
+          )}
+
+          {/* take a reading — recomputes EVERY tracked metric ("update the baseline") — admins/managers only */}
+          {canAct && (
+            <div className="row gap2" style={{ margin: '14px 0' }}>
+              <Button icon="refresh" disabled={busy === 'read'}
+                onClick={() => run('read', async () => {
+                  const out = await takeMeasureReading(iid, { current: true });
+                  const n = (out?.readings || []).length;
+                  toast(n > 1 ? `Updated ${n} metrics` : (out?.reading ? `Reading: ${out.reading.value_display}` : 'Reading taken'), { type: 'success' });
+                  return out;
+                })}>
+                {busy === 'read' ? 'Measuring…' : 'Update the baseline'}
+              </Button>
+            </div>
+          )}
+
+        {/* the math now lives in the growth-graph HOVER overlay (OutcomeGraphCard) — the standalone
+            card was too chaotic. The graph above reveals the full formula/numerator/why on hover. */}
         </div>
       )}
     </div>

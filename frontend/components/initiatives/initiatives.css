@@ -9796,16 +9796,6 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     border: 1px solid var(--hairline);
     border-radius: var(--r-lg);
 }
-.iv-me-resolve {
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 16px;
-    padding: 12px 16px;
-    background: var(--over);
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-lg);
-}
 
 /* ── Jira-style unique-ID key chip (IN-1212, IN-1212-H1, …) ── */
 .iv-key {
