@@ -8,6 +8,7 @@ import './livechat.css';
 // unstyled browser input. Declare what we use.
 import '@/components/inbox/inbox.css';
 import api from '@/lib/livechatApi';
+import { EXIT_MS, reducedMotion } from '@/lib/motion';
 import { createLiveChatSocket } from '@/lib/livechatSocket';
 import ChatNav from './Sidebars';
 import ChatArea from './ChatArea';
@@ -77,6 +78,20 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   useEffect(() => { viewRef.current = view; }, [view]);
   useEffect(() => { unreadRef.current = unread; }, [unread]);
   useEffect(() => { try { localStorage.setItem('lc_rail_open', railOpen ? '1' : '0'); } catch { /* */ } }, [railOpen]);
+  // rail EXIT: it slid in from the right edge and then vanished in a single paint on close.
+  // Hold it mounted, flagged, for one beat so `rail-out-right` can play it back out to that same
+  // edge (flag → animate → unmount, the NotifyHost idiom). `railFirstRef` skips the very first
+  // run so a session that starts with the rail CLOSED doesn't flash a phantom rail on mount.
+  const [railLeaving, setRailLeaving] = useState(false);
+  const railFirstRef = useRef(true);
+  useEffect(() => {
+    if (railFirstRef.current) { railFirstRef.current = false; return undefined; }
+    if (railOpen) { setRailLeaving(false); return undefined; }   // reopened mid-exit → cancel it
+    if (reducedMotion()) return undefined;
+    setRailLeaving(true);
+    const t = setTimeout(() => setRailLeaving(false), EXIT_MS);
+    return () => clearTimeout(t);
+  }, [railOpen]);
   // rail WIDTH is user-set (drag the rail's left edge) and remembered, like railOpen
   const [railW, setRailW] = useState(() => {
     try { const v = parseInt(localStorage.getItem('lc_rail_w') || '', 10); return v >= 240 && v <= 620 ? v : 300; }
@@ -578,8 +593,9 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
           onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
           onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
           onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo}
-          rail={railOpen ? (
+          rail={(railOpen || railLeaving) ? (
             <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
+              leaving={railLeaving}
               roster={boot.roster} tick={railTick} width={railW} onResize={setRailW}
               onClose={() => setRailOpen(false)} onJumpTo={onJumpTo} onOpenProfile={onOpenProfile}
               onOpenImage={setLightbox} onChannelUpdated={onChannelUpdated} onRoomUpdated={onRoomUpdated}

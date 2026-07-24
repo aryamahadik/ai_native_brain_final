@@ -441,6 +441,12 @@ input,select,textarea{font-family:inherit;}
   display:flex; flex-direction:column;
 }
 @keyframes drawer-in{to{transform:translateX(0);}}
+/* EXIT. It MUST be an animation on a higher-specificity selector, not a transition and not an
+   inline transform: `drawer-in` fills `forwards`, and a filling animation outranks normal author
+   declarations INCLUDING the style attribute. That is exactly why the inline close transform this
+   replaces never rendered a single frame — the drawer's "slide-out" was a delayed hard unmount. */
+.drawer.drawer--closing{ animation:drawer-out var(--d2) var(--ease) forwards; }
+@keyframes drawer-out{ from{transform:translateX(0);} to{transform:translateX(100%);} }
 .drawer--wide{width:min(620px,94vw);}
 /* Floating variant — detached from the screen edges (breathing room on top/right/bottom),
    all FOUR corners rounded, full hairline frame. The start transform includes the gap so
@@ -453,6 +459,10 @@ input,select,textarea{font-family:inherit;}
   overflow:hidden;
   transform:translateX(calc(100% + 20px));
 }
+/* the floating variant leaves the same way it arrived — include the 14px gap or it stops with a
+   sliver of panel still peeking at the edge */
+.drawer--float.drawer--closing{ animation:drawer-out-float var(--d2) var(--ease) forwards; }
+@keyframes drawer-out-float{ from{transform:translateX(0);} to{transform:translateX(calc(100% + 20px));} }
 .drawer__head{padding:var(--s4) var(--s5); border-bottom:1px solid var(--hairline); display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex:none;}
 .drawer__body{padding:var(--s5); overflow-y:auto; flex:1;}
 

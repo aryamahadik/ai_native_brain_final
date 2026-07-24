@@ -21,7 +21,6 @@ import HypothesesView from "./HypothesesView";
 import DecideView from "./DecideView";
 import FilesView from "./FilesView";
 import MeasureView from "./MeasureView";
-import DiscussionTab from "./DiscussionTab";
 import ActivityTab from "./ActivityTab";
 import ActTab from "@/components/act/ActTab";
 import { openDataFilter, dataLinkProps, hasDataFilter, allSignalIds, clusterNodeIds, kgSignalIds } from "./dataLink";
@@ -44,6 +43,7 @@ import {
   PhaseNav,
 } from "@/components/atmos-ui";
 import SectionFilter from "@/components/common/SectionFilter";
+import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
 import { confirmDialog, toast } from "@/lib/notify";
 import { clearShellNav, setShellNav } from "@/lib/shellNav";
@@ -1929,15 +1929,20 @@ const DETAIL_TABS = [
   "Decide",
   "Act",
   "Measure",
-  "Discussion",
   "Files",
   "Activity",
 ];
+// A tab arriving from the URL (/initiative/:id/<sub>) is untrusted: an unknown slug —
+// a typo, or the now-removed "discussion" in a stored link — otherwise rendered a BLANK
+// body with no nav item lit, and the sub-path writer echoed it straight back so the URL
+// never self-corrected. Fall back to Overview instead.
+const VALID_TABS = new Set(DETAIL_TABS);
+const safeTab = (t) => (t && VALID_TABS.has(t) ? t : "Overview");
 
 function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, initialTaskId = null, initialSolutionId = null, initialHypId = null, onSubPathChange, can = () => true, onInitiativeUpdated }) {
   const [data, setData] = useState(null); // null = loading
   const [err, setErr] = useState(null);
-  const [tab, setTab] = useState(initialTab || "Overview"); // default to the Overview workspace pane (app2)
+  const [tab, setTab] = useState(safeTab(initialTab)); // default to the Overview workspace pane (app2)
   // ONE universal search for the whole initiative (breadcrumb-bar slot, like My tasks).
   // It filters whatever stage is open — clusters, hypotheses, solutions, tasks, files —
   // replacing the per-stage search inputs that each stage used to grow.
@@ -1962,7 +1967,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     setErr(null);
     setOpenCluster(null);
     setNestedNav(null);
-    setTab(initialTab || "Overview");
+    setTab(safeTab(initialTab));
     getInitiative(id)
       .then((it) => {
         if (live) setData(it);
@@ -2171,9 +2176,6 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                   <MeasureView iid={id} data={data} onInitiativeUpdated={publishInitiative} can={can}
                     canAct={canEdit || can("initiative.measure_act") || can("launch.take_reading")} />
                 )}
-                {tab === "Discussion" && (
-                  <DiscussionTab iid={id} initiative={data} />
-                )}
                 {tab === "Files" && (
                   <FilesView iid={id} onInitiativeUpdated={publishInitiative} onReload={reload} onNavigateDetail={setNestedNav} search={search} />
                 )}
@@ -2249,10 +2251,6 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
       <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Files' ? ' is-on' : ''}`} title="Files"
         aria-current={tab === 'Files' ? 'page' : undefined} onClick={() => onTab('Files')}>
         <AtmosIcon name="file" size={14} /><span>Files</span>
-      </button>
-      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Discussion' ? ' is-on' : ''}`} title="Discussion"
-        aria-current={tab === 'Discussion' ? 'page' : undefined} onClick={() => onTab('Discussion')}>
-        <AtmosIcon name="inbox" size={14} /><span>Discussion</span>
       </button>
       <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Activity' ? ' is-on' : ''}`} title="Activity"
         aria-current={tab === 'Activity' ? 'page' : undefined} onClick={() => onTab('Activity')}>
@@ -2413,6 +2411,10 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
                 {phase === "pre" ? "pre-initiative" : kind === "solution" ? "post · solutions & tasks" : "post · statements"}
               </span>
             </div>
+            {/* Both controls are ONE group. `.iv-idpanel-head` is `justify-content:space-between`,
+                so leaving them as two bare siblings would split the free width into TWO gaps and
+                strand the Filter button in the middle of the header. */}
+            <div className="iv-idpanel-ctl">
             <SectionFilter
               ariaLabel="Filter signal clusters"
               rows={[
@@ -2443,6 +2445,24 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
               ]}
               onReset={() => { setPhase("pre"); setKind("solution"); }}
             />
+            {/* SIGNAL SUMMARY — was a permanent right-rail card for four numbers. It is now one
+                click behind this ⓘ, beside the Filter it matches (2026-07-23). Each row keeps the
+                Data deep-link the card's cells had, so nothing became less reachable. */}
+            <InfoPopover
+              title="Signal summary"
+              ariaLabel="Signal summary"
+              items={[
+                { key: "captured", label: "Captured", value: total.toLocaleString(),
+                  ...(hasDataFilter(capturedFilter) ? { onClick: () => openDataFilter(capturedFilter) } : {}) },
+                { key: "clusters", label: "Clusters", value: clusters.length,
+                  ...(hasDataFilter(clustersFilter) ? { onClick: () => openDataFilter(clustersFilter) } : {}) },
+                { key: "validate", label: "→ Validate", value: solutionClusters.length,
+                  ...(hasDataFilter(validateFilter) ? { onClick: () => openDataFilter(validateFilter) } : {}) },
+                { key: "statements", label: "Statements", value: statementClusters.length,
+                  ...(hasDataFilter(statementsFilter) ? { onClick: () => openDataFilter(statementsFilter) } : {}) },
+              ]}
+            />
+            </div>
           </div>
 
           {phase === "pre" ? (
@@ -2549,36 +2569,8 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
         </section>
       </div>
 
-      {/* ── right rail ── */}
-      <aside className="iv-idrail">
-        {/* 2×2 signal summary stats */}
-        <section className="iv-idrail-card">
-          <span className="iv-id-eyebrow2">SIGNAL SUMMARY</span>
-          <div className="iv-idstats-grid">
-            <div className={`iv-idstat-cell ${hasDataFilter(capturedFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(capturedFilter)}>
-              <span className="iv-idstat-cell-l">Captured</span>
-              <span className="iv-idstat-cell-v">{total.toLocaleString()}</span>
-            </div>
-            <div className={`iv-idstat-cell ${hasDataFilter(clustersFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(clustersFilter)}>
-              <span className="iv-idstat-cell-l">Clusters</span>
-              <span className="iv-idstat-cell-v">{clusters.length}</span>
-            </div>
-            <div className={`iv-idstat-cell ${hasDataFilter(validateFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(validateFilter)}>
-              <span className="iv-idstat-cell-l">→ Validate</span>
-              <span className="iv-idstat-cell-v">
-                {solutionClusters.length}
-              </span>
-            </div>
-            <div className={`iv-idstat-cell ${hasDataFilter(statementsFilter) ? "iv-datalink" : ""}`} {...dataLinkProps(statementsFilter)}>
-              <span className="iv-idstat-cell-l">Statements</span>
-              <span className="iv-idstat-cell-v">
-                {statementClusters.length}
-              </span>
-            </div>
-          </div>
-        </section>
-
-      </aside>
+      {/* The right rail is gone with the SIGNAL SUMMARY card it existed to hold — the clusters
+          now use the full width (see .iv-idgrid, which is single-column when there is no rail). */}
     </div>
   );
 }

@@ -1757,8 +1757,14 @@ def meeting_join_ep(eid: str):
             _mtok_ttl = max(300, int((_end_dt - datetime.now(timezone.utc)).total_seconds()) + 3600)
     except Exception:
         _mtok_ttl = None
+    # `avatar` rides along so a participant whose camera is OFF shows their REAL avatar to everyone
+    # else, not just to themselves. It must come from the account (never be seed-derived client-side
+    # from a name) or the tile would show a different character than that person wears everywhere
+    # else in the app. Absent/empty → the client falls back to the name initial.
     token = meetings.livekit.access_token(uid, room, name=name,
-                                          metadata=json.dumps({"name": name, "uid": uid}), ttl=_mtok_ttl)
+                                          metadata=json.dumps({"name": name, "uid": uid,
+                                                               "avatar": (me.get("avatar") or "")}),
+                                          ttl=_mtok_ttl)
     if not token:
         return {"ok": False, "error": "Could not mint a meeting token."}
     if (ev.get("meeting_state") or "scheduled") != "live":   # the FIRST person to join flips it live + tells the rest

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import '@/lib/apiFetch';   // patch fetch to send the session cookie to the API (side-effect import)
+import { EXIT_MS, reducedMotion } from '@/lib/motion';
 import { getShellNav } from '@/lib/shellNav';
 import MasterPanel, { NAV_LABELS } from '@/components/MasterPanel';
 import TopBar from '@/components/TopBar';
@@ -376,6 +377,30 @@ export default function AppShell() {
   const [integrationsDeepLink, setIntegrationsDeepLink] = useState(null);
   const [sidebarCollapsed] = useState(false);
 
+  // ── SETTINGS EXIT ──────────────────────────────────────────────────────────────────────────
+  // Settings short-circuits the whole shell (see `shell()` below), so navigating out USED to
+  // delete the rail and the page in a single paint: it slid in over --d3 and vanished in 0.
+  // Hold the settings branch mounted for one beat, flagged, then swap — the same two-phase idiom
+  // components/NotifyHost.js uses for toasts (flag → exit animation → remove).
+  // The trigger is an EFFECT on `activeSection`, NOT the click handler: `navigateTo` bails early
+  // when the target is invalid or permission-blocked, so a handler-set flag could strand a
+  // phantom overlay over a section the user never left.
+  const [settingsLeaving, setSettingsLeaving] = useState(false);
+  const wasSettingsRef = useRef(false);
+  const lastSettingsRef = useRef({ node: null, route: 'settings' });
+  useEffect(() => {
+    const isSettings = activeSection === 'settings' || activeSection === 'billing';
+    const was = wasSettingsRef.current;
+    wasSettingsRef.current = isSettings;
+    if (!was || isSettings) return undefined;      // not a settings→elsewhere transition
+    if (reducedMotion()) return undefined;         // no motion → no delay, unmount now
+    setSettingsLeaving(true);
+    // StrictMode double-invokes this effect in dev; the cleanup clears the first timer and
+    // setSettingsLeaving(true) is idempotent, so the beat still lasts exactly EXIT_MS.
+    const t = setTimeout(() => setSettingsLeaving(false), EXIT_MS);
+    return () => clearTimeout(t);
+  }, [activeSection]);
+
   // Nested pages publish their own route context. Clear it whenever the shell
   // section changes so a breadcrumb from another section cannot linger.
   useEffect(() => { clearShellNav(); }, [activeSection]);
@@ -715,13 +740,22 @@ export default function AppShell() {
        replaces the whole app chrome (master panel + breadcrumb bar) with a dedicated rail led by
        "Back to app". So it short-circuits the normal shell entirely rather than rendering into a
        section slot. `billing` rides along because SettingsPage owns that pane too. */
-    if (activeSection === 'settings' || activeSection === 'billing') {
+    const inSettings = activeSection === 'settings' || activeSection === 'billing';
+    if (inSettings || settingsLeaving) {
+      // `frozen` = the exit beat: we have already navigated away, but we keep rendering the
+      // settings subtree we captured on the last settings paint so the slide-out shows SETTINGS
+      // leaving rather than the destination section flashing inside `.app--settings`.
+      // data-route is frozen too, so [data-route="settings"] rules can't flip mid-exit.
+      const frozen = !inSettings && settingsLeaving;
       return (
-        <div className="app atmos-app app--settings" data-route={activeSection}
-             data-collapsed="0" style={{ '--zoom': String(zoom) }}>
+        <div className="app atmos-app app--settings"
+             data-route={frozen ? lastSettingsRef.current.route : activeSection}
+             data-collapsed="0"
+             data-leaving={frozen ? '1' : undefined}
+             style={{ '--zoom': String(zoom) }}>
           {/* No transition loader here — settings opens instantly (the loader was tried and
               removed 2026-07-21: it made a local nav change feel slower than it is). */}
-          {content}
+          {frozen ? lastSettingsRef.current.node : content}
         </div>
       );
     }
@@ -998,6 +1032,11 @@ export default function AppShell() {
     // it also safely covers an API hiccup or an old server during a rolling deploy.
     gate = <VernaisLoader kind="switch" />;
   } else {
+    // Remember the settings subtree so the leaving beat renders SETTINGS inside `.app--settings`,
+    // not the destination section. Same element type + props ⇒ React keeps it mounted.
+    if (activeSection === 'settings' || activeSection === 'billing') {
+      lastSettingsRef.current = { node: content, route: activeSection };
+    }
     gate = shell(content);
   }
 

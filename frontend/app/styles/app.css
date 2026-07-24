@@ -195,15 +195,47 @@
 @keyframes rail-in-left  { from{ transform:translateX(-100%); opacity:0 } to{ transform:none; opacity:1 } }
 @keyframes rail-in-right { from{ transform:translateX(100%);  opacity:0 } to{ transform:none; opacity:1 } }
 @keyframes rail-out-left { from{ transform:none; opacity:1 } to{ transform:translateX(-100%); opacity:0 } }
+/* The `+ 24px` is deliberate and NOT an inconsistency with rail-in-right's bare 100%: the live
+   consumer `.split__rail.lc-rail` is a FLOATING card with `margin:12px 14px 12px 0`
+   (livechat.css), so a bare translateX(100%) leaves ~14px of panel peeking at the edge — the same
+   trap atmosphor.css documents for `.drawer--float`. Overshooting a flush rail is invisible (it
+   is already off-screen, and opacity has reached 0 by then). */
+@keyframes rail-out-right{ from{ transform:none; opacity:1 } to{ transform:translateX(calc(100% + 24px)); opacity:0 } }
+/* the settings CONTENT column, so the page doesn't sit motionless while its rail slides off */
+@keyframes set-main-out { from{ opacity:1 } to{ opacity:0 } }
 
 /* rails that enter from the LEFT (settings nav, the contextual subnav) */
 .set-rail,
 .subnav{ animation:rail-in-left var(--d3) var(--ease) both; will-change:transform; }
-/* the settings rail leaving — the shell holds it mounted for one beat via [data-leaving] */
-.set-rail[data-leaving="1"]{ animation:rail-out-left var(--d2) var(--ease) both; }
+
+/* SETTINGS LEAVING — AppShell holds the settings shell mounted for one beat (EXIT_MS, see
+   lib/motion.js) and stamps [data-leaving] on `.app--settings`; the rail then slides BACK to the
+   same left edge it entered from, and the content column fades with it. The flag lives on the
+   SHELL rather than on `.set-rail` so AppShell owns it end-to-end without threading a new prop
+   through SettingsPage, and so app/atmos-lab/settings/page.js (which renders `.app--settings`
+   with no AppShell) is untouched. The extra specificity is REQUIRED, not stylistic: `.set-rail`'s
+   enter animation FILLS, and a filling animation outranks normal author declarations, so only
+   another animation on a stronger selector can replace it. */
+.app--settings[data-leaving="1"]{ pointer-events:none; }
+.app--settings[data-leaving="1"] .set-rail{ animation:rail-out-left var(--d2) var(--ease) both; }
+.app--settings[data-leaving="1"] .set-main{ animation:set-main-out var(--d2) var(--ease) both; }
+
+/* The master rail is a left-edge rail too. It has no exit of its own (it only unmounts when the
+   whole shell is replaced by settings, a beat the settings slide now covers) but it MUST enter,
+   or leaving settings reads as "settings rail slides off ↔ master rail pops in".
+   Deliberately NO `will-change:transform` here, unlike .set-rail/.subnav: `.side` contains
+   position:fixed descendants (the workspace drop-up and the avatar status menu, both positioned
+   from JS-measured coordinates), and will-change:transform permanently makes an element a
+   containing block for fixed children, which would break them. The animation ENDS on
+   `transform:none`, which creates no containing block. */
+.side{ animation:rail-in-left var(--d3) var(--ease) both; }
 
 /* rails that enter from the RIGHT (the detail/context rail beside a list) */
 .split__rail{ animation:rail-in-right var(--d3) var(--ease) both; will-change:transform; }
+/* …and back out to the right when it closes (LiveChatPage stamps [data-leaving] for one beat).
+   `pointer-events:none` matters here specifically: this rail is drag-resizable, and a drag
+   started mid-exit would fight the animation. */
+.split__rail[data-leaving="1"]{ animation:rail-out-right var(--d2) var(--ease) both; pointer-events:none; }
 
 /* COLLAPSE / EXPAND — the master rail already transitions `width`; fade its labels with
    the same curve so text doesn't clip mid-slide, and animate the shell's own padding so
@@ -217,7 +249,10 @@
 
 /* Motion is decoration here — never make it a barrier to using the app. */
 @media (prefers-reduced-motion: reduce){
-  .set-rail, .subnav, .split__rail, .set-rail[data-leaving="1"]{ animation:none; }
+  .set-rail, .subnav, .split__rail, .side,
+  .app--settings[data-leaving="1"] .set-rail,
+  .app--settings[data-leaving="1"] .set-main,
+  .split__rail[data-leaving="1"]{ animation:none; }
   .side, .side .nav-item__label, .side .nav-group__title, .side .brand__name{ transition:none; }
 }
 
@@ -697,6 +732,10 @@
 .drail{ display:flex; flex-direction:column; gap:14px; position:sticky; top:60px; }
 .drail__card{ border:1px solid var(--hairline); border-radius:var(--r); padding:15px 16px; }
 .drail__card .eyebrow{ display:block; margin-bottom:12px; }
+/* A card whose whole body is a single ⓘ control — the label and the trigger share one line
+   (the stat grid it replaced is now inside the popover). */
+.drail__card--info{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.drail__card--info .eyebrow{ margin-bottom:0; }
 /* flat rail — Identify / Measure / Files side boxes blend into the canvas (no border, no padding gutter) */
 .drail--flat .drail__card{ border:0; border-radius:0; padding:6px 0 14px; }
 .drail--flat .drail__card:last-child{ padding-bottom:0; }
@@ -810,10 +849,26 @@
 .hyprow__m{ display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; font-size:var(--t-xs); color:var(--text-3); margin-top:4px; }
 /* the plain count/label spans must not shrink either — they are short and must read in full */
 .hyprow__m > span{ flex:none; }
-.hyprow__bar{ width:130px; flex:none; }
-.hyprow__score{ width:64px; flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:1px; }
+/* Confidence = the bar + ONE percentage on its right (the separate .hyprow__score column, which
+   restated the same value as a 0.00 decimal AND an "R 6.5", was removed). Widened to keep the
+   bar itself the same length now that the number shares the track's row. */
+.hyprow__bar{ width:176px; flex:none; }
+.hyprow__barrow{ display:flex; align-items:center; gap:8px; }
+.hyprow__barrow .bar{ flex:1; min-width:0; }
+.hyprow__pct{
+  flex:none; font-family:var(--mono); font-size:var(--t-xs); font-weight:600;
+  font-variant-numeric:tabular-nums; color:var(--text-2);
+}
 .hyprow__chev{ color:var(--text-3); flex:none; display:flex; }
-@media (max-width:920px){ .hyprow__bar{ display:none; } }
+/* Narrow viewports drop the TRACK, never the number. The old rule hid the whole `.hyprow__bar`,
+   which was safe only while the value lived in a separate `.hyprow__score` column; now that the
+   percentage is inside this box, hiding the box would leave the row with NO confidence at all —
+   the one metric the list is ranked by. (DecideView's alignment rows share this markup.) */
+@media (max-width:920px){
+  .hyprow__bar{ width:auto; }
+  .hyprow__bar .metric__label{ display:none; }
+  .hyprow__barrow .bar{ display:none; }
+}
 
 /* causal chain (hypothesis page) */
 .chain{ display:flex; align-items:center; flex-wrap:wrap; gap:2px; }
@@ -928,6 +983,11 @@
 .att-row__go{ flex:none; display:flex; color:var(--text-3); }
 /* attached-evidence drawer body */
 .att-detail{ display:flex; flex-direction:column; gap:14px; }
+/* Rendered inside the right-hand <Drawer> (440px) the detail is far narrower than the inline
+   slot it used to occupy, so the label/value rows must WRAP rather than force a sideways
+   scroll on a long source url or statement. */
+.att-detail--drawer .att-state__row{ flex-wrap:wrap; }
+.att-detail--drawer .att-state__row > *{ min-width:0; overflow-wrap:anywhere; }
 .att-bubble{ border:1px solid var(--hairline); border-radius:var(--r); padding:12px 13px; background:var(--bg-elev); }
 .att-bubble__head{ display:flex; align-items:center; gap:8px; font-size:var(--t-sm); }
 .att-bubble__ch{ font-family:var(--mono); font-size:var(--t-xs); color:var(--text-2); }
@@ -1586,6 +1646,50 @@
 }
 .iv-filterpop__opt:hover .iv-filterpop__n{ color:var(--text-2); }
 
+/* ── INFO POPOVER (components/common/InfoPopover.js) ────────────────────────
+   The "i" trigger + a read-only stat panel that REUSES .iv-filterpop's surface,
+   so the two header controls of a section are visibly one family. Replaces the
+   always-on right-rail stat cards (SIGNAL SUMMARY / EVIDENCE): four numbers do
+   not deserve a permanent block, but they must stay one click away.           */
+.iv-infobtn{
+  display:inline-flex; align-items:center; justify-content:center;
+  width:30px; height:30px; flex:none; padding:0;
+  /* --r-sm matches the sibling `.btn` (the Filter trigger) — the two must not have
+     visibly different corners when they sit side by side in a section header. */
+  border:1px solid var(--border); border-radius:var(--r-sm);
+  background:var(--over); color:var(--text-2);
+  cursor:pointer;
+  transition:color var(--d1) var(--ease), border-color var(--d1) var(--ease), background var(--d1) var(--ease);
+}
+.iv-infobtn:hover{ color:var(--text-strong); background:var(--hover-2); }
+.iv-infobtn.is-open{ color:var(--accent); border-color:var(--accent-line); }
+/* the panel keeps .iv-filterpop's surface; only the row grammar differs (no submenu) */
+.iv-infopop__grid{ display:flex; flex-direction:column; gap:1px; }
+.iv-infopop__row{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  width:100%; padding:7px 10px;
+  border:0; background:transparent; text-align:left; font:inherit;
+  border-radius:var(--r-sm);
+  color:var(--text-2);
+}
+.iv-infopop__row.is-link{ cursor:pointer; }
+.iv-infopop__row.is-link:hover{ background:var(--hover-2); color:var(--text-strong); }
+.iv-infopop__k{
+  font-size:var(--t-sm);
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.iv-infopop__v{
+  margin-left:auto; flex:none;
+  font-family:var(--font-mono, var(--mono)); font-variant-numeric:tabular-nums;
+  font-size:var(--t-sm); font-weight:600; color:var(--text-strong);
+}
+.iv-infopop__go{ flex:none; display:inline-flex; color:var(--text-3); }
+.iv-infopop__row.is-link:hover .iv-infopop__go{ color:var(--accent); }
+.iv-infopop__note{
+  margin:0; padding:0 4px;
+  font-size:var(--t-2xs); line-height:1.5; color:var(--text-3);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════════
    STANDALONE SETTINGS SHELL — Settings as its own destination (2026-07-21)
    ───────────────────────────────────────────────────────────────────────────────
@@ -1663,6 +1767,11 @@
 @media (max-width:820px){
   .set-shell__body{ flex-direction:column; }
   .set-rail{ width:auto; height:auto; border-right:0; border-bottom:1px solid var(--hairline); }
+  /* At this width the rail is no longer a LEFT rail — it is a full-width bar across the TOP.
+     A horizontal slide would contradict its edge, so drop the motion in both directions rather
+     than animate it the wrong way. */
+  .set-rail,
+  .app--settings[data-leaving="1"] .set-rail{ animation:none; }
   .set-rail__scroll{ display:flex; gap:6px; overflow-x:auto; }
   .set-rail__group{ display:flex; gap:4px; margin:0; }
   .set-rail__gtitle{ display:none; }

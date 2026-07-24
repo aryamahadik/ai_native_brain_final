@@ -445,17 +445,31 @@ export default function MasterPanel({
 
         <button
           className="nav-item"
-          /* Icon only, and NO rule above it — the label repeated what the chevron already says and
+          /* Icon only, and NO rule above it — the label repeated what the glyph already says and
              the divider was the only line in the rail, so it read as a stray edge. Same 36×32 icon
-             tile in both states, so the control doesn't jump when the rail collapses. */
-          style={{ order: 3, background: 'transparent', border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, width: 36, height: 32, margin: '2px auto', borderRadius: 'var(--r)' }}
+             tile in both states, so the control doesn't jump when the rail collapses.
+             No inline `background` either: an inline value would outrank `.nav-item:hover`'s
+             `--fill`, making this the ONE tile in the rail that never highlights. `.nav-item`
+             already sets a transparent rest state. */
+          style={{ order: 3, border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, width: 36, height: 32,
+                   /* RIGHT-cornered in the expanded rail: `margin-left:auto` in the column pushes
+                      the tile to the right edge, and the 10px inset lands it flush with every
+                      .nav-item (.nav has `padding:0 10px`) and the workspace card.
+                      The 64px collapsed rail has NO horizontal padding and every sibling tile is
+                      CENTERED, so a 10px inset there would sit off-column — collapsed stays auto. */
+                   margin: collapsed ? '2px auto' : '2px 10px 2px auto',
+                   borderRadius: 'var(--r)' }}
           onClick={toggle}
           aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
           aria-expanded={!collapsed}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none', transition: 'transform var(--d2) var(--ease)', ...(collapsed ? { transform: 'rotate(180deg)' } : null) }}>
-            <Icon name="collapse" size={17} />
+          {/* The glyph is a PANEL (a frame with its divider on one side), not a chevron — so the
+              honest state change is to mirror which side the divider sits on, not to rotate the
+              whole panel 180°. `panelRight` is that mirror and reads correctly at a right-hand
+              anchor; a rotated frame just looks like the same frame. */}
+          <span className="nav-item__icon" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, flex: 'none' }}>
+            <Icon name={collapsed ? 'panelRight' : 'collapse'} size={17} />
           </span>
         </button>
       </div>

@@ -7,6 +7,7 @@ import { getKgTheme, edgeColor, displayLabel, ENTITY_COLORS, nodeRingColor } fro
 import { preloadLogo } from '@/lib/kgGraphLogos';
 import { drawKgNode, kgNodeRadius, shouldDrawKgLabel, resetLabelFrame } from '@/lib/kgGraphDraw';
 import { kgGraphLayout } from '@/lib/kgGraphLayout';
+import { EXIT_MS, reducedMotion } from '@/lib/motion';
 import { glyphSlugFor, glyphUrl, preloadGlyph, glyphTint, TYPE_GLYPH, SIGNAL_GLYPH } from '@/lib/kgGraphIcons';
 import DataBrandLogo from './DataBrandLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
@@ -150,6 +151,25 @@ export default function DataGraphView({
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
+  // The detail sheet slides in from the right edge, so it must slide back out to it rather than
+  // blink away. Hold it mounted + flagged for one beat (flag → animate → unmount).
+  const [detailLeaving, setDetailLeaving] = useState(false);
+  const detailTimer = useRef(null);
+  useEffect(() => () => clearTimeout(detailTimer.current), []);
+  // Any NEW selection cancels a leave in flight — otherwise the pending timer would wipe the node
+  // the user just opened, ~200ms after they opened it.
+  const cancelDetailLeave = useCallback(() => {
+    clearTimeout(detailTimer.current);
+    setDetailLeaving(false);
+  }, []);
+  const closeDetail = useCallback(() => {
+    if (reducedMotion()) { setSelected(null); setDetail(null); return; }
+    setDetailLeaving(true);
+    clearTimeout(detailTimer.current);
+    detailTimer.current = setTimeout(() => {
+      setDetailLeaving(false); setSelected(null); setDetail(null);
+    }, EXIT_MS);
+  }, []);
   const [fallbackLimit, setFallbackLimit] = useState(() => corpusTotal > 0 ? corpusTotal : 2000);
   const controlledLimit = Number.isFinite(graphLimit) && graphLimit > 0;
   const limit = controlledLimit ? graphLimit : fallbackLimit;
@@ -299,11 +319,12 @@ export default function DataGraphView({
       onNodeSelect(node.id);
       return;
     }
+    cancelDetailLeave();
     setSelected(node);
     setDetail(null);
     const d = await getGraphNode(node.id);
     setDetail(d);
-  }, [onNodeSelect]);
+  }, [onNodeSelect, cancelDetailLeave]);
 
   // ── PRE-COMPUTED LAYOUT: solve it OURSELVES, then render it ONCE, fully settled ────────────────
   // The graph used to settle ON SCREEN — react-force-graph ticked its own simulation and painted every
@@ -425,7 +446,7 @@ export default function DataGraphView({
 
   const handleBgClick = () => {
     if (onBackgroundClick) onBackgroundClick();
-    else { setSelected(null); setDetail(null); }
+    else closeDetail();
   };
 
   const integrationsPresent = useMemo(() => {
@@ -615,16 +636,16 @@ export default function DataGraphView({
       </div>
 
       {embedDetail && selected && (
-        <NodeDetail node={selected} detail={detail} themeName={themeName} onClose={() => { setSelected(null); setDetail(null); }} onOpen={openNode} />
+        <NodeDetail node={selected} detail={detail} themeName={themeName} leaving={detailLeaving} onClose={closeDetail} onOpen={openNode} />
       )}
     </div>
   );
 }
 
-function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark' }) {
+function NodeDetail({ node, detail, onClose, onOpen, themeName = 'dark', leaving = false }) {
   const hn = detail?.node || node || {};
   return (
-    <aside className="node-detail">
+    <aside className="node-detail" data-leaving={leaving ? '1' : undefined}>
       <div className="nd-head">
         <div className="nd-head-top">
           <span className="eyebrow">{detailKind(detail || { node }, !detail)}</span>

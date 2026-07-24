@@ -73,6 +73,21 @@ function displayName(p) {
   return id;
 }
 
+// A remote's real avatar id, minted into the LiveKit token metadata by the server as
+// {name, uid, avatar}. Returns '' for an older token (or malformed JSON), which makes the caller
+// fall back to the name initial — deliberately NOT to a seed-derived avatar, which would invent a
+// different face for a person who already has one everywhere else in the app.
+function remoteAvatar(p) {
+  try {
+    const raw = p && p.metadata;
+    if (!raw) return '';
+    const m = JSON.parse(raw);
+    return m && typeof m.avatar === 'string' ? m.avatar : '';
+  } catch {
+    return '';
+  }
+}
+
 function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -85,18 +100,40 @@ function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfNam
   }, [track]);
   const name = isLocal ? (selfName || 'You') : displayName(participant);
   const micOn = participant ? participant.isMicrophoneEnabled : false;
+  // CAMERA OFF ≠ NO TRACK. LiveKit MUTES a camera rather than unpublishing it
+  // (LocalParticipant.setCameraEnabled(false) → track.mute(); a remote's publication keeps its
+  // track and just flips setMuted) — only a screen share is actually unpublished. So the old
+  // `track ? <video/> : fallback` test stayed on the video branch and painted a frameless
+  // <video>, i.e. the flat tile background: the "blank screen". `isCameraEnabled` lives on the
+  // base Participant class, so it is the mute-aware predicate for local AND remote alike (it is
+  // already what the toolbar reads in `rebuild`).
+  const camOff = !isScreen && (!track || !(participant && participant.isCameraEnabled));
+  // A REMOTE's avatar id travels in the LiveKit token metadata (server mints {name,uid,avatar}),
+  // so a camera-off teammate shows the same character they wear everywhere else in the app.
+  // Never seed-derive one from a name as a fallback — that invents a DIFFERENT face for the same
+  // person; an older token with no `avatar` correctly falls through to the name initial.
+  const camAvatar = isLocal ? selfAvatar : remoteAvatar(participant);
   return (
     <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}`}>
-      {track ? (
+      {/* The <video> stays MOUNTED while the camera is off and the placeholder is OVERLAID on it
+          (.mtg-tile-fallback is inset:0 with an opaque themed gradient, so nothing shows through).
+          Unmounting it instead would run this component's cleanup → track.detach(el), which
+          splices the element out of the track's attachedElements; LiveKit re-attaches on unmute by
+          iterating exactly that array, and the [track] effect would NOT re-run to fix it because
+          the track object's identity never changed — remote video would break permanently. */}
+      {track && (
         // a shared SCREEN is `contain`, not `cover`: cropping a slide/terminal to fill the tile is how you
         // lose the line someone is pointing at. Camera video stays `cover` (a letterboxed face looks broken).
         <video ref={ref} autoPlay playsInline muted={isLocal}
                className={`mtg-tile-video${isScreen ? ' mtg-tile-video--screen' : ''}${isLocal && !isScreen ? ' mtg-tile-video--local' : ''}`} />
-      ) : isLocal ? (
-        <div className="mtg-tile-fallback mtg-tile-fallback--avatar"><Avatar id={selfAvatar} seed={selfName || 'me'} size={84} rounded /></div>
-      ) : (
-        <div className="mtg-tile-fallback">{(name[0] || '?').toUpperCase()}</div>
       )}
+      {camOff && (camAvatar ? (
+        <div className="mtg-tile-fallback mtg-tile-fallback--avatar" title={`${name} — camera off`}>
+          <Avatar id={camAvatar} seed={name || 'me'} size={84} rounded />
+        </div>
+      ) : (
+        <div className="mtg-tile-fallback" title={`${name} — camera off`}>{(name[0] || '?').toUpperCase()}</div>
+      ))}
       {handUp && <span className="mtg-tile-hand" title={`${name} raised their hand`}><Icon name="hand" size={14} /></span>}
       {isScreen && <span className="mtg-tile-tag"><Icon name="screen" size={11} /> Presenting</span>}
       <div className="mtg-tile-bar">

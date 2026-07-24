@@ -46,10 +46,6 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
         onClick={() => onTab('Files')}>
         <Icon name="file" size={14} /><span>Files</span>
       </button>
-      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Discussion' ? ' is-on' : ''}`} title="Discussion"
-        onClick={() => onTab('Discussion')}>
-        <Icon name="inbox" size={14} /><span>Discussion</span>
-      </button>
       <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Activity' ? ' is-on' : ''}`} title="Activity"
         onClick={() => onTab('Activity')}>
         <Icon name="activity" size={14} /><span>Activity</span>

@@ -4,8 +4,9 @@
   Initiative → Files. Attach a file regarding the investigation that created this initiative. The whole
   file is read (PP-OCRv5 / Kreuzberg) on the server, stored as a NOTION-LIKE PAGE (blocks, no raw bytes),
   and an LLM judges whether it brings FRESH evidence — if so it UPDATES this initiative (confidence,
-  problem statement, a recorded insight). This view: an upload zone, the file list as cards, and a
-  Notion-style page reader per file. Re-skinned onto app3 tokens/classes (block-card + drail rail).
+  problem statement, a recorded insight). This view: the file list as cards + a Notion-style page reader
+  per file. Upload = the header button; dropping a file anywhere over the section also uploads (the
+  standalone dashed dropzone and the Storage/Evidence-status rail were removed on request).
 */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -15,7 +16,7 @@ import {
 import { fileKind, shortFileName } from '@/lib/chatFiles';
 import { confirmDialog, toast } from '@/lib/notify';
 import {
-  Button, IconButton, FileBadge, Chip, Icon, Spinner, EmptyState, KPIs, KPI,
+  Button, IconButton, FileBadge, Chip, Icon, Spinner, EmptyState,
 } from '@/components/atmos-ui';
 
 const xs = { fontSize: 'var(--t-xs)' };
@@ -167,12 +168,12 @@ function FileCard({ f, onOpen, onDelete }) {
         <div className="att-row__t">{shortFileName(f.name, 46)}</div>
         <div className="att-row__by">{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</div>
       </div>
+      {/* No open-arrow: the whole bar is the click target (role=button on the row). */}
       <span className="row gap2" style={{ alignItems: 'center' }}>
         <FreshBadge freshness={f.freshness} applied={f.applied} compact />
         <IconButton variant="ghost" size="sm"
           icon={<Icon name="trash" size={14} />}
           onClick={(e) => { e.stopPropagation(); onDelete(f); }} title="Delete" aria-label="Delete file" />
-        <span className="att-row__go"><Icon name="arrowR" size={15} /></span>
       </span>
     </div>
   );
@@ -202,6 +203,7 @@ export default function FilesView({ iid, onInitiativeUpdated, onReload, onNaviga
   const [drag, setDrag] = useState(false);
   const [notice, setNotice] = useState(null); // { applied, fileName }
   const inputRef = useRef(null);
+  const dragDepth = useRef(0);   // enter/leave counter — see the drop handlers below
 
   useEffect(() => {
     if (!open) {
@@ -264,79 +266,80 @@ export default function FilesView({ iid, onInitiativeUpdated, onReload, onNaviga
   const nq = search.trim().toLowerCase();
   const shownFiles = files && nq ? files.filter((f) => (f.name || '').toLowerCase().includes(nq)) : files;
   const fileCount = files?.length || 0;
-  const totalBytes = (files || []).reduce((sum, f) => sum + (Number(f.size_bytes) || 0), 0);
+
+  // WHOLE-SECTION drop target (the standalone dashed dropzone is gone; upload is the header
+  // button). `dragDepth` counts enter/leave across DESCENDANTS: dragleave fires every time the
+  // pointer crosses a child boundary, so a naive setDrag(false) flickers the overlay off while
+  // the pointer is still inside the section. Only a drag carrying FILES arms it, so dragging
+  // text/a selection over the list never shows the overlay.
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  const onDragEnter = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDrag(true);
+  };
+  const onDragOver = (e) => { if (hasFiles(e)) e.preventDefault(); };
+  const onDragLeave = (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDrag(false);
+  };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDrag(false);
+    handleFiles(e.dataTransfer.files);
+  };
 
   return (
-    <div className="fade-in iv-hyppanel">
+    <div className="fade-in iv-hyppanel" style={{ position: 'relative' }}
+      onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <div className="iv-hyppanel-head">
         <div className="iv-idblock-head-l">
           <h3 className="iv-idblock-title">Files</h3>
           <span className="iv-idblock-n">{fileCount}</span>
         </div>
+        <Button size="sm" icon="upload" onClick={() => inputRef.current?.click()} disabled={busy}>
+          Upload
+        </Button>
+      </div>
+      <input ref={inputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+
+      <div className="col" style={{ gap: 0 }}>
+        <UpdateNotice applied={notice?.applied} fileName={notice?.fileName} onDismiss={() => setNotice(null)} />
+
+        {busy && (
+          <div className="row gap2 faint" style={{ ...xs, marginBottom: 12 }}><Spinner size={14} /> {progress || 'Processing…'}</div>
+        )}
+        {err && <div className="faint" style={{ ...xs, color: 'var(--danger)', marginBottom: 12 }} role="alert">{err} <button type="button" style={{ background: 'none', border: 0, textDecoration: 'underline', cursor: 'pointer' }} onClick={() => setErr(null)}>dismiss</button></div>}
+
+        {files === null ? (
+          <div className="col gap2">{[...Array(2)].map((_, i) => <div key={i} className="skeleton" style={{ height: 52 }} />)}</div>
+        ) : files.length === 0 ? (
+          !busy && (
+            <EmptyState icon="file" title="No files yet">
+              Attach a report, screenshot, spreadsheet or doc related to this investigation. Each becomes a readable page, and fresh findings update the initiative automatically.
+            </EmptyState>
+          )
+        ) : shownFiles.length === 0 ? (
+          <p className="iv-idbox-empty">No files match &ldquo;{search.trim()}&rdquo;.</p>
+        ) : (
+          <div className="col gap1">
+            {shownFiles.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
+          </div>
+        )}
       </div>
 
-      <div className="detail-grid">
-        <div className="col" style={{ gap: 0 }}>
-          <UpdateNotice applied={notice?.applied} fileName={notice?.fileName} onDismiss={() => setNotice(null)} />
-
-          <div
-            className="upload-zone"
-            style={{
-              border: `1.5px dashed ${drag ? 'var(--accent)' : 'var(--hairline)'}`,
-              borderRadius: 10, padding: '28px 20px', textAlign: 'center', cursor: 'pointer',
-              background: drag ? 'var(--bg-elev)' : 'transparent', marginBottom: 16,
-            }}
-            onClick={() => inputRef.current?.click()}
-            onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}>
-            <div style={{ marginBottom: 6 }}><Icon name="upload" size={20} /></div>
-            <div style={{ fontSize: 'var(--t-sm)', fontWeight: 600 }}>Drop files or click to upload</div>
-            <p className="faint" style={{ ...xs, marginTop: 4 }}>Read via PP-OCRv5 · judged as fresh evidence against open hypotheses</p>
-            <input ref={inputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
-          </div>
-
-          {busy && (
-            <div className="row gap2 faint" style={{ ...xs, marginBottom: 12 }}><Spinner size={14} /> {progress || 'Processing…'}</div>
-          )}
-          {err && <div className="faint" style={{ ...xs, color: 'var(--danger)', marginBottom: 12 }} role="alert">{err} <button type="button" style={{ background: 'none', border: 0, textDecoration: 'underline', cursor: 'pointer' }} onClick={() => setErr(null)}>dismiss</button></div>}
-
-          {files === null ? (
-            <div className="col gap2">{[...Array(2)].map((_, i) => <div key={i} className="skeleton" style={{ height: 52 }} />)}</div>
-          ) : files.length === 0 ? (
-            !busy && (
-              <EmptyState icon="file" title="No files yet">
-                Attach a report, screenshot, spreadsheet or doc related to this investigation. Each becomes a readable page, and fresh findings update the initiative automatically.
-              </EmptyState>
-            )
-          ) : shownFiles.length === 0 ? (
-            <p className="iv-idbox-empty">No files match &ldquo;{search.trim()}&rdquo;.</p>
-          ) : (
-            <div className="col gap1">
-              {shownFiles.map((f) => <FileCard key={f.id} f={f} onOpen={setOpen} onDelete={onDelete} />)}
-            </div>
-          )}
-        </div>
-
-        <div className="drail">
-          <div className="drail-card">
-            <div className="drail__card">
-              <span className="eyebrow">Storage</span>
-              <KPIs style={{ marginTop: 8 }}>
-                <KPI label="Files" value={<span className="num strong">{fileCount}</span>} />
-                <KPI label="Size" value={<span className="num strong">{fmtBytes(totalBytes)}</span>} />
-              </KPIs>
-            </div>
-            <div className="drail__card">
-              <span className="eyebrow">Evidence status</span>
-              <div className="row gap2 faint" style={{ ...xs, marginTop: 8 }}>
-                <span className="dot dot--success" />
-                <span>All files OCR-read &amp; judged against open hypotheses</span>
-              </div>
-            </div>
+      {drag && (
+        <div className="iv-filedrop" aria-hidden="true">
+          <div className="iv-filedrop__in">
+            <Icon name="upload" size={20} />
+            <span>Drop to attach</span>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

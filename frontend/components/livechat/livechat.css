@@ -657,7 +657,9 @@
   background: var(--bg);
   box-shadow: 0 10px 30px -14px rgba(20,15,8,.18), 0 2px 8px -4px rgba(20,15,8,.10);
 }
-/* the fixed-width transition on .split__rail must not fight a live drag */
+/* the fixed-width transition on .split__rail must not fight a live drag.
+   NOTE this only kills the WIDTH transition — the open/close motion is an ANIMATION
+   (app.css `rail-in-right` / `rail-out-right`) and is unaffected by it. */
 .lc-rail { transition: none; }
 /* the sticky section header keeps the card's top rounding */
 .lc-rail .lc-rail__head { border-radius: 16px 16px 0 0; }

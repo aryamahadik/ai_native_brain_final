@@ -4,9 +4,12 @@
 // `.hyplist`/`.hyprow` merged hypothesis list, `.ini-conf` confidence, `.detail-grid`
 // + `.detail-hero` detail, `.chain` mechanism, `.block-card`/`.block--box` sections,
 // the `.ev-block`/`.ev-sec`/`.ev-seg` evidence box, `.corr-item` live correlations,
-// `.hcard`/`.sol-why` solution clusters, and a Gauge + `.statgrid` right rail.
+// `.hcard`/`.sol-why` solution clusters, and a Gauge + confidence-factors right rail.
 // Tools → BrandLogo · files → FileBadge · one accent (orange) = ready confidence /
 // current-phase / the anchored CTA. Scoped under `.atmos-ui`.
+// 2026-07-23: the rail's 2×2 EVIDENCE `.statgrid` became an ⓘ dropdown (InfoPopover), the list
+// row's duplicate score column became one % beside the bar, and clicking an evidence row opens
+// the app's right-hand <Drawer> instead of replacing the list in place.
 
 // React is imported by NAME (not just its hooks) because the metadata grid below renders keyed
 // <React.Fragment> pairs — the automatic JSX runtime does not put `React` in scope, so using it
@@ -34,9 +37,11 @@ import {
   Icon,
   EmptyState,
   Skeleton,
+  Drawer,
 } from "@/components/atmos-ui";
 import UserAvatar from "@/components/UserAvatar";
 import SectionFilter from "@/components/common/SectionFilter";
+import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
 import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds, openDataFilter } from "./dataLink";
 
@@ -58,15 +63,8 @@ function factorFilter(f, data) {
   }
   return filter;   // grounding_strength / outcome_signal resolve to no browsable set → stays inert
 }
-const STATUS_BADGE = {
-  likely: { label: "Likely", color: "var(--success)" },
-  possible: { label: "Possible", color: "var(--warn)" },
-  unlikely: { label: "Unlikely", color: "var(--text-3)" },
-  leading: { label: "Leading", color: "var(--success)" },
-  plausible: { label: "Plausible", color: "var(--warn)" },
-  provisional: { label: "Provisional", color: "var(--accent)" },
-  "ruled out": { label: "Ruled out", color: "var(--danger)" },
-};
+/* (STATUS_BADGE was deleted with the hero's status line — the band/status is carried by the
+   confidence gauge and the row tags, so nothing referenced the map any more.) */
 const FACTOR_INFO = {
   "Evidence volume": "Number of signals backing this hypothesis",
   "Source diversity": "Signals from more integrations = higher score",
@@ -173,7 +171,10 @@ function attLead(att) {
   );
 }
 
-function AttDetail({ att, pair, iid, onClose }) {
+// `inDrawer` — rendered inside the right-hand <Drawer> (the Data-section pattern), which already
+// supplies the title bar and its own close control, so the component's own header row + Close
+// button would be a duplicate. Everything below the header is identical either way.
+function AttDetail({ att, pair, iid, onClose, inDrawer = false }) {
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -212,16 +213,18 @@ function AttDetail({ att, pair, iid, onClose }) {
   const kg = useKgNode(kgId);
 
   return (
-    <div className="att-detail">
-      <div className="row between" style={{ marginBottom: 8 }}>
-        <span className="row gap2" style={{ alignItems: "center" }}>
-          <span className="chip chip--mono">{ATT_TAG[att.type] || "EVIDENCE"}</span>
-          {integration && <BrandLogo slug={integration} name={integration} size={16} />}
-        </span>
-        <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
-          Close
-        </Button>
-      </div>
+    <div className={`att-detail${inDrawer ? " att-detail--drawer" : ""}`}>
+      {!inDrawer && (
+        <div className="row between" style={{ marginBottom: 8 }}>
+          <span className="row gap2" style={{ alignItems: "center" }}>
+            <span className="chip chip--mono">{ATT_TAG[att.type] || "EVIDENCE"}</span>
+            {integration && <BrandLogo slug={integration} name={integration} size={16} />}
+          </span>
+          <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      )}
       {att.type === "message" && (
         <div className="att-bubble">
           <div className="att-bubble__head">
@@ -635,7 +638,7 @@ function InvEvidenceRow({ item, onOpen }) {
   );
 }
 
-function InvEvidenceDetail({ item, onClose }) {
+function InvEvidenceDetail({ item, onClose, inDrawer = false }) {
   // hooks first — `item` is always set by the caller, but the early return must not sit above them
   const kgId = (item && (item.node_id || item.id)) || null;
   const kg = useKgNode(kgId);
@@ -646,16 +649,18 @@ function InvEvidenceDetail({ item, onClose }) {
   const sourceUrl = item.source_url || item.url || "";
   const tags = item.tags || item.labels || [];
   return (
-    <div className="att-detail">
-      <div className="row between" style={{ marginBottom: 8 }}>
-        <span className="row gap2">
-          <span className="mono faint" style={xs}>[{item.ref}]</span>
-          {slug && <BrandLogo slug={slug} name={item.integration} size={18} />}
-        </span>
-        <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
-          Close
-        </Button>
-      </div>
+    <div className={`att-detail${inDrawer ? " att-detail--drawer" : ""}`}>
+      {!inDrawer && (
+        <div className="row between" style={{ marginBottom: 8 }}>
+          <span className="row gap2">
+            <span className="mono faint" style={xs}>[{item.ref}]</span>
+            {slug && <BrandLogo slug={slug} name={item.integration} size={18} />}
+          </span>
+          <Button variant="ghost" size="sm" icon="x" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      )}
       <p style={{ fontSize: "var(--t-sm)", lineHeight: 1.5 }}>{item.claim}</p>
       <div className="att-state" style={{ marginTop: 10 }}>
         {/* Source / Observed / Type are DERIVED from the thin evidence row. When the real KG record
@@ -740,6 +745,11 @@ function InvEvidenceDetail({ item, onClose }) {
 // row-to-open-detail interaction as the rest of this page, just laid out flat. ──────────────────
 const POST_SRC_LABEL = { chat: "Chat", transcript: "Meeting", page: "Page", file: "File" };
 
+// Opening an evidence row now slides in the app's standard right-hand DRAWER (the same
+// atmos-ui <Drawer> the Data section opens on a row click) instead of REPLACING the list in
+// place. The old behaviour swapped the whole list for one detail, so the reader lost their
+// position and the rest of the evidence disappeared while reading a single item; a drawer keeps
+// the list on screen and Escape/scrim/✕ all return you to exactly where you were.
 function InvEvidenceRowList({ items }) {
   const [openItem, setOpenItem] = useState(null);
   if (!items.length)
@@ -748,14 +758,34 @@ function InvEvidenceRowList({ items }) {
         None linked yet.
       </p>
     );
-  return openItem ? (
-    <InvEvidenceDetail item={openItem} onClose={() => setOpenItem(null)} />
-  ) : (
-    <div>
-      {items.map((it) => (
-        <InvEvidenceRow key={it.ref} item={it} onOpen={setOpenItem} />
-      ))}
-    </div>
+  return (
+    <>
+      <div>
+        {items.map((it) => (
+          <InvEvidenceRow key={it.ref} item={it} onOpen={setOpenItem} />
+        ))}
+      </div>
+      {openItem && (
+        <Drawer
+          /* KEY on the item: the Drawer closes over a 260ms slide-out and drops its scrim
+             immediately, so the list underneath is clickable during the animation. Without a key
+             React reuses the SAME DrawerContent instance — whose `closing` state is still true —
+             and the newly-opened drawer renders off-screen, then its pending timer closes it. */
+          key={openItem.ref || openItem.id}
+          open
+          floating
+          onClose={() => setOpenItem(null)}
+          eyebrow={[
+            openItem.ref ? `[${openItem.ref}]` : "",
+            openItem.source === "telemetry" ? "TELEMETRY" : (openItem.stream || "FACT").toUpperCase().slice(0, 16),
+            openItem.integration ? String(openItem.integration).toUpperCase() : "",
+          ].filter(Boolean).join(" · ")}
+          title={openItem.label || openItem.claim || "Evidence"}
+        >
+          <InvEvidenceDetail item={openItem} inDrawer onClose={() => setOpenItem(null)} />
+        </Drawer>
+      )}
+    </>
   );
 }
 
@@ -770,19 +800,35 @@ function PostEvidenceRowList({ items, iid }) {
         None linked yet.
       </p>
     );
-  return openItem ? (
-    <AttDetail
-      att={openItem}
-      pair={{ src: POST_SRC_LABEL[openItem.source] }}
-      iid={iid}
-      onClose={() => setOpenItem(null)}
-    />
-  ) : (
-    <div>
-      {attached.map((a) => (
-        <AttRow key={a.id} att={a} onOpen={setOpenItem} />
-      ))}
-    </div>
+  return (
+    <>
+      <div>
+        {attached.map((a) => (
+          <AttRow key={a.id} att={a} onOpen={setOpenItem} />
+        ))}
+      </div>
+      {openItem && (
+        <Drawer
+          key={openItem.id}   /* see the note in InvEvidenceRowList — reused closing=true instance */
+          open
+          floating
+          onClose={() => setOpenItem(null)}
+          eyebrow={[
+            ATT_TAG[openItem.type] || "EVIDENCE",
+            POST_SRC_LABEL[openItem.source] || "",
+          ].filter(Boolean).join(" · ")}
+          title={openItem.label || "Evidence"}
+        >
+          <AttDetail
+            att={openItem}
+            pair={{ src: POST_SRC_LABEL[openItem.source] }}
+            iid={iid}
+            inDrawer
+            onClose={() => setOpenItem(null)}
+          />
+        </Drawer>
+      )}
+    </>
   );
 }
 
@@ -944,6 +990,28 @@ function EvidenceRowSection({ label, sub, forItems, againstItems, proposalItems 
         : <RowList key={tab} items={active} {...rowListProps} />}
     </div>
   );
+}
+
+// The INVEST/LIVE × SUPPORT/AGAINST breakdown that used to fill a permanent 2×2 rail card, as
+// InfoPopover rows. The two INVEST rows keep the Data deep-link the card's cells had (those rows
+// carry a resolved KG node_id); LIVE rows are captured `if_…` signals with no KG record, so they
+// stay inert exactly as the card's cells did.
+function evidenceStats(h) {
+  const invFor = h.investigation_evidence_for || [];
+  const invAgainst = h.investigation_evidence_against || [];
+  const hid = h.human_id || "Hypothesis";
+  const forFilter = { nodeIds: kgSignalIds(invFor.map((i) => i && i.node_id)), title: `${hid} · supporting evidence` };
+  const againstFilter = { nodeIds: kgSignalIds(invAgainst.map((i) => i && i.node_id)), title: `${hid} · counter-evidence` };
+  const proposals = proposalTotals(h.post_solution_proposals || []).actions;
+  return [
+    { key: "is", label: "Investigation · support", value: invFor.length,
+      ...(hasDataFilter(forFilter) ? { onClick: () => openDataFilter(forFilter) } : {}) },
+    { key: "ia", label: "Investigation · against", value: invAgainst.length,
+      ...(hasDataFilter(againstFilter) ? { onClick: () => openDataFilter(againstFilter) } : {}) },
+    { key: "ls", label: "Live · support", value: (h.post_evidence_for || []).length },
+    { key: "la", label: "Live · against", value: (h.post_evidence_against || []).length },
+    ...(proposals > 0 ? [{ key: "pp", label: "Post · proposals", value: proposals }] : []),
+  ];
 }
 
 function EvidenceBlock({ h, iid }) {
@@ -1364,18 +1432,13 @@ function HypList({ hyps, onOpen, search = "" }) {
   const sortedHyps = [...shown].sort(
     (a, b) => (b.confidence_pct || 0) - (a.confidence_pct || 0),
   );
-  // confidence band → app3 confidence class (ready ≥.7 = accent, low <.5 = muted)
-  const confCls = (c) => (c >= 0.7 ? "ini-conf__n--ready" : c < 0.5 ? "ini-conf__n--low" : "");
   return (
     <section className="iv-hyppanel">
       <div className="iv-hyppanel-head">
         <div className="iv-idblock-head-l">
           <h3 className="iv-idblock-title">Hypotheses</h3>
-          {hyps.length > 0 && (
-            <span className="iv-idblock-n">
-              {status === "all" ? hyps.length : `${sortedHyps.length} of ${hyps.length}`}
-            </span>
-          )}
+          {/* the count pill was removed on request — the list itself is the count, and the
+              Filter control already reports how many each scope holds. */}
           {anchored > 0 && (
             <span className="iv-idpanel-scope">{anchored} anchored</span>
           )}
@@ -1400,11 +1463,6 @@ function HypList({ hyps, onOpen, search = "" }) {
           />
         )}
       </div>
-      <p className="iv-idblock-sub">
-        Each hypothesis is a possible cause. Open one to see the signals that support or
-        contradict it.
-      </p>
-
       {hyps.length === 0 ? (
         <EmptyState icon="spark" title="No hypotheses yet">
           Run a &quot;why&quot; investigation in chat and generate this initiative from the results
@@ -1416,7 +1474,6 @@ function HypList({ hyps, onOpen, search = "" }) {
         <div className="hyplist">
           {sortedHyps.map((h, i) => {
             const band = BAND[h.band] || BAND.low;
-            const rScore = (h.confidence_pct || 0) / 10;
             const pct = h.confidence_pct || 0;
             const conf = pct / 100;
             const invForLen = h.investigation_evidence_for?.length;
@@ -1479,21 +1536,21 @@ function HypList({ hyps, onOpen, search = "" }) {
                     )}
                   </div>
                 </div>
+                {/* Confidence reads as ONE thing now: the bar with its percentage beside it.
+                    The old second column (a 0.00 decimal + an "R 6.5" ten-point restatement of
+                    the SAME number) said it twice more in two more units. */}
                 <div className="hyprow__bar">
                   <span className="metric__label" style={{ display: "block", marginBottom: 3 }}>
                     confidence
                   </span>
-                  <div className="bar">
-                    <div className="bar__fill" style={{ width: `${conf * 100}%`, background: i === 0 ? "var(--accent)" : band }} />
+                  <div className="hyprow__barrow">
+                    <div className="bar">
+                      <div className="bar__fill" style={{ width: `${conf * 100}%`, background: i === 0 ? "var(--accent)" : band }} />
+                    </div>
+                    <span className="hyprow__pct" style={i === 0 ? { color: "var(--accent)" } : null}>
+                      {Math.round(pct)}%
+                    </span>
                   </div>
-                </div>
-                <div className="hyprow__score">
-                  {/* the top (highest-confidence) hypothesis: highlight its score in the system accent */}
-                  <span className={`ini-conf__n ${confCls(conf)}`}
-                    style={{ fontSize: 20, ...(i === 0 ? { color: "var(--accent)", fontWeight: 700 } : null) }}>
-                    {conf.toFixed(2)}
-                  </span>
-                  <span className="metric__label" style={i === 0 ? { color: "var(--accent)" } : null}>R {rScore.toFixed(1)}</span>
                 </div>
                 <span className="hyprow__chev" aria-hidden="true">
                   <Icon name="chevRight" size={16} />
@@ -1529,18 +1586,11 @@ function HypDetail({
 
   const band = BAND[h.band] || BAND.low;
   const rScore = (h.confidence_pct || 0) / 10;
-  const statusBadge = STATUS_BADGE[String(h.status || h.assessment || "possible").toLowerCase()] || STATUS_BADGE.possible;
   const factors = validate?.confidence?.factors || [];
   const threshold = validate?.confidence?.threshold || intro?.threshold;
 
-  const invFor = h.investigation_evidence_for || [];
-  const invAgainst = h.investigation_evidence_against || [];
-  const invSup = invFor.length;
-  const invCtr = invAgainst.length;
-
-  const postSupporting = h.post_evidence_for?.length ?? h.post_evidence_for_n ?? 0;
-  const postCounter = h.post_evidence_against?.length ?? h.post_evidence_against_n ?? 0;
-  const postProposals = h.post_solution_proposals?.length ?? h.post_solution_proposals_n ?? 0;
+  // (the INVEST/LIVE evidence tallies moved into the EVIDENCE block's ⓘ popover, which derives
+  // them from the same `h` — they are no longer needed here.)
 
   // anchor toggle
   const toggleAnchor = async () => {
@@ -1576,22 +1626,16 @@ function HypDetail({
       <div className="detail-grid">
         {/* ── LEFT main ── */}
         <div className="col" style={{ gap: 0 }}>
-          {/* hypothesis header — the header-card grammar: accent code → status with its
-              dot → quiet uppercase flags, then the statement as the display line (the old
-              version was five boxed pills shouting over the text) */}
+          {/* hypothesis header — the code, any flag that still asks the reader to act, then the
+              statement as the display line */}
           <div className="detail-hero iv-hero">
+            {/* Eyebrow trimmed on request: the accent rule before the code, the band status
+                ("Leading") and the "Anchored" flag are gone. Neither was load-bearing here —
+                confidence is the gauge in the rail, and the anchor state is the rail's CTA
+                (which reads "Anchored" once set). The provisional warning stays: it is the one
+                flag that asks the reader to DO something. */}
             <div className="iv-hero-eyerow">
-              <span className="iv-hero-code">{h.human_id || h.id}</span>
-              <span className="iv-hero-sep" aria-hidden="true" />
-              <span className="iv-hero-status" style={{ color: statusBadge.color }}>
-                <span className="dot" style={{ background: statusBadge.color }} />
-                {statusBadge.label}
-              </span>
-              {h.anchored && (
-                <span className="iv-hero-flag iv-hero-flag--accent">
-                  <Icon name="target" size={11} /> Anchored
-                </span>
-              )}
+              <span className="iv-hero-code iv-hero-code--bare">{h.human_id || h.id}</span>
               {h.provisional && <span className="iv-hero-flag iv-hero-flag--warn">Requires human anchor</span>}
               {h.origin === "investigation" && <span className="iv-hero-flag">From investigation</span>}
             </div>
@@ -1662,45 +1706,15 @@ function HypDetail({
               </div>
             )}
 
-            {/* evidence stats 2×2 grid */}
-            <div className="drail__card">
+            {/* EVIDENCE — the 2×2 stat card (INVEST/LIVE × SUPPORT/AGAINST) that sat here is now
+                just this ⓘ, which opens the same numbers as a dropdown. Rendered UNCONDITIONALLY,
+                like the card it replaces: a hypothesis with no evidence yet still answers "how
+                much evidence?" with 0s rather than offering nothing at all. */}
+            <div className="drail__card drail__card--info">
               <span className="eyebrow">EVIDENCE</span>
-              <div className="statgrid">
-                {(() => {
-                  // INVEST evidence rows carry a resolved KG node_id (investigation subgraph/fact refs) →
-                  // clickable to Data. LIVE evidence rows are captured `if_…` signals (not in the KG) → inert.
-                  const invForFilter = { nodeIds: kgSignalIds(invFor.map((i) => i && i.node_id)), title: `${h.human_id || "Hypothesis"} · supporting evidence` };
-                  const invAgainstFilter = { nodeIds: kgSignalIds(invAgainst.map((i) => i && i.node_id)), title: `${h.human_id || "Hypothesis"} · counter-evidence` };
-                  const sc = hasDataFilter(invForFilter), ac = hasDataFilter(invAgainstFilter);
-                  return (
-                    <>
-                      <div className={`col gap1 lstat ${sc ? "iv-datalink" : ""}`} {...(sc ? dataLinkProps(invForFilter) : {})}>
-                        <span className="metric__label">INVEST · SUPPORT</span>
-                        <span className="metric__value" style={{ fontSize: 20 }}>{invSup}</span>
-                      </div>
-                      <div className={`col gap1 lstat ${ac ? "iv-datalink" : ""}`} {...(ac ? dataLinkProps(invAgainstFilter) : {})}>
-                        <span className="metric__label">INVEST · AGAINST</span>
-                        <span className="metric__value" style={{ fontSize: 20 }}>{invCtr}</span>
-                      </div>
-                    </>
-                  );
-                })()}
-                <div className="col gap1 lstat">
-                  <span className="metric__label">LIVE · SUPPORT</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{postSupporting}</span>
-                </div>
-                <div className="col gap1 lstat">
-                  <span className="metric__label">LIVE · AGAINST</span>
-                  <span className="metric__value" style={{ fontSize: 20 }}>{postCounter}</span>
-                </div>
-                {postProposals > 0 && (
-                  <div className="col gap1 lstat">
-                    <span className="metric__label">POST · PROPOSALS</span>
-                    <span className="metric__value" style={{ fontSize: 20 }}>{postProposals}</span>
-                  </div>
-                )}
-              </div>
+              <InfoPopover title="Evidence" items={evidenceStats(h)} ariaLabel="Evidence breakdown" />
             </div>
+
           </div>
 
           {/* anchor button — accent when anchored (the one committed CTA) */}

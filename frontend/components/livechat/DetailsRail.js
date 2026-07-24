@@ -196,6 +196,8 @@ function RailGrip({ width, onResize }) {
 export default function DetailsRail({
   view, rosterMap, presence, me, isAdmin, roster = [], tick = 0, width = RAIL_DEFAULT, onResize = () => {},
   onClose, onJumpTo, onOpenProfile, onOpenImage, onChannelUpdated, onRoomUpdated, onLeaveRoom,
+  // set for one beat by LiveChatPage while the rail slides back out to the right edge
+  leaving = false,
 }) {
   const [pins, setPins] = useState([]);
   const [files, setFiles] = useState([]);
@@ -313,7 +315,7 @@ export default function DetailsRail({
     const pu = rosterMap[peer] || {};
     const st = presence[peer] || 'offline';
     return (
-      <aside className="split__rail lc-rail" style={{ width }}>
+      <aside className="split__rail lc-rail" data-leaving={leaving ? '1' : undefined} style={{ width }}>
         <RailGrip width={width} onResize={onResize} />
         <div className="lc-rail__head">
           <div className="strong" style={{ fontSize: 'var(--t-sm)' }}>Profile</div>
@@ -344,7 +346,7 @@ export default function DetailsRail({
   if (isGroup) {
     const candidates = roster.filter((u) => u.id !== me && !memberIds.includes(u.id));
     return (
-      <aside className="split__rail lc-rail" style={{ width }}>
+      <aside className="split__rail lc-rail" data-leaving={leaving ? '1' : undefined} style={{ width }}>
         <RailGrip width={width} onResize={onResize} />
         <div className="lc-rail__head">
           <div className="lc-rail__title">
@@ -377,7 +379,7 @@ export default function DetailsRail({
   // admins AND the channel owner (creator) can manage members + the channel image
   const canManageChannel = !!channel && (isAdmin || channel.created_by === me);
   return (
-    <aside className="split__rail lc-rail" style={{ width }}>
+    <aside className="split__rail lc-rail" data-leaving={leaving ? '1' : undefined} style={{ width }}>
       <RailGrip width={width} onResize={onResize} />
       <div className="lc-rail__head">
         <div className="lc-rail__title">

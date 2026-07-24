@@ -19,6 +19,16 @@ const WORTH = {
 };
 // confidence band → dot colour (mirrors HypothesesView's BAND: high=accent, medium=warn, low=muted)
 const BAND_COLOR = { high: 'var(--accent)', medium: 'var(--warn)', low: 'var(--text-3)' };
+// The Alignment panel renders the SAME row as the Validate hypothesis list, so it needs that
+// list's OWN maps verbatim — deliberately NOT BAND_COLOR above (whose `high` is accent, not
+// success; it colours the solution band dot at ~line 609 and must not change).
+const HYP_BAND = { high: 'var(--success)', medium: 'var(--warn)', low: 'var(--text-3)' };
+const HYP_STATUS_TONE = {
+  validated: 'success', supported: 'success', confirmed: 'success',
+  rejected: 'danger', refuted: 'danger', invalidated: 'danger', disproven: 'danger',
+  testing: 'warn', pending: 'warn', provisional: 'warn',
+  proposed: 'muted', draft: 'muted',
+};
 const RELATION = {
   aligns:      { label: 'aligns',      color: 'var(--success)' },
   contradicts: { label: 'contradicts', color: 'var(--danger)' },
@@ -231,7 +241,9 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
   const anchoredCount = hyps.filter((h) => isAnchored(h)).length;
 
   return (
-    <div className="block block--box" style={{ marginTop: 10 }}>
+    // `iv-dec-alignbox` (initiatives.css): drops the head's divider rule and insets the panel
+    // so it reads as nested INSIDE the solutions list, not as a full-bleed block.
+    <div className="block block--box iv-dec-alignbox">
       <div className="block__head">
         <span className="eyebrow">Hypothesis alignment</span>
         <span className="grow" />
@@ -251,36 +263,57 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
             : 'No hypotheses scored against this solution yet.'}
         </p>
       ) : (
-        <div className="col gap2">
-          {list.map((h) => {
+        // The SAME row the Validate page lists hypotheses with (HypothesesView → HypList):
+        // `.hyplist` wrapper + `.hyprow` rank/main/bar/chev. Alignment-specific facts (BEST FIT,
+        // the embedding fit %) ride in the row's own meta line rather than a second layout.
+        <div className="hyplist">
+          {list.map((h, i) => {
             const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
+            const anchored = isAnchored(h);
+            const band = HYP_BAND[h.band] || HYP_BAND.low;
+            const pct = h.confidence_pct || 0;
+            const conf = pct / 100;
+            // The Validate list accents its FIRST row (highest confidence). Here the sort is
+            // anchored-then-fit, so index 0 carries no meaning — accent the BEST FIT instead.
+            const lead = aligned;
             return (
-              <div key={h.id} className="hcard" style={{ cursor: 'pointer' }}
-                role="button" tabIndex={0}
+              <div key={h.id} className="hyprow" role="button" tabIndex={0}
                 onClick={() => onHypClick?.(h)}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHypClick?.(h); } }}>
-                <div className="tag-group" style={{ marginBottom: 6, flexWrap: 'wrap', width: '100%' }}>
-                  <Chip mono accent={isAnchored(h)}>
-                    {isAnchored(h) ? 'ANCHORED · ' : ''}{h.human_id || h.id}
-                  </Chip>
-                  {aligned && <Chip mono accent>BEST FIT</Chip>}
-                  <span className="grow" />
-                  {h.confidence_pct != null && <span className="mono faint" style={{ ...xs, borderRight: 'none' }}>hypothesis {h.confidence_pct}%</span>}
+                <span className="hyprow__rank">
+                  {anchored ? <Icon name="target" size={15} /> : `H${(String(h.human_id || '').match(/-H(\d+)$/) || [])[1] || i + 1}`}
+                </span>
+                <div className="hyprow__main">
+                  <div className="hyprow__t">{h.statement}</div>
+                  <div className="hyprow__m">
+                    <span className="ent-code">{h.human_id || h.id}</span>
+                    {anchored && <TagPill tone="accent">ANCHORED</TagPill>}
+                    {aligned && <TagPill tone="success">BEST FIT</TagPill>}
+                    {h.provisional && <TagPill tone="warn">PROVISIONAL · REVIEW REQUIRED</TagPill>}
+                    {h.status && !anchored && !h.provisional && (
+                      <TagPill tone={HYP_STATUS_TONE[String(h.status).toLowerCase()] || undefined}>
+                        {String(h.status).toUpperCase()}
+                      </TagPill>
+                    )}
+                    {(h.tags || h.labels || []).length > 0 && <TagPills tags={h.tags || h.labels} limit={4} />}
+                    {score != null && (
+                      <span title="Embedding comparison against this solution — semantic relatedness, not action-effectiveness evidence.">
+                        {Math.round(score * 100)}% fit
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="hcard__t" style={{ fontSize: 'var(--t-sm)' }}>{h.statement}</div>
-                {score != null && (
-                  <p className="faint" style={{ ...xs, marginTop: 6 }}>
-                    Semantic relatedness <b className="strong" style={{ color: 'var(--text)' }}>{Math.round(score * 100)}%</b>
-                    {' '}· an embedding comparison, not action-effectiveness evidence.
-                  </p>
-                )}
-                {h.rationale && (
-                  <p className="faint" style={{ ...xs, marginTop: 6 }}>
-                    {aligned && <b className="strong" style={{ color: 'var(--text)' }}>This solution best fits this hypothesis. </b>}
-                    {h.rationale}
-                  </p>
-                )}
+                <div className="hyprow__bar">
+                  <span className="metric__label" style={{ display: 'block', marginBottom: 3 }}>confidence</span>
+                  <div className="hyprow__barrow">
+                    <div className="bar">
+                      <div className="bar__fill" style={{ width: `${conf * 100}%`, background: lead ? 'var(--accent)' : band }} />
+                    </div>
+                    <span className="hyprow__pct" style={lead ? { color: 'var(--accent)' } : null}>{Math.round(pct)}%</span>
+                  </div>
+                </div>
+                <span className="hyprow__chev" aria-hidden="true"><Icon name="chevRight" size={16} /></span>
               </div>
             );
           })}

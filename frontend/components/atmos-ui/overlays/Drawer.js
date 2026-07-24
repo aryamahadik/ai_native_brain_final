@@ -2,26 +2,38 @@
 // Drawer — `UI.drawer({title,eyebrow,body,wide})` + `.drawer` (atmosphor.css).
 // Right slide-in, border-left hairline; edge-anchored so it MUST body-mount +
 // self-zoom (`.app`'s zoom would push a fixed right:0 off-screen). Scrim sits
-// BELOW the panel (`.scrim--drawer`). Esc + scrim close, with a 260ms slide-out.
+// BELOW the panel (`.scrim--drawer`). Esc + scrim close, with a 220ms slide-out (EXIT_MS / --d2).
 //
 // Declarative:  <Drawer open onClose title eyebrow wide>{body}</Drawer>
 // Imperative :  const openDrawer = useDrawer(); openDrawer({title, body, wide, onClose})
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { EXIT_MS } from '@/lib/motion';
 import IconButton from '../primitives/IconButton';
 import { useAtmos } from '../AtmosProvider';
 
 function DrawerContent({ eyebrow, title, wide = false, floating = false, onClose, children, zoom = 1 }) {
   const [closing, setClosing] = useState(false);
-  // The floating variant sits 14px off the edge, so a bare 100% slide-out would leave
-  // that gap's worth of panel peeking in — include the gap in the close transform.
-  const outX = floating ? 'translateX(calc(100% + 20px))' : 'translateX(100%)';
+  const closeTimer = useRef(null);
 
+  // The close is a CLASS, not an inline transform. `drawer-in` fills `forwards`, and a filling
+  // animation outranks normal author declarations including the style attribute — so the inline
+  // slide-out this replaces never rendered a frame; the drawer just sat still and then vanished.
+  // `.drawer--closing` (atmosphor.css) is the higher-specificity animation that actually plays,
+  // and it has a `--float` variant so the detached drawer clears its 14px gap.
   const doClose = () => {
-    if (closing) return;
+    if (closing) return;                       // idempotent — Esc and the scrim can both fire
     setClosing(true);
-    setTimeout(() => onClose && onClose(), 260);
+    closeTimer.current = setTimeout(() => onClose && onClose(), EXIT_MS);
   };
+
+  // The close is an ANIMATION and the scrim goes the instant it starts, so whatever sits underneath
+  // is clickable again straight away. If that click opens a DIFFERENT record, the parent swaps this
+  // drawer for a new one — and this instance's pending `onClose` would land a moment later and shut
+  // the NEW drawer. Cancelling on unmount kills that stray close. (Callers should also `key` the
+  // drawer by record id, so a new record gets a fresh instance instead of reusing this one with
+  // `closing` still true, which would render it already-slid-out.)
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') doClose(); };
@@ -34,10 +46,10 @@ function DrawerContent({ eyebrow, title, wide = false, floating = false, onClose
     <>
       {!closing && <div className="scrim scrim--drawer" onClick={doClose} />}
       <div
-        className={`drawer${wide ? ' drawer--wide' : ''}${floating ? ' drawer--float' : ''}`}
+        className={`drawer${wide ? ' drawer--wide' : ''}${floating ? ' drawer--float' : ''}${closing ? ' drawer--closing' : ''}`}
         role="dialog"
         aria-modal="true"
-        style={{ zoom, ...(closing ? { transition: 'transform .26s var(--ease)', transform: outX } : null) }}
+        style={{ zoom }}
       >
         <div className="drawer__head">
           <div>
