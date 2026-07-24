@@ -16199,6 +16199,11 @@ class InvestigateReq(BaseModel):
     # its own thread/message persistence (the aichat history adapter), so writing here would
     # duplicate turns and surface a stray thread in the shared chat_conversations list.
     ephemeral: bool = False
+    # EXTERNAL WEB DATA: set when the pre-investigation scrape wizard ran + ingested scraped pages
+    # into this workspace KG (integration='web_scrape'). Triggers the read path's dedicated
+    # external-signal scan (env READ_EXTERNAL_DATA) so the investigation folds in "what people are
+    # saying online" — top sources, sentiment, recurring themes, verbatim quotes with source links.
+    external_data: bool = False
 
 
 @app.post("/api/investigate")
@@ -16330,6 +16335,11 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             # end-to-end so that scoping is a localized, additive change when it's built next.
             if (req.product_id or "").strip():
                 _inv_env["READ_PRODUCT_ID"] = req.product_id.strip()
+            # EXTERNAL WEB DATA: the pre-investigation scrape wizard ingested scraped pages into THIS
+            # workspace KG as integration='web_scrape' before this run; tell the read path to run its
+            # dedicated external-signal scan ("what people are saying online") and fold it in.
+            if req.external_data:
+                _inv_env["READ_EXTERNAL_DATA"] = "1"
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                        "READ_FINAL_MODEL"):

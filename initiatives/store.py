@@ -616,6 +616,9 @@ def _shape(r, detail=False, target=None):
         # Measure: the derived North-Star metric (candidate, with math) + the locked state.
         out["tracking_metric"] = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
         out["measure"] = r.get("measure") if isinstance(r.get("measure"), dict) else {}
+        # EXTERNAL WEB SIGNAL — "what people are saying online" (the initiative detail renders it
+        # as a voice-of-customer section). {} when the investigation had no external data.
+        out["external_signals"] = r.get("external_signals") if isinstance(r.get("external_signals"), dict) else {}
         # The premium persisted Report {meta, investigation(frozen), spec}. Assembled by the
         # `reports` package (auto-built on create, regenerable). Rides verbatim (schemaless).
         out["report"] = r.get("report") if isinstance(r.get("report"), dict) else {}
@@ -693,6 +696,11 @@ def create_from_investigation(payload, target=None):
         # (full math + the value computed then = the candidate Measure baseline). Schemaless;
         # rides verbatim from result → initiative → the Measure lock. {} when none was derivable.
         "tracking_metric": result.get("tracking_metric") if isinstance(result.get("tracking_metric"), dict) else {},
+        # EXTERNAL WEB SIGNAL — "what people are saying online" from the scraped external sources
+        # the investigation folded in (top sources, sentiment, recurring themes, verbatim quotes with
+        # links). Schemaless; rides verbatim from result → initiative so the PM sees the whole
+        # product picture (internal telemetry + external voice). {} when the run had no external data.
+        "external_signals": result.get("external_signals") if isinstance(result.get("external_signals"), dict) else {},
         "measure": {},   # populated when the PM LOCKS the metric (baseline + snapshot series live here)
         "created_at": now,
         "updated_at": now,

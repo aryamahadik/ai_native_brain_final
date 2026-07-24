@@ -56,6 +56,10 @@ atmosphor.com, www.atmosphor.com {
 		reverse_proxy 127.0.0.1:8000
 	}
 
+	# bare /admin (no trailing slash) doesn't match `handle_path /admin/*`, so it would fall through
+	# to the company site below. Redirect it into the portal so typing atmosphor.com/admin just works.
+	redir /admin /admin/ permanent
+
 	# admin portal (Vite static, built with base:'/admin/') — self-contained, own login on this domain
 	handle_path /admin/* {
 		root * __REPO__/admin-portal/dist

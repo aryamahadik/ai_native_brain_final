@@ -26,7 +26,7 @@ from .store import arcade, ensure_schema, now, HEADER_MAX_CHARS
 # Fields that are the citable substrate (grounded). Everything else in the result —
 # answer, root_cause, synth_reasoning, hypotheses, charts — is display-only.
 _GROUNDED_KEYS = ("evidence_chain", "timeline", "events", "ruled_out", "counter_evidence",
-                  "evidence_payload", "evidence_frame")
+                  "evidence_payload", "evidence_frame", "external_signals")
 
 
 def cited_node_ids(payload):

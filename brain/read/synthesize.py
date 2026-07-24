@@ -469,6 +469,12 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                 + str((pack.get('measure_window') or {}).get('source', '')) + "):\n"
                 + "\n".join(pack.get('measured') or []) + "\n\n")
                if pack.get('measured') else "")
+            # EXTERNAL WEB SIGNAL — grounded "what people are saying online" from the scraped
+            # external corpus ingested for this investigation. Weave it in as the voice-of-customer
+            # dimension (a distinct EXTERNAL perspective, not internal telemetry); cite it as such.
+            + (("EXTERNAL WEB SIGNAL (what people are saying online — grounded in scraped sources):\n"
+                + pack.get('external_summary') + "\n\n")
+               if pack.get('external_summary') else "")
             + ("NUMBERS DISCIPLINE: when version, cohort, or time-window telemetry is available, "
                "lead with the relevant concentration as 'X of Y = Z%'; if you ALSO cite a cross-tool "
                "total, label exactly what it counts. Never present two different totals as if they "

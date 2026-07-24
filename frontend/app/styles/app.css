@@ -513,7 +513,9 @@
 .app[data-route="livechat"] .lc{ height:var(--shell-h); }
 /* Storage dropped its rail (2026-07-22) — it is a normal one-column page now, so it must NOT keep
    the 268px inset or the breadcrumb starts a rail-width inside a page that has no rail. */
-.app[data-route="pages"]       .topbar { padding-left:268px; } /* pages rail is 248px */
+/* PAGES has NO breadcrumb TopBar (removed 2026-07-24) — the section owns its own rail + document
+   chrome, so the bar only restated the section name. Its layout is defined in the "PAGES two-pane"
+   block below (rail in normal flow, editor is not a second card). */
 /* inbox rises TWO left panels (the .subnav rail 236 + the .inbox-list-col) → clear both. The list col is
    RESPONSIVE (--inbox-list-w, views.css), so the inset is computed from it: 236 rail + 20 gap + the list.
    (Was a hardcoded 624 = 236+368+20, which silently misaligned the moment the list width changed.) */
@@ -536,7 +538,6 @@
    so pad the bar only when a .subnav is actually present in the main column. */
 /* let the panel escape upward — these containers otherwise clip (overflow:hidden) */
 .app[data-route="products"]    .split,
-.app[data-route="pages"]       .split,
 .app[data-route="data"]        .split,
 .app[data-route="help"]        .split,
 .app[data-route="initiatives"] .iv-list-root       { overflow:visible; }
@@ -553,7 +554,6 @@
 .app[data-route="products"]    .subnav,
 .app[data-route="initiatives"] .subnav,
 .app[data-route="launches"]    .subnav,
-.app[data-route="pages"]       .subnav,
 .app[data-route="data"]        .subnav,
 .app[data-route="help"]        .subnav,
 .app[data-route="inbox"]       .subnav,
@@ -563,6 +563,19 @@
   min-height:0;
   position:relative;
   z-index:calc(var(--z-sticky, 200) + 1);    /* paint above the sticky bar */
+}
+
+/* ── PAGES two-pane layout (no TopBar) ────────────────────────────────────────────────────────────
+   Pages hides its breadcrumb bar, so — like calendar/live chat — the section is a single card holding
+   [ rail | editor ]. The rail must NOT rise over the (now non-existent) bar: the -topbar-h pull left it
+   overlapping the shell top and clipped its head. It sits in normal flow at the card's full height, and
+   the inner editor <main> is a plain scroll column (NOT a second bordered card). */
+.app[data-route="pages"] .main{ overflow:hidden; }               /* the card owns the split; panes scroll inside */
+.app[data-route="pages"] .split{ flex:1; min-height:0; overflow:hidden; }
+.app[data-route="pages"] .subnav--pages{ margin-top:0; height:100%; }
+.app[data-route="pages"] .split > .main{
+  margin:0; border:0; border-radius:0; background:transparent;
+  height:100%; min-width:0; overflow-y:auto; overflow-x:hidden;
 }
 
 /* The rail is deliberately full-height and rises through the TopBar.  These two workspaces need
@@ -597,19 +610,18 @@
 @media (max-width:900px){
   .app[data-route="products"]    .topbar,
   .app[data-route="launches"]    .topbar,
-  .app[data-route="pages"]       .topbar,
   .app[data-route="data"]        .topbar,
   .app[data-route="help"]        .topbar,
   .app[data-route="products"]    .subnav,
   .app[data-route="initiatives"] .subnav,
   .app[data-route="launches"]    .subnav,
-  .app[data-route="pages"]       .subnav,
   .app[data-route="data"]        .subnav,
   .app[data-route="help"]        .subnav,
   .app[data-route="inbox"]       .subnav,
   .app[data-route="integrations"] .subnav {
     margin-top:0; height:auto !important; min-height:0;
   }
+  /* pages keeps its own two-pane rules (no TopBar to reset); the rail stays full-height in the split */
 }
 
 /* Integrations is still a desktop split workspace at a high-DPI/tablet logical viewport (the

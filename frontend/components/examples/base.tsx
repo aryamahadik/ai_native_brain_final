@@ -20,6 +20,7 @@ import {
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
 import { ScrapeConfigCard, ScrapeConfigDock } from "@/components/assistant-ui/scrape-config-card";
+import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
 import {
@@ -130,6 +131,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // NOTE: `display:"standalone"` does NOT achieve this here — that flag is read by
     // groupPartByType, which this app replaced with cotGroupBy.
     if (name === "web_scrape_config") return [];
+    if (name === "investigation_scrape_config") return [];
     return ["group-chainOfThought", "group-tool"];
   }
   return [];
@@ -137,7 +139,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 // Stable fingerprint so <GroupedParts> memoizes the group tree on [parts, key].
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v3-scrape-config";
+] = "atmos-cot-groupby-v4-inv-gate";
 
 const Logo: FC = () => {
   return (
@@ -308,6 +310,12 @@ const WebToolUIs: FC = () => {
   useAssistantToolUI({
     toolName: "web_scrape_config",
     render: ScrapeConfigCard,
+    display: "standalone",
+  });
+  // the pre-investigation gate (ask to also pull external web data, then orchestrate scrape→investigate)
+  useAssistantToolUI({
+    toolName: "investigation_scrape_config",
+    render: InvestigationScrapeConfigCard,
     display: "standalone",
   });
   return null;

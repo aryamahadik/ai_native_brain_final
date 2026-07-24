@@ -1,0 +1,286 @@
+"use client";
+
+/* PRE-INVESTIGATION GATE CARD — parked by route.ts `investigationScrapeGateResponse` for the
+   `:command[investigation]` lane. It asks the PM, before the investigation runs, whether to ALSO
+   pull in external web data (what people are saying online), then orchestrates the whole flow
+   client-side:
+
+     NO  → dispatch `:command[investigation-run] <query>` (runs the investigation directly).
+     YES → collect an editable scrape SEARCH QUERY + pages/depth → run /webscrape/search +
+           /start → open the live scrape panel → WATCH /webscrape/status until the scrape is
+           terminal AND its data has been ingested into the workspace KG → dispatch
+           `:command[investigation-run-ext] <query>` (runs the investigation WITH external data).
+
+   Same parked-tool mechanism as ScrapeConfigCard; self-contained (own Seg + constants) so it
+   never collides with the actively-edited scrape-config-card.tsx. It dispatches the follow-up
+   turn via `aui.thread().append(...)` (the app's send-a-turn primitive). */
+
+import { useRef, useState } from "react";
+import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { useAui } from "@assistant-ui/react";
+import { GlobeIcon, LoaderIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import { usePanel } from "@/components/aichat/panel-store";
+import { cn } from "@/lib/utils";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+
+// EXACT backend values (see scrape-config-card.tsx): `med`, never "medium".
+const DEPTHS = [
+  { id: "low", label: "Quick", hint: "6 angles" },
+  { id: "med", label: "Standard", hint: "20 angles" },
+  { id: "high", label: "Deep", hint: "no cap" },
+] as const;
+const PAGES = [
+  { id: 2, label: "2" },
+  { id: 5, label: "5" },
+  { id: 10, label: "10" },
+  { id: "all" as const, label: "All" },
+];
+type Depth = (typeof DEPTHS)[number]["id"];
+type Pages = (typeof PAGES)[number]["id"];
+
+// how long to wait for the scrape + its KG ingest before investigating anyway (best-effort)
+const MAX_WAIT_MS = 10 * 60 * 1000;
+const POLL_MS = 2500;
+
+type GateArgs = { query?: string };
+type GateResult = {
+  choice?: "internal" | "external" | "dismissed";
+  external?: boolean;
+  scrape_query?: string;
+  note?: string;
+};
+
+function Seg<T extends string | number>({
+  options, value, onChange, disabled,
+}: {
+  options: readonly { id: T; label: string; hint?: string }[];
+  value: T; onChange: (v: T) => void; disabled?: boolean;
+}) {
+  return (
+    <div className="aui-scrape-seg" role="group">
+      {options.map((o) => (
+        <button
+          key={String(o.id)}
+          type="button"
+          disabled={disabled}
+          aria-pressed={value === o.id}
+          className={cn("aui-scrape-seg-btn", value === o.id && "is-on")}
+          onClick={() => onChange(o.id)}
+        >
+          <span>{o.label}</span>
+          {o.hint && <span className="aui-scrape-seg-hint">{o.hint}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArgs, GateResult> = ({
+  args, result, status, addResult,
+}) => {
+  const query = (args?.query || "").trim();
+  const aui = useAui();
+  const openScrape = usePanel((s) => s.openScrape);
+
+  const [expanded, setExpanded] = useState(false); // YES chosen → show scrape config
+  const [scrapeQuery, setScrapeQuery] = useState(query);
+  const [depth, setDepth] = useState<Depth>("med");
+  const [pages, setPages] = useState<Pages>(5);
+  const [phase, setPhase] = useState<"idle" | "searching" | "scraping" | "ingesting" | "launching">("idle");
+  const [err, setErr] = useState<string | null>(null);
+  const fired = useRef(false);
+
+  // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline)
+  const runInvestigation = (external: boolean) => {
+    const name = external ? "investigation-run-ext" : "investigation-run";
+    try {
+      aui.thread().append({
+        content: [{ type: "text", text: `:command[Investigation]{name=${name}} ${query}` }],
+        runConfig: aui.composer().getState().runConfig,
+      });
+    } catch {
+      /* if append is unavailable the frozen card still tells the user what happened */
+    }
+  };
+
+  const chooseInternal = () => {
+    if (fired.current) return;
+    fired.current = true;
+    addResult({ choice: "internal", external: false });
+    runInvestigation(false);
+  };
+
+  // YES → wait for the scrape + its KG ingest, then investigate WITH external data.
+  const watchThenInvestigate = async (sid: string | null) => {
+    const t0 = Date.now();
+    setPhase("scraping");
+    // force the KG ingest even if the SCRAPE_TO_KG flag is off (explicit=true) once terminal
+    let forcedIngest = false;
+    while (Date.now() - t0 < MAX_WAIT_MS) {
+      await sleep(POLL_MS);
+      let st: Record<string, unknown> = {};
+      try {
+        st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
+      } catch {
+        continue; // ride over a blip
+      }
+      // a concurrent scrape (another conversation) can steal the process-global — bail to
+      // investigating anyway rather than watching someone else's job.
+      if (sid && st.scrape_id && st.scrape_id !== sid) break;
+      const scrapeStatus = String(st.status || "");
+      const kg = (st.kg_ingest || {}) as Record<string, unknown>;
+      const kgStatus = String(kg.status || "");
+      const scrapeTerminal = scrapeStatus && scrapeStatus !== "running";
+      if (scrapeTerminal && !forcedIngest) {
+        forcedIngest = true;
+        setPhase("ingesting");
+        try { await fetch(`${API_BASE}/api/webscrape/ingest`, { method: "POST" }); } catch { /* best-effort */ }
+      }
+      if (scrapeTerminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
+    }
+    setPhase("launching");
+    addResult({ choice: "external", external: true, scrape_query: scrapeQuery });
+    runInvestigation(true);
+  };
+
+  const startExternal = async () => {
+    if (fired.current) return;
+    const q = (scrapeQuery || query).trim();
+    if (!q) { setErr("Enter what to search the web for."); return; }
+    fired.current = true;
+    setErr(null);
+    setPhase("searching");
+    try {
+      const s = await fetch(`${API_BASE}/api/webscrape/search`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q, intensity: depth, keywords: [], max_pages: pages }),
+      }).then((r) => r.json());
+      const seeds: string[] = s?.public_urls ?? [];
+      if ((!s?.ok && !s?.cached) || seeds.length === 0) {
+        // No external sources → don't block the deliverable; investigate on internal data.
+        setErr(null);
+        addResult({ choice: "internal", external: false, note: "No external sources found — investigating on your connected data." });
+        runInvestigation(false);
+        return;
+      }
+      const started = await fetch(`${API_BASE}/api/webscrape/start`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds }),
+      }).then((r) => r.json());
+      if (!started?.ok) {
+        // e.g. a scrape already running → investigate without external rather than hang.
+        addResult({ choice: "internal", external: false, note: started?.error || "Scrape couldn't start — investigating on your connected data." });
+        runInvestigation(false);
+        return;
+      }
+      openScrape(q, started.scrape_id ?? null, seeds);
+      await watchThenInvestigate(started.scrape_id ?? null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Scrape setup failed";
+      // never lose the investigation to a scrape error
+      addResult({ choice: "internal", external: false, note: `${msg} — investigating on your connected data.` });
+      runInvestigation(false);
+    }
+  };
+
+  // ── committed / frozen (a reloaded thread renders this) ──────────────────────
+  if (result) {
+    const ext = result.external;
+    return (
+      <div className={cn("aui-scrape-card", ext ? "aui-scrape-card--done" : "aui-scrape-card--muted")}>
+        {ext ? <GlobeIcon className="size-4 shrink-0" /> : <SparklesIcon className="size-4 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate">
+          {ext
+            ? <>Investigating <b>{query}</b> with external web data{result.scrape_query ? <> · scraped “{result.scrape_query}”</> : null}</>
+            : (result.note || <>Investigating <b>{query}</b> on your connected data</>)}
+        </span>
+      </div>
+    );
+  }
+
+  // the runtime cancels a pending tool call when the user types a new message — quiet dismissal
+  if (status?.type === "incomplete") {
+    return <div className="aui-scrape-card aui-scrape-card--muted">Investigation setup dismissed.</div>;
+  }
+
+  // ── running the scrape → concise progress (the live panel shows the detail) ──
+  if (phase !== "idle") {
+    const label = phase === "searching" ? "Finding external sources…"
+      : phase === "scraping" ? "Scraping the web — I'll investigate the moment it lands…"
+      : phase === "ingesting" ? "Adding what people are saying into your knowledge graph…"
+      : "Starting the investigation…";
+    return (
+      <div className="aui-scrape-card aui-scrape-card--form">
+        <div className="aui-scrape-head">
+          <GlobeIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">External web data · <b>{scrapeQuery || query}</b></span>
+        </div>
+        <div className="aui-inv-gate-wait">
+          <LoaderIcon className="size-3.5 animate-spin" /> {label}
+        </div>
+      </div>
+    );
+  }
+
+  // ── the gate itself ──────────────────────────────────────────────────────────
+  return (
+    <div className="aui-scrape-card aui-scrape-card--form">
+      <div className="aui-scrape-head">
+        <SparklesIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Investigate · <b>{query}</b></span>
+      </div>
+
+      {!expanded ? (
+        <>
+          <p className="aui-inv-gate-q">
+            Also pull in <b>external web data</b> — what people are saying about this online — so the
+            investigation sees the whole product picture?
+          </p>
+          <div className="aui-inv-gate-actions">
+            <button type="button" className="aui-scrape-open" onClick={chooseInternal}>
+              No, just my data
+            </button>
+            <button type="button" className="aui-scrape-start" onClick={() => setExpanded(true)}>
+              <GlobeIcon className="size-3.5" /> Yes, add web data
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="aui-scrape-row">
+            <span className="aui-scrape-label">Search the web for</span>
+            <div className="aui-inv-gate-input">
+              <SearchIcon className="size-3.5" />
+              <input
+                value={scrapeQuery}
+                onChange={(e) => setScrapeQuery(e.target.value)}
+                placeholder="e.g. Jiffy Shirts reviews"
+                aria-label="Web search query"
+              />
+            </div>
+          </div>
+          <div className="aui-scrape-row">
+            <span className="aui-scrape-label">Pages per site</span>
+            <Seg options={PAGES} value={pages} onChange={setPages} />
+          </div>
+          <div className="aui-scrape-row">
+            <span className="aui-scrape-label">Search depth</span>
+            <Seg options={DEPTHS} value={depth} onChange={setDepth} />
+          </div>
+          {err && <div className="aui-scrape-err">{err}</div>}
+          <div className="aui-scrape-foot">
+            <button type="button" className="aui-inv-gate-back" onClick={() => setExpanded(false)}>
+              <XIcon className="size-3" /> Back
+            </button>
+            <button type="button" className="aui-scrape-start" onClick={startExternal}>
+              <PlayIcon className="size-3.5" /> Scrape &amp; investigate
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

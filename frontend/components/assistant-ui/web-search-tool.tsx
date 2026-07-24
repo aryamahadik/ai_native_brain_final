@@ -438,6 +438,7 @@ const INV_ICONS: Record<string, LucideIcon> = {
   "compass-expand": CompassIcon,
   "bar-chart": BarChart3Icon,
   clock: ClockIcon,
+  globe: GlobeIcon,   // the external-web-signal stage ("what people say online")
 };
 
 const INV_INLINE = 84; // chars of cot shown inline before it moves behind the chevron

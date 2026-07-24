@@ -802,3 +802,30 @@
   color: var(--aui-background); cursor: default;
 }
 .auic .aui-composer-send-icon { width: 18px; height: 18px; }
+
+/* ── pre-investigation GATE card (investigation-gate-card.tsx) ────────────── */
+.auic .aui-inv-gate-q {
+  margin: 4px 0 12px; font-size: 12.5px; line-height: 1.55; color: var(--aui-muted-foreground);
+}
+.auic .aui-inv-gate-q b { color: var(--aui-foreground); font-weight: 600; }
+.auic .aui-inv-gate-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.auic .aui-inv-gate-input {
+  display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0;
+  padding: 5px 9px; border: 1px solid var(--aui-border); border-radius: 7px; background: var(--aui-background);
+  color: var(--aui-muted-foreground);
+}
+.auic .aui-inv-gate-input input {
+  flex: 1 1 auto; min-width: 0; border: 0; background: none; outline: none;
+  font: inherit; font-size: 12.5px; color: var(--aui-foreground);
+}
+.auic .aui-inv-gate-input:focus-within { border-color: color-mix(in oklab, var(--aui-foreground) 30%, var(--aui-border)); }
+.auic .aui-inv-gate-back {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 5px 9px; border: 1px solid transparent; border-radius: 7px; background: none;
+  color: var(--aui-muted-foreground); font-size: 11.5px; cursor: pointer;
+}
+.auic .aui-inv-gate-back:hover { background: var(--aui-accent); color: var(--aui-foreground); }
+.auic .aui-inv-gate-wait {
+  display: flex; align-items: center; gap: 8px; margin-top: 4px;
+  font-size: 12px; color: var(--aui-muted-foreground);
+}

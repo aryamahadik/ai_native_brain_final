@@ -53,8 +53,12 @@ if [ -n "$FORCE" ]; then
   CHANGED="$(git ls-files)"
   say "Force mode (--all): treating everything as changed."
 elif [ "$BEFORE" = "$AFTER" ]; then
-  ok "Already up to date ($AFTER). Nothing to deploy."
-  exit 0
+  # DON'T exit here. dist/ and .next/ are gitignored (they never come down with a pull), so a
+  # frontend whose build output is MISSING must still be built even when the commit didn't move —
+  # e.g. a component added after the last `setup.sh`, or a server sitting on the latest commit with
+  # no admin-portal/dist yet. The build-if-missing checks below handle exactly that.
+  CHANGED=""
+  ok "Already up to date ($AFTER) — will still (re)build any MISSING frontend build output."
 else
   CHANGED="$(git diff --name-only "$BEFORE" "$AFTER")"
   say "Changed files ($BEFORE → $AFTER):"
@@ -62,6 +66,11 @@ else
 fi
 
 changed() { echo "$CHANGED" | grep -qE "$1"; }
+# A frontend needs a (re)build when its SOURCE changed OR its build OUTPUT is absent/empty. The
+# second half is the fix for "the admin portal 404s in production": dist/.next are gitignored, so a
+# purely change-gated build silently skips a component whose dist was never built on this box.
+#   $1 = source-path regex (for `changed`)   ·   $2 = build-output dir to test
+needs_build() { changed "$1" || [ ! -d "$2" ] || [ -z "$(ls -A "$2" 2>/dev/null)" ]; }
 
 # ── 2. backend (server.py + any python + deps) ───────────────────────────────
 if changed '\.py$|requirements\.txt$'; then
@@ -76,28 +85,30 @@ if changed '\.py$|requirements\.txt$'; then
 fi
 
 # ── 3. product app — Next.js (frontend/) ─────────────────────────────────────
-if changed '^frontend/'; then
-  say "Product app (frontend/) changed → npm install + next build…"
-  run "cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' npm run build"
-  run "cd '$REPO'"
+# Builds run in a SUBSHELL ( … ) so the cwd never leaks into later steps (the old `cd back`
+# was fragile — a failed build under `set -e` left the shell in the wrong dir).
+if needs_build '^frontend/' "$REPO/frontend/.next"; then
+  say "Product app (frontend/) → npm install + next build…"
+  run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' npm run build )"
   say "Restarting atmos-app…"
   run "systemctl restart atmos-app"
   ok "Product app deployed."
 fi
 
 # ── 4. marketing site — Vite static (vernais_website/) ───────────────────────
-if changed '^vernais_website/'; then
-  say "Marketing site (vernais_website/) changed → npm install + vite build…"
-  run "cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build"
-  run "cd '$REPO'"
+if needs_build '^vernais_website/' "$REPO/vernais_website/dist"; then
+  say "Marketing site (vernais_website/) → npm install + vite build…"
+  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build )"
   ok "Marketing site rebuilt (Caddy serves vernais_website/dist — no restart needed)."
 fi
 
 # ── 5. admin portal — Vite static (admin-portal/) ────────────────────────────
-if changed '^admin-portal/'; then
-  say "Admin portal (admin-portal/) changed → npm install + vite build…"
-  run "cd '$REPO/admin-portal' && npm install && npm run build -- --base=/admin/"
-  run "cd '$REPO'"
+# base '/admin/' is set inside admin-portal/vite.config.js (base: build ? '/admin/' : '/'), so a
+# plain `npm run build` produces the correct asset paths — same command setup.sh uses (kept identical
+# so a build can't pass in one script and fail in the other).
+if needs_build '^admin-portal/' "$REPO/admin-portal/dist"; then
+  say "Admin portal (admin-portal/) → npm install + vite build…"
+  run "( cd '$REPO/admin-portal' && npm install && npm run build )"
   ok "Admin portal rebuilt (Caddy serves admin-portal/dist — no restart needed)."
 fi
 

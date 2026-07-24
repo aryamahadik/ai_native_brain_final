@@ -1097,6 +1097,47 @@ def _investigate(query, context, em):
             em.stage("measure", "Measuring the verdict's numbers", "calculator", status="done",
                      cot=f"measurement pass skipped: {_e}")
 
+    # ── EXTERNAL WEB SIGNAL (additive) — "what people are saying online". When the run was
+    #    launched WITH external web data (the pre-investigation scrape wizard ingested scraped
+    #    pages into this workspace KG as integration='web_scrape' BEFORE this run), scan those
+    #    signals specifically and fold a grounded external-voice summary into the evidence pack
+    #    (so the R10 answer can cite it) and into the result (so the initiative carries it).
+    #    Dedicated pass, NOT recall/PPR — freshly-ingested scrape rows can be untopiced /
+    #    frontier-locked-out, so this reads them straight from signal_clean by integration.
+    #    Wrapped like the metric sidecar: an exception here NEVER loses a finished answer.
+    external = {}
+    _external_data = os.environ.get("READ_EXTERNAL_DATA") == "1"
+    if _external_data:
+        em.stage("external_signal", "Reading what people say online", "globe", status="running",
+                 cot="Scanning the scraped external web sources ingested for this investigation…")
+        try:
+            from . import external_signals as _ext_mod
+            _ext_win = (r8.get("evidence_pack") or {}).get("measure_window")
+            external = _ext_mod.external_scan(query, focus_terms=(subs or []) + focus, window=_ext_win)
+            if external.get("present") and external.get("total"):
+                _sum = _ext_mod.summary_line(external)
+                if _sum:
+                    (r8.setdefault("evidence_pack", {}))["external_summary"] = _sum
+                # fold the real scraped nodes into the evidence pack as NLI-gated facts, so the
+                # cited answer can reference verbatim external voices grounded to their source rows.
+                _merge_agent_facts(kg, r8["evidence_pack"], {"nodes": external.get("_node_ids", [])})
+                _nt = len(external.get("themes") or [])
+                em.stage("external_signal",
+                         f"{external['total']} external voices across {len(external.get('top_sources') or [])} sites",
+                         "globe", status="done",
+                         cot=("What people are saying online, scanned from the scraped external sources: "
+                              + (_sum or f"{external['total']} mentions.")),
+                         detail={"external_signals": external})
+            else:
+                em.stage("external_signal", "No external web signal found", "globe", status="done",
+                         cot=("No scraped external mentions were available in the KG for this "
+                              "investigation (the scrape found nothing usable, or none was requested)."),
+                         detail={"external_signals": external})
+        except Exception as _ee:
+            print("external-signal scan skipped (non-fatal):", _ee)
+            em.stage("external_signal", "External scan skipped", "globe", status="done",
+                     cot=f"external-signal scan skipped: {_ee}")
+
     # ── Phase 3: evidence frame — the structured memory follow-ups inherit (frame ∩ query).
     #    Compact: scope integrations, the measured window, and every M-receipt recipe.
     try:
@@ -1225,6 +1266,7 @@ def _investigate(query, context, em):
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},
         "grounding": case["grounding"],
         "events": event_scan,
+        "external_signals": external,     # "what people are saying online" (empty when not requested)
         "integration_plan": int_plan,
         "visualizations": [],
         "agent": {"summary": agent_out.get("summary", ""),

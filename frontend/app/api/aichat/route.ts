@@ -175,12 +175,17 @@ function lastUserText(messages: unknown[]): string {
 // web_search tool inside the normal loop; everything else falls through untouched.
 function parseCommand(
   text: string,
-): { mode: "investigation" | "webscrape" | "websearch"; query: string } | null {
+): { mode: "investigation" | "investigation-run" | "webscrape" | "websearch"; query: string; externalData?: boolean } | null {
   const m = text.match(/^:command\[([^\]\n]{1,120})\](?:\{name=([^}\n]{1,120})\})?\s*/u);
   if (!m) return null;
   const id = (m[2] || m[1] || "").toLowerCase().replace(/\s+/g, "-");
   const query = text.slice(m[0].length).trim();
+  // `investigation` = the pre-run GATE (ask about external web data first); `investigation-run`
+  // = run the investigation directly (dispatched BY the gate card after the user answers, so it
+  // must NOT re-show the gate). `-run-ext` = run WITH external web data (scrape already ingested).
   if (id === "investigation") return { mode: "investigation", query };
+  if (id === "investigation-run") return { mode: "investigation-run", query, externalData: false };
+  if (id === "investigation-run-ext") return { mode: "investigation-run", query, externalData: true };
   if (id === "ai-webscraping") return { mode: "webscrape", query };
   if (id === "search" || id === "web-search") return { mode: "websearch", query };
   return null;
@@ -754,7 +759,7 @@ const INV_REASONING_STAGES = new Set([
   "debate", // pressure-testing the verdict
 ]);
 
-function investigationResponse(messages: unknown[], question: string, cookie: string) {
+function investigationResponse(messages: unknown[], question: string, cookie: string, externalData = false) {
   const TOOL = "investigation_step";
   const stream = createUIMessageStream({
     originalMessages: messages as never,
@@ -854,12 +859,18 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
             keepalive(); // intermediate running update → keep the stream warm
           }
           wrote();
-        } else if (ev.type === "progress" || ev.type === "note") {
+        } else if (ev.type === "progress" || ev.type === "note" || ev.type === "metric_derived") {
           keepalive(); // the jury/agent go quiet — keep the open step's stream alive
           wrote();
-        } else if (ev.type === "answer_ready" || ev.type === "final") {
+        } else if (ev.type === "answer_ready") {
+          // Capture the ready answer (carries external_signals) but KEEP consuming: the
+          // tracking-metric sidecar + the server's external-metric enrichment land on the
+          // FINAL result, so stopping here would drop them. The remaining viz stages are cheap.
           result = (ev.result as Obj) ?? result;
-          return true; // answer is ready — stop consuming (viz stages aren't needed)
+          wrote();
+        } else if (ev.type === "final") {
+          result = (ev.result as Obj) ?? result;
+          return true; // the complete result (incl. tracking_metric) is in — stop.
         } else if (ev.type === "error") {
           errored = String(ev.message ?? "investigation error");
           return true;
@@ -871,7 +882,9 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
         const resp = await fetch(`${BACKEND_BASE}/api/investigate`, {
           method: "POST",
           headers: { cookie, "Content-Type": "application/json" },
-          body: JSON.stringify({ query: question, ephemeral: true }),
+          // external_data → the read path runs its dedicated external-signal scan over the
+          // web_scrape signals the pre-investigation scrape ingested into this workspace KG.
+          body: JSON.stringify({ query: question, ephemeral: true, external_data: externalData }),
           cache: "no-store",
         });
         if (!resp.ok || !resp.body) throw new Error(`investigation failed (${resp.status})`);
@@ -979,6 +992,44 @@ function webScrapeResponse(messages: unknown[], query: string, _cookie: string) 
       // status === "submitted" || "streaming" || hasExecutingTools — returning without
       // these two leaves the thread "streaming" forever: composer disabled, stop button
       // stuck, and every follow-up silently swallowed by the isRunning guard in base.tsx.
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish" });
+    },
+  });
+  return createUIMessageStreamResponse({ stream });
+}
+
+/* ═══ LANE: pre-investigation GATE ════════════════════════════════════════════
+   Parks ONE interactive tool card (`investigation_scrape_config`) that asks the PM,
+   BEFORE the investigation runs, whether to also pull in external web data (what
+   people are saying online). The card (InvestigationScrapeConfigCard) drives the rest
+   client-side: NO → dispatch `investigation-run`; YES → collect a scrape SEARCH QUERY
+   + pages/depth, run the scrape, wait for its data to land in the KG, then dispatch
+   `investigation-run-ext`. Same parked-tool mechanism as webScrapeResponse. */
+function investigationScrapeGateResponse(messages: unknown[], query: string) {
+  const stream = createUIMessageStream({
+    originalMessages: messages as never,
+    execute: async ({ writer }) => {
+      writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
+      writer.write({ type: "start-step" });
+
+      const rid = "inv-gate-reasoning";
+      writer.write({ type: "reasoning-start", id: rid });
+      writer.write({
+        type: "reasoning-delta",
+        id: rid,
+        delta: `Preparing to investigate “${query}”. First, offering to also pull in external web data — what people are saying online — so the investigation sees the whole product picture.`,
+      });
+      writer.write({ type: "reasoning-end", id: rid });
+
+      const cfgId = `call-${crypto.randomUUID().slice(0, 8)}`;
+      writer.write({ type: "tool-input-start", toolCallId: cfgId, toolName: "investigation_scrape_config" });
+      writer.write({
+        type: "tool-input-available",
+        toolCallId: cfgId,
+        toolName: "investigation_scrape_config",
+        input: { query },
+      });
       writer.write({ type: "finish-step" });
       writer.write({ type: "finish" });
     },
@@ -1136,7 +1187,14 @@ export async function POST(req: Request) {
     if (!cmd.query) {
       return webOnlyText(messages, "Add the question after the chip — e.g. `investigation why are checkouts dropping?`");
     }
-    return investigationResponse(messages, cmd.query, cookie);
+    // PRE-RUN GATE: ask whether to also pull in external web data (the scrape wizard) BEFORE the
+    // investigation runs. The card drives the rest client-side and dispatches `investigation-run`.
+    return investigationScrapeGateResponse(messages, cmd.query);
+  }
+  if (cmd?.mode === "investigation-run") {
+    // dispatched by the gate card — run the investigation directly (no gate), optionally WITH the
+    // scraped external web data already ingested into the KG.
+    return investigationResponse(messages, cmd.query, cookie, !!cmd.externalData);
   }
   if (cmd?.mode === "webscrape") {
     if (!cmd.query) {

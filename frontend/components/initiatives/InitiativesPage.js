@@ -45,6 +45,7 @@ import {
 import SectionFilter from "@/components/common/SectionFilter";
 import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
+import ExternalSignals from "./ExternalSignals";
 import { confirmDialog, toast } from "@/lib/notify";
 import { clearShellNav, setShellNav } from "@/lib/shellNav";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
@@ -2623,18 +2624,22 @@ function IdentifyTab({ data, onOpenCluster, search = "" }) {
 
 // Signal-source → display, ONE source of truth (chat tag · meeting transcript · uploaded file · tagged page).
 /* icon names, not emoji — see ./signalIcons.js */
-const SIG_GLYPH = { chat: "inbox", transcript: "mic", file: "file", page: "file" };
+const SIG_GLYPH = { chat: "inbox", transcript: "mic", file: "file", page: "file", web_scrape: "globe", external: "globe" };
 const SIG_NOUN = {
   chat: "Live-chat message",
   transcript: "Meeting transcript",
   file: "Uploaded file",
   page: "Tagged page",
+  web_scrape: "What people are saying online",
+  external: "What people are saying online",
 };
 const SIG_ROUTE = {
   chat: "Chat",
   transcript: "Meeting",
   file: "File",
   page: "Page",
+  web_scrape: "Web",
+  external: "Web",
 };
 const sigGlyph = (s) => SIG_GLYPH[s] || "inbox";
 const sigNoun = (s) => SIG_NOUN[s] || "Live-chat message";
@@ -3202,6 +3207,11 @@ function OverviewTab({ data, onGoToTab }) {
     <div className="iv-ov">
       {/* ── Metric SET strip: north-star + supporting + external (derived during investigation) ── */}
       <MetricStrip metrics={initiativeMetrics(data)} />
+
+      {/* ── External web signal — "what people are saying online" (renders only when the
+             investigation folded in scraped external data). Full-width, above the grid, so the
+             PM sees the whole product picture: internal telemetry + external voice. ── */}
+      <ExternalSignals data={data.external_signals} />
 
       {/* ── Main grid ── */}
       <div className="iv-ov-grid">
