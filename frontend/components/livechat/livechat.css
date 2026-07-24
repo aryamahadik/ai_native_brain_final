@@ -232,6 +232,14 @@
    search field, one unified activity-sorted list of contact-card rows.
    ═════════════════════════════════════════════════════════════════════════════ */
 .subnav--lc.lc-inbox { width: 296px; background: var(--bg); padding: 0; box-shadow: 1px 0 0 var(--hairline); }
+/* The conversation list APPEARS — it does not slide. app.css gives every `.subnav` a
+   `rail-in-left` entry animation (translateX(-100%) → none); the chat list opts out because it
+   is the section's primary surface, not a panel that arrives, and the slide replayed on every
+   remount. Only the MOTION is dropped — the rail, its width and its show/hide are untouched.
+   `will-change` goes back to auto with it: it is pointless without the animation, and it makes
+   the rail a containing block for any fixed-positioned descendant (the app.css `.side` comment
+   documents that same trap). */
+.subnav--lc.lc-inbox { animation: none; will-change: auto; }
 .lc-inbox__head { padding: 16px 14px 12px; border-bottom: 1px solid var(--hairline); background: var(--bg); }
 .lc-inbox__title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .lc-inbox__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -457,6 +465,52 @@
 }
 .lc__actions .btn:hover { background: var(--fill-2); color: var(--text-strong); }
 @media (prefers-reduced-motion: reduce) { .lc__actions { transition: none; } }
+
+/* ═══ INLINE EDIT ═════════════════════════════════════════════════════════════
+   The box OPENS at the height the rendered message occupied (MessageItem measures the message
+   and seeds this element, so a five-line message doesn't collapse into a one-row field) and
+   auto-grows from there. Explicit Save / Cancel sit BELOW it, right-aligned — the keyboard
+   shortcuts still work, but they are invisible on a touch device. */
+/* full width of the content column, exactly as the old inline-styled box was — deliberately NOT
+   `.lc__mtext`'s max-width expression, which references an undefined `--lc-actions-w` */
+.lc-edit { margin-top: 2px; }
+.lc-edit__ta {
+  display: block; width: 100%; box-sizing: border-box;
+  min-height: 34px; max-height: 40vh; resize: none; overflow-y: auto;
+  padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: var(--fill); color: var(--text);
+  font-family: inherit; font-size: var(--t-body); line-height: 1.5;
+}
+.lc-edit__ta:focus { outline: none; border-color: var(--accent-line); }
+.lc-edit__acts { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.lc-edit__hint { margin-right: auto; font-family: var(--mono); font-size: var(--t-2xs); color: var(--text-3); }
+
+/* ═══ QUOTED (replied-to) MESSAGE — one line, "Show more" to read the rest ═════
+   Used by the message list's reply reference AND the composer's reply bar. The toggle is
+   rendered by JS only when the clamped line actually overflows. */
+.lc-rq { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.lc-rq__t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rq--open .lc-rq__t { white-space: pre-wrap; overflow: visible; word-break: break-word; }
+.lc-rq__more {
+  flex: none; padding: 0; border: 0; background: transparent;
+  font: inherit; font-size: var(--t-2xs); font-weight: 600; color: var(--accent);
+  cursor: pointer; white-space: nowrap;
+}
+.lc-rq__more:hover { text-decoration: underline; }
+/* expanded, the row's icon/avatar/name belong beside the FIRST line, not centred on a block */
+.lc__rr:has(.lc-rq--open) { align-items: flex-start; }
+
+/* the composer's reply bar carries the quote too, so you can see what you are answering */
+.lc-replybar {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 5px 10px; margin-bottom: 4px;
+  background: var(--fill); border-radius: var(--r-sm);
+  font-size: var(--t-xs); color: var(--text-2);
+}
+.lc-replybar:has(.lc-rq--open) { align-items: flex-start; }
+.lc-replybar__who { flex: none; white-space: nowrap; }
+.lc-replybar__q { color: var(--text-3); }
+.lc-replybar > .btn { flex: none; margin-left: auto; }
 
 /* ═════════════════════════════════════════════════════════════════════════════
    COMPOSER — softer rounded card + accent send arrow (already accent — we just
@@ -726,10 +780,10 @@
 .lc-sigfold__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 
 /* ── DOC THUMBNAILS — a document previews its ACTUAL first page everywhere ── */
-.lc-docthumb {
-  object-fit: cover; object-position: top; display: block; flex: none;
-  background: var(--bg); border: 1px solid var(--hairline);
-}
+/* the class now lands on FileThumb's WRAPPER (a div), not on an <img> — sizing/rounding come
+   from its `size`/`radius` props and the inner media already covers the box, so this only
+   supplies the resting surface behind a glyph fallback. */
+.lc-docthumb { flex: none; background: var(--bg); }
 .lc-file__glyph {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 40px; height: 40px; border-radius: 8px;

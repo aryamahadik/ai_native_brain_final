@@ -8,13 +8,17 @@ import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
 import TagPill, { TagPills } from './TagPill';
 import UserAvatar from '@/components/UserAvatar';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
 
 // ── data colours (kept as tokens — the worth scale + relation carry meaning) ──
+// `tone` is the TagPill tone the judgement pill renders with — the same semantic colours the
+// rest of the section tags with, so a verdict can't invent a palette of its own.
 const WORTH = {
-  green:  { color: 'var(--success)', label: 'worth it' },
-  yellow: { color: 'var(--warn)', label: 'a little worth it' },
-  grey:   { color: 'var(--text-3)', label: 'neutral' },
-  red:    { color: 'var(--danger)', label: 'not worth it' },
+  green:  { color: 'var(--success)', tone: 'success', label: 'worth it' },
+  yellow: { color: 'var(--warn)', tone: 'warn', label: 'a little worth it' },
+  grey:   { color: 'var(--text-3)', tone: 'muted', label: 'neutral' },
+  red:    { color: 'var(--danger)', tone: 'danger', label: 'not worth it' },
 };
 // The Alignment panel renders the SAME row as the Validate hypothesis list, so it needs that
 // list's OWN maps verbatim (high = success, not the accent the solution band dot used).
@@ -26,9 +30,9 @@ const HYP_STATUS_TONE = {
   proposed: 'muted', draft: 'muted',
 };
 const RELATION = {
-  aligns:      { label: 'aligns',      color: 'var(--success)' },
-  contradicts: { label: 'contradicts', color: 'var(--danger)' },
-  neither:     { label: 'related',     color: 'var(--text-3)' },
+  aligns:      { label: 'aligns',      color: 'var(--success)', tone: 'success' },
+  contradicts: { label: 'contradicts', color: 'var(--danger)',  tone: 'danger' },
+  neither:     { label: 'related',     color: 'var(--text-3)',  tone: 'muted' },
 };
 /* icon names, not emoji — see components/initiatives/signalIcons.js */
 const SRC = {
@@ -130,17 +134,25 @@ function relTime(v) {
    One proposed/attached signal. It was a single run-on meta line that jammed nine
    unrelated facts together — judgement ("aligns", "worth it", "R 7.0"), routing
    ("matches IN-5-S1 · addresses IN-5-H1 · match 92%"), state chips, counts — behind a
-   title that ellipsised. Rebuilt (2026-07-23) as four labelled tiers, each answering
-   ONE question, so the card is scannable top-to-bottom:
+   title that ellipsised, so it read as one unbroken string of words. Rebuilt as SIX
+   tiers, each answering ONE question and each with its own line, so the card is
+   scannable top-to-bottom:
 
-     ① WHAT   title (wraps — a filename/quote must read in full) + source + time
-     ② VERDICT  the assessment: relation · worth · worth score
-     ③ ROUTING  where it goes + its state chips (own line — this string is long)
-     ④ WHO    provenance (person, source, when)
-     ⑤ ACTIONS accept / reject
+     ① WHAT      title (wraps — a filename/quote must read in full) + its STATE badge
+     ② JUDGEMENT the assessment as gapped pills: relation · worth · R-score · count
+     ③ LINKAGE   what it matches/addresses (own quiet line — this string is long)
+     ④ WHO       provenance (person, source, when)
+     ⑤ RATIONALE the "how", padded and ruled so the prose is readable
+     ⑥ ACTIONS   accept / reject, with the recommendation pushed to the far edge
+
+   The judgement facts are real `TagPill`s (the section's one tag primitive) rather than
+   bare coloured words — three verdicts butted together with nothing but a gap between
+   them is exactly what read as "alignsworth itR 7.0".
 
    Its own `iv-rc-*` namespace rather than the shared `.att-row` from app.css, which
-   the Files view also uses — restyling that would have changed an unrelated surface. */
+   the Files view also uses — restyling that would have changed an unrelated surface.
+   ONE component, so the decide ROW drawer, the Proposed-new drawer, the solution
+   DETAIL page and the unassigned list all get the identical card. */
 function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept, canEdit = true }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
@@ -165,38 +177,44 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
             onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!open); } },
           }
           : {})}>
-        <span className="iv-rc__lead" aria-hidden="true"><Icon name={src.icon} size={15} /></span>
+        {/* a FILE signal leads with the file's own content (its extracted text — an initiative
+            file keeps no bytes); every other source keeps its kind icon. */}
+        <span className="iv-rc__lead" aria-hidden="true">
+          {a.source === 'file'
+            ? <FileThumb size={22} it={toFileItem({ name: a.label || 'File' },
+                { id: '', has_content: false, preview: a.how || a.excerpt || '' })} />
+            : <Icon name={src.icon} size={15} />}
+        </span>
         <div className="iv-rc__body">
-          {/* ① WHAT — wraps to as many lines as it needs; a truncated filename is useless */}
-          <div className="iv-rc__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</div>
-
-          {/* ② VERDICT — the three assessment facts, dot-led so the colour reads as a scale */}
-          <div className="iv-rc__verdict">
-            <span className="iv-rc__v" style={{ color: rel.color }}>
-              <span className="iv-rc__dot" style={{ background: rel.color }} />{rel.label}
-            </span>
-            <span className="iv-rc__v" style={{ color: w.color }}>
-              <span className="iv-rc__dot" style={{ background: w.color }} />{w.label}
-            </span>
-            {worthScore && <span className="iv-rc__v mono iv-rc__score">{worthScore}</span>}
-            {memberCount > 0 && <span className="iv-rc__v">{memberCount} attached</span>}
+          {/* ① WHAT — the name and WHAT KIND OF THING it is, together. The state badge used
+              to sit two lines down, wedged behind the long routing string. The title wraps to
+              as many lines as it needs; a truncated filename is useless. */}
+          <div className="iv-rc__title">
+            <span className="iv-rc__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</span>
+            {isLive && <TagPill tone="accent">LIVE</TagPill>}
+            {isProposal && (
+              <TagPill tone={reviewAccepted ? 'success' : 'warn'}>
+                {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
+              </TagPill>
+            )}
           </div>
 
-          {/* ③ ROUTING + state — on its own line because `matches … · addresses … · match N%`
-              is long enough to shove everything after it off the verdict row */}
-          {(showRouting || isLive || isProposal) && (
+          {/* ② JUDGEMENT — one pill per verdict. Bordered and gapped so "aligns", "worth it"
+              and the R-score are three separate readable facts, not one run-on word. */}
+          <div className="iv-rc__verdict">
+            <TagPill mono={false} tone={rel.tone}>{rel.label}</TagPill>
+            <TagPill mono={false} tone={w.tone}>{w.label}</TagPill>
+            {worthScore && <TagPill tone="muted" title="Worth score, out of 10">{worthScore}</TagPill>}
+            {memberCount > 0 && <TagPill mono={false} tone="muted">{`${memberCount} attached`}</TagPill>}
+          </div>
+
+          {/* ③ LINKAGE — its own quiet line, because `matches … · addresses … · match N%`
+              is long enough to shove everything after it off a shared row */}
+          {showRouting && (
             <div className="iv-rc__route">
-              {showRouting && (
-                <span className="iv-rc__target" style={{ color: routing.color }}>
-                  <Icon name="arrowR" size={11} />{routing.label}
-                </span>
-              )}
-              {isLive && <TagPill tone="accent">LIVE</TagPill>}
-              {isProposal && (
-                <TagPill tone={reviewAccepted ? 'success' : 'warn'}>
-                  {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
-                </TagPill>
-              )}
+              <span className="iv-rc__target" style={{ color: routing.color }}>
+                <Icon name="arrowR" size={11} />{routing.label}
+              </span>
             </div>
           )}
 
@@ -213,6 +231,8 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         )}
       </div>
 
+      {/* ⑤ RATIONALE — the reasoning behind the proposal. Padded and ruled so a paragraph
+          reads as prose instead of as another meta line. */}
       {open && a.how && <div className="iv-rc__how">{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
         <div className="iv-rc__members">
@@ -226,10 +246,11 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
         </div>
       )}
 
-      {/* ⑤ ACTIONS */}
+      {/* ⑥ ACTIONS — one row on the body's left edge, the recommendation pushed to the far
+          right so the buttons and the advice can never butt into each other. */}
       {canEdit && reviewAccepted && (
         <div className="iv-rc__act">
-          <TagPill tone="success">✓ REVIEW COMPLETED</TagPill>
+          <TagPill tone="success">REVIEW COMPLETED</TagPill>
           <span className="iv-rc__hint">{a.review_task_ref ? `Act task ${a.review_task_ref} was created.` : 'An Act task was created.'}</span>
         </div>
       )}
@@ -267,9 +288,11 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
   const anchoredCount = hyps.filter((h) => isAnchored(h)).length;
 
   return (
-    // `iv-dec-alignbox` (initiatives.css): drops the head's divider rule and insets the panel
-    // so it reads as nested INSIDE the solutions list, not as a full-bleed block.
-    <div className="block block--box iv-dec-alignbox">
+    // `iv-dec-expandbox` (initiatives.css): the SHARED row-expander box — drops the head's
+    // divider rule and insets the panel so it reads as nested INSIDE the solutions list, not
+    // as a full-bleed block. The task/review drawer uses the same class, so a row's two
+    // expanders open at the same width and inset.
+    <div className="block block--box iv-dec-expandbox">
       <div className="block__head">
         <span className="eyebrow">Hypothesis alignment</span>
         <span className="grow" />
@@ -418,13 +441,13 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
           </div>
         </div>
         {totalReview > 0 && (
-          <Button size="sm"
+          <Button size="sm" iconRight="chevDown" aria-expanded={reviewOpen}
             onClick={(e) => { e.stopPropagation(); onToggleReview(); }}>
-            {openReviews.length ? `${openReviews.length} to review` : `${completedReviews.length} completed`} <Icon name="chevDown" size={13} />
+            {openReviews.length ? `${openReviews.length} to review` : `${completedReviews.length} completed`}
           </Button>
         )}
         {hyps.length > 0 && (
-          <Button size="sm" icon="layers" iconRight="chevDown"
+          <Button size="sm" icon="layers" iconRight="chevDown" aria-expanded={alignOpen}
             onClick={(e) => { e.stopPropagation(); onToggleAlign(); }}>
             Alignment
           </Button>
@@ -435,8 +458,13 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
           <Icon name="chevRight" size={16} />
         </span>
       </div>
+      {/* The two expanders are MUTUALLY EXCLUSIVE (see DecideView's toggles): Alignment shows
+          hypotheses only, the review control shows tasks/proposals only. Same box either way. */}
       {reviewOpen && totalReview > 0 && (
-        <div className="block block--box" style={{ margin: '0 0 10px 0' }}>
+        <div className="block block--box iv-dec-expandbox">
+          <div className="block__head">
+            <span className="eyebrow">Solution / task proposals · {totalReview}</span>
+          </div>
           <div className="col">
             {reviewItems.map((a) => (
               <RouteCard key={a.signal_id} a={a}
@@ -487,7 +515,7 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
         </span>
       </div>
       {open && atts.length > 0 && (
-        <div className="block block--box" style={{ margin: '0 0 10px 0' }}>
+        <div className="block block--box iv-dec-expandbox">
           <div className="col">
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
@@ -948,7 +976,12 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                 <SolBlockRow key={s.id} sol={s} index={i}
                   pendingSignals={pending[s.id] || []}
                   reviewOpen={!!openReview[s.id]}
-                  onToggleReview={() => setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  /* ONE drawer per row: Alignment shows HYPOTHESES, the review control shows
+                     TASKS/proposals. Opening either closes the other so the two never stack. */
+                  onToggleReview={() => {
+                    setOpenAlign((prev) => ({ ...prev, [s.id]: false }));
+                    setOpenReview((prev) => ({ ...prev, [s.id]: !prev[s.id] }));
+                  }}
                   onOpenDetail={(sol) => setDetailId(sol.id)}
                   onAccept={(a) => addSignalToAct(s, a)}
                   onReject={(a) => deleteAtt(s, a)}
@@ -957,7 +990,10 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                   canAccept={!!s.is_current}
                   hyps={hyps}
                   alignOpen={!!openAlign[s.id]}
-                  onToggleAlign={() => setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }))}
+                  onToggleAlign={() => {
+                    setOpenReview((prev) => ({ ...prev, [s.id]: false }));
+                    setOpenAlign((prev) => ({ ...prev, [s.id]: !prev[s.id] }));
+                  }}
                   alignFilter={alignFilter}
                   onSetAlignFilter={setAlignFilter}
                   anchoredId={anchoredId}

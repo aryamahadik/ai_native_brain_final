@@ -10576,14 +10576,33 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     border-bottom: 1px solid var(--hairline);
 }
 .iv-nav::-webkit-scrollbar { display: none; }
-/* inside the header card the nav is the card's BOTTOM EDGE: full bleed, divided from the
-   vitals by one hairline, no rule of its own (the card border is the line below it) */
+/* inside the header card the nav is the card's BOTTOM EDGE: full bleed, NO rule of its own
+   in either direction — the card's own border is the line below it, and the hairline that
+   used to run above the row just drew a second line through the header card. */
 .iv-dhcard > .iv-nav {
     margin: 12px -22px 0;
     padding: 0 12px;
-    border-top: 1px solid var(--hairline);
+    border-top: 0;
     border-bottom: 0;
 }
+/* ── the three groups: Overview left · the pipeline dead-centre · Files+Activity hard right.
+   A 1fr/auto/1fr GRID, not flex auto-margins: with auto-margins the free space is split
+   between every margin, so the stepper sits off-centre by half the Overview button. The
+   side columns keep an auto minimum, so under width pressure the row still scrolls (see
+   `.iv-nav`) instead of crushing a group. Opt-in modifier — a plain `.iv-nav` is unchanged. */
+.iv-nav--split {
+    display: grid;
+    /* max-content, NOT auto, on the middle track: `.phasenav` is itself an overflow-x scroll
+       container, so its min-content is 0 and an `auto` track would let the five phases crush
+       instead of letting the nav scroll (the "ONE LINE, ALWAYS" rule above). */
+    grid-template-columns: 1fr max-content 1fr;
+}
+.iv-nav--split > .iv-nav__phases { justify-self: center; }
+/* a grid item STRETCHES by default — without this the Overview button fills its whole
+   third and its active underline (`.iv-nav__view.is-on::after`) draws across the empty
+   space beside it. Each group is sized by its own content and anchored to its edge. */
+.iv-nav--split > .iv-nav__view { justify-self: start; }
+.iv-nav__aux { display: flex; align-items: center; gap: 2px; justify-self: end; }
 .iv-nav__sep {
     width: 1px; height: 18px; flex: none; margin: 0 4px;
     background: var(--hairline);
@@ -10630,23 +10649,41 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     font-size: 9px; font-weight: 600;
     transition: background var(--d1), border-color var(--d1), color var(--d1);
 }
+/* The four state rules below paint the NUMBERED CHIP (ring + fill). `:not(.phasetab__i--icon)`
+   keeps them off the glyph variant below — a chip state is a token, a glyph is a mark, and
+   the compound active+done rule would otherwise out-specify the glyph's own styling. */
 /* a completed phase reads as satisfied, not as another grey menu row */
-.iv-nav .phasetab--done .phasetab__i {
+.iv-nav .phasetab--done .phasetab__i:not(.phasetab__i--icon) {
     background: var(--success-weak, var(--accent-weak));
     border-color: transparent; color: var(--success, var(--accent));
 }
-.iv-nav .phasetab--current .phasetab__i {
+.iv-nav .phasetab--current .phasetab__i:not(.phasetab__i--icon) {
     border-color: var(--accent); color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-weak);
 }
-.iv-nav .phasetab--active .phasetab__i {
+.iv-nav .phasetab--active .phasetab__i:not(.phasetab__i--icon) {
     border-color: var(--accent); color: var(--accent);
 }
 /* an ACTIVE phase that is also DONE keeps its satisfied check, tinted live */
-.iv-nav .phasetab--active.phasetab--done .phasetab__i,
-.iv-nav .phasetab--done.phasetab--active .phasetab__i {
+.iv-nav .phasetab--active.phasetab--done .phasetab__i:not(.phasetab__i--icon),
+.iv-nav .phasetab--done.phasetab--active .phasetab__i:not(.phasetab__i--icon) {
     background: var(--accent-weak); color: var(--accent);
 }
+
+/* ── the per-phase GLYPH variant (PhaseNav `p.icon`) ─────────────────────────────
+   A phase icon is a MARK, not a numbered chip, so it drops the ring/fill the chip
+   states above paint — otherwise every glyph sits in a coloured token and the row
+   reads as five badges. */
+.iv-nav .phasetab .phasetab__i--icon {
+    width: 18px; height: 18px;
+    border: 0; background: transparent; box-shadow: none;
+    color: var(--text-3);
+}
+.iv-nav .phasetab:hover .phasetab__i--icon { color: var(--text-2); }
+/* GREEN means exactly one thing: the phase the initiative is currently ON. Done and
+   upcoming phases keep the neutral ink — colouring the past too would make the mark
+   mean "reached", which the label and the active underline already say. */
+.iv-nav .phasetab--iscur .phasetab__i--icon { color: var(--success); }
 /* the three attachment/records views collapse to icon-only before anything wraps */
 @media (max-width: 1200px) {
     .iv-nav__view--aux span { display: none; }
@@ -11316,7 +11353,7 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    All spacing/colour comes from the design tokens the rest of the section uses. */
 .iv-rc {
     border-top: 1px solid var(--hairline);
-    padding: 11px 0 0;
+    padding: 15px 0 0;
 }
 .iv-rc:first-child { border-top: 0; padding-top: 3px; }
 
@@ -11328,26 +11365,30 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     width: 24px; height: 24px; border-radius: var(--r-sm, 6px);
     background: var(--fill); color: var(--text-3); margin-top: 1px;
 }
-.iv-rc__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-/* the title WRAPS — a truncated filename or quoted sentence is unusable evidence */
+/* the tiers are separated by a real gap — this is the whole reason the card used to read as
+   one unbroken string of words when the browser collapsed the markup's own whitespace */
+.iv-rc__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+
+/* ① WHAT — the name and its state badge share one line, and it wraps: a truncated filename
+   or quoted sentence is unusable evidence. */
+.iv-rc__title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; }
 .iv-rc__t {
     font-size: var(--t-sm);
-    font-weight: 500;
+    font-weight: 550;
     line-height: 1.4;
-    color: var(--text);
+    color: var(--text-strong);
+    min-width: 0;
     overflow-wrap: anywhere;
 }
 .iv-rc__go { flex: none; display: flex; color: var(--text-3); margin-top: 3px; transition: transform var(--d1, .15s); }
 .iv-rc__go--open { transform: rotate(180deg); }
 
-/* ② VERDICT — the assessment scale. Dot-led so the colour reads as the meaning and the
-   labels stay quiet; separated by real gaps rather than butted hairlines. */
-.iv-rc__verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: var(--t-xs); }
-.iv-rc__v { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); white-space: nowrap; }
-.iv-rc__dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
-.iv-rc__score { font-variant-numeric: tabular-nums; color: var(--text-2); }
+/* ② JUDGEMENT — one TagPill per verdict (relation · worth · R-score · count). Pills, not
+   bare coloured words: three verdicts with nothing but whitespace between them is what
+   rendered as "alignsworth itR 7.0". */
+.iv-rc__verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 
-/* ③ ROUTING — its own line: `matches IN-5-S1 · addresses IN-5-H1 · match 92%` is long
+/* ③ LINKAGE — its own line: `matches IN-5-S1 · addresses IN-5-H1 · match 92%` is long
    enough to push every chip after it off the end of a shared row. */
 .iv-rc__route { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: var(--t-xs); }
 .iv-rc__target { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
@@ -11355,23 +11396,32 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 
 .iv-rc__note { font-size: var(--t-xs); line-height: 1.45; color: var(--text-3); }
 
-/* expanded detail — indented to the body edge (lead box + gap), not a magic number */
+/* ⑤ RATIONALE + members — indented to the body edge (lead box + gap), not a magic number.
+   The rationale gets a quiet rule and real padding so a paragraph reads as prose rather
+   than as one more meta line jammed under the pills. */
 .iv-rc__how,
-.iv-rc__members { margin: 8px 0 0 34px; }
-.iv-rc__how { font-size: var(--t-xs); line-height: 1.55; color: var(--text-3); }
+.iv-rc__members { margin: 11px 0 0 34px; }
+.iv-rc__how {
+    font-size: var(--t-xs); line-height: 1.6; color: var(--text-2);
+    border-left: 2px solid var(--hairline);
+    padding: 2px 0 2px 11px;
+    overflow-wrap: anywhere;
+}
 .iv-rc__members { display: flex; flex-direction: column; gap: 5px; }
 .iv-rc__member { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--text-3); }
 .iv-rc__member-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ⑤ ACTIONS — one padded row on the body's left edge, clear of the tiers above */
+/* ⑥ ACTIONS — one padded row on the body's left edge, clear of the tiers above. The hint is
+   pushed to the far edge so the advice can never butt into the buttons. */
 .iv-rc__act {
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-    margin: 10px 0 0 34px; padding-bottom: 12px;
+    margin: 13px 0 0 34px; padding-bottom: 15px;
 }
-.iv-rc__hint { font-size: var(--t-xs); color: var(--text-3); }
+.iv-rc__hint { font-size: var(--t-xs); color: var(--text-3); margin-left: auto; }
 
 @media (max-width: 620px) {
     .iv-rc__how, .iv-rc__members, .iv-rc__act { margin-left: 0; }
+    .iv-rc__hint { margin-left: 0; }
 }
 
 /* ── EVIDENCE METADATA GRID ───────────────────────────────────────────────────
@@ -11732,7 +11782,10 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     color: var(--text-strong);
 }
 
-/* ── Decide → the "Hypothesis alignment" panel a solution row expands ───────────
+/* ── Decide → the panel a solution row EXPANDS ──────────────────────────────────
+   ONE box for both expanders — the hypothesis-alignment panel and the task/proposal
+   review panel — so a row's two drawers open at identical width and inset instead of
+   the review panel bleeding full-bleed while alignment sat inset.
    It is a `.block.block--box` nested INSIDE the solutions `.hyplist`, so two generic
    app.css rules read wrong here:
      · `.block--box > .block__head` (app.css:1108) draws a border-bottom — a divider
@@ -11742,18 +11795,24 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
    Both are overridden ONLY for this panel: `.iv-page` (the initiative root, see
    InitiativesPage.js) + the modifier keeps specificity above the generic (0,2,0) rules
    regardless of stylesheet order, and can never touch another `.block--box`. */
-.iv-page .block--box.iv-dec-alignbox > .block__head {
+.iv-page .block--box.iv-dec-expandbox > .block__head {
     border-bottom: none;
     padding-bottom: 0;
     margin-bottom: 8px;
 }
-.iv-page .block--box.iv-dec-alignbox {
-    margin: 4px 14px 12px;
+.iv-page .block--box.iv-dec-expandbox {
+    /* the top margin is the breathing room between the solution row's divider and this
+       box's own top border — at 4px the two lines read as one thick rule. */
+    margin: 12px 14px 14px;
     background: var(--bg-elev);
 }
 /* the nested list sits flush inside the panel — its own border is the panel's */
-.iv-page .iv-dec-alignbox .hyplist {
+.iv-page .iv-dec-expandbox .hyplist {
     border: 0;
     border-radius: 0;
     background: transparent;
 }
+/* the row's drawer toggles — the chevron points UP while that drawer is the open one, so
+   which of the two (Alignment / proposals) you are looking at is readable from the control */
+.iv-page .hyprow .btn[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.iv-page .hyprow .btn > svg:last-child { transition: transform var(--d1, .15s); }

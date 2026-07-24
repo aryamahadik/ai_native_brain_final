@@ -41,7 +41,10 @@ import {
   FileIconDisplay,
   FileName,
   FileSize,
+  FileTextSheet,
+  fileContentNode,
   getBase64Size,
+  isTextLike,
 } from "@/components/assistant-ui/file";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +65,59 @@ const useAttachmentMeta = () =>
       return { name: a.name, mimeType, size };
     }),
   );
+
+/* The attachment's REAL content for the NON-image chip — the same "show the file, not a type
+   icon" contract the rest of the app gets from <FileThumb>, done entirely client-side because
+   these bytes never touch the server as a file: the composer holds the picked File, a sent
+   message holds the text the attachment adapter inlined (or a base64 file part). A pdf/office
+   has no client-side renderer here, so it returns null and the mime icon stands in. */
+const ATTACHMENT_OPEN = /^<attachment\b[^>]*>\s*\n?/i;
+const ATTACHMENT_CLOSE = /\n?<\/attachment>\s*$/i;
+
+const useAttachmentPreview = () => {
+  const { file, text, data, mimeType, name } = useAuiState(
+    useShallow(
+      (s): { file?: File; text: string; data: string; mimeType: string; name: string } => {
+        const a = s.attachment;
+        const parts = (a.content ?? []) as Array<{ type: string; text?: string; data?: string }>;
+        return {
+          file: a.file,
+          text: parts.find((c) => c.type === "text")?.text ?? "",
+          data: parts.find((c) => c.type === "file")?.data ?? "",
+          mimeType: a.contentType ?? a.file?.type ?? "",
+          name: a.name,
+        };
+      },
+    ),
+  );
+  const [read, setRead] = useState("");
+
+  useEffect(() => {
+    setRead("");
+    if (!file || text || data || !isTextLike(mimeType, name)) return undefined;
+    let alive = true;
+    const fr = new FileReader();
+    fr.onload = () => {
+      if (alive) setRead(String(fr.result ?? "").slice(0, 700));
+    };
+    fr.onerror = () => {};
+    try {
+      fr.readAsText(file.slice(0, 4000)); // only the head — the sheet shows ~40 lines
+    } catch {
+      /* unreadable → mime icon */
+    }
+    return () => {
+      alive = false;
+    };
+  }, [file, text, data, mimeType, name]);
+
+  if (data) return fileContentNode(data, mimeType, name);
+  const t = (text || read)
+    .replace(ATTACHMENT_OPEN, "")
+    .replace(ATTACHMENT_CLOSE, "")
+    .trim();
+  return t ? <FileTextSheet text={t.slice(0, 700)} /> : null;
+};
 
 const useFileSrc = (file: File | undefined) => {
   const [src, setSrc] = useState<string | undefined>(undefined);
@@ -201,9 +257,10 @@ const AttachmentUI: FC = () => {
   );
 
   const meta = useAttachmentMeta();
+  const preview = useAttachmentPreview();
 
-  // NON-IMAGE attachments render as a premium horizontal file chip (mime icon + name +
-  // size), instead of the anonymous grey square; images keep the thumbnail + preview.
+  // NON-IMAGE attachments render as a premium horizontal file chip (the file's own content
+  // when it can render, else the mime icon); images keep the thumbnail + preview dialog.
   if (!isImage) {
     return (
       <div className="aui-attachment-root relative">
@@ -225,7 +282,12 @@ const AttachmentUI: FC = () => {
               <AlertCircleIcon className="size-4" />
             </span>
           ) : (
-            <FileIconDisplay mimeType={meta.mimeType} />
+            <FileIconDisplay
+              mimeType={meta.mimeType}
+              className={preview ? "overflow-hidden" : undefined}
+            >
+              {preview ?? undefined}
+            </FileIconDisplay>
           )}
           <span className="flex min-w-0 flex-col gap-0.5">
             <FileName>{meta.name || typeLabel}</FileName>

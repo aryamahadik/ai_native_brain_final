@@ -142,6 +142,28 @@ def owner_fields():
             "initials": _initials(display), "avatar": u.get("avatar") or ""}
 
 
+# per-task label list caps — a ticket carries a handful of tags, never an unbounded blob.
+MAX_LABELS = 20
+MAX_LABEL_LEN = 40
+
+
+def norm_labels(v):
+    """Sanitise an incoming per-task label list: strings only, whitespace-collapsed, length-capped and
+    de-duplicated (first-seen order kept, so the ticket rail's toggle order survives a round-trip).
+    Deliberately NOT restricted to a fixed vocabulary — the rail's pool is a suggestion list, and a
+    team-specific label typed elsewhere must still persist."""
+    out = []
+    for x in (v if isinstance(v, list) else []):
+        if not isinstance(x, str):
+            continue
+        s = " ".join(x.split())[:MAX_LABEL_LEN]
+        if s and s not in out:
+            out.append(s)
+        if len(out) >= MAX_LABELS:
+            break
+    return out
+
+
 def norm_person(p):
     if not isinstance(p, dict):
         return {}
@@ -370,6 +392,12 @@ def new_task_doc(iid, fields, target=None):
         "priority": fields.get("priority") or "medium",
         "label": fields.get("label") or "",
         "version": fields.get("version") or "",
+        # labels = the PER-TASK tag list the ticket rail edits and the board card renders (`t.labels`).
+        # Distinct from the `label` above, which is the read-only initiative-level cascade mirror.
+        "labels": norm_labels(fields.get("labels")),
+        # priority_overridden = this ticket's priority was set BY HAND, so the initiative cascade
+        # (_cascade in api_routes) must stop re-stamping it. Same opt-out idiom as dev_hours_meta.overridden.
+        "priority_overridden": bool(fields.get("priority_overridden")),
         "reporter": fields.get("reporter") if isinstance(fields.get("reporter"), dict) else owner_fields(),
         "assignee": norm_person(fields.get("assignee")) if fields.get("assignee") else {},
         "dev_hours": _num(fields.get("dev_hours"), 0),

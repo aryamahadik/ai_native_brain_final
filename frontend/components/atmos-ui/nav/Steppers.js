@@ -14,13 +14,22 @@ export function PhaseNav({ phases = [], value, onChange, className = '', ...rest
         const state = p.state || (val === value ? 'active' : '');
         // `done` is orthogonal to the state token: an ACTIVE tab that is also done keeps its
         // --done class (else the "satisfied" check styling is unreachable while viewing it).
-        const cls = ['phasetab', state && `phasetab--${state}`, p.done && state !== 'done' && 'phasetab--done']
+        // `p.current` marks the PIPELINE's live phase independently of `state`, which flips to
+        // `active` the moment that tab is opened — which would otherwise erase the "you are
+        // here" mark exactly when you look at it. Opt-in: a caller that doesn't pass it is
+        // rendered byte-identically to before.
+        const cls = ['phasetab', state && `phasetab--${state}`, p.done && state !== 'done' && 'phasetab--done',
+          p.current && 'phasetab--iscur']
           .filter(Boolean).join(' ');
         return (
           <button key={val} type="button" className={cls}
             aria-current={state === 'active' ? 'page' : undefined}
             onClick={() => onChange && onChange(val)}>
-            <span className="phasetab__i">{p.done ? <Icon name="check" size={10} /> : (p.num ?? i + 1)}</span>
+            {/* `p.icon` (opt-in) gives each phase its OWN glyph — a row of identical ticks
+                says a phase is done but never WHICH phase it is. Without it: number + tick. */}
+            <span className={`phasetab__i${p.icon ? ' phasetab__i--icon' : ''}`}>
+              {p.icon ? <Icon name={p.icon} size={13} /> : p.done ? <Icon name="check" size={10} /> : (p.num ?? i + 1)}
+            </span>
             {p.label}
           </button>
         );

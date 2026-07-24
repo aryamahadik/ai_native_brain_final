@@ -3,7 +3,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import ExpressionPicker from './ExpressionPicker';
 import { searchEmoji } from './emojiData';
-import { Avatar, DocThumb } from './util';
+import { Avatar, DocThumb, QuotedText } from './util';
 import { toast } from '@/lib/notify';
 import Icon from './icons';
 import { IconButton } from '@/components/atmos-ui';
@@ -250,11 +250,21 @@ export default function Composer({
     setUploading(false);
   };
 
+  /* The bar quotes the message you are answering, not just its author. `content` on an E2EE
+     message is ciphertext this component never decrypts, so it is named rather than shown. */
+  const replyQuote = !replyTo ? ''
+    : replyTo.deleted ? 'Original message was deleted'
+      : replyTo.e2ee ? 'Encrypted message'
+        : (replyTo.content || '').replace(/\s+/g, ' ').trim()
+          || ((replyTo.attachments || []).length ? 'Attachment' : '');
+
   return (
     <div className="lc__composer">
       {replyTo && (
-        <div className="row between" style={{ padding: '5px 10px', marginBottom: 4, background: 'var(--fill)', borderRadius: 'var(--r-sm)', fontSize: 'var(--t-xs)' }}>
-          <span className="row gap1"><Icon name="reply" size={14} style={{ transform: 'scaleX(-1)' }} />Replying to <b className="strong">{replyTo.author_name}</b></span>
+        <div className="lc-replybar">
+          <Icon name="reply" size={14} style={{ transform: 'scaleX(-1)', flex: 'none' }} />
+          <span className="lc-replybar__who">Replying to <b className="strong">{replyTo.author_name}</b></span>
+          {replyQuote && <QuotedText text={replyQuote} className="lc-replybar__q" />}
           <IconButton variant="ghost" size="sm" title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
         </div>
       )}
@@ -294,7 +304,7 @@ export default function Composer({
                 <div key={a.id} className={`lc-stage__it${a._pending ? ' lc-stage__it--up' : ''}`} title={a.filename}>
                   {isImg && a.url
                     ? <img className="lc-stage__img" src={a.url} alt={a.filename} />
-                    : <DocThumb att={a} size={34} radius={7} className="lc-stage__img"
+                    : <DocThumb att={a} size={34} radius={7}
                         fallback={<span className="lc-stage__ico"><Icon name="file" size={20} /></span>} />}
                   <span className="lc-stage__name">{a.filename}</span>
                   {!a._pending && (

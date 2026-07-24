@@ -27,9 +27,12 @@
    ============================================================================ */
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Button, Icon, Modal, Select, useToast, useMenu, FileBadge,
+  Button, Icon, Modal, Select, useToast, useMenu,
 } from '@/components/atmos-ui';
 import { createTasks } from '@/lib/actApi';
+import FileThumb from '@/components/common/FileThumb';
+import LocalFileThumb from '@/components/common/LocalFileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
 
 /* ---- flow (task type) atoms — our three flows + the bug pseudo-type --------- */
 const TYPE = {
@@ -116,9 +119,11 @@ export default function CreateTaskModal({
   /* Overview · AI — compose a grounded draft locally (no server call, like the reference). */
   const genOverview = () => patch({ overview: aiOverviewFor({ title: d.title, type: d.type, mode: d.mode }) });
 
-  /* Attachments — real file picker; store lightweight metadata (name/size/ext) on the draft. */
+  /* Attachments — real file picker; store lightweight metadata (name/size/ext) on the draft.
+     `_file` keeps the picked File so the chip can show the file's REAL content before upload;
+     it is draft-local (the create payload never carries `attachments`) and never serialized. */
   const addFiles = (files) => {
-    const next = Array.from(files || []).map((f) => ({ name: f.name, size: f.size, ext: fileExt(f.name) }));
+    const next = Array.from(files || []).map((f) => ({ name: f.name, size: f.size, ext: fileExt(f.name), _file: f }));
     if (next.length) setD((prev) => ({ ...prev, attachments: [...prev.attachments, ...next] }));
   };
   const removeAtt = (i) => setD((prev) => ({ ...prev, attachments: prev.attachments.filter((_, k) => k !== i) }));
@@ -394,7 +399,10 @@ export default function CreateTaskModal({
             <div className="tkt-atts">
               {d.attachments.map((a, i) => (
                 <div key={i} className="tkt-att">
-                  <span style={{ flex: 'none' }}><FileBadge ext={a.ext} size={20} /></span>
+                  {/* the picked file previews ITSELF (image/video frame/text sheet) — nothing
+                      is uploaded yet, so there is no server thumbnail to ask for. */}
+                  {a._file ? <LocalFileThumb file={a._file} size={20} />
+                    : <FileThumb it={toFileItem(a)} size={20} />}
                   <span className="tkt-att__n">{a.name}</span>
                   <span className="tkt-att__m mono">{fmtSize(a.size)}</span>
                   <button type="button" className="tkt-att__x" onClick={() => removeAtt(i)}><Icon name="x" size={11} /></button>

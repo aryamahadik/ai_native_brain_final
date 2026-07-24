@@ -4,6 +4,8 @@ import { Avatar as RealAvatar } from '@/lib/avatars';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import StatusDot from '@/components/StatusDot';
 import { fileUrl } from '@/lib/livechatApi';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
 import Icon from './icons';
 
 // deterministic avatar color from a string id/name
@@ -105,25 +107,63 @@ export function PresenceDot({ status }) {
 }
 
 /* ── DocThumb — the ACTUAL content of a shared document, not a placeholder glyph ──────
-   Renders /api/livechat/files/{aid}/thumbnail (PDF first page, docx/xlsx via LibreOffice,
-   images re-rastered) exactly like the Storage section's tiles. Degrades to `fallback`
-   (an icon / FileBadge the caller supplies) when the server has no preview for the type
-   (zip, unknown binary) or while the file is still uploading. Shared by the message
-   attachment card, the composer's staged strip and the details-rail file list. */
+   A thin live-chat binding of the app-wide <FileThumb>: same real-content contract as the
+   Storage tiles (PDF/office first page, image re-rastered, a text file typeset on a paper
+   sheet), served by /api/livechat/files/{aid}/thumbnail — which reuses storage's ONE
+   renderer. A type with nothing renderable (zip, audio) degrades to FileThumb's own type
+   glyph; `fallback` still overrides it for a caller that wants its own mark. A file that is
+   still UPLOADING has no id on the server yet, so it shows the fallback until it lands.
+   Shared by the message attachment card, the composer's staged strip and the details rail. */
 export function DocThumb({ att, size = 34, radius = 7, fallback = null, className = '' }) {
-  const [broken, setBroken] = React.useState(false);
   const base = att && att.url && String(att.url).startsWith('/api/') ? att.url : '';
-  React.useEffect(() => { setBroken(false); }, [base]);
-  if (!base || broken || att._pending) return fallback;
+  if (!base || att._pending) return fallback;
+  const it = toFileItem(att, { id: att.id || base });
   return (
-    <img
-      className={`lc-docthumb ${className}`}
-      src={fileUrl(`${base}/thumbnail`)}
-      alt={att.filename || ''}
-      loading="lazy"
-      onError={() => setBroken(true)}
-      style={{ width: size, height: size, borderRadius: radius }}
-    />
+    <FileThumb it={it} size={size} radius={radius} className={`lc-docthumb ${className}`.trim()}
+               thumbUrl={() => fileUrl(`${base}/thumbnail`)}
+               mediaUrl={() => fileUrl(base)} />
+  );
+}
+
+/* ── QuotedText — the message you are replying to, on ONE line ────────────────────────
+   A quote is a reference, not the message itself, so it clamps to a single line with an
+   ellipsis and offers "Show more" to read the rest in place. The toggle only appears when the
+   quote ACTUALLY overflows — measured off the clamped box (scrollWidth vs clientWidth), never
+   guessed from a character count, so a short quote never sprouts a pointless control.
+   Shared by the message list's reply reference and the composer's reply bar so both read the same. */
+export function QuotedText({ text, className = '' }) {
+  const ref = React.useRef(null);
+  const [open, setOpen] = React.useState(false);
+  const [over, setOver] = React.useState(false);
+
+  // a new quote starts collapsed again
+  React.useEffect(() => { setOpen(false); }, [text]);
+
+  // Only the CLAMPED box can be measured: expanded, scrollWidth === clientWidth by definition,
+  // so measuring there would drop the toggle and strand the quote open.
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return undefined;
+    const measure = () => setOver(el.scrollWidth - el.clientWidth > 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);   // the rail/composer resizes → re-measure
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, open]);
+
+  return (
+    <span className={`lc-rq${open ? ' lc-rq--open' : ''}${className ? ` ${className}` : ''}`}>
+      <span className="lc-rq__t" ref={ref}>{text}</span>
+      {(over || open) && (
+        // stopPropagation: the reply reference row is itself a jump-to-message button
+        <button type="button" className="lc-rq__more" aria-expanded={open}
+          onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+          onKeyDown={(e) => e.stopPropagation()}>
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </span>
   );
 }
 

@@ -197,6 +197,89 @@ _THUMB_MAX_PIXELS = int(os.environ.get("STORAGE_THUMB_MAX_PIXELS", str(40_000_00
 # image extensions — the fallback when the stored mime is missing/octet-stream (HEIC & typeless
 # drag-drop uploads carry no image/* mime, so file_kind='image' but _make_thumb would skip them).
 _IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff")
+# text-family — a file whose content IS text (txt/md/csv/json/log/code/…). It has no page to
+# rasterize, so we TYPESET its first lines onto a paper sheet ourselves: same "show the real
+# content" contract as the PDF first page. This is what a .json/.csv/.md attachment needs in
+# surfaces that hold BYTES but no extracted text (live chat) — the Storage UI prefers its own
+# cheap client-side sheet off the indexed `preview` and never hits this path.
+_TEXT_EXT = (".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xml",
+             ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env", ".log", ".sql",
+             ".js", ".jsx", ".ts", ".tsx", ".py", ".rb", ".go", ".rs", ".java", ".kt", ".c",
+             ".h", ".cc", ".cpp", ".cs", ".php", ".sh", ".bash", ".zsh", ".css", ".scss",
+             ".html", ".htm", ".svg", ".vue", ".svelte", ".r", ".m", ".pl", ".lua", ".diff", ".patch")
+_TEXT_HEAD_BYTES = 24_000   # only the HEAD is ever read — a 25MB log can't be decoded whole
+_TEXT_SHEET = (496, 640)    # portrait paper, under _THUMB_MAX on the long edge
+_TEXT_MAX_LINES = 40
+_TEXT_MAX_COLS = 300        # a minified 1-line json must not become 25k wrapped rows
+
+
+def _is_text_file(name, mime):
+    n = (name or "").lower()
+    m = (mime or "").split(";", 1)[0].strip().lower()
+    if n.endswith(_TEXT_EXT):
+        return True
+    return (m.startswith("text/")
+            or m in ("application/json", "application/xml", "application/x-ndjson",
+                     "application/javascript", "application/x-yaml", "application/yaml",
+                     "application/sql", "application/x-sh", "image/svg+xml"))
+
+
+def _text_font(px):
+    """A real monospace TrueType at `px`, or PIL's bitmap default. Pillow's default font is a
+    fixed ~11px bitmap that can't be sized, so a truetype is what makes the sheet look typeset."""
+    from PIL import ImageFont
+    for p in ("/System/Library/Fonts/Menlo.ttc",
+              "/System/Library/Fonts/Supplemental/Courier New.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"):
+        try:
+            return ImageFont.truetype(p, px)
+        except Exception:                                        # noqa: BLE001
+            continue
+    try:
+        return ImageFont.load_default()
+    except Exception:                                            # noqa: BLE001
+        return None
+
+
+def _text_thumb(raw, name=""):
+    """Text bytes → a paper-white sheet of the file's REAL first lines (PNG)."""
+    from PIL import Image, ImageDraw
+    txt = raw[:_TEXT_HEAD_BYTES].decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    txt = txt.replace("\t", "    ").replace("�", " ")
+    if not txt.strip():
+        return None
+    w, h = _TEXT_SHEET
+    pad, px, lh = 16, 11, 15
+    font = _text_font(px)
+    if font is None:
+        return None
+    img = Image.new("RGB", (w, h), "#ffffff")
+    d = ImageDraw.Draw(img)
+    # measure once on a wide sample — the font is monospace, so one advance sizes every column
+    try:
+        adv = max(1.0, d.textlength("0" * 20, font=font) / 20.0)
+    except Exception:                                            # noqa: BLE001
+        adv = px * 0.6
+    cols = max(8, int((w - pad * 2) / adv))
+    lines = []
+    for src in txt.split("\n"):
+        src = src[:_TEXT_MAX_COLS]
+        if not src:
+            lines.append("")
+        while src and len(lines) < _TEXT_MAX_LINES:
+            lines.append(src[:cols])
+            src = src[cols:]
+        if len(lines) >= _TEXT_MAX_LINES:
+            break
+    y = pad
+    for ln in lines[:_TEXT_MAX_LINES]:
+        d.text((pad, y), ln, font=font, fill="#3d3a34")
+        y += lh
+    import io
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return ("image/png", buf.getvalue())
 
 
 def _pdf_thumb(pdf_raw):
@@ -287,6 +370,11 @@ def _make_thumb(raw, mime, name="", item_id=""):
             # edges (reds especially) crisp instead of 4:2:0-smearing them.
             img.save(buf, "JPEG", quality=90, optimize=True, subsampling=0)
             return ("image/jpeg", buf.getvalue())
+        # LAST — a text-family file typesets its own first lines. Deliberately after the image
+        # branch so an svg (excluded there by SEC-019) lands here and shows its SOURCE rather
+        # than a badge; we still only ever emit a raster WE encoded.
+        if _is_text_file(name, m):
+            return _text_thumb(raw, name)
     except Exception as e:                                       # noqa: BLE001
         print("[storage] thumbnail failed:", e)
     return None

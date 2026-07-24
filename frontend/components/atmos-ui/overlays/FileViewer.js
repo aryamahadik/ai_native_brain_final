@@ -10,7 +10,8 @@ import { createPortal } from 'react-dom';
 import Icon from '../Icon';
 import Button from '../primitives/Button';
 import IconButton from '../primitives/IconButton';
-import FileBadge from '../primitives/FileBadge';
+import FileThumb from '../../common/FileThumb';
+import { toFileItem } from '../../common/fileRecord';
 import { useAtmos } from '../AtmosProvider';
 
 const TABLE = ['csv', 'xls', 'xlsx'], IMG = ['png', 'jpg', 'jpeg', 'fig'], CODE = ['json', 'md', 'txt'];
@@ -70,7 +71,8 @@ function FileViewerContent({ file = {}, onClose, children, zoom = 1, toast }) {
   return (
     <div className="fileviewer" style={{ zoom }}>
       <div className="fileviewer__bar">
-        <FileBadge ext={ext} size={26} />
+        {/* the title bar leads with the file itself when the caller has a real record */}
+        <FileThumb it={toFileItem(file, { ext, has_content: !!file.id })} size={26} />
         <div className="fileviewer__meta">
           <div className="fileviewer__name">{name}</div>
           <div className="fileviewer__sub">{ext.toUpperCase()}{file.size ? ' · ' + file.size : ''}{file.by ? ' · ' + file.by : ''}</div>

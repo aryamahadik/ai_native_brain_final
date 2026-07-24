@@ -912,9 +912,16 @@ class TaskIn(BaseModel):
     acceptance: str | None = None
     tech: str | None = None
     flow: str | None = None
+    # workflow_id = an EXPLICIT board pick from the ticket's "Workflow · type" row. It binds ahead of
+    # `flow` (workflow_resolve.task_workflow_id rule 1), so it is the real discriminator once set — a
+    # `flow`-only edit on a task already pinned to a workflow would otherwise change nothing visible.
+    workflow_id: str | None = None
     parent_id: str | None = None
     kind: str | None = None
     assignee: dict | None = None
+    reporter: dict | None = None
+    priority: str | None = None
+    labels: list | None = None
     dev_hours: float | None = None
     dev_hours_meta: dict | None = None
     blocked_by: list | None = None

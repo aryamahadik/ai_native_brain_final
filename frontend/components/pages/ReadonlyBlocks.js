@@ -5,6 +5,9 @@
    the real page. Optional `diffStatus(block) → 'same'|'changed'|'removed'` marks each block against the
    live document for a Word-like diff (a left accent bar for changed, muted/struck for removed). */
 
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
+
 // inline markdown → react nodes (**bold**, *italic*, `code`)
 function inline(text) {
   const t = String(text == null ? '' : text);
@@ -55,6 +58,16 @@ export default function ReadonlyBlocks({ blocks, diffStatus }) {
     else if (t === 'callout') node = <div key={i} className="row gap2" style={{ background: 'var(--bg-elev)', padding: 10, borderRadius: 6, fontSize: 'var(--t-sm)' }}><span>{b.icon || '💡'}</span><span>{inline(b.text)}</span></div>;
     else if (t === 'image') node = b.url ? <figure key={i} style={{ margin: '10px 0' }}><img src={b.url} alt={b.caption || ''} style={{ maxWidth: '100%', borderRadius: 6 }} />{b.caption ? <figcaption className="faint" style={{ fontSize: 'var(--t-xs)' }}>{b.caption}</figcaption> : null}</figure> : null;
     else if (t === 'equation') node = <pre key={i} className="mono" style={{ fontSize: 'var(--t-sm)' }}>{b.latex}</pre>;
+    // an attached storage file — read-only, but it still shows the FILE (this block type used
+    // to render nothing at all here, so a page with an attachment looked empty in history)
+    else if (t === 'storage_file') node = b.file_id ? (
+      <div key={i} className="card card--fill row gap2" style={{ margin: '6px 0', padding: 10 }}>
+        <FileThumb it={toFileItem(b, { id: b.file_id, name: b.name || 'File' })} size={30} />
+        <span style={{ fontSize: 'var(--t-sm)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {b.name || 'Attached file'}
+        </span>
+      </div>
+    ) : null;
     else if (t === 'table') {
       node = (
         <div key={i} style={{ overflowX: 'auto', margin: '10px 0' }}>

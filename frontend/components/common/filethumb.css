@@ -39,3 +39,12 @@
   user-select:none;
 }
 .fthumb__glyph{ display:block; }
+
+/* a definite square inside a flex row (list cell / chip) — the host passes `size` */
+.fthumb--fixed{ flex:none; }
+/* SIZE TIERS — the paper sheet must read as a DOCUMENT at 14px and as real prose at 160px,
+   which one font-size can't do. The tier is picked from the `size` prop, never inline. */
+.fthumb--sm .fthumb__doc{ padding:4px 5px; font-size:3.2px; line-height:1.55; }
+.fthumb--xs .fthumb__doc{ padding:2px 2px; font-size:2px;   line-height:1.5; }
+.fthumb--xs .fthumb__play{ width:14px; height:14px; }
+.fthumb--sm .fthumb__play{ width:18px; height:18px; }

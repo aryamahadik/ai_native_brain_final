@@ -68,6 +68,74 @@ function toDataHref(data: string | undefined, mimeType: string | undefined): str
   return `data:${mimeType || "application/octet-stream"};base64,${data}`;
 }
 
+/* ── real-content preview ────────────────────────────────────────────────────
+   An attachment shows the FILE, not a type icon. The bytes are already here
+   (base64 in the message part / an object URL in the composer), so no endpoint
+   is involved: an image renders itself, a text-family file is decoded and
+   typeset on a mini sheet. A pdf/office/archive has no client-side renderer, so
+   it keeps the mime icon — the honest fallback. */
+
+const TEXT_EXT =
+  /\.(txt|md|markdown|csv|tsv|json|jsonl|ndjson|xml|ya?ml|toml|ini|cfg|conf|env|log|sql|jsx?|tsx?|py|rb|go|rs|java|kt|c|h|cc|cpp|cs|php|sh|bash|zsh|css|scss|html?|vue|svelte|diff|patch)$/i;
+
+export function isTextLike(mimeType?: string, filename?: string): boolean {
+  const m = (mimeType || "").split(";")[0]!.trim().toLowerCase();
+  if (m.startsWith("text/")) return true;
+  if (/^application\/(json|xml|x-ndjson|javascript|x-yaml|yaml|sql|x-sh)$/.test(m)) return true;
+  return TEXT_EXT.test(filename || "");
+}
+
+export function isImageLike(mimeType?: string, filename?: string): boolean {
+  const m = (mimeType || "").split(";")[0]!.trim().toLowerCase();
+  if (m === "image/svg+xml" || /\.svg$/i.test(filename || "")) return false; // never render svg as itself
+  return m.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|avif|heic)$/i.test(filename || "");
+}
+
+// base64 → UTF-8 text (atob yields latin-1 bytes; TextDecoder puts them back together)
+export function decodeBase64Text(data: string | undefined, max = 700): string {
+  if (!data) return "";
+  const b64 = data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;
+  try {
+    const bin = atob(b64.slice(0, 4000));
+    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: false }).decode(bytes).slice(0, max);
+  } catch {
+    return "";
+  }
+}
+
+/* the file's own first lines, typeset tiny on a paper sheet — deliberately constant
+   paper-white in both themes, matching the rasterized document thumbnails elsewhere. */
+export const FileTextSheet: FC<{ text: string }> = ({ text }) => (
+  <span
+    aria-hidden="true"
+    className="block size-full overflow-hidden bg-white p-0.75 text-left font-mono text-[2.5px] leading-normal break-all whitespace-pre-wrap text-neutral-700"
+  >
+    {text}
+  </span>
+);
+
+/* the real content for a base64-backed file part, or NULL when the type can't render here.
+   A plain function (not a component) on purpose: the caller has to distinguish "no preview"
+   from "a component that renders nothing", or the tile goes blank instead of showing the icon. */
+export function fileContentNode(
+  data: string | undefined,
+  mimeType?: string,
+  filename?: string,
+): ReactNode | null {
+  if (!data) return null;
+  if (isImageLike(mimeType, filename)) {
+    return (
+      <img src={toDataHref(data, mimeType)} alt="" loading="lazy" className="size-full object-cover" />
+    );
+  }
+  if (isTextLike(mimeType, filename)) {
+    const text = decodeBase64Text(data).trim();
+    if (text) return <FileTextSheet text={text} />;
+  }
+  return null;
+}
+
 /* ── sub-components ──────────────────────────────────────────────────────── */
 
 const fileRootVariants = cva(
@@ -172,9 +240,13 @@ export const FileDownload: FC<{
    props { data, filename, mimeType }. */
 export const File: FileMessagePartComponent = ({ data, filename, mimeType }) => {
   const bytes = getBase64Size(data);
+  // the tile shows the FILE (image / typeset text), and only falls back to the mime icon
+  const preview = fileContentNode(data, mimeType, filename);
   return (
     <FileRoot variant="outline" size="default">
-      <FileIconDisplay mimeType={mimeType} />
+      <FileIconDisplay mimeType={mimeType} className={preview ? "overflow-hidden" : undefined}>
+        {preview ?? undefined}
+      </FileIconDisplay>
       <span className="flex min-w-0 flex-col gap-0.5">
         <FileName>{filename || "file"}</FileName>
         {bytes > 0 && <FileSize bytes={bytes} />}

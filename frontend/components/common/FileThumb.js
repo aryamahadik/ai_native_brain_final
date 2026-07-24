@@ -2,21 +2,25 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    FileThumb — the UNIVERSAL real-content file thumbnail.
 
-   Shows the file's ACTUAL content instead of a type placeholder, for any storage
-   item shape ({id, name, ext, mime, file_kind, has_content, preview}):
+   Shows the file's ACTUAL content instead of a type placeholder, for any file
+   record ({id, name, ext, mime, file_kind, has_content, preview}):
      • image → backend-rendered sRGB raster (/thumbnail — PIL: EXIF-rotated,
        CMYK→RGB converted, LANCZOS downscale; fixes washed-out/colorless photos)
-     • pdf   → backend-rendered first page (PyMuPDF)
+     • pdf/office → backend-rendered first page (PyMuPDF / LibreOffice→PDF)
      • video → the first frame via <video preload="metadata"> + a play badge
-     • text-family (txt/md/csv/json/code…) → a mini paper sheet rendering the
-       file's real extracted text (the `preview` field)
-     • everything else (office/archive/audio/no-bytes) → the FileGlyph type mark
+     • text-family (txt/md/csv/json/code…) → a mini paper sheet: the file's own
+       extracted text when the record carries it (`preview` — free, no request),
+       otherwise the backend typesets the real bytes (/thumbnail text sheet)
+     • everything else (archive/audio/no bytes at all) → the FileGlyph type mark
    A failed thumbnail request degrades to the glyph — never a broken image.
-   Start: Storage (grid, list rows, inspector). Built section-agnostic so any
-   surface holding a storage item can reuse it.
+
+   SECTION-AGNOSTIC: a surface whose files are NOT storage items passes its own
+   `thumbUrl`/`mediaUrl` resolvers (live chat serves /api/livechat/files/{id}/
+   thumbnail) and normalizes its record with `toFileItem` (./fileRecord).
    ──────────────────────────────────────────────────────────────────────────── */
 import { useState } from 'react';
 import { storageDownloadUrl, storageThumbUrl } from '@/lib/storageApi';
+import { isTextFamily } from './fileRecord';
 import './filethumb.css';
 
 // file_kind → tint (shared with the glyph's dog-eared sheet)
@@ -27,7 +31,8 @@ const KIND_TINT = {
 export const kindTint = (k) => KIND_TINT[k] || KIND_TINT.file;
 
 // Premium file-type mark — light-tinted sheet, folded corner, solid extension band.
-// The FALLBACK for types whose content can't render (office/archive/audio/no bytes).
+// The LAST-RESORT fallback for files whose content genuinely can't render (archive/audio,
+// or no bytes and no extracted text anywhere).
 export function FileGlyph({ kind, ext, size = 40 }) {
   const c = kindTint(kind);
   const label = (ext || (kind && kind !== 'file' ? kind : '') || '').slice(0, 4).toUpperCase();
@@ -54,28 +59,43 @@ export function FileGlyph({ kind, ext, size = 40 }) {
 // mirrors storage/extract.py OFFICE_EXTS. A failed render degrades text-sheet → glyph.
 const OFFICE_EXTS = ['doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods'];
 
-export default function FileThumb({ it, className = '', glyphSize = 44 }) {
+// the paper sheet has to read as a DOCUMENT at 14px and as real prose at 160px — one font size
+// can't do both, so the box picks a tier (see filethumb.css) instead of an inline font hack.
+const sizeTier = (px) => (!px ? '' : px < 26 ? ' fthumb--xs' : px < 46 ? ' fthumb--sm' : '');
+
+const defaultThumbUrl = (it) => (it.id ? storageThumbUrl(it.id) : '');
+const defaultMediaUrl = (it) => (it.id ? storageDownloadUrl(it.id, true) : '');
+
+export default function FileThumb({
+  it, className = '', glyphSize = 44, size = 0, radius,
+  thumbUrl = defaultThumbUrl, mediaUrl = defaultMediaUrl, style,
+}) {
   const [err, setErr] = useState(false);
   const mime = (it.mime || '').toLowerCase();
   const kind = it.file_kind || 'file';
   const ext = (it.ext || '').toLowerCase();
+  const tUrl = thumbUrl(it) || '';
 
-  // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the glyph.
-  const isImg = !err && it.has_content && ext !== 'svg' && mime !== 'image/svg+xml'
+  // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the text sheet.
+  const isImg = !err && it.has_content && !!tUrl && ext !== 'svg' && mime !== 'image/svg+xml'
     && (kind === 'image' || mime.startsWith('image/'));
-  const isPdf = !err && it.has_content
+  const isPdf = !err && it.has_content && !!tUrl
     && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || OFFICE_EXTS.includes(ext));
-  const isVid = it.has_content && (kind === 'video' || mime.startsWith('video/'));
+  const isVid = it.has_content && !!mediaUrl(it) && (kind === 'video' || mime.startsWith('video/'));
   const text = (it.preview || '').trim();
+  // an extracted preview is free (no request) and always wins; a record that holds BYTES but no
+  // extracted text (a live-chat attachment) gets the backend's typeset sheet instead.
   const isDoc = !isImg && !isPdf && !isVid && text.length > 0;
-  const media = isImg || isPdf || isVid || isDoc;
+  const isRasterDoc = !err && !isImg && !isPdf && !isVid && !isDoc
+    && it.has_content && !!tUrl && isTextFamily(ext, mime);
+  const media = isImg || isPdf || isVid || isDoc || isRasterDoc;
 
   let body;
-  if (isImg || isPdf) {
+  if (isImg || isPdf || isRasterDoc) {
     body = (
       <img
-        className={`fthumb__img${isPdf ? ' fthumb__img--pdf' : ''}`}
-        src={storageThumbUrl(it.id)}
+        className={`fthumb__img${isImg ? '' : ' fthumb__img--pdf'}`}
+        src={tUrl}
         alt=""
         loading="lazy"
         draggable={false}
@@ -86,7 +106,7 @@ export default function FileThumb({ it, className = '', glyphSize = 44 }) {
     body = (
       <>
         {/* #t=0.001 nudges Safari to actually paint the first frame on metadata load */}
-        <video className="fthumb__vid" src={`${storageDownloadUrl(it.id, true)}#t=0.001`}
+        <video className="fthumb__vid" src={`${mediaUrl(it)}#t=0.001`}
                preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" />
         <span className="fthumb__play" aria-hidden="true">
           <svg viewBox="0 0 12 12" width="10" height="10"><path d="M3 1.8v8.4L10 6z" fill="currentColor" /></svg>
@@ -97,11 +117,18 @@ export default function FileThumb({ it, className = '', glyphSize = 44 }) {
     // the file's REAL text, typeset tiny on a paper sheet (matches the white PDF renders)
     body = <div className="fthumb__doc" aria-hidden="true">{text.slice(0, 420)}</div>;
   } else {
-    body = <FileGlyph kind={kind} ext={ext} size={glyphSize} />;
+    body = <FileGlyph kind={kind} ext={ext} size={size ? Math.round(size * 0.92) : glyphSize} />;
   }
 
+  // `size` gives the box a definite square in a flex row (a list cell, a chip); without it the
+  // wrapper fills whatever box the host already reserved (a grid tile, the inspector hero).
+  const box = size
+    ? { width: size, height: size, borderRadius: radius == null ? Math.max(4, Math.round(size * 0.2)) : radius, ...style }
+    : (radius == null ? style : { borderRadius: radius, ...style });
+
   return (
-    <div className={`fthumb${media ? ' fthumb--media' : ''} ${className}`.trim()} aria-hidden="true">
+    <div className={`fthumb${media ? ' fthumb--media' : ''}${size ? ' fthumb--fixed' : ''}${sizeTier(size)} ${className}`.trim()}
+         style={box} aria-hidden="true">
       {body}
     </div>
   );

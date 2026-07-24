@@ -2218,13 +2218,26 @@ function DhLadder({ stageIdx, complete = false }) {
    Replaces the left rail. One row, three parts, because the destinations are three
    different KINDS of thing and the rail flattened them into one undifferentiated list:
 
-     Overview          a view of the whole record
-     the five phases   a sequential PIPELINE with real progress — a stepper, not a menu
-     Files             the attachments view
+     Overview          a view of the whole record          — left
+     the five phases   a sequential PIPELINE with progress  — dead centre
+     Files · Activity  the attachment/audit views           — hard right
 
-   PhaseNav carries the numbering and the done/current states the rail was faking with
-   "✓" and "•" text badges, so the progress is now legible at a glance instead of being
-   two glyphs in a sidebar. */
+   The three parts are laid out on a 1fr/auto/1fr grid (`.iv-nav--split`), so the
+   pipeline is centred on the ROW rather than on whatever is left over after the
+   Overview button — which is what auto-margins would give. The separators are gone:
+   with the three groups anchored to their own thirds, a hairline between them was
+   drawing a line where the layout already says "different thing".
+
+   Each phase carries its OWN glyph, not a numbered chip: five identical ticks told
+   you a phase was done but never WHICH phase, so the icon did no work. */
+const PHASE_ICONS = {
+  Identify: 'search',   // find the problem
+  Validate: 'target',   // hit the hypothesis (the same glyph an anchored hypothesis uses)
+  Decide:   'flag',     // plant the call on one solution
+  Act:      'bolt',     // ship it
+  Measure:  'chart',    // watch the metric
+};
+
 function InitiativeNav({ tab, onTab, stageIdx, complete }) {
   /* TWO VOCABULARIES, and they are not the same list.
        STAGES  — the DATA stage, lowercase: "identify" … (what `initiative.stage` holds)
@@ -2236,26 +2249,30 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
     value: label,
     label,
     num: i + 1,
+    icon: PHASE_ICONS[label],
     done: complete || i < stageIdx,
+    // GREEN marks exactly one thing: the phase this initiative is actually ON. It is kept
+    // separate from `state` so opening another tab doesn't move (or hide) the marker.
+    current: !complete && i === stageIdx,
     state: tab === label ? 'active' : (complete || i < stageIdx) ? 'done' : i === stageIdx ? 'current' : '',
   }));
   return (
-    <nav className="iv-nav" aria-label="Initiative">
+    <nav className="iv-nav iv-nav--split" aria-label="Initiative">
       <button type="button" className={`iv-nav__view${tab === 'Overview' ? ' is-on' : ''}`}
         aria-current={tab === 'Overview' ? 'page' : undefined} onClick={() => onTab('Overview')}>
         <AtmosIcon name="home" size={14} /><span>Overview</span>
       </button>
-      <span className="iv-nav__sep" aria-hidden="true" />
       <PhaseNav className="iv-nav__phases" phases={phases} value={tab} onChange={onTab} />
-      <span className="iv-nav__sep" aria-hidden="true" />
-      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Files' ? ' is-on' : ''}`} title="Files"
-        aria-current={tab === 'Files' ? 'page' : undefined} onClick={() => onTab('Files')}>
-        <AtmosIcon name="file" size={14} /><span>Files</span>
-      </button>
-      <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Activity' ? ' is-on' : ''}`} title="Activity"
-        aria-current={tab === 'Activity' ? 'page' : undefined} onClick={() => onTab('Activity')}>
-        <AtmosIcon name="activity" size={14} /><span>Activity</span>
-      </button>
+      <span className="iv-nav__aux">
+        <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Files' ? ' is-on' : ''}`} title="Files"
+          aria-current={tab === 'Files' ? 'page' : undefined} onClick={() => onTab('Files')}>
+          <AtmosIcon name="file" size={14} /><span>Files</span>
+        </button>
+        <button type="button" className={`iv-nav__view iv-nav__view--aux${tab === 'Activity' ? ' is-on' : ''}`} title="Activity"
+          aria-current={tab === 'Activity' ? 'page' : undefined} onClick={() => onTab('Activity')}>
+          <AtmosIcon name="activity" size={14} /><span>Activity</span>
+        </button>
+      </span>
     </nav>
   );
 }

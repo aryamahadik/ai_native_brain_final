@@ -16,11 +16,22 @@ import {
 import { fileKind, shortFileName } from '@/lib/chatFiles';
 import { confirmDialog, toast } from '@/lib/notify';
 import {
-  Button, IconButton, FileBadge, Chip, Icon, Spinner, EmptyState,
+  Button, IconButton, Chip, Icon, Spinner, EmptyState,
 } from '@/components/atmos-ui';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
 
 const xs = { fontSize: 'var(--t-xs)' };
 const ENGINE_LABEL = { ppocrv5: 'PP-OCRv5', kreuzberg: 'Kreuzberg', text: 'text' };
+
+/* An initiative file is stored as a Notion-like PAGE — the raw bytes are never written
+   (initiatives/files.py), so there is nothing to rasterize and /thumbnail can only 404.
+   Its REAL content is the extracted text: the `excerpt` on the list shape, the full
+   `blocks[]` once the page is loaded. That text IS the thumbnail (FileThumb's paper sheet). */
+function fileThumbItem(f) {
+  const text = f.excerpt || (f.blocks || []).map((b) => b.text || '').filter(Boolean).join('\n');
+  return toFileItem(f, { has_content: false, preview: text });
+}
 
 function fmtBytes(n) {
   n = Number(n) || 0;
@@ -109,7 +120,6 @@ function NotionPage({ iid, file, onDelete }) {
   const eng = ENGINE_LABEL[(full || file).engine] || (full || file).engine;
   const ap = (full || file).applied || {};
   const fr = (full || file).freshness || {};
-  const ext = (full?.name || file.name || '').split('.').pop();
   return (
     <div className="fade-in" style={{ width: '100%', maxWidth: 'none' }}>
       <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 14 }}>
@@ -119,7 +129,7 @@ function NotionPage({ iid, file, onDelete }) {
       </div>
       <header className="detail-hero">
         <div className="row gap2" style={{ marginBottom: 8 }}>
-          <FileBadge ext={ext} size={34} />
+          <FileThumb it={fileThumbItem(full || file)} size={34} />
           <Chip mono>{fileKind(full?.name || file.name).label}</Chip>
         </div>
         <h1 style={{ fontSize: 22 }}>{full?.name || file.name}</h1>
@@ -158,12 +168,11 @@ function ChangeList({ changes, reason }) {
 
 function FileCard({ f, onOpen, onDelete }) {
   const k = fileKind(f.name);
-  const ext = (f.name || '').split('.').pop();
   return (
     // a div (not <button>) so the nested delete control is valid interactive content
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(f)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(f); } }}>
-      <span className="att-row__lead"><FileBadge ext={ext} size={30} /></span>
+      <span className="att-row__lead"><FileThumb it={fileThumbItem(f)} size={30} /></span>
       <div className="att-row__main">
         <div className="att-row__t">{shortFileName(f.name, 46)}</div>
         <div className="att-row__by">{k.label} · {fmtBytes(f.size_bytes)} · {ENGINE_LABEL[f.engine] || f.engine}</div>

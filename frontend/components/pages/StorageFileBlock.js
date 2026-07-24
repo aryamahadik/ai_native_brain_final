@@ -11,13 +11,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { listStorage, storageDownloadUrl } from '@/lib/storageApi';
 import FileViewer from '../storage/FileViewer';
-import { Icon, IconButton, Button } from '@/components/atmos-ui';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
+import { Button } from '@/components/atmos-ui';
 
-const KIND_TINT = {
-  pdf: '#e8593f', doc: '#3b6fd6', sheet: '#1d9d63', slides: '#e0813a', image: '#9d7fd6',
-  video: '#cf3b6e', audio: '#23b0a0', archive: '#9aa0a8', code: '#5b9bd5', file: '#8a8680',
-};
-const tint = (k) => KIND_TINT[k] || KIND_TINT.file;
 const SRC_LABEL = {
   recording: 'Recording', initiative: 'Initiative', report: 'Report', chat: 'Chat',
   page: 'Page', scrape: 'Web scrape', upload: 'Upload',
@@ -28,18 +25,6 @@ function fmtBytes(n) {
   const u = ['B', 'KB', 'MB', 'GB']; const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
   const v = n / Math.pow(1024, i);
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
-}
-
-function Glyph({ kind, ext, size = 34 }) {
-  const c = tint(kind);
-  return (
-    <span
-      className="row center"
-      style={{ width: size, height: size, borderRadius: 'var(--r-sm)', background: `${c}1c`, color: c, flex: 'none' }}
-    >
-      <Icon name="file" size={Math.round(size * 0.5)} />
-    </span>
-  );
 }
 
 export default function StorageFileBlock({ block, onChange, onNavigate, locked = false }) {
@@ -89,7 +74,8 @@ export default function StorageFileBlock({ block, onChange, onNavigate, locked =
             : items.length === 0 ? <div className="faint" style={{ fontSize: 'var(--t-sm)', padding: '6px 4px' }}>No files yet. Upload one in the Storage section.</div>
               : items.map((it) => (
                 <button type="button" key={it.id} className="menu__item" style={{ height: 'auto', padding: '7px 9px' }} onClick={() => choose(it)}>
-                  <Glyph kind={it.file_kind} ext={it.ext} size={26} />
+                  {/* the picker row IS a storage item — show the file itself, not a type square */}
+                  <FileThumb it={it} size={26} />
                   <span className="col" style={{ minWidth: 0 }}>
                     <span className="menu__item-t" style={{ fontWeight: 500 }}>{it.name}</span>
                     <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{SRC_LABEL[it.source] || it.source}{it.size_bytes ? ` · ${fmtBytes(it.size_bytes)}` : ''}</span>
@@ -103,14 +89,11 @@ export default function StorageFileBlock({ block, onChange, onNavigate, locked =
 
   if (!hasFile && locked) return <div className="card card--fill faint" style={{ margin: '6px 0', padding: 12 }}>No file attached.</div>;
 
-  const item = {
-    id: block.file_id, name: block.name || 'File', mime: block.mime || '', file_kind: block.file_kind || 'file',
-    ext: block.ext || '', source: block.source || '', preview: '', has_content: true,
-  };
+  const item = { ...toFileItem(block, { id: block.file_id, name: block.name || 'File' }), source: block.source || '' };
 
   return (
     <div className="card card--fill row gap2" style={{ margin: '6px 0', padding: 12 }}>
-      <Glyph kind={block.file_kind} ext={block.ext} size={36} />
+      <FileThumb it={item} size={36} />
       <div className="col grow" style={{ minWidth: 0 }}>
         <div className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={block.name}>{block.name || 'Untitled file'}</div>
         <div className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{SRC_LABEL[block.source] || block.source || 'File'}{block.size_bytes ? ` · ${fmtBytes(block.size_bytes)}` : ''}</div>

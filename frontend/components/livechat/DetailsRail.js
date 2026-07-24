@@ -6,12 +6,13 @@ import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import { ChannelImagePicker } from './modals';
 import { listPins, listConversationFiles, fileUrl, updateChannel, updateRoom } from '@/lib/livechatApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { FileBadge, IconButton, Button, Badge, Switch } from '@/components/atmos-ui';
+import { IconButton, Button, Badge, Switch } from '@/components/atmos-ui';
 
 /* Slack-style details rail: collapsible sections over the open conversation.
    Channel → About · Members · Pinned · Shared files. DM → Profile · Pinned · Shared files.
    Group → Members (add people / leave) · Pinned · Shared files. Re-skinned onto atmos-ui:
-   atmos FileBadge (type-colored) / IconButton / Button / Badge; structural lcr-* layout kept. */
+   atmos IconButton / Button / Badge; structural lcr-* layout kept. Every shared file leads with
+   its REAL content (FileThumb via DocThumb), never a type badge. */
 
 const CAT_ORDER = ['Documents', 'Images', 'Video', 'Spreadsheets', 'Design', 'Data', 'Other'];
 function catOf(ext) {
@@ -67,15 +68,15 @@ function FilesSection({ files, onOpenImage }) {
             const url = fileUrl(f.url);
             const isImg = (f.content_type || '').startsWith('image/');
             return (
-              /* EVERY file shows its ACTUAL content: an image shows the image, a document shows
-                 its server-rendered first page (PDF/office via the storage thumbnailer). The
-                 FileBadge survives only as the fallback for types with no renderable preview. */
+              /* EVERY file shows its ACTUAL content: an image shows the image, a document its
+                 server-rendered first page (PDF/office), a text file its typeset first lines.
+                 The generic mark survives only for a type with nothing renderable (zip/audio). */
               <div key={f.id + f.message_id} className="lc-file" title={f.filename}
                 onClick={() => { if (isImg && onOpenImage) onOpenImage(url); else window.open(url, '_blank', 'noopener'); }}>
                 {isImg
                   ? <img className="lc-file__thumb" src={url} alt={f.filename} loading="lazy" />
-                  : <DocThumb att={f} size={30} radius={7} className="lc-file__thumb"
-                      fallback={<FileBadge ext={f._ext} size={26} />} />}
+                  : <DocThumb att={f} size={26} radius={7}
+                      fallback={<span className="lc-file__glyph" style={{ width: 26, height: 26, borderRadius: 7 }}><Icon name="file" size={14} /></span>} />}
                 <div className="lc-file__main">
                   <div className="lc-file__name">{f.filename}</div>
                   <div className="lc-file__meta">{(f.author_name || '').split(' ')[0] || 'Someone'} · {fmtShort(f.created_at)}</div>

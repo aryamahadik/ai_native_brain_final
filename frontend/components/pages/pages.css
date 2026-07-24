@@ -248,6 +248,14 @@
    body · foot) so the title, search box and filter align to a single clean edge. */
 .subnav--pages { width: 248px; --pg-rail-pad: 12px; }
 
+/* NO slide-in for the pages rail. The shared `.subnav` rule (app/styles/app.css) plays
+   `rail-in-left` on every contextual rail; here the tree is the section's primary surface, so it
+   must be there instantly rather than sliding in behind the editor. Two classes deliberately —
+   equal specificity would leave the winner up to stylesheet order, and pages.css is a
+   component-scoped import. `will-change` goes with it: it only existed to hint the transform, and
+   left behind it would make the rail a containing block for any fixed descendant. */
+.subnav.subnav--pages { animation: none; will-change: auto; }
+
 /* minimal top area — quieter head; the trailing "+" button is inset so its icon
    optically lines up with the row edge, while the title keeps the shared left pad */
 .subnav--pages .subnav__head { padding: 0 8px 0 var(--pg-rail-pad); height: 50px; }

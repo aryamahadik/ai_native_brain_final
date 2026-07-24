@@ -41,6 +41,8 @@ import {
 } from './util';
 import { Icon, useMenu, useDatePicker } from '@/components/atmos-ui';
 import { uploadWithProgress, storageDownloadUrl } from '@/lib/storageApi';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
 import { authApi } from '@/lib/authApi';
 import CreateTaskModal from './CreateTaskModal';
 import { openDataFilter, kgSignalIds } from '@/components/initiatives/dataLink';
@@ -782,7 +784,10 @@ function Attachments({ t, attachments, save }) {
           <div className="tkt-atts">
             {attachments.map((a, i) => (
               <div key={a.id || `${a.name}-${i}`} className="tkt-att">
-                <span className="tkt-sub__ic"><Ic k="file" size={16} /></span>
+                {/* the attachment shows its OWN content (image / first page / text sheet); the
+                    id is a real storage item, so the shared thumbnailer serves it. A teammate
+                    without storage.view_all 404s on someone else's upload → glyph, by design. */}
+                <FileThumb it={toFileItem(a)} size={22} />
                 {a.id ? (
                   <a className="tkt-att__n tkt-att__link" href={a.url || storageDownloadUrl(a.id)}
                     target="_blank" rel="noreferrer" title={`Download ${a.name}`}>{a.name}</a>

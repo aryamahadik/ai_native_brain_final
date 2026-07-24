@@ -1,15 +1,21 @@
 'use client';
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import renderMarkdown from './markdown';
 import { emojiByName, QUICK_REACTIONS } from './emojiData';
 import { stickerById } from './stickers';
-import { Avatar, DocThumb, fmtTime, fmtFull, colorFor } from './util';
+import { Avatar, DocThumb, QuotedText, fmtTime, fmtFull, colorFor } from './util';
 import Icon from './icons';
 import ExpressionPicker from './ExpressionPicker';
+import { Button } from '@/components/atmos-ui';
 import { fileUrl } from '@/lib/livechatApi';
 import { safeHref } from '@/lib/safeHref';
 import { toast } from '@/lib/notify';
+
+// the edit box's own chrome (2 × 6px padding + 2 × 1px border, .lc-edit__ta) — added to the
+// measured message height so the TEXT inside the box occupies the same lines it just did
+const EDIT_CHROME = 14;
+const EDIT_MIN = 34;
 
 /* emoji-only message? (item: solo emoji render larger, like Discord's jumbo). True when the text
    is nothing but 1–10 pictographic emoji (+ ZWJ sequences / skin tones / whitespace). */
@@ -59,6 +65,9 @@ export default function MessageItem({
   const [copied, setCopied] = useState(false);
   const actionsRef = useRef(null);
   const reactTriggerRef = useRef(null);
+  const textRef = useRef(null);   // the RENDERED message — measured to seed the edit box
+  const editRef = useRef(null);
+  const seedH = useRef(0);
 
   /* Open the EXPANDED emoji picker anchored directly ABOVE the per-message action bar (falls
      back to below when the row is at the very top of the viewport). Rendered in a PORTAL with
@@ -89,12 +98,36 @@ export default function MessageItem({
   let body = msg.content;
   if (msg.e2ee) body = (decrypted != null) ? decrypted : null;
 
-  const startEdit = () => { setEditVal(msg.content || ''); setEditing(true); };
+  /* The editor opens at the height the RENDERED message occupied — a five-line message must not
+     collapse into a one-row field the moment you click Edit. Measured here, while the message is
+     still on screen (the edit branch replaces it). */
+  const startEdit = () => {
+    const el = textRef.current;
+    seedH.current = el ? Math.round(el.getBoundingClientRect().height) : 0;
+    setEditVal(msg.content || '');
+    setEditing(true);
+  };
   const saveEdit = () => {
     const v = editVal.trim();
     if (v && v !== msg.content) onEdit(msg.id, v);
     setEditing(false);
   };
+
+  // grow with the content — imperative (not a style prop) so a re-render can't stomp the height
+  const growEdit = (el) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(EDIT_MIN, el.scrollHeight)}px`;
+  };
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = editRef.current;
+    if (!el) return;
+    // Open at the message's own height — but never SHORTER than the text needs in this box
+    // (its padding narrows the measure slightly), or the first keystroke would jump the height.
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(EDIT_MIN, seedH.current ? seedH.current + EDIT_CHROME : 0, el.scrollHeight)}px`;
+  }, [editing]);
 
   /* `navigator.clipboard` is unavailable on a non-secure origin and can be permission-denied,
      so the failure is reported rather than silently doing nothing while the tick flashes. */
@@ -181,15 +214,20 @@ export default function MessageItem({
         )}
 
         {editing ? (
-          <div>
-            <textarea className="lc__composer" style={{ padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', width: '100%', resize: 'none', background: 'var(--fill)', color: 'var(--text)', font: 'inherit' }}
-              autoFocus value={editVal} onChange={(e) => setEditVal(e.target.value)}
+          <div className="lc-edit">
+            <textarea className="lc-edit__ta" ref={editRef}
+              autoFocus value={editVal}
+              onChange={(e) => { setEditVal(e.target.value); growEdit(e.target); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(); }
                 if (e.key === 'Escape') setEditing(false);
               }} />
-            <div className="faint mono" style={{ fontSize: 9, marginTop: 3 }}>
-              escape to <a style={{ color: 'var(--accent)', cursor: 'pointer' }} onClick={() => setEditing(false)}>cancel</a> · enter to <a style={{ color: 'var(--accent)', cursor: 'pointer' }} onClick={saveEdit}>save</a>
+            {/* The shortcuts still work — these are the visible way to do the same thing (a
+                keyboard-only affordance is invisible on a touch device). */}
+            <div className="lc-edit__acts">
+              <span className="lc-edit__hint">enter to save · esc to cancel</span>
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+              <Button size="sm" variant="accent" onClick={saveEdit}>Save</Button>
             </div>
           </div>
         ) : msg.deleted ? (
@@ -197,7 +235,7 @@ export default function MessageItem({
         ) : (
           <>
             {(msg.kind === 'text' || msg.content) && body != null && (
-              <div className={`lc__mtext${isEmojiOnly(body) ? ' lc__mtext--jumbo' : ''}`}>
+              <div className={`lc__mtext${isEmojiOnly(body) ? ' lc__mtext--jumbo' : ''}`} ref={textRef}>
                 {highlight ? highlightNodes(body, highlight)
                   : renderMarkdown(body, { userMap, emojiByName, renderAvatar: mentionAvatar,
                                            onMentionClick: onOpenProfile })}
@@ -312,7 +350,7 @@ function ReplyRef({ preview, onJump }) {
         <span style={{ flex: 'none', lineHeight: 0 }}><Avatar name={p.author} id={p.authorId} avatar={p.avatar} seed={p.author} size={16} /></span>
       ) : null}
       {p.author ? <span className="strong" style={{ fontSize: 'var(--t-xs)', flex: 'none' }}>{p.author}</span> : null}
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{p.text || (p.missing ? 'Original message' : 'Replying to a message')}</span>
+      <QuotedText text={p.text || (p.missing ? 'Original message' : 'Replying to a message')} />
     </div>
   );
 }

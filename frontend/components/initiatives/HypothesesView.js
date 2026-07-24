@@ -5,7 +5,7 @@
 // + `.detail-hero` detail, `.chain` mechanism, `.block-card`/`.block--box` sections,
 // the `.ev-block`/`.ev-sec`/`.ev-seg` evidence box, `.corr-item` live correlations,
 // `.hcard`/`.sol-why` solution clusters, and a Gauge + confidence-factors right rail.
-// Tools → BrandLogo · files → FileBadge · one accent (orange) = ready confidence /
+// Tools → BrandLogo · files → FileThumb (their real content) · one accent (orange) = ready confidence /
 // current-phase / the anchored CTA. Scoped under `.atmos-ui`.
 // 2026-07-23: the rail's 2×2 EVIDENCE `.statgrid` became an ⓘ dropdown (InfoPopover), the list
 // row's duplicate score column became one % beside the bar, and clicking an evidence row opens
@@ -33,7 +33,6 @@ import {
   Button,
   Chip,
   BrandLogo,
-  FileBadge,
   Icon,
   EmptyState,
   Skeleton,
@@ -41,6 +40,8 @@ import {
 } from "@/components/atmos-ui";
 import UserAvatar from "@/components/UserAvatar";
 import SectionFilter from "@/components/common/SectionFilter";
+import FileThumb from "@/components/common/FileThumb";
+import { toFileItem } from "@/components/common/fileRecord";
 import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
 import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds, openDataFilter } from "./dataLink";
@@ -148,11 +149,18 @@ function sigToAttached(sig) {
   };
 }
 
+/* An attached FILE shows its real content, not an extension badge. An initiative file keeps no
+   raw bytes (initiatives/files.py) so there is nothing to rasterize — its content IS the
+   extracted text the signal already carries, typeset on FileThumb's paper sheet. */
+function attFileItem(att) {
+  return toFileItem(
+    { name: att.label },
+    { id: "", has_content: false, preview: att.summary || att._sig?.excerpt || att._sig?.why || "" },
+  );
+}
+
 function attLead(att) {
-  if (att.type === "file") {
-    const ext = (att.label.split(".").pop() || "txt").toLowerCase();
-    return <FileBadge ext={ext} size={22} />;
-  }
+  if (att.type === "file") return <FileThumb it={attFileItem(att)} size={22} />;
   const slug =
     /datadog/i.test(att.label)
       ? "datadog"
@@ -352,7 +360,7 @@ function AttRow({ att, onOpen }) {
           ) : null}
           {isFile ? (
             <>
-              <FileBadge ext={(att.label.split(".").pop() || "file").toLowerCase()} size={14} />
+              <FileThumb it={attFileItem(att)} size={14} />
               <span>{att.by}</span>
             </>
           ) : isPage ? (
@@ -1552,9 +1560,8 @@ function HypList({ hyps, onOpen, search = "" }) {
                     </span>
                   </div>
                 </div>
-                <span className="hyprow__chev" aria-hidden="true">
-                  <Icon name="chevRight" size={16} />
-                </span>
+                {/* no trailing chevron — the whole row is the button, and the arrow only
+                    repeated that in the one corner the confidence bar wants the room. */}
               </div>
             );
           })}

@@ -134,7 +134,9 @@ export default function ChatArea({
       const body = (rt.content || '').replace(/\s+/g, ' ').trim();
       text = body || ((rt.attachments && rt.attachments.length) ? 'Attachment' : 'Message');
     }
-    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 160) };
+    // the preview clamps to ONE line in the UI and "Show more" expands it, so the full message
+    // has to travel with it — the old 160-char cut made "more" reveal a truncated quote
+    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 1200) };
   };
 
   let matchCount = 0;
