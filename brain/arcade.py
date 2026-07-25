@@ -139,11 +139,21 @@ def _post(kind, sql, params=None, language="sql", db=None, row_limit=None):
     last_exc = None
     for attempt in range(attempts):
         try:
-            r = _client().post(url, json=body)
+            # Reads get the short timeout; MUTATIONS get HTTP_TIMEOUT_WRITE — a bulk DELETE in
+            # a stage reset can legitimately run for minutes at 500k rows.
+            _to = config.HTTP_TIMEOUT if kind == "query" else getattr(
+                config, "HTTP_TIMEOUT_WRITE", config.HTTP_TIMEOUT)
+            r = _client().post(url, json=body, timeout=_to)
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError,
                 httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError) as e:
             last_exc = e
-            if attempt < config.HTTP_RETRIES - 1:
+            # A READ TIMEOUT on a mutation is NOT a lost connection — the statement may still be
+            # executing server-side. Re-firing an expensive DELETE 6 times just multiplies the
+            # load that caused the timeout (observed: 6 x 30s of futile retries before failing).
+            # Give a timed-out write ONE retry, not the full budget.
+            _is_timeout = isinstance(e, (httpx.ReadTimeout, httpx.WriteTimeout))
+            _budget = 2 if (_is_timeout and kind != "query") else config.HTTP_RETRIES
+            if attempt < _budget - 1:
                 time.sleep(_backoff(attempt))
                 continue
             break

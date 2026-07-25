@@ -20,7 +20,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import (arcade, schema, stage0_drift, stage1_exact, stage1_minhash_tight,
+from . import (arcade, schema, stopflag, stage0_drift, stage1_exact, stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
                stage2_scrape_scope, stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
                stage4_topics, stage3b_edges)
@@ -75,6 +75,16 @@ def _reset():
     """Wipe derived tables + clear cascade markers. Keeps integration_raw payloads
     and all connection/config tables."""
     schema.ensure_schema()   # G1: guarantee all write-path types/indexes exist (no-op if present)
+    # G2: a STALE index makes a stage's reset match ZERO rows and then time out — this is what
+    # failed a real production run at §2.S. Detect + rebuild before any stage runs. Cheap, safe
+    # (an index is derived data), and skippable with BRAIN_INDEX_REPAIR=0.
+    try:
+        _ix = schema.repair_stale_indexes()
+        if _ix.get("stale"):
+            print(f"[run_all] repaired {_ix.get('repaired')} stale index(es) of "
+                  f"{_ix.get('checked')} checked", flush=True)
+    except Exception as _e:
+        print(f"[run_all] index repair skipped ({type(_e).__name__}: {_e})", flush=True)
     arcade.command("DELETE FROM signal_dedup_index")
     arcade.command("DELETE FROM signal_clean")
     try:
@@ -170,14 +180,15 @@ _STOP = False
 
 
 def _stop_requested():
-    """True if a force-stop was requested (the SIGTERM handler flag OR the DB control column)."""
+    """True if a force-stop was requested (the SIGTERM handler flag OR the DB control column).
+
+    Delegates to the SHARED, throttled flag so that a stop observed here is also visible to every
+    long-running inner loop (brain/stopflag) — previously the two were separate and only this
+    between-stages check existed."""
     if _STOP:
+        stopflag.request_stop("signal")
         return True
-    try:
-        r = arcade.query("SELECT stop FROM brain_status WHERE id = 'current'")
-        return bool(r and r[0].get("stop"))
-    except Exception:
-        return False
+    return stopflag.check(force=True)
 
 
 def _install_stop_handler():
@@ -186,6 +197,9 @@ def _install_stop_handler():
     def _on_term(signum, frame):
         global _STOP
         _STOP = True   # let the between-stages / in-stage checks unwind to a clean 'stopped' flush
+        # Latch the SHARED flag too, so long stages polling it (drain loops, model loops) bail at
+        # their next checkpoint instead of running to completion first.
+        stopflag.request_stop("signal")
     for _sig in (signal.SIGTERM, signal.SIGINT):
         try:
             signal.signal(_sig, _on_term)
@@ -219,6 +233,7 @@ def run_all():
     _install_stop_handler()
     # Warm the heavy encoders in the background so their load overlaps the model-free early stages.
     _prewarm_models()
+    stopflag.reset()   # a stale latch from a prior in-process run must not halt this one
     # clear any stale stop flag from a prior run so this fresh run isn't halted immediately
     try:
         arcade.command("UPDATE brain_status SET stop = false UPSERT WHERE id = 'current'")

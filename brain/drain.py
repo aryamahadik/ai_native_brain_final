@@ -32,7 +32,7 @@ Two guards make this safe rather than merely shorter:
 
 Knob: BRAIN_BATCH_ROWS (config.BATCH_ROWS).
 """
-from . import config
+from . import config, stopflag
 
 
 def merge_stats(acc, new):
@@ -71,6 +71,16 @@ def drain(fetch, process, *, remaining=None, batch_rows=None, label="stage",
     prev_remaining = None
 
     while True:
+        # STOP between batches. Before this, "Stop" could not interrupt a running stage at all —
+        # it was only honored at STAGE boundaries, and §2.T alone runs ~46 min on the production
+        # VPS. A batch boundary is the right checkpoint: the batch that just committed is durable,
+        # and everything left simply stays pending for the next run (watermark-driven, idempotent).
+        if stopflag.check():
+            stats["stopped"] = True
+            if verbose:
+                print(f"[drain] {label}: STOP requested — halting after {n_batches} batch(es); "
+                      f"remaining work stays pending.", flush=True)
+            break
         rows = fetch(batch, first)
         if not rows:
             break

@@ -1607,6 +1607,37 @@ and the string is **2× LONGER**, because rounding float32 then widening to floa
 the digits. GOTCHA caught in review: `vecio.decode` returns an **ndarray**, so `if not e` raises
 "truth value of an array is ambiguous" — every call site must use `is None`.
 
+**⑨ THE ACTUAL SPEED FIX — CACHE EVERY DETERMINISTIC MODEL OUTPUT (and make the build
+REPRODUCIBLE).** After the DB pathology was gone, a profile showed the remaining cost IS the
+models: EmbeddingGemma runs **82 texts/s on MPS, 50/s on CPU** (6 threads, batch 16 — MEASURED,
+and 16 beat 32 and 64, so `EMBED_BATCH_CPU`=16), while serialization was only 1/57th of it. But
+every one of those outputs is a PURE FUNCTION of its input, and `integration_raw` is immutable —
+so a rebuild recomputed ~13,000 embeddings, every GLiNER2 extraction and every NLI score that it
+already had. Two SQLite caches (`brain/embed_cache.py` for vectors, `brain/model_cache.py` for
+GLiNER2/NLI outputs) key on (model, prompt/types/thresholds, dim, text) so a model or threshold
+change MISSES rather than returning stale answers. `embedder.embed` also de-duplicates its input
+first, so repeated identical text costs one encode. **MEASURED warm-vs-cold: embeddings 991x
+(byte-identical), GLiNER2 8528x (identical entities+triples), NLI 819x (max delta 0.0).**
+
+**THE DRIFT THIS EXPOSED — and the root cause of the pipeline's long-standing irreproducibility.**
+Once the models were cached, a cold-vs-rebuild comparison showed `kg_edges` still changing on
+IDENTICAL input (4829 vs 4806) — and it did so **with the caches DISABLED too**, so it was not a
+caching artifact. Root cause: **`signal_clean.signal_id` was `uuid.uuid4()`, regenerated on every
+run.** Stage 3 builds SHARED_ENTITY pairs from `sorted(signal_ids)` and then TRUNCATES at
+`KG_SHARED_ENTITY_MAX_FANOUT`, so sorting freshly-random ids re-ordered the list and cut a
+DIFFERENT subset every rebuild. Fixed with `uuid5(_SIGNAL_NS, raw_id)` — stable, unique, no
+migration (signal_clean is dropped and rebuilt anyway). Also fixed: `stage2_er` claimed in its
+docstring that "mentions are processed in stable order" but **never sorted them** — raw DB row
+order from two un-ORDERed queries, and mention order decides which node wins a merge. Now sorted
+on content-derived, run-stable fields.
+**RESULT (MEASURED, 1,086-row corpus, full 17-stage `run_all` twice on identical data):**
+cold **416.9s** -> rebuild **21.5s = 19.4x faster**, and ALL SEVEN graph metrics IDENTICAL
+(signal_clean 1078, triples 5868, verified 4603, entities 1189, kg_nodes 2282, kg_edges 4840,
+facts 2509). **The build is now reproducible, which it never was** — the project previously
+documented run-to-run swings as unavoidable MPS nondeterminism (§0l); the dominant cause was
+actually a random UUID. Knobs: `BRAIN_EMBED_CACHE` / `BRAIN_MODEL_CACHE` (0 disables),
+`*_CACHE_PATH`, `*_CACHE_MAX_MB`. Clear with `python3 -m brain.embed_cache --clear`.
+
 **VERIFICATION — `python3 -m tools.verify_all [--full]`**, 11 gates, all passing: transport cap · retry
 classification · `_normalize_vec` · `_VecIndex` · vector codec · minhash equivalence · Gate A index
 safety · kg_edges query equivalence · `_entity_contexts` · Gate B drain equivalence · NLI encoding. Plus

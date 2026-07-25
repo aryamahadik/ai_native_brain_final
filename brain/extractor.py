@@ -13,7 +13,7 @@ grounded — the model can only emit sanctioned types/predicates.
 """
 import json
 
-from . import config, model_cache
+from . import config, model_cache, stopflag
 from .embedder import MODEL_LOAD_LOCK, _apply_thread_budget  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _model = None
@@ -121,6 +121,16 @@ def extract_many(texts, batch_size=None):
     nonempty.sort(key=lambda it: len(it[1]))
 
     for k in range(0, len(nonempty), bs):
+        # STOP checkpoint. §2.T is the pipeline's longest stage (~46 min for 5,481 texts on the
+        # production VPS), and one drain batch is up to BATCH_ROWS texts — so a between-batches
+        # check alone still leaves "Stop" unresponsive for a long time. Checking per chunk gives
+        # ~64-text granularity. Whatever has been extracted so far is already buffered/committed
+        # by the caller, and unprocessed signals keep t_entities_extracted NULL, so the next run
+        # resumes exactly here.
+        if stopflag.check():
+            print(f"[extractor] STOP requested — halting after {k} of {len(nonempty)} texts.",
+                  flush=True)
+            break
         chunk = nonempty[k:k + bs]
         sub = [t for _, t in chunk]
         try:

@@ -61,3 +61,9 @@ arcade_migrate.tar.gz
 
 # LiveKit config carries the API secret — never commit (use deploy/livekit.yaml.example as the template)
 deploy/livekit.yaml
+
+# Database backups produced by tools/ship_kg.py — HUNDREDS of MB each. One of these
+# (272 MB) was accidentally committed on 2026-07-25 and made `git push` upload 134 MB.
+# The tool now writes outside the repo by default; this is the belt-and-braces guard.
+kg_backups/
+*-backup-*.zip

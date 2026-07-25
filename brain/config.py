@@ -19,7 +19,13 @@ load_dotenv(ROOT / ".env")
 ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("BRAIN_DB", "atmos_kg")
 ARCADE_AUTH = get_arcade_auth()
-HTTP_TIMEOUT = 30.0
+HTTP_TIMEOUT = float(os.environ.get("ARCADE_HTTP_TIMEOUT", "30"))
+# Mutations get a MUCH longer budget than reads. A stage reset like
+# "DELETE FROM candidate_triples WHERE lane='S' OR lane='H-header'" removes tens of thousands of
+# rows in ONE statement; at 500k signals that legitimately takes minutes, and the 30s read
+# timeout turned it into a hard pipeline failure ("ArcadeDB unreachable after 6 attempts") —
+# made worse because each retry re-ran the same expensive statement.
+HTTP_TIMEOUT_WRITE = float(os.environ.get("ARCADE_HTTP_TIMEOUT_WRITE", "600"))
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 

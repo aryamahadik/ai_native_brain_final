@@ -174,8 +174,87 @@ def ensure_schema():
     return stats
 
 
+def repair_stale_indexes(verbose=True):
+    """DROP+CREATE any index whose counts disagree with a full scan.
+
+    WHY THIS RUNS BEFORE EVERY BUILD: a stale ArcadeDB index returns WRONG counts for the
+    columns it covers while a GROUP BY returns the truth, and nothing errors. MEASURED on the
+    live DB (2026-07-25): `candidate_triples.lane` reported 0 rows for lane='S' when there were
+    7,139 — which made `stage2_s.reset()`'s "DELETE ... WHERE lane='S' OR lane='H-header'" match
+    nothing, then time out, and fail the entire pipeline at §2.S with a misleading
+    "ArcadeDB unreachable" error. Four MORE stale indexes were found on the same database
+    (candidate_triples.predicate/object_type, signal_dedup_index.integration/stream), and every
+    affected column had DUPLICATE indexes — an auto-named leftover beside the declared one.
+    This is the second time the project has hit this class of bug (CLAUDE.md records it on
+    kg_nodes), so it is now detected and repaired automatically instead of debugged again.
+
+    Cheap: only the columns a stage RESETS or FILTERS on, and only their top few values.
+    Safe: an index is derived data — rebuilding it cannot change a row.
+    Knob: BRAIN_INDEX_REPAIR=0 to skip.
+    """
+    import os
+    if os.environ.get("BRAIN_INDEX_REPAIR", "1") in ("0", "false", ""):
+        return {"skipped": True}
+    # Only what actually breaks a run if wrong — keep this list tight so the check stays cheap.
+    watch = (("candidate_triples", "lane"), ("candidate_triples", "status"),
+             ("signal_clean", "route"), ("integration_raw", "pipeline_status"),
+             ("signal_dedup_index", "integration"), ("signal_dedup_index", "stream"))
+    stats = {"checked": 0, "stale": 0, "repaired": 0}
+    for table, col in watch:
+        try:
+            truth = {r.get(col): r.get("c") for r in arcade.query(
+                f"SELECT {col}, count(*) as c FROM {table} GROUP BY {col}")}
+        except Exception:
+            continue
+        truth = {k: v for k, v in truth.items() if k is not None}
+        if not truth:
+            continue
+        stats["checked"] += 1
+        bad = False
+        for val, n in sorted(truth.items(), key=lambda kv: -(kv[1] or 0))[:4]:
+            try:
+                got = arcade.query(f"SELECT count(*) as c FROM {table} WHERE {col} = :v",
+                                   {"v": val})[0]["c"]
+            except Exception:
+                continue
+            if got != n:
+                bad = True
+                break
+        if not bad:
+            continue
+        stats["stale"] += 1
+        if verbose:
+            print(f"[schema] STALE INDEX {table}.{col} — rebuilding", flush=True)
+        names = []
+        try:
+            for r in arcade.query("SELECT FROM schema:indexes"):   # `unique` is a reserved word
+                if r.get("typeName") != table:
+                    continue
+                cols = []
+                for p in (r.get("properties") or []):
+                    cols += [str(x) for x in p] if isinstance(p, list) else [str(p)]
+                if cols == [col] and r.get("name"):
+                    names.append(r["name"])
+        except Exception:
+            pass
+        for n in names:
+            try:
+                arcade.command(f"DROP INDEX `{n}`")
+            except Exception:
+                pass
+        try:
+            arcade.command(f"CREATE INDEX IF NOT EXISTS ON {table} ({col}) NOTUNIQUE")
+            stats["repaired"] += 1
+        except Exception:
+            stats["errors"] = stats.get("errors", 0) + 1
+    return stats
+
+
 def main():
     import sys
+    if "--repair" in sys.argv:
+        print("repair_stale_indexes:", repair_stale_indexes())
+        return
     if "--check" in sys.argv:
         mt, mi = _missing()
         print("missing types       :", mt or "(none)")

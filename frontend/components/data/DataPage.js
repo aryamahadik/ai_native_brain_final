@@ -137,6 +137,16 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   const [page, setPage] = useState(1);
   const [scrapeTarget, setScrapeTarget] = useState('');
 
+  // Derived filter state. Declared HERE, immediately after the state it reads, because the row
+  // fetch effect below both reads `anyFilterActive` in its body and lists it as a dependency.
+  // `const` is block-scoped and hoisted into the temporal dead zone, so declaring it further down
+  // the component threw "Cannot access 'anyFilterActive' before initialization" the moment the
+  // Data section mounted — the effect ran before the declaration was evaluated.
+  const pmActiveCount = Object.values(pmFilters).reduce((s, arr) => s + (arr?.length || 0), 0);
+  // any narrowing at all — so the fetch effect never mistakes a FILTERED total for the corpus
+  // shrinking and kicks off a pointless facets refresh on every filter click.
+  const anyFilterActive = pmActiveCount > 0 || !!scopeFilters || !!searchQ || nodeIds.length > 0;
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   // "Max nodes" for the graph. mode='all' draws the whole corpus (backend GRAPH_MAX_NODES is the
@@ -293,10 +303,8 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     [pmFilters.entityType, scopeFilters],
   );
 
-  const pmActiveCount = Object.values(pmFilters).reduce((s, arr) => s + (arr?.length || 0), 0);
-  // any narrowing at all — so the fetch effect never mistakes a FILTERED total for the corpus
-  // shrinking and kicks off a pointless facets refresh on every filter click.
-  const anyFilterActive = pmActiveCount > 0 || !!scopeFilters || !!searchQ || nodeIds.length > 0;
+  // (pmActiveCount / anyFilterActive are declared near the top, beside the state they derive from —
+  // the row-fetch effect above needs them before this point.)
   // A page number only means something for ONE filter set. Changing the filters (or the sort, or
   // the search) must land the user on page 1, or they see "no rows" simply because page 7 of the
   // old result set doesn't exist in the new one.
