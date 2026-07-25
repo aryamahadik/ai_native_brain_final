@@ -472,14 +472,35 @@ def _linkify_citations(result):
 
 
 def _linkify_citations_inner(result, answer, chain):
+    # D2 — resolve from `ref_to_id` FIRST: the COMPLETE, closed-vocabulary F#/E# -> node_id map
+    # `build_evidence_pack` built for this run (every id in it was already resolved from a real
+    # survivor/telemetry-sample node — I10 is preserved, not widened). `evidence_chain` only ever
+    # carried the WINNING hypothesis's own cited path, so a narrative citation that supported a
+    # different (or no) hypothesis had no entry there and rendered as a dead "([1])" beside a live
+    # "([4](kg://node/...))" — the exact half-linked defect this fixes. `evidence_chain` still
+    # supplies the human-readable CLAIM text (ref_to_id carries ids only) and remains the sole
+    # source of node ids for any older/fallback result shape that never ran build_evidence_pack.
     by_ref = {}
+    ref_to_id = result.get("ref_to_id")
+    if isinstance(ref_to_id, dict):
+        for raw_ref, nid in ref_to_id.items():
+            ref = str(raw_ref or "").strip().upper()
+            if ref and nid:
+                by_ref[ref] = (str(nid), "")
     for e in (chain if isinstance(chain, list) else []):
         if not isinstance(e, dict):
             continue
         ref, nid = str(e.get("cite") or "").strip().upper(), e.get("node_id")
-        if not ref or not nid:
+        if not ref:
             continue
-        by_ref[ref] = (str(nid), re.sub(r"\s+", " ", str(e.get("claim") or "")).strip())
+        claim = re.sub(r"\s+", " ", str(e.get("claim") or "")).strip()
+        existing = by_ref.get(ref)
+        if existing:
+            # ref_to_id already resolved the id (authoritative) — only fill in the claim text.
+            if not existing[1] and claim:
+                by_ref[ref] = (existing[0], claim)
+        elif nid:
+            by_ref[ref] = (str(nid), claim)
 
     numbers, ordered = {}, []
 

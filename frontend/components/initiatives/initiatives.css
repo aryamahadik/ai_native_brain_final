@@ -2195,6 +2195,13 @@ html[data-theme="dark"] .iv-pill--rose {
     margin-bottom: var(--s4);
     overflow: hidden;
 }
+/* D1 — background-build banner (InitiativesPage.js `BuildStatusBanner`). Sits between the
+   compact phase-nav row and the identity card; `.banner`/`.banner--accent`/`.banner--danger`
+   (app/styles/additions.css) do the real styling — this only settles it into the detail
+   column's vertical rhythm (siblings here carry their own bottom margin, not a parent gap). */
+.iv-build-banner { flex: none; margin: 0 0 var(--s4); }
+.iv-build-banner .banner__i.spin { flex: none; }
+
 .iv-dh { padding: 0; border: 0; margin: 0; }
 .iv-dh-top {
     display: flex;

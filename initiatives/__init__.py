@@ -3,9 +3,16 @@
 Thin re-export of initiatives.store (matches the products / activity package style).
 """
 from .store import (  # noqa: F401
-    TYPES, CATEGORIES, IMPACTS, STAGES, CONFIDENCE,
+    TYPES, CATEGORIES, IMPACTS, STAGES, CONFIDENCE, BUILD_STATUSES,
     ensure_schema,
     create_from_investigation,
+    create_pending,
+    set_build_status,
+    get_build_status,
+    request_build_cancel,
+    mark_build_cancelled,
+    fail_build,
+    finish_build,
     derive_identify,
     list_initiatives,
     list_with_counts,

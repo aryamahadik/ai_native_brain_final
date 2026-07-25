@@ -82,6 +82,14 @@ def _norm_stage(s):
 CONFIDENCE = ("none", "low", "medium", "high")
 _CONF_PCT = {"high": 85, "medium": 65, "low": 45, "none": 30}
 
+# D1: background-build lifecycle for an investigation-shaped 'Generate initiative'. A row is born
+# 'pending'/'running' the instant it's inserted (create_pending) and only its build_status/build_step/
+# build_error move until the heavy derivation lands atomically (finish_build → 'ready'). A MANUAL
+# creation (server._is_manual_creation) skips this machinery entirely — its row has no build_status
+# field at all, and _shape() reads that as 'ready' (see the fallback below), so it is indistinguishable
+# from an already-finished build to every reader.
+BUILD_STATUSES = ("pending", "running", "ready", "failed", "cancelled")
+
 # Lifecycle is intentionally separate from the five-stage working flow.  `stage` answers where a team is working
 # (Identify → Validate → Decide → Act → Measure); `lifecycle_status` answers the outcome state a portfolio needs to
 # see (in progress → tracking → shipped/rolled back).  Keeping both prevents a shipped initiative from losing its
@@ -583,6 +591,15 @@ def _shape(r, detail=False, target=None):
         "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
         "created_at": r.get("created_at"),
         "updated_at": r.get("updated_at"),
+        # D1: background-build lifecycle (see BUILD_STATUSES). A legacy/manual row has no stored
+        # build_status at all — it was always built synchronously and fully populated, so the honest
+        # read is 'ready', exactly like a completed background build. The UI polls these fields
+        # instead of the create request, so a build survives navigation away and back.
+        "build_status": r.get("build_status") or "ready",
+        "build_step": r.get("build_step") or "",
+        "build_error": r.get("build_error") or "",
+        "build_started_at": r.get("build_started_at"),
+        "build_finished_at": r.get("build_finished_at"),
     }
     # a LEAN report flag + meta so the Reports list can filter/render rows without pulling the
     # full (heavy) report spec — the spec rides only on the DETAIL read below.
@@ -733,6 +750,236 @@ def create_from_investigation(payload, target=None):
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
     return _shape(doc, detail=True)
+
+
+# ── D1: background-build lifecycle for an investigation-shaped 'Generate initiative' ──────────────
+# create_pending() is the FAST synchronous half (deterministic fields only, no LLM/clustering) —
+# server.create_initiative_ep persists this and returns immediately. finish_build() is the single
+# atomic write the background worker makes once ALL the heavy derivation (title/problem-statement/
+# clusters/validate/solutions/hypotheses) is ready — so a client reading the row mid-build only ever
+# sees the row it started with (empty heavy fields, build_status='running') or the COMPLETE result,
+# never something in between. request_build_cancel()/mark_build_cancelled() are the cooperative-cancel
+# pair: the endpoint flips 'cancelling', the worker notices it at its next checkpoint and finalizes
+# 'cancelled'; finish_build() itself refuses to overwrite a 'cancelling'/'cancelled' row with 'ready' —
+# that guard is what makes cancellation correct even if a worker's own checkpoint races the request.
+def create_pending(payload, target=None):
+    """FAST path for a non-manual 'Generate initiative': persist a new row IMMEDIATELY with every
+    field `_derive` can compute WITHOUT an LLM call or clustering (name/kind/category/impact/
+    confidence/tc/snapshot — identical math to create_from_investigation), owner/reporter/source, and
+    build_status='running'. Every HEAVY field (problem_statement/clusters/validate/hypotheses_src/
+    solutions_src/signals_list/source_mix/event_signal_ids/tracking_metric/external_signals) starts
+    EMPTY — finish_build() is the only thing that ever populates them, atomically. Returns the
+    DETAIL-shaped row (server.py hands its id straight to the background worker)."""
+    target = ensure_schema(target)
+    result = payload.get("result") or {}
+    product_id, product_name = _product_name((payload.get("product_id") or "").strip() or None, target)
+    d = _derive(result)
+    name = (payload.get("name") or "").strip()[:160] or d["name"]
+    now = _now()
+    doc = {
+        "id": f"in_{uuid.uuid4().hex[:12]}",
+        "human_id": f"IN-{next_seq('initiative', target)}",
+        "workspace_id": _active_workspace_id(),
+        "product_id": product_id,
+        "product_name": product_name,
+        "name": name,
+        "kind": d["kind"],
+        "category": d["category"],
+        "impact": d["impact"],
+        "stage": d["stage"],
+        "lifecycle_status": "in_progress",
+        "signals": d["signals"],                 # corrected to the exact Identify count by finish_build
+        "confidence": d["confidence"],
+        "confidence_pct": d["confidence_pct"],
+        "tc": d["tc"],                            # tc.i corrected by finish_build once real signals exist
+        "reporter": _owner_fields(),
+        "owner": _owner_fields(),
+        "archived": False,
+        "source": {
+            "thread_id": (payload.get("thread_id") or "")[:120],
+            "message_id": (payload.get("message_id") or "")[:120],
+            "query": (result.get("query") or "")[:400],
+        },
+        "snapshot": d["snapshot"],
+        "problem_statement": {},
+        "clusters": [],
+        "validate": {"graph": {}, "confidence": {}},
+        "hypotheses_src": [],
+        "primary_hyp_id": "",
+        "hypotheses": [],
+        "hypotheses_v": 0,
+        "hyp_polish": {},
+        "solutions_src": [],
+        "solutions": [],
+        "solutions_v": 0,
+        "solutions_polish": {},
+        "current_solution_id": "",
+        "corr_backfill_v": 1,
+        "signals_list": [],
+        "source_mix": [],
+        "signals_total": 0,
+        "event_signal_ids": [],
+        "tracking_metric": {},
+        "external_signals": {},
+        "measure": {},
+        "created_at": now,
+        "updated_at": now,
+        "build_status": "running",
+        "build_step": "Queued",
+        "build_error": "",
+        "build_started_at": now,
+        "build_finished_at": None,
+    }
+    _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
+    return _shape(doc, detail=True)
+
+
+def set_build_status(iid, status, step=None, error=None, target=None):
+    """Lightweight progress ping the background worker makes between stages (build_status/build_step
+    only — never the heavy fields). Best-effort; never raises into the worker. Not lock-protected (it
+    only ever moves 'pending'/'running' → 'running', which finish_build's terminal guard makes safe
+    even under a race with a cancel request — see the module note above)."""
+    target = ensure_schema(target)
+    status = status if status in BUILD_STATUSES else "running"
+    sets, params = ["build_status=:pbs", "updated_at=:pup"], {"id": iid, "pbs": status, "pup": _now()}
+    if step is not None:
+        sets.append("build_step=:pbstep"); params["pbstep"] = str(step)[:160]
+    if error is not None:
+        sets.append("build_error=:pberr"); params["pberr"] = str(error)[:2000]
+    try:
+        _arcade(f"UPDATE {_TYPE} SET {', '.join(sets)} WHERE id=:id", params, target, kind="command")
+        return True
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] set_build_status failed:", e)
+        return False
+
+
+def get_build_status(iid, target=None):
+    """Cheap read of just the build-lifecycle columns — the worker's cooperative-cancel check between
+    stages, without re-shaping the whole detail row each time. {} on failure/not-found (never raises)."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT build_status, build_step FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": iid}, target)
+        return rows[0] if rows else {}
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] get_build_status failed:", e)
+        return {}
+
+
+def request_build_cancel(iid, target=None):
+    """User clicked Cancel on an in-flight build. Cooperative: flips build_status → 'cancelling' ONLY
+    while a build is genuinely in flight ('pending'/'running'); the worker notices at its next
+    checkpoint and finalizes to 'cancelled' via mark_build_cancelled(). Lock-protected read-then-write
+    so this can never race finish_build()'s own terminal write (see the module note above). Returns
+    the fresh DETAIL row, or None when there's nothing in-flight to cancel (already ready/failed/
+    cancelled, or the id doesn't exist) — the caller should treat None as 'no-op, not an error'."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing or existing.get("build_status") not in ("pending", "running"):
+            return None
+        try:
+            _arcade(f"UPDATE {_TYPE} SET build_status=:pbs, build_step=:pbstep, updated_at=:pup WHERE id=:id",
+                    {"pbs": "cancelling", "pbstep": "Cancelling…", "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] request_build_cancel failed:", e)
+            return None
+    return get_initiative(iid, target, detail=True)
+
+
+def mark_build_cancelled(iid, target=None):
+    """The worker's side of a cooperative cancel: it noticed build_status=='cancelling' at a checkpoint
+    and stops without writing any of the heavy fields it had computed so far — the row stays exactly
+    as create_pending() left it (all containers empty), now stamped 'cancelled' so the UI can show a
+    clear, honest 'stopped, nothing built' state rather than something half-populated. Lock-protected;
+    refuses to clobber a row that already reached a terminal state some other way."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing or existing.get("build_status") not in ("pending", "running", "cancelling"):
+            return False
+        try:
+            _arcade(f"UPDATE {_TYPE} SET build_status=:pbs, build_step=:pbstep, build_finished_at=:pbfin, "
+                    f"updated_at=:pup WHERE id=:id",
+                    {"pbs": "cancelled", "pbstep": "Cancelled", "pbfin": _now(), "pup": _now(), "id": iid},
+                    target, kind="command")
+            return True
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] mark_build_cancelled failed:", e)
+            return False
+
+
+def fail_build(iid, error, target=None):
+    """The worker hit an unrecoverable error — record it VISIBLY on the row (build_status='failed' +
+    build_error=<the real reason>) instead of the initiative silently never finishing. Lock-protected;
+    refuses to clobber a row a cancel already finalized (a stop wins over a late failure report)."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing or existing.get("build_status") not in ("pending", "running"):
+            return False
+        try:
+            _arcade(f"UPDATE {_TYPE} SET build_status=:pbs, build_step=:pbstep, build_error=:pberr, "
+                    f"build_finished_at=:pbfin, updated_at=:pup WHERE id=:id",
+                    {"pbs": "failed", "pbstep": "Failed", "pberr": str(error)[:2000], "pbfin": _now(),
+                     "pup": _now(), "id": iid}, target, kind="command")
+            return True
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] fail_build failed:", e)
+            return False
+
+
+def finish_build(iid, fields, target=None):
+    """The ONE atomic write that lands the complete heavy derivation: name/problem_statement/clusters/
+    validate/hypotheses_src/primary_hyp_id/solutions_src + the Identify substrate (`fields['ident']` —
+    signals_list/signals_total/source_mix/event_signal_ids, which also corrects `signals`/`tc.i` from
+    create_pending()'s provisional counts) + tracking_metric/external_signals, then build_status='ready'.
+    Lock-protected: refuses to write 'ready' over a row already 'cancelling'/'cancelled' — that guard is
+    the actual correctness backstop for cancellation (a worker's own per-stage checks are only for
+    stopping wasted work early; this is what guarantees a cancelled build never gets silently completed
+    and presented to the user as done). Returns the fresh DETAIL row, or None on failure/lost race."""
+    target = ensure_schema(target)
+    fields = fields or {}
+    ident = fields.get("ident") if isinstance(fields.get("ident"), dict) else {}
+    with _update_lock:
+        existing = get_initiative(iid, target)
+        if not existing:
+            return None
+        if existing.get("build_status") in ("cancelling", "cancelled"):
+            return None    # the user cancelled — never resurrect this row as 'ready'
+        signals_total = _int(ident.get("signals_total"))
+        existing_tc = existing.get("tc") if isinstance(existing.get("tc"), dict) else {}
+        tc = {**existing_tc, "i": signals_total or existing_tc.get("i")}
+        params = {
+            "id": iid, "pup": _now(),
+            "pname": (fields.get("name") or existing.get("name") or "")[:160],
+            "pprob": fields.get("problem_statement") if isinstance(fields.get("problem_statement"), dict) else {},
+            "pcl": fields.get("clusters") if isinstance(fields.get("clusters"), list) else [],
+            "pval": fields.get("validate") if isinstance(fields.get("validate"), dict) else {},
+            "phsrc": fields.get("hypotheses_src") if isinstance(fields.get("hypotheses_src"), list) else [],
+            "pphid": (fields.get("primary_hyp_id") or "")[:16],
+            "pssrc": fields.get("solutions_src") if isinstance(fields.get("solutions_src"), list) else [],
+            "psl": ident.get("signals_list") if isinstance(ident.get("signals_list"), list) else [],
+            "pst": signals_total,
+            "psm": ident.get("source_mix") if isinstance(ident.get("source_mix"), list) else [],
+            "pesi": ident.get("event_signal_ids") if isinstance(ident.get("event_signal_ids"), list) else [],
+            "psig": signals_total or _int(existing.get("signals")),
+            "ptc": tc,
+            "ptm": fields.get("tracking_metric") if isinstance(fields.get("tracking_metric"), dict) else {},
+            "pext": fields.get("external_signals") if isinstance(fields.get("external_signals"), dict) else {},
+            "pbstatus": "ready", "pbstep": "", "pberr": "", "pbfin": _now(),
+        }
+        sql = (f"UPDATE {_TYPE} SET name=:pname, problem_statement=:pprob, clusters=:pcl, validate=:pval, "
+               f"hypotheses_src=:phsrc, primary_hyp_id=:pphid, solutions_src=:pssrc, signals_list=:psl, "
+               f"signals_total=:pst, source_mix=:psm, event_signal_ids=:pesi, signals=:psig, tc=:ptc, "
+               f"tracking_metric=:ptm, external_signals=:pext, build_status=:pbstatus, build_step=:pbstep, "
+               f"build_error=:pberr, build_finished_at=:pbfin, updated_at=:pup WHERE id=:id")
+        try:
+            _arcade(sql, params, target, kind="command")
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] finish_build failed:", e)
+            return None
+    return get_initiative(iid, target, detail=True)
 
 
 def list_initiatives(product_id=None, include_archived=True, target=None):

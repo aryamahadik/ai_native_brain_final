@@ -9,6 +9,7 @@ import {
   getClusterRecords,
   deleteInitiativeSignal,
   createInitiative,
+  cancelInitiativeBuild,
   updateInitiative,
   deleteInitiative,
 } from "@/lib/initiativesApi";
@@ -2062,6 +2063,38 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     .then((it) => { if (it) { setData(it); onInitiativeUpdated?.(it); } })
     .catch(() => {}), [id, onInitiativeUpdated]);
 
+  /* D1 — a "Generate initiative" that was posted from chat now returns FAST and derives the
+     heavy fields (title/problem-statement/clusters/graph/solutions/report) in the BACKGROUND
+     (`data.build_status` ∈ pending|running|ready|failed|cancelled, `data.build_step` = a short
+     human label). This effect is what makes "navigate away and come back" work: it re-derives
+     everything from the SERVER on load (the `getInitiative(id)` effect above already does that
+     unconditionally), and while the freshly-loaded record is still pending/running, it keeps
+     polling a few seconds apart and republishing `data` — so re-opening this same initiative
+     later, from anywhere, always shows the true current state, never a stale "it's building"
+     the page merely remembered. Stops itself the moment the status turns terminal. */
+  useEffect(() => {
+    const bs = data?.build_status;
+    if (!data || !(bs === "pending" || bs === "running")) return undefined;
+    let live = true;
+    let timer = null;
+    const tick = () => {
+      getInitiative(id).then((it) => {
+        if (!live) return;
+        setData(it);
+        onInitiativeUpdated?.(it);
+        const nbs = it?.build_status;
+        if (nbs === "pending" || nbs === "running") timer = setTimeout(tick, 3500);
+      }).catch(() => {
+        if (live) timer = setTimeout(tick, 5000); // transient hiccup — the server stays the source of truth
+      });
+    };
+    timer = setTimeout(tick, 3500);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [data?.build_status, id, onInitiativeUpdated]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);
     const detailBack = nestedNav?.back || (openCluster
@@ -2131,6 +2164,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
               <InitiativeNav tab={tab} onTab={onTabChange}
                 stageIdx={STAGES.indexOf(normStage(data.stage))}
                 complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              <BuildStatusBanner it={data} canEdit={canEdit} onUpdated={publishInitiative} />
               {tab === "Overview" && (
                 <div className="iv-dhcard">
                   <DetailHeader it={data} />
@@ -2170,6 +2204,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
               <InitiativeNav tab={tab} onTab={onTabChange}
                 stageIdx={STAGES.indexOf(normStage(data.stage))}
                 complete={['shipped', 'rolled_back'].includes(data.lifecycle_status)} />
+              <BuildStatusBanner it={data} canEdit={canEdit} onUpdated={publishInitiative} />
               {tab === "Overview" && (
                 <div className="iv-dhcard">
                   <DetailHeader it={data} />
@@ -2327,6 +2362,67 @@ function InitiativeNav({ tab, onTab, stageIdx, complete }) {
           <AtmosIcon name="activity" size={14} /><span>Activity</span>
         </button>
       </span>
+    </div>
+  );
+}
+
+/* D1 — the background-build state banner. `it.build_status` is the ONLY thing this trusts
+   (never "we just posted it, it must be done") — pending/running shows live progress + a Stop
+   button that calls the cancel endpoint; failed/cancelled explain themselves; ready/undefined
+   (a legacy record with no build_status at all) renders nothing. The polling that keeps
+   `it` fresh lives in the caller (InitiativeDetail) so this stays a plain, stateless view
+   except for its own "is the Stop click in flight" flag. */
+function BuildStatusBanner({ it, canEdit, onUpdated }) {
+  const [busy, setBusy] = useState(false);
+  const bs = it?.build_status;
+  if (!it || !bs || bs === "ready") return null;
+
+  if (bs === "failed") {
+    return (
+      <div className="banner banner--danger iv-build-banner" role="alert">
+        <AtmosIcon name="alertTriangle" size={16} className="banner__i" />
+        <span>
+          This initiative's build failed{it.build_error ? `: ${it.build_error}` : "."} Some
+          fields (problem statement, clusters, solutions) may be missing — regenerate it from
+          the investigation in Chat to retry.
+        </span>
+      </div>
+    );
+  }
+  if (bs === "cancelled") {
+    return (
+      <div className="banner iv-build-banner">
+        <AtmosIcon name="info" size={16} className="banner__i" />
+        <span>The build was stopped before it finished — some fields may be missing.</span>
+      </div>
+    );
+  }
+
+  // pending | running
+  const stop = async () => {
+    if (busy || !it.id) return;
+    setBusy(true);
+    try {
+      const fresh = await cancelInitiativeBuild(it.id);
+      onUpdated?.(fresh || { ...it, build_status: "cancelled" });
+    } catch (e) {
+      toast(e.message || "Could not stop the build.", { type: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="banner banner--accent iv-build-banner">
+      <AtmosIcon name="refresh" size={16} className="banner__i spin" />
+      <span>
+        Building this initiative{it.build_step ? ` — ${it.build_step}` : "…"} This runs in the
+        background — feel free to navigate away and come back.
+      </span>
+      {canEdit && (
+        <Button size="sm" variant="ghost" className="banner__x" onClick={stop} disabled={busy}>
+          {busy ? "Stopping…" : "Stop"}
+        </Button>
+      )}
     </div>
   );
 }

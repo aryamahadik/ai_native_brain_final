@@ -19,7 +19,20 @@
    object, then posts THAT to `/api/initiatives`. The backend's own extensive per-stage
    caching (README §0k/§0l) means a repeat of the same query is materially cheaper than a
    cold run, and the endpoint is idempotent per thread (`initiatives.find_by_thread`) — a
-   second click (or a reload) that lands on "exists" is treated as success, not an error. */
+   second click (or a reload) that lands on "exists" is treated as success, not an error.
+
+   BACKGROUND BUILD (D1): `POST /api/initiatives` now returns FAST — the row is persisted
+   immediately and the heavy derivation (title/problem-statement/clustering/graph/solutions/
+   report) runs server-side in the background. The returned (or "exists") initiative carries
+   `build_status` ('pending'|'running'|'ready'|'failed'|'cancelled') + a short `build_step`
+   label. This component treats that field as the SOLE source of truth — it never assumes
+   "posted = done": it polls `getInitiative`/`getInitiativeBuildStatus` a few seconds apart
+   until the status is terminal, and the SAME button becomes a cancel affordance
+   (`cancelInitiativeBuild`) while a build is in flight. Because the poll re-derives its
+   picture from the server on every tick (and a stale-status "exists" hit re-checks it too),
+   the flow is correct even if this component unmounts/remounts mid-build (switching chat
+   threads, navigating away and clicking again) — a re-click just re-observes whatever the
+   server says is really happening, never a locally-remembered guess. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -28,12 +41,31 @@ import {
 } from "@assistant-ui/react";
 import {
   AlertTriangleIcon,
+  CircleStopIcon,
   ExternalLinkIcon,
   Loader2Icon,
   RocketIcon,
 } from "lucide-react";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
-import { createInitiative } from "@/lib/initiativesApi";
+import {
+  cancelInitiativeBuild,
+  createInitiative,
+  getInitiativeBuildStatus,
+} from "@/lib/initiativesApi";
+
+/** How often the button re-checks the server while a build is pending/running. Gentle —
+ *  this is a background job that can run for a while, not a value worth hammering. */
+const BUILD_POLL_MS = 3500;
+
+type BuildStatus = "pending" | "running" | "ready" | "failed" | "cancelled";
+
+/** A build is "terminal-ready" for any status the server DOESN'T recognize as in-flight —
+ *  covers both a real `ready` and a pre-D1/legacy initiative that never got a build_status
+ *  at all (so this component degrades gracefully against an old or partially-deployed
+ *  backend instead of polling forever). */
+function isBuildDone(bs: unknown): bs is undefined | "ready" {
+  return bs == null || bs === "ready";
+}
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -150,7 +182,12 @@ function useInvestigationQuestion(): string {
   });
 }
 
-type Status = "idle" | "loading" | "done" | "error";
+// "invoking" = re-running the investigation client-side to get a fresh `result` (unchanged,
+// pre-D1 behaviour — the client owns this part, see the header comment). "creating" = the
+// POST is in flight (now fast — a beat, not a minute). "building" = the server has the row
+// and is deriving it in the background; `buildStep`/`buildStatus` are re-read from the
+// server on every poll tick, never assumed. "done"/"error" are terminal.
+type Status = "idle" | "invoking" | "creating" | "building" | "done" | "error";
 
 export function GenerateInitiativeButton() {
   const isInvestigation = useAuiState((s) =>
@@ -167,22 +204,128 @@ export function GenerateInitiativeButton() {
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState<string | null>(null);
   const [initiative, setInitiative] = useState<{ id: string; name: string } | null>(null);
+  const [buildStep, setBuildStep] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // Bumped on every cancel/unmount/new-build so an in-flight poll recognizes it's stale and
+  // stops rescheduling itself instead of racing a fresher one.
+  const pollGenRef = useRef(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    pollGenRef.current += 1;
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(
     () => () => {
       abortRef.current?.abort();
+      stopPolling();
     },
-    [],
+    [stopPolling],
   );
 
   const openInitiative = useCallback((id: string) => {
     window.dispatchEvent(new CustomEvent("atmos-open-initiative", { detail: { id } }));
   }, []);
 
+  /** Reads the server's CURRENT idea of the build (never a locally-cached guess) and applies
+   *  it. Returns true once the status has become terminal (poll loop should stop). */
+  const applyServerState = useCallback(
+    (it: { id: string; name?: string; build_status?: BuildStatus; build_step?: string | null; build_error?: string | null }) => {
+      const bs = it.build_status as BuildStatus | undefined;
+      if (isBuildDone(bs)) {
+        setInitiative({ id: it.id, name: it.name || "" });
+        setBuildStep(null);
+        setStatus("done");
+        return true;
+      }
+      if (bs === "failed") {
+        setInitiative({ id: it.id, name: it.name || "" });
+        setError(it.build_error || "The initiative build failed.");
+        setStatus("error");
+        return true;
+      }
+      if (bs === "cancelled") {
+        // A consistent, non-half-populated record — offer a clean retry rather than "opening"
+        // a cancelled build.
+        setInitiative(null);
+        setBuildStep(null);
+        setStatus("idle");
+        return true;
+      }
+      // pending | running — still going.
+      setInitiative({ id: it.id, name: it.name || "" });
+      setBuildStep(it.build_step || null);
+      setStatus("building");
+      return false;
+    },
+    [],
+  );
+
+  const pollBuild = useCallback(
+    (id: string) => {
+      stopPolling();
+      const gen = pollGenRef.current;
+      let misses = 0;
+      const tick = async () => {
+        if (pollGenRef.current !== gen) return; // superseded (cancelled / unmounted / new build)
+        try {
+          const it = await getInitiativeBuildStatus(id);
+          if (pollGenRef.current !== gen) return;
+          misses = 0;
+          const done = applyServerState(it);
+          if (!done && pollGenRef.current === gen) {
+            pollTimerRef.current = setTimeout(tick, BUILD_POLL_MS);
+          }
+        } catch (e) {
+          if (pollGenRef.current !== gen) return;
+          misses += 1;
+          // A transient network hiccup shouldn't strand the user on "building" forever, but
+          // one failed poll shouldn't flip to an error either — the server is still the
+          // source of truth, so keep trying a few times before surfacing it.
+          if (misses >= 4) {
+            setError((e as { message?: string })?.message || "Lost track of the build.");
+            setStatus("error");
+            return;
+          }
+          pollTimerRef.current = setTimeout(tick, BUILD_POLL_MS);
+        }
+      };
+      tick();
+    },
+    [applyServerState, stopPolling],
+  );
+
+  const handleCancel = useCallback(async () => {
+    if (!initiative?.id) return;
+    stopPolling();
+    try {
+      const it = await cancelInitiativeBuild(initiative.id);
+      if (it) {
+        applyServerState({ ...it, build_status: (it as { build_status?: BuildStatus }).build_status || "cancelled" });
+      } else {
+        setInitiative(null);
+        setBuildStep(null);
+        setStatus("idle");
+      }
+    } catch (e) {
+      // Don't strand the UI in a phantom "building" state on a failed cancel — re-check what
+      // the server actually thinks happened instead of guessing.
+      setError((e as { message?: string })?.message || "Could not stop the build.");
+      setStatus("error");
+    }
+  }, [initiative, applyServerState, stopPolling]);
+
   const handleClick = useCallback(async () => {
-    if (status === "loading") return;
-    if (initiative) {
+    if (status === "building") {
+      handleCancel();
+      return;
+    }
+    if (status === "invoking" || status === "creating") return;
+    if (status === "done" && initiative) {
       openInitiative(initiative.id);
       return;
     }
@@ -193,38 +336,60 @@ export function GenerateInitiativeButton() {
     }
     const controller = new AbortController();
     abortRef.current = controller;
-    setStatus("loading");
+    setStatus("invoking");
     setError(null);
     try {
       const result = await runInvestigationForResult(question, remoteId, controller.signal);
       if (!result) throw new Error("The investigation didn't return a usable result.");
+      if (controller.signal.aborted) return;
+      setStatus("creating");
       const created = await createInitiative({ result, thread_id: remoteId, message_id: messageId });
-      setInitiative({ id: created.id, name: created.name || "" });
-      setStatus("done");
-      openInitiative(created.id);
+      const createdBs = (created as { build_status?: BuildStatus }).build_status;
+      const done = applyServerState(created);
+      if (!done) {
+        pollBuild(created.id);
+      } else if (isBuildDone(createdBs)) {
+        // Actually finished (ready, or a legacy/pre-D1 backend with no build_status at all) —
+        // not "failed"/"cancelled", both of which are also terminal but must NOT auto-open.
+        openInitiative(created.id);
+      }
     } catch (e) {
       if (controller.signal.aborted) return;
       const err = e as { code?: string; existing?: { id?: string; name?: string }; message?: string };
       if (err?.code === "exists" && err.existing?.id) {
+        // The row already exists (idempotent per-thread dedupe) — re-check ITS real build
+        // state rather than assuming it's finished, so a re-click while it's still building
+        // resumes watching instead of opening a half-built initiative.
+        setStatus("building");
         setInitiative({ id: err.existing.id, name: err.existing.name || "" });
-        setStatus("done");
-        openInitiative(err.existing.id);
+        pollBuild(err.existing.id);
         return;
       }
       setError(err?.message || "Could not create the initiative.");
       setStatus("error");
     }
-  }, [status, initiative, question, remoteId, messageId, openInitiative]);
+  }, [status, initiative, question, remoteId, messageId, openInitiative, applyServerState, pollBuild, handleCancel]);
 
   if (!isInvestigation || isRunning) return null;
 
-  if (status === "loading") {
+  if (status === "invoking" || status === "creating") {
     return (
       <TooltipIconButton
         tooltip="Generating the initiative — re-running this investigation for fresh data, this can take a minute…"
         disabled
       >
         <Loader2Icon className="animate-spin" />
+      </TooltipIconButton>
+    );
+  }
+  if (status === "building") {
+    const step = buildStep ? ` — ${buildStep}` : "";
+    return (
+      <TooltipIconButton
+        tooltip={`Building the initiative${step} (running in the background — feel free to navigate away). Click to stop.`}
+        onClick={handleClick}
+      >
+        <CircleStopIcon />
       </TooltipIconButton>
     );
   }

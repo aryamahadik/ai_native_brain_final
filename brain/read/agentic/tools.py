@@ -2029,7 +2029,7 @@ def register_all(ctx):
                 "route": "agentic", "query": ctx.query,
                 "answer": "I have no grounded evidence for this question.",
                 "root_cause": None, "confidence": "low", "causal_status": "no_data",
-                "evidence_chain": [], "ruled_out": [], "counter_evidence": [],
+                "evidence_chain": [], "ref_to_id": {}, "ruled_out": [], "counter_evidence": [],
                 "missing_data": "No node survived the evidence gate (judge_evidence found 0 survivors).",
                 "hypotheses": ctx.hypotheses, "primary": None, "timeline": [],
                 "stats": {"survivors": 0, "tool_calls": ctx.budget.get("calls", 0)}, "case_file": None,
@@ -2126,6 +2126,14 @@ def register_all(ctx):
             "missing_data": synth.get("missing_data"), "counter_evidence": synth.get("counter_evidence"),
             "hypotheses": r8.get("hypotheses"), "primary": r8.get("primary"),
             "timeline": r8["evidence_pack"].get("timeline"),
+            # D2 — the COMPLETE, closed-vocabulary F#/E# -> node_id map for this run (built once
+            # by `investigate.build_evidence_pack`). `evidence_chain` above only carries the
+            # WINNING hypothesis's own cited path (see `synthesize._primary_evidence_chain`), so a
+            # narrative citation supporting a different (or no) hypothesis had no map entry and
+            # rendered as a dead, unlinked "([1])" beside real "([4](kg://node/...))" links. This
+            # is still I10-safe: every id in it is one `build_evidence_pack` already resolved from
+            # a real survivor/telemetry-sample node — nothing invented, nothing widened.
+            "ref_to_id": dict(r8["evidence_pack"].get("ref_to_id") or {}),
             "stats": {"survivors": len(ctx.survivors), "tool_calls": ctx.budget.get("calls", 0),
                       "elapsed_sec": round(time.time() - ctx.budget.get("started_at", time.time()), 1)},
             "case_file": synth.get("case_file"), "sub_questions": [],

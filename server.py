@@ -4304,6 +4304,12 @@ def _maybe_refresh_existing(existing, req):
     sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
     if not sg.get("nodes"):     # no real investigation payload to re-derive from → keep the 1:1 refusal
         return None
+    if existing.get("build_status") in ("pending", "running"):
+        # D1: a background build for THIS SAME initiative is already in flight — this synchronous
+        # refresh writes the very same fields (name/clusters/validate) the worker is about to write via
+        # finish_build(), with no lock between them. Don't race it; the normal 'exists' refusal below is
+        # the right response (the UI is already polling the in-flight build).
+        return None
     try:
         name = existing.get("name") or _generate_initiative_title(result)
         ident = initiatives.derive_identify(result, thread_id=req.thread_id)
@@ -4319,6 +4325,111 @@ def _maybe_refresh_existing(existing, req):
     except Exception as e:
         print("refresh existing identify failed:", e)
     return None
+
+
+def _spawn_initiative_build(iid, result, thread_id, message_id):
+    """D1: the background half of an investigation-shaped 'Generate initiative'. Everything HEAVY
+    (AI title, AI problem statement, HDBSCAN clustering over EmbeddingGemma vectors, the validate
+    graph + confidence decomposition, AI default solutions, then the report autobuild) runs here, off
+    the request thread — create_initiative_ep already returned the row's id before this starts.
+    Progress (build_status/build_step) and the finished result land on the initiative row via
+    initiatives.set_build_status()/finish_build() — the UI polls GET /api/initiatives/{id}, which is
+    what makes the build survive the user navigating away and coming back (state lives in the DB, not
+    on this request/thread). Cooperative cancel: initiatives.request_build_cancel() flips the row to
+    'cancelling'; this worker checks between every stage and stops via mark_build_cancelled() — but the
+    REAL guarantee against a half-built row being shown as complete is finish_build()'s own refusal to
+    write 'ready' over a 'cancelling'/'cancelled' row (see initiatives/store.py).
+
+    A fresh daemon thread does NOT inherit the request's auth.context contextvars (act/poller.py's
+    per-workspace scan hits this same trap) — so the workspace DB names + signed-in user are captured
+    HERE, in the request, and re-bound inside the thread via auth.context.set_active()/reset_active().
+    Without this the derivation would silently read/write the GLOBAL default DB instead of the caller's
+    active workspace."""
+    db = _auth_ctx.active_db()
+    kg_db = _auth_ctx.active_kg_db()
+    wid = _auth_ctx.active_workspace_id()
+    user = _auth_ctx.active_user()
+
+    def _cancel_requested():
+        st = initiatives.get_build_status(iid, target=db)
+        return (st or {}).get("build_status") in ("cancelling", "cancelled")
+
+    def _run():
+        try:
+            _auth_ctx.set_active(db, kg_db, wid, user)
+            try:
+                initiatives.set_build_status(iid, "running", step="Reading investigation signals", target=db)
+                # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
+                ident = initiatives.derive_identify(result, thread_id=thread_id)
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Naming the initiative", target=db)
+                name = _generate_initiative_title(result)   # AI
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Writing the problem statement", target=db)
+                problem_statement = _generate_problem_statement(result)   # AI, fallback-safe
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Clustering signals", target=db)
+                # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
+                # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
+                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Building the validate graph", target=db)
+                # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
+                validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                            "confidence": _build_validate_confidence(result, ident)}
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Generating default solutions", target=db)
+                # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
+                # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
+                # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
+                solutions_src = _generate_default_solutions(result, problem_statement, name)
+                # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
+                hyps_src = _normalize_raw_hyps(result.get("hypotheses"))
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Saving", target=db)
+                it = initiatives.finish_build(iid, {
+                    "name": name, "problem_statement": problem_statement, "clusters": clusters,
+                    "validate": validate, "hypotheses_src": hyps_src,
+                    "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+                    "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
+                    "ident": ident,
+                    "tracking_metric": result.get("tracking_metric") if isinstance(result.get("tracking_metric"), dict) else {},
+                    "external_signals": result.get("external_signals") if isinstance(result.get("external_signals"), dict) else {},
+                }, target=db)
+                if it is None:
+                    return   # cancelled right before commit (finish_build's own guard), or a write failure (already logged)
+                # Auto-generate the premium report now the clusters/solutions exist to build from — sync
+                # deterministic build so it's immediately viewable in Reports, AI narrative enrichment in
+                # ITS OWN background thread (unchanged _report_autobuild behavior).
+                try:
+                    if _report_autobuild(iid, result, db, initiative=it):
+                        activity.record("report.generated", title="Generated a report",
+                                        detail=it.get("name") or "", target_type="initiative",
+                                        target_id=iid, target_label=it.get("name") or "")
+                except Exception as e:
+                    print("[initiatives] background report autobuild failed:", e)
+            except Exception as e:
+                print("[initiatives] background build failed:", e)
+                try:
+                    initiatives.fail_build(iid, str(e), target=db)
+                except Exception:
+                    pass
+        finally:
+            _auth_ctx.reset_active()
+
+    threading.Thread(target=_run, daemon=True, name=f"initiative-build-{iid}").start()
 
 
 @app.post("/api/initiatives")
@@ -4340,7 +4451,6 @@ def create_initiative_ep(req: InitiativeCreate):
     try:
         result = req.result or {}
         manual = _is_manual_creation(req)
-        name = _generate_initiative_title(result)   # keeps the given name for a manual/thin result already
         if manual:
             # A MANUAL initiative (the "New initiative" modal) is born COMPLETELY EMPTY — no fabricated
             # solutions, confidence, clusters, or hypotheses. There is no investigation substrate to derive
@@ -4348,7 +4458,9 @@ def create_initiative_ep(req: InitiativeCreate):
             # invent content from the title text. It populates naturally later — through the SAME paths a
             # real investigation uses (attach/score signals, or link a fresh investigation to it) — this
             # only skips the AT-CREATE generation, nothing downstream. Also makes manual creation fast (no
-            # LLM calls burned inventing content for an empty initiative).
+            # LLM calls burned inventing content for an empty initiative) — it needs NO background job, so
+            # it stays fully synchronous, exactly as before.
+            name = _generate_initiative_title(result)   # thin/no-substance result → cheap deterministic fallback, no LLM call
             ident = {"signals_list": [], "signals_total": 0, "source_mix": [],
                      "cluster_signals": [], "event_signal_ids": []}
             problem_statement = {}
@@ -4356,50 +4468,79 @@ def create_initiative_ep(req: InitiativeCreate):
             validate = {"graph": {}, "confidence": {}}
             solutions_src = []
             hyps_src = []
+            # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index on
+            # source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
+            with _initiative_create_lock:
+                if tid:
+                    existing = initiatives.find_by_thread(tid)
+                    if existing:
+                        return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
+                it = initiatives.create_from_investigation({
+                    "result": result, "product_id": req.product_id,
+                    "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                    "validate": validate,
+                    "hypotheses_src": hyps_src,
+                    "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+                    "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
+                })
         else:
-            # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
-            ident = initiatives.derive_identify(result, thread_id=req.thread_id)
-            problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
-            # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
-            # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
-            clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
-            # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
-            validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
-                        "confidence": _build_validate_confidence(result, ident)}
-            # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
-            # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
-            # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
-            solutions_src = _generate_default_solutions(result, problem_statement, name)
-            # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
-            hyps_src = _normalize_raw_hyps(result.get("hypotheses"))
-        # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index on
-        # source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
-        with _initiative_create_lock:
-            if tid:
-                existing = initiatives.find_by_thread(tid)
-                if existing:
-                    return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
-            it = initiatives.create_from_investigation({
-                "result": result, "product_id": req.product_id,
-                "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
-                "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
-                "validate": validate,
-                "hypotheses_src": hyps_src,
-                "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
-                "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
-            })
+            # D1: an investigation-shaped 'Generate initiative' persists a MINIMAL row (deterministic
+            # fields only, no LLM/clustering — initiatives.create_pending) and returns immediately; the
+            # heavy derivation + the report autobuild run in a background worker (_spawn_initiative_build)
+            # that updates the row's build_status/build_step as it goes and lands the finished result
+            # atomically via finish_build(). Same atomic re-check-under-lock as the manual path above.
+            with _initiative_create_lock:
+                if tid:
+                    existing = initiatives.find_by_thread(tid)
+                    if existing:
+                        return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
+                it = initiatives.create_pending({
+                    "result": result, "product_id": req.product_id,
+                    "thread_id": req.thread_id, "message_id": req.message_id,
+                })
+            _spawn_initiative_build(it.get("id"), result, req.thread_id, req.message_id)
     except Exception as e:
         print("create_initiative failed:", e)
         return _err(e)
     activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
                     target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
                     meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
-    # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build
-    # so it's immediately viewable in Reports, AI narrative enrichment in the background.
-    if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
-        activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
-                        target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
+    if manual:
+        # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build
+        # so it's immediately viewable in Reports (cheap for an empty manual row), AI narrative
+        # enrichment in the background (_report_autobuild's own thread).
+        if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
+            activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
+                            target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
+    # else: the investigation-shaped path's report autobuild runs INSIDE _spawn_initiative_build, once
+    # finish_build() has landed the clusters/solutions the report is built from.
     return {"ok": True, "initiative": it}
+
+
+@app.post("/api/initiatives/{iid}/build/cancel")
+def cancel_initiative_build_ep(iid: str):
+    """D1: stop an in-flight background 'Generate initiative' build (a second click on the button = a
+    STOP). Cooperative — flips build_status to 'cancelling'; the worker notices at its next checkpoint
+    and finalizes 'cancelled', leaving the row exactly as it was at create (nothing half-populated
+    presented as complete — see initiatives.finish_build's own guard for why this holds even under a
+    race). A second click with nothing actually building (already ready/failed/cancelled, or a manual
+    row, which is never in a build state) is a harmless no-op, reported as `not_building`."""
+    _require_workspace_member()
+    try:
+        it = initiatives.request_build_cancel(iid)
+    except Exception as e:
+        print("cancel_initiative_build failed:", e)
+        return _err(e)
+    if it:
+        return {"ok": True, "initiative": it}
+    try:
+        cur = initiatives.get_initiative(iid)
+    except Exception:
+        cur = None
+    if not cur:
+        return {"ok": False, "error": "not found"}
+    return {"ok": False, "error": "not_building", "initiative": cur}
 
 
 @app.post("/api/initiatives/{iid}")

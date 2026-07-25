@@ -200,6 +200,12 @@ export async function deleteInitiativeFile(iid, fid) {
 
 /**
  * @param {{ result: object, product_id?: string|null, thread_id?: string|null, message_id?: string|null }} args
+ * Returns FAST — the initiative row is persisted immediately (name/source/stage) and the heavy
+ * derivation (title/problem-statement/clusters/graph/solutions/report) runs in the BACKGROUND.
+ * The returned initiative carries `build_status` ('pending'|'running'|'ready'|'failed'|'cancelled')
+ * + a short `build_step` label (+ `build_error` once failed) — poll with getInitiative(id) (or
+ * getInitiativeBuildStatus if the caller only needs the lean status) until it reaches a terminal
+ * state. A manual initiative (no thread/investigation substrate) is born already `ready`.
  */
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
@@ -211,6 +217,29 @@ export async function createInitiative({ result, product_id = null, thread_id = 
   }
   if (!data?.ok || !data.initiative) throw new Error(data?.error || 'Could not create the initiative');
   return data.initiative;
+}
+
+// Lean poll of an in-flight background build (name/status/step/error only — cheap to hit every few
+// seconds). Falls back to the full getInitiative() shape's fields, so callers can use either
+// interchangeably; kept separate in case the backend exposes a dedicated lightweight route.
+export async function getInitiativeBuildStatus(id) {
+  try {
+    const data = await call(`/api/initiatives/${encodeURIComponent(id)}/build`);
+    if (data && (data.build_status || data.initiative)) {
+      return data.initiative || data;
+    }
+  } catch (e) {
+    if (e.status !== 404) throw e;   // no dedicated route — fall through to the full record
+  }
+  return getInitiative(id);
+}
+
+// Cancel an in-flight background build (second click on "Generate initiative"). Leaves the
+// initiative row in a consistent `cancelled` state server-side — never presented as complete.
+export async function cancelInitiativeBuild(id) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(id)}/build/cancel`, { method: 'POST' });
+  if (!data?.ok) throw new Error(data?.error || 'Could not cancel the build');
+  return data.initiative || null;
 }
 
 export async function updateInitiative(id, patch) {
@@ -259,6 +288,6 @@ export default {
   getEvidence, markEvidence, removeHypothesis,
   getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
-  createInitiative, updateInitiative, deleteInitiative,
+  createInitiative, getInitiativeBuildStatus, cancelInitiativeBuild, updateInitiative, deleteInitiative,
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,
 };
