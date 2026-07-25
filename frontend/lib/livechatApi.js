@@ -32,8 +32,15 @@ export const createChannel = (fields) =>
   call('/api/livechat/channels', { method: 'POST', body: fields }).then((d) => d.channel);
 export const updateChannel = (cid, fields) =>
   call(`/api/livechat/channels/${encodeURIComponent(cid)}`, { method: 'POST', body: fields }).then((d) => d.channel);
+// DESTRUCTIVE, admin-only: removes the channel and every message in it, for everyone.
 export const deleteChannel = (cid) =>
   call(`/api/livechat/channels/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+// "delete on my side" — drops the channel from MY sidebar only. Nothing is destroyed, everyone
+// else keeps it, and a new message in the channel brings it back. Any member may do this.
+export const hideChannel = (cid) =>
+  call(`/api/livechat/channels/${encodeURIComponent(cid)}/hide`, { method: 'POST', body: {} });
+export const unhideChannel = (cid) =>
+  call(`/api/livechat/channels/${encodeURIComponent(cid)}/hide`, { method: 'DELETE' });
 export const createCategory = (fields) =>
   call('/api/livechat/categories', { method: 'POST', body: fields }).then((d) => d.category);
 export const updateCategory = (cid, fields) =>
@@ -166,6 +173,7 @@ export const fileUrl = (path) => (path && path.startsWith('/api/') ? `${_fileBas
 
 export default {
   bootstrap, getRoster, listChannels, createChannel, updateChannel, deleteChannel,
+  hideChannel, unhideChannel,
   createCategory, updateCategory, deleteCategory, openDM, createGroup, listRooms,
   updateRoom, leaveRoom, hideRoom, unhideRoom, listMessages, sendMessage, editMessage, deleteMessage,
   pinMessage, listPins, searchMessages, getPreviews, listConversationFiles,

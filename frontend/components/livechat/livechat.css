@@ -388,13 +388,31 @@
    for "Nice find 👏", so the hover toolbar counted as overlapping text that wasn't there — and,
    worse, on a real long line it genuinely did. Sized to its content, the empty right-hand strip
    the toolbar lives in is real. Wraps at 68ch, the comfortable reading measure. */
+/* THE STRIP THE HOVER TOOLBAR OCCUPIES. This custom property was REFERENCED by `.lc__mtext`
+   below but never DEFINED anywhere, so `calc(100% - var(--lc-actions-w))` was invalid at
+   computed-value time — which drops the WHOLE `max-width` declaration and falls back to
+   `max-width: none`. Every message therefore ran the full width of the content column and slid
+   UNDERNEATH the toolbar, and because the toolbar is `pointer-events:auto` while the row is
+   hovered (z-index 9), pressing on the tail of a line landed on a toolbar button instead of the
+   text — so the drag never started and the message could not be selected or copied.
+   It bit YOUR OWN messages hardest, and that is exactly the reported symptom: your own bar is
+   the widest one there is, because it alone gains Edit and (as an admin) Delete.
+   Widest bar = 10 buttons × 28px + 9 gaps × 2px + 2 × 2px padding + 2 × 1px border = 304px,
+   plus 8px so the text doesn't butt against it. The `max(34ch, …)` floor below still protects a
+   narrow column, and on a wide one the 68ch reading measure still wins — so defining this only
+   ever RECLAIMS the strip, it never squeezes the text further than intended. */
+.lc__msg { --lc-actions-w: 312px; }
+
 .lc__mtext {
   display: block; width: fit-content;
+  /* Message text is selectable, explicitly. Nothing sets `user-select:none` on it today, but
+     the surrounding rail reuses inbox row classes that DO, so state it here rather than rely on
+     no future ancestor rule ever inheriting one down onto the transcript. */
+  -webkit-user-select: text; user-select: text;
   /* 68ch is the reading measure; the `calc(100% - var(--lc-actions-w))` term RESERVES the strip
      the hover toolbar occupies so a long line can never run underneath it (measured: without it
-     the bar covered its own first line on 3 of 10 rows). The width is a TOKEN, not a guess — the
-     bar is 9 × 28px buttons + gaps + padding at its widest (your own message, as an admin: it
-     gains Edit and Delete), which measured 244px on a normal row. `max(34ch, …)` stops a narrow
+     the bar covered its own first line on 3 of 10 rows). The width is a TOKEN, not a guess — see
+     the arithmetic on `--lc-actions-w` above. `max(34ch, …)` stops a narrow
      column — a collapsed window, or both rails open — from squeezing the text to nothing. */
   max-width: min(68ch, max(34ch, calc(100% - var(--lc-actions-w))));
   padding: 0; border: 0; background: transparent; border-radius: 0;
@@ -472,7 +490,8 @@
    auto-grows from there. Explicit Save / Cancel sit BELOW it, right-aligned — the keyboard
    shortcuts still work, but they are invisible on a touch device. */
 /* full width of the content column, exactly as the old inline-styled box was — deliberately NOT
-   `.lc__mtext`'s max-width expression, which references an undefined `--lc-actions-w` */
+   `.lc__mtext`'s max-width expression: the editor has no hover toolbar beside it, so it has no
+   reason to reserve the `--lc-actions-w` strip the rendered message does. */
 .lc-edit { margin-top: 2px; }
 .lc-edit__ta {
   display: block; width: 100%; box-sizing: border-box;

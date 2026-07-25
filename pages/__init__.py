@@ -1,4 +1,5 @@
 """pages — user-authored Notion-like pages (block tree stored in ArcadeDB, per-workspace)."""
+from . import ai_table  # noqa: F401  — "Fill with AI" prompt build + strict response validation
 from .store import (  # noqa: F401
     BLOCK_TYPES,
     ensure_schema,

@@ -212,7 +212,10 @@ def _metrics(data):
         meta, sources = data["meta"], data["sources"]
         items = [
             {"label": "Grounded signals", "value": meta.get("signals") or 0, "unit": "Evidence reviewed"},
-            {"label": "Confidence", "value": f'{meta.get("confidence_pct") or 0}%', "unit": _plain(meta.get("confidence") or "medium") + " confidence"},
+            ({"label": "Confidence", "value": f'{meta.get("confidence_pct")}%',
+              "unit": _plain(meta.get("confidence")) + " confidence"}
+             if meta.get("confidence") and meta.get("confidence_pct") is not None else
+             {"label": "Confidence", "value": "\u2014", "unit": "not yet assessed"}),
             {"label": "Sources", "value": len(sources), "unit": "Contributed tools"},
             {"label": "Impact", "value": _plain(meta.get("impact") or "medium").title(), "unit": "Current assessment"},
         ]
@@ -330,7 +333,7 @@ def render_executive_report_html(report, logo_data_uri=None):
     thesis = (
         '<section class="ex-thesis"><div><p>Executive assessment</p><h2>{}</h2>{}</div>'
         '<aside><b>{}%</b><span>Evidence confidence</span><small>{} confidence</small></aside></section>'
-    ).format(_esc(_clip(data["verdict"], 470)), f'<div class="ex-summary">{_esc(summary)}</div>' if summary and _plain(summary) != data["verdict"] else "", confidence, _esc(_plain(meta.get("confidence") or "medium").title()))
+    ).format(_esc(_clip(data["verdict"], 470)), f'<div class="ex-summary">{_esc(summary)}</div>' if summary and _plain(summary) != data["verdict"] else "", confidence, _esc(_plain(meta.get("confidence") or "not yet assessed").title()))
     chart_section = ('<section class="ex-analytics">{}<div class="ex-charts">{}</div></section>'.format(_section_heading("Data", "Evidence signals", "Measured patterns"), chart_html) if chart_html else "")
     body = "".join([_cover(data, theme, logo_data_uri), '<main>', thesis, _metrics(data), chart_section, _causal(data), '<div class="ex-split">', _timeline(data), _sources(data), '</div>', _decision(data), _method(data), '</main>'])
     css = _CSS.replace("__ACC__", palette["accent"]).replace("__DARK__", palette["bg"][0]).replace("__MID__", palette["bg"][1])

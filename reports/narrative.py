@@ -68,7 +68,9 @@ def _digest(initiative, spec):
     lines = [
         f"INITIATIVE: {initiative.get('name') or ''} ({initiative.get('human_id') or ''})",
         f"PRODUCT: {initiative.get('product_name') or '—'}",
-        f"CONFIDENCE: {initiative.get('confidence') or 'medium'} ({initiative.get('confidence_pct') or 0}%)",
+        (f"CONFIDENCE: {initiative.get('confidence')}"
+         + (f" ({initiative.get('confidence_pct')}%)" if initiative.get('confidence_pct') is not None else "")
+         if initiative.get('confidence') else "CONFIDENCE: not yet assessed"),
         f"IMPACT: {initiative.get('impact') or 'medium'}",
         "",
         "SECTIONS (header → grounded data):",

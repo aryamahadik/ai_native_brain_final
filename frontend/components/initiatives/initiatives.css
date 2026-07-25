@@ -9797,6 +9797,12 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
     font-size: var(--t-micro);
     color: var(--text-3);
 }
+/* Empty ArcMeter — an all-ghost ring (no fabricated 0%): the number goes muted and the
+   unit slot carries "Not yet assessed" instead of a unit label. */
+.iv-arcmeter--empty .iv-arcmeter__num {
+    color: var(--text-3);
+    font-weight: 500;
+}
 
 /* ── Measure tab (iv-me-*) — the two bare control bands, put on real surfaces ── */
 .iv-me-lockbar {

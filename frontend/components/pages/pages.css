@@ -507,33 +507,38 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
 .pg-cgroup { font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-3); padding: 6px 9px 2px; }
 
 /* ── "AI is working" DOT FIELD (AiDotField.js) ───────────────────────────────────────────────
-   Replaces the old `.pg-ai-think` labelled pill. No text, 3px dots, spread edge-to-edge over the
-   ENTIRE box being changed, blinking as a diagonal WAVE (the per-dot animation-delay is computed
-   in JS from col+row; here we only own the look and the keyframe).
-   Pure overlay: it never takes layout space and never eats clicks. */
+   Replaces the old `.pg-ai-think` labelled pill. NO TEXT: a fine field of ~1.6px dots laid out
+   edge-to-edge over the ENTIRE box being changed, pulsing as a diagonal WAVE. The per-dot
+   animation-delay is computed in JS from (col + row) — here we own only the look and the keyframe.
+   Pure overlay: it never takes layout space and never eats clicks.
+   PERF: opacity-only (no transform, no `will-change`) — the field can hold a few thousand dots, and
+   promoting each to its own compositor layer would cost far more than the animation is worth. */
 .pg-aif {
   position: absolute; inset: 0; z-index: 8;
   pointer-events: none;                       /* the surface underneath stays inspectable */
   border-radius: inherit; overflow: hidden;
+  contain: layout paint;                      /* the repaint stays inside the box being worked on */
   /* a barely-there veil so the field reads as "this region is being worked on" without hiding it */
   background: color-mix(in oklab, var(--canvas) 34%, transparent);
 }
 .pg-aif__grid { display: grid; width: 100%; height: 100%; place-items: center; }
 .pg-aif__d {
-  width: 3px; height: 3px; border-radius: 50%;
-  background: #8ab4ff;
-  animation: pg-aif-wave 1.9s ease-in-out infinite;   /* DUR in AiDotField.js must match */
-  will-change: opacity, transform;
+  width: 1.6px; height: 1.6px; border-radius: 50%;
+  background: var(--accent);
+  animation: pg-aif-wave 2.2s ease-in-out infinite;   /* DUR in AiDotField.js must match */
 }
-/* the same light blue / purple / white family the old dots used, cycled so the wave shimmers */
-.pg-aif__d:nth-child(3n+1) { background: #a78bfa; }
-.pg-aif__d:nth-child(3n)   { background: #dbe6ff; }
+/* two quieter tones woven through the accent so the crest shimmers instead of reading as one flat sheet.
+   `--ink` is an ALIAS layer defined on `.app` (views.css), so it falls back to currentColor — a dot must
+   never come out transparent if this ever renders outside that scope. */
+.pg-aif__d:nth-child(3n+1) { background: color-mix(in oklab, var(--accent) 62%, var(--ink, currentColor) 38%); }
+.pg-aif__d:nth-child(5n)   { background: color-mix(in oklab, var(--accent) 30%, var(--ink, currentColor) 70%); }
+/* low peak opacity — at this density the field must stay a whisper over the user's data */
 @keyframes pg-aif-wave {
-  0%, 100% { opacity: .12; transform: scale(.6); }
-  42%      { opacity: .95; transform: scale(1.55); }
+  0%, 100% { opacity: .06; }
+  45%      { opacity: .62; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pg-aif__d { animation: none; opacity: .55; }
+  .pg-aif__d { animation: none; opacity: .3; }
   .pg-live__dot { animation: none; }
 }
 /* the AI field covers a single block, so the block body must be a positioned ancestor */

@@ -28,6 +28,11 @@
      AVATAR_IDS · AVATAR_COUNT · CREDITS
      <Avatar id seed size rounded />  → an SVG-in-<span> React element
      avatarIdForSeed(seed) · resolveAvatarId(id, seed) · avatarSvgString(id, seed)
+
+   An avatar id is EITHER a generated character (`a1`…`a100`) OR an UPLOADED
+   PHOTO (`ph:<32 hex>`, see isPhotoId/photoUrl below). Both flow through the
+   same `id` prop, so every surface that already renders <Avatar id={u.avatar}>
+   shows a user's real photo with no call-site change.
    ============================================================================ */
 
 import { createAvatar } from '@dicebear/core';
@@ -207,11 +212,52 @@ function namespaceIds(svg, ns) {
   return out;
 }
 
-// Make the SVG fill its container box (the square viewBox already includes the bg).
+// Make the SVG COVER its container box (the square viewBox already includes the bg tile).
+//
+// `preserveAspectRatio="xMidYMid slice"` is load-bearing, not decoration. With the SVG default
+// (`meet`) a box that is not perfectly square LETTERBOXES the artwork: the coloured background
+// tile shrinks to the centred square and the container's own surface shows through as bars —
+// which reads exactly as "the avatar lost its background" (a white pill in dark mode). A box goes
+// non-square the moment a flex/grid parent squeezes it, a CSS rule overrides only one dimension,
+// or a wrapper adds a border on one axis. `slice` makes the tile cover the box at ANY aspect ratio
+// (the same contract as object-fit:cover on a photo), so the background can never disappear.
+// At a true square — the overwhelming majority of surfaces — slice and meet render identically.
 function fillSvg(svg) {
   return svg.replace(/<svg([^>]*)>/, (_m, attrs) =>
     '<svg' + attrs.replace(/\swidth="[^"]*"/, '').replace(/\sheight="[^"]*"/, '')
-      + ' width="100%" height="100%">');
+                 .replace(/\spreserveAspectRatio="[^"]*"/, '')
+      + ' width="100%" height="100%" preserveAspectRatio="xMidYMid slice">');
+}
+
+// ── uploaded photos ─────────────────────────────────────────────────────────
+// A user can upload a real picture instead of picking a generated character. The backend stores it
+// on disk and hands back an opaque id `ph:<32 hex>`, which is written to the SAME `users.avatar` /
+// `workspaces.logo` column the generated ids use — so the whole app keeps passing one `id` prop and
+// needs no new plumbing. The generated picker is untouched: choosing `a42` simply replaces the id.
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+const PHOTO_RX = /^ph:[0-9a-f]{32}$/;
+
+/** True when this id points at an uploaded photo rather than a generated character. */
+export function isPhotoId(id) {
+  return PHOTO_RX.test(String(id || ''));
+}
+/** The (session-gated) URL that serves an uploaded photo's bytes, or '' for a generated id. */
+export function photoUrl(id) {
+  return isPhotoId(id) ? `${API_BASE}/api/auth/photo/${String(id).slice(3)}` : '';
+}
+
+// The avatar's OWN tile gradient as CSS — painted on the box UNDER the artwork. It replaces the
+// old flat `#fff`: if anything ever clips or fails to paint the SVG (a broken photo, a legacy id,
+// an image still loading), what shows is the avatar's own colour rather than a white hole, in both
+// themes. Fixed literal colours, exactly like the SVG tile: these pastels are light in dark mode too.
+function tileStyle(id) {
+  const i = indexOfId(id);
+  if (i < 0) return { background: '#fff' };
+  const { bg, rot } = specFor(i);
+  return {
+    backgroundColor: `#${bg[0]}`,
+    backgroundImage: `linear-gradient(${rot}deg, #${bg[0]} 0%, #${bg[1]} 100%)`,
+  };
 }
 
 const _cache = new Map();
@@ -237,33 +283,48 @@ export function avatarIdForSeed(seed) {
   return `a${(hashStr(seed) % AVATAR_COUNT) + 1}`;
 }
 export function resolveAvatarId(id, seed) {
-  return indexOfId(id) >= 0 ? id : avatarIdForSeed(seed || id || 'user');
+  // An uploaded photo id passes straight through — it is a real, resolved identity, not a miss.
+  if (indexOfId(id) >= 0 || isPhotoId(id)) return id;
+  return avatarIdForSeed(seed || id || 'user');
 }
 // the raw SVG string for an avatar — for places that build DOM directly (e.g. mention chips in contentEditable)
+// A photo id has no SVG, so those callers get the seed-derived generated character instead of a crash.
 export function avatarSvgString(id, seed) {
-  return svgFor(resolveAvatarId(id, seed));
+  const real = resolveAvatarId(id, seed);
+  return svgFor(isPhotoId(real) ? avatarIdForSeed(seed || id || 'user') : real);
 }
 
-/** A character avatar. `id` = a1…a100; falls back to a seed-derived default.
- *  Renders a DiceBear SVG inside a sized box; the box clips to its radius. */
+/** An avatar. `id` = a1…a100 (generated character) OR `ph:<hex>` (an uploaded photo); anything
+ *  else falls back to a seed-derived default. Renders inside a sized box that clips to its radius. */
 export function Avatar({ id, seed, size = 40, rounded = true, className, style, title }) {
   const real = resolveAvatarId(id, seed);
-  const svg = svgFor(real);
+  const photo = isPhotoId(real);
+  const box = {
+    display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,
+    // The avatar's own tile gradient + a subtle ring UNDER the artwork, so the background is
+    // ALWAYS there — even mid-load, on a legacy/cached id, or if a photo fails to fetch. Placed
+    // before ...style so a caller can still override the box (radius, position, etc.).
+    ...tileStyle(photo ? avatarIdForSeed(seed || id || 'user') : real),
+    boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)',
+    borderRadius: rounded ? Math.round(size * 0.26) : 0, overflow: 'hidden', ...style,
+  };
+  if (photo) {
+    return (
+      <span className={className} role="img" aria-label={title || 'Avatar'} style={box}>
+        {/* cover, exactly like the SVG's preserveAspectRatio=slice — a non-square photo is
+            centre-cropped, never letterboxed onto a blank strip. */}
+        <img src={photoUrl(real)} alt="" draggable={false}
+             style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+      </span>
+    );
+  }
   return (
     <span
       className={className}
       role="img"
       aria-label={title || 'Avatar'}
-      style={{
-        display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,
-        // Always-light surface + subtle ring UNDER the avatar SVG so it stays visible in dark mode even if
-        // an avatar's own background rect is ever missing (legacy/cached ids) — the character never floats
-        // on the near-black canvas. Fixed #fff (not a theme token): the avatars' pastel surfaces are light
-        // in both themes. Placed before ...style so a caller can still override.
-        background: '#fff', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)',
-        borderRadius: rounded ? Math.round(size * 0.26) : 0, overflow: 'hidden', ...style,
-      }}
-      dangerouslySetInnerHTML={{ __html: svg }}
+      style={box}
+      dangerouslySetInnerHTML={{ __html: svgFor(real) }}
     />
   );
 }

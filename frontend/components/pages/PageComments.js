@@ -15,7 +15,9 @@
    the bottom.
 
    CLICK-TO-HIGHLIGHT: clicking a card calls `onHighlightAnchor({block_id, quote})` → the editor
-   highlights that exact passage in yellow.
+   highlights that exact passage in YELLOW, and KEEPS it lit while the card stays selected. Every exit
+   path clears it with `onHighlightAnchor(null)`: clicking the card again (deselect), cancelling or
+   submitting the anchored compose, and unmounting (the panel closing).
 
    COMPOSE IN THE SIDEBAR: when the `anchor` prop is set ({block_id, quote, top}) a compose card
    appears INSIDE the panel, slotted into the aligned layout at the anchor's row, showing the quoted
@@ -85,6 +87,18 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
 
   // the panel can only align when the editor wired up the rect getters; otherwise fall back to a list
   const canAlign = !!(getAnchorRect || getBlockRect);
+
+  // ONE entry point for the editor's yellow anchor highlight. `highlight(null)` clears it — the editor
+  // keeps it lit until told otherwise, so every exit path (deselect, cancel a compose, submit, close the
+  // panel) has to say so. Held in a ref as well, so the unmount cleanup can't capture a stale prop.
+  const hlRef = useRef(onHighlightAnchor);
+  hlRef.current = onHighlightAnchor;
+  const highlight = useCallback((a) => {
+    const fn = hlRef.current; if (!fn) return;
+    try { fn(a || null); } catch { /* ignore */ }
+  }, []);
+  // panel closed → the document must not stay highlighted
+  useEffect(() => () => { const fn = hlRef.current; if (fn) { try { fn(null); } catch { /* ignore */ } } }, []);
 
   const all = comments || [];
   const visible = all.filter((c) => showResolved || !c.resolved);
@@ -188,8 +202,9 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     if (anchor && anchor.quote) {
       setPending({ block_id: anchor.block_id || '', quote: anchor.quote, top: anchor.top ?? null });
       setADraft('');
+      setActiveId(null);                       // the compose owns the highlight now, not a card
       setTimeout(() => aRef.current && aRef.current.focus(), 0);
-      if (onHighlightAnchor && anchor.block_id) { try { onHighlightAnchor({ block_id: anchor.block_id, quote: anchor.quote }); } catch { /* ignore */ } }
+      if (anchor.block_id) highlight({ block_id: anchor.block_id, quote: anchor.quote });
     }
   }, [anchor]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -199,7 +214,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       if (mention) setMention(null);
-      else if (pending) { setPending(null); setADraft(''); }
+      else if (pending) { setPending(null); setADraft(''); highlight(null); }
       else if (composing) { setComposing(false); setDraft(''); }
       else onClose && onClose();
     };
@@ -253,11 +268,11 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
       // optimistic merge so the anchored passage renders instantly even if the payload lags
       const row = { ...c, anchor_quote: c?.anchor_quote ?? (q || ''), block_id: c?.block_id ?? (bid || '') };
       setComments((prev) => [...(prev || []), row]);
-      setADraft(''); setPending(null);
+      setADraft(''); setPending(null); highlight(null);
     } catch (e) { toast(e.message || 'Could not add comment', { type: 'error' }); }
     setBusy(false);
   };
-  const cancelAnchored = () => { setPending(null); setADraft(''); if (mention && mention.field === 'anchor') setMention(null); };
+  const cancelAnchored = () => { setPending(null); setADraft(''); highlight(null); if (mention && mention.field === 'anchor') setMention(null); };
 
   const toggleResolve = async (c) => {
     setComments((prev) => (prev || []).map((x) => (x.id === c.id ? { ...x, resolved: !x.resolved } : x)));
@@ -265,14 +280,17 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
   };
   const remove = async (c) => {
     setComments((prev) => (prev || []).filter((x) => x.id !== c.id));
+    if (activeId === c.id) { setActiveId(null); highlight(null); }   // don't leave its passage lit
     try { await deleteComment(c.id); } catch { /* keep */ }
   };
 
-  // click a card (anywhere except an action button) → highlight the anchored passage in the editor
+  // Click a card (anywhere except an action button) → highlight the anchored passage YELLOW in the
+  // editor, and KEEP it lit while this card stays selected. Clicking it again deselects and clears.
   const onCardClick = (c) => {
     if (!c.block_id) return;
-    setActiveId(c.id);
-    if (onHighlightAnchor) { try { onHighlightAnchor({ block_id: c.block_id, quote: c.anchor_quote }); } catch { /* ignore */ } }
+    const off = activeId === c.id;                 // second click on the same card = deselect
+    setActiveId(off ? null : c.id);
+    highlight(off ? null : { block_id: c.block_id, quote: c.anchor_quote });
   };
 
   // ── a comment card ─────────────────────────────────────────────────────────

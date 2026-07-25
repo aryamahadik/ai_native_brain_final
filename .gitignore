@@ -39,6 +39,8 @@ Thumbs.db
 # live chat
 .livechat_enc_key
 livechat_uploads/
+# user-uploaded avatars / workspace logos — real user data, never commit
+auth_uploads/
 
 # security: generated at-rest secret key (never commit)
 .atmos_secret_key
@@ -67,3 +69,6 @@ deploy/livekit.yaml
 # The tool now writes outside the repo by default; this is the belt-and-braces guard.
 kg_backups/
 *-backup-*.zip
+
+# TypeScript incremental build artifact — regenerated, never commit
+*.tsbuildinfo

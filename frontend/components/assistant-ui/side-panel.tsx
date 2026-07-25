@@ -27,6 +27,7 @@ import { EXIT_MS, reducedMotion } from "@/lib/motion";
 import { usePanel } from "@/components/aichat/panel-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
+import { useResizable, ResizeHandle } from "@/lib/useResizable";
 import { getGraphNode } from "@/lib/graphApi";
 import { cleanLabel, detailKind } from "@/lib/kgNode";
 import NodeDetailBody from "@/components/data/NodeDetailBody";
@@ -413,6 +414,18 @@ export function SidePanel() {
     if (open && headRef.current) headRef.current.focus();
   }, [open, kind]);
 
+  /* This is a RIGHT-docked panel, so its grip goes on the LEFT edge — the hook derives that
+     from `side`. 340 is the CSS default in aichat.css; the floor keeps a source tile and its
+     domain on one line, the ceiling stops the rail crowding out the thread it annotates
+     (the thread column is flex-1 and shrinks to match). `position:relative` is set here rather
+     than in aichat.css because the grip pins to this element; the panel already declares
+     `will-change:transform`, so it is a containing block either way and nothing re-stacks. */
+  const rail = useResizable({
+    storageKey: "chat-side-panel", side: "right", defaultWidth: 340, min: 280, max: 640,
+    label: "Resize the detail panel",
+  });
+
+  // Hooks must run on every render, so the early return sits BELOW them.
   if (!mounted || !kind) return null;
 
   return (
@@ -420,12 +433,14 @@ export function SidePanel() {
       ref={headRef}
       tabIndex={-1}
       className="aui-side-panel"
+      style={{ width: rail.width, position: "relative" }}
       data-leaving={leaving ? "1" : undefined}
       role="dialog"
       aria-labelledby="aui-panel-title"
       /* deliberately NOT aria-modal and no focus trap — the thread stays usable */
     >
       {kind === "scrape" ? <ScrapeBody /> : kind === "record" ? <RecordBody /> : <SourcesBody />}
+      <ResizeHandle {...rail.handleProps} />
     </aside>
   );
 }

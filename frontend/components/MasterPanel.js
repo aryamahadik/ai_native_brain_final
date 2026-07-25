@@ -6,6 +6,7 @@ import { Avatar } from '@/lib/avatars';
 import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
+import { useResizable, ResizeHandle } from '@/lib/useResizable';
 import { createPortal } from 'react-dom';
 import ExpressionPicker from '@/components/livechat/ExpressionPicker';
 import { confirmDialog } from '@/lib/notify';
@@ -177,10 +178,19 @@ export default function MasterPanel({
 
   const roleLabel = activeRole === 'owner' ? 'Owner' : activeRole === 'admin' ? 'Admin' : 'Member';
 
+  // DRAG-TO-RESIZE — the rail's width is the user's, persisted across reloads. 216 is the CSS
+  // default (`.side` in app.css) so a fresh profile is byte-identical to before; the floor keeps
+  // the longest nav label ("Integrations") on one line and the ceiling stops the rail eating the
+  // content column. Inert while collapsed — that state is a fixed 64px icon rail.
+  const rail = useResizable({
+    storageKey: 'master-rail', side: 'left', defaultWidth: 216, min: 180, max: 360,
+    enabled: !collapsed, label: 'Resize the navigation rail',
+  });
+
   // Collapse is normally driven by an ancestor `.app[data-collapsed="1"]` selector (app3 shell); this
   // component owns its own root, so the same widths/visibility are applied inline when collapsed —
   // same visual contract, self-contained.
-  const railStyle = collapsed ? { width: 64 } : undefined;
+  const railStyle = collapsed ? { width: 64 } : { width: rail.width };
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
@@ -478,6 +488,12 @@ export default function MasterPanel({
           </span>
         </button>
       </div>
+
+      {/* Width grip — invisible until you approach the rail's right edge, then a col-resize
+          cursor and an accent hairline. Last child so it paints above the nav; it lives inside
+          the rail's own 10px gutter, so it never steals a click from a nav item. Hidden by
+          `.rz-handle[data-disabled="1"]` while the rail is the fixed 64px icon column. */}
+      <ResizeHandle {...rail.handleProps} />
     </nav>
   );
 }

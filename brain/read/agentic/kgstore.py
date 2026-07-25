@@ -66,7 +66,11 @@ ANN_M              = int(os.environ.get("KGSTORE_ANN_M", "24"))          # HNSW 
 ANN_EF_CONSTRUCT   = int(os.environ.get("KGSTORE_ANN_EF_C", "180"))      # build quality
 ANN_EF_SEARCH      = int(os.environ.get("KGSTORE_ANN_EF_S", "96"))       # query quality/latency
 ANN_BUILD_PAGE     = int(os.environ.get("KGSTORE_ANN_PAGE", "1500"))     # rows per build page
-ANN_SCHEMA         = 1                                                   # bump to invalidate caches
+ANN_SCHEMA         = 2                                                   # bump to invalidate caches
+                                                                          # (v2: index now also
+                                                                          # carries `stream` so
+                                                                          # search_kg can filter by
+                                                                          # it server-side)
 EXPAND_EDGE_CAP    = int(os.environ.get("KGSTORE_EXPAND_EDGES", "6000")) # edges per expansion wave
 PPR_ALPHA          = float(os.environ.get("KGSTORE_PPR_ALPHA", "0.15"))  # ACL teleport
 PPR_EPS            = float(os.environ.get("KGSTORE_PPR_EPS", "1e-5"))    # ACL tolerance
@@ -135,6 +139,7 @@ class KGStore:
         self._mat = None            # (N, D) float32 fallback / rerank source
         self._meta_type = []        # position -> node_type
         self._meta_integ = []       # position -> integration
+        self._meta_stream = []      # position -> stream (empty string when not a signal)
         self._node_cache = {}       # node_id -> row dict
         self._adj_cache = {}        # node_id -> [(neighbor, weight)]  (local-push path)
         self._adj = None            # scipy CSR adjacency (exact-PPR path)
@@ -165,8 +170,27 @@ class KGStore:
         return out
 
     def signature(self):
+        """Whole-KG fingerprint. Used for CACHE KEYS OUTSIDE this class (hypothesis caching etc.),
+        where any change to the graph legitimately invalidates a derived result."""
         s = self.stats()
         return f"{s.get('nodes')}-{s.get('edges')}-{s.get('signals')}-v{ANN_SCHEMA}"
+
+    def ann_signature(self):
+        """Fingerprint for the VECTOR index specifically — NODES only.
+
+        MEASURED BUG THIS FIXES: the ANN cache was keyed on the whole-KG `signature()`, which
+        includes the EDGE and SIGNAL counts. The index contains node embeddings and nothing else,
+        so a single edge write — `21473-65491-12956` -> `21473-65492-12956`, a delta of ONE edge —
+        threw away a valid 70 MB index and forced a full rebuild (measured 47-100s on this corpus).
+        Because edges are written continuously, that rebuild recurred on essentially every run and
+        was misread as a one-off schema-bump cost.
+
+        Keying on what the artefact actually depends on (node count + embedding dim + schema
+        version) makes the index survive edge/signal churn, while still invalidating correctly when
+        nodes are added/removed or the schema changes. The ADJACENCY cache keeps using the
+        edge-aware `signature()` — edges are exactly what IT depends on."""
+        s = self.stats()
+        return f"n{s.get('nodes')}-d{EMBED_DIM}-v{ANN_SCHEMA}"
 
     # ── ANN index: built ONCE, reused forever ────────────────────────────────
     def _index_paths(self):
@@ -187,7 +211,7 @@ class KGStore:
                 if not rebuild:
                     return True
             bin_p, meta_p, vec_p = self._index_paths()
-            sig = self.signature()
+            sig = self.ann_signature()      # NODE-only key — edge churn must not invalidate
             if not rebuild and os.path.exists(meta_p):
                 try:
                     meta = json.load(open(meta_p))
@@ -196,6 +220,7 @@ class KGStore:
                         self._pos = {n: i for i, n in enumerate(self._ids)}
                         self._meta_type = meta.get("types") or []
                         self._meta_integ = meta.get("integs") or []
+                        self._meta_stream = meta.get("streams") or []
                         if os.path.exists(vec_p):
                             self._mat = np.load(vec_p, mmap_mode="r")
                         if _HAS_HNSW and os.path.exists(bin_p):
@@ -211,13 +236,13 @@ class KGStore:
 
     def _build_ann(self, progress=None):
         t0 = time.time()
-        ids, vecs, types, integs = [], [], [], []
+        ids, vecs, types, integs, streams = [], [], [], [], []
         offset, page = 0, ANN_BUILD_PAGE
         while True:
             try:
                 rows = query_on(
                     self.db,
-                    "SELECT node_id, node_type, integration, embedding FROM kg_nodes "
+                    "SELECT node_id, node_type, integration, stream, embedding FROM kg_nodes "
                     f"ORDER BY node_id SKIP {offset} LIMIT {page}") or []
             except Exception as e:
                 print(f"[kgstore] build page failed at {offset}: {e}", flush=True)
@@ -232,6 +257,7 @@ class KGStore:
                 vecs.append(v)
                 types.append(r.get("node_type") or "")
                 integs.append(r.get("integration") or "")
+                streams.append(r.get("stream") or "")
             offset += len(rows)
             if progress:
                 try:
@@ -246,7 +272,7 @@ class KGStore:
 
         mat = np.asarray(vecs, dtype="float32")
         self._ids, self._pos = ids, {n: i for i, n in enumerate(ids)}
-        self._meta_type, self._meta_integ, self._mat = types, integs, mat
+        self._meta_type, self._meta_integ, self._meta_stream, self._mat = types, integs, streams, mat
 
         bin_p, meta_p, vec_p = self._index_paths()
         if _HAS_HNSW:
@@ -262,8 +288,8 @@ class KGStore:
                 print(f"[kgstore] hnsw build failed ({e}) — brute-force fallback", flush=True)
         try:
             np.save(vec_p, mat)
-            json.dump({"sig": self.signature(), "dim": EMBED_DIM, "ids": ids,
-                       "types": types, "integs": integs}, open(meta_p, "w"))
+            json.dump({"sig": self.ann_signature(), "dim": EMBED_DIM, "ids": ids,
+                       "types": types, "integs": integs, "streams": streams}, open(meta_p, "w"))
         except Exception as e:
             print(f"[kgstore] index persist failed: {e}", flush=True)
         print(f"[kgstore] ANN ready: {len(ids)} vectors in {time.time()-t0:.1f}s "
@@ -271,22 +297,28 @@ class KGStore:
         return True
 
     # ── retrieval primitives ─────────────────────────────────────────────────
-    def semantic(self, query_vec, k=200, node_type=None, integrations=None):
+    def semantic(self, query_vec, k=200, node_type=None, integrations=None, streams=None):
         """Top-k semantically similar nodes. O(log N) with HNSW, no DB round-trip.
 
-        `node_type` / `integrations` filter INSIDE the index (hnswlib filter callable),
-        so a filtered search still returns k results instead of k-then-filter crumbs.
+        `node_type` / `integrations` / `streams` filter INSIDE the index (hnswlib filter
+        callable), so a filtered search still returns k results instead of k-then-filter
+        crumbs. `streams` is the (integration,stream) leaf, e.g. 'charges'/'issues' —
+        matched against `kg_nodes.stream`, which is empty for non-signal nodes (so a
+        `streams` filter naturally narrows to signal-shaped records).
         """
         if not self.ensure_ann():
             return []
         q = _norm1(query_vec)
         want_t = {node_type} if isinstance(node_type, str) else (set(node_type) if node_type else None)
         want_i = set(integrations) if integrations else None
+        want_s = set(streams) if streams else None
 
         def _ok(pos):
             if want_t and (self._meta_type[pos] if pos < len(self._meta_type) else "") not in want_t:
                 return False
             if want_i and (self._meta_integ[pos] if pos < len(self._meta_integ) else "") not in want_i:
+                return False
+            if want_s and (self._meta_stream[pos] if pos < len(self._meta_stream) else "") not in want_s:
                 return False
             return True
 
@@ -295,7 +327,7 @@ class KGStore:
             ef = max(ANN_EF_SEARCH, min(n, k * 4))
             try:
                 self._ann.set_ef(ef)
-                filt = None if (not want_t and not want_i) else _ok
+                filt = None if (not want_t and not want_i and not want_s) else _ok
                 labels, dists = self._ann.knn_query(q.reshape(1, -1), k=min(k, n), filter=filt)
                 return [(self._ids[int(p)], round(float(1.0 - d), 4))
                         for p, d in zip(labels[0], dists[0]) if 0 <= int(p) < n]
@@ -304,7 +336,7 @@ class KGStore:
         if self._mat is None:
             return []
         sims = np.asarray(self._mat) @ q
-        if want_t or want_i:
+        if want_t or want_i or want_s:
             mask = np.fromiter((_ok(i) for i in range(len(self._ids))), dtype=bool,
                                count=len(self._ids))
             sims = np.where(mask, sims, -1.0)
@@ -312,7 +344,7 @@ class KGStore:
         top = top[np.argsort(-sims[top])]
         return [(self._ids[int(i)], round(float(sims[int(i)]), 4)) for i in top if sims[int(i)] > -1]
 
-    def lexical(self, terms, k=200, node_type=None, integrations=None):
+    def lexical(self, terms, k=200, node_type=None, integrations=None, streams=None):
         """Literal keyword recall, pushed SERVER-SIDE (bounded LIKE + LIMIT).
 
         Complements `semantic`: a version string like 'v2.2.1' or an error class is often
@@ -327,11 +359,12 @@ class KGStore:
             params[f"t{i}"] = f"%{str(t).lower()}%"
             ors.append(f"label.toLowerCase() LIKE :t{i}")
         where.append("(" + " OR ".join(ors) + ")")
-        # SECURITY: these values arrive from the MODEL's own tool call (`search_kg(integrations=…)`),
-        # i.e. they are LLM-controlled input reaching SQL. The search TERMS were already bound as
-        # `:t{i}` parameters, but node_type/integration used to be f-string-inlined with no
-        # escaping — a value containing a single quote breaks out of the literal. Both are now
-        # BOUND PARAMETERS too, so no caller-supplied string is ever concatenated into SQL.
+        # SECURITY: these values arrive from the MODEL's own tool call (`search_kg(integrations=…,
+        # stream=…)`), i.e. they are LLM-controlled input reaching SQL. The search TERMS were
+        # already bound as `:t{i}` parameters, but node_type/integration used to be f-string-inlined
+        # with no escaping — a value containing a single quote breaks out of the literal. Every
+        # filter value (incl. `streams`, added alongside node_type/integrations) is a BOUND
+        # PARAMETER, so no caller-supplied string is ever concatenated into SQL.
         if node_type:
             tl = [node_type] if isinstance(node_type, str) else list(node_type)
             keys = []
@@ -345,6 +378,12 @@ class KGStore:
                 params[f"ig{i}"] = str(x)
                 keys.append(f":ig{i}")
             where.append("integration IN [" + ",".join(keys) + "]")
+        if streams:
+            keys = []
+            for i, x in enumerate(streams):
+                params[f"sm{i}"] = str(x)
+                keys.append(f":sm{i}")
+            where.append("stream IN [" + ",".join(keys) + "]")
         sql = ("SELECT node_id, label, node_type, integration FROM kg_nodes WHERE "
                + " AND ".join(where) + f" LIMIT {int(k)}")
         try:
@@ -367,6 +406,16 @@ class KGStore:
 
         Returns {node_id: [(neighbour, weight), ...]} where weight is the edge-trust
         of the strongest connecting edge.
+
+        SECURITY: `edge_types` arrives from the MODEL's own `expand_graph(edge_types=…)` tool
+        call — LLM-controlled input reaching SQL. It used to be f-string-inlined with no
+        escaping at all (`f"'{e}'"`, not even the `.replace("'", "")` the id list gets) — a
+        value containing a single quote could break out of the string literal. Every value is
+        now a BOUND PARAMETER. The one exception is the literal sentinel `'REL_'` (an exact,
+        case-sensitive match — never a caller-shaped pattern), which maps to a HARDCODED bound
+        LIKE pattern `'REL_%'` so a caller can request "any relation-triple edge" without
+        enumerating every `REL_<predicate>` — the wildcard content itself is never derived
+        from caller input, only its presence/absence is.
         """
         ids = [n for n in dict.fromkeys(node_ids or []) if n]
         if not ids:
@@ -376,13 +425,27 @@ class KGStore:
             cap = int(cap or EXPAND_EDGE_CAP)
             for chunk in (pending[i:i + 300] for i in range(0, len(pending), 300)):
                 inlist = ",".join("'" + str(c).replace("'", "") + "'" for c in chunk)
-                where = [f"status = 'active'", f"(outV().node_id IN [{inlist}] OR inV().node_id IN [{inlist}])"]
+                where = ["status = 'active'", f"(outV().node_id IN [{inlist}] OR inV().node_id IN [{inlist}])"]
+                params = {}
                 if edge_types:
-                    where.append("edge_type IN [" + ",".join(f"'{e}'" for e in edge_types) + "]")
+                    exact = [str(e).strip() for e in edge_types if str(e).strip() and str(e).strip() != "REL_"]
+                    want_rel_prefix = any(str(e).strip() == "REL_" for e in edge_types)
+                    et_ors = []
+                    if exact:
+                        keys = []
+                        for i, e in enumerate(exact):
+                            params[f"et{i}"] = e
+                            keys.append(f":et{i}")
+                        et_ors.append("edge_type IN [" + ",".join(keys) + "]")
+                    if want_rel_prefix:
+                        params["et_relpx"] = "REL_%"       # hardcoded literal, not caller-derived
+                        et_ors.append("edge_type LIKE :et_relpx")
+                    if et_ors:
+                        where.append("(" + " OR ".join(et_ors) + ")")
                 sql = ("SELECT edge_type, confidence, outV().node_id AS f, inV().node_id AS t "
                        "FROM kg_edges WHERE " + " AND ".join(where) + f" LIMIT {cap}")
                 try:
-                    rows = query_on(self.db, sql) or []
+                    rows = query_on(self.db, sql, params) or []
                 except Exception as e:
                     print(f"[kgstore] expand failed: {e}", flush=True)
                     rows = []

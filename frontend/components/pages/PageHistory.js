@@ -2,22 +2,26 @@
 
 /* PageHistory — a NON-MODAL slide-in right panel: premium version history for a page.
    No page dimming / no full-screen scrim — the panel simply docks on the right and the page stays
-   fully visible and interactive behind it. Close via the header ✕ or Escape.
-   LEFT: a quiet vertical TIMELINE listing ONLY the versions' TIMING (day-grouped, a 1px rail through
-   small dot nodes, relative time + an exact clock, a "current" badge on the newest). No author and no
-   content preview in the sidebar — timing only.
-   RIGHT: the SELECTED version rendered read-only and DIFFED against the PREVIOUS (next-older) version —
-   only TWO highlights: content ADDED in this version gets a light GREEN background, content REMOVED
-   (spliced back into position from the previous version) gets a light RED background + struck. Nothing
-   else is tinted. Restoring re-saves the old blocks as a NEW current rev (itself undoable), then tells
-   the editor to reload.
-   Structurally mirrors PageComments.js. */
-import { useState, useEffect } from 'react';
+   fully visible behind it. Close via the header ✕ or Escape.
+
+   THE PANEL LISTS VERSIONS ONLY — timing (relative, with the exact stamp on hover), the author's
+   avatar + name, a "current" badge on the newest, and the +added / −removed tally of the selected
+   one. It shows NO content, NO diff text and NO preview snippet.
+
+   THE CONTENT DIFF IS RENDERED IN THE MAIN PAGE AREA. This component computes the N-vs-(N−1) diff
+   and hands it UP via `onDiff` → PageEditor swaps the document body for the selected version with
+   ADDED content on a soft green tint and REMOVED content on a soft red tint (struck). `onDiff(null)`
+   fires on unmount, so closing the panel returns the page to its normal rendering with nothing left
+   behind.
+
+   Restoring re-saves the old blocks as a NEW current rev (itself undoable), then tells the editor to
+   reload. Structurally mirrors PageComments.js. */
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { listPageHistory, getPageRevision, restorePageRevision } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import { IconButton, Button, Icon } from '@/components/atmos-ui';
-import ReadonlyBlocks from './ReadonlyBlocks';
+import { Avatar } from '@/lib/avatars';
 import './pageHistory.css';
 
 // ── time helpers (UTC-aware, matching the Activity feed's convention) ──
@@ -42,10 +46,6 @@ function clock(ts) {
   const d = toDate(ts); if (!d) return '';
   return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
-function dayKey(ts) {
-  const d = toDate(ts); if (!d) return 'x';
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString().slice(0, 10);
-}
 function dayLabel(ts) {
   const d = toDate(ts); if (!d) return 'Earlier';
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -59,11 +59,19 @@ function dayLabel(ts) {
     year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
   });
 }
+// the EXACT stamp — shown only on hover (the row itself carries the relative time)
+function exact(ts) {
+  const d = toDate(ts); if (!d) return '';
+  return d.toLocaleString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit',
+  });
+}
 
 // ── the N-vs-(N-1) diff ──
 // Match blocks by `id`. A block in `cur` but not `prev` = ADDED; in `prev` but not `cur` = REMOVED
 // (spliced back at its previous position, between the surviving anchors around it); same id + different
-// text = CHANGED (new content — rendered as ADDED/green, so the pane only ever shows green or red);
+// text = CHANGED (new content — rendered as ADDED/green, so the page only ever shows green or red);
 // else SAME. With no predecessor (oldest version, or a failed fetch) everything is SAME.
 function buildDiff(cur, prev) {
   const curBlocks = Array.isArray(cur?.blocks) ? cur.blocks : [];
@@ -112,7 +120,7 @@ function buildDiff(cur, prev) {
   return { blocks: merged, statusById, added, removed, changed };
 }
 
-export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) {
+export default function PageHistory({ pid, currentBlocks, onClose, onRestore, onDiff }) {
   const [revs, setRevs] = useState(null);
   const [sel, setSel] = useState(null);       // selected revision id
   const [diff, setDiff] = useState(null);     // { cur, prev } — the two versions being compared (null = loading)
@@ -168,24 +176,50 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
     setBusy(false);
   };
 
-  // (day GROUPING was dropped with the sidebar chrome — each row now carries its own full
-  // "Today, 4:12 PM" time-frame label, which is the only thing the sidebar shows.)
   const newestId = revs && revs[0] ? revs[0].id : null;
 
-  // the diffed, position-merged block array + a per-block status lookup for ReadonlyBlocks
-  const built = (diff && diff.cur) ? buildDiff(diff.cur, diff.prev) : null;
-  const diffStatus = built ? ((b) => built.statusById.get(b?.id) || 'same') : undefined;
+  // The diffed, position-merged block array + a per-block status lookup. MEMOISED on `diff` so its
+  // identity is stable across renders — the `onDiff` effect below must not fire on every render (it
+  // sets state in the parent, which would re-render us, which would rebuild the diff, forever).
+  const built = useMemo(() => ((diff && diff.cur) ? buildDiff(diff.cur, diff.prev) : null), [diff]);
+
+  // What the MAIN page area needs to render the highlighted version. Keyed on primitives (never on
+  // `selRev`, whose identity churns on every 4s poll) so the parent isn't re-rendered for nothing.
+  const selWhen = selRev ? selRev.updated_at : null;
+  const selAuthor = (selRev && selRev.author && selRev.author.name) || '';
+  const isCurrent = !!(sel && sel === newestId);
+  const diffPayload = useMemo(() => (built ? {
+    blocks: built.blocks,
+    statusById: built.statusById,
+    added: built.added, removed: built.removed, changed: built.changed,
+    // pre-formatted here so the editor never needs its own copy of the time helpers
+    label: selWhen ? `${dayLabel(selWhen)}, ${clock(selWhen)}` : '',
+    exact: exact(selWhen), rel: rel(selWhen),
+    author: selAuthor, isCurrent,
+    comparable: !!(diff && diff.prev),
+  } : null), [built, selWhen, selAuthor, isCurrent, diff]);
+
+  // Publish the diff to the editor. A ref keeps a caller's inline lambda from re-firing the effect.
+  const onDiffRef = useRef(onDiff);
+  onDiffRef.current = onDiff;
+  useEffect(() => {
+    const fn = onDiffRef.current; if (!fn) return;
+    // While the NEXT version is being fetched `diffPayload` is momentarily null. Don't publish that —
+    // the page would flip back to the live editor and then to the diff again (a visible flicker). Only
+    // a genuinely empty history clears the page while the panel is open.
+    if (diffPayload) fn(diffPayload);
+    else if (revs && revs.length === 0) fn(null);
+  }, [diffPayload, revs]);
+  // Panel closed → the page returns to normal. Nothing is left highlighted.
+  useEffect(() => () => { const fn = onDiffRef.current; if (fn) fn(null); }, []);
 
   // Portal to <body> so the panel escapes the editor's zoomed `.app` ancestor (app.css `.app{zoom:…}`) —
   // otherwise a `position:fixed` element is laid out in the ZOOMED coordinate space and its right edge
   // (where the close button sits) is pushed off-screen (same fix as Floating.js).
   return createPortal(
     <div className="atmos-ui">
-      {/* NON-MODAL: no scrim, no page dimming — the page stays fully visible behind the docked panel */}
-      {/* A FLOATING CARD, like the Activity section's side card: gapped off the top/right/bottom
-          screen edges, all four corners rounded, a full hairline frame. It used to opt OUT of the
-          card treatment with `borderRadius: 0` + three zeroed borders pinned flush to the edges.
-          Geometry comes from pages.css so the shell's space reservation reads the same numbers. */}
+      {/* NON-MODAL: no scrim, no page dimming — the page stays fully visible behind the docked panel,
+          which matters more than ever now that the diff itself is rendered ON the page. */}
       <aside
         role="dialog"
         aria-modal="false"
@@ -199,92 +233,62 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
           </IconButton>
         </div>
 
-        <div className="pgh-body">
-          {/* ── SIDEBAR: nothing but the TIME-FRAME rows + the Restore button. No author, no
-                 avatar, no "current" chip, no rail/dot, no day headers, no preview. Every other
-                 fact about the selected version now lives in the MAIN pane on the right. ── */}
-          <div className="pgh-tl">
-            <div className="pgh-tl-scroll">
-              {revs === null ? (
-                <div className="pgh-empty">Loading…</div>
-              ) : revs.length === 0 ? (
-                <div className="pgh-empty">No history yet. Edits create versions.</div>
-              ) : (
-                revs.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setSel(r.id)}
-                    className={`pgh-row${sel === r.id ? ' pgh-row--sel' : ''}`}
-                  >
+        {/* ── the ONLY thing this panel shows: the versions and when they were saved ── */}
+        <div className="pgh-list">
+          {revs === null ? (
+            <div className="pgh-empty">Loading…</div>
+          ) : revs.length === 0 ? (
+            <div className="pgh-empty">No history yet. Edits create versions.</div>
+          ) : (
+            revs.map((r) => {
+              const on = sel === r.id;
+              const who = (r.author && r.author.name) || 'Someone';
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setSel(r.id)}
+                  title={exact(r.updated_at)}
+                  aria-current={on ? 'true' : undefined}
+                  className={`pgh-row${on ? ' pgh-row--sel' : ''}`}
+                >
+                  <span className="pgh-row-av">
+                    <Avatar id={r.author && r.author.avatar} seed={(r.author && (r.author.email || r.author.name)) || r.id} size={24} />
+                  </span>
+                  <span className="pgh-row-main">
+                    <span className="pgh-row-top">
+                      <span className="pgh-row-who">{who}</span>
+                      {r.id === newestId ? <span className="pgh-cur">current</span> : null}
+                    </span>
                     <span className="pgh-row-when">{dayLabel(r.updated_at)}, {clock(r.updated_at)}</span>
-                  </button>
-                ))
-              )}
-            </div>
-            <div className="pgh-restore">
-              <Button variant="accent" size="sm" onClick={restore} disabled={!sel || busy}>
-                {busy ? '…' : 'Restore this version'}
-              </Button>
-            </div>
-          </div>
-
-          {/* ── right: everything ABOUT the version + the diffed read-only preview ── */}
-          <div className="pgh-main">
-            <div className="pgh-main-head">
-              <div className="pgh-main-meta">
-                <span className="pgh-main-when">
-                  {selRev ? `${dayLabel(selRev.updated_at)}, ${clock(selRev.updated_at)}` : 'Version preview'}
-                </span>
-                {selRev ? (
-                  <span className="pgh-main-sub">
-                    {/* moved out of the sidebar: who saved it, how long ago, and whether it is
-                        the version the page is currently on */}
-                    <span className="pgh-main-who">{selRev.author?.name || 'Someone'}</span>
-                    <span className="pgh-dot">·</span>
-                    <span>{rel(selRev.updated_at)}</span>
-                    {selRev.id === newestId ? <><span className="pgh-dot">·</span><span className="pgh-cur">current</span></> : null}
-                    {built && (built.added || built.removed || built.changed) ? (
-                      <>
-                        <span className="pgh-dot">·</span>
-                        <span className="pgh-counts">
-                          {built.added ? <span className="pgh-c pgh-c--add">+{built.added}</span> : null}
-                          {built.removed ? <span className="pgh-c pgh-c--rem">−{built.removed}</span> : null}
-                          {built.changed ? <span className="pgh-c">{built.changed} changed</span> : null}
-                        </span>
-                      </>
+                  </span>
+                  <span className="pgh-row-rel">
+                    <span className="pgh-row-ago">{rel(r.updated_at)}</span>
+                    {on && built && (built.added || built.removed) ? (
+                      <span className="pgh-counts">
+                        {built.added ? <span className="pgh-c pgh-c--add">+{built.added}</span> : null}
+                        {built.removed ? <span className="pgh-c pgh-c--rem">−{built.removed}</span> : null}
+                      </span>
                     ) : null}
                   </span>
-                ) : null}
-              </div>
-              <span className="pgh-legend">
-                <span className="pgh-lg"><i className="pgh-sw pgh-sw--add" />Added</span>
-                <span className="pgh-lg"><i className="pgh-sw pgh-sw--rem" />Removed</span>
-              </span>
-            </div>
-            <div className="pgh-doc">
-              {!sel ? (
-                <div className="pgh-empty">Select a version to preview.</div>
-              ) : diff === null ? (
-                <div className="pgh-empty">Loading…</div>
-              ) : !diff.cur ? (
-                <div className="pgh-empty">Couldn&apos;t load this version.</div>
-              ) : (
-                <>
-                  {!prevId && (
-                    <div className="pgh-hint">Earliest version — nothing earlier to compare against.</div>
-                  )}
-                  {prevId && !diff.prev && (
-                    <div className="pgh-hint">Couldn&apos;t load the previous version — showing without highlights.</div>
-                  )}
-                  <ReadonlyBlocks blocks={built.blocks} diffStatus={diffStatus} />
-                </>
-              )}
-            </div>
-            <div className="pgh-main-foot">
-              Restoring saves this version as a new edit — the current one stays in history.
-            </div>
-          </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* ── footer: what the colours on the page mean, then Restore ── */}
+        <div className="pgh-foot">
+          <span className="pgh-legend">
+            <span className="pgh-lg"><i className="pgh-sw pgh-sw--add" />Added</span>
+            <span className="pgh-lg"><i className="pgh-sw pgh-sw--rem" />Removed</span>
+          </span>
+          <Button variant="accent" size="sm" onClick={restore} disabled={!sel || busy}>
+            {busy ? '…' : 'Restore this version'}
+          </Button>
+          <span className="pgh-note">
+            Restoring saves this version as a new edit — the current one stays in history.
+          </span>
         </div>
       </aside>
     </div>,

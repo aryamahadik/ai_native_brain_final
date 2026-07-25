@@ -503,14 +503,35 @@ def touch_thread(cid):
     arcade_command("UPDATE chat_conversations SET updated_at=:u WHERE id=:cid", {"u": now_iso(), "cid": cid})
 
 
+# A leading assistant-ui directive chip — ':command[investigation]', ':command[web-search]',
+# ':command[ai-webscraping]', etc. (whatever slash command the composer inserted; see the frontend's
+# OWN parser: frontend/app/api/aichat/route.ts::parseCommand, mirrored here byte-for-byte) — is UI
+# routing metadata prepended to the raw message text. It must never reach a title (fallback OR AI) or
+# the titling model: it produced the observed bug ":command[investigation] can u tell me 3 porblems…".
+_DIRECTIVE_RX = re.compile(r"^:command\[[^\]\n]{1,120}\](?:\{name=[^}\n]{1,120}\})?\s*")
+
+
+def _strip_directive(text):
+    return _DIRECTIVE_RX.sub("", text or "", count=1)
+
+
 def _fallback_thread_title(text, max_len=48):
-    t = re.sub(r"\s+", " ", (text or "").strip())
+    """Deterministic thread title (used when the AI titler is unavailable, or fails/returns junk):
+    strip any leading UI directive, collapse whitespace, and cap at a WORD boundary — never mid-word —
+    with sensible capitalization."""
+    t = re.sub(r"\s+", " ", _strip_directive(text)).strip()
     if not t:
         return "New chat"
-    return t[:max_len] + ("…" if len(t) > max_len else "")
+    over = len(t) > max_len
+    t = _short_title(t, max_len)          # word-boundary cap (never cuts mid-word)
+    if not t:
+        return "New chat"
+    if over:
+        t = t.rstrip(",.;:!?") + "…"
+    return t[:1].upper() + t[1:]
 
 
-TITLE_SYSTEM = (
+THREAD_TITLE_SYSTEM = (
     "You name chat threads for a workplace AI assistant (Jira, GitHub, Stripe, Sentry, "
     "Slack, Datadog, etc.). Given the user's first message, reply with ONLY a short title: "
     "3–7 words, topic-focused, no quotes, no trailing punctuation, no prefix like 'Title:'. "
@@ -519,32 +540,30 @@ TITLE_SYSTEM = (
 
 
 def generate_thread_title(user_text):
-    """Quick Mistral-Small call — short descriptive thread name from the first user turn."""
-    q = (user_text or "").strip()
+    """Short descriptive thread name from the first user turn. Routed through the product LLM
+    fallback chain (`_nvidia_complete` → `brain.llm_core.call_llm_with_fallback`: deepseek-v4-flash →
+    nemotron-3-ultra:free → nemotron-3-super:free) — the same chain every other AI-generation helper in
+    this file uses — so titling works on whichever provider is actually configured, not only Mistral.
+    A leading UI directive is stripped BEFORE the text reaches the model or the deterministic fallback:
+    it's routing metadata, never part of what the thread is ABOUT. Cheap by design: tiny max_tokens,
+    temp 0 (forced inside the chain), and the improved word-boundary fallback as the last resort."""
+    q = re.sub(r"\s+", " ", _strip_directive(user_text)).strip()
     if not q:
         return "New chat"
-    if not API_KEY:
-        return _fallback_thread_title(q)
     try:
-        resp = client.chat.complete(
-            model=SMALL_MODEL,
-            messages=[
-                {"role": "system", "content": TITLE_SYSTEM},
-                {"role": "user", "content": q[:500]},
-            ],
-            max_tokens=24,
-            temperature=0,
+        out = _nvidia_complete(
+            [{"role": "system", "content": THREAD_TITLE_SYSTEM}, {"role": "user", "content": q[:500]}],
+            max_tokens=300, reasoning_effort="low", seed=7,
         )
-        title = (resp.choices[0].message.content or "").strip()
+        title = (out or "").strip()
         title = re.sub(r'^["\']+|["\']+$', "", title)
         title = re.sub(r"^title:\s*", "", title, flags=re.I).strip()
         title = title.rstrip(".!?")
-        if not title or len(title) > 60:
-            return _fallback_thread_title(q)
-        return title
+        if title and len(title) <= 60:
+            return title
     except Exception as e:
         print("generate_thread_title failed:", e)
-        return _fallback_thread_title(q)
+    return _fallback_thread_title(q)
 
 
 # ── Chat durability ──────────────────────────────────────────────────────────
@@ -4220,6 +4239,23 @@ def _build_validate_confidence(result, ident):
             "factors": factors, "integrations": integ_counts}
 
 
+def _is_manual_creation(req):
+    """True iff this POST /api/initiatives is the "New initiative" MANUAL modal, not a "Generate
+    initiative" call from a completed investigation.
+
+    An investigation-created initiative ALWAYS carries a thread_id AND the investigation's own result
+    keys — even the pipeline's "no evidence found" exit still ships `evidence_chain`/`hypotheses`/
+    `grounding`/`stats`/`case_file`/`subgraph` as real (if empty) keys (see brain/read/investigate_all.py).
+    The manual modal posts neither: no thread_id, and a bare `{"query": name, "root_cause": name}` result
+    stub with none of those keys present at all. Checking KEY PRESENCE (not truthiness) is what correctly
+    tells "a real investigation that found nothing" apart from "no investigation ran"."""
+    if (req.thread_id or "").strip():
+        return False
+    result = req.result or {}
+    substance_keys = ("evidence_chain", "hypotheses", "grounding", "stats", "case_file", "subgraph")
+    return not any(k in result for k in substance_keys)
+
+
 _initiative_create_lock = threading.Lock()   # serialize the one-per-investigation re-check + insert (atomic)
 
 
@@ -4303,20 +4339,39 @@ def create_initiative_ep(req: InitiativeCreate):
             return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
     try:
         result = req.result or {}
-        name = _generate_initiative_title(result)
-        # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
-        ident = initiatives.derive_identify(result, thread_id=req.thread_id)
-        problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
-        # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
-        # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
-        clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
-        # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
-        validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
-                    "confidence": _build_validate_confidence(result, ident)}
-        # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
-        # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
-        # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
-        solutions_src = _generate_default_solutions(result, problem_statement, name)
+        manual = _is_manual_creation(req)
+        name = _generate_initiative_title(result)   # keeps the given name for a manual/thin result already
+        if manual:
+            # A MANUAL initiative (the "New initiative" modal) is born COMPLETELY EMPTY — no fabricated
+            # solutions, confidence, clusters, or hypotheses. There is no investigation substrate to derive
+            # any of that FROM, so running the full pipeline over a bare {query, root_cause} stub would only
+            # invent content from the title text. It populates naturally later — through the SAME paths a
+            # real investigation uses (attach/score signals, or link a fresh investigation to it) — this
+            # only skips the AT-CREATE generation, nothing downstream. Also makes manual creation fast (no
+            # LLM calls burned inventing content for an empty initiative).
+            ident = {"signals_list": [], "signals_total": 0, "source_mix": [],
+                     "cluster_signals": [], "event_signal_ids": []}
+            problem_statement = {}
+            clusters = []
+            validate = {"graph": {}, "confidence": {}}
+            solutions_src = []
+            hyps_src = []
+        else:
+            # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
+            ident = initiatives.derive_identify(result, thread_id=req.thread_id)
+            problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
+            # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
+            # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
+            clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+            # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
+            validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                        "confidence": _build_validate_confidence(result, ident)}
+            # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
+            # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
+            # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
+            solutions_src = _generate_default_solutions(result, problem_statement, name)
+            # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
+            hyps_src = _normalize_raw_hyps(result.get("hypotheses"))
         # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index on
         # source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
         with _initiative_create_lock:
@@ -4329,8 +4384,7 @@ def create_initiative_ep(req: InitiativeCreate):
                 "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
                 "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
                 "validate": validate,
-                # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
-                "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+                "hypotheses_src": hyps_src,
                 "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
                 "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
             })
@@ -9825,161 +9879,42 @@ def db_autofill_ep(req: DbAutofillReq):
 class DbGenerateReq(BaseModel):
     columns: list = []          # [{ name, type, options:[{name}] }] — the table's CURRENT column schema
     instruction: str = ""       # what to generate / how to edit the table
-    count: int = 5              # how many rows to generate / append (a cap the model returns up to)
-    mode: str = "auto"          # "generate" (empty table → may PROPOSE columns + rows) | "edit" (add cols / append rows) | "auto"
-    sample_rows: list = []      # [{ "<Col Name>": "display text" }] — a sample of EXISTING rows (edit context)
+    count: int = 5              # rows to return when the INSTRUCTION names no number (a fallback, not a cap)
+    mode: str = "auto"          # "generate" (empty table → full schema + rows) | "edit" (a diff) | "auto"
+    rows: list = []             # [{ "<Col Name>": "display text" }] — EXISTING rows IN ORDER (edit context)
+    sample_rows: list = []      # legacy alias for `rows` (older clients)
     row_count: int = 0          # how many rows the table currently has (0 → empty → generate mode)
-    propose_columns: bool = True  # allow the model to return NEW typed columns implied by the instruction
+    propose_columns: bool = True  # allow the model to return typed columns implied by the instruction
 
 
 @app.post("/api/pages/db/generate")
 def db_generate_ep(req: DbGenerateReq):
-    """AI-generate OR EDIT a table/database from a natural-language instruction.
+    """AI-generate OR EDIT a Pages database from a natural-language instruction.
 
-    Two behaviours, chosen by the table's state (`mode`/`row_count`):
-      • GENERATE (empty/near-empty): from the instruction, optionally PROPOSE typed columns
-        (name/type/options) the instruction implies, and return up to `count` rows.
-      • EDIT (populated): given existing columns + a sample of existing rows, return NEW columns to ADD
-        and/or NEW rows to APPEND — never modifies or duplicates existing data.
-
-    Response: {ok, columns:[{name,type,options:[{name}]}], rows:[{ColumnName: value}]}. `columns` holds
-    ONLY columns not already present (the frontend creates them, merging by name); every row value is
-    normalized to its column's native type; only the model's returned cells are written."""
-    # Bound the request: 1..25 rows, ~12 columns — keeps the prompt + response small and the model honest.
-    count = max(1, min(25, int(req.count or 5)))
-    cols = []
-    seen_names = set()
-    for col in (req.columns or [])[:12]:
-        if not isinstance(col, dict):
-            continue
-        cname = str(col.get("name") or "").strip()[:120]
-        if not cname or cname.lower() in seen_names:
-            continue
-        ctype = col.get("type") if col.get("type") in _PAGE_DB_TYPES else "text"
-        copts = [str(o.get("name") or "")[:80] for o in (col.get("options") or [])
-                 if isinstance(o, dict) and o.get("name")][:40]
-        cols.append({"name": cname, "type": ctype, "options": copts})
-        seen_names.add(cname.lower())
-
-    row_count = max(0, int(req.row_count or 0))
-    mode = (req.mode or "auto").strip().lower()
-    if mode not in ("generate", "edit"):
-        mode = "edit" if (row_count > 0 or (req.sample_rows or [])) else "generate"
-    room = max(0, 12 - len(cols))                    # spare column slots for proposals (cap total ~12)
-    propose = bool(req.propose_columns) and room > 0
-    _type_menu = "text, number, select, status, multi_select, date, checkbox, url, email, phone"
-
-    def _col_line(c):
-        if c["options"] and c["type"] in ("select", "status"):
-            return f'- "{c["name"]}" (select): exactly one of {c["options"]}'
-        if c["options"] and c["type"] == "multi_select":
-            return f'- "{c["name"]}" (multi_select): a JSON array of zero or more of {c["options"]}'
-        shape = {
-            "number": "a JSON number", "date": "an ISO date (YYYY-MM-DD)",
-            "checkbox": "a JSON boolean", "url": "a URL", "email": "an email",
-            "phone": "a phone number", "multi_select": "a JSON array of short strings",
-        }.get(c["type"], "a short string (a few words at most)")
-        return f'- "{c["name"]}" ({c["type"]}): {shape}'
-
-    existing_desc = "\n".join(_col_line(c) for c in cols) or "(none yet)"
-    sample = _page_autofill_rows(req.sample_rows)[:8] if mode == "edit" else []
-    col_rule = ""
-    if propose:
-        col_rule = (
-            f' You MAY also PROPOSE up to {room} NEW columns the instruction implies but that are NOT already '
-            f'listed above, each as {{"name","type","options"}} where type is one of: {_type_menu} '
-            f'(include "options" only for select/status/multi_select). Reuse an existing column by its EXACT '
-            f'name; never duplicate one. Prefer a small, sensible schema.'
-        )
-    else:
-        col_rule = ' Do NOT invent new columns; use ONLY the existing columns above.'
-
-    sys = ('You build and edit database tables. Return ONLY one valid JSON OBJECT with two keys: '
-           '"columns" (an array of NEW column definitions to add, possibly empty) and "rows" (an array of '
-           'row objects to add, possibly empty). Each row object is keyed by COLUMN NAME (existing or newly '
-           'proposed) with the value in that column\'s native JSON type (select/status → one option name; '
-           'multi_select → an array of option names; number/checkbox native; date → YYYY-MM-DD; '
-           'text/url/email/phone → a short string). No prose, no markdown, no extra keys.')
-
-    if mode == "edit":
-        usr = (
-            f"EDIT this existing table.\nExisting columns:\n{existing_desc}\n"
-            + (f"\nSample of existing rows (do NOT repeat, remove, or modify these):\n{json.dumps(sample)[:3000]}\n" if sample else "")
-            + f"\nInstruction: {(req.instruction or '')[:600]}\n"
-            + col_rule
-            + f" Append AT MOST {count} new rows (fewer, or zero, if the instruction implies so). Only add the "
-              "columns and rows the instruction asks for; return an empty array for whichever isn't needed."
-            + '\n\nReturn ONE JSON object: {"columns":[...], "rows":[...]}.'
-        )
-    else:
-        usr = (
-            f"GENERATE a table for this instruction.\nExisting columns:\n{existing_desc}\n"
-            + f"\nInstruction (ground everything in this; if empty, invent plausible realistic examples): "
-              f"{(req.instruction or '')[:600]}\n"
-            + col_rule
-            + f" Return up to {count} rows."
-            + '\n\nReturn ONE JSON object: {"columns":[...], "rows":[...]}.'
-        )
-
-    def _first_json_object(text):
-        """Extract the first complete JSON OBJECT from the model response (tolerates leading prose/fences)."""
-        dec = json.JSONDecoder()
-        for i, ch in enumerate(text or ""):
-            if ch != "{":
-                continue
-            try:
-                val, _ = dec.raw_decode(text[i:])
-            except json.JSONDecodeError:
-                continue
-            if isinstance(val, dict):
-                return val
-        return None
-
+    Prompt-building and response VALIDATION live in `pages/ai_table.py` (pure, unit-testable); this
+    route only carries the model call. Returns a DIFF the frontend applies —
+    `{ok, columns, rows, updates, delete_rows, replace_columns, mode}`:
+      • columns      GENERATE: the full target schema (it REPLACES an empty table's placeholder columns,
+                     flagged by `replace_columns`). EDIT: only columns that do not exist yet.
+      • rows         rows to APPEND — as many as the instruction implies, not a fixed `count`.
+      • updates      [{row: <1-based index into the rows we sent>, cells:{…}}] — cells to set on rows that
+                     ALREADY exist, so "add a column for founding year" also fills that column.
+      • delete_rows  1-based indices to remove (only when the instruction asks to).
+    Nothing malformed can reach the page: every column, cell and row reference is validated first, and a
+    reply with no usable JSON raises rather than writing a broken table."""
     try:
-        raw = _pages_ai_complete([{"role": "system", "content": sys}, {"role": "user", "content": usr}],
-                                 max_tokens=3200, seed=13)
-        raw = _strip_model_reasoning(raw)      # peel any chain-of-thought a reasoning model wrote into content
-        obj = _first_json_object(raw)
-        if obj is None:
-            arr = _json_array_from_model(raw)   # tolerate a model that returned a bare rows array
-            if arr is None:
-                raise ValueError("model did not return a JSON object or array")
-            obj = {"columns": [], "rows": arr}
-        # ── NEW columns (validated + capped to the remaining room; never duplicate an existing name) ──
-        out_cols = []
-        added_names = {c["name"].lower() for c in cols}
-        if propose:
-            for c in (obj.get("columns") or []):
-                if not isinstance(c, dict) or len(out_cols) >= room:
-                    continue
-                cname = str(c.get("name") or "").strip()[:120]
-                if not cname or cname.lower() in added_names:
-                    continue
-                ctype = c.get("type") if c.get("type") in _PAGE_DB_TYPES else "text"
-                copts = []
-                for o in (c.get("options") or []):
-                    on = str((o.get("name") if isinstance(o, dict) else o) or "").strip()[:80]
-                    if on:
-                        copts.append({"name": on})
-                out_cols.append({"name": cname, "type": ctype, "options": copts[:40]})
-                added_names.add(cname.lower())
-        # combined type map (existing + newly proposed) so every returned cell normalizes to its column type
-        ctype_by_name = {c["name"]: c["type"] for c in cols}
-        for c in out_cols:
-            ctype_by_name[c["name"]] = c["type"]
-        # ── rows to APPEND (only keys that map to a known/new column; normalized to that column's type) ──
-        out_rows = []
-        for item in (obj.get("rows") if isinstance(obj.get("rows"), list) else [])[:count]:
-            if not isinstance(item, dict):
-                continue
-            row = {}
-            for k, v in item.items():
-                name = str(k)
-                if name in ctype_by_name:
-                    row[name] = _normalize_autofill_value(v, ctype_by_name[name])
-            if row:
-                out_rows.append(row)
-        return {"ok": True, "columns": out_cols, "rows": out_rows}
+        messages, ctx = pages_store.ai_table.build_messages(
+            columns=req.columns,
+            rows=(req.rows or req.sample_rows),
+            instruction=req.instruction,
+            count=req.count,
+            mode=req.mode,
+            row_count=req.row_count,
+            propose_columns=req.propose_columns,
+        )
+        raw = _pages_ai_complete(messages, max_tokens=3600, seed=13)
+        raw = _strip_model_reasoning(raw)     # peel any chain-of-thought a reasoning model wrote into content
+        return {"ok": True, **pages_store.ai_table.parse_response(raw, ctx)}
     except Exception as e:                                    # noqa: BLE001
         print("db_generate failed:", e)
         return {"ok": False, "error": "AI table generation is unavailable right now."}

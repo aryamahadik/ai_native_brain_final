@@ -64,6 +64,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const viewRef = useRef(null);
   const unreadRef = useRef({});
   const peerKeysRef = useRef({});                  // roomId -> [pubJwk]
+  /* Channels I hid this session. The server already filters them out of bootstrap/list, but a
+     `channel_update` (an admin editing the topic/photo/name) is broadcast to EVERYONE and would
+     otherwise upsert a hidden channel straight back into my sidebar. `channel_new` — which the
+     server sends on the un-hide/resurrect paths — is the signal to forget the id again. */
+  const hiddenChanRef = useRef(new Set());
   const e2eePlainRef = useRef({});                 // local cache of my own outgoing plaintext (mid -> text)
 
   const me = boot?.me?.id;
@@ -178,8 +183,26 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     offs.push(s.on('reaction', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.message_id ? { ...x, reactions: m.reactions } : x)); }));
     offs.push(s.on('typing', (m) => onTypingEvent(m)));
     offs.push(s.on('read', (m) => { setUnread((u) => ({ ...u, [`${m.scope}:${m.parent_id}`]: { ...(u[`${m.scope}:${m.parent_id}`] || {}), unread: 0, mentions: 0 } })); }));
-    offs.push(s.on('channel_new', (m) => setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b)));
-    offs.push(s.on('channel_update', (m) => { setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b); syncViewChannel(m.channel); }));
+    // channel_new is also the RESURRECT signal (a post in a channel I hid, or an explicit
+    // un-hide) — so it clears the local hide flag before re-adding the row.
+    offs.push(s.on('channel_new', (m) => {
+      if (m.channel && m.channel.id) hiddenChanRef.current.delete(m.channel.id);
+      setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b);
+    }));
+    offs.push(s.on('channel_update', (m) => {
+      // an admin's edit is broadcast to everyone — it must not drag a channel I hid back in
+      if (m.channel && hiddenChanRef.current.has(m.channel.id)) return;
+      setBoot((b) => b ? { ...b, channels: upsert(b.channels, m.channel) } : b); syncViewChannel(m.channel);
+    }));
+    // I removed this channel from my sidebar on another device — drop it here too.
+    offs.push(s.on('channel_hidden', (m) => {
+      hiddenChanRef.current.add(m.id);
+      setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b);
+      setUnread((u) => { const n = { ...u }; delete n[`channel:${m.id}`]; return n; });
+      setPreviews((p) => { const n = { ...p }; delete n[`channel:${m.id}`]; return n; });
+      const v = viewRef.current;
+      if (v && v.kind === 'channel' && v.id === m.id) setView(null);
+    }));
     offs.push(s.on('channel_delete', (m) => {
       setBoot((b) => b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== m.id) } : b);
       // another admin deleted the channel I'm viewing — drop to the empty state, not a dead view
@@ -507,6 +530,25 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     setBoot((b) => (b ? { ...b, channels: upsert(b.channels, ch) } : b));
     syncViewChannel(ch);
   }, []);
+  /* "Remove from my sidebar" for a CHANNEL — the per-user hide, not the admin's destructive
+     delete. Mirrors onHideRoom below: drop the row plus its orphaned unread/preview (the effect
+     above SUMS unread into the shell's nav badge, so a stale entry would keep it lit with
+     nothing to click) and step off the view if we were reading it. */
+  const onHideChannel = useCallback(async (cid) => {
+    try {
+      await api.hideChannel(cid);
+      hiddenChanRef.current.add(cid);
+      setBoot((b) => (b ? { ...b, channels: (b.channels || []).filter((c) => c.id !== cid) } : b));
+      const key = `channel:${cid}`;
+      setUnread((u) => { const n = { ...u }; delete n[key]; return n; });
+      setPreviews((p) => { const n = { ...p }; delete n[key]; return n; });
+      if (viewRef.current && viewRef.current.kind === 'channel' && viewRef.current.id === cid) {
+        const next = (boot?.channels || []).find((c) => c.id !== cid);
+        if (next) openChannel(next); else setView(null);
+      }
+      toast('Channel removed from your sidebar', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not remove the channel', { type: 'error' }); }
+  }, [boot, openChannel]);
   const onRoomUpdated = useCallback((room) => {
     if (!room) return;
     setBoot((b) => (b ? { ...b, rooms: upsert(b.rooms, room) } : b));
@@ -609,7 +651,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         onSelectRoom={(r) => { if (r._peer) onOpenDM(r._peer); else openRoom(r); }}
         onNewConversation={openCompose}
         onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
-        onDeleteChannel={onDeleteChannel} onHideRoom={onHideRoom} />
+        onDeleteChannel={onDeleteChannel} onHideRoom={onHideRoom} onHideChannel={onHideChannel} />
 
       {/* main */}
       {view && view.kind === 'compose' ? (

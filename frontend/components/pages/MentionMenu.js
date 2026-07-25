@@ -42,7 +42,12 @@ export default function MentionMenu({ state, onPick, onClose }) {
       <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px 6px' }}>Mention a teammate</div>
       {filtered.map((m) => (
         <button type="button" key={m.id} className="menu__item" onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
-          <Avatar id={m.avatar} seed={m.email || m.id} size={28} />
+          {/* the canonical app avatar, seeded EXACTLY like <UserAvatar> (`email || name || id`) so the
+              person you pick here is the same character the master panel / team / mention chip paint.
+              Seeding on the opaque member id resolved a different catalog entry — a quarter of which
+              are the emoji-face "genmoji" tier, which is how a mention ended up showing an emoji.
+              Circular: a person avatar in running text reads as a round token everywhere in the app. */}
+          <Avatar id={m.avatar} seed={m.email || m.name || m.id} size={26} rounded style={{ borderRadius: '50%' }} />
           <span className="col" style={{ minWidth: 0 }}>
             <span className="menu__item-t" style={{ fontWeight: 500 }}>{m.name}{m.is_me ? ' (you)' : ''}</span>
             {m.email ? <span className="menu__item-sub" style={{ fontFamily: 'var(--font)' }}>{m.email}</span> : null}

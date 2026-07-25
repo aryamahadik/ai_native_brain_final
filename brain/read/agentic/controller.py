@@ -47,10 +47,13 @@ since `tools.py`'s own kernel labels its route `"agentic"` — an intentional, h
 kept internally but normalized here for drop-in NDJSON compatibility). The loop's OWN event
 stream (`reasoning`/`content`/`step`/`tool_calls`/`exhausted`) is a *different* vocabulary
 (shared with the chat agent lane, not with `investigate_all`'s NDJSON contract) — this file
-translates only `reasoning`/`content` into a throttled running "agent_loop" stage card and
-otherwise deliberately does not forward it (the `stage`/`answer_ready` dicts already went out
-via the `ctx.emit` bridge the instant the tool produced them — forwarding them AGAIN from the
-loop's own relay would double-emit every stage card).
+throttles `reasoning`/`content` into periodic `em.note(...)` pulses (U3, 2026-07-25: NOT a
+timeline stage card — the loop's own tool-selection chatter isn't a real investigation stage,
+and a card for it was noise; a `note` still keeps the SSE stream alive during a long silent
+stretch, same as the jury/agent "going quiet" case already relies on) and otherwise
+deliberately does not forward it (the `stage`/`answer_ready` dicts already went out via the
+`ctx.emit` bridge the instant the tool produced them — forwarding them AGAIN from the loop's
+own relay would double-emit every stage card).
 """
 from __future__ import annotations
 
@@ -279,21 +282,111 @@ def _model_spec(effort=None):
     return spec
 
 
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Q5 — "Ranked 0 of 16 scanned candidate cause(s)." shipped as a bare number on EVERY run, with
+# no way for the reader to tell a legitimate zero from a broken step. The concrete reason was
+# ALREADY being computed and carried on the very same event: `tools._recompute_cause_ranking`
+# populates `detail["zero_reason"]` (a plain-English list built from `causal.rank_candidate_
+# causes`'s `diagnostics` out-param) whenever candidates were scanned but none ranked — it just
+# never made it into the card's own prose. This folds it in, verbatim, at the stream boundary.
+# Nothing is invented: with no `zero_reason` on the event the card is left exactly as written.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+_ZERO_RANK_RX = re.compile(r"Ranked\s+0\s+of\s+(\d+)\s+scanned\s+candidate\s+cause\(s\)\.")
+
+
+def _explain_zero_ranked_causes(ev):
+    detail = ev.get("detail")
+    if not isinstance(detail, dict) or detail.get("ranked_causes"):
+        return ev
+    reasons = [re.sub(r"\s+", " ", str(r)).strip()
+               for r in (detail.get("zero_reason") or []) if str(r).strip()]
+    cot = str(ev.get("cot") or "")
+    m = _ZERO_RANK_RX.search(cot)
+    if not reasons or not m:
+        return ev
+    why = "; ".join(reasons)
+    if len(why) > 420:
+        why = why[:419].rstrip(" ,;") + "…"
+    out = dict(ev)
+    out["cot"] = (cot[:m.start()]
+                  + f"Ranked 0 of {m.group(1)} scanned candidate cause(s) — why: {why}."
+                  + cot[m.end():])
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Q4 — HYPOTHESIZE THRASH. `tools.py`'s near-duplicate cache cut the repeats (7 -> 5) but a
+# repeat still rendered a FULL card indistinguishable from real work — five "Formed 3 …
+# hypothesis(es) … Ranked 0 of 16" cards in one run. A repeat can't simply be dropped (the
+# stream would then silently lose a step the agent really did take), so it is made QUIET and
+# visibly marked instead. Signature is per-stage:
+#   - hypothesize: deliberately LENS-INDEPENDENT (count + ranking numbers + KG signature). A
+#     different `lens` re-renders a card whose every visible number is identical, which is
+#     exactly the thrash being reported; the lens is still named in the repeat card so nothing
+#     about what actually ran is hidden.
+#   - everything else: the card as the reader sees it (stage/title/status/cot). If two cards are
+#     textually identical the reader cannot tell them apart anyway — saying "repeat" is honest.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+def _stage_signature(ev):
+    stage = str(ev.get("stage") or "")
+    detail = ev.get("detail") if isinstance(ev.get("detail"), dict) else {}
+    if stage == "hypothesize":
+        return ("hypothesize", detail.get("count"), detail.get("ranked_causes"),
+                detail.get("cause_candidates_scanned"), detail.get("kg_signature"))
+    return (stage, str(ev.get("title") or ""), str(ev.get("status") or ""),
+            re.sub(r"\s+", " ", str(ev.get("cot") or "")).strip())
+
+
+def _quiet_repeat_card(ev, n):
+    detail = ev.get("detail") if isinstance(ev.get("detail"), dict) else {}
+    base = re.sub(r"\s+", " ", str(ev.get("title") or "this step")).strip()
+    lens = str(detail.get("lens") or "").strip()
+    out = dict(ev)
+    out["title"] = f"{base} — repeat #{n}"
+    out["cot"] = (f"Repeat #{n}: this ran again"
+                  + (f" (lens: {lens})" if lens else "")
+                  + f" and produced the same result as the earlier \"{base}\" step — same "
+                    f"counts, no new evidence. Shown quietly so it is not mistaken for fresh "
+                    f"work.")
+    out["detail"] = {**detail, "repeat": n}
+    return out
+
+
 def _bridge_emit(em):
-    """`tools.AgentCtx(emit=...)` callback: forward a tool-emitted event dict onto `em`
-    verbatim, stamping the SAME elapsed-time convention every other stage on this stream uses,
-    and normalizing a shipped result's `route` to `"investigation"` (tools.py's kernel labels
-    its own route `"agentic"` — an honest internal distinction; normalized here ONLY for
-    drop-in compatibility with server.py/frontend consumers that key off that field). Never
-    raises — a broken emitter can never break a tool call (mirrors `tools.py`'s own `ctx.emit`
-    try/except discipline, belt-and-suspenders)."""
+    """`tools.AgentCtx(emit=...)` callback: forward a tool-emitted event dict onto `em`,
+    stamping the SAME elapsed-time convention every other stage on this stream uses, and
+    normalizing a shipped result's `route` to `"investigation"` (tools.py's kernel labels its
+    own route `"agentic"` — an honest internal distinction; normalized here ONLY for drop-in
+    compatibility with server.py/frontend consumers that key off that field). Never raises — a
+    broken emitter can never break a tool call (mirrors `tools.py`'s own `ctx.emit` try/except
+    discipline, belt-and-suspenders).
+
+    This is also the ONE chokepoint every tool-produced stage card and the streamed
+    `answer_ready` pass through, so the three presentation fixes live here: the zero-ranked-cause
+    explanation (Q5), quiet repeat cards (Q4), and — for `answer_ready` — the SAME citation +
+    leakage cleanup `_run_body` applies to `final`. That last one was a real defect: the UI
+    typewrites `answer_ready`, so the answer the reader actually saw first was the UNSANITIZED
+    one, and it then flipped when `final` arrived. Both events now carry identical prose.
+
+    State (`seen_cards`) is per-run: this closure is built once per `run_investigation`.
+    """
+    seen_cards = {}
+
     def _fn(ev):
         try:
             ev2 = dict(ev)
             ev2["t"] = round(time.time() - em.t0, 2)
+            if ev2.get("type") == "stage":
+                ev2 = _explain_zero_ranked_causes(ev2)          # Q5
+                sig = _stage_signature(ev2)
+                n = seen_cards.get(sig, 0) + 1
+                seen_cards[sig] = n
+                if n > 1:
+                    ev2 = _quiet_repeat_card(ev2, n)            # Q4
             res = ev2.get("result")
             if ev2.get("type") == "answer_ready" and isinstance(res, dict):
-                res = _linkify_citations(dict(res))     # (F3) -> [label](kg://node/<id>)
+                res = _linkify_citations(dict(res))     # refs -> quiet numbered kg:// chips
+                res = _sanitize_prompt_leakage(res)     # A1/Q3 — same cleanup `final` gets
                 res["route"] = "investigation"
                 ev2["result"] = res
             em._send(ev2)          # noqa: SLF001 — the Emitter's own send/record primitive, reused as designed
@@ -302,70 +395,146 @@ def _bridge_emit(em):
     return _fn
 
 
-# Reference markers the narrative writer emits, e.g. "(F3)", "F12", "(E4)". `reasoner_prompt.py`
-# (the SUCCESSFUL-path narrative prompt) numbers its evidence this way and the `evidence_chain`
-# already carries the F# -> node_id mapping — nothing was turning one into the other.
-# MUST NOT consume a LONE opening paren. The first version was `\(?\b([FE])(\d{1,3})\b\)?`,
-# which on "(F3 @2025-03-11)" matched only "(F3" and left a stray " @2025-03-11)" dangling after
-# the inserted link — visible mangled markdown in a shipped answer. Parens are consumed ONLY as a
-# balanced pair immediately around the ref; otherwise the bare ref alone is replaced.
-_FREF_RX = re.compile(r"\((?P<p>[FE]\d{1,3})\)|\b(?P<b>[FE]\d{1,3})\b")
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Q1/Q2 — CITATION RENDERING (2026-07-25). The narrative writer (`reasoner_prompt.py`, the
+# SUCCESSFUL path) cites its evidence as `(F3)` / `F12` / `(F2, F4, F7, F8)`; `evidence_chain`
+# carries the F# -> node_id mapping. This module owns turning those refs into what the reader
+# actually sees (the writer's own grammar is untouched). Two defects, both fixed here:
+#
+#  Q1  the link LABEL was a ~58-char slice of the evidence CLAIM, so a citation landed
+#      mid-sentence as a truncated sentence fragment — shipped verbatim to a user as
+#      "...(the refund for upgrade fee is not restoring the previous t…, refund shortens
+#      subscription by months, the system sets the tier end date to today instead of rest…)".
+#      A citation must be a SHORT, QUIET marker. It is now a NUMBERED CHIP —
+#      `[3](kg://node/<id>)` — numbered by order of FIRST APPEARANCE in the answer (the
+#      convention every other citation UI in this codebase already uses). The frontend renders a
+#      `kg://` link as a pill with a document icon (`markdown-text.tsx` CitationLink +
+#      `.aui-md-cite--kg`), so a one-glyph label reads as a proper chip; the human-readable claim
+#      still ships in `result["citations"]` for a sources strip, where a long label belongs.
+#
+#  Q2  a COMMA-SEPARATED ref GROUP was substituted ref-by-ref, which produced mangled nesting
+#      ("(F2, (F4), (F7), F8)"), and a ref the writer used that is NOT in `evidence_chain` never
+#      resolved, so it sat next to real links as bare text and looked half-broken. A whole run of
+#      refs — parenthesised or not, with or without stray inner parens — is now matched and
+#      rewritten AS ONE UNIT, and EVERY ref gets a chip: resolved ones link, unresolved ones
+#      degrade to the SAME plain `[N]` marker. Consistent grammar, never a dead-looking link,
+#      never an invented target (I10 — a chip only ever links to a node_id already present in
+#      the shipped evidence chain).
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# One ref token. The lookbehind/lookahead are load-bearing: they stop a match inside a uuid or a
+# `kg://node/<id>` href, which is what keeps this function IDEMPOTENT (it runs twice per run —
+# once for the streamed `answer_ready`, once for `final`).
+_REF_TOK = r"(?<![\w/#-])[FE]\d{1,3}(?![\w-])"
+# A ref as it appears inside a run: bare, or wrapped in its own stray parens (the exact shape
+# that produced the mangled "(F2, (F4), (F7), F8)").
+_REF_ITEM = r"(?:\(\s*" + _REF_TOK + r"\s*\)|" + _REF_TOK + r")"
+# ONE citation RUN: an optional opening paren, 1..N refs separated by , ; / & , an optional
+# closing paren. `open`/`close` are re-emitted VERBATIM and never synthesised — that is what
+# keeps "(see F3)" -> "(see [1])" and "(F3 @2025-03-11)" -> "([1] @2025-03-11)" correct instead
+# of eating or inventing a paren (the exact bug the previous regex was written to avoid, now
+# generalized from a single ref to a whole group).
+_REF_RUN_RX = re.compile(
+    r"(?:(?P<open>\()\s*)?"
+    r"(?P<body>" + _REF_ITEM + r"(?:\s*[,;/&]\s*" + _REF_ITEM + r")*)"
+    r"(?:\s*(?P<close>\)))?")
+_REF_ONE_RX = re.compile(r"[FE]\d{1,3}")
 
 
 def _linkify_citations(result):
-    """Turn the narrative's `(F3)`-style refs into CLICKABLE kg:// citations.
+    """Rewrite the narrative's `(F3)` / `(F2, F4, F7)` refs into short, quiet, CLICKABLE
+    numbered citation chips. See the block comment above for the two defects this fixes.
 
-    WHY THIS EXISTS (found by live verification, not theory): the semantic-clustering /
-    plain-English / kg:// composer added to this module only runs on the FAILURE path
-    (`_noconclusion_result`). On a SUCCESSFUL investigation the answer comes from
-    `synthesize.synthesize()` -> `reasoner_prompt.py`, a different, pre-existing prompt that
-    writes plain-text `(F3)` refs. So a healthy run still shipped unclickable citations — the
-    exact complaint, just spelled `(F3)` instead of a raw uuid.
+    Grounding is preserved exactly (I10): a chip only ever LINKS when its ref resolves to a real
+    node_id already present in the shipped evidence chain; an unresolved ref keeps its number but
+    ships as a plain `[N]` marker — never invented, never silently dropped, never left looking
+    half-broken next to a real link.
 
-    The mapping needed to fix it was ALREADY being shipped: `evidence_chain[i] = {"cite": "F3",
-    "node_id": "<real id>", "claim": "..."}`. This rewrites each ref in place to
-    `[<human label>](kg://node/<node_id>)`, which `markdown-text.tsx` intercepts and opens in the
-    right-hand side panel via `NodeDetailBody`.
+    Idempotent: after one pass no `F#`/`E#` token survives outside a uuid, so the second call
+    (the `final` event, after the streamed `answer_ready`) is a no-op and both events carry a
+    byte-identical answer.
 
-    Grounding is preserved exactly (I10): a ref is only ever linked when it resolves to a real
-    node_id already present in the shipped evidence chain. An unknown ref is left untouched —
-    never invented, never dropped.
+    Never raises: `_run_body` calls this un-guarded on the finished result, so a bug in this
+    presentation layer must never be able to discard a real, gated answer (same doctrine as
+    `_sanitize_prompt_leakage`'s own try/except — a run that reached a conclusion always ships it).
     """
     if not isinstance(result, dict):
         return result
     answer = result.get("answer")
     chain = result.get("evidence_chain") or []
-    if not isinstance(answer, str) or not answer or not isinstance(chain, list):
+    if not isinstance(answer, str) or not answer:
+        return result
+    try:
+        return _linkify_citations_inner(result, answer, chain)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] citation rendering failed, shipping the answer as written: "
+              f"{type(e).__name__}: {e}", flush=True)
         return result
 
-    by_ref, cites = {}, []
-    for e in chain:
+
+def _linkify_citations_inner(result, answer, chain):
+    by_ref = {}
+    for e in (chain if isinstance(chain, list) else []):
         if not isinstance(e, dict):
             continue
         ref, nid = str(e.get("cite") or "").strip().upper(), e.get("node_id")
         if not ref or not nid:
             continue
-        claim = re.sub(r"\s+", " ", str(e.get("claim") or "")).strip()
-        label = (claim[:58].rstrip(" ,.;:-") + "…") if len(claim) > 58 else (claim or ref)
-        by_ref[ref] = (str(nid), label)
-        cites.append({"node_id": str(nid), "label": label, "ref": ref,
-                      "span": claim[:240] or None})
-    if not by_ref:
-        return result
+        by_ref[ref] = (str(nid), re.sub(r"\s+", " ", str(e.get("claim") or "")).strip())
 
-    def _sub(m):
-        raw = m.group("p") or m.group("b") or ""
-        ref = f"{raw[0].upper()}{int(raw[1:])}" if len(raw) > 1 else raw.upper()
+    numbers, ordered = {}, []
+
+    def _chip(ref):
+        n = numbers.get(ref)
+        if n is None:
+            n = len(numbers) + 1
+            numbers[ref] = n
+            ordered.append(ref)
         hit = by_ref.get(ref)
-        if not hit:
-            return m.group(0)                      # unknown ref — leave exactly as written
-        nid, label = hit
-        return f"[{label}](kg://node/{nid})"
+        return f"[{n}](kg://node/{hit[0]})" if hit else f"[{n}]"
+
+    def _make_sub(verbatim):
+        def _sub(m):
+            refs = []
+            for raw in _REF_ONE_RX.findall(m.group("body")):
+                ref = f"{raw[0].upper()}{int(raw[1:])}"    # F03 -> F3, e3 -> E3
+                if ref not in refs:                        # a group never repeats a chip
+                    refs.append(ref)
+            if not refs:
+                return m.group(0)
+            if verbatim and any(r not in by_ref for r in refs):
+                # Inside a QUOTED evidence span, an F#/E# that resolves to nothing is far more
+                # likely to be the record's OWN text (an error code, a form field, "F1") than a
+                # citation — so the run is left byte-verbatim rather than rewritten into a chip
+                # that would silently edit quoted evidence.
+                return m.group(0)
+            return ((m.group("open") or "") + ", ".join(_chip(r) for r in refs)
+                    + (m.group("close") or ""))
+        return _sub
 
     out = dict(result)
-    out["answer"] = _FREF_RX.sub(_sub, answer)
-    if not out.get("citations"):
-        out["citations"] = cites
+    # Line-wise so a blockquote (`> "..."` — verbatim evidence, the same lines
+    # `_sanitize_prompt_leakage` refuses to touch) can be handled conservatively. Order is
+    # preserved, so chip numbering is still first-appearance order across the whole answer.
+    out["answer"] = "\n".join(
+        _REF_RUN_RX.sub(_make_sub(line.lstrip().startswith(">")), line)
+        for line in answer.split("\n"))
+    if not out.get("citations") and by_ref:
+        # P1 — the structured sibling of the inline chips: the number the reader sees, plus the
+        # full human claim that no longer belongs inline. Ordered by first appearance so the
+        # strip matches the prose; if the writer cited nothing this pass recognised, fall back to
+        # the chain's own order so the sources strip is never emptier than it used to be.
+        seq = ordered or list(by_ref)
+        cites = []
+        for i, ref in enumerate(seq, 1):
+            hit = by_ref.get(ref)
+            if not hit:
+                continue
+            nid, claim = hit
+            cites.append({"n": numbers.get(ref, i), "ref": ref, "node_id": nid,
+                          "label": _lead_phrase(claim, cap=90) or ref,
+                          "span": claim[:240] or None})
+        if cites:
+            out["citations"] = cites
     return out
 
 
@@ -383,10 +552,36 @@ def _linkify_citations(result):
 # below can match inside a `[label](kg://node/<id>)` citation link (labels are short spans of
 # a record's own text; the link target is a bare uuid) — nothing here ever touches one.
 # ─────────────────────────────────────────────────────────────────────────────────────────
+# Q3 (2026-07-25) — the leakage vocabulary was too narrow and shipped a NEW phrasing verbatim:
+#   "The user instruction requested ruling out the tier restructure (H1) and cancellation flow
+#    bugs (H3) as reasons. The evidence does not support ruling them out..."
+# The user never wrote any such instruction — that is the system narrating its own scaffolding,
+# AND falsely attributing it to the reader. The subject/verb vocabulary below is now built from
+# two shared fragments so every self-referential subject ("the prompt", "the system prompt",
+# "the user instruction", "the task instructions", "the directive") crossed with every directive
+# verb (instructs/requested/asked/mandates/calls for/...) is covered by construction, instead of
+# one hand-written alternation per observed phrasing.
+_META_SUBJ = (r"(?:the\s+)?(?:user(?:'s)?\s+|system\s+|task\s+|above\s+)*"
+              r"(?:prompt|instructions?|directive|guidance)")
+_META_VERB = (r"(?:instructs?|instructed|says?|said|states?|stated|mandates?|mandated|"
+              r"requires?|required|requests?|requested|asks?|asked|wants?|wanted|"
+              r"specifies|specified|directs?|directed|dictates?|dictated|"
+              r"calls?\s+for|called\s+for|tells?\s+(?:me|us)|told\s+(?:me|us))")
+_META_LEAD = r"(?:that\s+)?(?:me\s+|us\s+|we\s+|you\s+|i\s+)?"
+# The observed sentence continues with a GERUND ("...requested ruling out X") or an infinitive
+# ("...instructs to rule out X"). Simply DROPPING the meta clause there leaves a fragment
+# ("Ruling out the tier restructure as reasons.") and dropping the whole SENTENCE strands the
+# next one's referent ("The evidence does not support ruling THEM out"). So this shape is
+# REPHRASED, not deleted: the false attribution to the user is removed while the sentence stays
+# whole and its meaning is preserved — ruling those out genuinely WAS a line of inquiry this run
+# pursued (it is in `result["hypotheses"]`), it simply was not something the reader asked for.
+_META_INQUIRY_RX = re.compile(
+    r"\b" + _META_SUBJ + r"\s+" + _META_VERB + r"\s+" + _META_LEAD +
+    r"(?=(?:to\s+)?[a-z]+ing\b|to\s+[a-z]+\b)", re.I)
+# Everything else keeps the original behaviour: drop the self-referential clause, KEEP the
+# substantive claim that followed it (re-capitalizing when the drop lands at a sentence start).
 _META_PREFIX_RX = re.compile(
-    r"\b(?:the\s+)?(?:prompt|system\s+prompt|instructions?)\s+"
-    r"(?:instructs?|says?|states?|mandates?|requires?|dictates?|tells?\s+(?:me|us)|"
-    r"asks?\s+(?:me|us))\s+(?:that\s+)?(?:to\s+|us\s+to\s+|me\s+to\s+)?(?P<first>\w)?",
+    r"\b" + _META_SUBJ + r"\s+" + _META_VERB + r"\s+" + _META_LEAD + r"(?:to\s+)?(?P<first>\w)?",
     re.I)
 _META_PAREN_RX = re.compile(
     r"\(\s*(?:mandated\s+ceiling|per\s+(?:the\s+)?prompt|as\s+(?:instructed|mandated|required)"
@@ -396,6 +591,92 @@ _META_TRAIL_RX = re.compile(
     r"(?:prompt|instructions?)\s+(?:instructs?|mandates?|requires?)|as\s+instructed"
     r"(?:\s+by\s+the\s+prompt)?)\b", re.I)
 _HYP_ID_RX = re.compile(r"\bH\d{1,2}\b")
+# "H2 (Upgrade Fee Bug)" — the writer glossed the id itself; the gloss IS the human label.
+_HYP_GLOSS_RX = re.compile(r"\b(H\d{1,2})\s*\(\s*([^()\n]{3,80}?)\s*\)")
+# "the tier restructure (H1)" / "(H1, H3)" — a trailing id in parens is pure scaffolding; the
+# phrase in front of it is already the human label, so the parenthetical just goes.
+_HYP_PARENS_RX = re.compile(r"\s*\(\s*H\d{1,2}(?:\s*[,;/&]\s*H\d{1,2})*\s*\)")
+# "H2 2025" / "H1'25" / "H1 FY25" / "H2 (2025)" — a bare id immediately followed by a
+# year-like token (optionally paren-wrapped) is almost certainly a FISCAL HALF-YEAR
+# reference ("second half of 2025"), not a hypothesis id.
+_FISCAL_YEAR_TAIL_RX = re.compile(r"^[\s(]{0,3}(?:FY\s*)?['’]?\d{2,4}\b", re.I)
+
+
+def _dehypothesize(text, result):
+    """Q3 (second half) — never show the reader a bare `H1`/`H2`/`H3`.
+
+    ROOT CAUSE the previous version missed: it built its id->label map from `h["text"]`, but on
+    the SUCCESSFUL path `result["hypotheses"]` comes from R8 (`investigate.investigate`), whose
+    items carry `statement`, not `text` — so the map was EMPTY and every id passed through
+    untouched. Both keys are read now.
+
+    Three deterministic rules, in order, applied per line (a verbatim quoted evidence line —
+    `> "..."` — is never rewritten). Nothing is invented: an id with no resolvable label is left
+    exactly as written rather than given a made-up name.
+    """
+    def _valid_gloss(g):
+        # A gloss must read as a NAME: some letters, not another id, not a date/number that
+        # merely happens to follow the id ("H2 (2025)" must never become "the 2025").
+        return (len(g) >= 3 and re.search(r"[A-Za-z]{3}", g) and not _HYP_ID_RX.fullmatch(g)
+                and not re.fullmatch(r"[\d\s.,:/%-]+", g))
+
+    gloss = {}
+    for m in _HYP_GLOSS_RX.finditer(text):
+        g = re.sub(r"\s+", " ", m.group(2)).strip()
+        if _valid_gloss(g):
+            gloss.setdefault(m.group(1).upper(), g)
+    hyp_text = {}
+    for h in (result.get("hypotheses") or []):
+        if not isinstance(h, dict):
+            continue
+        hid = str(h.get("id") or "").strip().upper()
+        raw = re.sub(r"\s+", " ", str(h.get("text") or h.get("statement") or "")).strip()
+        if hid and raw:
+            hyp_text[hid] = (raw[:88].rstrip(" ,.;:-") + "…") if len(raw) > 88 else raw
+    if not gloss and not hyp_text:
+        return text
+
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(">"):
+            continue
+        # (a) "H2 (Upgrade Fee Bug): ..." -> "Upgrade Fee Bug: ...". ONLY when the parenthetical
+        #     was accepted as a real gloss above — otherwise leave the whole match alone and let
+        #     (c) map the id, so "H2 (2025)" can never turn into "2025".
+        #     Uses THIS match's OWN parenthetical, re-validated — never a different
+        #     occurrence's gloss from the global dict. Two same-text ids can appear with
+        #     different trailing content ("H2 (2025)" earlier, "H2 (Upgrade Fee Bug)" later);
+        #     substituting by a global id->gloss lookup here would let the SECOND occurrence's
+        #     gloss silently overwrite the FIRST occurrence's own (invalid, left-alone) content.
+        def _sub_gloss(m):
+            g = re.sub(r"\s+", " ", m.group(2)).strip()
+            return g if _valid_gloss(g) else m.group(0)
+        line = _HYP_GLOSS_RX.sub(_sub_gloss, line)
+        # (b) "the tier restructure (H1) and cancellation flow bugs (H3)" -> drop the ids
+        line = _HYP_PARENS_RX.sub("", line)
+
+        # (c) any bare id left -> its human label, capitalized when it opens a sentence.
+        # GUARD: a bare id immediately followed by a year-like token ("H2 2025", "H1'25",
+        # "H1 FY25") is almost certainly a FISCAL HALF-YEAR reference ("second half of
+        # 2025"), not a hypothesis id — a wrong rewrite here doesn't just leave scaffolding
+        # in, it CORRUPTS a legitimate business phrase with an unrelated hypothesis's gloss
+        # (measured: "Churn was highest in H2 2025" -> "...in the Upgrade Fee Bug 2025").
+        def _sub_id(m, _line=line):
+            hid = m.group(0).upper()
+            if _FISCAL_YEAR_TAIL_RX.match(_line[m.end():]):
+                return m.group(0)                  # "H2 2025" — a fiscal half, not a hyp id
+            if gloss.get(hid):
+                phrase = f"the {gloss[hid]}"
+            elif hyp_text.get(hid):
+                phrase = f"the possibility that {hyp_text[hid]}"
+            else:
+                return m.group(0)                  # unknown id — never invent a name for it
+            before = _line[:m.start()]
+            if before.strip() == "" or before.rstrip()[-1:] in ".!?":
+                phrase = phrase[:1].upper() + phrase[1:]
+            return phrase
+        lines[i] = _HYP_ID_RX.sub(_sub_id, line)
+    return "\n".join(lines)
 
 
 def _sanitize_prompt_leakage(result):
@@ -414,6 +695,15 @@ def _sanitize_prompt_leakage(result):
             stripped = text[:pos].rstrip()
             return stripped == "" or stripped[-1:] in ".!?"
 
+        # (1) REPHRASE the "…requested ruling out X" / "…instructs to rule out X" shape — see
+        #     the note on _META_INQUIRY_RX for why this one must not be a plain deletion.
+        def _sub_inquiry(m):
+            lead = "One line of inquiry was " if _sentence_start_before(m.start()) \
+                else "one line of inquiry was "
+            return lead
+        text = _META_INQUIRY_RX.sub(_sub_inquiry, text)
+
+        # (2) DROP every other purely self-referential clause, keeping the claim that follows.
         def _sub_prefix(m):
             first = m.group("first") or ""
             if first and _sentence_start_before(m.start()):
@@ -423,34 +713,14 @@ def _sanitize_prompt_leakage(result):
         text = _META_PAREN_RX.sub("", text)
         text = _META_TRAIL_RX.sub("", text)
 
-        hyp_by_id = {}
-        for h in (result.get("hypotheses") or []):
-            if isinstance(h, dict) and h.get("id") and h.get("text"):
-                label = re.sub(r"\s+", " ", str(h["text"])).strip()
-                if label:
-                    hyp_by_id[str(h["id"]).strip().upper()] = (
-                        label[:90] + "…") if len(label) > 90 else label
-        if hyp_by_id:
-            def _make_sub_hyp(line):
-                def _sub_hyp(m):
-                    label = hyp_by_id.get(m.group(0).upper())
-                    if not label:
-                        return m.group(0)
-                    phrase = f"the possibility that {label}"
-                    before = line[:m.start()]
-                    if before.strip() == "" or before.rstrip()[-1:] in ".!?":
-                        phrase = phrase[:1].upper() + phrase[1:]
-                    return phrase
-                return _sub_hyp
-            lines = text.split("\n")
-            for i, line in enumerate(lines):
-                if line.lstrip().startswith(">"):     # verbatim quoted evidence span — leave as-is
-                    continue
-                lines[i] = _HYP_ID_RX.sub(_make_sub_hyp(line), line)
-            text = "\n".join(lines)
+        # (3) NEVER ship a bare hypothesis id (H1/H2/H3) — see _dehypothesize.
+        text = _dehypothesize(text, result)
 
         # Cosmetic cleanup left by any drop above — never touches substantive words.
         text = re.sub(r"[ \t]{2,}", " ", text)
+        # A dropped clause can strand a space before the punctuation that followed it
+        # ("...at medium ." after "(mandated ceiling), per the prompt" is removed).
+        text = re.sub(r"[ \t]+([,.;:!?])", r"\1", text)
         text = re.sub(r"\n{3,}", "\n\n", text)
         text = re.sub(r"^\s*[,;:]\s*", "", text, flags=re.M)
         text = text.strip()
@@ -1080,10 +1350,11 @@ def _noconclusion_result(query, em, ctx):
 
 
 def _drive_loop(em, gen, hard_deadline_ts):
-    """Consume the agentloop generator, relaying its REASONING/CONTENT deltas onto a single
-    throttled running "agent_loop" stage card (mirroring `investigate_all._investigate`'s own
-    `_live()` head-anchored-buffer pattern, so the cadence/shape matches everywhere else on
-    this stream). Also intercepts the exact moment `finish_investigation` starts running (its
+    """Consume the agentloop generator, throttling its REASONING/CONTENT deltas into periodic
+    `em.note(...)` pulses (U3 — NOT a timeline stage card, see the module docstring; the
+    buffering/cadence still mirrors `investigate_all._investigate`'s own `_live()`
+    head-anchored-buffer pattern so keepalive timing matches everywhere else on this stream).
+    Also intercepts the exact moment `finish_investigation` starts running (its
     FIRST yielded `step` event, before the handler's own deadline check) to extend the brain
     deadline with the kernel's guaranteed runway — a Python generator is paused at that yield
     until this loop asks for the next item, so the extension lands before the kernel's own
@@ -1109,8 +1380,15 @@ def _drive_loop(em, gen, hard_deadline_ts):
                 and now - state[1] >= brain_config.STAGE_COT_INTERVAL_SEC):
             state[0], state[1] = len(full), now
             cap = brain_config.STAGE_COT_MAX_CHARS
-            em.stage("agent_loop", "Investigator agent — reasoning", "brain", status="running",
-                     cot=(full[:cap] + "…") if len(full) > cap else full)
+            # U3 — this used to open an "Investigator agent — reasoning" STAGE CARD in the
+            # timeline: raw tool-selection chatter from the loop's own model, not a real
+            # investigation stage, and noise the user asked to have removed. Emitted as a
+            # plain `note` instead: the SAME bytes still go out on the SSE wire (route.ts's
+            # `handle()` keepalives on any `note`/`progress`/`metric_derived` frame, exactly
+            # like the jury/agent "going quiet" case already does), so a long silent stretch
+            # can never look like a dead connection — but no timeline card is opened/closed
+            # for it, and none of the 11 tool-stage cards are affected.
+            em.note((full[:cap] + "…") if len(full) > cap else full)
 
     bgen = _bounded_iter(gen, lambda: step_cap[0], hard_deadline_ts)
     try:
@@ -1145,11 +1423,9 @@ def _drive_loop(em, gen, hard_deadline_ts):
     except Exception as e:                                        # noqa: BLE001 — never crash the run
         em.note(f"agent loop stopped early ({type(e).__name__}: {e}); finalizing with what was gathered.")
 
-    cap = brain_config.STAGE_COT_MAX_CHARS
-    full_r = "".join(reasoning_buf)
-    if full_r:
-        em.stage("agent_loop", "Investigator agent — reasoning", "brain", status="done",
-                 cot=(full_r[:cap] + "…") if len(full_r) > cap else full_r)
+    # U3 — no trailing "done" card either: nothing was opened above (see `_flush`), so there
+    # is nothing to close. `reasoning_buf`/`content_buf` still exist for the throttling state
+    # `_flush` needs while the loop runs; no final emission is needed once it ends.
 
 
 def run_investigation(query, context="", emit=None, db=None, budget_sec=None, cancel_fn=None):
@@ -1274,6 +1550,26 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
         stats = ctx.store.stats()
     except Exception:
         stats = {}
+    # WARM THE VECTOR INDEX HERE — deliberately, and OUTSIDE the per-tool watchdog.
+    #
+    # MEASURED FAILURE THIS FIXES: the ANN index is built lazily on first use. When its cache is
+    # cold or invalidated (e.g. an ANN_SCHEMA bump), that build is ~117s on this corpus — and it
+    # used to land INSIDE whichever tool first needed a vector (`scope_topics`). That tool then
+    # blew its 180s step watchdog, was abandoned mid-flight, and the abandoned thread kept holding
+    # `_CFG_LOCK`, which later timed out the finish-time rescue. One cold cache => a whole
+    # investigation degraded to "No grounded evidence" for purely infrastructural reasons.
+    #
+    # Building it during the stage that literally says "Connecting to the knowledge graph" is both
+    # honest and structurally safe: no step watchdog is armed yet, so a slow first build costs
+    # latency instead of correctness. Best-effort — a failure here must not abort the run, since
+    # `semantic()` still degrades to a bounded brute-force matmul.
+    try:
+        if not ctx.store.ensure_ann():
+            em.stage("load", "Vector index unavailable", "database", status="running",
+                     cot="Semantic search will fall back to a bounded scan for this run.")
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] ANN warm failed: {type(e).__name__}: {e}", flush=True)
+
     em.stage("load", "Knowledge graph ready", "database", status="done",
              cot=(f"{stats.get('nodes', 0):,} nodes · {stats.get('edges', 0):,} edges available "
                   f"(fetched lazily as the agent investigates)." if stats else

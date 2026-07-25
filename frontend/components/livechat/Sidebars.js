@@ -19,7 +19,7 @@ function previewLine(p, rosterMap, isChannel) {
 export default function ChatNav({
   workspaceName, categories, channels, rooms, previews = {}, unread, presence, rosterMap, me,
   activeKey, isAdmin, onSelectChannel, onSelectRoom, onNewConversation, onCreateChannel, onDeleteChannel,
-  onHideRoom,
+  onHideRoom, onHideChannel,
 }) {
   const [q, setQ] = useState('');
   const [menuFor, setMenuFor] = useState(null);
@@ -51,25 +51,44 @@ export default function ChatNav({
           <span className="lc-row__last">{previewLine(p, rosterMap, true)}</span>
         </span>
         {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
-        {isAdmin && (
-          <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
-            <IconButton variant="ghost" size="sm" title="Channel options"
-              icon={<Icon name="more" size={14} />}
-              onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }} />
-            {menuFor === c.id && (
-              <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+        {/* The menu is no longer admin-only. EVERY member gets "Remove from my sidebar" — the
+            per-user hide, matching the DM/group row below — because a non-admin previously had
+            no way at all to clear a channel they don't follow. The admin's destructive
+            "Delete channel" is kept, but below a separator and labelled with what it actually
+            does (removes it for everyone), so the two can't be confused for each other. */}
+        <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
+          <IconButton variant="ghost" size="sm" title="Channel options"
+            icon={<Icon name="more" size={14} />}
+            onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }} />
+          {menuFor === c.id && (
+            <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="menu__item" role="button" tabIndex={0}
+                onClick={async () => {
+                  setMenuFor(null);
+                  const ok = await confirmDialog(
+                    `Remove #${c.name} from your sidebar? It stays for everyone else, and it comes back if someone posts in it.`,
+                    // danger:false — confirmDialog defaults to the DESTRUCTIVE red treatment,
+                    // which would misrepresent a reversible, per-user list tidy-up.
+                    { title: 'Remove from your sidebar', confirmLabel: 'Remove for me', danger: false });
+                  if (ok && onHideChannel) onHideChannel(c.id);
+                }}>
+                <Icon name="x" size={14} />
+                <span className="menu__item-t">Remove from my sidebar</span>
+              </div>
+              {isAdmin && <div className="menu__sep" />}
+              {isAdmin && (
                 <div className="menu__item menu__item--danger" role="button" tabIndex={0}
                   onClick={async () => {
                     setMenuFor(null);
-                    if (await confirmDialog(`Delete #${c.name}? All its messages are removed.`, { title: 'Delete channel', confirmLabel: 'Delete', danger: true })) onDeleteChannel(c.id);
+                    if (await confirmDialog(`Delete #${c.name} for everyone? All its messages are removed. This cannot be undone.`, { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true })) onDeleteChannel(c.id);
                   }}>
                   <Icon name="trash" size={14} />
-                  <span className="menu__item-t">Delete channel</span>
+                  <span className="menu__item-t">Delete channel for everyone</span>
                 </div>
-              </div>
-            )}
-          </span>
-        )}
+              )}
+            </div>
+          )}
+        </span>
       </div>
     );
   };
@@ -107,18 +126,21 @@ export default function ChatNav({
             onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === r.id ? null : r.id); }} />
           {menuFor === r.id && (
             <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
+              <div className="menu__item" role="button" tabIndex={0}
                 onClick={async () => {
                   setMenuFor(null);
                   const ok = await confirmDialog(
                     r.kind === 'group'
                       ? 'Remove this group from your list? It stays for everyone else, and it comes back if someone sends a new message.'
                       : 'Remove this conversation from your list? It stays for the other person, and it comes back if they message you again.',
-                    { title: 'Delete conversation', confirmLabel: 'Delete for me', danger: true });
+                    // Nothing is destroyed here (the other side keeps their copy and a new
+                    // message brings it back), so it must NOT wear the destructive red
+                    // treatment — that is reserved for "delete for everyone".
+                    { title: 'Remove from your sidebar', confirmLabel: 'Remove for me', danger: false });
                   if (ok && onHideRoom) onHideRoom(r.id);
                 }}>
-                <Icon name="trash" size={14} />
-                <span className="menu__item-t">Delete conversation</span>
+                <Icon name="x" size={14} />
+                <span className="menu__item-t">Remove from my sidebar</span>
               </div>
             </div>
           )}

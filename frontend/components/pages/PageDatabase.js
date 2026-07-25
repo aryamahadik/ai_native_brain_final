@@ -14,7 +14,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import AiDotField from './AiDotField';
 import { evalFormula, FORMULA_FUNCS } from './dbFormula';
-import { dbAutofill, dbGenerate } from '@/lib/pagesApi';
+import { dbAutofill } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
 import { avatarSvgString } from '@/lib/avatars';
 import { loadMembers, cachedMembers } from './MentionMenu';
@@ -81,6 +81,66 @@ const READONLY_TYPES = ['formula', 'created_time', 'last_edited_time'];
 // column types the AI may PROPOSE (mirrors the server's _PAGE_DB_TYPES) — everything else falls back to text.
 const AI_COL_TYPES = new Set(['text', 'number', 'select', 'status', 'multi_select', 'date', 'checkbox', 'url', 'email', 'phone']);
 const MAX_DB_COLS = 12;
+// Fill-with-AI limits — MUST match pages/ai_table.py (MAX_ROWS / CONTEXT_ROWS). The row count comes from the
+// user's REQUEST ("top 10 competitors" → 10), so this is the safety ceiling, not the expected number.
+const MAX_AI_ROWS = 50;
+const AI_CONTEXT_ROWS = 30;   // existing rows sent as context = the rows the AI can address in `updates`
+
+// Fill-with-AI request. Kept local (not in lib/pagesApi) because it needs the FULL diff payload —
+// `updates` / `delete_rows` / `replace_columns` — that the older rows+columns-only client dropped.
+const PAGES_API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+async function dbGenerateDiff(body) {
+  let res;
+  try {
+    res = await fetch(`${PAGES_API_BASE}/api/pages/db/generate`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch { throw new Error(`Could not reach the server at ${PAGES_API_BASE} — is it running?`); }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok || !data?.ok) throw new Error((data && (data.error || data.detail)) || 'AI table generation is unavailable');
+  return {
+    columns: Array.isArray(data.columns) ? data.columns : [],
+    rows: Array.isArray(data.rows) ? data.rows : [],
+    updates: Array.isArray(data.updates) ? data.updates : [],
+    delete_rows: Array.isArray(data.delete_rows) ? data.delete_rows : [],
+    replace_columns: !!data.replace_columns,
+  };
+}
+
+// Does this row hold anything a user actually entered? Read the STORED cells, never the display text:
+// `cellText` renders an unchecked checkbox as "No" and a created_time as a timestamp, so a brand-new
+// blank row would read as "filled" and Fill-with-AI would treat an empty table as a populated one.
+function rowHasContent(row, propList) {
+  return Object.entries((row && row.cells) || {}).some(([pid, v]) => {
+    const p = propList.find((x) => x.id === pid);
+    if (!p || READONLY_TYPES.includes(p.type)) return false;
+    if (v === null || v === undefined || v === '' || v === false) return false;
+    return Array.isArray(v) ? v.length > 0 : true;
+  });
+}
+
+// Build a database prop from an AI column definition (validated server-side; re-checked here).
+function aiPropFromColumn(c, existing) {
+  const name = String((c && c.name) || '').trim().slice(0, 120);
+  if (!name) return null;
+  const type = AI_COL_TYPES.has(c && c.type) ? c.type : (existing ? existing.type : 'text');
+  const prop = { ...(existing || {}), id: existing ? existing.id : uid('c'), name, type };
+  if (OPTION_TYPES.includes(type)) {
+    const opts = [...(existing && existing.type === type ? (existing.options || []) : [])];
+    for (const o of (Array.isArray(c && c.options) ? c.options : [])) {
+      const on = String((typeof o === 'string' ? o : (o && o.name)) || '').trim().slice(0, 60);
+      if (on && !opts.some((x) => x.name.toLowerCase() === on.toLowerCase())) {
+        opts.push({ id: uid('o'), name: on, color: OPTION_COLORS[opts.length % OPTION_COLORS.length].id });
+      }
+    }
+    prop.options = opts;
+  } else {
+    delete prop.options;
+  }
+  return prop;
+}
 const OPTION_COLORS = [
   { id: 'gray', hex: '#9aa0a6' }, { id: 'blue', hex: '#4c8bf5' }, { id: 'green', hex: '#33b679' },
   { id: 'purple', hex: '#a142f4' }, { id: 'pink', hex: '#e84f8e' }, { id: 'red', hex: '#e06055' },
@@ -597,90 +657,151 @@ export default function PageDatabase({ block, onChange, locked = false }) {
     setBusyAI(null);
   };
 
-  // Fill-with-AI — from one instruction the model determines the ROWS and (when the table is empty/near-empty
-  // or the instruction implies a new field) the COLUMNS. On an EMPTY table it GENERATES fresh (proposing typed
-  // columns + rows); on a POPULATED table it EDITS (appends rows and/or adds columns, never touching existing
-  // data). Returned rows are keyed by column NAME with native, type-matched values; NEW columns arrive typed.
-  // We create any new columns (merged by name), then map every cell via the SAME cell-writer (coerceCellValue)
-  // autofill uses — resolving/creating select/status/multi options by name — and commit ONCE against CURRENT
-  // state (blockRef) so a concurrent edit is never clobbered.
+  // Fill-with-AI — ONE instruction drives the whole table. The server (pages/ai_table.py) returns a validated
+  // DIFF, which we apply here:
+  //   · GENERATE (the table holds no data — a freshly inserted block ships with PLACEHOLDER columns and blank
+  //     rows): the model returns the FULL target schema, so both the COLUMNS and the ROW COUNT come from the
+  //     request ("top 5 competitors with pricing and market share"). `replace_columns` swaps the placeholders
+  //     out; a column whose NAME survives keeps its id (view config — sorts/filters/freeze — references it).
+  //   · EDIT (populated): `columns` = columns that don't exist yet, `rows` = rows to APPEND, `updates` = cells
+  //     to set on rows that ALREADY exist (this is what makes "add a column for founding year" fill that
+  //     column rather than leave it blank), `delete_rows` = rows to drop. Cells the model didn't mention are
+  //     never rewritten, so an edit preserves untouched data.
+  // Every cell goes through the SAME writer AI Autofill uses (coerceCellValue → resolves/creates select
+  // options by name), and we commit ONCE against CURRENT state (blockRef) so a concurrent edit is never
+  // clobbered. Row references are resolved via the ids captured BEFORE the request, so a row edited or
+  // removed mid-flight is simply skipped.
   const runGenerate = async (instruction, rawCount) => {
     if (locked || genBusy) return;
     const inst = String(instruction || '').trim();
     if (!inst) return;
-    const n = Math.max(1, Math.min(25, Math.round(Number(rawCount) || 5)));
+    // `rawCount` is only the fallback for a request that names no number — the instruction wins.
+    const n = Math.max(1, Math.min(MAX_AI_ROWS, Math.round(Number(rawCount) || 5)));
     setTool(null);        // close the instruction popup — the over-table loading animation takes over now
     setGenBusy(true);
     try {
-      // snapshot the CURRENT table for the request (columns + a sample of existing rows for edit context)
+      // snapshot the CURRENT table for the request (columns + the existing rows the AI may address)
       const snap = blockRef.current || block;
       const snapProps = (snap.props && snap.props.length) ? snap.props : props;
       const snapRows = snap.rows || [];
-      const hasData = snapRows.length > 0;
+      // A row only counts as DATA when a cell actually holds something: a new database block ships with blank
+      // placeholder rows, and treating those as data forced 'edit' mode — the AI then appended beneath two
+      // empty rows and kept every placeholder column.
+      const filled = snapRows.filter((r) => rowHasContent(r, snapProps));
+      const hasData = filled.length > 0;
       const payloadProps = snapProps.map((p) => ({ name: p.name, type: p.type, options: (p.options || []).map((o) => ({ name: o.name })) }));
-      const sampleRows = hasData ? snapRows.slice(0, 8).map((r) => {
+      // context rows IN ORDER — the server labels them 1..N as `#`, and `updates`/`delete_rows` come back
+      // against those indices, so this array's order defines the mapping below.
+      const ctxRows = hasData ? filled.slice(0, AI_CONTEXT_ROWS) : [];
+      const ctxIds = ctxRows.map((r) => r.id);
+      const payloadRows = ctxRows.map((r) => {
         const o = {};
         for (const p of snapProps) { const t = cellText(p, snapProps, r); if (t) o[p.name] = String(t).slice(0, 200); }
         return o;
-      }) : [];
-      const res = await dbGenerate({
-        instruction: inst, props: payloadProps, count: n,
-        mode: hasData ? 'edit' : 'generate', sample_rows: sampleRows, row_count: snapRows.length,
       });
-      const genRows = (res && Array.isArray(res.rows)) ? res.rows : [];
-      const genCols = (res && Array.isArray(res.columns)) ? res.columns : [];
-      if (!genRows.length && !genCols.length) { toast('AI returned nothing to add', { type: 'info' }); setGenBusy(false); return; }
+      const res = await dbGenerateDiff({
+        instruction: inst, columns: payloadProps, count: n,
+        mode: hasData ? 'edit' : 'generate', rows: payloadRows, row_count: filled.length,
+      });
+      const genRows = res.rows;
+      const genCols = res.columns;
+      if (!genRows.length && !genCols.length && !res.updates.length && !res.delete_rows.length) {
+        toast('AI returned nothing to change', { type: 'info' }); setGenBusy(false); return;
+      }
 
       // re-read live state at commit time (rows/cols may have changed during the request)
       const live = blockRef.current || block;
       const liveProps = (live.props && live.props.length) ? live.props : props;
       const liveRows = live.rows || [];
+      const byName = new Map(liveProps.map((p) => [(p.name || '').trim().toLowerCase(), p]));
 
-      // 1) build NEW columns the model proposed — skip any name already present, cap the table at ~12 columns
-      const haveName = new Set(liveProps.map((p) => (p.name || '').trim().toLowerCase()));
-      const newProps = [];
-      for (const c of genCols) {
-        if (!c || typeof c !== 'object') continue;
-        const name = String(c.name || '').trim();
-        const key = name.toLowerCase();
-        if (!name || haveName.has(key)) continue;
-        if (liveProps.length + newProps.length >= MAX_DB_COLS) break;
-        const type = AI_COL_TYPES.has(c.type) ? c.type : 'text';
-        const np = { id: uid('c'), name: name.slice(0, 120), type };
-        if (OPTION_TYPES.includes(type)) {
-          np.options = (Array.isArray(c.options) ? c.options : [])
-            .map((o, i) => { const on = String((typeof o === 'string' ? o : (o && o.name)) || '').trim(); return on ? { id: uid('o'), name: on.slice(0, 60), color: OPTION_COLORS[i % OPTION_COLORS.length].id } : null; })
-            .filter(Boolean);
+      // ── 1) COLUMNS ────────────────────────────────────────────────────────────────────────────────
+      let mergedProps;
+      let addedCols = 0;
+      let droppedCols = 0;
+      if (res.replace_columns && !hasData) {
+        // the table holds no data → the returned list IS the schema. Reuse the matching existing prop
+        // (same id keeps sorts/filters/freeze pointing somewhere real) and take the AI's type.
+        const rebuilt = [];
+        const keptIds = new Set();
+        for (const c of genCols.slice(0, MAX_DB_COLS)) {
+          const key = String((c && c.name) || '').trim().toLowerCase();
+          const existing = byName.get(key);
+          const p = aiPropFromColumn(c, existing);
+          if (!p || rebuilt.some((x) => x.name.toLowerCase() === p.name.toLowerCase())) continue;
+          rebuilt.push(p);
+          if (existing) keptIds.add(existing.id); else addedCols += 1;
         }
-        newProps.push(np);
-        haveName.add(key);
+        // never leave the table with no columns — fall back to what is already there
+        mergedProps = rebuilt.length ? rebuilt : liveProps;
+        droppedCols = rebuilt.length ? liveProps.filter((p) => !keptIds.has(p.id)).length : 0;
+      } else {
+        // EDIT — append only columns that don't exist yet, capped at the table's column limit
+        const newProps = [];
+        for (const c of genCols) {
+          const key = String((c && c.name) || '').trim().toLowerCase();
+          if (!key || byName.has(key) || newProps.some((x) => x.name.toLowerCase() === key)) continue;
+          if (liveProps.length + newProps.length >= MAX_DB_COLS) break;
+          const p = aiPropFromColumn(c, null);
+          if (p) newProps.push(p);
+        }
+        addedCols = newProps.length;
+        mergedProps = [...liveProps, ...newProps];
       }
-      const mergedProps = [...liveProps, ...newProps];
+      const propByName = new Map(mergedProps.map((p) => [(p.name || '').trim().toLowerCase(), p]));
 
-      // 2) build the rows to APPEND over the MERGED column set (coerceCellValue resolves/creates options by name)
-      const newOptsByProp = {};   // propId → options created across rows (a repeated name is reused, not duped)
-      const built = genRows.slice(0, n).map((gr) => {
+      // cells written across rows share one option bucket per prop, so a repeated option name is reused
+      const newOptsByProp = {};
+      const cellsFor = (obj) => {
         const cells = {};
-        for (const p of mergedProps) {
-          if (READONLY_TYPES.includes(p.type)) continue;
-          const raw = (gr && typeof gr === 'object') ? gr[p.name] : undefined;
+        if (!obj || typeof obj !== 'object') return cells;
+        for (const [name, raw] of Object.entries(obj)) {
+          const p = propByName.get(String(name).trim().toLowerCase());
+          if (!p || READONLY_TYPES.includes(p.type)) continue;
           const bucket = (newOptsByProp[p.id] = newOptsByProp[p.id] || []);
           const cv = coerceCellValue(p, raw, bucket);
           if (cv !== undefined) cells[p.id] = cv;
         }
-        return { id: uid('r'), cells, created_at: nowISO(), updated_at: nowISO() };
-      });
+        return cells;
+      };
 
-      // 3) fold any generated options back onto their props (new props keep their seed options)
-      const finalProps = mergedProps.map((p) => ((newOptsByProp[p.id] && newOptsByProp[p.id].length) ? { ...p, options: [...(p.options || []), ...newOptsByProp[p.id]] } : p));
+      // ── 2) ROWS TO APPEND ─────────────────────────────────────────────────────────────────────────
+      const built = genRows.slice(0, MAX_AI_ROWS).map((gr) => (
+        { id: uid('r'), cells: cellsFor(gr), created_at: nowISO(), updated_at: nowISO() }
+      )).filter((r) => Object.keys(r.cells).length);
 
-      // functional commit against CURRENT state — add columns and append rows, never removing existing data
-      onChange(block.id, { props: finalProps, rows: [...liveRows, ...built] });
+      // ── 3) UPDATES + DELETES against the rows that already exist (indices → the ids we captured) ───
+      const updById = new Map();
+      for (const u of res.updates) {
+        const rid = ctxIds[Number(u.row) - 1];
+        if (!rid) continue;
+        const cells = cellsFor(u.cells);
+        if (Object.keys(cells).length) updById.set(rid, { ...(updById.get(rid) || {}), ...cells });
+      }
+      const delIds = new Set(res.delete_rows.map((i) => ctxIds[Number(i) - 1]).filter(Boolean));
 
+      // ── 4) COMMIT — one patch against CURRENT state ────────────────────────────────────────────────
+      const finalProps = mergedProps.map((p) => ((newOptsByProp[p.id] && newOptsByProp[p.id].length)
+        ? { ...p, options: [...(p.options || []), ...newOptsByProp[p.id]] } : p));
+      // a GENERATE replaces the blank placeholder rows (but keeps one the user typed into WHILE the request
+      // was in flight); an EDIT keeps every row it wasn't explicitly told to remove
+      const baseRows = hasData
+        ? liveRows.filter((r) => !delIds.has(r.id))
+        : liveRows.filter((r) => rowHasContent(r, finalProps));
+      const kept = baseRows.map((r) => (updById.has(r.id)
+        ? { ...r, cells: { ...(r.cells || {}), ...updById.get(r.id) }, updated_at: nowISO() } : r));
+      const nextRows = [...kept, ...built];
+      if (!finalProps.length) { toast('AI returned an empty table — nothing changed', { type: 'error' }); setGenBusy(false); return; }
+      onChange(block.id, { props: finalProps, rows: nextRows });
+
+      const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
       const parts = [];
-      if (built.length) parts.push(`${built.length} row${built.length === 1 ? '' : 's'}`);
-      if (newProps.length) parts.push(`${newProps.length} column${newProps.length === 1 ? '' : 's'}`);
-      toast(parts.length ? `AI added ${parts.join(' and ')}` : 'AI made no changes', { type: 'success' });
+      if (built.length) parts.push(`added ${plural(built.length, 'row')}`);
+      if (addedCols) parts.push(`added ${plural(addedCols, 'column')}`);
+      if (updById.size) parts.push(`updated ${plural(updById.size, 'row')}`);
+      if (delIds.size) parts.push(`removed ${plural(delIds.size, 'row')}`);
+      if (droppedCols) parts.push(`replaced ${plural(droppedCols, 'empty column')}`);
+      toast(parts.length ? `AI ${parts.join(', ')}` : 'AI made no changes', { type: parts.length ? 'success' : 'info' });
     } catch (e) { toast(e.message || 'AI generation failed', { type: 'error' }); }
     setGenBusy(false);
   };
@@ -776,10 +897,10 @@ export default function PageDatabase({ block, onChange, locked = false }) {
         ) : (
           <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
         )}
-        {/* AI is working ON THIS TABLE: a wave of tiny dots over the whole table box. No text —
-            the old overlay centred a labelled pill ("Updating the table with AI…") in the middle
-            of the box regardless of its size. The label survives only as the a11y announcement. */}
-        {(busyAI || genBusy) ? <AiDotField label={genBusy ? (rows.length ? 'Updating the table with AI' : 'Building the table with AI') : 'Filling the column with AI'} /> : null}
+        {/* AI is working ON THIS TABLE: a wave of tiny dots across the whole table box. NO visible
+            text — the old overlay centred a labelled pill in the middle of the box regardless of its
+            size. `label` is the screen-reader announcement only; it is never rendered. */}
+        {(busyAI || genBusy) ? <AiDotField label={genBusy ? 'AI is working on this table' : 'AI is filling this column'} /> : null}
       </div>
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
@@ -846,10 +967,11 @@ function GenAiMenu({ hasData = false, defaultCount = 5, onRun, onClose, anchorEl
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [onClose, anchorEl]);
   // one instruction box, behaviour ADAPTS to whether the table already has data: an empty table is GENERATED
-  // fresh (the AI picks columns + rows); a populated one is EDITED (add columns / append rows).
+  // fresh (the AI picks the columns AND how many rows the request implies); a populated one is EDITED as a
+  // diff (add columns, append rows, fill cells on rows that already exist, remove rows).
   const title = hasData ? 'Edit table with AI' : 'Build a table with AI';
   const placeholder = hasData
-    ? "Add columns or rows — e.g. “add a Priority column” or “add 3 more rows about X”…"
+    ? "Change the table — e.g. “add a column for founding year” or “add 3 more rows”…"
     : "Describe the table — e.g. “top 5 SaaS CRMs with price and rating”…";
   return (
     <div ref={cardRef} style={{ width: 316, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -862,12 +984,18 @@ function GenAiMenu({ hasData = false, defaultCount = 5, onRun, onClose, anchorEl
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
         style={{ width: '100%', resize: 'vertical', fontSize: 'var(--t-sm)', borderRadius: 'var(--r-sm)' }} />
       <div className="row gap2 between" style={{ alignItems: 'center' }}>
-        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>{hasData ? 'Max rows to add' : 'Rows'}</label>
-        <input id="db-gen-rows" className="input" type="number" min={1} max={25} value={count}
-          onChange={(e) => setCount(Math.max(1, Math.min(25, Math.round(Number(e.target.value) || 1))))}
+        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</label>
+        <input id="db-gen-rows" className="input" type="number" min={1} max={50} value={count}
+          onChange={(e) => setCount(Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))))}
           style={{ width: 66, height: 28, borderRadius: 'var(--r-sm)' }} />
       </div>
-      {hasData ? <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: -2 }}>Existing rows and columns are kept — the AI only adds.</div> : null}
+      {/* the request itself sets the row count ("top 10 …" → 10) — this box only covers a request that
+          names no number, so it must not read like a hard cap. */}
+      <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: -2, lineHeight: 1.45 }}>
+        {hasData
+          ? 'Used only if your request names no number. Untouched cells are kept.'
+          : 'Used only if your request names no number — “top 10 …” returns 10.'}
+      </div>
       <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button size="sm" variant="primary" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>

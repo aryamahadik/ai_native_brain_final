@@ -268,6 +268,30 @@
 }
 .pc-send.btn--accent:disabled { opacity: .45; }
 
+/* ── the SELECTED comment's passage, lit YELLOW in the document ───────────────
+   Selecting a comment paints the exact text it was anchored to; it stays lit until the comment is
+   deselected or the panel closes (PageEditor `highlightAnchor` / `clearAnchorHighlight`).
+
+   Primary path = the CSS Custom Highlight API (no DOM mutation → never disturbs the contentEditable).
+   These rules are scoped under `.pg-editor-pad` so they OUTRANK the plainer base rule in pages.css
+   regardless of stylesheet order. The flat hex is declared first as the fallback: a browser without
+   `color-mix()` drops the second declaration and still gets a readable yellow. */
+.pg-editor-pad ::highlight(pg-comment-hl) { background-color: #f8e6a8; color: inherit; }
+.pg-editor-pad ::highlight(pg-comment-hl) {
+  background-color: color-mix(in oklab, var(--canvas, var(--bg)), #f5c518 26%);
+  color: inherit;
+}
+
+/* fallback when the quote can't be located in the DOM (or the API is missing): wash the whole block.
+   A steady tint, NOT the old timed flash — the highlight has to persist while the comment is open. */
+.pg-anchor-hl {
+  background-color: #f8e6a8;
+  background-color: color-mix(in oklab, var(--canvas, var(--bg)), #f5c518 26%);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--canvas, var(--bg)), #f5c518 26%);
+  transition: background-color var(--d1, .12s) var(--ease, ease);
+}
+
 /* on a narrow viewport the panel takes most of the width — just keep everything usable */
 @media (max-width: 720px) {
   /* --pc-w already narrows via --pg-panel-comments-w (pages.css); don't restate it here or the

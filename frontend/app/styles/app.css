@@ -30,6 +30,12 @@
   width:216px; flex:none; height:100%; overflow-y:auto;
   background:transparent; border-right:0;
   display:flex; flex-direction:column; transition:width var(--d3) var(--ease); z-index:var(--z-nav);
+  /* positioned ONLY so the drag handle (.rz-handle, below) can pin to the rail's right edge.
+     NOT a stacking-context change: `.side` is a flex item of `.app`, and per the flexbox spec a
+     flex item with a z-index other than auto already creates a stacking context even while
+     static — so the fixed drop-ups inside it (workspace switcher · status menu) sit in exactly
+     the same layer they always did. */
+  position:relative;
 }
 .app[data-collapsed="1"] .side{ width:64px; }
 
@@ -254,7 +260,60 @@
   .app--settings[data-leaving="1"] .set-main,
   .split__rail[data-leaving="1"]{ animation:none; }
   .side, .side .nav-item__label, .side .nav-group__title, .side .brand__name{ transition:none; }
+  .rz-handle, .rz-handle::after{ transition:none; }
 }
+
+/* ══ UNIVERSAL RAIL RESIZE HANDLE ═══════════════════════════════════════════════
+   Every rail — the master rail, a section sub-rail, a right-hand detail panel — is
+   width-resizable by dragging its INNER edge. lib/useResizable.js owns the behaviour
+   (pointer capture · clamp · localStorage · double-click reset); this owns the look:
+   NOTHING at rest, then a col-resize cursor and a hairline accent line that fades in
+   on hover, then a soft accent wash while the drag is live.
+
+   A LEFT-docked panel takes `--right` (handle on its right edge); a RIGHT-docked panel
+   takes `--left`. The hook derives the modifier from one `side` prop, so no rail can
+   wire it backwards.
+
+   The handle sits fully INSIDE the panel on purpose. `.side` is an overflow:auto
+   scroller, so a handle overhanging its edge would extend the scrollable width and
+   raise a phantom horizontal scrollbar; 8px is a comfortable target and still lands
+   inside every rail's own gutter, so it never covers a nav item or a row.           */
+.rz-handle{
+  position:absolute; top:0; bottom:0; width:8px; z-index:6;
+  cursor:col-resize; touch-action:none;
+  background:transparent; border:0; padding:0; margin:0;
+  transition:background var(--d1) var(--ease);
+}
+.rz-handle--right{ right:0; }
+.rz-handle--left { left:0; }
+/* the affordance itself — a 2px accent line flush with the edge, inset vertically so it
+   never crosses a panel's corner radius */
+.rz-handle::after{
+  content:''; position:absolute; top:6px; bottom:6px; width:2px; border-radius:2px;
+  background:transparent; transition:background var(--d1) var(--ease);
+}
+.rz-handle--right::after{ right:0; }
+.rz-handle--left::after { left:0; }
+.rz-handle:hover::after,
+.rz-handle:focus-visible::after,
+.rz-handle[data-dragging="1"]::after{ background:var(--accent); }
+.rz-handle[data-dragging="1"],
+.rz-handle:focus-visible{ background:var(--accent-weak); }
+.rz-handle:focus{ outline:none; }
+/* a collapsed rail is a fixed width — the handle stays mounted but must read as absent */
+.rz-handle[data-disabled="1"]{ display:none; }
+
+/* WHILE A DRAG IS LIVE. lib/useResizable.js sets user-select on <body> directly (and
+   restores it) and stamps this flag for the two things only CSS can do:
+   (1) the pointer outruns the 8px handle constantly, and every element it crosses
+       declares its own cursor — `!important` is the only way to hold col-resize, and
+       it is scoped to the drag, which lasts as long as the button is down;
+   (2) a rail that transitions its width would lag a frame behind the pointer. */
+body[data-rz-drag="1"] *{ cursor:col-resize !important; }
+body[data-rz-drag="1"] .side,
+body[data-rz-drag="1"] .subnav,
+body[data-rz-drag="1"] .set-rail,
+body[data-rz-drag="1"] .split__rail{ transition:none; }
 
 /* ----------------------------------------------- secondary contextual rail -- */
 .subnav{

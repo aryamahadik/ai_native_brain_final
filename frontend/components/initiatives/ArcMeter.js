@@ -12,6 +12,9 @@
    display:    big number override (defaults to value.toFixed(1))
    label:      small unit label under the number (e.g. "R / 10")
    caption:    quiet line under the meter (e.g. "base 4.2 + boost 0.7 · threshold 60")
+   empty:      no real value exists yet (e.g. a manually-created initiative with no
+               investigation behind it) — renders an all-ghost ring, "—" for the number,
+               and "Not yet assessed" in the unit slot, instead of a fabricated 0%.
 */
 import React from 'react';
 
@@ -47,8 +50,9 @@ export default function ArcMeter({
   caption = '',
   size = 190,
   segments = 20,
+  empty = false,
 }) {
-  const p = Math.max(0, Math.min(1, (Number(value) || 0) / max));
+  const p = empty ? 0 : Math.max(0, Math.min(1, (Number(value) || 0) / max));
   const W = size;
   const H = size * 0.62;
   const cx = W / 2;
@@ -57,7 +61,7 @@ export default function ArcMeter({
   const rIn = rOut * 0.62;
   const GAP = 3.2;                     // degrees of air between bars
   const span = (180 - GAP) / segments; // per-bar slot
-  const filledCount = Math.round(p * segments);
+  const filledCount = empty ? 0 : Math.round(p * segments);
 
   // fixed-precision coords: full-precision floats serialize differently between the SSR
   // pass and the client (93.4853564601048 vs "…481") and trip React's hydration diff.
@@ -90,9 +94,10 @@ export default function ArcMeter({
     );
   };
 
-  // threshold tick — a thin radial line just outside the ring
+  // threshold tick — a thin radial line just outside the ring (never drawn on an empty
+  // meter — there is nothing measured yet for it to be relative to)
   let tick = null;
-  if (threshold != null) {
+  if (!empty && threshold != null) {
     const tp = Math.max(0, Math.min(1, threshold / 100));
     const a = (180 - tp * 180) * (Math.PI / 180);
     const x1 = cx + (rOut + 4) * Math.cos(a);
@@ -105,16 +110,19 @@ export default function ArcMeter({
     );
   }
 
+  const numText = empty ? '—' : (display ?? (Number(value) || 0).toFixed(1));
+  const unitText = empty ? 'Not yet assessed' : label;
+
   return (
-    <div className="iv-arcmeter" style={{ width: W }}>
+    <div className={`iv-arcmeter${empty ? ' iv-arcmeter--empty' : ''}`} style={{ width: W }}>
       <svg width={W} height={H + 4} viewBox={`0 0 ${W} ${H + 4}`} role="img"
-        aria-label={`${display ?? (Number(value) || 0).toFixed(1)} of ${max}`}>
+        aria-label={empty ? 'Not yet assessed' : `${display ?? (Number(value) || 0).toFixed(1)} of ${max}`}>
         {Array.from({ length: segments }, (_, i) => bar(i))}
         {tick}
       </svg>
-      <div className="iv-arcmeter__num">{display ?? (Number(value) || 0).toFixed(1)}</div>
-      {label && <div className="iv-arcmeter__unit">{label}</div>}
-      {caption && <div className="iv-arcmeter__cap">{caption}</div>}
+      <div className="iv-arcmeter__num">{numText}</div>
+      {unitText && <div className="iv-arcmeter__unit">{unitText}</div>}
+      {!empty && caption && <div className="iv-arcmeter__cap">{caption}</div>}
     </div>
   );
 }

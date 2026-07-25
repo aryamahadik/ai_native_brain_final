@@ -130,6 +130,37 @@ with no explanation. Four fixes, all inside this file + `causal.py` (nothing els
      `_recompute_cause_ranking` turns that into a plain-English reason list attached to BOTH the
      stage card and the tool result — "no survivors yet", "N excluded — after the onset", "N had no
      grounded leg at all" — instead of a bare number the model has no way to interpret.
+
+FIX PASS 2026-07-25b — CLAUDE-CODE-GRADE ADAPTIVE FILTERING (grep-style, multi-filter). The measured
+filter surface was thinner than a real grep: no time window, no stream filter, no resolved-entity
+filter, no exclusion. Added to the EXISTING tools (no 12th tool — still 11, `assert` below), each
+combinable with the others and each REPORTING how many candidates it narrowed away and why:
+  · search_kg gained `stream` (server-side, pushed into kgstore.semantic's in-index filter / a
+    bound SQL param on kgstore.lexical — the ANN index now also carries `stream` per node, see
+    kgstore.py ANN_SCHEMA v2), `since`/`until` (a deterministic ISO-or-relative-phrase parser,
+    `_parse_when` — NEVER a raw numeric knob asked of the model, applied in PYTHON after
+    retrieval since a timestamp is derived at query time, never a stored column), `entity`
+    (GRAPH-grounded: resolves to a real entity node via kgstore.lexical, then keeps only
+    candidates connected to it via MENTIONS/SHARED_ENTITY — never a text guess), and `exclude`
+    (a deterministic case-insensitive label-substring reject, pure Python). A strict post-filter
+    widens the underlying retrieval pull first (`k_query`) so narrowing doesn't starve the caller
+    down to a token-few results.
+  · timeline and count_events gained the SAME `since`/`until` (count_events accepts them as
+    `since`/`until` filter-dict aliases for its own existing `time_from`/`time_to`, normalized
+    through the identical `_parse_when` so a relative phrase works there too — `evidence_tools`
+    itself only ever understood strict ISO/epoch).
+  · expand_graph's schema now documents the REAL edge-type vocabulary (REFERENCES/SHARED_ENTITY/
+    MENTIONS/HAS_TOPIC/SUBTOPIC_OF/ENTITY_TOPIC/SIMILAR_TO/TEMPORAL_NEAR/REL_<predicate>) instead
+    of leaving the model to guess it, plus a `REL_` sentinel (a hardcoded bound LIKE pattern, never
+    a caller-shaped one) to match any relation-triple edge without enumerating every predicate.
+  · SECURITY (found while extending expand_graph, not something I introduced): `KGStore.expand`'s
+    `edge_types` — already LLM-controlled via the pre-existing `expand_graph(edge_types=…)` tool
+    call — was f-string-inlined into SQL with NO escaping at all (worse than the node_type/
+    integrations hole already fixed in `lexical()`: not even a `.replace("'", "")`). Fixed to bound
+    parameters, same pattern as `lexical`'s node_type/integrations/streams. Every value this fix
+    pass adds that reaches SQL (kgstore's new `streams` param on both `semantic`/`lexical`, the
+    `entity` resolver's lexical call) is bound-parameter or strictly enum-validated; `since`/
+    `until`/`exclude` never reach SQL at all (Python-only post-filters).
 """
 from __future__ import annotations
 
@@ -139,6 +170,7 @@ import queue
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 from ... import config
 from ... import verifier
@@ -172,6 +204,14 @@ _JUDGE_AUGMENT_FLOOR = int(os.environ.get("AGENTIC_JUDGE_AUGMENT_FLOOR", "25")) 
                                               # many requested node_ids, top up with the best
                                               # remaining candidates (ranked by ml cosine, I3)
                                               # rather than judging a tiny hand-picked set as-is
+_TIMELINE_NODES_CAP = int(os.environ.get("AGENTIC_TIMELINE_NODES_CAP", "500"))    # security audit
+                                              # finding 2: cap the EXPLICIT node_ids path the same
+                                              # as the auto-derived pool a few lines below it — an
+                                              # unbounded caller-supplied list did unbounded KG hydrate
+_VERIFY_CLAIM_NODES_CAP = int(os.environ.get("AGENTIC_VERIFY_CLAIM_NODES_CAP", "40"))  # security
+                                              # audit finding 2: verify_claim runs ONE NLI call per
+                                              # node_id (entailment_scores) — same cost class as
+                                              # judge_evidence, so it gets the same cap (_JUDGE_NODES_CAP)
 _HYP_NEAR_DUP_JACCARD = float(os.environ.get("AGENTIC_HYP_NEAR_DUP_JACCARD", "0.72"))  # V3
 
 # ── P4 RESILIENCE (measured root cause, see `_h_finish_investigation`) ─────────────────────
@@ -376,6 +416,65 @@ def _deadline_error():
         return f"[TOOL ERROR] investigation wall-clock budget exceeded: {e}"
     except Exception as e:                                        # never let a stray error hide the halt
         return f"[TOOL ERROR] deadline check failed: {type(e).__name__}: {e}"
+
+
+# ── deterministic time-window filter parsing (search_kg / timeline / count_events
+# `since`/`until`) — CLAUDE.md's own lesson, restated by tiers.py: never ask the model for a
+# raw numeric knob (a 150-token hint overshot to 691, 3/3). A bounded regex vocabulary is
+# reliable; a free-form "give me a day count" is not. Deterministic, no LLM, no I4 concern.
+_TS_ISO_RX = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?")
+_TS_REL_RX = re.compile(r"\b(?:last|past|previous)\s+(\d{1,4})\s+(day|week|month|year)s?\b", re.I)
+_TS_AGO_RX = re.compile(r"\b(\d{1,4})\s+(day|week|month|year)s?\s+ago\b", re.I)
+_TS_UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def _parse_when(raw):
+    """`since`/`until` tool argument -> (datetime|None, error-string|None).
+
+    Deterministic: an ISO date/datetime, OR one of a small closed set of relative phrases
+    ('today', 'yesterday', 'last N days/weeks/months/years', 'N days ago'/'past N weeks').
+    Anything outside that closed vocabulary is an honest [TOOL ERROR] — NEVER a silent
+    no-op filter (a caller-typo'd time value must not be quietly ignored) and never a
+    raw-number ask to the model.
+    """
+    s = str(raw or "").strip()
+    if not s:
+        return None, None
+    low = s.lower()
+    now = datetime.now(timezone.utc)
+    if low == "today":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), None
+    if low == "yesterday":
+        return (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0), None
+    m = _TS_REL_RX.search(low) or _TS_AGO_RX.search(low)
+    if m:
+        days = int(m.group(1)) * _TS_UNIT_DAYS.get(m.group(2), 1)
+        return now - timedelta(days=days), None
+    if _TS_ISO_RX.match(s):
+        try:
+            iso = s.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(iso[:32] if "+" in iso[:32] else iso[:26])
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)), None
+        except Exception:
+            pass
+    return None, (f"could not parse time value {s!r} — use an ISO date ('2025-09-01'), an ISO "
+                  f"datetime, or a relative phrase ('last 90 days', '3 weeks ago', 'today', "
+                  f"'yesterday')")
+
+
+def _resolve_entities(ctx, text, k=5):
+    """search_kg's `entity` filter: resolve free-text to real, GROUNDED entity node id(s) —
+    a literal-label lexical match (bound-parameter SQL end to end, see `kgstore.lexical` —
+    injection-safe), never a guess. An unresolved name returns [] and the caller states that
+    plainly rather than silently no-op'ing the filter."""
+    text = str(text or "").strip()
+    if not text:
+        return []
+    try:
+        hits = ctx.store.lexical([text], k=int(k), node_type="entity")
+    except Exception:                                             # noqa: BLE001
+        hits = []
+    return [nid for nid, _score in hits]
 
 
 def _novelty_note(ctx, ids):
@@ -875,8 +974,14 @@ def register_all(ctx):
         if not steps:
             yield ("__result__", "[TOOL ERROR] investigation_plan requires at least one step.")
             return
+        # U1 — leading RUNNING card (same stage key) so the timeline animates instead of
+        # popping in already-finished; this handler is near-instant so the running frame is
+        # brief, but the contract (running strictly before done, same key) stays uniform
+        # across all 11 tools.
+        yield _stage(ctx, "investigation_plan", "Recording investigation plan", "split", "running",
+                     cot=f"Recording a {len(steps)}-step plan.")
         ctx.plan = {"steps": steps, "rationale": rationale}
-        yield _stage(ctx, "investigation_plan", "Investigation plan", "list", "done",
+        yield _stage(ctx, "investigation_plan", "Investigation plan", "split", "done",
                      cot=f"Recorded a {len(steps)}-step plan." + (f" {rationale}" if rationale else ""),
                      detail={"steps": steps, "rationale": rationale})
         yield ("__result__", "Plan recorded:\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)))
@@ -896,15 +1001,25 @@ def register_all(ctx):
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE the (possibly slow) scope call; every exit below this
+        # point closes it with a "done" card on the SAME stage key, error or success, so
+        # the timeline never leaves a spinner open.
+        yield _stage(ctx, "scope_topics", "Scoping topics", "target", "running",
+                     cot=f"Entering the graph through topics for '{query[:80]}' "
+                         f"(breadth={tier_name or 'normal'}).")
         try:
             with _config_override(SCOPE_TOP_TOPICS=breadth["top_topics"],
                                    SCOPE_TOP_ANCHORS=breadth["top_anchors"],
                                    SCOPE_MIN_TOPIC_COSINE=breadth["topic_floor"]):
                 sc = scope_mod.scope(ctx.kg, query)
         except llm_mod.HaltError as e:
+            yield _stage(ctx, "scope_topics", "Scoping topics", "target", "done",
+                         cot=f"[TOOL ERROR] {e}")
             yield ("__result__", f"[TOOL ERROR] {e}")
             return
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "scope_topics", "Scoping topics", "target", "done",
+                         cot=f"scope_topics failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] scope_topics failed: {type(e).__name__}: {e}")
             return
         ctx.scope = sc
@@ -987,7 +1102,7 @@ def register_all(ctx):
         if topic_layer_missing:
             cot += (f" No topic layer here — seeded via {fb_mode} search instead."
                     if fb_mode else " No topic layer here, and the fallback search found nothing.")
-        yield _stage(ctx, "scope_topics", "Scoped topics", "funnel", "done", cot=cot, detail=detail)
+        yield _stage(ctx, "scope_topics", "Scoped topics", "target", "done", cot=cot, detail=detail)
         result = (f"Entered {len(sc.get('topics', []))} topic(s) (breadth={tier_name or 'normal'}), "
                   f"scope={len(scope_sigs)} signals, "
                   f"{len(sc['anchors']['entities'])} anchor entities, "
@@ -1010,41 +1125,154 @@ def register_all(ctx):
         nt_arg = args.get("node_type")
         node_type = None if not nt_arg or nt_arg == "any" else _NODE_TYPE_MAP.get(nt_arg, nt_arg)
         integrations = [str(x) for x in (args.get("integrations") or []) if x] or None
+        # ── ADAPTIVE FILTERS (Claude-Code-grep-grade) ────────────────────────────────────
+        # `stream` is pushed SERVER-SIDE (kgstore.semantic's in-index filter / lexical's bound
+        # SQL param) — same trust tier as node_type/integrations. `since`/`until`/`entity`/
+        # `exclude` are POST-filters applied in Python after retrieval (see each block below
+        # for why); every one of them is bound-parameter or pure-Python, never an f-string
+        # into SQL (I9's injection lesson, kgstore.lexical's own fix note).
+        streams = [str(x) for x in (args.get("stream") or []) if x] or None
+        exclude_terms = [str(x).strip().lower() for x in (args.get("exclude") or []) if str(x).strip()]
+        entity_text = str(args.get("entity") or "").strip()
+        since_dt, since_err = _parse_when(args.get("since"))
+        until_dt, until_err = _parse_when(args.get("until"))
         yield {"type": "step", "step": {"kind": "search", "title": "Searching knowledge graph",
                                         "detail": f"{mode} · breadth={tier_name or 'normal'}"}}
         if not query:
             yield ("__result__", "[TOOL ERROR] search_kg requires a query.")
             return
+        if since_err or until_err:
+            yield ("__result__", f"[TOOL ERROR] search_kg: {since_err or until_err}")
+            return
         err = _deadline_error()
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE embedding/retrieval; both except branches below close it
+        # with a "done" card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "search_kg", f"Searching KG ({mode})", "magnifying-glass", "running",
+                     cot=f"{mode} search for '{query[:60]}' (breadth={tier_name or 'normal'}).")
         try:
             qvec = embed_client.embed([query])[0]
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "magnifying-glass", "done",
+                         cot=f"embedding failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] embedding failed: {type(e).__name__}: {e}")
             return
         k = breadth["top_k"]
+        # `since`/`until`/`entity`/`exclude` narrow the pool AFTER retrieval — widen the
+        # underlying pull so a strict post-filter doesn't starve the caller down to a
+        # token-few results. `stream` needs no widening: it's a true server-side filter and
+        # already returns up to k POST-filter results from kgstore itself.
+        post_filters = bool(since_dt or until_dt or entity_text or exclude_terms)
+        k_query = min(k * 3, 2000) if post_filters else k
         try:
-            sem = (ctx.store.semantic(qvec, k=k, node_type=node_type, integrations=integrations)
+            sem = (ctx.store.semantic(qvec, k=k_query, node_type=node_type, integrations=integrations,
+                                      streams=streams)
                    if mode in ("semantic", "hybrid") else [])
-            lex = (ctx.store.lexical(_TOKEN_RX.findall(query)[:6], k=k, node_type=node_type,
-                                      integrations=integrations)
+            lex = (ctx.store.lexical(_TOKEN_RX.findall(query)[:6], k=k_query, node_type=node_type,
+                                      integrations=integrations, streams=streams)
                    if mode in ("lexical", "hybrid") else [])
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "magnifying-glass", "done",
+                         cot=f"search_kg failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] search_kg failed: {type(e).__name__}: {e}")
             return
-        fused = _rrf_fuse([sem, lex])[:k] if mode == "hybrid" else (sem if mode == "semantic" else lex)
+        fused = _rrf_fuse([sem, lex])[:k_query] if mode == "hybrid" else (sem if mode == "semantic" else lex)
         ids = [nid for nid, _ in fused]
-        for nid, sc in fused:
-            ctx.candidates[nid] = {"source": mode, "score": float(sc)}
+        score_of = dict(fused)
+        pre_filter_n = len(ids)
+        narrow_notes = []
+
+        # entity filter — GRAPH-grounded: resolve the text to a real entity node, then keep
+        # only candidates that are that node or one of its MENTIONS/SHARED_ENTITY neighbours.
+        # Never a text-LIKE guess on the candidate's own label.
+        if entity_text:
+            ent_ids = _resolve_entities(ctx, entity_text)
+            if not ent_ids:
+                narrow_notes.append(
+                    f"entity filter: '{entity_text}' did not resolve to any known entity node "
+                    f"in this KG — filter NOT applied, results are unfiltered by entity. Try "
+                    f"search_kg(node_type='entity') first to find the real entity id/label.")
+            else:
+                before = len(ids)
+                try:
+                    adj = ctx.store.expand(ent_ids, edge_types=["MENTIONS", "SHARED_ENTITY"])
+                except Exception:                                  # noqa: BLE001
+                    adj = {}
+                connected = set(ent_ids)
+                for eid in ent_ids:
+                    for nbr, _w in adj.get(eid, []):
+                        connected.add(nbr)
+                ids = [n for n in ids if n in connected]
+                narrow_notes.append(
+                    f"entity filter: '{entity_text}' -> {len(ent_ids)} entity node(s), "
+                    f"{len(connected) - len(ent_ids)} MENTIONS/SHARED_ENTITY neighbour(s): "
+                    f"{before} -> {len(ids)} candidate(s).")
+
+        # since/until — event timestamps are DERIVED at query time from structured_fields, not
+        # a stored column (CLAUDE.md P2), so this runs in PYTHON over the already-fetched
+        # candidate set, never a SQL WHERE. Only signal nodes carry a derivable timestamp;
+        # entity/topic nodes pass through unfiltered (they have no event time to check at
+        # all) — stated explicitly so it never reads as "silently kept the wrong thing".
+        if since_dt or until_dt:
+            before = len(ids)
+            try:
+                ctx.kg.hydrate(ids, with_edges=False, with_facts=False)
+            except Exception:                                     # noqa: BLE001
+                pass
+            kept, dropped_no_ts = [], 0
+            for nid in ids:
+                if ctx.kg.node_type(nid) != "signal":
+                    kept.append(nid)
+                    continue
+                ts = ctx.kg.signal_timestamp(nid)
+                if ts is None:
+                    dropped_no_ts += 1
+                    continue
+                if since_dt and ts < since_dt:
+                    continue
+                if until_dt and ts > until_dt:
+                    continue
+                kept.append(nid)
+            ids = kept
+            window = ((since_dt.date().isoformat() if since_dt else "…") + ".."
+                      + (until_dt.date().isoformat() if until_dt else "…"))
+            no_ts_note = ""
+            if dropped_no_ts:
+                health = _join_health(ctx)
+                no_ts_note = (f" ({dropped_no_ts} signal(s) had no derivable timestamp and were "
+                              f"excluded" + (f" — {health['note']}" if health.get("healthy") is False
+                                             else "") + ")")
+            narrow_notes.append(f"time window {window}: {before} -> {len(ids)} candidate(s) "
+                                f"(non-signal nodes pass through unfiltered){no_ts_note}.")
+
+        # exclude — deterministic case-insensitive substring reject on the candidate's own
+        # label. Pure Python, never reaches SQL.
+        if exclude_terms:
+            before = len(ids)
+            try:
+                rows_x = ctx.store.fetch_nodes(ids)
+            except Exception:                                     # noqa: BLE001
+                rows_x = [{} for _ in ids]
+            kept = []
+            for nid, row in zip(ids, rows_x):
+                lab = str((row or {}).get("label") or "").lower()
+                if any(t in lab for t in exclude_terms):
+                    continue
+                kept.append(nid)
+            ids = kept
+            narrow_notes.append(f"exclude {exclude_terms}: {before} -> {len(ids)} candidate(s).")
+
+        ids = ids[:k]                     # re-cap to the requested breadth after filtering
+        for nid in ids:
+            ctx.candidates[nid] = {"source": mode, "score": float(score_of.get(nid, 0.0))}
         new_n, note = _novelty_note(ctx, ids)
         cap = min(len(ids), _SEARCH_SHOW_CAP)
         try:
             rows = ctx.store.fetch_nodes(ids[:cap])
         except Exception:
             rows = [{} for _ in ids[:cap]]
-        score_of = dict(fused)
         lines = []
         for nid, row in zip(ids[:cap], rows):
             row = row or {}
@@ -1052,17 +1280,25 @@ def register_all(ctx):
             integ = row.get("integration") or ""
             lab = str(row.get("label") or nid)[:110]
             lines.append(f"{nid} [{nt}{'/' + integ if integ else ''}] score={score_of.get(nid, 0.0):.3f} — {lab}")
-        detail = {"mode": mode, "breadth": tier_name or "normal", "returned": len(ids),
-                  "shown": cap, "new_ids": new_n}
-        yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "search", "done",
-                    cot=f"{mode} search for '{query[:60]}' returned {len(ids)} candidate(s), "
-                        f"{new_n} new.", detail=detail)
+        detail = {"mode": mode, "breadth": tier_name or "normal", "pre_filter": pre_filter_n,
+                  "returned": len(ids), "shown": cap, "new_ids": new_n,
+                  "filters": {"stream": streams, "entity": entity_text or None,
+                              "since": args.get("since") or None, "until": args.get("until") or None,
+                              "exclude": exclude_terms or None},
+                  "narrowing": narrow_notes}
+        cot = f"{mode} search for '{query[:60]}' returned {pre_filter_n} raw candidate(s)"
+        cot += f", narrowed to {len(ids)} by filter(s)." if narrow_notes else "."
+        if ids:
+            cot += f" {new_n} new."
+        yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "magnifying-glass", "done", cot=cot, detail=detail)
         tip = ("\nTip: seed expand_graph with a few of the strongest id(s) above to reach "
                "records CONNECTED to them (via REFERENCES/SHARED_ENTITY/etc.) that this search "
                "alone can't surface." if ids else "")
-        result = (f"{len(ids)} candidate(s) found ({mode}, breadth={tier_name or 'normal'}), "
-                  f"showing top {cap}:\n" + ("\n".join(lines) or "(none)"))
-        yield ("__result__", (result + tip + note)[:4000])
+        narrow_block = ("\nFilters applied:\n" + "\n".join(narrow_notes)) if narrow_notes else ""
+        result = (f"{len(ids)} candidate(s) found ({mode}, breadth={tier_name or 'normal'}"
+                  + (f", {pre_filter_n} before filters" if narrow_notes else "") + f"), showing top {cap}:\n"
+                  + ("\n".join(lines) or "(none)"))
+        yield ("__result__", (result + narrow_block + tip + note)[:4500])
 
     # ── 4. expand_graph ─────────────────────────────────────────────────────────────────
     def _h_expand_graph(args, trace):
@@ -1080,6 +1316,11 @@ def register_all(ctx):
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE the PPR pull; the except branch closes it with a "done"
+        # card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "expand_graph", "Expanding graph", "share-nodes", "running",
+                     cot=f"Running Personalized PageRank from {len(seeds)} seed(s) "
+                         f"(depth={tier_name or '2'}).")
         try:
             if edge_types:
                 # KGStore.ppr() (the EXACT, default algorithm) has no edge-type filter — an
@@ -1092,6 +1333,8 @@ def register_all(ctx):
                 ranked = ctx.store.ppr(seeds, alpha=depth["alpha"], top_n=depth["top_n"])
                 algo = "ppr (exact)"
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "expand_graph", "Expanded graph", "share-nodes", "done",
+                         cot=f"expand_graph failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] expand_graph failed: {type(e).__name__}: {e}")
             return
         ids = [nid for nid, _ in ranked]
@@ -1108,7 +1351,7 @@ def register_all(ctx):
                  for (nid, mass), row in zip(ranked[:cap], rows)]
         detail = {"depth": tier_name or "2", "algo": algo, "seeds": len(seeds),
                   "returned": len(ids), "new_ids": new_n}
-        yield _stage(ctx, "expand_graph", "Expanded graph", "graph", "done",
+        yield _stage(ctx, "expand_graph", "Expanded graph", "share-nodes", "done",
                     cot=f"{algo} from {len(seeds)} seed(s) surfaced {len(ids)} node(s), "
                         f"{new_n} new.", detail=detail)
         result = (f"{algo} from {len(seeds)} seed(s) (depth={tier_name or '2'}) surfaced "
@@ -1133,9 +1376,16 @@ def register_all(ctx):
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE hydrating; the except branch closes it with a "done"
+        # card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "read_records", "Reading records", "database", "running",
+                     cot=f"Materialising {'full' if full else 'truncated'} text for "
+                         f"{len(capped)} record(s).")
         try:
             ctx.kg.hydrate(capped, with_edges=True, with_facts=True)
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "read_records", "Read records", "database", "done",
+                         cot=f"read_records failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] read_records failed: {type(e).__name__}: {e}")
             return
         max_chars = None if full else 700
@@ -1150,7 +1400,7 @@ def register_all(ctx):
                      f"read_records materialises at most {_READ_RECORDS_CAP} per call]"
                      if dropped else "")
         detail = {"requested": len(ids), "read": len(capped), "dropped": dropped, "full": full}
-        yield _stage(ctx, "read_records", "Read records", "doc", "done",
+        yield _stage(ctx, "read_records", "Read records", "database", "done",
                     cot=f"Materialised {'full' if full else 'truncated'} text for "
                         f"{len(capped)} record(s).", detail=detail)
         yield ("__result__", ("\n\n".join(lines) + over_note)[:8000])
@@ -1180,6 +1430,12 @@ def register_all(ctx):
         ids = list(dict.fromkeys(ids))                              # dedup, preserve order
         cap_note = ""
         augment_note = ""
+        # U1 — this is one of the SLOWEST tools (one juror LLM call per judged node) and
+        # exactly where the timeline looked frozen. Leading running card now, before the
+        # ml-score/augmentation prep even starts.
+        yield _stage(ctx, "judge_evidence", "Judging evidence", "gavel", "running",
+                     cot=f"Preparing to judge {len(ids)} requested node(s) at "
+                         f"strictness={tier_name or 'normal'}.")
         try:
             qvec = ctx.query_emb if ctx.query_emb is not None else embed_client.embed([ctx.query or ""])[0]
 
@@ -1229,14 +1485,25 @@ def register_all(ctx):
                             f"them.]")
             ml_scores = {n: ml_scores_all.get(n, 0.0) for n in judge_ids}
             ctx.kg.hydrate(judge_ids, with_edges=True, with_facts=True)
+            # U1 — MID-FLIGHT breathing update: the actual juror-call count is only known now
+            # (post augmentation/cap), and the next call is the genuinely slow one (one LLM
+            # vote-batch per node) — this is exactly the stretch that used to look frozen.
+            yield _stage(ctx, "judge_evidence", "Judging evidence", "gavel", "running",
+                         cot=f"Running {len(judge_ids)} juror LLM call(s) "
+                             f"({strictness['votes']} vote(s) each) at "
+                             f"strictness={tier_name or 'normal'} — this is the slow step.")
             jr = _judge_normalized(ctx.kg, judge_ids, ctx.query, hyps, votes=strictness["votes"])  # I2/I4
             with _config_override(JURY_SCORE_FLOOR=strictness["ml_floor"],
                                    JURY_CONSENSUS=strictness["consensus"]):
                 reduced = reduce_mod.reduce(jr, ml_scores, ctx.kg, hyps)             # I1 — hard AND-gate
         except llm_mod.HaltError as e:
+            yield _stage(ctx, "judge_evidence", "Judging evidence", "gavel", "done",
+                         cot=f"[TOOL ERROR] {e}")
             yield ("__result__", f"[TOOL ERROR] {e}")
             return
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "judge_evidence", "Judging evidence", "gavel", "done",
+                         cot=f"judge_evidence failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] judge_evidence failed: {type(e).__name__}: {e}")
             return
         new_survivors = reduced["survivors"]
@@ -1265,7 +1532,7 @@ def register_all(ctx):
                   "ml_floor": round(strictness["ml_floor"], 3),
                   "consensus_needed": round(strictness["consensus"], 3),
                   "capped": bool(cap_note), "augmented": bool(augment_note)}
-        yield _stage(ctx, "judge_evidence", "Judged evidence", "count", "done",
+        yield _stage(ctx, "judge_evidence", "Judged evidence", "gavel", "done",
                     cot=f"{stats.get('judged')} node(s) judged, {stats.get('survivors')} survived "
                         f"the ml-score AND consensus AND verbatim-span gate "
                         f"({len(ctx.survivors)} total across this run)."
@@ -1303,43 +1570,70 @@ def register_all(ctx):
     def _h_timeline(args, trace):
         _bump(ctx, "timeline")
         ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        ids_dropped = max(0, len(ids) - _TIMELINE_NODES_CAP)
+        ids = ids[:_TIMELINE_NODES_CAP]
         integrations = [str(x).lower() for x in (args.get("integrations") or []) if x] or None
         bucket = str(args.get("bucket") or "day").strip().lower()
         if bucket not in ("day", "week", "month"):
             bucket = "day"
+        since_dt, since_err = _parse_when(args.get("since"))
+        until_dt, until_err = _parse_when(args.get("until"))
         if not ids:
             pool = [s["id"] for s in ctx.survivors]
             if ctx.scope:
                 pool += list(ctx.scope.get("scope_signal_ids") or [])
-            ids = list(dict.fromkeys(pool))[:500]
+            ids = list(dict.fromkeys(pool))[:_TIMELINE_NODES_CAP]
+        cap_note = f" (+{ids_dropped} dropped, cap {_TIMELINE_NODES_CAP})" if ids_dropped else ""
         yield {"type": "step", "step": {"kind": "list", "title": "Building timeline",
-                                        "detail": f"{len(ids)} node(s) · bucket={bucket}"}}
+                                        "detail": f"{len(ids)} node(s){cap_note} · bucket={bucket}"}}
         if not ids:
             yield ("__result__", "[TOOL ERROR] no node_ids given and no survivors/scope yet — "
                                  "call scope_topics or judge_evidence first, or pass node_ids.")
+            return
+        if since_err or until_err:
+            yield ("__result__", f"[TOOL ERROR] timeline: {since_err or until_err}")
             return
         err = _deadline_error()
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE hydrating/bucketing; the except branch closes it with a
+        # "done" card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "timeline", "Building timeline", "clock", "running",
+                     cot=f"Ordering {len(ids)} node(s) by derived event time (bucket={bucket}).")
         try:
             ctx.kg.hydrate(ids, with_edges=False, with_facts=False)
             rows = legacy_tools.timeline(ctx.kg, ids, limit=500)
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "timeline", "Timeline", "clock", "done",
+                         cot=f"timeline failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] timeline failed: {type(e).__name__}: {e}")
             return
         if integrations:
             rows = [r for r in rows if (r.get("integration") or "").lower() in integrations]
+        # since/until — applied in Python over the already-derived `ts` on each row (the
+        # timestamp itself is DERIVED at query time from structured_fields, never a stored
+        # column — see kgstore/lazykg docstrings). Narrowing is always reported.
+        time_note = ""
+        if since_dt or until_dt:
+            before_n = len(rows)
+            rows = [r for r in rows if (not since_dt or r["ts"] >= since_dt)
+                    and (not until_dt or r["ts"] <= until_dt)]
+            window = ((since_dt.date().isoformat() if since_dt else "…") + ".."
+                      + (until_dt.date().isoformat() if until_dt else "…"))
+            time_note = f" [time window {window}: {before_n} -> {len(rows)} record(s)]"
         if not rows:
             # task 2 — honest degradation: "no timestamped signals" is misleading when the real
             # cause is a KG generation whose signal nodes don't join to signal_clean anymore.
             health = _join_health(ctx)
             note = (f" {health['note']}" if health.get("healthy") is False
                     else " No node among these has a derivable event timestamp.")
-            yield _stage(ctx, "timeline", "Timeline", "list", "done",
-                        cot="No timestamped signals among the given nodes." + note,
-                        detail={"rows": 0, "join_health": health})
-            yield ("__result__", "No timestamped signals found among the given node(s)." + note)
+            yield _stage(ctx, "timeline", "Timeline", "clock", "done",
+                        cot="No timestamped signals among the given nodes." + note + time_note,
+                        detail={"rows": 0, "join_health": health,
+                                "since": args.get("since") or None, "until": args.get("until") or None})
+            yield ("__result__", "No timestamped signals found among the given node(s)."
+                                 + note + time_note)
             return
         fmt = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}[bucket]
         buckets = {}
@@ -1372,31 +1666,60 @@ def register_all(ctx):
 
         detail = {"bucket": bucket, "rows": len(rows), "buckets": len(ordered), "spikes": spikes,
                   "first": first["iso"], "last": last["iso"], "onset": _json_safe_onset(onset_res),
-                  "join_health": health}
-        yield _stage(ctx, "timeline", f"Built timeline ({bucket})", "list", "done",
+                  "join_health": health, "since": args.get("since") or None,
+                  "until": args.get("until") or None, "node_ids_dropped": ids_dropped}
+        yield _stage(ctx, "timeline", f"Built timeline ({bucket})", "clock", "done",
                     cot=(f"{len(rows)} timestamped record(s) across {len(ordered)} {bucket}-bucket(s)"
                          + (f"; spike(s) at {', '.join(spikes)}." if spikes else "; no clear spike.")
-                         + f" {onset_line}." + health_note),
+                         + f" {onset_line}." + health_note + time_note + cap_note),
                     detail=detail)
         result = (f"{len(rows)} timestamped record(s), {first['iso']} -> {last['iso']}. By {bucket}:\n"
-                  + "\n".join(lines) + f"\n\nOnset: {onset_line}" + health_note)
+                  + "\n".join(lines) + f"\n\nOnset: {onset_line}" + health_note + time_note + cap_note)
         yield ("__result__", result[:4000])
 
     # ── 8. count_events ──────────────────────────────────────────────────────────────────
     def _h_count_events(args, trace):
         _bump(ctx, "count_events")
-        filters = args.get("filters") or {}
+        filters = dict(args.get("filters") or {})
         group_by = args.get("group_by")
+        # `since`/`until` are convenience aliases for evidence_tools' own `time_from`/
+        # `time_to` keys; either name accepts an ISO date/datetime OR a relative phrase
+        # ('last 90 days') — normalized deterministically here via the SAME parser search_kg/
+        # timeline use (never a raw number asked of the model). evidence_tools.compile_filters
+        # only understands ISO/epoch (`_to_ts`), so a relative phrase is resolved to ISO here
+        # before it ever reaches that module.
+        for src, dst in (("since", "time_from"), ("until", "time_to")):
+            if src in filters:
+                val = filters.pop(src)
+                filters.setdefault(dst, val)
+        time_parse_err = None
+        for key in ("time_from", "time_to"):
+            if filters.get(key):
+                dt, perr = _parse_when(filters[key])
+                if perr:
+                    time_parse_err = f"filters.{key}: {perr}"
+                    break
+                if dt is not None:
+                    filters[key] = dt.isoformat()
         yield {"type": "step", "step": {"kind": "count", "title": "Counting events",
                                         "detail": (f"grouped by {group_by}" if group_by
                                                    else "exact count")}}
+        if time_parse_err:
+            yield ("__result__", f"[TOOL ERROR] count_events: {time_parse_err}")
+            return
         err = _deadline_error()
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE the server-side count/breakdown; the except branch closes
+        # it with a "done" card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "count_events", "Counting events", "calculator", "running",
+                     cot=(f"Grouping by {group_by}…" if group_by else "Computing an exact count…"))
         try:
             out = evidence_tools.breakdown(filters, by=group_by) if group_by else evidence_tools.count(filters)
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "count_events", "Counted events", "calculator", "done",
+                         cot=f"count_events failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] count_events failed: {type(e).__name__}: {e}")
             return
         recipe = out.get("recipe") or {}
@@ -1416,7 +1739,7 @@ def register_all(ctx):
                       + (", exact server-side count" if out.get("server_side")
                          else ", row-side residual (time-range filter) — capped scan") + ")")
             detail = {"value": out.get("value"), "server_side": out.get("server_side"), "recipe": recipe}
-        yield _stage(ctx, "count_events", "Counted events", "count", "done", cot=cot, detail=detail)
+        yield _stage(ctx, "count_events", "Counted events", "calculator", "done", cot=cot, detail=detail)
         yield ("__result__", result[:3000])
 
     # ── 9. hypothesize ──────────────────────────────────────────────────────────────────
@@ -1439,6 +1762,11 @@ def register_all(ctx):
         if not focus:
             yield ("__result__", "[TOOL ERROR] hypothesize requires a focus.")
             return
+
+        # U1 — running card BEFORE resolving cache-hit vs. a fresh LLM call; every exit below
+        # closes it with a "done" card on the SAME stage key.
+        yield _stage(ctx, "hypothesize", "Forming hypotheses", "lightbulb", "running",
+                     cot=f"Forming {lens} hypotheses for '{focus[:80]}'.")
 
         # V3 — STOP REPEAT THRASH: an identical (focus, lens) call is fully deterministic (I4)
         # so a repeat would recompute byte-identical hypothesis text — a measured failure mode
@@ -1476,9 +1804,13 @@ def register_all(ctx):
                 hyps = scope_mod.prelim_hypotheses(q, [], topic_labels, anchor_labels,
                                                    cache_sig=ctx.kg_signature, mode="causal")
             except llm_mod.HaltError as e:
+                yield _stage(ctx, "hypothesize", "Forming hypotheses", "lightbulb", "done",
+                             cot=f"[TOOL ERROR] {e}")
                 yield ("__result__", f"[TOOL ERROR] {e}")
                 return
             except Exception as e:                                    # noqa: BLE001
+                yield _stage(ctx, "hypothesize", "Forming hypotheses", "lightbulb", "done",
+                             cot=f"hypothesize failed: {type(e).__name__}: {e}")
                 yield ("__result__", f"[TOOL ERROR] hypothesize failed: {type(e).__name__}: {e}")
                 return
             if isinstance(n, int) and n > 0:
@@ -1505,16 +1837,19 @@ def register_all(ctx):
                           f"cause(s)." if cause_detail.get("cause_candidates_scanned") else "")
         detail = {"lens": lens, "count": len(ctx.hypotheses or []), "kg_signature": ctx.kg_signature,
                   "cached": cached is not None, **cause_detail}
-        yield _stage(ctx, "hypothesize", stage_title, "sparkle", "done", cot=cot, detail=detail)
+        yield _stage(ctx, "hypothesize", stage_title, "lightbulb", "done", cot=cot, detail=detail)
         yield ("__result__", result_prefix + "\n".join(lines_show) + cause_block)
 
     # ── 10. verify_claim ─────────────────────────────────────────────────────────────────
     def _h_verify_claim(args, trace):
         _bump(ctx, "verify_claim")
         claim = str(args.get("claim") or "").strip()
-        ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        ids_raw = [str(s) for s in (args.get("node_ids") or []) if s]
+        ids_dropped = max(0, len(ids_raw) - _VERIFY_CLAIM_NODES_CAP)
+        ids = ids_raw[:_VERIFY_CLAIM_NODES_CAP]
+        cap_note = f" (+{ids_dropped} dropped, cap {_VERIFY_CLAIM_NODES_CAP})" if ids_dropped else ""
         yield {"type": "step", "step": {"kind": "check", "title": "Verifying claim",
-                                        "detail": f"against {len(ids)} node(s)"}}
+                                        "detail": f"against {len(ids)} node(s){cap_note}"}}
         if not claim or not ids:
             yield ("__result__", "[TOOL ERROR] verify_claim requires a claim and node_ids.")
             return
@@ -1522,11 +1857,17 @@ def register_all(ctx):
         if err:
             yield ("__result__", err)
             return
+        # U1 — running card BEFORE the NLI entailment pass; the except branch closes it with
+        # a "done" card on the SAME stage key so no spinner is left open on error.
+        yield _stage(ctx, "verify_claim", "Verifying claim", "ruler", "running",
+                     cot=f"Checking entailment against {len(ids)} node(s){cap_note}.")
         try:
             ctx.kg.hydrate(ids, with_edges=False, with_facts=True)
             premises = [ctx.kg.node_text(nid, max_chars=1200) for nid in ids]
             scores = verifier.entailment_scores([(p, claim) for p in premises])   # I2 — code-side NLI
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "verify_claim", "Verified claim", "ruler", "done",
+                         cot=f"verify_claim failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] verify_claim failed: {type(e).__name__}: {e}")
             return
         ranked = sorted(zip(ids, premises, scores), key=lambda r: -r[2])
@@ -1534,15 +1875,17 @@ def register_all(ctx):
         entailed = best_score >= config.ANSWER_NLI_ENTAIL_MIN
         lines = [f"{nid}: score={sc:.3f}" for nid, _p, sc in ranked[:10]]
         detail = {"claim": claim[:300], "best_id": best_id, "best_score": round(float(best_score), 3),
-                  "entailed": bool(entailed), "threshold": config.ANSWER_NLI_ENTAIL_MIN}
-        yield _stage(ctx, "verify_claim", "Verified claim", "check", "done",
+                  "entailed": bool(entailed), "threshold": config.ANSWER_NLI_ENTAIL_MIN,
+                  "node_ids_dropped": ids_dropped}
+        yield _stage(ctx, "verify_claim", "Verified claim", "ruler", "done",
                     cot=f"Best NLI entailment {best_score:.3f} from {best_id} "
-                        f"({'>=' if entailed else '<'} the {config.ANSWER_NLI_ENTAIL_MIN} threshold).",
+                        f"({'>=' if entailed else '<'} the {config.ANSWER_NLI_ENTAIL_MIN} threshold)."
+                        + cap_note,
                     detail=detail)
         result = (f'Claim: "{claim}"\n'
                   f'Best support: {best_id} score={best_score:.3f} '
                   f'({"ENTAILED" if entailed else "NOT entailed"} at threshold {config.ANSWER_NLI_ENTAIL_MIN})\n'
-                  f'best_span: "{best_premise[:220]}"\nAll scores:\n' + "\n".join(lines))
+                  f'best_span: "{best_premise[:220]}"\nAll scores:\n' + "\n".join(lines) + cap_note)
         yield ("__result__", result[:3000])
 
     # ── 11. finish_investigation ─────────────────────────────────────────────────────────
@@ -1557,6 +1900,14 @@ def register_all(ctx):
         if err:
             yield ("__result__", err)
             return
+        # U1 — leading running card. This is the OTHER slowest tool (bound -> investigate ->
+        # debate -> synthesize, tens of seconds in one blocking span) and, together with
+        # judge_evidence, exactly where the timeline looked dead. Every exit below (no-data,
+        # kernel error, success) closes this SAME "finish_investigation" stage key with a
+        # "done" card.
+        yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "running",
+                     cot="Checking accumulated survivors and closing the citation vocabulary "
+                         "before running the locked synthesis kernel.")
         # I10 — closed-vocabulary citation filter: only ids this run has ACTUALLY seen
         # (survivors, PPR/search candidates) may be cited; anything the model invents is
         # silently stripped, never surfaced.
@@ -1639,6 +1990,13 @@ def register_all(ctx):
                                                 "detail": f"agent never gated — ranked {len(all_ids)} "
                                                           f"candidate(s) by ml-score, judging the "
                                                           f"best {len(pool)} before any no-data verdict"}}
+                # U1 — the agent never called judge_evidence itself, so this is the FIRST time
+                # that stage key appears this run: a running card, same as the standalone tool,
+                # so the (slow, one-LLM-call-per-node) rescue judgment animates too.
+                yield _stage(ctx, "judge_evidence", "Auto-judging evidence", "gavel", "running",
+                             cot=f"The agent finished without gating — running a deterministic "
+                                 f"rescue judgment over the best {len(pool)} of {len(all_ids)} "
+                                 f"candidate(s) before any no-data verdict.")
                 try:
                     ctx.kg.hydrate(pool, with_edges=True, with_facts=True)
                     ml_scores = {n: ml_scores_all.get(n, 0.0) for n in pool}
@@ -1656,9 +2014,14 @@ def register_all(ctx):
                                 detail={"candidates_seen": len(all_ids), "judged": len(pool),
                                         "survivors": len(ctx.survivors), "auto": True})
                 except llm_mod.HaltError:
-                    pass                                   # fall through to the honest exits
+                    yield _stage(ctx, "judge_evidence", "Auto-judged evidence", "gavel", "done",
+                                 cot="halted mid-rescue — falling through to the honest exits.")
+                    # fall through to the honest exits
                 except Exception as e:                     # noqa: BLE001
                     print(f"[agentic] auto-judge failed: {type(e).__name__}: {e}", flush=True)
+                    yield _stage(ctx, "judge_evidence", "Auto-judged evidence", "gavel", "done",
+                                 cot=f"auto-judge failed: {type(e).__name__}: {e} — falling "
+                                     f"through to the honest exits.")
 
         if not ctx.survivors:
             # I7 — NO-DATA EXIT: never fabricate an answer from zero grounded survivors.
@@ -1675,7 +2038,7 @@ def register_all(ctx):
                 "plan": ctx.plan, "temporal_necessity": None,
             }
             ctx.final_result = result
-            yield _stage(ctx, "finish_investigation", "No grounded evidence", "sparkle", "done",
+            yield _stage(ctx, "finish_investigation", "No grounded evidence", "file-pen", "done",
                         cot="0 survivors — returning the honest no-data result (I7).",
                         detail={"survivors": 0})
             if callable(ctx.emit):
@@ -1715,6 +2078,13 @@ def register_all(ctx):
         except Exception as e:                                    # noqa: BLE001
             print(f"[agentic] temporal_necessity check failed: {type(e).__name__}: {e}", flush=True)
 
+        # U1 — MID-FLIGHT breathing update: the next span (bound -> investigate -> debate ->
+        # synthesize) is ONE long blocking call chain with no yields in between — the single
+        # biggest stretch of apparent silence in the whole investigation.
+        yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "running",
+                     cot=f"Running the locked synthesis kernel (bound -> investigate -> debate -> "
+                         f"synthesize) over {len(ctx.survivors)} survivor(s) — this is the "
+                         f"slowest step and can take tens of seconds.")
         try:
             _ensure_edge_endpoint_aliases(ctx.kg)   # see docstring — a separate real bug, fixed here
             bnd = bound_mod.bound(ctx.kg, ctx.survivors)
@@ -1737,9 +2107,13 @@ def register_all(ctx):
             with _config_override(SYNTH_MAX_TOKENS=max(config.SYNTH_MAX_TOKENS, _KERNEL_SYNTH_MIN_TOKENS)):
                 synth = synthesize_mod.synthesize(ctx.kg, ctx.query, r8, debate_out, bound=bnd)  # I5/I6
         except llm_mod.HaltError as e:
+            yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "done",
+                         cot=f"[TOOL ERROR] {e}")
             yield ("__result__", f"[TOOL ERROR] {e}")
             return
         except Exception as e:                                    # noqa: BLE001
+            yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "done",
+                         cot=f"finish_investigation kernel failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] finish_investigation kernel failed: "
                                  f"{type(e).__name__}: {e}")
             return
@@ -1765,7 +2139,7 @@ def register_all(ctx):
         ctx.final_result = result
         detail = {"confidence": synth.get("confidence"), "causal_status": synth.get("causal_status"),
                   "survivors": len(ctx.survivors)}
-        yield _stage(ctx, "finish_investigation", "Investigation complete", "sparkle", "done",
+        yield _stage(ctx, "finish_investigation", "Investigation complete", "file-pen", "done",
                     cot=f"Locked synthesis kernel produced a {synth.get('confidence')}-confidence "
                         f"{synth.get('causal_status')} answer from {len(ctx.survivors)} survivor(s).",
                     detail=detail)
@@ -1811,37 +2185,80 @@ def register_all(ctx):
         "search_kg",
         description=("Search the knowledge graph for candidate nodes by meaning (semantic), "
                      "literal keyword (lexical), or both fused (hybrid — the default choice). "
-                     "Optionally restrict by node_type or integrations. Returns ranked "
-                     "candidate ids + labels, and flags when a call is returning mostly "
-                     "already-seen results (widen differently instead of repeating it)."),
+                     "Returns ranked candidate ids + labels, and flags when a call is "
+                     "returning mostly already-seen results (widen differently instead of "
+                     "repeating it). Adaptive filters — combine freely, like grep flags: "
+                     "`node_type`/`integrations`/`stream` narrow WHERE to look; `since`/"
+                     "`until` narrow WHEN (an ISO date, e.g. '2025-09-01', or a relative "
+                     "phrase like 'last 90 days'/'3 weeks ago'/'today'/'yesterday' — timestamps "
+                     "are derived at query time, so this filter runs after retrieval and only "
+                     "ever narrows signal records, not entity/topic nodes); `entity` narrows "
+                     "to records CONNECTED to a named resolved entity via the graph (MENTIONS/"
+                     "SHARED_ENTITY — not a text guess); `exclude` drops candidates whose "
+                     "label contains any of the given terms. Every filter call reports exactly "
+                     "how many candidates it narrowed away and why — use this like a "
+                     "Claude-Code grep: 'what changed in the 2 weeks before the spike' = "
+                     "search_kg(since='last 14 days', ...)."),
         parameters={"type": "object",
                     "properties": {
                         "query": {"type": "string"},
                         "mode": {"type": "string", "enum": ["semantic", "lexical", "hybrid"]},
                         "breadth": _breadth_enum,
                         "node_type": {"type": "string", "enum": ["signal", "entity", "topic", "any"]},
-                        "integrations": {"type": "array", "items": {"type": "string"}},
+                        "integrations": {"type": "array", "items": {"type": "string"},
+                                         "description": "restrict to these integrations (e.g. "
+                                                        "['jira','github'])"},
+                        "stream": {"type": "array", "items": {"type": "string"},
+                                  "description": "restrict to these (integration,stream) leaf "
+                                                 "names, e.g. ['issues','charges'] — server-side "
+                                                 "filter"},
+                        "since": {"type": "string",
+                                 "description": "only records at/after this time — ISO date "
+                                                "('2025-09-01') or a relative phrase ('last 90 "
+                                                "days', '3 weeks ago', 'today', 'yesterday')"},
+                        "until": {"type": "string",
+                                 "description": "only records at/before this time — same "
+                                                "format as `since`"},
+                        "entity": {"type": "string",
+                                  "description": "restrict to records connected (MENTIONS/"
+                                                 "SHARED_ENTITY) to this resolved entity's "
+                                                 "label — a graph-grounded filter, not a text "
+                                                 "match"},
+                        "exclude": {"type": "array", "items": {"type": "string"},
+                                   "description": "drop candidates whose label contains any of "
+                                                  "these terms (case-insensitive)"},
                     },
                     "required": ["query", "mode", "breadth"]},
         handler=_watchdogged("search_kg", _h_search_kg))
 
     registry.register(
         "expand_graph",
-        description=("Exact Personalized PageRank over the REAL graph edges (REFERENCES/"
-                     "SHARED_ENTITY/etc.) — finds records CONNECTED to your seeds that "
-                     "keyword/semantic search alone CANNOT reach (e.g. the deploy that "
-                     "references a ticket id, or the ticket sharing an entity/version with "
-                     "your seed). USE THIS after you have 3-10 good seed ids from search_kg or "
-                     "scope_topics' anchors, to follow the evidence trail outward before "
-                     "judging — do not stop at one search_kg call if the graph can reach "
-                     "further. `depth` controls how far the spread travels."),
+        description=("Exact Personalized PageRank over the REAL graph edges — finds records "
+                     "CONNECTED to your seeds that keyword/semantic search alone CANNOT reach "
+                     "(e.g. the deploy that references a ticket id, or the ticket sharing an "
+                     "entity/version with your seed). USE THIS after you have 3-10 good seed "
+                     "ids from search_kg or scope_topics' anchors, to follow the evidence "
+                     "trail outward before judging — do not stop at one search_kg call if the "
+                     "graph can reach further. `depth` controls how far the spread travels. "
+                     "The REAL edge-type vocabulary (pass a subset in `edge_types` to follow "
+                     "only that kind of connection, strongest trust first): REFERENCES (text "
+                     "literally names another record — commit/ticket id), SHARED_ENTITY (both "
+                     "resolve to the same entity — a version/service/promo-code), MENTIONS "
+                     "(a record names a resolved entity), HAS_TOPIC / SUBTOPIC_OF / "
+                     "ENTITY_TOPIC (the topic layer), SIMILAR_TO (embedding cosine — weak, "
+                     "ranks not asserts), TEMPORAL_NEAR (co-occurred in time — weak), and "
+                     "REL_<predicate> for extracted relation triples (e.g. REL_CAUSES, "
+                     "REL_FIXES, REL_AFFECTS, REL_PART_OF — pass the literal 'REL_' prefix "
+                     "with no suffix to match ANY of them). Omit `edge_types` to follow all of "
+                     "them (the default, exact-PPR path)."),
         parameters={"type": "object",
                     "properties": {
                         "seed_ids": {"type": "array", "items": {"type": "string"}},
                         "depth": _depth_enum,
                         "edge_types": {"type": "array", "items": {"type": "string"},
                                       "description": "optional edge-type filter, e.g. "
-                                                     "['REFERENCES','SHARED_ENTITY']"},
+                                                     "['REFERENCES','SHARED_ENTITY'] or "
+                                                     "['REL_'] for any relation-triple edge"},
                     },
                     "required": ["seed_ids", "depth"]},
         handler=_watchdogged("expand_graph", _h_expand_graph))
@@ -1884,12 +2301,24 @@ def register_all(ctx):
         description=("Order nodes by their REAL derived event time and bucket them (day/week/"
                      "month) to find when things started and whether there's a spike/change "
                      "point. Defaults to your accumulated survivors + in-scope signals when "
-                     "node_ids is omitted."),
+                     "node_ids is omitted. `since`/`until` narrow to a window BEFORE bucketing "
+                     "(applied in Python over the already-derived timestamps — an ISO date or "
+                     "a relative phrase, same format as search_kg) — e.g. 'what changed in the "
+                     "2 weeks before the spike': call timeline once unfiltered to find the "
+                     "onset date, then again with until=<that date> and since='14 days ago' "
+                     "relative to it."),
         parameters={"type": "object",
                     "properties": {
                         "node_ids": {"type": "array", "items": {"type": "string"}},
                         "integrations": {"type": "array", "items": {"type": "string"}},
                         "bucket": {"type": "string", "enum": ["day", "week", "month"]},
+                        "since": {"type": "string",
+                                 "description": "only records at/after this time — ISO date "
+                                                "or a relative phrase ('last 90 days', "
+                                                "'3 weeks ago', 'today', 'yesterday')"},
+                        "until": {"type": "string",
+                                 "description": "only records at/before this time — same "
+                                                "format as `since`"},
                     },
                     "required": ["bucket"]},
         handler=_watchdogged("timeline", _h_timeline))
@@ -1907,8 +2336,18 @@ def register_all(ctx):
         parameters={"type": "object",
                     "properties": {
                         "filters": {"type": "object",
-                                   "description": "integrations/streams/pairs/text/time_from/"
-                                                  "time_to/ids — all optional, combine freely"},
+                                   "description": "the accepted keys, ALL optional, combine "
+                                                  "freely: integrations:[..] (exact "
+                                                  "integration names) · streams:[..] (exact "
+                                                  "stream/leaf names) · pairs:{field: value|"
+                                                  "[values]} (an exact structured-field match, "
+                                                  "e.g. {\"status\": \"failed\"}) · text:str "
+                                                  "(substring over the record text) · "
+                                                  "ids:[signal_id,..] · time_from/time_to (or "
+                                                  "the aliases since/until) — an ISO date/"
+                                                  "datetime OR a relative phrase like 'last 90 "
+                                                  "days'/'3 weeks ago'/'today'/'yesterday', "
+                                                  "parsed deterministically."},
                         "group_by": {"type": "string",
                                     "description": "optional grouping dim (event_name/version/"
                                                    "platform/actor/outcome/time, or a literal "

@@ -291,6 +291,18 @@ def _int(v, d=0):
         return d
 
 
+def _int_or_none(v):
+    """Like `_int`, but a genuinely-unset value STAYS unset (None) instead of coercing to 0. Used for
+    confidence-percentage fields, where 0 would misrepresent 'never derived' as a measured 0% — see the
+    manual-initiative fix (M1): 'no data' must render as genuinely absent, not as a default value."""
+    if v is None or v == "":
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def _initials(name):
     parts = (name or "?").strip().split()
     s = ((parts[0][:1] if parts else "") + (parts[1][:1] if len(parts) > 1 else "")).upper()
@@ -356,13 +368,20 @@ def _derive(result):
     name = (rc or q or "Investigation").strip()[:160]
     name = name[:1].upper() + name[1:] if name else name
 
-    conf = _clean(result.get("confidence"), CONFIDENCE, "medium")
+    # No default here (was "medium"): a result with no real `confidence` — a manually-created
+    # initiative's stub `{query, root_cause}` — has NOTHING to derive a confidence FROM. Falling back to
+    # "medium" fabricated a signal that never existed. A genuine investigation result ALWAYS carries a
+    # valid confidence value (even the no-evidence exit ships "none" — see brain/read/investigate_all.py),
+    # so this fallback path only ever fires for a manual/thin result, and None there is the honest answer.
+    conf = _clean(result.get("confidence"), CONFIDENCE, None)
     grounding = result.get("grounding") or {}
     pr = grounding.get("pass_rate")
     if isinstance(pr, (int, float)) and 0 <= pr <= 1:
         conf_pct = round(pr * 100)
-    else:
+    elif conf is not None:
         conf_pct = _CONF_PCT.get(conf, 60)
+    else:
+        conf_pct = None   # genuinely absent, not a default percentage
 
     events = result.get("events") or {}
     stats = result.get("stats") or {}
@@ -535,15 +554,22 @@ def _shape(r, detail=False, target=None):
         # the full scoped count rides on the LIST too (not just detail) so the table can show the SAME
         # number as the detail page (which reads `signals_total || signals`) — keeps the two views in lockstep.
         "signals_total": _int(r.get("signals_total")),
-        "confidence": r.get("confidence") or "medium",
-        "confidence_pct": _int(r.get("confidence_pct")),
+        # No "or medium" fallback: a manually-created initiative genuinely has no confidence yet (see M1)
+        # — None/null is the honest value, not a fabricated label. An investigation-created initiative
+        # always has a real stored value here (derived above in `_derive`), so this is unaffected for it.
+        "confidence": r.get("confidence"),
+        # Same reasoning for the percentage: _int_or_none keeps a truly-unset value as null rather than
+        # coercing it to 0 (which would read as a measured "0% confidence").
+        "confidence_pct": _int_or_none(r.get("confidence_pct")),
         # the MATERIALIZED effective confidence (base + aligned-solution boost) the detail route last
         # computed + persisted. The list reads this cheaply so the table shows the SAME number the
         # detail page shows — without re-running the heavy boost math per row (see set_effective_confidence).
-        "confidence_pct_effective": _int(r.get("confidence_pct_effective")),
+        "confidence_pct_effective": _int_or_none(r.get("confidence_pct_effective")),
+        # Boost/adjustment fields stay `_int` (0 default): a "boost" is a DELTA, and 0 is the true value of
+        # "no boost has been applied yet" — it doesn't misrepresent an unmeasured base as a measured one.
         "confidence_solution_boost": _int(r.get("confidence_solution_boost")),
         "confidence_post_evidence_adjustment": _int(r.get("confidence_post_evidence_adjustment")),
-        "confidence_base_pct": _int(r.get("confidence_base_pct")) or _int(r.get("confidence_pct")),
+        "confidence_base_pct": _int_or_none(r.get("confidence_base_pct")) or _int_or_none(r.get("confidence_pct")),
         "tc": r.get("tc") if isinstance(r.get("tc"), dict) else {},
         # owner = the reassignable steward (defaults to the creator); reporter = the FIXED creator/investigator.
         # Legacy docs (pre-reporter) have no `reporter` → fall back to `owner` (which WAS the creator). No migration.

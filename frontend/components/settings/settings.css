@@ -1,0 +1,71 @@
+/* ============================================================================
+   Settings — photo upload (avatar + workspace logo).
+
+   Scoped to the `set-up*` block, which exists ONLY inside SettingsPage. Every
+   value is a design token from app/styles/tokens.css, so both themes are
+   covered by the tokens themselves — there is deliberately no hardcoded colour
+   and no bespoke spacing scale here.
+   ============================================================================ */
+
+/* the upload control sits under the identity art, sharing its row rhythm */
+.set-up{ display:flex; flex-direction:column; gap:var(--s2); }
+
+.set-up__row{ display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap; }
+
+/* A label styled as a ghost button — a bare <input type=file> can't be themed,
+   so the input is visually hidden and the label is the control. */
+.set-up__btn{
+  display:inline-flex; align-items:center; gap:6px;
+  height:30px; padding:0 11px;
+  font:500 var(--t-sm)/1 var(--sans); color:var(--text);
+  background:transparent; border:1px solid var(--border); border-radius:var(--r-sm);
+  cursor:pointer; transition:background .12s ease, border-color .12s ease, color .12s ease;
+}
+.set-up__btn:hover{ background:var(--hover-2); border-color:var(--frame); }
+.set-up__btn:focus-within{ outline:2px solid var(--accent-line); outline-offset:1px; }
+.set-up__btn[aria-disabled="true"]{ opacity:.5; pointer-events:none; }
+.set-up__btn svg{ flex:none; opacity:.7; }
+
+/* the real control — reachable by keyboard, invisible on screen */
+.set-up__input{
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+
+/* a quiet text button for "Remove photo" */
+.set-up__link{
+  background:none; border:0; padding:0; cursor:pointer;
+  font:500 var(--t-sm)/1 var(--sans); color:var(--text-2);
+  text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px;
+}
+.set-up__link:hover{ color:var(--text); }
+.set-up__link:disabled{ opacity:.5; cursor:default; }
+
+.set-up__hint{ font:400 var(--t-xs)/1.45 var(--sans); color:var(--text-3); }
+
+/* inline error — no browser popups anywhere in this app */
+.set-up__err{
+  display:flex; align-items:flex-start; gap:6px;
+  padding:7px 10px; border-radius:var(--r-sm);
+  background:var(--danger-weak); border:1px solid var(--danger-weak);
+  font:500 var(--t-xs)/1.45 var(--sans); color:var(--danger);
+}
+
+/* the live preview tile: the picked file BEFORE it is committed */
+.set-up__preview{
+  display:flex; align-items:center; gap:var(--s3);
+  padding:var(--s2); border:1px dashed var(--border); border-radius:var(--r);
+  background:var(--bg-elev);
+}
+.set-up__thumb{
+  width:48px; height:48px; flex:none; border-radius:var(--r);
+  object-fit:cover; display:block;
+  box-shadow:inset 0 0 0 1px var(--hairline);
+}
+.set-up__meta{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.set-up__name{
+  font:500 var(--t-sm)/1.3 var(--sans); color:var(--text-strong);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:22ch;
+}
+.set-up__size{ font:400 var(--t-2xs)/1.3 var(--mono); color:var(--text-3); }
+.set-up__actions{ margin-left:auto; display:flex; align-items:center; gap:var(--s2); }

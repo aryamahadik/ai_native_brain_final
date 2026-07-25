@@ -374,8 +374,10 @@ def _first_sentences(text, n=2, cap=420):
 def _thesis(meta, theme, exec_text):
     pal = theme["pal"]
     owner = (meta.get("owner") or {}).get("name") if isinstance(meta.get("owner"), dict) else ""
-    conf = meta.get("confidence") or "medium"
-    line = f'{conf.title()} confidence' + (f' · {meta.get("confidence_pct")}%' if meta.get("confidence_pct") else "")
+    conf = meta.get("confidence")
+    line = ((f'{conf.title()} confidence'
+             + (f' · {meta.get("confidence_pct")}%' if meta.get("confidence_pct") else ""))
+            if conf else "Confidence not yet assessed")
     # a distilled, punchy opening statement (the FULL summary still appears as the first section)
     lead = _first_sentences(exec_text, n=2, cap=440) if exec_text else (meta.get("name") or "")
     byline = f'<div class="rpt-thesis-by">Prepared by {esc(owner)}</div>' if owner else ""

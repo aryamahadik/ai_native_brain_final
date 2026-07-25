@@ -12,8 +12,9 @@ import '@/components/iam/permissions.css';
 import WorkflowsEditor from '@/components/products/WorkflowsEditor';
 import { listProducts } from '@/lib/productsApi';
 import IdentityGrid from '@/components/identity/IdentityGrid';
-import { Avatar } from '@/lib/avatars';
-import { WorkspaceLogo } from '@/lib/workspaceLogos';
+import { Avatar, isPhotoId } from '@/lib/avatars';
+import { WorkspaceLogo, isPhotoLogo } from '@/lib/workspaceLogos';
+import '@/components/settings/settings.css';
 import { confirmDialog } from '@/lib/notify';
 import { NOTIF_SETTINGS, getNotifPrefs, setNotifPref, desktopPermission, requestDesktopPermission } from '@/lib/notifications';
 import { PRESENCE_OPTIONS } from '@/lib/presence';
@@ -140,6 +141,121 @@ function Section({ title, desc, children, footer, danger }) {
    collapsed contents differ, so their bottom edges still line up at rest. */
 function Duo({ children, minh }) {
   return <div className="set-duo" style={minh ? { '--duo-minh': `${minh}px` } : undefined}>{children}</div>;
+}
+
+/* ── photo upload ────────────────────────────────────────────────────────────
+   Upload a REAL picture as your avatar, or a real image as the workspace logo.
+   An ADDITION to the generated-art pickers, never a replacement: the id the
+   backend returns (`ph:<hex>`) lives in the same column as `a42` / `wa3`, so
+   picking a character afterwards simply switches back.
+
+   The flow is stage-then-confirm like the pickers around it: choosing a file
+   shows a live local preview (an object URL — no upload yet), and only "Use
+   this photo" sends it. Every failure is reported INLINE (house rule: no
+   browser popups), including the client-side type/size checks that stop an
+   obviously-bad file before it crosses the network. */
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const PHOTO_API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+
+function PhotoUpload({ endpoint, label = 'Upload photo', disabled, hint, onUploaded, onRemove, canRemove }) {
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const inputRef = useRef(null);
+
+  // Revoke the object URL when the staged file changes or the pane unmounts — an un-revoked blob
+  // URL keeps the whole image alive in memory for the life of the document.
+  useEffect(() => {
+    if (!file) { setPreview(''); return undefined; }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  function clear() {
+    setFile(null); setErr('');
+    if (inputRef.current) inputRef.current.value = '';   // let the SAME file be re-picked
+  }
+
+  function pick(e) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setErr('');
+    if (!PHOTO_TYPES.includes(f.type)) {
+      setFile(null); setErr('Unsupported file type — choose a PNG, JPEG, GIF or WebP image.');
+      if (inputRef.current) inputRef.current.value = '';
+      return;
+    }
+    if (f.size > PHOTO_MAX_BYTES) {
+      setFile(null); setErr(`That image is ${(f.size / (1024 * 1024)).toFixed(1)} MB — the limit is 5 MB.`);
+      if (inputRef.current) inputRef.current.value = '';
+      return;
+    }
+    setFile(f);
+  }
+
+  async function upload() {
+    if (!file || busy) return;
+    setBusy(true); setErr('');
+    const body = new FormData();
+    body.append('file', file, file.name);
+    try {
+      // Multipart, so no Content-Type header (the browser sets the boundary). credentials is
+      // explicit rather than relying on the lib/apiFetch shim, since this is a raw fetch.
+      const res = await fetch(`${PHOTO_API_BASE}${endpoint}`, { method: 'POST', credentials: 'include', body });
+      let data = null;
+      try { data = await res.json(); } catch { /* empty body */ }
+      if (!res.ok) throw new Error((data && (data.detail || data.message)) || `Upload failed (${res.status})`);
+      clear();
+      onUploaded?.(data);
+    } catch (e) {
+      setErr(e.message || 'Could not upload that image.');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="set-up">
+      {err && (
+        <div className="set-up__err" role="alert">
+          <Icon name="alertTriangle" size={13} />
+          <span>{err}</span>
+        </div>
+      )}
+      {file ? (
+        <div className="set-up__preview">
+          {/* square, matching the identity tiles it sits beside (both render rounded={false}) */}
+          <img className="set-up__thumb" src={preview} alt="" />
+          <div className="set-up__meta">
+            <span className="set-up__name" title={file.name}>{file.name}</span>
+            <span className="set-up__size">{(file.size / 1024).toFixed(0)} KB</span>
+          </div>
+          <div className="set-up__actions">
+            <Button variant="ghost" size="sm" disabled={busy} onClick={clear}>Cancel</Button>
+            <Button variant="accent" size="sm" disabled={busy} onClick={upload}>
+              {busy ? 'Uploading…' : 'Use this photo'}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="set-up__row">
+          <label className="set-up__btn" aria-disabled={disabled ? 'true' : undefined}>
+            <Icon name="upload" size={13} />
+            <span>{label}</span>
+            <input ref={inputRef} type="file" className="set-up__input" disabled={disabled}
+              accept={PHOTO_TYPES.join(',')} onChange={pick} />
+          </label>
+          {canRemove && (
+            <button type="button" className="set-up__link" disabled={disabled || busy} onClick={onRemove}>
+              Remove photo
+            </button>
+          )}
+        </div>
+      )}
+      {hint && !file && <span className="set-up__hint">{hint}</span>}
+    </div>
+  );
 }
 
 export default function SettingsPage({
@@ -500,6 +616,16 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
     finally { setAvBusy(false); }
   }
 
+  // Drop an uploaded photo and fall back to the generated character (clearing the id makes the
+  // backend delete the stored file and the UI resolve the seed-derived default again).
+  async function removeAvatarPhoto() {
+    if (avBusy) return;
+    setAvBusy(true);
+    try { applyPayload(await authApi.updateAvatar('')); notify('Photo removed.'); }
+    catch (e) { notify(e.message || 'Could not remove your photo.', 'err'); }
+    finally { setAvBusy(false); }
+  }
+
   async function saveName() {
     if (!nameDirty) return;
     setSavingName(true);
@@ -556,6 +682,17 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
               onClick={() => { setAvStaged(user.avatar || ''); setAvOpen((o) => !o); }}>
               {avOpen ? 'Close' : 'Change avatar'}
             </Button>
+          </div>
+          {/* Upload a real photo — sits ALONGSIDE the character picker, not instead of it. */}
+          <div style={{ marginTop: 12 }}>
+            <PhotoUpload
+              endpoint="/api/auth/avatar/photo"
+              label="Upload a photo"
+              hint="PNG, JPEG, GIF or WebP · up to 5 MB. It replaces your character avatar everywhere."
+              canRemove={isPhotoId(user.avatar)}
+              onRemove={removeAvatarPhoto}
+              onUploaded={(payload) => { applyPayload(payload); setAvOpen(false); notify('Avatar photo updated.'); }}
+            />
           </div>
           {avOpen && (
             <div style={{ marginTop: 14 }}>
@@ -968,6 +1105,18 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
     } catch (e) { notify(e.message || 'Could not update the logo.', 'err'); }
     finally { setLogoBusy(false); }
   }
+  // Uploaded logo → back to a generated mark (the backend removes the stored file).
+  async function removeLogoPhoto() {
+    if (logoBusy) return;
+    setLogoBusy(true);
+    try {
+      applyPayload(await workspaceApi.update(activeId, { logo: '' }));
+      setDetail((d) => ({ ...d, logo: '' }));
+      setLogoStaged('');
+      notify('Logo removed.');
+    } catch (e) { notify(e.message || 'Could not remove the logo.', 'err'); }
+    finally { setLogoBusy(false); }
+  }
   async function leave() {
     if (!(await confirmDialog("You'll lose access until you're invited again.", { title: `Leave "${detail?.name}"?`, confirmLabel: 'Leave', danger: true }))) return;
     setLeaveBusy(true);
@@ -1023,6 +1172,25 @@ function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAdd
             )}
           </div>
         </Row>
+        {/* Upload the company's REAL logo — an addition to the built-in marks. */}
+        {canEdit && (
+          <div style={{ marginTop: 12 }}>
+            <PhotoUpload
+              endpoint={`/api/workspaces/${activeId}/logo/photo`}
+              label="Upload a logo"
+              hint="PNG, JPEG, GIF or WebP · up to 5 MB. A square image looks best."
+              canRemove={isPhotoLogo(detail?.logo)}
+              onRemove={removeLogoPhoto}
+              onUploaded={(payload) => {
+                applyPayload(payload);
+                setDetail((d) => ({ ...d, logo: payload?.logo || '' }));
+                setLogoStaged(payload?.logo || '');
+                setLogoOpen(false);
+                notify('Workspace logo updated.');
+              }}
+            />
+          </div>
+        )}
         {canEdit && logoOpen && (
           <div style={{ marginTop: 14 }}>
             <IdentityGrid kind="workspace" value={logoStaged} seed={detail?.slug || detail?.name}

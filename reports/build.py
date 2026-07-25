@@ -337,8 +337,12 @@ def _investigation_from_snapshot(it):
     root = _s(snap.get("root_cause")) or _s(it.get("name"))
     sections = []
     if root:
-        conf = C.confidence(it.get("confidence") or "medium",
-                            score=(_num(it.get("confidence_pct")) / 100.0) if it.get("confidence_pct") else None)
+        # No assessment yet (manual initiative, no signals) => no confidence badge on the verdict.
+        # Inventing "medium" here put a confident-looking label on a report backed by nothing.
+        conf = (C.confidence(it.get("confidence"),
+                             score=(_num(it.get("confidence_pct")) / 100.0)
+                             if it.get("confidence_pct") else None)
+                if it.get("confidence") else None)
         primary = _s(snap.get("primary_hypothesis"))
         text = primary or _s(snap.get("query")) or root
         blk = C.block("verdict-prose", "prose", title=root, text=text, headline=root,
@@ -452,8 +456,12 @@ def build_report(initiative, frozen_result=None, prior_report=None, with_narrati
         "version": version,
         "archetype": archetype,
         "source_thread_id": (it.get("source") or {}).get("thread_id") or "",
-        "confidence": it.get("confidence") or "medium",
-        "confidence_pct": int(_num(it.get("confidence_pct"))),
+        # An initiative with no assessment (manual, no signals yet) must NOT be reported as
+        # "medium / 0%" — that is a fabricated signal. Ship it absent and let the renderers
+        # show an honest "not yet assessed".
+        "confidence": it.get("confidence") or None,
+        "confidence_pct": (int(_num(it.get("confidence_pct")))
+                           if it.get("confidence_pct") is not None else None),
         "impact": it.get("impact") or "medium",
         "category": it.get("category") or "",
         "signals": int(_num(it.get("signals"))),

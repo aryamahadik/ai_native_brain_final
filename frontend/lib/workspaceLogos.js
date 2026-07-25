@@ -116,9 +116,21 @@ function artIdx(id) {
   return (n >= 1 && n <= ART_COUNT) ? n : -1;
 }
 
+// ── uploaded logos ──────────────────────────────────────────────────────────
+// A workspace can upload its REAL logo instead of picking one of the built-in marks. The backend
+// stores the file and returns an opaque `ph:<32 hex>` id, written into the same `workspaces.logo`
+// column — so every existing <WorkspaceLogo id={ws.logo}> renders it with no call-site change.
+// (Kept as a 4-line local, not an import from lib/avatars, so this module stays asset-free.)
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+const PHOTO_RX = /^ph:[0-9a-f]{32}$/;
+export function isPhotoLogo(id) { return PHOTO_RX.test(String(id || '')); }
+export function logoPhotoUrl(id) {
+  return isPhotoLogo(id) ? `${API_BASE}/api/auth/photo/${String(id).slice(3)}` : '';
+}
+
 export function logoIdForSeed(seed) { return `wa${(hashStr(seed) % ART_COUNT) + 1}`; }   // default = art photo
 export function resolveLogoId(id, seed) {
-  if (artIdx(id) >= 1 || indexOfId(id) >= 0) return id;
+  if (artIdx(id) >= 1 || indexOfId(id) >= 0 || isPhotoLogo(id)) return id;
   return logoIdForSeed(seed || id || 'workspace');
 }
 
@@ -161,9 +173,19 @@ function specFor(id) {
 }
 
 /** A workspace logo (water-art liquid field) as an <svg>.
- *  `id` = w1…w100; falls back to a seed-derived id — never renders nothing. */
+ *  `id` = w1…w100 · wa1…wa9 · `ph:<hex>` (an uploaded image); falls back to a seed-derived id —
+ *  never renders nothing. */
 export function WorkspaceLogo({ id, seed, size = 40, rounded = true, className, style, title }) {
   const real = resolveLogoId(id, seed);
+  // An UPLOADED logo — cover-cropped into the same tile box as the built-in marks.
+  if (isPhotoLogo(real)) {
+    return (
+      <div className={className} role="img" aria-label={title || 'Workspace'}
+        style={{ ...style, width: size, height: size, borderRadius: rounded ? '22%' : 0, flex: 'none',
+                 overflow: 'hidden', backgroundImage: `url(${logoPhotoUrl(real)})`,
+                 backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }} />
+    );
+  }
   // Photo art logo — the user's art image, rendered as a rounded cover tile.
   const a = artIdx(real);
   if (a >= 1) {

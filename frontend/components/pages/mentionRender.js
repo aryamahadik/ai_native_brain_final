@@ -1,4 +1,4 @@
-import { avatarSvgString } from '@/lib/avatars';
+import { avatarSvgString, isPhotoId, photoUrl, resolveAvatarId } from '@/lib/avatars';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -13,10 +13,48 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 // the markers are merely invisible, not removed. Typing the closing marker of a pair "snaps" it to
 // styled because the editor re-renders on input; an incomplete pair renders literally until closed.
 
+// The mention chip's avatar is THE canonical app avatar (`lib/avatars`) — the same SVG the <Avatar>
+// component paints in the master panel / team / settings. Two rules make it agree with them:
+//   • SEED — `email || name || id`, byte-for-byte what <UserAvatar> uses. A member with no stored
+//     `avatar` id gets a SEED-DERIVED one, so seeding a mention on the opaque member UUID (the old
+//     behaviour) resolved a DIFFERENT character than every other surface — and 25 of the 100 catalog
+//     ids are the "genmoji" tier (funEmoji / bigSmile), so a mismatched seed showed an EMOJI FACE
+//     where the rest of the app showed that person's real illustrated avatar. Seed parity fixes it.
+//   • Painted as a background-image, never inline <svg>: a DiceBear SVG carries <metadata> TEXT, and
+//     inlining it would add that text to the chip's textContent — breaking the character-for-character
+//     invariant every caret/offset helper below depends on.
+const avatarSeed = (m) => m.email || m.name || m.id;
+
+// One URL per resolved avatar. `renderInto` runs on EVERY keystroke in the editor and a generated
+// avatar SVG is 5–18 KB, so re-encoding per chip per keypress is real cost; the value is immutable
+// per key. An UPLOADED PHOTO (`ph:<hex>`) resolves to its served URL instead of a generated SVG —
+// exactly what <Avatar> paints — so a teammate who uploaded a picture is mentioned with that picture.
+const _uriCache = new Map();
+function avatarUri(m) {
+  const key = `${m.avatar || ''}|${avatarSeed(m)}`;
+  let uri = _uriCache.get(key);
+  if (uri === undefined) {
+    try {
+      const real = resolveAvatarId(m.avatar, avatarSeed(m));
+      uri = isPhotoId(real)
+        ? photoUrl(real)
+        : `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(m.avatar, avatarSeed(m)))}`;
+    } catch { uri = ''; }   // never let an avatar failure take the whole block's rendering down
+    _uriCache.set(key, uri);
+  }
+  return uri;
+}
+
 // Render a mention chip. Its DOM textContent MUST equal the raw "@Name" (avatar span carries no text).
 function chipHtml(m) {
-  const uri = `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(m.avatar, m.email || m.id))}`;
-  const av = `<span class="pg-mc-av" style="background-image:url('${uri}')"></span>`;
+  // `encodeURIComponent` does NOT escape a quote, so escape both before the URL goes inside a CSS
+  // url('…') that itself lives in an HTML style="…" attribute — one apostrophe in a future avatar
+  // style would otherwise terminate the CSS string and silently blank every chip.
+  const uri = avatarUri(m).replace(/'/g, '%27').replace(/"/g, '%22');
+  // The always-light backing + hairline ring mirror <Avatar>'s own box, so the character never floats
+  // on the near-black dark-theme canvas and the chip reads identically to every other avatar surface.
+  const bg = uri ? `background-image:url('${uri}');` : '';
+  const av = `<span class="pg-mc-av" style="${bg}background-color:#fff;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)"></span>`;
   return `<span class="pg-mc" contenteditable="false" data-uid="${esc(m.id)}" title="${esc(m.email || m.name)}">${av}<span class="pg-mc-nm">@${esc(m.name)}</span></span>`;
 }
 

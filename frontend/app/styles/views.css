@@ -2021,3 +2021,60 @@
 .set-hint{ display:block; margin-top:6px; font-size:var(--t-2xs); color:var(--text-3); }
 /* Settings panes: let a pane opt into a wider column so two half-width cards fit side by side. */
 .set-sec--half{ min-width:0; }
+
+/* =============================================================================
+   DATA → Nodes table (components/data/DataPage.js :: RichNodesTable)
+   -----------------------------------------------------------------------------
+   STABLE COLUMN WIDTHS. The table used the browser's `auto` layout, so every
+   column was re-measured against the LONGEST CELL ON THE CURRENT PAGE — paging
+   from a set of short jira keys to one holding "Google Drive · presentations"
+   visibly shoved every column sideways, and the same happened on any sort or
+   filter change. The widths below are derived from what each column MEANS, not
+   from what happens to be on screen:
+     Node        the only free-text column → takes ALL remaining width (auto)
+     Type        a 4-value enum (Signal/Entity/Topic/Umbrella) + icon
+     Source      an integration display name + its 16px brand logo
+     Stream      a stream slug (issues / ticket_metrics / pull_requests)
+     Connections an integer — the uppercase header is the widest thing in it
+     Updated     one formatted date ("Jul 25, 2026"), + the flush 30px inset
+   `table-layout: fixed` makes those <col> widths BINDING, so the browser cannot
+   re-fit per page; the single `auto` column keeps the table responsive by
+   absorbing whatever width is left. Below `min-width` the wrapper scrolls.
+   ============================================================================= */
+.data-nodes-table-wrap{ width:100%; overflow-x:auto; }
+.data-nodes-table{ min-width:980px; table-layout:fixed; }
+.data-nodes-table__node-col{ width:auto; }        /* free text — absorbs the slack */
+.data-nodes-table__type-col{ width:118px; }
+.data-nodes-table__source-col{ width:156px; }
+.data-nodes-table__stream-col{ width:148px; }
+.data-nodes-table__conns-col{ width:120px; }      /* sized by "CONNECTIONS", not by the digits */
+.data-nodes-table__updated-col{ width:150px; }    /* + .tbl--flush's 30px right inset */
+
+/* A fixed column only holds if its CONTENT can shrink: a table cell is a flex/grid
+   container's opposite — it will happily be pushed wider by an unbreakable child
+   unless every level opts into min-width:0 + a clipping overflow. */
+.data-nodes-table thead th{ overflow:hidden; }
+.data-nodes-table tbody td{ min-width:0; overflow:hidden; }
+.data-nodes-table .ini-name{ min-width:0; }
+/* Truncate rather than wrap, so every row is the SAME height no matter how long a
+   node label, stream slug or source name is. Full values stay reachable: each cell
+   carries a title, and the row opens the record drawer. */
+.data-nodes-table .data-cell-txt{
+  display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+/* Type cell: the icon is a bare <svg> (already flex:none), the label is the span. */
+.data-nodes-table .status{ min-width:0; max-width:100%; }
+.data-nodes-table .status > span{
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+/* Source cell: the brand logo keeps its box (.brandlogo is flex:none), only the
+   integration NAME gives way. */
+.data-nodes-table .data-cell-src{ min-width:0; max-width:100%; }
+.data-nodes-table .data-cell-src > span:not(.brandlogo){
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+/* The inline meta chips (status · priority · assignee) wrap by default; inside a
+   fixed column that turns one long-metadata row into a three-line row. Keep them
+   on one line and clip — each chip already carries its own title tooltip. */
+.data-nodes-table .data-meta{ flex-wrap:nowrap; min-width:0; overflow:hidden; }
+.data-nodes-table .data-mchip{ flex:0 0 auto; }

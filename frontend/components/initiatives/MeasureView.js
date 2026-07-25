@@ -373,14 +373,16 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
     }
   };
 
-  // ── empty: the investigation found no measurable metric ──
+  // ── empty: no investigation has run behind this initiative at all (manually created),
+  // or one ran but didn't surface a measurable metric — the copy tells the PM which. ──
   if (!hasMetric) {
+    const fromInvestigation = !!(data && data.source && data.source.thread_id);
     return (
       <div className="fade-in">
         <EmptyState icon="target" title="No tracking metric yet">
-          This investigation didn't surface a measurable North-Star metric — there was no clean
-          event funnel (e.g. an analytics conversion) to ground one. Re-run the investigation after
-          connecting Amplitude/Mixpanel, or once more event data has synced.
+          {fromInvestigation
+            ? "This investigation didn't surface a measurable North-Star metric — there was no clean event funnel (e.g. an analytics conversion) to ground one. Re-run the investigation after connecting Amplitude/Mixpanel, or once more event data has synced."
+            : "This initiative was created manually, so there's no investigation to derive a metric from yet. Generate one from a \"why\" investigation in chat, or attach real signals as evidence — a North-Star metric appears once there's a grounded event funnel to measure."}
         </EmptyState>
       </div>
     );

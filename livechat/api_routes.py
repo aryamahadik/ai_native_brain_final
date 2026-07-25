@@ -367,6 +367,32 @@ def register(app):
         _publish(None, {"type": "channel_delete", "id": cid})
         return {"ok": True}
 
+    @app.post("/api/livechat/channels/{cid}/hide")
+    def lc_hide_channel(cid: str):
+        """Remove this channel from MY sidebar only — the counterpart of /rooms/{rid}/hide.
+
+        Deliberately DISTINCT from DELETE /channels/{cid} above: that one is admin-gated and
+        destroys the channel and every message in it FOR EVERYONE. This one writes a per-user
+        marker, is available to any member (the guard is view access, not admin), and leaves the
+        channel untouched for everybody else. A new message in it brings it back (see lc_send)."""
+        me = _me().get("id")
+        if not store.can_view_channel(cid, me, _is_admin()):
+            raise HTTPException(403, "You cannot view this channel")
+        store.hide_conversation("channel", cid, me)
+        _publish([me], {"type": "channel_hidden", "id": cid})   # sync my other devices
+        return {"ok": True}
+
+    @app.delete("/api/livechat/channels/{cid}/hide")
+    def lc_unhide_channel(cid: str):
+        me = _me().get("id")
+        if not store.can_view_channel(cid, me, _is_admin()):
+            raise HTTPException(403, "You cannot view this channel")
+        store.clear_hidden("channel", cid, me)
+        ch = store.get_channel(cid)
+        if ch:
+            _publish([me], {"type": "channel_new", "channel": ch})
+        return {"ok": True, "channel": ch}
+
     # ── DM + group rooms ──────────────────────────────────────────────────────
     def _workspace_member_ids():
         """Set of user ids who are members of the active workspace (the DM/group eligibility set)."""
@@ -530,7 +556,15 @@ def register(app):
                 for _uid in store.clear_hidden("room", req.parent_id):
                     _publish([_uid], {"type": "room_new", "room": room})
         else:
-            recips = _channel_recipients(store.get_channel(req.parent_id))
+            _ch = store.get_channel(req.parent_id)
+            recips = _channel_recipients(_ch)
+            # same rule as a room above — a new message RESURRECTS the channel for anyone who
+            # hid it, so "delete on my side" stays a list-tidying preference and never becomes a
+            # silent mute. channel_new goes FIRST so the client has the channel before the
+            # message lands (one FIFO queue per socket, so call order is delivery order).
+            if _ch:
+                for _uid in store.clear_hidden("channel", req.parent_id):
+                    _publish([_uid], {"type": "channel_new", "channel": _ch})
         _publish(recips, {"type": "message", "message": msg, "nonce": nonce})
         # @mention inbox notifications (one row per mentioned user, deduped per message).
         try:

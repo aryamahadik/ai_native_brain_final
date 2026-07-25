@@ -770,12 +770,46 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
       type Obj = Record<string, unknown>;
       type Step = { id: string; done: boolean; title: string; icon: string; stage: string };
       const steps = new Map<string, Step>();
+      // a tool stage (search_kg, read_records, judge_evidence, verify_claim, …) is
+      // routinely invoked MULTIPLE TIMES within one investigation — `steps` only ever
+      // tracks the MOST RECENT invocation per stage key so `handle()` below can find it,
+      // but each invocation gets its own toolCallId (via stepSeq) so a prior, already-
+      // terminal (`tool-output-available`) card is never reopened/overwritten — every
+      // invocation renders as its own timeline card, in order.
+      const stepSeq = new Map<string, number>();
       // richest cot seen per stage (running cots stream the real reasoning) — used to
       // fill the reasoning block for a reasoning stage.
       const cotByStage = new Map<string, string>();
       let openId: string | null = null;
       let result: Obj | null = null;
       let errored = "";
+      // U3: the agentic controller no longer opens an "Investigator agent — reasoning"
+      // timeline card; its throttled internal-monologue pulses arrive as `note` events
+      // instead (brain/read/agentic/controller.py `em.note(...)`). Previously route.ts
+      // only used a `note` event to `keepalive()` and DISCARDED `ev.text` — the model's
+      // reasoning never reached the browser at all. Now it streams into ONE continuous
+      // "Reasoning" disclosure block (no tool-call card, per U3) fed by DELTAS: each
+      // `note` is a full-so-far SNAPSHOT (not an incremental delta), so we track how much
+      // has already been sent and only stream the new suffix.
+      const NOTE_RID = "inv-agent-notes";
+      let noteReasoningOpen = false;
+      let noteSent = "";
+      const feedNoteReasoning = (text: string) => {
+        if (!text) return;
+        if (!noteReasoningOpen) {
+          writer.write({ type: "reasoning-start", id: NOTE_RID });
+          noteReasoningOpen = true;
+        }
+        const delta = text.startsWith(noteSent) ? text.slice(noteSent.length) : text;
+        if (delta) writer.write({ type: "reasoning-delta", id: NOTE_RID, delta });
+        noteSent = text;
+      };
+      const closeNoteReasoning = () => {
+        if (noteReasoningOpen) {
+          writer.write({ type: "reasoning-end", id: NOTE_RID });
+          noteReasoningOpen = false;
+        }
+      };
 
       // emit a REASONING block (a collapsible "Reasoning" disclosure) with a stage's
       // AI thinking. Written synchronously after the stage's tool step, so grouping
@@ -804,7 +838,12 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
       };
 
       const openStep = (stage: string, title: string, icon: string): Step => {
-        const id = `inv-${stage}`;
+        const seq = (stepSeq.get(stage) ?? 0) + 1;
+        stepSeq.set(stage, seq);
+        // first invocation keeps the plain `inv-<stage>` id (no behavior change for the
+        // common single-shot stages); a repeat invocation gets a distinct suffixed id so
+        // it never collides with a prior, already-terminal part.
+        const id = seq === 1 ? `inv-${stage}` : `inv-${stage}-${seq}`;
         const st: Step = { id, done: false, title, icon, stage };
         steps.set(stage, st);
         writer.write({ type: "tool-input-start", toolCallId: id, toolName: TOOL });
@@ -816,9 +855,13 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
         openId = id;
         return st;
       };
-      const closeStep = (st: Step, doneTitle: string, cot: string, detail: Obj) => {
+      // `icon` here is the DONE event's icon — usually identical to the running-open
+      // icon (the backend keeps one icon name per stage), but this always renders the
+      // freshest one rather than trusting whatever was captured when the step opened.
+      const closeStep = (st: Step, doneTitle: string, icon: string, cot: string, detail: Obj) => {
         if (st.done) return;
         st.done = true;
+        st.icon = icon || st.icon;
         writer.write({
           type: "tool-input-available",
           toolCallId: st.id,
@@ -844,13 +887,20 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
           // keep the richest cot for this stage (running events stream the real reasoning)
           if (cot && cot.length > (cotByStage.get(stage)?.length ?? 0))
             cotByStage.set(stage, cot);
+          // `steps` is a Map, so first-seen stage order is preserved through re-renders
+          // even as later stages flip running → done out of order — the timeline never
+          // reshuffles, only individual cards change state in place. A stage that fires
+          // AGAIN after its previous invocation already closed (`st.done`) gets a FRESH
+          // step (new card, new toolCallId via openStep's stepSeq) instead of being
+          // silently swallowed — search_kg/read_records/judge_evidence/verify_claim are
+          // routinely invoked many times in one investigation and each one must render.
           let st = steps.get(stage);
-          if (!st) st = openStep(stage, title, icon);
+          if (!st || st.done) st = openStep(stage, title, icon);
           if (status === "done") {
             const isReasoning = INV_REASONING_STAGES.has(stage);
             // a reasoning stage's card shows just the title (its thinking goes in the
             // reasoning block below the group); other stages show their result summary.
-            closeStep(st, title, isReasoning ? "" : cot, (ev.detail as Obj) ?? {});
+            closeStep(st, title, icon, isReasoning ? "" : cot, (ev.detail as Obj) ?? {});
             if (isReasoning) {
               const thinking = cotByStage.get(stage) || cot;
               if (thinking) emitReasoning(stage, thinking);
@@ -859,8 +909,14 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
             keepalive(); // intermediate running update → keep the stream warm
           }
           wrote();
-        } else if (ev.type === "progress" || ev.type === "note" || ev.type === "metric_derived") {
+        } else if (ev.type === "progress" || ev.type === "metric_derived") {
           keepalive(); // the jury/agent go quiet — keep the open step's stream alive
+          wrote();
+        } else if (ev.type === "note") {
+          // U3: stream the agentic controller's throttled reasoning pulses (no timeline
+          // card — see feedNoteReasoning above) and still keep the connection warm.
+          feedNoteReasoning(typeof ev.text === "string" ? ev.text : "");
+          keepalive();
           wrote();
         } else if (ev.type === "answer_ready") {
           // Capture the ready answer (carries external_signals) but KEEP consuming: the
@@ -870,9 +926,11 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
           wrote();
         } else if (ev.type === "final") {
           result = (ev.result as Obj) ?? result;
+          closeNoteReasoning();
           return true; // the complete result (incl. tracking_metric) is in — stop.
         } else if (ev.type === "error") {
           errored = String(ev.message ?? "investigation error");
+          closeNoteReasoning();
           return true;
         }
         return false;
@@ -925,8 +983,9 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
 
       // close any step still open so nothing spins forever
       for (const st of steps.values()) {
-        if (!st.done) closeStep(st, st.title, "", {});
+        if (!st.done) closeStep(st, st.title, st.icon, "", {});
       }
+      closeNoteReasoning(); // guard: stream can end (catch/EOF) without a "final" event
 
       const res = result as Obj | null;
       let text: string;

@@ -23,6 +23,7 @@ import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
 import PageHistory from './PageHistory';
+import ReadonlyBlocks from './ReadonlyBlocks';
 import { exportPageMarkdown, exportPageHtml, exportPagePdf } from '@/lib/pageExport';
 import EmojiPicker from './EmojiPicker';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
@@ -859,6 +860,11 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [showComments, setShowComments] = useState(false);
   const [commentAnchor, setCommentAnchor] = useState(null);   // { block_id, quote } when commenting on a selection
   const [showHistory, setShowHistory] = useState(false);
+  // The version-history DIFF, published up by <PageHistory> ({blocks, statusById, label, …}). While it
+  // is set the document body renders that version read-only with the changed regions tinted, INSTEAD of
+  // the editable blocks. PageHistory pushes `null` on unmount, so closing the panel restores the normal
+  // page with nothing left behind — no residual class, no inline style.
+  const [histDiff, setHistDiff] = useState(null);
   const [commentCount, setCommentCount] = useState(0);
   const [coverBusy, setCoverBusy] = useState(false);
   const coverFileRef = useRef(null);
@@ -934,7 +940,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [stepZoom]);
-  const hlTimer = useRef(null);   // temporary yellow-highlight timer for a clicked comment's anchor
+  const hlBlockRef = useRef(null);   // the block currently washed yellow for the selected comment (fallback path)
   const hist = useRef({ past: [], future: [], lastT: 0 });   // block-array undo/redo history (Ctrl/Cmd+Z)
   const blocksStateRef = useRef([]);   // latest committed blocks (read synchronously by undo/redo)
   const [importing, setImporting] = useState(false);
@@ -1193,6 +1199,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       const isUndo = k === 'z' && !e.shiftKey;
       const isRedo = (k === 'z' && e.shiftKey) || (e.ctrlKey && k === 'y');
       if (!isUndo && !isRedo) return;
+      // viewing a past version → the editable blocks are unmounted, so an undo would mutate a document
+      // the user cannot see. (`blocksRef.current` is null then, which the guard below would wave through.)
+      if (histDiff) return;
       const root = blocksRef.current; const ae = document.activeElement;
       if (root && !(root.contains(ae) || ae === document.body || ae == null)) return;
       e.preventDefault();
@@ -1200,7 +1209,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [doUndo, doRedo, locked]);
+  }, [doUndo, doRedo, locked, histDiff]);
 
   // Restore a version → adopt the restore's fresh blocks + rev (drop any in-flight autosave so it can't
   // clobber the restore with a stale rev). Mirrors the uploadPageDoc adopt path.
@@ -1218,7 +1227,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       }
     }
     if (res?.rev != null) revRef.current = res.rev;
-    setSaved('saved'); setShowHistory(false);
+    setSaved('saved'); setShowHistory(false); setHistDiff(null);
     toast('Version restored', { type: 'success' });
   }, []);
 
@@ -1508,7 +1517,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const onCommentSel = useCallback(() => {
     if (!tb) return;
     setCommentAnchor({ block_id: tb.id, quote: stripMarks(tb.text || '').slice(0, 600), top: tb.selTop || null });
-    setShowComments(true); setTb(null);
+    setShowHistory(false); setShowComments(true); setTb(null);
   }, [tb]);
   // — comment-panel bridge (item: aligned comments + click-to-highlight) —
   // the live viewport rect of a block, so the comments sidebar can position each comment on the row of
@@ -1533,13 +1542,19 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     }
     return el.getBoundingClientRect();
   }, []);
-  // clicking a comment highlights the exact passage it was added on, in YELLOW, in the editor.
+  // Selecting a comment highlights the exact passage it was added on, in YELLOW, in the editor — and it
+  // STAYS lit while that comment is selected. `highlightAnchor(null)` (or an anchor with no block) clears
+  // it, which is what the comments panel calls on deselect and on close, so nothing is ever left behind.
+  const clearAnchorHighlight = useCallback(() => {
+    try { if (typeof window !== 'undefined' && window.CSS && CSS.highlights) CSS.highlights.delete('pg-comment-hl'); } catch { /* ignore */ }
+    if (hlBlockRef.current) { try { hlBlockRef.current.classList.remove('pg-anchor-hl'); } catch { /* ignore */ } hlBlockRef.current = null; }
+  }, []);
   const highlightAnchor = useCallback((anchor) => {
-    if (!anchor || !anchor.block_id) return;
+    clearAnchorHighlight();                                  // one highlight at a time
+    if (!anchor || !anchor.block_id) return;                 // null → just clear
     const el = blockEls.current.get(anchor.block_id); if (!el) return;
     try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
     const quote = stripMarks(anchor.quote || '').trim();
-    const clearIn = (ms) => { clearTimeout(hlTimer.current); hlTimer.current = setTimeout(() => { try { if (window.CSS && CSS.highlights) CSS.highlights.delete('pg-comment-hl'); } catch { /* ignore */ } el.classList.remove('pg-anchor-flash'); }, ms); };
     // Prefer the CSS Custom Highlight API (no DOM mutation → never disturbs the contentEditable)
     if (quote && typeof window !== 'undefined' && window.CSS && CSS.highlights && typeof Highlight !== 'undefined') {
       const text = el.textContent || ''; const idx = text.indexOf(quote);
@@ -1555,14 +1570,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           }
           if (sN && eN) {
             const range = document.createRange(); range.setStart(sN, sO); range.setEnd(eN, eO);
-            CSS.highlights.set('pg-comment-hl', new Highlight(range)); clearIn(2800); return;
+            CSS.highlights.set('pg-comment-hl', new Highlight(range)); return;
           }
-        } catch { /* fall through to the flash */ }
+        } catch { /* fall through to the block wash */ }
       }
     }
-    el.classList.add('pg-anchor-flash'); clearIn(2800);   // fallback: flash the whole block yellow
-  }, []);
-  useEffect(() => () => clearTimeout(hlTimer.current), []);
+    el.classList.add('pg-anchor-hl'); hlBlockRef.current = el;   // fallback: wash the whole block yellow
+  }, [clearAnchorHighlight]);
+  useEffect(() => () => clearAnchorHighlight(), [clearAnchorHighlight]);
   useEffect(() => { const h = () => { const ae = document.activeElement; if (ae && ae.closest && ae.closest('.pg-seltb')) return; const s = window.getSelection(); if (!s || s.isCollapsed) setTb(null); }; document.addEventListener('selectionchange', h); return () => document.removeEventListener('selectionchange', h); }, []);
 
   // drag-reorder
@@ -1927,8 +1942,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
                   <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                   <div className="menu__sep" />
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
+                  {/* the two side panels are mutually exclusive — they dock in the SAME slot, and the
+                      history diff replaces the document body the comments rail aligns itself to */}
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowHistory(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowComments(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
                   <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
@@ -2019,6 +2036,38 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           onChange={(e) => { setTitle(e.target.value); saveMeta({ title: e.target.value }); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const el = blockEls.current.get(blocks[0]?.id); if (el) el.focus(); } }} />
 
+        {/* ── VERSION HISTORY: the diff renders HERE, in the page itself, not in the side panel.
+               The selected version's real content is rendered read-only with ADDED regions on a soft
+               green wash and REMOVED regions on a soft red wash + struck (`.pgh-diff*`, pageHistory.css
+               — which is loaded because <PageHistory> is mounted whenever `histDiff` is set). Closing
+               the panel clears `histDiff`, this whole subtree unmounts and the page is normal again. ── */}
+        {histDiff ? (
+          <div className="pgh-inline">
+            <div className="pgh-inline-bar">
+              <span className="pgh-inline-t">{histDiff.label || 'Selected version'}</span>
+              <span className="pgh-inline-sub" title={histDiff.exact || undefined}>
+                {histDiff.author ? <span>{histDiff.author}</span> : null}
+                {histDiff.author && histDiff.rel ? <span className="pgh-inline-dot">·</span> : null}
+                {histDiff.rel ? <span>{histDiff.rel}</span> : null}
+                {histDiff.isCurrent ? <><span className="pgh-inline-dot">·</span><span className="pgh-cur">current</span></> : null}
+              </span>
+              <span className="pgh-inline-sp" />
+              {histDiff.comparable ? (
+                <span className="pgh-counts">
+                  {histDiff.added ? <span className="pgh-c pgh-c--add">+{histDiff.added}</span> : null}
+                  {histDiff.removed ? <span className="pgh-c pgh-c--rem">−{histDiff.removed}</span> : null}
+                  {!histDiff.added && !histDiff.removed ? <span className="pgh-inline-sub">No block changes</span> : null}
+                </span>
+              ) : (
+                <span className="pgh-inline-sub">Earliest version — nothing earlier to compare against</span>
+              )}
+            </div>
+            <div className="pgh-inline-doc">
+              <ReadonlyBlocks blocks={histDiff.blocks} diffStatus={(b) => histDiff.statusById.get(b?.id) || 'same'} />
+            </div>
+          </div>
+        ) : (
+        <>
         <CollabCaretCtx.Provider value={collabCaretValue}>
         <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
@@ -2073,6 +2122,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             Type / for blocks, or just write…
           </div>
         ) : null}
+        </>
+        )}
       </div>
       {slash && <SlashMenu state={slash} onPick={onSlashPick} onClose={() => setSlash(null)} />}
       {aiGen && <AiGenPrompt state={aiGen} onSubmit={runAiGen} onClose={() => setAiGen(null)} />}
@@ -2082,7 +2133,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         onLink={onLinkSel} onComment={onCommentSel}
         onAi={(action) => { const id = tb && tb.id; setTb(null); if (!id) return; if (action === 'generate') openAiGen(id); else onAi(id, action); }} />
       {showComments ? <PageComments pid={pid} anchor={commentAnchor} getBlockRect={getBlockRect} getAnchorRect={getAnchorRect} onHighlightAnchor={highlightAnchor} onClose={() => { setShowComments(false); setCommentAnchor(null); }} onCount={setCommentCount} onOpenPage={onOpenCrumb} /> : null}
-      {showHistory ? <PageHistory pid={pid} currentBlocks={blocks} onClose={() => setShowHistory(false)} onRestore={onRestoreVersion} /> : null}
+      {showHistory ? <PageHistory pid={pid} currentBlocks={blocks} onDiff={setHistDiff} onClose={() => { setShowHistory(false); setHistDiff(null); }} onRestore={onRestoreVersion} /> : null}
     </div>
   );
 }

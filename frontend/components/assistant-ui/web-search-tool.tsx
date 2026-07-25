@@ -22,16 +22,20 @@ import {
   BarChart3Icon,
   BrainIcon,
   CalculatorIcon,
+  CheckCircle2Icon,
   ChevronDownIcon,
   ClockIcon,
   CompassIcon,
   DatabaseIcon,
   ExternalLinkIcon,
   FilePenLineIcon,
+  FilterIcon,
   FileTextIcon,
   GavelIcon,
   GlobeIcon,
+  HashIcon,
   LightbulbIcon,
+  ListIcon,
   type LucideIcon,
   NetworkIcon,
   RulerIcon,
@@ -41,6 +45,7 @@ import {
   SparklesIcon,
   SplitIcon,
   TargetIcon,
+  WaypointsIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -439,6 +444,16 @@ const INV_ICONS: Record<string, LucideIcon> = {
   "bar-chart": BarChart3Icon,
   clock: ClockIcon,
   globe: GlobeIcon,   // the external-web-signal stage ("what people say online")
+  // brain/read/agentic/{tools,controller}.py vocabulary — every icon name the
+  // agentic investigator actually emits (verified by grep, see task notes):
+  check: CheckCircle2Icon,     // verify_claim
+  count: HashIcon,             // judge_evidence / count_events — distinct from "calculator"
+  doc: FileTextIcon,           // read_records
+  funnel: FilterIcon,          // scope_topics
+  graph: WaypointsIcon,        // expand_graph — distinct from "network" (share-nodes uses Share2)
+  list: ListIcon,              // investigation_plan / timeline
+  search: SearchIcon,          // search_kg — same mark as "magnifying-glass", different stage
+  sparkle: SparklesIcon,       // hypothesize / finish_investigation (also the generic fallback)
 };
 
 const INV_INLINE = 84; // chars of cot shown inline before it moves behind the chevron

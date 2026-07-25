@@ -17,7 +17,9 @@ import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button
 import { useAuiState } from "@assistant-ui/react";
 import { usePanel } from "@/components/aichat/panel-store";
 import { collectSources } from "@/components/assistant-ui/message-sources";
+import { IntegrationLogo } from "@/components/assistant-ui/integration-logo";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
+import { resolveSlug } from "@/lib/integrationLogos";
 import { cn } from "@/lib/utils";
 
 // The official assistant-ui registry markdown-text component (r.assistant-ui.com/
@@ -83,6 +85,29 @@ function flattenChildrenText(node: ReactNode): string {
   return "";
 }
 
+/* A KG citation's label is written by the backend as `<source> · <verbatim slice>` (see
+   brain/read/agentic/controller.py `_cite_label`), e.g. `jira · AT-338 promo code fails`.
+   Split that leading source off and resolve it against the 18 bundled integration logos,
+   so the pill can LEAD WITH THE BRAND MARK and drop the now-redundant word. `resolveSlug`
+   returns null for anything that is not one of the 18 (`record`, `person`, an entity type,
+   or a label with no source prefix at all) — those keep the plain text-only rendering,
+   never a wrong or broken mark. The 32-char cap keeps a stray "·" mid-sentence from being
+   mistaken for a source prefix. */
+const CITE_SOURCE_RX = /^([^·\n]{1,32})·([\s\S]*)$/;
+
+function citeSource(label: string): { slug: string; rest: string } | null {
+  const m = CITE_SOURCE_RX.exec(label);
+  if (m) {
+    const slug = resolveSlug(m[1]!.trim());
+    return slug ? { slug, rest: m[2]!.trim() || m[1]!.trim() } : null;
+  }
+  // `_cite_label`'s no-text branch emits the bare source with no separator. Resolve the
+  // WHOLE label — `resolveSlug` squashes only whitespace/dots/dashes, so a real sentence
+  // never matches one of the 18.
+  const bare = resolveSlug(label.trim());
+  return bare ? { slug: bare, rest: label.trim() } : null;
+}
+
 function normalizeUrl(u?: string): string {
   if (!u) return "";
   try {
@@ -114,6 +139,8 @@ const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children
   if (kgMatch) {
     const nodeId = decodeURIComponent(kgMatch[1]);
     const label = flattenChildrenText(children).trim();
+    // the record's own integration leads the pill; unknown source → the generic doc icon
+    const src = label ? citeSource(label) : null;
     return (
       <a
         className={cn("aui-md-cite aui-md-cite--kg", className)}
@@ -132,8 +159,12 @@ const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children
         }}
         {...props}
       >
-        <FileTextIcon className="aui-md-cite-kg-ico size-3" />
-        <span className="aui-md-cite-kg-label">{children}</span>
+        {src ? (
+          <IntegrationLogo name={src.slug} size={14} className="aui-md-cite-kg-logo" />
+        ) : (
+          <FileTextIcon className="aui-md-cite-kg-ico size-3" />
+        )}
+        <span className="aui-md-cite-kg-label">{src ? src.rest : children}</span>
       </a>
     );
   }

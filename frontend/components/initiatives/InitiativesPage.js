@@ -303,6 +303,15 @@ function isInitiativeStale(it) {
   return !isNaN(d) && Date.now() - d.getTime() > INITIATIVE_STALE_MS;
 }
 
+// A manually-created initiative (no investigation behind it) carries no confidence at all —
+// `confidence_pct` absent/null and `confidence` absent/null/"" or the explicit "none" band.
+// Treat ALL of those shapes as "not yet assessed" rather than trusting any single sentinel.
+function hasRealConfidence(it) {
+  if (it?.confidence_pct != null) return true;
+  const c = it?.confidence;
+  return !!c && c !== "none";
+}
+
 // (A legacy inline-SVG icon map `G` lived here — unread since this page moved to <Ic>. Removed.)
 // Legacy glyph-key → real atmos-ui icon name (the file's call sites use k="search"/"plus"/…
 // unchanged; this just routes through the installed Icon set instead of inline <svg>).
@@ -603,23 +612,21 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       rows = rows.filter((it) => (it.owner?.id || it.owner?.name) === fOwner);
     if (fCategory) rows = rows.filter((it) => it.category === fCategory);
     if (fImpact) rows = rows.filter((it) => it.impact === fImpact);
+    // A not-yet-assessed initiative (confidence_pct absent) belongs in NONE of the accuracy
+    // bands — it isn't "low", it's unmeasured — so every band excludes it explicitly.
     if (fAccuracy === "high")
-      rows = rows.filter((it) => (it.confidence_pct || 0) >= 70);
+      rows = rows.filter((it) => it.confidence_pct != null && it.confidence_pct >= 70);
     else if (fAccuracy === "mid")
       rows = rows.filter(
-        (it) => (it.confidence_pct || 0) >= 50 && (it.confidence_pct || 0) < 70,
+        (it) => it.confidence_pct != null && it.confidence_pct >= 50 && it.confidence_pct < 70,
       );
     else if (fAccuracy === "low")
-      rows = rows.filter((it) => (it.confidence_pct || 0) < 50);
+      rows = rows.filter((it) => it.confidence_pct != null && it.confidence_pct < 50);
     if (hasValidation)
-      rows = rows.filter(
-        (it) => it.source?.thread_id || it.confidence !== "none",
-      );
+      rows = rows.filter((it) => it.source?.thread_id || hasRealConfidence(it));
     // sidebar-specific filters
     if (sidebarNeedsVal)
-      rows = rows.filter(
-        (it) => !(it.source?.thread_id || it.confidence !== "none"),
-      );
+      rows = rows.filter((it) => !(it.source?.thread_id || hasRealConfidence(it)));
     if (sidebarStale) rows = rows.filter(isInitiativeStale);
     return rows;
   }, [
@@ -1623,9 +1630,14 @@ function LRow({
   const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const stage = normStage(it.stage);
   const sm = STAGE_META[stage];
-  const pct = Math.max(0, Math.min(100, it.confidence_pct || 0));
+  // Not-yet-assessed (manual initiatives, no investigation behind them) must stay DISTINCT
+  // from a real 0% — `!= null` (not `||`) is the load-bearing check here.
+  const pct =
+    it.confidence_pct != null
+      ? Math.max(0, Math.min(100, it.confidence_pct))
+      : null;
   const confCls =
-    pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
+    pct == null ? "" : pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";
 
   // Row ⋯ menu is deliberately MINIMAL: the row itself opens the initiative, stage
   // advancement happens inside the detail, and product binding lives in the popup /
@@ -1736,12 +1748,12 @@ function LRow({
       {/* Confidence — score only (0.00 – 1.00). The horizontal progress bar sat next to the
           number and duplicated it as chart-chrome; the number carries the meaning cleanly. */}
       <td data-label="Confidence" className="iv-c-conf">
-        {it.confidence_pct ? (
+        {pct != null ? (
           <span className={`ini-conf__n${confCls}`}>
             {(pct / 100).toFixed(2)}
           </span>
         ) : (
-          <span className="faint">—</span>
+          <span className="faint" title="Not yet assessed — no investigation behind this initiative yet">—</span>
         )}
       </td>
 
@@ -3318,7 +3330,11 @@ function OverviewTab({ data, onGoToTab }) {
             {/* CONFIDENCE */}
             <div className="iv-ov-rail-group iv-ov-rail-group--center">
               <span className="iv-eyebrow">CONFIDENCE</span>
-              <ArcMeter value={data.confidence_pct || 0} max={100} display={`${Math.round(data.confidence_pct || 0)}%`} size={170} />
+              {data.confidence_pct != null ? (
+                <ArcMeter value={data.confidence_pct} max={100} display={`${Math.round(data.confidence_pct)}%`} size={170} />
+              ) : (
+                <ArcMeter empty size={170} />
+              )}
               <div className="iv-ov-rail-sub">{anchored} of {hypotheses.length} hypotheses anchored</div>
             </div>
 

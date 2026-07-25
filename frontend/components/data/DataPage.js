@@ -735,8 +735,19 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
     );
   }
   return (
-    <div style={{ overflowX: 'auto' }}>
-      <table className="tbl tbl--flush" style={{ marginTop: 2 }}>
+    /* Column widths are DECLARED (colgroup + `table-layout: fixed`, see views.css
+       "DATA → Nodes table"), not measured from the current page — so paging, sorting
+       or filtering never shifts the columns sideways. */
+    <div className="data-nodes-table-wrap">
+      <table className="tbl tbl--flush data-nodes-table" style={{ marginTop: 2 }}>
+        <colgroup>
+          <col className="data-nodes-table__node-col" />
+          <col className="data-nodes-table__type-col" />
+          <col className="data-nodes-table__source-col" />
+          <col className="data-nodes-table__stream-col" />
+          <col className="data-nodes-table__conns-col" />
+          <col className="data-nodes-table__updated-col" />
+        </colgroup>
         <thead>
           <tr>
             <th>Node</th><th>Type</th><th>Source</th><th>Stream</th>
@@ -750,6 +761,11 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
             ))
             : rows.map((n) => {
               const ty = pmTypeMeta(n.pmType);
+              const name = cleanLabel(n.label) || '(untitled)';
+              const idLine = `${n.ref ? `${n.ref} · ` : ''}${n.id}`;
+              const when = fmtWhen(n.created_at);
+              /* Every truncatable cell carries the FULL value as a title, because the
+                 fixed column widths clip rather than wrap (see views.css). */
               return (
                 <tr
                   key={n.id}
@@ -759,32 +775,36 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
                 >
                   <td>
                     <div className="ini-name">
-                      <span className="ini-name__t" style={{ fontSize: 'var(--t-sm)' }}>{cleanLabel(n.label) || '(untitled)'}</span>
+                      <span className="ini-name__t data-cell-txt" style={{ fontSize: 'var(--t-sm)' }} title={name}>{name}</span>
                       {/* the record's OWN metadata (status · priority · assignee · …) resolved
                           per integration server-side, plus the reference a person quotes
                           (AT-338 / ENG-220 / #126) instead of only the opaque node id. */}
-                      <span className="mono faint" style={{ fontSize: 'var(--t-micro)' }}>
-                        {n.ref ? `${n.ref} · ` : ''}{n.id}
+                      <span className="mono faint data-cell-txt" style={{ fontSize: 'var(--t-micro)' }} title={idLine}>
+                        {idLine}
                       </span>
                       <SignalMeta meta={n.meta} />
                     </div>
                   </td>
                   <td>
-                    <span className="status" style={{ fontSize: 'var(--t-xs)' }}>
-                      <Icon name={ty[3] || 'node'} size={13} style={{ color: ty[2], flex: 'none' }} />{ty[1]}
+                    <span className="status" style={{ fontSize: 'var(--t-xs)' }} title={ty[1]}>
+                      <Icon name={ty[3] || 'node'} size={13} style={{ color: ty[2], flex: 'none' }} /><span>{ty[1]}</span>
                     </span>
                   </td>
                   <td>
                     {n.pmSource ? (
-                      <span className="row gap2" style={{ fontSize: 'var(--t-xs)' }}>
+                      <span className="row gap2 data-cell-src" style={{ fontSize: 'var(--t-xs)' }} title={n.pmSource}>
                         <DataBrandLogo name={n.pmSource} slug={n.pmSourceSlug} size={16} />
                         <span className="muted">{n.pmSource}</span>
                       </span>
                     ) : <span className="faint">—</span>}
                   </td>
-                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>{n.stream || '—'}</td>
+                  <td className="muted" style={{ fontSize: 'var(--t-xs)' }}>
+                    <span className="data-cell-txt" title={n.stream || ''}>{n.stream || '—'}</span>
+                  </td>
                   <td className="td-num muted">{fmtNum(n.pmConns)}</td>
-                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{fmtWhen(n.created_at) || '—'}</td>
+                  <td className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>
+                    <span className="data-cell-txt">{when || '—'}</span>
+                  </td>
                 </tr>
               );
             })}

@@ -7,8 +7,8 @@ secret is ever logged or returned (the dev reset link is the only exception, and
 mailer is configured).
 """
 import time
-from fastapi import APIRouter, Request, Depends
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Request, Depends, UploadFile, File
+from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel
 
 from . import store
@@ -877,7 +877,15 @@ def verify_email(req: VerifyEmailReq):
 
 
 import re as _re
-_AVATAR_RX = _re.compile(r"^a\d{1,3}$")     # avatar ids are 'a1'…'a100'
+_AVATAR_RX = _re.compile(r"^a\d{1,3}$")     # generated avatar ids are 'a1'…'a100'
+# An UPLOADED photo id — `ph:` + the 32-hex filename token minted by _store_photo(). Accepted
+# everywhere a generated id is, because the frontend re-submits whatever the user currently has
+# (rejecting it here would 400 a photo user out of editing their own profile/workspace).
+_PHOTO_RX = _re.compile(r"^ph:[0-9a-f]{32}$")
+
+
+def _valid_avatar(v):
+    return bool(_AVATAR_RX.match(v) or _PHOTO_RX.match(v))
 
 
 @router.post("/api/auth/profile")
@@ -894,9 +902,13 @@ def update_profile(req: ProfileReq, ctx=Depends(deps.require_user)):
         changed = True
     if req.avatar is not None:
         avatar = req.avatar.strip()
-        if avatar and not _AVATAR_RX.match(avatar):
+        if avatar and not _valid_avatar(avatar):
             return _err(400, "Invalid avatar.")
+        # Read the outgoing id first, write, and only THEN unlink — deleting before the write
+        # would strand the row pointing at a file we already removed if the write failed.
+        previous = _current_avatar(ctx["user_id"])
         store.set_avatar(ctx["user_id"], avatar or None)
+        _delete_photo_if_replaced(previous, avatar)
         changed = True
     if req.title is not None:
         store.set_title(ctx["user_id"], req.title.strip()[:120] or None)
@@ -923,15 +935,205 @@ def onboard_profile(req: OnboardReq, ctx=Depends(deps.require_user)):
         store.set_name(uid, name)
     if req.avatar is not None:
         avatar = req.avatar.strip()
-        if avatar and not _AVATAR_RX.match(avatar):
+        if avatar and not _valid_avatar(avatar):
             return _err(400, "Invalid avatar.")
+        previous = _current_avatar(uid)
         store.set_avatar(uid, avatar or None)
+        _delete_photo_if_replaced(previous, avatar)
     if req.title is not None:
         store.set_title(uid, req.title.strip()[:120] or None)
     if req.bio is not None:
         store.set_bio(uid, req.bio.strip()[:400] or None)
     store.mark_onboarded(uid)
     return JSONResponse(_session_payload(uid, ctx.get("workspace_id")))
+
+
+# ── uploaded profile / workspace photos ──────────────────────────────────────
+# A real picture as your avatar, and a real image as the workspace logo. Both are stored on disk
+# under an unguessable token and referenced from the EXISTING `users.avatar` / `workspaces.logo`
+# column as `ph:<token>` — so nothing else in the app (session payload, team list, activity feed,
+# live chat) needs to learn about a new field. The generated-art pickers are untouched: picking a
+# character/mark just overwrites the id, and the replaced file is deleted.
+#
+# Security posture (mirrors livechat's upload/serve pair):
+#   • every route requires a session; the avatar route writes ONLY ctx["user_id"], and the logo
+#     route re-checks `manage_workspace` on the target workspace exactly like update_workspace().
+#   • the body is read in bounded chunks and abandoned past the cap — never buffered whole first.
+#   • the type is decided by OUR magic-byte sniff (+ a Pillow decode when available), never by the
+#     client's filename or Content-Type. SVG is deliberately unsupported: it is active content.
+#   • the served path is rebuilt from a strict `^[0-9a-f]{32}$` token + an extension WE chose, so a
+#     traversal or an attacker-chosen suffix is structurally impossible; served with nosniff.
+import secrets as _secrets
+from pathlib import Path as _Path
+
+_PHOTO_TOKEN_RX = _re.compile(r"^[0-9a-f]{32}$")
+_PHOTO_DIR = _Path(_os.environ.get("AUTH_UPLOAD_DIR")
+                   or (_Path(__file__).resolve().parent.parent / "auth_uploads")) / "photos"
+_PHOTO_MAX_BYTES = int(_os.environ.get("AUTH_PHOTO_MAX_BYTES", str(5 * 1024 * 1024)))
+_PHOTO_MAX_PIXELS = int(_os.environ.get("AUTH_PHOTO_MAX_PIXELS", "10000"))
+# extension → media type. The extension is also the on-disk suffix, so this dict is the ONLY set of
+# suffixes the serve route will ever look for.
+_PHOTO_MEDIA = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+_PHOTO_RL_LIMIT = int(_os.environ.get("AUTH_PHOTO_RL_MAX", "12"))
+_PHOTO_RL_WINDOW = int(_os.environ.get("AUTH_PHOTO_RL_WINDOW", "300"))   # seconds
+_PHOTO_HUMAN_MAX = f"{_PHOTO_MAX_BYTES // (1024 * 1024)} MB"
+
+
+def _sniff_image(data):
+    """The file's REAL type from its magic bytes, or None. Never trusts the upload's filename or
+    declared Content-Type. SVG/HTML/XML are absent on purpose — they are scriptable documents."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _decode_check(data):
+    """Second opinion: actually decode the bytes with Pillow. Returns an error message, or None if
+    the image is genuinely readable and sanely sized. Pillow missing → sniff-only (never blocks)."""
+    try:
+        import io
+        from PIL import Image
+    except Exception:                                   # noqa: BLE001 — optional dependency
+        return None
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            probe.verify()                              # structural check; consumes the handle
+        with Image.open(io.BytesIO(data)) as im:
+            width, height = im.size
+    except Exception:                                   # noqa: BLE001
+        return "That file isn't a readable image."
+    if width < 1 or height < 1:
+        return "That image is empty."
+    if width > _PHOTO_MAX_PIXELS or height > _PHOTO_MAX_PIXELS:
+        return f"That image is too large ({width}×{height}); keep it under {_PHOTO_MAX_PIXELS}px per side."
+    return None
+
+
+async def _read_capped(upload):
+    """Read the upload in chunks, giving up as soon as it exceeds the cap — so an oversized (or
+    endless) body is never fully buffered in memory. Returns bytes, or None when over the cap."""
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(64 * 1024)
+        if not chunk:
+            return bytes(buf)
+        buf += chunk
+        if len(buf) > _PHOTO_MAX_BYTES:
+            return None
+
+
+def _store_photo(data, ext):
+    """Write the bytes under a fresh unguessable token and return its `ph:<token>` identifier."""
+    _PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+    token = _secrets.token_hex(16)
+    (_PHOTO_DIR / f"{token}.{ext}").write_bytes(data)
+    return f"ph:{token}"
+
+
+def _delete_photo(ident):
+    """Best-effort removal of a photo that is no longer referenced. Never raises."""
+    ident = (ident or "").strip()
+    if not _PHOTO_RX.match(ident):
+        return
+    token = ident[3:]
+    for ext in _PHOTO_MEDIA:
+        try:
+            (_PHOTO_DIR / f"{token}.{ext}").unlink(missing_ok=True)
+        except Exception:                               # noqa: BLE001
+            pass
+
+
+def _delete_photo_if_replaced(prev, nxt):
+    """Drop the old file only when the identifier actually changed — re-saving the same photo (the
+    UI re-submits the current value on every profile save) must not delete the live image."""
+    if prev and prev != (nxt or "").strip():
+        _delete_photo(prev)
+
+
+def _current_avatar(uid):
+    return (store.get_user_by_id(uid) or {}).get("avatar") or ""
+
+
+async def _accept_photo(upload, scope_key):
+    """Shared upload pipeline: rate-limit → bounded read → sniff → decode-check → store.
+    Returns (identifier, None) on success or (None, error_response)."""
+    _rl_check(f"photo:{scope_key}", _PHOTO_RL_LIMIT, _PHOTO_RL_WINDOW)
+    data = await _read_capped(upload)
+    if data is None:
+        return None, _err(413, f"That image is too large — the limit is {_PHOTO_HUMAN_MAX}.")
+    if not data:
+        return None, _err(400, "No image was uploaded.")
+    ext = _sniff_image(data)
+    if not ext:
+        return None, _err(400, "Unsupported file type — upload a PNG, JPEG, GIF or WebP image.")
+    problem = _decode_check(data)
+    if problem:
+        return None, _err(400, problem)
+    return _store_photo(data, ext), None
+
+
+@router.post("/api/auth/avatar/photo")
+async def upload_avatar_photo(file: UploadFile = File(...), ctx=Depends(deps.require_user)):
+    """Upload a real photo as YOUR avatar. Writes only the session's own user — there is no path
+    by which a caller can set someone else's picture."""
+    uid = ctx["user_id"]
+    ident, failure = await _accept_photo(file, uid)
+    if failure:
+        return failure
+    previous = _current_avatar(uid)
+    store.set_avatar(uid, ident)
+    _delete_photo_if_replaced(previous, ident)
+    return JSONResponse(_session_payload(uid, ctx.get("workspace_id")))
+
+
+@router.post("/api/workspaces/{workspace_id}/logo/photo")
+async def upload_workspace_logo_photo(workspace_id: str, file: UploadFile = File(...),
+                                      ctx=Depends(deps.require_user)):
+    """Upload a real image as the workspace logo. Same authorization as update_workspace(): the
+    caller must hold `manage_workspace` in THIS workspace, so a non-member (or a viewer) can't
+    rebrand it."""
+    ws_row = store.get_workspace_by_id(workspace_id)
+    if not ws_row:
+        return _err(404, "Workspace not found.")
+    if not _can(ctx, ws_row, "manage_workspace"):
+        return _err(403, "You don't have permission to change workspace settings.")
+    ident, failure = await _accept_photo(file, f"{ctx['user_id']}:{workspace_id}")
+    if failure:
+        return failure
+    previous = (ws_row.get("logo") or "")
+    store.update_workspace_meta(workspace_id, logo=ident)
+    _delete_photo_if_replaced(previous, ident)
+    _act("workspace.updated", title="Updated the workspace logo", category="workspace",
+         actor=ctx.get("user"), workspace_id=workspace_id, target_type="workspace",
+         target_id=workspace_id, target_label=ws_row.get("name"))
+    payload = _session_payload(ctx["user_id"], ctx.get("workspace_id"))
+    payload["logo"] = ident
+    return JSONResponse(payload)
+
+
+@router.get("/api/auth/photo/{token}")
+def get_photo(token: str, ctx=Depends(deps.require_user)):
+    """Serve an uploaded avatar / workspace logo. Session-gated (like every /api/auth route) and
+    addressed by an unguessable token, which is only ever handed out on the records — user rows and
+    workspace rows — that the caller can already read."""
+    if not _PHOTO_TOKEN_RX.match(token or ""):
+        return _err(404, "Not found.")
+    for ext, media in _PHOTO_MEDIA.items():
+        path = _PHOTO_DIR / f"{token}.{ext}"
+        if path.is_file():
+            # The token changes on every re-upload, so the bytes at a given URL are immutable —
+            # cache privately and hard. nosniff keeps an intermediary from re-deriving a type.
+            return FileResponse(path, media_type=media, headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=604800, immutable",
+            })
+    return _err(404, "Not found.")
 
 
 # ── presence / status ─────────────────────────────────────────────────────────
@@ -1126,7 +1328,13 @@ def list_workspaces(ctx=Depends(deps.require_user)):
 #                  it — rejecting it here would 400 them out of renaming their own workspace.
 # The old pattern was `^w\d{1,3}$`, which does not match 'wa1' ('a' is not a digit), so selecting any
 # photo logo failed with "Invalid workspace logo."
+#   'ph:<32 hex>' — an UPLOADED workspace logo (see the photo-upload block above). Same reason as
+#                   the generated ids: every workspace save re-submits the current value.
 _LOGO_RX = _re.compile(r"^(wa[1-9]|w\d{1,3})$")
+
+
+def _valid_logo(v):
+    return bool(_LOGO_RX.match(v) or _PHOTO_RX.match(v))
 
 
 @router.post("/api/workspaces")
@@ -1140,7 +1348,7 @@ def create_workspace(req: CreateWsReq, ctx=Depends(deps.require_user)):
     # DATABASE. Raises 429 when the per-user budget is exceeded.
     _rl_check(f"ws_create:{ctx['user_id']}", _WS_CREATE_RL_LIMIT, _WS_CREATE_RL_WINDOW)
     logo = (req.logo or "").strip()
-    if logo and not _LOGO_RX.match(logo):
+    if logo and not _valid_logo(logo):
         return _err(400, "Invalid workspace logo.")
     # Company policy is server-enforced. A company is established only by the first successful
     # corporate plan purchase; verification/login alone cannot create a company record.
@@ -1397,9 +1605,12 @@ def update_workspace(workspace_id: str, req: WsUpdateReq, ctx=Depends(deps.requi
     logo = None
     if isinstance(req.logo, str):
         logo = req.logo.strip()
-        if logo and not _LOGO_RX.match(logo):
+        if logo and not _valid_logo(logo):
             return _err(400, "Invalid workspace logo.")
     store.update_workspace_meta(workspace_id, name=name, description=desc, logo=logo)
+    # Switching back to a generated mark frees the uploaded file it replaces — after the write.
+    if logo is not None:
+        _delete_photo_if_replaced(ws_row.get("logo") or "", logo)
     _act("workspace.updated", title="Updated workspace settings", category="workspace",
          detail=(name or None), actor=ctx.get("user"), workspace_id=workspace_id,
          target_type="workspace", target_id=workspace_id, target_label=(name or ws_row.get("name")))

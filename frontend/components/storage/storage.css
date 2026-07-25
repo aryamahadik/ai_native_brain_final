@@ -391,30 +391,89 @@
   display:flex; flex-direction:column;
 }
 
-/* ── IMAGE PREVIEW — full resolution, full colour ─────────────────────────────
-   The image sits on a clean, opaque, NON-composited stage. NOTHING in this subtree
-   promotes a GPU compositing layer — no transform / opacity<1 / filter / will-change,
-   and the body's scroll layer is dropped (`--img` sets overflow:hidden; an
-   object-fit:contain image never overflows). So Chrome paints the ORIGINAL bytes on
-   the COLOUR-MANAGED ROOT COMPOSITOR. That is the fix for the "dull / not-original-HD
-   colour" bug: a wide-gamut (Display-P3 / embedded-ICC) <img> inside a composited layer
-   is clamped to a flat sRGB; on the root layer it renders at its true gamut. */
+/* ── IMAGE PREVIEW — the original bytes, full colour, zoom + pan ──────────────
+   Paired with FileViewer.js `ImagePreview`. Two hard rules:
+
+   1. NOTHING here may alter colour. No filter / opacity<1 / blend / tint / theme
+      overlay ever touches `.stg-fv__img`, and `image-rendering` stays `auto` so
+      Chrome resamples with its high-quality filter. (`-webkit-optimize-contrast`
+      is a nearest-neighbour-ish hint — it makes a downscaled photo worse.)
+   2. NOTHING here promotes a GPU compositing layer in the DEFAULT fit view —
+      no transform / will-change / scroll container. Chrome clamps a wide-gamut
+      (Display-P3 / embedded-ICC) <img> to flat sRGB inside a composited layer,
+      which is what reads as "dull / not the original HD colour". Scrolling is
+      enabled ONLY on `--zoom`, where the user has deliberately gone past 1:1.  */
 .stg-fv__body--img{
-  overflow:hidden;              /* contain image never scrolls → no scroll compositing layer */
-  background:var(--bg);         /* opaque neutral; a transparent PNG shows this, never a tinted fill */
+  position:relative;            /* anchors the floating zoom bar */
+  overflow:hidden;              /* the fit image never overflows → no scroll layer */
+  background:var(--bg);         /* opaque neutral; never a tinted fill */
 }
 .stg-fv__stage{
   flex:1 1 auto; min-height:0;
   display:flex; align-items:center; justify-content:center;
   padding:20px;
+  overflow:hidden;
 }
+/* zoomed past fit: the stage becomes the scroll/pan surface. `safe center` keeps a
+   still-small image centred while a large one stays fully reachable at both edges. */
+.stg-fv__stage--zoom{
+  overflow:auto;
+  /* Fallback FIRST: a plain `center` in a scroll container makes the overflowing start edge
+     unreachable, so an engine without `safe` alignment gets top-left (fully pannable) instead. */
+  align-items:flex-start; justify-content:flex-start;
+  align-items:safe center; justify-content:safe center;
+  cursor:grab;
+  overscroll-behavior:contain;
+}
+.stg-fv__stage--zoom.is-panning{ cursor:grabbing; }
 .stg-fv__img{
   display:block;
   max-width:100%; max-height:100%;
+  /* Never upscaled in fit mode — a blown-up small PNG is the other half of "low quality". */
+  width:auto; height:auto;
   object-fit:contain;
   /* explicit clean paint — no colour-altering effects, no layer promotion */
   filter:none; opacity:1; mix-blend-mode:normal; transform:none; will-change:auto; image-rendering:auto;
+  /* Token-derived checkerboard UNDER the pixels, so a transparent PNG reads as transparent
+     instead of dissolving into the backdrop. Opaque images cover it completely, so it can
+     never influence how a photo looks. */
+  background-color:var(--bg);
+  background-image:
+    linear-gradient(45deg, var(--fill-2) 25%, transparent 25%, transparent 75%, var(--fill-2) 75%),
+    linear-gradient(45deg, var(--fill-2) 25%, transparent 25%, transparent 75%, var(--fill-2) 75%);
+  background-size:18px 18px;
+  background-position:0 0, 9px 9px;
+  -webkit-user-drag:none; user-select:none;
 }
+/* zoomed: the element is sized in real pixels by the component, so the fit caps must go */
+.stg-fv__img--zoom{ max-width:none; max-height:none; flex:0 0 auto; }
+
+/* Floating zoom toolbar — a single quiet pill over the stage, never over the chrome.
+   Centred with `inset-inline:0 + margin:auto + width:max-content`, deliberately NOT
+   `left:50% + translateX(-50%)`: that would put the only `transform` in this subtree
+   right on top of the image, and the whole point of the rules above is that nothing
+   near the pixels can be promoted or resampled. */
+.stg-fv__zoombar{
+  position:absolute; left:0; right:0; bottom:16px;
+  width:max-content; margin-inline:auto;
+  z-index:1;
+  display:flex; align-items:center; gap:2px;
+  padding:4px 6px;
+  border:1px solid var(--hairline); border-radius:var(--r-pill);
+  background:var(--over); box-shadow:var(--shadow);
+}
+.stg-fv__dims{
+  padding:0 8px 0 4px; font-size:var(--t-xs); color:var(--text-2);
+  white-space:nowrap;
+}
+.stg-fv__pct{
+  min-width:52px; padding:4px 6px;
+  border:0; background:none; cursor:pointer;
+  font-size:var(--t-xs); color:var(--text-2); text-align:center;
+  border-radius:var(--r-sm);
+}
+.stg-fv__pct:hover{ background:var(--hover-2); color:var(--text-strong); }
+.stg-fv__zoomsep{ width:1px; height:14px; margin:0 4px; background:var(--hairline); }
 .stg-fv__frame{ flex:1 1 auto; width:100%; height:100%; border:0; background:var(--bg); }
 .stg-fv__audio{ display:flex; align-items:center; justify-content:center; padding:56px 24px; }
 .stg-fv__audio audio{ width:min(520px,100%); }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { storageDownloadUrl, storageOfficePdfUrl } from '@/lib/storageApi';
 import { Button, IconButton, Icon, Spinner, useAtmos } from '@/components/atmos-ui';
@@ -74,6 +74,174 @@ function canOpenInline(it) {
   return _INLINE_MIME.has(mime) || _INLINE_EXT.includes(ext);
 }
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   IMAGE PREVIEW — the ORIGINAL bytes, at full colour, with real zoom + pan.
+
+   `src` is /download?inline=1 — the stored file served untouched (no thumbnail,
+   no downscale, no re-encode, embedded ICC preserved). The THUMBNAIL endpoint
+   (an sRGB downscale) is deliberately never used here: it is a grid affordance,
+   and rendering it in the full-screen viewer is what makes a photo read as dull
+   and soft. Nothing in this subtree applies a colour-altering effect — no
+   filter / opacity / blend / tint — and `image-rendering` stays `auto` so Chrome
+   uses its high-quality resampler (`-webkit-optimize-contrast` is a NEAREST-ish
+   hint that makes a downscaled photo look worse, not sharper).
+
+   Two view modes, and the distinction is the actual quality fix:
+     • FIT (default) — `max-width/height:100%`, ratio preserved, NEVER upscaled
+       past 1:1. The stage does not scroll, so no scroll layer is promoted.
+     • ZOOM — the <img> is given an explicit PIXEL width (`natural × scale`);
+       the stage becomes the scroll container and drags to pan. Sizing in pixels
+       (rather than a CSS `transform`) keeps the decode → resample path native
+       and avoids promoting the image into a composited layer.
+   A large photo shrunk to fit is, by definition, not full quality — so "100%"
+   is one click (or a double-click) away, which is what "full-quality" means to
+   someone inspecting an upload.
+   ──────────────────────────────────────────────────────────────────────────── */
+const ZOOM_MIN = 0.1;
+const ZOOM_MAX = 8;
+const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+
+function ImagePreview({ src, name }) {
+  const stageRef = useRef(null);
+  const [nat, setNat] = useState(null);      // natural pixel size once decoded
+  const [scale, setScale] = useState(null);  // null = FIT; a number = absolute scale (1 === 100%)
+  const [fit, setFit] = useState(1);         // the scale FIT currently resolves to (for the % readout)
+  const drag = useRef(null);
+
+  // The scale a fit-to-stage render is actually showing, so the readout tells the truth about
+  // whether the user is looking at real pixels. Recomputed on load and on resize.
+  const measureFit = useCallback(() => {
+    const st = stageRef.current;
+    if (!st || !nat || !nat.w || !nat.h) return;
+    const cs = getComputedStyle(st);
+    const w = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const h = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (w > 0 && h > 0) setFit(Math.min(1, w / nat.w, h / nat.h));
+  }, [nat]);
+
+  useEffect(() => { measureFit(); }, [measureFit]);
+  useEffect(() => {
+    const st = stageRef.current;
+    if (!st || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measureFit);
+    ro.observe(st);
+    return () => ro.disconnect();
+  }, [measureFit]);
+
+  // reset when the file changes
+  useEffect(() => { setNat(null); setScale(null); }, [src]);
+
+  // the scale actually on screen right now; mirrored into a ref so the native wheel listener can read
+  // it without being torn down and re-bound on every zoom step.
+  const shown = scale == null ? fit : scale;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+
+  // Zoom about the CENTRE of what's on screen, so the detail being inspected stays put. Anchored on
+  // the FRACTION of the scrollable content at the viewport centre rather than on pixel maths, so it
+  // needs to know nothing about the stage's padding or flex centring — and it works identically when
+  // coming from FIT (content == viewport → fraction 0.5 → stays centred).
+  const zoomTo = useCallback((next) => {
+    const st = stageRef.current;
+    const z = clampZoom(next);
+    if (!st) { setScale(z); return; }
+    const fx = (st.scrollLeft + st.clientWidth / 2) / Math.max(1, st.scrollWidth);
+    const fy = (st.scrollTop + st.clientHeight / 2) / Math.max(1, st.scrollHeight);
+    setScale(z);
+    requestAnimationFrame(() => {
+      const el = stageRef.current;
+      if (!el) return;
+      el.scrollLeft = fx * el.scrollWidth - el.clientWidth / 2;
+      el.scrollTop = fy * el.scrollHeight - el.clientHeight / 2;
+    });
+  }, []);
+
+  const zoomed = scale != null;
+  // one gesture flips between "the whole thing" and "real pixels" — the two states people want
+  const toggleActual = () => (zoomed ? setScale(null) : zoomTo(1));
+
+  // grab-to-pan via native scroll (no transform → no compositing layer, no resample)
+  const onPointerDown = (e) => {
+    if (!zoomed || e.button !== 0) return;
+    const st = stageRef.current;
+    if (!st || (st.scrollWidth <= st.clientWidth && st.scrollHeight <= st.clientHeight)) return;
+    drag.current = { x: e.clientX, y: e.clientY, l: st.scrollLeft, t: st.scrollTop };
+    st.setPointerCapture(e.pointerId);
+    st.classList.add('is-panning');
+  };
+  const onPointerMove = (e) => {
+    const d = drag.current; const st = stageRef.current;
+    if (!d || !st) return;
+    st.scrollLeft = d.l - (e.clientX - d.x);
+    st.scrollTop = d.t - (e.clientY - d.y);
+  };
+  const endPan = (e) => {
+    const st = stageRef.current;
+    if (!drag.current || !st) return;
+    drag.current = null;
+    try { st.releasePointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    st.classList.remove('is-panning');
+  };
+
+  // ⌘/ctrl + wheel zooms (the platform gesture — a trackpad pinch arrives as exactly this); a plain
+  // wheel still scrolls a zoomed image. Bound NATIVELY with `passive:false`: React registers wheel
+  // listeners as passive, so `preventDefault()` from an onWheel prop is ignored and the browser would
+  // page-zoom the whole app instead.
+  useEffect(() => {
+    const st = stageRef.current;
+    if (!st) return;
+    const onWheel = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      zoomTo(shownRef.current * (e.deltaY < 0 ? 1.12 : 1 / 1.12));
+    };
+    st.addEventListener('wheel', onWheel, { passive: false });
+    return () => st.removeEventListener('wheel', onWheel);
+  }, [zoomTo]);
+
+  const pct = Math.round(shown * 100);
+  return (
+    <>
+      <div
+        ref={stageRef}
+        className={`stg-fv__stage${zoomed ? ' stg-fv__stage--zoom' : ''}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endPan}
+        onPointerCancel={endPan}
+        onDoubleClick={toggleActual}
+      >
+        <img
+          src={src}
+          alt={name}
+          className={`stg-fv__img${zoomed ? ' stg-fv__img--zoom' : ''}`}
+          draggable="false"
+          decoding="async"
+          onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+          style={zoomed && nat ? { width: Math.round(nat.w * scale), height: Math.round(nat.h * scale) } : undefined}
+        />
+      </div>
+      {/* only once the bytes have decoded — before that the natural size (and therefore the honest
+          zoom percentage) isn't known, and a "100%" that isn't true is worse than no readout. */}
+      {nat ? (
+      <div className="stg-fv__zoombar" role="toolbar" aria-label="Image zoom">
+        <span className="stg-fv__dims mono">{nat.w} × {nat.h}</span>
+        <IconButton variant="ghost" size="sm" icon="minus" aria-label="Zoom out"
+          disabled={shown <= ZOOM_MIN} onClick={() => zoomTo(shown / 1.25)} />
+        <button type="button" className="stg-fv__pct mono" onClick={() => setScale(null)}
+          title="Fit to window">{pct}%</button>
+        <IconButton variant="ghost" size="sm" icon="plus" aria-label="Zoom in"
+          disabled={shown >= ZOOM_MAX} onClick={() => zoomTo(shown * 1.25)} />
+        <span className="stg-fv__zoomsep" aria-hidden="true" />
+        <IconButton variant="ghost" size="sm" icon={zoomed ? 'fit' : 'expand'}
+          aria-label={zoomed ? 'Fit to window' : 'Actual size (100%)'}
+          title={zoomed ? 'Fit to window' : 'Actual size (100%)'} onClick={toggleActual} />
+      </div>
+      ) : null}
+    </>
+  );
+}
+
 export default function FileViewer({ item, onClose, onOpenInStorage, backLabel = 'Back' }) {
   const { host } = useAtmos();
   const [text, setText] = useState(null);
@@ -121,20 +289,9 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
   let body;
   let bodyMod = '';
   if (kind === 'image') {
-    // Full-resolution ORIGINAL bytes: `inlineUrl` = /download?inline=1, which the backend serves as
-    // the stored file untouched (no thumbnail, no downscale, no re-encode — the embedded ICC profile
-    // is preserved). The stage below promotes NO GPU compositing layer (no transform / opacity<1 /
-    // filter / will-change / overflow-scroll), and the body gets `--img` to drop its scroll layer, so
-    // Chrome paints the image on the COLOUR-MANAGED ROOT COMPOSITOR. That is the fix for the "dull /
-    // not-HD colour" bug: a wide-gamut (Display-P3 / embedded-ICC) <img> inside a composited layer is
-    // clamped to a flat sRGB; on the root layer it keeps its true gamut. The <img> carries zero
-    // colour-altering effects.
+    // `inlineUrl` = /download?inline=1 → the ORIGINAL stored bytes, untouched. See ImagePreview.
     bodyMod = ' stg-fv__body--img';
-    body = (
-      <div className="stg-fv__stage">
-        <img src={inlineUrl} alt={item.name} className="stg-fv__img" draggable="false" />
-      </div>
-    );
+    body = <ImagePreview src={inlineUrl} name={item.name} />;
   } else if (kind === 'pdf') {
     body = <iframe className="stg-fv__frame" src={inlineUrl} title={item.name} />;
   } else if (kind === 'office') {

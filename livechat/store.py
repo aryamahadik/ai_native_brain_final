@@ -215,18 +215,28 @@ def _shape_category(r):
 
 
 # ── channels ──────────────────────────────────────────────────────────────────
-def list_channels(user_id=None, is_admin=False, target=None):
-    """All channels the user can see. Private channels are visible only to their member_ids
-    (admins see all). Filtered in Python (workspace-scale) to avoid list-containment SQL quirks."""
+def list_channels(user_id=None, is_admin=False, target=None, *, include_hidden=False):
+    """All channels the user can see, minus the ones they have hidden ("delete on my side").
+    Private channels are visible only to their member_ids (admins see all). Filtered in Python
+    (workspace-scale) to avoid list-containment SQL quirks.
+
+    Like list_rooms, this is the SINGLE chokepoint every channel list flows through (bootstrap,
+    GET /channels, last_previews, the unread scan), so filtering here removes a hidden channel
+    from the whole UI — sidebar row, preview and unread badge alike — without touching
+    membership or authz anywhere. `include_hidden` is the escape hatch for a caller that needs
+    the true visibility set (nothing needs it yet; it keeps hide out of any future authz path)."""
     target = ensure_schema(target)
     rows = _arcade("SELECT FROM lc_channels WHERE archived=false ORDER BY position ASC LIMIT 2000",
                    None, target)
+    hidden = set() if include_hidden else hidden_keys(user_id or active_user().get("id"), target)
     out = []
     for r in rows:
         if r.get("is_private") and not is_admin:
             members = r.get("member_ids") or []
             if user_id not in members:
                 continue
+        if f"channel:{r.get('id')}" in hidden:
+            continue
         out.append(_shape_channel(r))
     return out
 

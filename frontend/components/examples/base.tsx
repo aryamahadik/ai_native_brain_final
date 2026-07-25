@@ -21,6 +21,7 @@ import {
 } from "@/components/assistant-ui/tool-group";
 import { ScrapeConfigCard, ScrapeConfigDock } from "@/components/assistant-ui/scrape-config-card";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
+import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
 import {
@@ -1017,10 +1018,11 @@ const AssistantActionBar: FC = () => {
         </TooltipIconButton>
       </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Reload asChild>
-        <TooltipIconButton tooltip="Refresh">
+        <TooltipIconButton tooltip="Regenerate">
           <RefreshCwIcon />
         </TooltipIconButton>
       </ActionBarPrimitive.Reload>
+      <GenerateInitiativeButton />
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton
