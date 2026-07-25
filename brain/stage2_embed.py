@@ -27,7 +27,7 @@ import math
 
 import numpy as np
 
-from . import arcade, config, embedder, enrich, drain
+from . import arcade, config, embedder, enrich, drain, vecio
 
 
 
@@ -48,11 +48,8 @@ def _load_reuse_map():
         rid, emb = r.get("first_seen_raw_id"), r.get("semantic_embedding")
         if not rid or not emb:
             continue
-        try:
-            vec = json.loads(emb) if isinstance(emb, str) else emb
-        except Exception:
-            continue
-        if isinstance(vec, list) and len(vec) == config.EMBED_DIM:
+        vec = vecio.decode(emb)          # dual-format (JSON or base64)
+        if vec is not None:
             out[rid] = vec
     return out
 
@@ -132,7 +129,7 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
         bw = arcade.BatchWriter()
         for sid, vec in final.items():
             bw.add("UPDATE signal_clean SET embedding = :emb, embed_text = :t WHERE signal_id = :sid",
-                   {"emb": json.dumps(vec), "t": final_text.get(sid, ""), "sid": sid})
+                   {"emb": vecio.encode(vec), "t": final_text.get(sid, ""), "sid": sid})
             stats["written"] += 1
         bw.flush()
 

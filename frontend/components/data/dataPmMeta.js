@@ -34,65 +34,85 @@ export function enrichRow(row, integNameFn) {
 }
 
 export function emptyPmFilters() {
-  return { type: [], source: [] };
+  return { type: [], entityType: [], source: [], stream: [], route: [] };
+}
+
+/* ── THE FILTER GROUPS ────────────────────────────────────────────────────────────────────────
+   Every group maps 1:1 onto a REAL `/api/data` query parameter, and its options come from
+   `/api/data/facets` — i.e. from the corpus itself, not a hardcoded list.
+
+   Why that matters: the table used to fetch a 5,000-node POOL and filter it in the browser, while
+   the option badges showed CORPUS counts. The two disagreed badly (measured on 24,389 nodes:
+   "Signal 12,961" delivered 2,445 rows) and, because the pool is `sort`-dependent, sorting by
+   "Most recent" made the pool 5,000 signals and NOTHING else — so "Topic 156" and "Umbrella 18"
+   were listed but selecting either returned an empty table. Driving both the options and the query
+   from the same source is what makes the badge and the result agree.
+
+   `route` (the S/H/T extraction lane) and `stream` were already computed by the facets endpoint and
+   never surfaced; `entity_type` likewise. They are real, cheap, and useful — so they are groups now.
+
+   NOTE `metric` is deliberately NOT a node type. It is an ENTITY whose entity_type is 'metric', and
+   listing it beside Entity double-counted (Entity's badge subtracted metrics, so it read 10,152 for
+   11,255 real entities). It lives in the Entity type group instead. `pmType`/`pmTypeMeta` still
+   surface a Metric chip in the TABLE — display and filtering are separate concerns. */
+const LANE_LABEL = { S: 'S · structured', H: 'H · hybrid', T: 'T · text' };
+const NODE_TYPE_ORDER = ['signal', 'entity', 'topic', 'umbrella'];
+
+function facetOpts(list, labelFn) {
+  return (list || []).map((r) => [r.value, labelFn ? labelFn(r.value) : titleish(r.value)]);
+}
+function titleish(v) {
+  const s = String(v || '');
+  return s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : s;
 }
 
 export function buildFilterDefs(sourceNames = [], facets = null, integNameFn = null) {
+  const name = integNameFn || ((s) => titleish(s));
+
+  // Node type — ordered signal → entity → topic → umbrella, and only the types this KG ACTUALLY
+  // has (a workspace with no umbrellas shouldn't offer a dead "Umbrella 0" row).
+  const ntFacet = facets?.node_types || [];
+  const types = NODE_TYPE_ORDER
+    .filter((t) => ntFacet.some((x) => x.value === t))
+    .map((t) => [t, TYPE_MAP[t]?.[1] || titleish(t)]);
+  const typeOpts = types.length ? types : NODE_TYPE_ORDER.map((t) => [t, TYPE_MAP[t]?.[1] || titleish(t)]);
+
+  // Source — from the facets when we have them, else whatever the caller knows about.
   let sources;
-  if (facets?.integrations?.length && integNameFn) {
-    sources = facets.integrations.map((i) => {
-      const name = integNameFn(i.value);
-      return [name, name];
-    });
-  } else if (sourceNames.length) {
-    sources = sourceNames.map((n) => [n, n]);
-  } else {
-    sources = ['Stripe', 'Sentry', 'Zendesk', 'Notion', 'Datadog', 'Mixpanel', 'GitHub', 'Linear'].map((s) => [s, s]);
-  }
-  return [
-    { key: 'type', title: 'Node type', opts: TYPE_OPTS.map((t) => [t[0], t[1]]), pred: (n, v) => n.pmType === v },
-    { key: 'source', title: 'Source', opts: sources, pred: (n, v) => n.pmSource === v },
+  if (facets?.integrations?.length) sources = facets.integrations.map((i) => [i.value, name(i.value)]);
+  else if (sourceNames.length) sources = sourceNames.map((n) => [n, n]);
+  else sources = [];
+
+  const defs = [
+    { key: 'type', param: 'node_type', title: 'Node type', opts: typeOpts,
+      facet: 'node_types', pred: (n, v) => n.node_type === v },
+    { key: 'entityType', param: 'entity_type', title: 'Entity type', opts: facetOpts(facets?.entity_types),
+      facet: 'entity_types', pred: (n, v) => n.entity_type === v },
+    { key: 'source', param: 'integration', title: 'Source', opts: sources,
+      facet: 'integrations', pred: (n, v) => n.integration === v },
+    { key: 'stream', param: 'stream', title: 'Stream', opts: facetOpts(facets?.streams),
+      facet: 'streams', pred: (n, v) => n.stream === v },
+    { key: 'route', param: 'route', title: 'Lane', opts: facetOpts(facets?.routes, (v) => LANE_LABEL[v] || v),
+      facet: 'routes', pred: (n, v) => n.route === v },
   ];
+  // A group with nothing in it is noise, not a filter — drop it rather than park an empty dropdown.
+  return defs.filter((d) => d.opts.length > 0);
 }
 
-function corpusTypeCount(facets, value) {
-  if (!facets?.totals) return null;
-  const nt = (v) => facets.node_types?.find((x) => x.value === v)?.count ?? 0;
-  const metricN = facets.entity_types?.find((e) => e.value === 'metric')?.count ?? 0;
-  if (value === 'signal') return facets.totals.signals ?? nt('signal');
-  if (value === 'entity') return Math.max(0, (facets.totals.entities ?? nt('entity')) - metricN);
-  if (value === 'topic') return nt('topic');
-  if (value === 'umbrella') return nt('umbrella');
-  if (value === 'metric') return metricN;
-  return 0;
-}
-
-function corpusSourceCount(facets, sourceName, slugByName) {
-  const slug = slugByName?.[sourceName];
-  if (!slug || !facets?.integrations) return null;
-  const row = facets.integrations.find((i) => i.value === slug);
+/* The corpus count for one option, straight from the facets. It is a CORPUS fact on purpose:
+   the server applies the filters, so this number and the table's `total` come from the same
+   database — which is exactly what was broken before. */
+export function facetCountFor(_nodes, def, value, _f, _q, facets = null) {
+  const row = (facets?.[def.facet] || []).find((x) => x.value === value);
   return row?.count ?? 0;
 }
 
-export function facetCountFor(nodes, def, value, f, q, facets = null, slugByName = null) {
-  // Rail badges are corpus facts, not a synthetic intersection with whatever
-  // client-only filters happened to be selected. A Jira badge always means real
-  // Jira signal count; a Topic badge always means real topic-node count.
-  if (def.key === 'type') return corpusTypeCount(facets, value) ?? 0;
-  if (def.key === 'source') return corpusSourceCount(facets, value, slugByName) ?? 0;
-  const exceptKey = def.key;
-  let c = 0;
-  for (const n of nodes) {
-    if (passesPmFilters(n, f, q, exceptKey, facets, slugByName) && def.pred(n, value)) c += 1;
-  }
-  return c;
-}
-
-export function passesPmFilters(n, f, q, exceptKey = null, facets = null, slugByName = null) {
-  const sourceNames = slugByName ? Object.keys(slugByName) : [];
-  for (const def of buildFilterDefs(sourceNames, facets)) {
+/* Client-side predicate. The TABLE no longer uses this (the server filters), but the graph view
+   and any deep-linked scope still reason about a node in memory. */
+export function passesPmFilters(n, f, q, exceptKey = null, facets = null) {
+  for (const def of buildFilterDefs([], facets)) {
     if (def.key === exceptKey) continue;
-    const sel = f[def.key];
+    const sel = f?.[def.key];
     if (!sel?.length) continue;
     if (!sel.some((v) => def.pred(n, v))) return false;
   }
@@ -101,6 +121,19 @@ export function passesPmFilters(n, f, q, exceptKey = null, facets = null, slugBy
     if (!hay.includes(q.toLowerCase())) return false;
   }
   return true;
+}
+
+/* pmFilters → the `/api/data` query params, merged with any deep-linked scope. ONE place that
+   knows the mapping, so the table fetch, the export fetch and the graph can never drift. */
+export function pmFiltersToQuery(pmFilters = {}, scope = null) {
+  const merge = (a, b) => Array.from(new Set([...(a || []), ...(b || [])]));
+  return {
+    nodeType: merge(pmFilters.type, scope?.nodeTypes).join(','),
+    entityTypes: merge(pmFilters.entityType, scope?.entityTypes),
+    integrations: merge(pmFilters.source, scope?.integrations),
+    streams: merge(pmFilters.stream, scope?.streams),
+    routes: merge(pmFilters.route, scope?.routes),
+  };
 }
 
 export function pmTypeMeta(type) { return TYPE_MAP[type] || TYPE_OPTS[0]; }

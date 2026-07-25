@@ -23,14 +23,16 @@ const DataGraphView = dynamic(() => import('./DataGraphView'), {
   ),
 });
 import {
-  enrichRow, emptyPmFilters, passesPmFilters, buildFilterDefs, sourceSlugByName,
-  pmTypeMeta, facetCountFor,
+  enrichRow, emptyPmFilters, buildFilterDefs, sourceSlugByName,
+  pmTypeMeta, facetCountFor, pmFiltersToQuery,
 } from './dataPmMeta';
 import NodeDetailBody from './NodeDetailBody';
 import './validationGraph.css';
 
 
 const PAGE_SIZE = 50;
+// the server's own ceiling for one /api/data request — what an export can pull in one go
+const EXPORT_MAX = 5000;
 
 // Columns written to a Data export (CSV/Excel/JSON). Fuller than the visible table — the export
 // serializes the ACTIVE filtered set (already ≤5,000 rows; narrow with filters for a specific slice).
@@ -113,21 +115,9 @@ const SORTS = [
   { id: 'sources', label: 'Most connected' },
 ];
 
-function pmTypesToNodeTypes(types) {
-  const out = new Set();
-  for (const t of types || []) {
-    if (t === 'entity') out.add('entity');
-    if (t === 'signal') out.add('signal');
-    if (t === 'topic') out.add('topic');
-    if (t === 'umbrella') out.add('umbrella');
-    if (t === 'metric') out.add('entity');   // metric = a metric-typed entity → scope to entity, refined client-side
-  }
-  return [...out];
-}
-
-function pmSourcesToSlugs(names, slugByName) {
-  return Array.from(new Set((names || []).map((name) => slugByName?.[name]).filter(Boolean)));
-}
+/* pmTypesToNodeTypes / pmSourcesToSlugs are gone: the Type group now holds REAL node types and the
+   Source group holds REAL integration slugs (both come straight from /api/data/facets), so there is
+   nothing left to translate between the UI and the query. */
 
 export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId = null, onConsumeNode, onOpenChange } = {}) {
   const openExportMenu = useMenu();
@@ -222,28 +212,32 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFilters]);
 
+  /* THE TABLE IS SERVER-FILTERED AND SERVER-PAGINATED.
+     It used to pull a 5,000-node POOL (scope + search only) and apply the Type/Source filters in
+     the browser, while the dropdown badges showed CORPUS counts — so the two disagreed by design.
+     Measured on this 24,389-node graph: "Signal 12,961" delivered 2,445 rows. Worse, the pool is
+     `sort`-dependent: sorting by "Most recent" made it 5,000 signals and nothing else, so Topic and
+     Umbrella were listed with real counts but produced an EMPTY table. Now every filter is a query
+     parameter, the server returns exactly one page, and `total` is the server's — badge, table and
+     pagination all read the same database. */
   useEffect(() => {
     if (!isNodeSection) return;
     let live = true;
     setLoading(true);
-    const poolSize = Math.min(facets?.totals?.nodes ?? 2000, 5000);
     getDataRows({
-      nodeIds, q: searchQ, page: 1, pageSize: poolSize, sort,
-      integrations: scopeFilters?.integrations || [],
-      streams: scopeFilters?.streams || [],
-      entityTypes: scopeFilters?.entityTypes || [],
-      routes: scopeFilters?.routes || [],
-      nodeType: (scopeFilters?.nodeTypes || []).join(','),
+      nodeIds, q: searchQ, page, pageSize: PAGE_SIZE, sort,
+      ...pmFiltersToQuery(pmFilters, scopeFilters),
     }).then((d) => {
       if (!live) return;
       setData(d);
       setLoading(false);
-      if (Number.isFinite(d?.total) && d.total !== facets?.totals?.nodes) {
-        void refreshFacets();
+      if (Number.isFinite(d?.total) && !anyFilterActive && d.total !== facets?.totals?.nodes) {
+        void refreshFacets();   // the corpus really changed (a Brain rebuild) — not just a filter
       }
     });
     return () => { live = false; };
-  }, [isNodeSection, nodeIds, scopeFilters, searchQ, sort, facets?.totals?.nodes, refreshFacets]);
+  }, [isNodeSection, nodeIds, scopeFilters, pmFilters, searchQ, sort, page, anyFilterActive,
+      facets?.totals?.nodes, refreshFacets]);
 
   const loadScraped = useCallback(() => {
     setScrapedLoading(true);
@@ -274,31 +268,43 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     [data],
   );
 
-  const filteredNodes = useMemo(
-    () => enrichedPool.filter((n) => passesPmFilters(n, pmFilters, searchQ, null, facets, slugByName)),
-    [enrichedPool, pmFilters, searchQ, facets, slugByName],
-  );
+  // The server already applied every filter, so the fetched page IS the result. (Kept as a named
+  // value so the export/empty-state call sites below read the same thing the table renders.)
+  const filteredNodes = enrichedPool;
 
   // Stable arrays for the graph — inline pmSourcesToSlugs/pmTypesToNodeTypes created new refs every
   // render and retriggered DataGraphView's fetch effect in a loop (stutter / constant reload).
   const graphIntegrations = useMemo(
     () => {
-      const base = pmSourcesToSlugs(pmFilters.source, slugByName);
-      const scoped = scopeFilters?.integrations || [];
-      return Array.from(new Set([...base, ...scoped]));   // honor a deep-link's integration scope in the graph too
+      // the Source group's values ARE integration slugs now (they come from the facets), so no
+      // display-name → slug round-trip is needed; a deep-link's scope merges in as before.
+      return Array.from(new Set([...(pmFilters.source || []), ...(scopeFilters?.integrations || [])]));
     },
-    [pmFilters.source, slugByName, scopeFilters],
+    [pmFilters.source, scopeFilters],
   );
+  // `pmFilters.type` now holds REAL node types (the synthetic 'metric' moved to the Entity-type
+  // group), so it maps straight through — the graph and the table narrow to the same set.
   const graphNodeTypes = useMemo(
-    () => {
-      const base = pmTypesToNodeTypes(pmFilters.type);
-      const scoped = scopeFilters?.nodeTypes || [];
-      return Array.from(new Set([...base, ...scoped]));
-    },
+    () => Array.from(new Set([...(pmFilters.type || []), ...(scopeFilters?.nodeTypes || [])])),
     [pmFilters.type, scopeFilters],
+  );
+  const graphEntityTypes = useMemo(
+    () => Array.from(new Set([...(pmFilters.entityType || []), ...(scopeFilters?.entityTypes || [])])),
+    [pmFilters.entityType, scopeFilters],
   );
 
   const pmActiveCount = Object.values(pmFilters).reduce((s, arr) => s + (arr?.length || 0), 0);
+  // any narrowing at all — so the fetch effect never mistakes a FILTERED total for the corpus
+  // shrinking and kicks off a pointless facets refresh on every filter click.
+  const anyFilterActive = pmActiveCount > 0 || !!scopeFilters || !!searchQ || nodeIds.length > 0;
+  // A page number only means something for ONE filter set. Changing the filters (or the sort, or
+  // the search) must land the user on page 1, or they see "no rows" simply because page 7 of the
+  // old result set doesn't exist in the new one.
+  const filterSig = `${JSON.stringify(pmFilters)}|${JSON.stringify(scopeFilters)}|${searchQ}|${sort}`;
+  const lastSigRef = useRef(filterSig);
+  useEffect(() => {
+    if (lastSigRef.current !== filterSig) { lastSigRef.current = filterSig; setPage(1); }
+  }, [filterSig]);
 
   const togglePmFilter = (key, value) => {
     setPmFilters((prev) => {
@@ -324,7 +330,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   }, []);
   const closeDetail = () => { setSelected(null); setDetail(null); };
 
-  const nodesTotal = facets?.totals?.nodes ?? enrichedPool.length;
+  const nodesTotal = facets?.totals?.nodes ?? data?.total ?? 0;
   const sourceCount = facets?.integrations?.length ?? 0;
   // The result endpoint uses snake_case while the client normalizes to
   // camelCase. Supporting both keeps the rail badge correct while a scrape is
@@ -362,11 +368,12 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     return Object.entries(map).map(([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count);
   }, [scraped]);
 
-  const tableRows = isNodeSection
-    ? filteredNodes.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-    : [];
-  const total = isNodeSection ? filteredNodes.length : scrapedFiltered.length;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const tableRows = isNodeSection ? filteredNodes : [];
+  // `total` is the SERVER's count for the active filter set — not the length of a truncated pool.
+  const total = isNodeSection ? (data?.total ?? 0) : scrapedFiltered.length;
+  const totalPages = isNodeSection
+    ? Math.max(1, data?.total_pages ?? Math.ceil(total / PAGE_SIZE) ?? 1)
+    : Math.max(1, Math.ceil(total / PAGE_SIZE));
   const scrapedRows = scrapedFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const startN = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const endN = Math.min(page * PAGE_SIZE, total);
@@ -389,7 +396,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
     options: def.opts.map((o) => ({
       value: o[0],
       label: o[1],
-      count: facetCountFor(enrichedPool, def, o[0], pmFilters, searchQ, facets, slugByName),
+      count: facetCountFor(enrichedPool, def, o[0], pmFilters, searchQ, facets),
     })),
   }));
 
@@ -520,9 +527,21 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
                 <Button icon="upload"
                   title={`Export ${total.toLocaleString()} ${isNodeSection ? 'node' : 'scrape'}${total === 1 ? '' : 's'} — narrow with filters first, then export exactly that set (up to 5,000 rows)`}
                   onClick={(e) => {
-                    const rows = isNodeSection ? filteredNodes : scrapedFiltered;
-                    const cols = isNodeSection ? DATA_EXPORT_COLUMNS : columnsFromRows(rows, ['__raw']);
-                    openExportMenu(e.currentTarget, exportMenuItems(() => rows, cols, isNodeSection ? 'atmos-data' : 'atmos-scrapes'));
+                    if (!isNodeSection) {
+                      const rows = scrapedFiltered;
+                      openExportMenu(e.currentTarget, exportMenuItems(() => rows, columnsFromRows(rows, ['__raw']), 'atmos-scrapes'));
+                      return;
+                    }
+                    // The table now holds ONE PAGE, so exporting `filteredNodes` would silently
+                    // ship 50 rows while the button promised `total`. Re-fetch the whole filtered
+                    // set (server cap 5,000) at export time — the same filters, no page.
+                    openExportMenu(e.currentTarget, exportMenuItems(async () => {
+                      const d = await getDataRows({
+                        nodeIds, q: searchQ, page: 1, pageSize: EXPORT_MAX, sort,
+                        ...pmFiltersToQuery(pmFilters, scopeFilters),
+                      });
+                      return (d?.rows || []).map((r) => enrichRow(r, integName));
+                    }, DATA_EXPORT_COLUMNS, 'atmos-data'));
                   }}>Export</Button>
               </div>
             </div>
@@ -550,6 +569,7 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
             <DataGraphView
               integrations={graphIntegrations}
               nodeTypes={graphNodeTypes}
+              entityTypes={graphEntityTypes}
               search={searchQ}
               nodeIds={nodeIds}
               corpusTotal={nodesTotal}
@@ -598,10 +618,10 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
           {/* Only shown when the set is actually NARROWED. Unfiltered it read "4,851 of 4,851" —
               a restatement of the header's own "4,851 nodes" — and its right-aligned row left a
               tall empty band under the title. Tightened to 6px too. */}
-          {total !== (isNodeSection ? enrichedPool.length : scrapedCount) && (
+          {total !== (isNodeSection ? nodesTotal : scrapedCount) && (
             <div className="row" style={{ justifyContent: 'flex-end', margin: '0 0 6px' }}>
               <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>
-                {fmtNum(total)} of {isNodeSection ? fmtNum(enrichedPool.length) : fmtNum(scrapedCount)}
+                {fmtNum(total)} of {isNodeSection ? fmtNum(nodesTotal) : fmtNum(scrapedCount)}
               </span>
             </div>
           )}

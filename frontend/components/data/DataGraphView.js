@@ -59,6 +59,9 @@ function NodeMark({ node, size = 16, isLight = false }) {
 
 // node-type chips shown in the collapsed legend bar
 const NODE_CHIPS = [
+  // Umbrella was missing: the graph paints umbrella nodes (they have their own colour) but the
+  // legend never named them, so the widest grouping in the graph read as an unexplained blob.
+  { key: 'umbrella', label: 'Umbrella', color: ENTITY_COLORS.umbrella, slug: TYPE_GLYPH.umbrella || TYPE_GLYPH.topic },
   { key: 'topic', label: 'Topic', color: ENTITY_COLORS.topic, slug: TYPE_GLYPH.topic },
   { key: 'entity', label: 'Entity', color: ENTITY_COLORS.feature, slug: TYPE_GLYPH.feature },
   { key: 'signal', label: 'Signal', color: '#1863dc', slug: SIGNAL_GLYPH },

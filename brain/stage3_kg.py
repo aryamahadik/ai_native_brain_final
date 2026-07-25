@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import arcade, config, entity_quality
+from . import arcade, config, vecio, entity_quality
 
 ENTITY_NODE_TYPES = set(config.ENTITY_NODE_TYPES)
 
@@ -141,6 +141,11 @@ def _edge_stmt(from_id, to_id, edge_type, predicate, evidence, conf, sig_id, raw
 
 
 def _as_vector(value):
+    """Dual-format vector decode (JSON or base64) — see brain/vecio."""
+    return vecio.decode(value)
+
+
+def _as_vector_legacy(value):
     try:
         raw = json.loads(value) if isinstance(value, str) else value
         vec = np.asarray(raw, dtype="float32")

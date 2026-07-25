@@ -17,7 +17,7 @@ NULL embeddings; the already-embedded nodes are untouched. --reset re-embeds all
 import argparse
 import json
 
-from . import arcade
+from . import arcade, vecio
 
 
 def _missing(reset):
@@ -52,7 +52,7 @@ def run(dry_run=False, do_reset=False, limit=None):
     bw = arcade.BatchWriter()
     for r, v in zip(todo, vecs):
         bw.add("UPDATE kg_nodes SET embedding = :emb WHERE node_id = :nid",
-               {"emb": json.dumps([round(float(x), 6) for x in v]), "nid": r["node_id"]})
+               {"emb": vecio.encode(v), "nid": r["node_id"]})
         stats["written"] += 1
     bw.flush()
 

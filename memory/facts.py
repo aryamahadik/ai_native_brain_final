@@ -219,6 +219,14 @@ def _facts_matrix(db=None, user_id=None):
 
 def _vec(row):
     try:
+        # dual-format (JSON array or base64 float32) — see brain/vecio
+        try:
+            from brain import vecio as _vecio
+            _v = _vecio.decode(row.get("embedding"))
+            if _v is not None:
+                return _v
+        except Exception:
+            pass
         return np.asarray(json.loads(row.get("embedding") or "[]"), dtype="float32")
     except Exception:
         return np.zeros(0, dtype="float32")

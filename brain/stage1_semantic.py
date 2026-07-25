@@ -24,7 +24,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from . import arcade, config, drain, embedder, minhash_stage, normalize
+from . import arcade, config, drain, embedder, minhash_stage, normalize, vecio
 
 DEDUP_STAGE = "semantic"
 STATUS_IN = "b3_done"
@@ -157,13 +157,8 @@ def _load_survivor_seeds(scope_keys):
         sk = (s.get("integration"), s.get("stream"))
         if sk not in scope_keys:
             continue
-        emb = s.get("semantic_embedding")
-        if isinstance(emb, str):
-            try:
-                emb = json.loads(emb)
-            except Exception:
-                emb = None
-        if not emb:
+        emb = vecio.decode(s.get("semantic_embedding"))   # dual-format (JSON or base64)
+        if emb is None:
             continue
         seed_by_scope[sk].append({
             "key": s.get("first_seen_raw_id"),
@@ -237,7 +232,7 @@ def _run_batch(dry_run=False, do_reset=False, limit=None, incremental=False):
                     bw.add(
                         "UPDATE signal_dedup_index SET semantic_embedding = :emb, updated_at = :t "
                         "WHERE first_seen_raw_id = :r",
-                        {"emb": json.dumps([round(float(x), 6) for x in rec["_vec"]]),
+                        {"emb": vecio.encode(rec["_vec"]),
                          "t": now_iso(), "r": key},
                     )
                 _insert_signal_clean(bw, rec)

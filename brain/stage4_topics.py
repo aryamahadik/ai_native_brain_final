@@ -51,7 +51,7 @@ import uuid
 from collections import defaultdict, Counter
 from datetime import datetime, timezone
 
-from . import arcade, config
+from . import arcade, config, vecio
 
 STOP = set("the a an and or of to in for on at is are was were be been it its this that "
            "with from by as not no after before within when then than into out over under "
@@ -112,8 +112,10 @@ def _load_text_signals(route, text):
         t = (text.get(nid) or "").strip()
         if len(t) < config.TOPIC_MIN_TEXT_LEN:
             continue
-        e = r.get("embedding"); e = json.loads(e) if isinstance(e, str) else e
-        if not e or len(e) != 768:
+        e = vecio.decode(r.get("embedding"))   # dual-format (JSON or base64)
+        # `is None`, NOT `not e`: decode returns a numpy array and `not <ndarray>` raises
+        # "truth value of an array with more than one element is ambiguous".
+        if e is None or len(e) != config.EMBED_DIM:
             continue
         ids.append(nid); X.append(e); txt.append(t); integ.append(r.get("integration"))
     Xn = None
@@ -130,8 +132,10 @@ def _load_all_signals(route):
     ids, X, integ, rts = [], [], [], []
     for r in arcade.query("SELECT node_id, integration, embedding FROM kg_nodes WHERE node_type='signal' AND embedding IS NOT NULL"):
         nid = r["node_id"]
-        e = r.get("embedding"); e = json.loads(e) if isinstance(e, str) else e
-        if not e or len(e) != 768:
+        e = vecio.decode(r.get("embedding"))   # dual-format (JSON or base64)
+        # `is None`, NOT `not e`: decode returns a numpy array and `not <ndarray>` raises
+        # "truth value of an array with more than one element is ambiguous".
+        if e is None or len(e) != config.EMBED_DIM:
             continue
         ids.append(nid); X.append(e); integ.append(r.get("integration")); rts.append(route.get(nid))
     Xn = None

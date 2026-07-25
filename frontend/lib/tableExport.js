@@ -93,9 +93,12 @@ export function columnsFromRows(rows, drop = []) {
 export function exportMenuItems(getRows, columns, baseName) {
   const stamp = () => { try { return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'); } catch { return 'export'; } };
   const name = (ext) => `${baseName}-${stamp()}.${ext}`;
+  // `getRows` may be ASYNC: a server-paginated table only holds one page, so it re-fetches the
+  // whole filtered set at export time. `await` is a no-op for the callers that return an array
+  // directly, so both shapes work through the same path.
   return [
-    { label: 'CSV (.csv)', icon: 'file', onClick: () => exportCsv(getRows() || [], columns, name('csv')) },
-    { label: 'Excel (.xlsx)', icon: 'grid', onClick: () => exportXlsx(getRows() || [], columns, name('xlsx')) },
-    { label: 'JSON (.json)', icon: 'code', onClick: () => exportJson(getRows() || [], columns, name('json')) },
+    { label: 'CSV (.csv)', icon: 'file', onClick: async () => exportCsv((await getRows()) || [], columns, name('csv')) },
+    { label: 'Excel (.xlsx)', icon: 'grid', onClick: async () => exportXlsx((await getRows()) || [], columns, name('xlsx')) },
+    { label: 'JSON (.json)', icon: 'code', onClick: async () => exportJson((await getRows()) || [], columns, name('json')) },
   ];
 }

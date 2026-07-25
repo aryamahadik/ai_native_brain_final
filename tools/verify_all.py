@@ -120,6 +120,47 @@ def gate_vecindex():
                 f"    all-negative case   {'OK' if neg_ok else 'DIFFERS'}")
 
 
+def gate_vecio():
+    """The vector codec must round-trip BOTH formats and read legacy JSON rows."""
+    import json
+    from brain import vecio
+    rng = np.random.default_rng(5)
+    v = rng.normal(size=768).astype("float32"); v /= np.linalg.norm(v)
+    j, b = vecio.encode(v, "json"), vecio.encode(v, "base64")
+    legacy = json.dumps([round(float(x), 6) for x in v])
+    checks = [
+        ("base64 round-trip is EXACT", float(np.abs(vecio.decode(b) - v).max()) == 0.0),
+        ("json round-trip within 1e-6", float(np.abs(vecio.decode(j) - v).max()) < 1e-6),
+        ("legacy JSON row still decodes", vecio.decode(legacy) is not None),
+        ("untagged base64 decodes", vecio.decode(b[4:]) is not None),
+        ("base64 is smaller", len(b) < len(j)),
+        ("garbage -> None", vecio.decode("nonsense") is None),
+        ("wrong dim -> None", vecio.decode(json.dumps([1.0, 2.0])) is None),
+        ("None -> None", vecio.decode(None) is None),
+        ("decode returns ndarray (not list)", isinstance(vecio.decode(b), np.ndarray)),
+    ]
+    ok = all(c for _, c in checks)
+    return ok, "\n".join(f"    {'OK ' if c else 'BAD'}  {n}" for n, c in checks)
+
+
+def gate_nli_encoding():
+    """The grounding gate must use PAIR encoding, and discriminate real from fake."""
+    from brain import verifier
+    p = "Checkout failed with PromoValidationError after the v2.2.1 deploy."
+    real = verifier.entailment_score(p, "promo code affects checkout")
+    fake = verifier.entailment_score(p, "payroll system depends on shipping")
+    batched = verifier.entailment_scores([(p, "promo code affects checkout")])
+    checks = [
+        (f"real claim scores high ({real:.3f})", real > 0.05),
+        (f"fake claim scores low ({fake:.3f})", fake < real),
+        (f"separation {real - fake:+.3f}", (real - fake) > 0.05),
+        ("batched matches single (1e-3)", abs(batched[0] - real) < 1e-3),
+        ("empty premise -> 0.0", verifier.entailment_score("", "x") == 0.0),
+    ]
+    ok = all(c for _, c in checks)
+    return ok, "\n".join(f"    {'OK ' if c else 'BAD'}  {n}" for n, c in checks)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--full", action="store_true",
@@ -134,6 +175,7 @@ def main():
         ("transient-error retry classification", gate_retry_classification),
         ("_normalize_vec numpy == python", gate_normalize_vec),
         ("_VecIndex matmul == dot loop", gate_vecindex),
+        ("vector codec dual-format round-trip", gate_vecio),
     ]
     results = []
     for name, fn in inline:
@@ -144,6 +186,17 @@ def main():
         results.append((name, ok))
         print(f"\n[{'PASS' if ok else 'FAIL'}] {name}")
         print(detail)
+
+    if args.full:
+        inline_extra = [("NLI pair encoding + discrimination", gate_nli_encoding)]
+        for name, fn in inline_extra:
+            try:
+                ok, detail = fn()
+            except Exception as e:
+                ok, detail = False, f"    ERROR {type(e).__name__}: {str(e)[:120]}"
+            results.append((name, ok))
+            print(f"\n[{'PASS' if ok else 'FAIL'}] {name}")
+            print(detail)
 
     sub = [
         ("minhash shared-perms == per-record perms",

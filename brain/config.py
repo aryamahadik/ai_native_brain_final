@@ -96,7 +96,15 @@ EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "128"))
 # matrix and the per-batch memory spike without adding throughput, and on the production box the
 # web app is sharing those cores. Applied by embedder.resolved_batch_size() when device == cpu.
 # Vectors are batch-independent, so this can never change an embedding.
-EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "32"))   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
+EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "32"))
+
+# Stored-vector format: "json" (a 6dp float array, the historical format) or "base64"
+# (raw float32 — MEASURED 156x faster to encode, 1.85x smaller, and EXACT rather than
+# rounded). brain/vecio.decode() reads BOTH regardless of this setting, so switching it —
+# in either direction — is safe on a live database and needs no migration.
+# Default stays "json" so an existing deployment's format does not change under it; set
+# BRAIN_VECTOR_FORMAT=base64 to shrink the widest column in the DB (recommended at 100k+).
+VECTOR_FORMAT = os.environ.get("BRAIN_VECTOR_FORMAT", "json").lower()   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
 # sentence-transformers prompt name. EmbeddingGemma's "Classification" prompt gave
 # the cleanest dedup separation on real data (same-meaning ~0.84 vs different ~0.47),
 # far better than no-prompt (~0.73/0.38) or "Clustering" (compresses everything up).
@@ -286,9 +294,28 @@ ENTITY_NODE_TYPES = frozenset({
 })
 
 # ── Stage 2.V · fact-check (NLI grounding) ────────────────────────────────────
-# DeBERTa-v3 MNLI (cached): clf(f"{premise}</s>{hypothesis}", top_k=None) ->
-# entailment / neutral / contradiction. We verify each TEXT-lane (T / H-body)
+# DeBERTa-v3 MNLI (cached): clf({"text": premise, "text_pair": hypothesis}, top_k=None)
+# -> entailment / neutral / contradiction. We verify each TEXT-lane (T / H-body)
 # relation triple by checking the source sentence ENTAILS the verbalized triple.
+#
+# ENCODING FIX + THRESHOLD DECISION (2026-07-25). The input used to be built as ONE string,
+# f"{premise}</s>{hypothesis}" — but "</s>" is not a DeBERTa-v3 special token (its sep is
+# "[SEP]") and tokenized to four literal characters, so the model got the wrong boundary, a
+# single trailing [SEP], and no token_type_ids. See brain/verifier._pair_input.
+#
+# Fixing the encoding changes scores, so the thresholds below were RE-DERIVED FROM DATA rather
+# than carried over. MEASURED on 400 real triples plus 400 mismatched controls
+# (tools/measure_nli_encoding.py):
+#     AUC (real vs fake)         0.9342  ->  0.9657
+#     separation (real - fake)   0.6939  ->  0.7206
+#     at THIS SAME 0.55 threshold:
+#         true claims kept       81.2%   ->  82.2%   (higher recall)
+#         false claims admitted   4.8%   ->   4.0%   (lower hallucination risk)
+# That is a strict Pareto improvement, so the thresholds are DELIBERATELY UNCHANGED. A
+# percentile-matched recalibration (which would have raised KEEP to 0.609 to preserve the same
+# verified PROPORTION) was considered and REJECTED: the gate got better at discriminating, so
+# holding the proportion fixed would have thrown away the gain. Re-run the tool before changing
+# either number.
 # Structured-lane (S / H-header) facts are already field-grounded (deterministic,
 # the field literally said it) → they auto-verify with a light pass, no NLI
 # (don't waste compute NLI-ing a stripe amount). mentions rows pass through.

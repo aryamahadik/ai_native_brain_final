@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from . import arcade, config, entity_quality, er_matcher
+from . import arcade, config, vecio, entity_quality, er_matcher
 
 ENTITY_NODE_TYPES = set(config.ENTITY_NODE_TYPES)
 EMBED_TYPES = {t for t, s in config.ER_TYPE_STRATEGY.items() if s == "embed"}
@@ -125,7 +125,7 @@ def _new_node(bw, entity_type, name, key, aliases, embedding):
         "label=:lbl, canonical_key=:ck, aliases=:al, embedding=:emb, source_count=1, "
         "first_seen=:t, provenance='stage2_er'",
         {"nid": nid, "et": entity_type, "lbl": name, "ck": key,
-         "al": json.dumps(sorted(aliases)), "emb": json.dumps(embedding) if embedding else None,
+         "al": json.dumps(sorted(aliases)), "emb": (vecio.encode(embedding) if embedding is not None and len(embedding) else None),
          "t": now_iso()},
     )
     return nid
@@ -155,6 +155,11 @@ def _backfill(bw, tid, role, nid):
 
 
 def _as_vector(value):
+    """Dual-format vector decode (JSON or base64) — see brain/vecio."""
+    return vecio.decode(value)
+
+
+def _as_vector_legacy(value):
     try:
         raw = json.loads(value) if isinstance(value, str) else value
         vec = np.asarray(raw, dtype="float32")
