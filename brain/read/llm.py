@@ -170,6 +170,46 @@ def parse_json(text):
     return None
 
 
+def _apply_repair(parsed, repair):
+    """Run a caller-supplied schema-repair callback over a successfully-parsed JSON
+    payload. Small/cheap models drift on shape (the agentic jury already had to repair
+    a measured ministral drift where `evidence_span` landed nested one level inside
+    `stance` instead of at the schema's top level — see agentic/tools.py's
+    `_judge_normalized`). `repair(parsed)` lets a NEW call site correct a KNOWN drift
+    pattern instead of silently shipping a wrong-shaped answer. Any exception in
+    `repair`, or a falsy/absent `repair`, returns the ORIGINAL parse unchanged — repair
+    must never turn a good parse into a crash or a loss of data."""
+    if repair is None:
+        return parsed
+    try:
+        fixed = repair(parsed)
+        return parsed if fixed is None else fixed
+    except Exception:
+        return parsed
+
+
+def make_flex_repair(*expected_keys):
+    """Build a `repair()` callback (for `complete(..., json_mode=True, repair=...)`) that
+    promotes an EXPECTED top-level key found one level deeper back up to the top level —
+    the single most common small-model drift pattern (see `_apply_repair`'s docstring).
+    Never invents a value: only copies an EXISTING nested value up, and only when the top
+    level is missing it. A no-op on anything that isn't a dict, or when nothing is missing."""
+    def _repair(parsed):
+        if not isinstance(parsed, dict) or not expected_keys:
+            return parsed
+        missing = [k for k in expected_keys if k not in parsed]
+        if not missing:
+            return parsed
+        out = dict(parsed)
+        for v in parsed.values():
+            if isinstance(v, dict):
+                for k in missing:
+                    if k not in out and k in v:
+                        out[k] = v[k]
+        return out
+    return _repair
+
+
 def _messages(user, system):
     msgs = []
     if system:
@@ -284,16 +324,39 @@ def _is_mistral_jury(model):
     return bool(model) and "/" not in str(model)
 
 
+def _route_small(model, max_tokens, small):
+    """D6 cheap-lane override: when a call site opts in (`small=True`) AND the lane is
+    enabled (`config.SMALL_CALLS_ENABLED`), force the model to `config.SMALL_MODEL`
+    (ministral-3b by default — no slash, so it falls straight into the existing dedicated
+    Mistral-key-pool JURY path below, unchanged) and default `max_tokens` to
+    `config.SMALL_MAX_TOKENS` when the caller didn't specify one. `small=False` (the
+    default) or the lane disabled → returns `(model, max_tokens)` UNCHANGED, so every
+    existing caller is byte-identical."""
+    if small and config.SMALL_CALLS_ENABLED:
+        model = config.SMALL_MODEL
+        if max_tokens is None:
+            max_tokens = config.SMALL_MAX_TOKENS
+    return model, max_tokens
+
+
 # ── blocking single call (low-volume stages) ────────────────────────────────────
 def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None,
-             temperature=None, top_p=None, reasoning_effort=None, timeout=None):
+             temperature=None, top_p=None, reasoning_effort=None, timeout=None,
+             small=False, repair=None):
     """One blocking chat completion. NON-JURY models funnel through the product fallback chain
     (`brain.llm_core.call_llm_with_fallback` — deepseek-v4-flash → nemotron-3-ultra:free →
     nemotron-3-super:free). Mistral JURY models (ministral-3b-…) keep their dedicated
     Mistral-key-pool path unchanged (specialized 3B swarm).
 
+    `small=True` (opt-in, default False) routes this ONE call to the cheap ministral-3b
+    lane regardless of `model=` — for genuinely small/structured calls (classification,
+    ranking, dedup, short JSON/enum picks); see `_route_small`. `repair=` is an optional
+    `dict -> dict` callback applied to a successful json_mode parse (see `_apply_repair` /
+    `make_flex_repair`) to tolerate small-model schema drift.
+
     Returns parsed dict/list when json_mode=True, else the raw text string.
     Raises LLMError only after all retries are exhausted."""
+    model, max_tokens = _route_small(model, max_tokens, small)
     messages = _messages(user, system)
     # NON-JURY → the product fallback chain. Preserves the caller's JSON/timeout/effort/max_tokens.
     if not _is_mistral_jury(model):
@@ -318,9 +381,10 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
             parsed = parse_json(text)
             if parsed is None:
                 raise LLMError(f"unparseable JSON: {str(text)[:160]}")
-            return parsed
+            return _apply_repair(parsed, repair)
         return text
-    # JURY MISTRAL PATH — unchanged (dedicated key pool + 3B swarm)
+    # JURY MISTRAL PATH — unchanged (dedicated key pool + 3B swarm); ALSO the path any
+    # `small=True` call lands on (SMALL_MODEL is slash-less by default).
     use_json = json_mode
     last_err = None
     for attempt in range(config.LLM_MAX_RETRIES):
@@ -358,15 +422,18 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
             if parsed is None:
                 last_err = LLMError(f"unparseable JSON: {str(text)[:160]}")
                 continue  # corrective retry
-            return parsed
+            return _apply_repair(parsed, repair)
         return text
     raise LLMError(f"complete() exhausted {config.LLM_MAX_RETRIES} attempts: {last_err}")
 
 
 def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
-                  temperature=None, top_p=None, reasoning_effort=None, default=None):
+                  temperature=None, top_p=None, reasoning_effort=None, default=None,
+                  small=False, repair=None):
     """complete() that swallows LLMError and returns `default` — for non-critical
-    stages where degrading gracefully beats crashing the whole investigation."""
+    stages where degrading gracefully beats crashing the whole investigation.
+
+    `small=`/`repair=` — see `complete()`; passed straight through."""
     try:
         # Thinking models (kimi) stream nothing in blocking mode until COMPLETE — the
         # generic 30s read timeout guaranteed this fallback failed exactly when it was
@@ -375,7 +442,8 @@ def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
         _to = config.KIMI_FALLBACK_TIMEOUT if _is_kimi(model) else None
         return complete(user, model=model, system=system, json_mode=json_mode,
                         max_tokens=max_tokens, temperature=temperature, top_p=top_p,
-                        reasoning_effort=reasoning_effort, timeout=_to)
+                        reasoning_effort=reasoning_effort, timeout=_to,
+                        small=small, repair=repair)
     except LLMError as e:
         print(f"[llm] stream+fallback exhausted for {model}: {e}", flush=True)
         return default
@@ -384,13 +452,18 @@ def complete_safe(user, *, model, system=None, json_mode=False, max_tokens=None,
 # ── streaming completion (gpt-oss) — streams reasoning_content + content ─────────
 def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=None,
                     temperature=None, top_p=None, reasoning_effort=None,
-                    on_reasoning=None, on_content=None, default=None):
+                    on_reasoning=None, on_content=None, default=None,
+                    small=False, repair=None):
     """Streaming chat completion. NON-JURY models stream through the product fallback chain
     (`brain.llm_core.stream_llm_with_fallback`); Mistral jury models keep their dedicated path.
     Calls on_reasoning(delta) / on_content(delta) as tokens arrive; returns the final answer
     text (parsed if json_mode). On any stream failure the wrapper falls back to the next model
     in the chain BEFORE any content byte is emitted, and to the blocking complete() only when
-    the whole chain streams empty."""
+    the whole chain streams empty.
+
+    `small=True` routes to the cheap ministral-3b lane (see `complete()` / `_route_small`);
+    `repair=` tolerant-JSON callback applied to a successful json_mode parse."""
+    model, max_tokens = _route_small(model, max_tokens, small)
     messages = _messages(user, system)
     if not _is_mistral_jury(model):
         try:
@@ -415,16 +488,16 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
         if text.strip():
             if json_mode:
                 p = parse_json(text)
-                return p if p is not None else default
+                return _apply_repair(p, repair) if p is not None else default
             return text
         # nothing streamed → one blocking attempt via the chain
         try:
             return complete(user, model=model, system=system, json_mode=json_mode,
                             max_tokens=max_tokens, temperature=temperature, top_p=top_p,
-                            reasoning_effort=reasoning_effort)
+                            reasoning_effort=reasoning_effort, repair=repair)
         except LLMError:
             return default
-    # JURY MISTRAL PATH — unchanged
+    # JURY MISTRAL PATH — unchanged; ALSO the path any `small=True` call lands on.
     for attempt in range(config.LLM_MAX_RETRIES):
         _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         try:
@@ -475,13 +548,13 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
         if text.strip():
             if json_mode:
                 p = parse_json(text)
-                return p if p is not None else default
+                return _apply_repair(p, repair) if p is not None else default
             return text
         # nothing streamed → loop retries, then blocking fallback below
     try:
         return complete(user, model=model, system=system, json_mode=json_mode,
                         max_tokens=max_tokens, temperature=temperature, top_p=top_p,
-                        reasoning_effort=reasoning_effort)
+                        reasoning_effort=reasoning_effort, repair=repair)
     except LLMError:
         return default
 

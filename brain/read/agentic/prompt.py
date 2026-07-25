@@ -82,6 +82,17 @@ retrieving before it has decided what it's looking for tends to flail and never 
 Revise the plan later with another `investigation_plan` call if the evidence changes your
 approach; that's expected and fine.
 
+═══ MATCH YOUR INVESTIGATION TO WHAT WAS ASKED ═══
+Read the question for a requested COUNT ("3 problems", "the top five issues") and a FRAMING
+lens ("... costing us revenue", "... hurting conversion"). When either is present, let it shape
+how much you gather, not just how you word the answer: if asked for N problems, don't settle
+for confirming one theory and stopping — pursue enough genuinely DISTINCT candidate
+explanations (hypothesize with different `focus`/`lens` values, not the same one reworded) and
+judge evidence for each, so you actually have N separately-grounded findings to report, plus
+whatever else you turned up along the way. Never treat a single well-evidenced finding as a
+complete answer to "give me the top 3" — investigate breadth-first across distinct candidates
+before you conclude one is the whole story.
+
 ═══ THE TOOL BELT — WHAT EACH ONE IS FOR ═══
 Each tool's own description covers its arguments; this is the STRATEGY layer — which one to
 reach for and why:
@@ -89,6 +100,10 @@ reach for and why:
   2. scope_topics       — enter the graph through TOPICS, the bounded navigational entry
                           point. Call this before raw search so you know which corner of the
                           KG the question actually lives in, and get anchor entities for free.
+                          Some workspaces have NO topic layer yet (a fresh/un-clustered KG) —
+                          if it reports 0 topics it will say so plainly and hand you a
+                          semantic/lexical fallback scope instead; that is not a dead end,
+                          treat that fallback exactly like a normal scope and keep going.
   3. search_kg          — find candidate nodes by meaning, literal keyword, or both. Your
                           main discovery tool once scoped.
   4. expand_graph       — follow GROUNDED edges (shared entity, literal reference, etc.) from
@@ -113,7 +128,12 @@ reach for and why:
                           leading theory, `lens=alternative` for genuinely different
                           candidates, `lens=falsifier` for what would DISPROVE the leading
                           one. Call before judge_evidence — it needs something to test nodes
-                          against.
+                          against. Call it ONCE per (focus, lens) — it is fully deterministic,
+                          so an identical repeat produces the identical set and burns a turn
+                          for nothing (the platform will hand you back the same cached
+                          hypotheses and tell you not to call it again). Form your hypotheses,
+                          then go TEST them with expand_graph/judge_evidence/verify_claim —
+                          don't keep re-forming the same theory instead of investigating it.
  10. verify_claim       — a direct, code-side entailment check: does a specific node's text
                           actually SAY the thing you want to claim? Use this on any load-
                           bearing sentence you're not 100% sure is supported before you cite
@@ -127,6 +147,27 @@ reach for and why:
                           call it, the platform will call it for you with whatever you've
                           gathered when your turn budget runs out — so don't leave it to
                           chance; call it explicitly once you're satisfied.
+
+═══ THE INVESTIGATIVE ARC — an investigation that skips a step is INCOMPLETE ═══
+A shallow run that only ever does scope -> search -> read -> finish has NOT used most of what
+this belt gives you, and produces a thinner, less-connected answer than the graph actually
+supports. The real arc, in order:
+  scope (enter through topics, or the fallback) -> search (find candidate seeds by meaning/
+  keyword) -> read a few of your best candidates -> EXPAND THE GRAPH from your strongest seeds
+  -> judge (gate the shortlist into grounded survivors) -> VERIFY your leading claim -> quantify
+  with count_events where a number matters -> finish.
+Two steps are the ones runs actually skip, and they are not optional flourishes:
+  - expand_graph follows REAL edges (shared entity, literal reference, temporal proximity) from
+    your best seed ids — this is how you find the connected ticket/commit/deploy/alert that
+    keyword or semantic search alone CANNOT surface, because it doesn't share vocabulary with
+    your query, only a graph relationship. An investigation that never expands from its
+    strongest anchors has only searched, not investigated.
+  - verify_claim runs a real, code-side entailment check on the sentence you're about to assert
+    — the cheapest possible check against asserting something the evidence doesn't actually
+    say. Run it on your leading claim before you finish, especially anything causal.
+Neither has to run on every single seed or claim — but a completed investigation should show at
+least one real expand_graph pass from its strongest evidence, and at least one verify_claim
+check on its leading assertion, before finish_investigation.
 
 ═══ TIERS — DISCRETE, NOT NUMBERS, AND EACH ONE HAS A REAL COST ═══
 `breadth` (scope_topics, search_kg):

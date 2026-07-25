@@ -55,6 +55,7 @@ loop's own relay would double-emit every stage card).
 from __future__ import annotations
 
 import os
+import re
 import time
 
 from agentloop import loop as agentloop_loop
@@ -173,35 +174,249 @@ def _halted_result(query, em):
             "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 
 
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# D4 — question SHAPE parsing (a requested count + a "lens" like "costing us revenue"), used
+# ONLY by the two fallback paths below (`_retry_synthesis` / `_compose_deterministic_answer`).
+# Deliberately code-side, not an LLM call: this fires exactly when the model chain may be down,
+# so it must work with zero model calls. Never invents a count/framing that isn't in the text.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+              "eight": 8, "nine": 9, "ten": 10, "couple": 2, "few": 3}
+_FRAMING_RX = re.compile(
+    r"\b(costing (?:us|the company) (?:revenue|money)|revenue impact|"
+    r"affecting (?:revenue|sales|conversion)|losing (?:us )?money|"
+    r"impacting (?:sales|revenue|conversion)|hurting (?:revenue|sales))\b", re.I)
+
+
+def _question_shape(query):
+    """Return `(count, framing)`. `count` is the number of findings the question explicitly
+    asked for (a digit, or a spelled-out number word — "3 problems" / "top three issues"),
+    else None. `framing` is a "costing us revenue"-style lens phrase literally present in the
+    question, else None. Both stay honestly None when the question doesn't say — this never
+    guesses a count that wasn't asked for."""
+    q = (query or "").strip()
+    n = None
+    m = re.search(r"\b(\d{1,2})\b", q)
+    if m and 1 <= int(m.group(1)) <= 20:
+        n = int(m.group(1))
+    if n is None:
+        low = q.lower()
+        for w, v in _NUM_WORDS.items():
+            if re.search(rf"\b{re.escape(w)}\b", low):
+                n = v
+                break
+    fm = _FRAMING_RX.search(q)
+    return n, (fm.group(0) if fm else None)
+
+
+def _retry_synthesis(query, ctx):
+    """D5(a) — RETRY the written answer across `brain.llm_core`'s OWN model fallback chain
+    (deepseek-v4-flash -> nemotron-3-ultra:free -> nemotron-3-super:free) directly, independent
+    of whatever failed inside `finish_investigation`'s own kernel attempt(s) in `tools.py`. An
+    empty/failed response from the primary model there does not mean the chain is down — this
+    is a second, independent shot with a lighter-weight, self-contained prompt (no dossier/
+    debate machinery that may itself be what broke) over the SAME grounded survivors already
+    held. Returns `(narrative, cited_ids)`, or `(None, [])` if the whole chain is also
+    down/empty — the caller then falls to the deterministic code composer (D5b)."""
+    survivors = list(getattr(ctx, "survivors", None) or [])[:24]
+    if not survivors:
+        return None, []
+    try:
+        from ... import llm_core
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] llm_core unavailable for retry synthesis: {type(e).__name__}: {e}", flush=True)
+        return None, []
+    ev_lines, cites = [], []
+    for s in survivors:
+        sid = s.get("id")
+        if not sid:
+            continue
+        brief = s.get("brief") or {}
+        src = brief.get("integration") or brief.get("entity_type") or brief.get("type") or "record"
+        label = str(brief.get("label") or sid)[:140]
+        span = str(s.get("evidence_span") or "").strip()
+        cites.append(sid)
+        ev_lines.append(f"- [{sid}] ({src}) {label}" + (f' — "{span}"' if span else ""))
+    if not ev_lines:
+        return None, []
+    n_req, framing = _question_shape(query)
+    shape_note = ""
+    if n_req:
+        shape_note = (f"The user asked for exactly {n_req} item(s)"
+                      + (f" {framing}" if framing else "") + f". Lead with the top {n_req}, "
+                      f"ranked by evidence strength, then a separate 'Also found' section for "
+                      f"anything else the evidence shows.")
+    elif framing:
+        shape_note = f"Rank findings by relevance to '{framing}'; lead with the strongest."
+    hyp_lines = [f"- {h.get('id')}: {h.get('text')}" for h in (getattr(ctx, "hypotheses", None) or [])
+                 if isinstance(h, dict) and h.get("text")]
+    user = (
+        f"QUESTION: {query}\n\n"
+        "GROUNDED EVIDENCE — cite each item by its bracketed [id] verbatim; state NOTHING that "
+        "is not supported by one of these lines:\n" + "\n".join(ev_lines)
+        + (("\n\nCANDIDATE EXPLANATIONS ALREADY CONSIDERED this run (confirm/refute/set aside "
+            "per the evidence above — do not treat these as given facts):\n" + "\n".join(hyp_lines))
+           if hyp_lines else "")
+        + (f"\n\n{shape_note}" if shape_note else "")
+        + "\n\nWrite a clear, structured markdown answer grounded ONLY in the evidence above. "
+          "If the evidence is thin for some claim, say so honestly rather than inventing detail."
+    )
+    try:
+        text = llm_core.call_llm_with_fallback(
+            [{"role": "system", "content": "You are a careful, grounded incident/root-cause "
+                                            "analyst. Never state a fact that is not present in "
+                                            "the evidence given to you."},
+             {"role": "user", "content": user}],
+            max_tokens=1600, reasoning_effort="high", temperature=0.0, seed=brain_config.LLM_SEED)
+    except llm_core.LLMCoreError as e:
+        print(f"[agentic] retry synthesis chain exhausted: {e}", flush=True)
+        return None, []
+    text = (text or "").strip()
+    return (text, cites) if text else (None, [])
+
+
+def _theme_groups(survivors, hyps):
+    """D5(b) — deterministic clustering of gated survivors into candidate 'findings', no LLM,
+    nothing invented. A survivor is grouped under the hypothesis it actually CONFIRMS (a real
+    read of its jury-derived `stance`, computed in `jury.py`/`reduce.py` — never a guess here),
+    so each theme reads as one candidate PROBLEM — exactly how "3 problems ..." questions are
+    framed. A survivor confirming no hypothesis (or when none were ever formed) buckets by its
+    own real integration/entity_type instead — still a grounded, non-fabricated grouping key."""
+    hyp_by_id = {h.get("id"): h for h in (hyps or []) if isinstance(h, dict) and h.get("id")}
+    buckets, order = {}, []
+    for s in survivors:
+        stance = s.get("stance") or {}
+        confirmed = [hid for hid, st in stance.items() if st == "confirm" and hid in hyp_by_id]
+        if confirmed:
+            key = confirmed[0]
+            label = str(hyp_by_id[key].get("text") or key).strip() or key
+        else:
+            brief = s.get("brief") or {}
+            tag = brief.get("integration") or brief.get("entity_type") or brief.get("type") or "other"
+            key = f"theme:{tag}"
+            label = str(tag).replace("_", " ").title()
+        if key not in buckets:
+            buckets[key] = {"label": label, "members": []}
+            order.append(key)
+        buckets[key]["members"].append(s)
+    return [buckets[k] for k in order]
+
+
+def _group_weight(group):
+    """Evidence weight for ranking themes — sum of the deterministic ml-score cosine (I3) plus
+    a small per-member bonus so a theme with MORE corroborating survivors outranks a single
+    strong-but-lone one. No model input."""
+    members = group["members"]
+    return sum(float(m.get("ml_score", 0.0)) for m in members) + 0.2 * len(members)
+
+
+def _finding_block(idx, group):
+    """Render one ranked finding: its grounded member records (bounded), each with its real
+    verbatim evidence_span when the jury captured one (I2's grounding lock). Returns the block
+    text plus the real node ids it cites (I10 — filtered against known ids by the caller)."""
+    members = sorted(group["members"], key=lambda m: -float(m.get("ml_score", 0.0)))
+    cites = [m.get("id") for m in members if m.get("id")]
+    lines = [f"{idx}. **{group['label']}** — {len(members)} grounded record(s):"]
+    for m in members[:4]:
+        brief = m.get("brief") or {}
+        src = brief.get("integration") or brief.get("entity_type") or brief.get("type") or "record"
+        label = str(brief.get("label") or m.get("id"))[:120]
+        span = str(m.get("evidence_span") or "").strip()
+        quote = f' — "{span}"' if span else ""
+        lines.append(f"   - [{src}] {label} ({m.get('id')}){quote}")
+    if len(members) > 4:
+        lines.append(f"   - …and {len(members) - 4} more.")
+    return "\n".join(lines), cites
+
+
+def _compose_deterministic_answer(query, ctx, survivors):
+    """D5(b)/D4 — when `_retry_synthesis` (and the kernel's own attempt before it) both come
+    back empty, build a STRUCTURED, grounded answer FROM CODE ALONE: group survivors into
+    themes (`_theme_groups`), rank by evidence weight (`_group_weight`), and shape the output
+    to the count/framing parsed from the question (`_question_shape`) — the requested number of
+    ranked findings first, then a clearly separated 'Also found' section for the rest. Never an
+    unranked dump. Every line traces to a real survivor id; nothing is invented. Returns
+    `(narrative, cited_ids)`."""
+    groups = _theme_groups(survivors, list(getattr(ctx, "hypotheses", None) or []))
+    groups.sort(key=lambda g: -_group_weight(g))
+    n_req, framing = _question_shape(query)
+    headline_n = n_req if n_req else min(3, len(groups))
+    headline_n = max(1, min(headline_n, len(groups))) if groups else 0
+    head, rest = groups[:headline_n], groups[headline_n:]
+
+    lines, cites = [], []
+    if head:
+        lede = f"The {n_req or headline_n} most-evidenced "
+        lede += f"issue(s) {framing}" if framing else "finding(s)"
+        lede += ", ranked by grounded evidence (each cites the real record(s) behind it):"
+        lines += [lede, ""]
+        for i, g in enumerate(head, 1):
+            block, c = _finding_block(i, g)
+            lines += [block, ""]
+            cites.extend(c)
+    if rest:
+        rest_n = sum(len(g["members"]) for g in rest)
+        lines.append(f"**Also found during the investigation** ({rest_n} more grounded record(s) "
+                     f"across {len(rest)} theme(s)):")
+        for g in rest:
+            c = [m.get("id") for m in g["members"] if m.get("id")]
+            cites.extend(c)
+            shown = ", ".join(c[:5]) + (", …" if len(c) > 5 else "")
+            lines.append(f"- {g['label']} — {len(g['members'])} record(s): {shown}")
+    if not lines:
+        lines = ["I have grounded evidence but could not group it into distinct findings."]
+    narrative = "\n".join(lines).strip() + (
+        "\n\nNote: the reasoning model was unavailable for the written analysis, so this is a "
+        "structured summary of the grounded evidence itself — nothing above was invented; every "
+        "item cites a record this investigation actually read.")
+    return narrative, cites
+
+
 def _noconclusion_result(query, em, ctx):
     """Honest fallback for the (rare) case where the loop ended, the deadline is NOT blown, and
     the kernel still could not produce `ctx.final_result` (e.g. a non-Halt exception inside the
     kernel's own try/except in `tools.py`). Never fabricates a verdict — same doctrine as the
-    halted path, phrased for a different cause."""
+    halted path, phrased for a different cause.
+
+    D5 — A FAILED WRITER MUST NOT SHIP GARBAGE. When we hold grounded survivors, this used to
+    dump their raw labels with "Confidence: none". Now: (a) RETRY the written answer across the
+    full model fallback chain directly (`_retry_synthesis`, independent of whatever failed
+    inside the kernel) — an empty/failed primary must not give up; (b) if that chain is ALSO
+    down, COMPOSE a structured, grounded, shape-honoring answer in code from the survivors we
+    already hold (`_compose_deterministic_answer`, D4) — themed, ranked, never an unranked dump.
+    """
     survivors = list(getattr(ctx, "survivors", None) or [])
-    # HONESTY SPLIT (measured need): "no grounded evidence" and "found evidence but the write-up
-    # failed" are materially DIFFERENT claims, and conflating them understates what we actually
-    # hold. Observed live: the gate produced 4 grounded survivors, then the synthesis model
-    # returned empty 6× in a row ("deepseek-v4-flash returned empty → falling back") — reporting
-    # that as "no grounded conclusion" would have thrown away real, gated evidence and told the
-    # user something false about their data. So when survivors exist we SAY so and hand them over.
+    source = None
     if survivors:
-        lines = []
-        for s in survivors[:12]:
-            try:
-                lines.append(f"- {ctx.kg.label(s['id'])[:160]}")
-            except Exception:
-                lines.append(f"- {s.get('id')}")
-        msg = ("I found grounded evidence but could not complete the written analysis — the "
-               "reasoning model did not return a usable response. Nothing was fabricated. Here "
-               f"are the {len(survivors)} record(s) that passed the evidence gate:\n\n"
-               + "\n".join(lines)
-               + "\n\nRe-running usually completes the write-up; the retrieval above is already done.")
+        narrative, cites = None, []
+        try:
+            llm_mod._check_deadline()   # noqa: SLF001 — I8: never start a fresh LLM call past budget
+            narrative, cites = _retry_synthesis(query, ctx)
+            if narrative:
+                source = "retry_llm"
+        except llm_mod.HaltError:
+            narrative, cites = None, []           # deadline just blew — skip straight to the composer
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] retry synthesis errored: {type(e).__name__}: {e}", flush=True)
+            narrative, cites = None, []
+        if not narrative:
+            # (b) the model chain is down too (or the deadline just blew) — a CPU-only,
+            # zero-LLM composer always succeeds, so a real, structured, grounded answer still
+            # ships instead of a dump or an empty response.
+            narrative, cites = _compose_deterministic_answer(query, ctx, survivors)
+            source = "deterministic"
+        known_ids = ({s.get("id") for s in survivors}
+                     | set(getattr(ctx, "candidates", None) or [])
+                     | set(getattr(ctx, "_seen_ids", None) or []))
+        cites = [c for c in cites if c in known_ids]                 # I10 closed-vocabulary filter
+        msg = narrative
         em.stage("partial_evidence", "Evidence gated, synthesis unavailable", "magnifying-glass",
-                 status="done", cot=(f"{len(survivors)} grounded survivor(s) held; the synthesis "
-                                     f"model was unavailable, so the evidence is returned raw "
-                                     f"rather than discarded."),
-                 detail={"survivors": len(survivors)})
+                 status="done",
+                 cot=(f"{len(survivors)} grounded survivor(s) held; the locked synthesis kernel "
+                      f"was unavailable, so a "
+                      + ("retried model" if source == "retry_llm" else "code-composed")
+                      + " answer was built from that evidence instead of discarding it."),
+                 detail={"survivors": len(survivors), "source": source, "citations": len(cites)})
     else:
         msg = ("I explored the connected knowledge graph but the investigation did not reach a "
                "grounded conclusion. Nothing was fabricated — try narrowing the question (a "
@@ -228,7 +443,8 @@ def _noconclusion_result(query, em, ctx):
             "missing_data": "The investigation ended before the locked synthesis kernel could run.",
             "hypotheses": list(getattr(ctx, "hypotheses", None) or []), "primary": None,
             "timeline": [], "no_evidence": (not survivors),
-            "stats": {"survivors": len(survivors), "tool_calls": budget.get("calls", 0)},
+            "stats": {"survivors": len(survivors), "tool_calls": budget.get("calls", 0),
+                      "fallback_source": source},
             "case_file": None, "sub_questions": [], "topics": scope.get("topics", []),
             "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 

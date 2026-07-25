@@ -143,7 +143,15 @@ DEDUP_EXTERNAL_ID_IDENTITY = os.environ.get("BRAIN_DEDUP_EXTERNAL_ID_IDENTITY", 
 # ── Stage 2.T · Lane T extraction (GLiNER2 NER + schema-guided RE) ─────────────
 GLINER_MODEL = os.environ.get("BRAIN_GLINER_MODEL", "fastino/gliner2-base-v1")
 GLINER_DEVICE = os.environ.get("BRAIN_GLINER_DEVICE", "auto")  # auto -> MPS/CUDA/CPU (~2× CPU)
-GLINER_BATCH = int(os.environ.get("BRAIN_GLINER_BATCH", "64"))  # batched NER+RE inference (PERF: 32->64 better MPS saturation, same outputs)
+GLINER_BATCH = int(os.environ.get("BRAIN_GLINER_BATCH", "64"))  # outer Python chunk size
+# The MODEL-level batch. Until 2026-07-25 this was never passed at all, so gliner2 used its own
+# default of 8 no matter what GLINER_BATCH said (the old comment here claimed "32->64 better MPS
+# saturation" — an effect that could not have occurred). MEASURED interleaved A/B on 24 real
+# signals: model batch 8 vs 64 is within noise (medians 1.40s vs 1.34s, 64 won 1/3 pairs),
+# because normalized_text averages 89 chars and there is little padding to amortize. Kept
+# moderate rather than maximal: on the CPU-only production box a large batch of one long text
+# inflates the padded matrix and the memory spike for no measured gain.
+GLINER_MODEL_BATCH = int(os.environ.get("BRAIN_GLINER_MODEL_BATCH", "16"))
 GLINER_MAX_CHARS = 2000      # truncate very long text before extraction
 NER_THRESHOLD = 0.5
 RE_THRESHOLD = 0.5
@@ -536,6 +544,23 @@ SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          #
 # all route through the chain). Overridable via READ_FINAL_MODEL if needed.
 FINAL_MODEL       = os.environ.get("READ_FINAL_MODEL", GPTOSS_MODEL)
 KIMI_MAX_TOKENS   = int(os.environ.get("READ_KIMI_MAX_TOKENS", "32768"))        # kimi completion cap (probed: NVIDIA accepts 32k+; 16k starved the answer — thinking ate ~all of it → truncated prose → fallback)
+
+# ── D6: cheap-lane routing for SHORT/STRUCTURED calls (opt-in per call site) ───
+# The jury (JURY_MODEL) already proved ministral-3b is fine for short, structured,
+# categorical work at temp=0. This generalizes that lane to OTHER call sites that are
+# genuinely small+structured — classification / ranking / dedup / menu-locked or
+# closed-option JSON picks — so the big reasoning chain (GPTOSS_MODEL → llm_core's
+# deepseek/Nemotron fallback chain) is reserved for real hypothesize/debate/synthesize
+# work, per the §11 COST PRINCIPLE ("cheap encoders on the bulk, LLM only on the hard
+# ~5%"). STRICTLY OPT-IN: nothing routes here unless a call site passes
+# `llm.complete(..., small=True)` (or complete_safe/complete_stream) — every existing
+# caller that never sets `small=` is 100% unaffected. READ_SMALL_CALLS=0 is a global
+# kill switch: `small=True` then silently falls back to the caller's own `model=`
+# (behaves as if `small` were never passed) — for instantly disabling the lane on a
+# call site that turns out to need real reasoning, without touching that call site.
+SMALL_MODEL          = os.environ.get("READ_SMALL_MODEL", JURY_MODEL)          # ministral-3b-2512 — same Mistral key pool + AIMD-free round-robin as the jury's complete() path
+SMALL_CALLS_ENABLED  = os.environ.get("READ_SMALL_CALLS", "1") not in ("0", "false", "False")
+SMALL_MAX_TOKENS     = int(os.environ.get("READ_SMALL_MAX_TOKENS", "512"))     # short structured JSON/enum output only — NOT for prose/synthesis
 
 # ── LLM determinism (the consistency lock the user demanded) ───────────────────
 # temperature=0 + a FIXED random_seed on EVERY call → same input → same output.

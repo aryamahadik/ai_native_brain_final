@@ -1582,7 +1582,12 @@ would have thrown the gain away.
 **⑦ MODEL STAGES + THE CPU PORT.** `extractor.py` never forwarded `batch_size` to
 `batch_extract_entities/relations`, whose library default is **8** — so `GLINER_BATCH=64` (and its
 comment claiming an MPS-saturation win) controlled only an outer Python slice and **the effect described
-in that comment cannot have occurred**. Fixed, plus **length bucketing** in both `extractor` and
+in that comment cannot have occurred**. Fixed via a new `GLINER_MODEL_BATCH` (16). ⚠️ **HONEST
+MEASUREMENT — the expected speedup is NOT real here:** interleaved A/B on 24 real signals gave model
+batch 8 vs 64 at medians 1.40s vs 1.34s with 64 winning only 1/3 pairs, i.e. within noise, because
+`normalized_text` averages **89 chars** and there is almost no padding to amortize. So the fix makes
+the knob mean what it says (and bounds the padded matrix on the CPU-only box) — it is NOT a speedup;
+do not quote one. Plus **length bucketing** in both `extractor` and
 `verifier` (a transformer batch pads to its longest member; neither gliner2 nor `transformers.pipeline`
 sorts — only sentence-transformers does). Batch composition never changes a per-item result, and order is
 restored via the index that already rides along; measured padding-noise on the NLI path is 5e-4 with

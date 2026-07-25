@@ -90,10 +90,21 @@ def extract_many(texts, batch_size=None):
         sub = [t for _, t in chunk]
         try:
             # batch_size MUST be forwarded: gliner2's own default is 8, so GLINER_BATCH only
-            # ever controlled this outer Python slice — the model still ran 8 at a time.
-            ners = m.batch_extract_entities(sub, ET, batch_size=len(sub),
+            # ever controlled this outer Python slice — the model still ran 8 at a time, and
+            # the config comment claiming "32->64 better MPS saturation" described an effect
+            # that could not have occurred.
+            #
+            # HONEST MEASUREMENT (interleaved A/B, 24 real signals, min-of-3): model batch 8 =
+            # 1.30s vs 64 = 1.12s min, medians 1.40s vs 1.34s, and 64 won only 1/3 pairs. So on
+            # THIS corpus batch size is ~NEUTRAL — our normalized_text averages 89 chars, which
+            # leaves almost nothing to amortize. Forwarding it is therefore about making the
+            # knob mean what it says (and about CPU memory safety), NOT about a speedup; do not
+            # expect one. Capped by GLINER_MODEL_BATCH because a big batch of a LONG text
+            # inflates the padded matrix, which matters on the CPU-only production box.
+            mbs = max(1, min(len(sub), int(getattr(config, "GLINER_MODEL_BATCH", 16))))
+            ners = m.batch_extract_entities(sub, ET, batch_size=mbs,
                                             threshold=config.NER_THRESHOLD)
-            rels = m.batch_extract_relations(sub, RT, batch_size=len(sub),
+            rels = m.batch_extract_relations(sub, RT, batch_size=mbs,
                                              threshold=config.RE_THRESHOLD)
         except Exception:                          # batch API hiccup -> per-text fallback
             ners = [m.extract_entities(t, ET, threshold=config.NER_THRESHOLD) for t in sub]

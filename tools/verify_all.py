@@ -154,6 +154,33 @@ def gate_vecio():
     return ok, "\n".join(f"    {'OK ' if c else 'BAD'}  {n}" for n, c in checks)
 
 
+def gate_index_staleness():
+    """An indexed WHERE must return the same count as a full scan.
+
+    This repo has been bitten before: a STALE ArcadeDB index on kg_nodes made `WHERE` counts wrong
+    on the INDEXED columns only (fixed by DROP+CREATE). Since this work added three indexes to
+    kg_edges and then BACKFILLED the columns they cover, that is exactly the create-then-mutate
+    pattern that can go stale — so it is checked, not assumed.
+    """
+    from brain import arcade
+    lines, ok = [], True
+    scan = {r.get("edge_type"): r.get("c") for r in
+            arcade.query("SELECT edge_type, count(*) as c FROM kg_edges GROUP BY edge_type")}
+    if not scan:
+        return True, "    (no kg_edges in this database — skipped)"
+    for et, n in sorted(scan.items(), key=lambda kv: -(kv[1] or 0))[:4]:
+        idx = arcade.count("SELECT count(*) as c FROM kg_edges WHERE edge_type = :e", {"e": et})
+        good = (idx == n); ok &= good
+        lines.append(f"    {'OK ' if good else 'STALE'}  edge_type={str(et):<16} "
+                     f"indexed {idx:>6}  scan {n:>6}")
+    tot = arcade.count("SELECT count(*) as c FROM kg_edges")
+    nn = arcade.count("SELECT count(*) as c FROM kg_edges WHERE from_node_id IS NOT NULL")
+    ok &= (nn == tot)
+    lines.append(f"    {'OK ' if nn == tot else 'GAP'}  from_node_id populated {nn}/{tot}"
+                 + ("" if nn == tot else "   -> run tools.backfill_edge_endpoints"))
+    return ok, "\n".join(lines)
+
+
 def gate_nli_encoding():
     """The grounding gate must use PAIR encoding, and discriminate real from fake."""
     from brain import verifier
@@ -187,6 +214,7 @@ def main():
         ("_normalize_vec numpy == python", gate_normalize_vec),
         ("_VecIndex matmul == dot loop", gate_vecindex),
         ("vector codec dual-format round-trip", gate_vecio),
+        ("indexes not stale (indexed == scan)", gate_index_staleness),
     ]
     results = []
     for name, fn in inline:

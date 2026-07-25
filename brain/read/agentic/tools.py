@@ -144,6 +144,7 @@ class AgentCtx:
         self.onset = None                 # causal.detect_onset(...) receipt, set by `timeline`
         self.ranked_causes = []           # causal.rank_candidate_causes(...) output, set by `hypothesize`
         self._join_health_cache = None    # task 2: computed at most once per run (see _join_health)
+        self._hyp_cache = {}              # D3: (focus, lens) -> (hyps, lines, cause_block, detail)
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -505,26 +506,91 @@ def register_all(ctx):
         ctx.scope = sc
         ctx.query_emb = sc.get("query_emb")
         ctx.kg.query_vec = ctx.query_emb
+        sc.setdefault("anchors", {"entities": [], "signals": []})
+
+        # D1 — SCOPE MUST NEVER COLLAPSE. A KG with no usable topic layer (0 topics — e.g. no
+        # stage-4 topic nodes at all) or a topic that entered with 0 member signals must not
+        # silently hand downstream tools an empty scope. Fall back, in order: (a) a direct
+        # semantic search over signal nodes, (b) lexical, if the embedder is unavailable.
+        # Topics may legitimately stay [] — only scope_signal_ids/anchors are seeded from the
+        # fallback — and this is stated PLAINLY in both the cot and the result string so the
+        # model knows the KG is topic-less rather than the question being out of scope.
+        fallback_note, fb_mode = "", None
+        scope_sigs = set(sc.get("scope_signal_ids") or [])
+        topic_layer_missing = (len(sc.get("topics") or []) == 0) or not scope_sigs
+        if topic_layer_missing:
+            fb_ranked = []
+            try:
+                if ctx.query_emb is not None:
+                    fb_ranked = ctx.store.semantic(ctx.query_emb, k=breadth["top_k"], node_type="signal")
+                    if fb_ranked:
+                        fb_mode = "semantic"
+            except Exception:                                     # noqa: BLE001
+                fb_ranked = []
+            if not fb_ranked:
+                try:
+                    fb_ranked = ctx.store.lexical(_TOKEN_RX.findall(query)[:6], k=breadth["top_k"],
+                                                  node_type="signal")
+                    if fb_ranked:
+                        fb_mode = "lexical"
+                except Exception:                                 # noqa: BLE001
+                    fb_ranked = []
+            fb_ids = [nid for nid, _ in fb_ranked]
+            if fb_ids:
+                scope_sigs.update(fb_ids)
+                sc["scope_signal_ids"] = scope_sigs
+                for nid, s in fb_ranked:
+                    ctx.candidates[nid] = {"source": f"scope_fallback_{fb_mode}", "score": float(s)}
+                if not sc["anchors"].get("signals"):
+                    cap = fb_ids[:breadth["top_anchors"]]
+                    try:
+                        fb_rows = ctx.store.fetch_nodes(cap)
+                    except Exception:                              # noqa: BLE001
+                        fb_rows = [{} for _ in cap]
+                    score_of = dict(fb_ranked)
+                    sc["anchors"]["signals"] = [
+                        {"id": nid, "label": (row or {}).get("label") or nid,
+                         "cosine": round(float(score_of.get(nid, 0.0)), 3)}
+                        for nid, row in zip(cap, fb_rows)
+                    ]
+                fallback_note = (
+                    f"\nNOTE — this KG has no usable topic layer for this query (0 topics or 0 "
+                    f"in-scope signals from topic membership). Seeded scope directly via a "
+                    f"{fb_mode} search over signal nodes instead ({len(fb_ids)} signal(s)) — "
+                    f"proceed with search_kg/expand_graph as normal; the topic layer is just "
+                    f"missing here, not the underlying data.")
+            else:
+                fallback_note = (
+                    "\nNOTE — this KG has no usable topic layer for this query, AND the "
+                    "semantic/lexical fallback also returned nothing. Scope is genuinely thin "
+                    "here — proceed with search_kg using a broader or differently-worded query.")
+        sc["topic_layer_missing"] = topic_layer_missing
+
         new_ids = ({t["id"] for t in sc.get("topics", [])}
                    | {e["id"] for e in sc["anchors"]["entities"]}
-                   | {s["id"] for s in sc["anchors"]["signals"]})
+                   | {s["id"] for s in sc["anchors"]["signals"]}
+                   | scope_sigs)
         _n, _note = _novelty_note(ctx, sorted(new_ids))
         topic_lines = [f"{t['id']} \"{t['label']}\" cos={t['cosine']}" for t in sc.get("topics", [])][:8]
         anchor_lines = [f"{e['id']} \"{e['label']}\"" for e in sc["anchors"]["entities"]][:8]
         detail = {"breadth": tier_name or "normal", "topics": len(sc.get("topics", [])),
-                  "scope_signals": len(sc.get("scope_signal_ids") or []),
+                  "scope_signals": len(scope_sigs),
                   "anchor_entities": len(sc["anchors"]["entities"]),
-                  "anchor_signals": len(sc["anchors"]["signals"])}
-        yield _stage(ctx, "scope_topics", "Scoped topics", "funnel", "done",
-                    cot=f"Entered {len(sc.get('topics', []))} topic(s) covering "
-                        f"{len(sc.get('scope_signal_ids') or [])} in-scope signal(s).", detail=detail)
+                  "anchor_signals": len(sc["anchors"]["signals"]),
+                  "topic_layer_missing": topic_layer_missing, "fallback_mode": fb_mode}
+        cot = (f"Entered {len(sc.get('topics', []))} topic(s) covering {len(scope_sigs)} "
+               f"in-scope signal(s).")
+        if topic_layer_missing:
+            cot += (f" No topic layer here — seeded via {fb_mode} search instead."
+                    if fb_mode else " No topic layer here, and the fallback search found nothing.")
+        yield _stage(ctx, "scope_topics", "Scoped topics", "funnel", "done", cot=cot, detail=detail)
         result = (f"Entered {len(sc.get('topics', []))} topic(s) (breadth={tier_name or 'normal'}), "
-                  f"scope={len(sc.get('scope_signal_ids') or [])} signals, "
+                  f"scope={len(scope_sigs)} signals, "
                   f"{len(sc['anchors']['entities'])} anchor entities, "
                   f"{len(sc['anchors']['signals'])} anchor signals.\n"
                   "Topics: " + ("; ".join(topic_lines) or "(none above floor)") + "\n"
                   "Anchor entities: " + ("; ".join(anchor_lines) or "(none)"))
-        yield ("__result__", (result + _note)[:3000])
+        yield ("__result__", (result + fallback_note + _note)[:3500])
 
     # ── 3. search_kg ────────────────────────────────────────────────────────────────────
     _NODE_TYPE_MAP = {"topic": ("topic", "umbrella")}
@@ -587,9 +653,12 @@ def register_all(ctx):
         yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "search", "done",
                     cot=f"{mode} search for '{query[:60]}' returned {len(ids)} candidate(s), "
                         f"{new_n} new.", detail=detail)
+        tip = ("\nTip: seed expand_graph with a few of the strongest id(s) above to reach "
+               "records CONNECTED to them (via REFERENCES/SHARED_ENTITY/etc.) that this search "
+               "alone can't surface." if ids else "")
         result = (f"{len(ids)} candidate(s) found ({mode}, breadth={tier_name or 'normal'}), "
                   f"showing top {cap}:\n" + ("\n".join(lines) or "(none)"))
-        yield ("__result__", (result + note)[:4000])
+        yield ("__result__", (result + tip + note)[:4000])
 
     # ── 4. expand_graph ─────────────────────────────────────────────────────────────────
     def _h_expand_graph(args, trace):
@@ -774,7 +843,10 @@ def register_all(ctx):
                   f"this low limits confidence downstream.\n"
                   "Survivors:\n" + ("\n".join(surv_lines) or "(none)")
                   + "\nDropped:\n" + ("\n".join(drop_lines[:20]) or "(none)")
-                  + cap_note)
+                  + cap_note
+                  + ("\nTip: before finish_investigation, verify_claim your leading root-cause "
+                     "claim against the strongest survivor(s) above — a code-side NLI check, "
+                     "not a self-report." if new_survivors else ""))
         yield ("__result__", result[:6500])
 
     # ── 7. timeline ─────────────────────────────────────────────────────────────────────
@@ -912,10 +984,31 @@ def register_all(ctx):
         if lens not in ("causal", "alternative", "falsifier"):
             lens = "causal"
         n = args.get("n")
+        cache_key = (focus, lens)
         yield {"type": "step", "step": {"kind": "sparkle", "title": "Forming hypotheses",
                                         "detail": f"lens={lens}"}}
         if not focus:
             yield ("__result__", "[TOOL ERROR] hypothesize requires a focus.")
+            return
+        # D3 — STOP REPEAT THRASH: an identical (focus, lens) call is fully deterministic (I4)
+        # so a repeat would recompute byte-identical output — a measured failure mode (4
+        # identical calls in one live run). Cache on ctx and, on a repeat, return the SAME
+        # hypotheses instantly with a plain instruction not to call it again.
+        cached = ctx._hyp_cache.get(cache_key)
+        if cached is not None:
+            hyps_c, lines_c, cause_block_c, detail_c = cached
+            ctx.hypotheses = hyps_c
+            lines_show = lines_c[:n] if isinstance(n, int) and n > 0 else lines_c
+            yield _stage(ctx, "hypothesize", "Hypotheses already formed", "sparkle", "done",
+                        cot=(f"Already formed {len(hyps_c)} {lens} hypothesis(es) for this focus "
+                             f"— returning the cached set unchanged (deterministic, I4). Do NOT "
+                             f"call hypothesize again with the same focus/lens; move to "
+                             f"expand_graph/judge_evidence/verify_claim instead."),
+                        detail={**detail_c, "cached": True})
+            yield ("__result__",
+                   "Already formed — reusing the cached hypotheses for this focus/lens (do NOT "
+                   "call hypothesize again with the same focus/lens; proceed to expand_graph/"
+                   "judge_evidence/verify_claim):\n" + "\n".join(lines_show) + cause_block_c)
             return
         err = _deadline_error()
         if err:
@@ -978,6 +1071,7 @@ def register_all(ctx):
             print(f"[agentic] candidate-cause ranking failed: {type(e).__name__}: {e}", flush=True)
 
         detail = {"lens": lens, "count": len(hyps), "kg_signature": ctx.kg_signature, **cause_detail}
+        ctx._hyp_cache[cache_key] = (hyps, lines, cause_block, detail)
         yield _stage(ctx, "hypothesize", "Formed hypotheses", "sparkle", "done",
                     cot=(f"Formed {len(hyps)} {lens} hypothesis(es), cached on this KG state so a "
                          f"re-run reproduces the same set."
@@ -1242,11 +1336,14 @@ def register_all(ctx):
 
     registry.register(
         "expand_graph",
-        description=("Expand outward from seed node ids via Personalized PageRank over the "
-                     "grounded graph edges (REFERENCES/SHARED_ENTITY/etc.) — finds nodes "
-                     "structurally connected to your seeds, ranked by PPR mass. `depth` "
-                     "controls how far the spread reaches. Use after scope_topics/search_kg "
-                     "to follow the evidence trail from strong anchors."),
+        description=("Exact Personalized PageRank over the REAL graph edges (REFERENCES/"
+                     "SHARED_ENTITY/etc.) — finds records CONNECTED to your seeds that "
+                     "keyword/semantic search alone CANNOT reach (e.g. the deploy that "
+                     "references a ticket id, or the ticket sharing an entity/version with "
+                     "your seed). USE THIS after you have 3-10 good seed ids from search_kg or "
+                     "scope_topics' anchors, to follow the evidence trail outward before "
+                     "judging — do not stop at one search_kg call if the graph can reach "
+                     "further. `depth` controls how far the spread travels."),
         parameters={"type": "object",
                     "properties": {
                         "seed_ids": {"type": "array", "items": {"type": "string"}},
@@ -1308,10 +1405,14 @@ def register_all(ctx):
 
     registry.register(
         "count_events",
-        description=("A grounded, receipt-carrying count (or grouped breakdown) of records "
-                     "matching exact filters — server-side SQL, not an LLM guess. Returns the "
-                     "exact number plus the filter recipe used to produce it. Sample records "
-                     "first (read_records) to learn real field names before filtering."),
+        description=("Use this for ANY NUMBER you intend to state in your answer — 'how many', "
+                     "'what fraction', 'X vs Y', a rate, a comparison. A grounded, "
+                     "receipt-carrying exact count (or grouped breakdown) of records matching "
+                     "filters, computed server-side SQL — NEVER eyeball-count or estimate from "
+                     "search_kg/read_records results yourself, that is not a real count. "
+                     "Returns the exact number plus the filter recipe used to produce it. "
+                     "Sample records first (read_records) to learn real field names before "
+                     "filtering."),
         parameters={"type": "object",
                     "properties": {
                         "filters": {"type": "object",
@@ -1344,10 +1445,13 @@ def register_all(ctx):
 
     registry.register(
         "verify_claim",
-        description=("The NLI grounding check, exposed directly: does the text of the given "
-                     "nodes actually ENTAIL your claim? A code-side deterministic check "
-                     "(never an LLM self-report) — returns the best-supporting node, its "
-                     "entailment score, and whether it clears the grounding threshold."),
+        description=("DeBERTa-NLI entailment — check a claim you are about to assert AGAINST "
+                     "specific records BEFORE you commit to it, e.g. right before "
+                     "finish_investigation or before stating a root-cause sentence. A code-side "
+                     "deterministic check (never an LLM self-report): does the text of the "
+                     "given nodes actually ENTAIL your claim? Returns the best-supporting node, "
+                     "its entailment score, and whether it clears the grounding threshold — use "
+                     "this to catch an unsupported leap before it ships."),
         parameters={"type": "object",
                     "properties": {"claim": {"type": "string"},
                                    "node_ids": {"type": "array", "items": {"type": "string"}}},
