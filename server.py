@@ -101,7 +101,7 @@ BRAIN_LOG = "/tmp/atmos_brain_run.log"
 # same argv (positional query, --context-file, --pretty) and emit the same NDJSON event shape
 # (agentic/controller.py imports investigate_all.Emitter verbatim) — see brain/read/agentic/run.py's
 # module docstring, which documents this as an intentional drop-in contract.
-INVESTIGATOR_V3 = os.environ.get("INVESTIGATOR_V3", "0") == "1"
+INVESTIGATOR_V3 = os.environ.get("INVESTIGATOR_V3", "1") == "1"
 
 
 def _investigator_module():

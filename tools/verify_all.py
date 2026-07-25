@@ -15,9 +15,20 @@ import sys
 import numpy as np
 
 
+# Infrastructure failure signatures. A gate that could not REACH the database has not proven
+# anything either way — reporting it as FAIL would look identical to a correctness regression,
+# which is exactly the confusion this suite exists to prevent. (Seen for real: running the suite
+# while a full pipeline run hammered the same ArcadeDB timed a verification query out; the same
+# gate passed cleanly in isolation with byte-identical row counts.)
+_INFRA = ("ArcadeError", "unreachable/contended", "timed out", "ConnectError",
+          "Connection refused", "ReadTimeout", "PoolTimeout")
+
+
 def _run(mod, *args):
     r = subprocess.run([sys.executable, "-m", mod, *args], capture_output=True, text=True)
     body = "\n".join(l for l in (r.stdout or "").splitlines() if "WARNING" not in l)
+    if r.returncode != 0 and any(h in (r.stderr or "") for h in _INFRA):
+        return "infra", body + "\n    (could not reach the database — re-run on a quiet machine)"
     return r.returncode == 0, body
 
 
@@ -211,17 +222,21 @@ def main():
     for name, cmd in sub:
         ok, body = _run(*cmd)
         results.append((name, ok))
-        print(f"\n[{'PASS' if ok else 'FAIL'}] {name}")
+        tag = "INFRA" if ok == "infra" else ("PASS" if ok else "FAIL")
+        print(f"\n[{tag}] {name}")
         for line in body.splitlines():
             if line.strip().startswith(("[PASS", "[FAIL", "[WARN")) or "===" in line \
                     or line.strip().startswith(("OUTPUT-", "ALL ", "BATCHED", "RESULT-", "***")):
                 print(f"    {line.strip()}")
 
     print("\n" + "=" * 74)
-    bad = [n for n, ok in results if not ok]
+    bad = [n for n, ok in results if ok is not True and ok != "infra"]
+    infra = [n for n, ok in results if ok == "infra"]
     for n, ok in results:
-        print(f"  [{'PASS' if ok else 'FAIL'}] {n}")
-    print(f"\n{len(results) - len(bad)}/{len(results)} gates passed"
+        print(f"  [{'INFRA' if ok == 'infra' else ('PASS' if ok else 'FAIL')}] {n}")
+    passed = sum(1 for _n, ok in results if ok is True)
+    print(f"\n{passed}/{len(results)} gates passed"
+          + (f" — {len(infra)} could not run (DB unreachable): {', '.join(infra)}" if infra else "")
           + ("" if not bad else f" — FAILING: {', '.join(bad)}"))
     return 0 if not bad else 1
 

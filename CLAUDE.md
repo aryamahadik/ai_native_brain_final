@@ -1501,6 +1501,133 @@ transient is retried next call, not silently marked done), and `LiveChatPage` re
 to 4× with backoff (also rides over the §0d dev-reload race). Verified: real avatars render in the
 message author, member list, and master panel (all consistent); bootstrap 200 with `me.avatar:a7`.
 
+## 0az. WRITE PATH AT SCALE — the 20k truncation, the retry hole, and the quadratics (2026-07-25)
+
+User: "this is all taking so long just for 12k records, how can we do 100k or 500k … I need this
+powerful, fast, most accurate pipeline in the world … production is Ubuntu 8-core CPU / 24 GB serving
+5-7 people." A 10-agent profile+research Workflow plus direct measurement found that **the pipeline was
+not merely slow — it was silently building a PARTIAL graph, and it was dying.** Every number below is
+measured on the live DB, not estimated.
+
+**① THE 20,000-ROW SILENT TRUNCATION (the biggest defect in the codebase).** ArcadeDB's HTTP query API
+caps results at **20000 rows** unless the request body sets `limit`; **an explicit SQL `LIMIT 200000`
+does NOT override it.** MEASURED against 87,214 `candidate_triples`: no body limit → **20000**;
+`LIMIT 200000` in the SQL → **20000**; body `limit=-1` → **87214**. NEITHER DB client set it —
+`brain/arcade.py::_post` (the pipeline) nor `server.py::_arcade_http` (every API endpoint + the read
+path). Consequences **already firing at 12,966 rows**: stage 3 saw 20,000 of 67,049 resolved triples
+(~70% of the graph never written on a single pass), stage 4's MENTIONS scan saw 20,000 of 24,706 (19%
+of the entity votes that decide topic membership), and `evidence_tools` — whose whole §0h contract is
+EXACT counts — was wrong above 20k. FIX: both clients now send `body["limit"] = ARCADE_ROW_LIMIT`
+(default **-1** = unbounded) for `kind == "query"`, with an opt-in `row_limit=` per call.
+**LESSON: a "LIMIT" that lives in the transport, not the query, is invisible to every code review.**
+
+**② THE RETRY HOLE THAT LOOKED LIKE A HANG.** The user's run died at `routing` leaving `running: true`
+forever. `/tmp/atmos_brain_run.log` had **310×**: `BatchWriter: batch of 200 statements failed, falling
+back to per-statement writes (~200x slower) — HTTP 503 — Concurrent modification on page … Please retry
+the operation`. TWO independent bugs: the pattern was `ConcurrentModification` (one word) but ArcadeDB
+emits `Concurrent modification` (two, lowercase m) → never matched; and `_post` RAISED on any
+`status >= 400` **before** consulting the pattern, and this arrives as **HTTP 503** → the retry path was
+unreachable for the one error it existed for. So each conflict aborted a 200-statement batch, dropped it
+to per-statement writes, each of which hit an unindexed full scan. FIX: pattern matches the real text
+(incl. "please retry"), `_RETRYABLE_STATUS = {409,429,500,502,503,504}` retries with **full-jitter**
+capped backoff, bounded at `ARCADE_CONFLICT_RETRIES`=6. Retrying is safe by construction — a sqlscript
+batch is ONE atomic transaction, so a failed batch applied nothing. Verified with a fake transport:
+503×2→success retries (3 calls); **bad SQL still fails in 1 call** (real errors are never masked).
+
+**③ BLIND INGEST PAST 20k.** `stage1_exact` selected `WHERE record_status … ORDER BY fetched_at LIMIT
+20000` with **no `pipeline_status` predicate**, so past 20k rows it returned the OLDEST 20,000 — all
+already processed and skipped. **A workspace over 20k raw rows admitted NOTHING new, ever.** Fixed by
+adding the predicate (and parenthesising the existing OR so the new AND can't rebind it).
+
+**④ THE QUADRATICS, all removed and each proven output-identical.**
+| fix | measured | proof |
+|---|---|---|
+| index `signal_dedup_index.first_seen_raw_id` (was UNINDEXED, ~33.6k `= :param` UPDATEs/run) | **9.1× min / 31× median** | Gate A: 6 query shapes result-identical **incl. the `IN` shape that caused the §0h burn** |
+| `kg_edges.from_node_id/to_node_id/edge_type` materialized + indexed (ArcadeDB **cannot index a traversal function**, so `WHERE inV().node_id IN :ids` was a full edge scan + per-edge vertex deref) | `_entity_contexts` **12.3×**; `_historical_mentions` **66×**; `_entity_topic_votes` **34.7×** | 6 rewritten queries set-identical |
+| MinHash shared permutation array (`MinHash(num_perm=128)` REGENERATES a (2,128) array per call) | **252×** constructor · 558× with hashvalues · 3.7× `update_batch` | byte-identical signatures on 1,534 real records |
+| `_VecIndex` — ER match `M @ v` instead of a Python dot loop | **9×** at 20k entities | 200 randomized trials + tie-break + all-negative edge cases |
+| `_normalize_vec` in numpy | **17.9×** | element-identical (400 vectors + zero + denormal) |
+| scope-filter push-down in both survivor-seed loaders (pulled the WHOLE table, filtered in Python) | proportional to selectivity | sorted in Python so seed ORDER (which decides collapse targets) stays deterministic |
+Deleted `_load_reuse_sigs` outright: it cost a measured 39s to save ~1.5s, was O(n²) chunked-`IN`, and
+with shared permutations its entire premise (that rebuilding a MinHash is expensive) evaporated —
+**and it was the only `IN` query against the newly-indexed column**, keeping that index's exposure to
+`= :param` equality only.
+
+**⑤ BATCH DRAINING (`brain/drain.py`).** `SAMPLE_CAP=20000` was documented as "per (integration,
+stream)" but only `stage0_drift` used it that way; everywhere else it was a bare whole-corpus `LIMIT`
+and `run_all` calls each stage ONCE. Now `BATCH_ROWS` (5000) + a drain loop across **9 stages**, with a
+**no-progress detector** (a watermark that doesn't advance stops the loop and records `stalled` — a
+silent infinite loop is worse than the truncation it replaces) and an explicit `remaining` in every
+stage's stats. **CORRECTNESS: batching dedup is only safe if a near-dup in batch 2 can collapse onto
+batch 1's survivor** — so every batch after the first is FORCED `incremental=True`, which pre-seeds each
+scope's LSH/HNSW from persisted signatures/vectors. Gate B proves it: batched (6 batches) == single
+batch, per-record verdicts identical, **all 8 cross-batch duplicates still caught**, §1.4 included.
+Gate B also caught a bug I introduced: `do_reset=True` was skipped when the watermark was already empty
+(the reset happens inside the body, which `_fetch` short-circuited past) — a full rebuild would have
+silently no-op'd stages. Fixed: `do_reset` forces the first pass.
+
+**⑥ THE NLI GROUNDING GATE WAS FED OUT-OF-DISTRIBUTION INPUT.** `verifier.py` built its input as ONE
+string `f"{premise}</s>{hypothesis}"`, but DeBERTa-v3's separator is `[SEP]` and **`</s>` is not a
+special token** — VERIFIED against the cached tokenizer, it tokenizes to `['▁<','/','s','>']`, giving
+the wrong boundary, a single trailing `[SEP]`, and **no `token_type_ids`** (the correct pair form marks
+premise 0 / hypothesis 1). Fixed to `{"text": p, "text_pair": h}`. **The thresholds were then RE-DERIVED
+FROM DATA, not carried over** (`tools/measure_nli_encoding.py`, 400 real triples + 400 mismatched
+controls): AUC **0.9342 → 0.9657**, separation 0.6939 → 0.7206, and at the SAME 0.55 threshold true
+claims kept **81.2% → 82.2%** while false claims admitted **4.8% → 4.0%**. That is a strict Pareto
+improvement, so **`NLI_ENTAIL_KEEP`/`NLI_REVIEW_LOW` are DELIBERATELY UNCHANGED** — a percentile-matched
+recalibration (which would have raised KEEP to 0.609 to preserve the same verified PROPORTION) was
+measured and REJECTED, because the gate got BETTER at discriminating and holding the proportion fixed
+would have thrown the gain away.
+
+**⑦ MODEL STAGES + THE CPU PORT.** `extractor.py` never forwarded `batch_size` to
+`batch_extract_entities/relations`, whose library default is **8** — so `GLINER_BATCH=64` (and its
+comment claiming an MPS-saturation win) controlled only an outer Python slice and **the effect described
+in that comment cannot have occurred**. Fixed, plus **length bucketing** in both `extractor` and
+`verifier` (a transformer batch pads to its longest member; neither gliner2 nor `transformers.pipeline`
+sorts — only sentence-transformers does). Batch composition never changes a per-item result, and order is
+restored via the index that already rides along; measured padding-noise on the NLI path is 5e-4 with
+alignment correlation 0.999986 and **no real score within 0.21 of a threshold**. NEW `_apply_thread_budget()`
+in `embedder.py` (called by all three loaders before any native-lib init): `torch.set_num_threads` +
+OMP/MKL/OPENBLAS env, default **cores-2** so the web app keeps 2 of the 8 production cores; plus
+`EMBED_BATCH_CPU`=32 (a GPU wants a big batch, a CPU does not). Knob `BRAIN_TORCH_THREADS`.
+
+**⑧ VECTOR STORAGE (`brain/vecio.py`).** Embeddings are the widest column in the DB. MEASURED per 768-d
+vector: JSON-6dp **1002.9 µs / 7,964 B / lossy ~5e-7** vs base64-float32 **9.8 µs / 4,100 B / EXACT** —
+**102× cheaper to write, 1.94× smaller, and exact**. ONE codec whose `decode()` reads BOTH formats, wired
+into all 8 readers (write path + `brain/read/graph.py` + `memory/facts.py`), so existing JSON rows keep
+working, no migration is required, and `BRAIN_VECTOR_FORMAT` can be flipped **either direction** on a live
+DB. Default left `json` so an existing deployment's format never changes under it; set `base64` at 100k+.
+⚠️ **Do NOT "optimize" the JSON path with `np.round(v,6).tolist()`** — measured: no faster (977 vs 1122 µs)
+and the string is **2× LONGER**, because rounding float32 then widening to float64 for `repr` re-expands
+the digits. GOTCHA caught in review: `vecio.decode` returns an **ndarray**, so `if not e` raises
+"truth value of an array is ambiguous" — every call site must use `is None`.
+
+**VERIFICATION — `python3 -m tools.verify_all [--full]`**, 11 gates, all passing: transport cap · retry
+classification · `_normalize_vec` · `_VecIndex` · vector codec · minhash equivalence · Gate A index
+safety · kg_edges query equivalence · `_entity_contexts` · Gate B drain equivalence · NLI encoding. Plus
+`tools/e2e_scratch_run.py` — a REAL `brain.run_all` over a real corpus slice in a throwaway DB, asserting
+every stage `done`, every stage `remaining: 0`, and a populated KG. New tools: `verify_all`,
+`verify_index_safety`, `verify_minhash_equivalence`, `verify_edge_queries`, `verify_er_contexts`,
+`verify_drain_equivalence`, `measure_nli_encoding`, `backfill_edge_endpoints`, `bench_pipeline`,
+`e2e_scratch_run`. **Existing graphs need `python3 -m tools.backfill_edge_endpoints --all-workspaces`
+once** (79,650 edges in 43s) — new edges carry the columns at CREATE time.
+
+**DEPLOY.** `deploy/docker-compose.yml` gave ArcadeDB's JVM **no sizing at all** — on a 24 GB box the
+default max heap is ~1/4 of RAM and grows into the models' memory. Now `-Xms=-Xmx=4G` (pre-allocated, so
+heap growth can't race the models), G1GC, `arcadedb.pageCacheMax=6G` (deliberately LARGER than the heap —
+it is what makes reads fast), and an 11 GB container limit. Knobs `ARCADEDB_HEAP` / `ARCADEDB_PAGE_CACHE`
+/ `ARCADEDB_MEM_LIMIT`.
+
+**THE SHAPE OF THE RESULT (why this was the right work):** ~90% of the projected 500k cost was
+DATABASE ACCESS-PATH pathology, not model inference — the opposite of the intuition that "the models are
+slow", and why the CPU-vs-GPU question mattered far less than it appeared. **NOT DONE (honest):** ONNX/
+INT8 conversion — 2 of the 3 models are DeBERTa-v3, the one mainstream encoder family that quantizes
+badly, and `urchade/GLiNER#218` is an OPEN bug where quantized ONNX returns an empty entity list; do the
+`lscpu | grep -oE 'avx512_vnni|avx_vnni'` probe on the real box first (with VNNI ~3×, without ~1.3×).
+Also not done: merging §1.2/§1.3 into one MinHash pass (defensible — on this corpus all four dedup
+stages yielded 10 duplicates from 12,966 rows, but that is a SEEDED corpus and real re-synced data has a
+different duplicate profile; add per-stage yield counters and decide from production data).
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):
