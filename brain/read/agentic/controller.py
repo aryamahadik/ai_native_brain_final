@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 
 import numpy as np
@@ -122,6 +123,136 @@ THEME_CLUSTER_COSINE = float(os.environ.get("READ_AGENTIC_THEME_COSINE", "0.50")
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
+# V1 — STRUCTURAL HANG BUSTER (2026-07-25). ROOT-CAUSE FINDING (verified by reading, not
+# guessed): a live run froze permanently right after `verify_claim` and never produced ANY
+# terminal event. Two existing clocks LOOK like they should have prevented this and do not:
+#   - `llm.set_deadline()`/`HaltError` (I8) is checked ONLY at `_check_deadline()` calls made
+#     BEFORE a NEW LLM call starts (`brain/read/llm.py` — every call site does this). It
+#     cannot interrupt a call ALREADY in flight, and it never bounds a NON-LLM operation at
+#     all (an ArcadeDB query in `KGStore`/`LazyKG`, an embedder forward pass, a DeBERTa-NLI
+#     scoring call inside `verify_claim`'s `verifier.entailment_scores`) — none of those ever
+#     call `_check_deadline()`.
+#   - `agentloop.loop.run`'s `max_sec` wall clock (`agentloop/loop.py`) is checked ONLY at the
+#     TOP of the per-turn `for _turn in range(_max_turns)` loop and between individual tool
+#     calls inside a batch — never DURING a single `stream()` call to the model provider or a
+#     single tool execution. Provider reads DO carry an httpx read-timeout
+#     (`config.MODEL_TIMEOUT`, 120s) but that bounds the GAP between bytes, not the total
+#     call — and a non-LLM tool call (an ArcadeDB read, an embedder call) carries NO timeout
+#     at all in this codebase. So a single wedged call — of ANY kind, LLM or not — can block
+#     `for ev in gen:` (this module's `_drive_loop`) or `for _ev in h(args, []):` (this
+#     module's `_auto_finish`) forever, and NEITHER existing clock ever fires, because
+#     neither one is ever given a chance to run again until that one blocking call returns.
+#
+# Python has NO safe way to force-terminate a live thread from the outside, so the fix is not
+# "make the stuck call time out" (this module doesn't own the code that would block) — it is
+# to stop WAITING on it. Two independent layers, both owned entirely by this file:
+#
+#   Layer 1 (`_run_watchdog`) — an ABSOLUTE wall-clock ceiling on the WHOLE run (setup +
+#   exploration + the finishing kernel), enforced by a driving thread that is completely
+#   separate from whatever might be stuck. Past the ceiling it stops waiting, ships the
+#   honest halted result itself, and ABANDONS the worker (a daemon thread — it can never
+#   block process exit, and it may keep running in the background; `_seal_emitter` stops it
+#   from being able to emit anything onto the stream after we've already shipped the one
+#   terminal event the stream contract expects). This alone is enough to guarantee V1's
+#   requirement — a terminal `final` event, always — no matter WHAT is stuck or where.
+#
+#   Layer 2 (`_bounded_iter`) — makes recovery FAST instead of merely GUARANTEED: a single
+#   `next()` pull off the agent loop's generator (one model turn, or one tool call executing
+#   to completion) is itself capped, in its OWN short-lived thread. A wedged single step now
+#   costs at most its own cap instead of the whole run's budget. Once a step is abandoned the
+#   generator that produced it is NEVER touched again (Python cannot safely resume a
+#   generator whose frame is still active on a thread we gave up on — that raises "generator
+#   already executing", or worse) — the caller degrades exactly as it already does for any
+#   other early loop exit.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Grace on top of `budget_sec` before Layer 1 gives up — generous enough that a HEALTHY run
+# legitimately using its whole budget (explore + the up-to-KERNEL_RESERVE_SEC kernel tail) is
+# never cut short by this outer net; it exists purely to catch the "never returns at all" case.
+HARD_DEADLINE_GRACE_SEC = float(os.environ.get("READ_AGENTIC_HARD_GRACE_SEC", "60"))
+# How often Layer 1 polls the worker + checks whether the stream has gone quiet.
+WATCHDOG_POLL_SEC = float(os.environ.get("READ_AGENTIC_WATCHDOG_POLL_SEC", "5"))
+# If NOTHING has been emitted for this long, send one heartbeat note so the UI is never
+# silently dead while Layer 1 waits (distinct from a real stage — just a "still here" pulse).
+HEARTBEAT_IDLE_SEC = float(os.environ.get("READ_AGENTIC_HEARTBEAT_SEC", "20"))
+# Layer 2 cap for one EXPLORATION step (one model turn or one tool call via `_drive_loop`).
+# Generous vs. any single legitimate LLM/tool call (MODEL_TIMEOUT=120s + retries, or one KG
+# query) but far short of the whole budget, so a wedged single step fails fast.
+EXPLORE_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_STEP_MAX_SEC", "180"))
+# Layer 2 cap for the FINISH step (`_auto_finish` draining `finish_investigation`'s handler).
+# That handler yields ONCE at the start, then runs its ENTIRE bound->investigate->debate->
+# synthesize chain before its second (final) yield — i.e. ONE `next()` pull legitimately
+# spans everything KERNEL_RESERVE_SEC already reserves runway for. Its cap must cover that
+# real work (still finite — a genuine infinite loop inside the kernel is bounded, just
+# generously), so it gets its own larger budget instead of EXPLORE_STEP_MAX_SEC.
+FINISH_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_FINISH_STEP_MAX_SEC",
+                                            str(KERNEL_RESERVE_SEC + 120.0)))
+
+
+class _StepTimeout(Exception):
+    """Layer 2 (V1): a single `next()` pull from a generator exceeded its time cap. The
+    generator is now PERMANENTLY abandoned by the caller — see the module note above. Every
+    caller treats this exactly like any other early exit: never crashes, never fabricates."""
+
+
+def _bounded_iter(gen, step_cap_sec, hard_deadline_ts):
+    """Yield items from `gen` one at a time, each pulled in its OWN short-lived daemon thread
+    with a hard cap of `min(step_cap_sec, time left until hard_deadline_ts)`. See the V1
+    module note above for why this — and not `llm.py`'s deadline or `agentloop.loop`'s
+    `max_sec` — is what actually bounds a single already-blocking call. On a timeout raises
+    `_StepTimeout` and NEVER calls `next()` on `gen` again (the abandoned pull-thread may
+    still be running; CPython's GIL means any further mutation it makes to shared state is
+    still memory-safe — individual attribute/list assignments are atomic at the bytecode
+    level — so the only residual risk is a caller elsewhere reading a slightly stale value,
+    never corruption or a crash).
+
+    `step_cap_sec` may be a plain number OR a zero-arg callable re-evaluated on every pull —
+    `_drive_loop` uses the callable form so it can widen the cap mid-stream the instant it
+    sees the model's own "Finishing investigation" step (the very next pull is then the
+    kernel's one long call, not another short exploration step)."""
+    SENTINEL = object()
+    while True:
+        cap_val = step_cap_sec() if callable(step_cap_sec) else step_cap_sec
+        remaining = hard_deadline_ts - time.time()
+        if remaining <= 0:
+            raise _StepTimeout("hard wall-clock deadline reached")
+        cap = max(0.5, min(cap_val, remaining))
+        box = {}
+
+        def _pull():
+            try:
+                box["item"] = next(gen)
+            except StopIteration:
+                box["item"] = SENTINEL
+            except Exception as e:                                    # noqa: BLE001 — relay, never swallow
+                box["exc"] = e
+
+        t = threading.Thread(target=_pull, name="agentic-step-pull", daemon=True)
+        t.start()
+        t.join(timeout=cap)
+        if t.is_alive():
+            raise _StepTimeout(f"a single step exceeded its {cap:.0f}s cap")
+        if "exc" in box:
+            raise box["exc"]
+        if box.get("item") is SENTINEL:
+            return
+        yield box["item"]
+
+
+def _seal_emitter(em):
+    """After the one terminal `final` event has shipped, permanently silence any FURTHER
+    emission on this Emitter. V1's Layer 1 may leave an ABANDONED worker thread still running
+    in the background (there is no safe way to force-kill a live Python thread) — without
+    this it could still emit a stray stage/note/final event after we've already delivered
+    the terminal event the NDJSON stream contract expects (exactly one `final`). Each
+    investigation gets its own fresh `Emitter` (verified: every caller constructs one per
+    run), so sealing it here can never affect an unrelated run. Idempotent; never raises."""
+    try:
+        em._send = lambda _ev: None            # noqa: SLF001 — deliberate, permanent no-op
+    except Exception:
+        pass
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
 # model spec — the SEPARATE model universe driving the tool-calling loop itself (via
 # agentloop/webtool.providers). The stages the loop's tools WRAP (jury/hypothesize/debate/
 # synthesize) run on their OWN existing brain/read/llm.py chain (Mistral jury + the product
@@ -174,7 +305,11 @@ def _bridge_emit(em):
 # Reference markers the narrative writer emits, e.g. "(F3)", "F12", "(E4)". `reasoner_prompt.py`
 # (the SUCCESSFUL-path narrative prompt) numbers its evidence this way and the `evidence_chain`
 # already carries the F# -> node_id mapping — nothing was turning one into the other.
-_FREF_RX = re.compile(r"\(?\b([FE])(\d{1,3})\b\)?")
+# MUST NOT consume a LONE opening paren. The first version was `\(?\b([FE])(\d{1,3})\b\)?`,
+# which on "(F3 @2025-03-11)" matched only "(F3" and left a stray " @2025-03-11)" dangling after
+# the inserted link — visible mangled markdown in a shipped answer. Parens are consumed ONLY as a
+# balanced pair immediately around the ref; otherwise the bare ref alone is replaced.
+_FREF_RX = re.compile(r"\((?P<p>[FE]\d{1,3})\)|\b(?P<b>[FE]\d{1,3})\b")
 
 
 def _linkify_citations(result):
@@ -219,7 +354,8 @@ def _linkify_citations(result):
         return result
 
     def _sub(m):
-        ref = f"{m.group(1).upper()}{int(m.group(2))}"
+        raw = m.group("p") or m.group("b") or ""
+        ref = f"{raw[0].upper()}{int(raw[1:])}" if len(raw) > 1 else raw.upper()
         hit = by_ref.get(ref)
         if not hit:
             return m.group(0)                      # unknown ref — leave exactly as written
@@ -233,21 +369,126 @@ def _linkify_citations(result):
     return out
 
 
-def _auto_finish(ctx, reason):
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# A1 — PROMPT-LEAKAGE SANITISER (2026-07-25): a live run shipped an answer narrating its OWN
+# machinery — "the prompt instructs to rule out H2", "(mandated ceiling)", "per prompt" — the
+# writer describing its instructions instead of just answering. This is a final, CODE-SIDE,
+# deterministic cleanup applied to `result["answer"]` at the SAME chokepoint
+# `_linkify_citations` runs (right before `em.final`, see `_run_body`'s tail). Conservative by
+# construction: every substitution either (a) drops a purely self-referential meta-clause and
+# KEEPS the substantive claim that followed it (re-capitalizing if the drop lands at a
+# sentence start), or (b) replaces a bare hypothesis id (H1/H2/...) with a short human label
+# taken from `result["hypotheses"]` — NEVER invented, left untouched when no mapping exists,
+# and never applied inside a verbatim-quoted evidence line (`> "..."`). None of the patterns
+# below can match inside a `[label](kg://node/<id>)` citation link (labels are short spans of
+# a record's own text; the link target is a bare uuid) — nothing here ever touches one.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+_META_PREFIX_RX = re.compile(
+    r"\b(?:the\s+)?(?:prompt|system\s+prompt|instructions?)\s+"
+    r"(?:instructs?|says?|states?|mandates?|requires?|dictates?|tells?\s+(?:me|us)|"
+    r"asks?\s+(?:me|us))\s+(?:that\s+)?(?:to\s+|us\s+to\s+|me\s+to\s+)?(?P<first>\w)?",
+    re.I)
+_META_PAREN_RX = re.compile(
+    r"\(\s*(?:mandated\s+ceiling|per\s+(?:the\s+)?prompt|as\s+(?:instructed|mandated|required)"
+    r"(?:\s+by\s+the\s+prompt)?|per\s+the\s+instructions?)\s*\)", re.I)
+_META_TRAIL_RX = re.compile(
+    r"[,;]?\s*\b(?:per\s+(?:the\s+)?prompt|per\s+the\s+instructions?|as\s+(?:the\s+)?"
+    r"(?:prompt|instructions?)\s+(?:instructs?|mandates?|requires?)|as\s+instructed"
+    r"(?:\s+by\s+the\s+prompt)?)\b", re.I)
+_HYP_ID_RX = re.compile(r"\bH\d{1,2}\b")
+
+
+def _sanitize_prompt_leakage(result):
+    """See the module note above. Rewrites `result["answer"]` only; every other field passes
+    through untouched. Idempotent — a clean answer has nothing to match. Never raises (a
+    regex bug here must not lose an otherwise-good answer)."""
+    if not isinstance(result, dict):
+        return result
+    answer = result.get("answer")
+    if not isinstance(answer, str) or not answer:
+        return result
+    try:
+        text = answer
+
+        def _sentence_start_before(pos):
+            stripped = text[:pos].rstrip()
+            return stripped == "" or stripped[-1:] in ".!?"
+
+        def _sub_prefix(m):
+            first = m.group("first") or ""
+            if first and _sentence_start_before(m.start()):
+                return first.upper()
+            return first
+        text = _META_PREFIX_RX.sub(_sub_prefix, text)
+        text = _META_PAREN_RX.sub("", text)
+        text = _META_TRAIL_RX.sub("", text)
+
+        hyp_by_id = {}
+        for h in (result.get("hypotheses") or []):
+            if isinstance(h, dict) and h.get("id") and h.get("text"):
+                label = re.sub(r"\s+", " ", str(h["text"])).strip()
+                if label:
+                    hyp_by_id[str(h["id"]).strip().upper()] = (
+                        label[:90] + "…") if len(label) > 90 else label
+        if hyp_by_id:
+            def _make_sub_hyp(line):
+                def _sub_hyp(m):
+                    label = hyp_by_id.get(m.group(0).upper())
+                    if not label:
+                        return m.group(0)
+                    phrase = f"the possibility that {label}"
+                    before = line[:m.start()]
+                    if before.strip() == "" or before.rstrip()[-1:] in ".!?":
+                        phrase = phrase[:1].upper() + phrase[1:]
+                    return phrase
+                return _sub_hyp
+            lines = text.split("\n")
+            for i, line in enumerate(lines):
+                if line.lstrip().startswith(">"):     # verbatim quoted evidence span — leave as-is
+                    continue
+                lines[i] = _HYP_ID_RX.sub(_make_sub_hyp(line), line)
+            text = "\n".join(lines)
+
+        # Cosmetic cleanup left by any drop above — never touches substantive words.
+        text = re.sub(r"[ \t]{2,}", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        text = re.sub(r"^\s*[,;:]\s*", "", text, flags=re.M)
+        text = text.strip()
+    except Exception:                                             # noqa: BLE001 — never lose a good answer
+        return result
+
+    if text and text != answer:
+        result = dict(result)
+        result["answer"] = text
+    return result
+
+
+def _auto_finish(ctx, reason, hard_deadline_ts):
     """Call the registered `finish_investigation` handler directly (the SAME code path the
     model itself would trigger), with an honest 'auto-finalized' hint, when the loop ends
     without the model having called it. Drains the handler's generator so its side effects
     (`ctx.final_result`, the `answer_ready` emit) land exactly as they would for a real call.
     Never raises — if the kernel itself can't run (e.g. the deadline is already blown), the
     handler's own try/except degrades to a `[TOOL ERROR]` string and simply leaves
-    `ctx.final_result` unset, which the caller handles (see `_finalize`)."""
+    `ctx.final_result` unset, which the caller handles (see `_finalize`).
+
+    V1 hardening: the drain is now Layer-2 BOUNDED (`_bounded_iter`, `FINISH_STEP_MAX_SEC`) —
+    `bound_mod.bound`/`investigate_mod.investigate`/`debate_mod.debate`/`synthesize_mod.synthesize`
+    run with NO yield in between, so a genuine hang anywhere in that chain (not just an LLM call
+    — a runaway loop in `bound`/`investigate` would defeat `llm.py`'s deadline entirely, since it
+    never calls an LLM) used to block this function forever. Now it costs at most
+    `FINISH_STEP_MAX_SEC`, and — same as before — leaves `ctx.final_result` unset on any failure,
+    which the caller's existing no-conclusion/halted fallback already handles."""
     h = agentloop_registry.handler("finish_investigation")
     if h is None:
         return
     args = {"root_cause": "", "confidence_reason": f"(auto-finalized: {reason})", "citations": []}
     try:
-        for _ev in h(args, []):
+        for _ev in _bounded_iter(h(args, []), FINISH_STEP_MAX_SEC, hard_deadline_ts):
             pass
+    except _StepTimeout:
+        pass          # kernel chain itself wedged past its generous cap — ctx.final_result stays
+                      # unset; the caller's existing no-conclusion/halted fallback takes over.
     except Exception:
         pass
 
@@ -558,14 +799,35 @@ def _theme_groups(survivors, hyps, ctx=None):
         if hit:
             key = hit[0]
             if key not in confirmed:
-                label = str(hyp_by_id[key].get("text") or key).strip() or key
-                confirmed[key] = {"label": label, "members": []}
+                # NOT the raw hypothesis text. `scope.prelim_hypotheses` generates TEMPLATE
+                # strings ("A recent internal change in the 'X' area (touching a, b, c) — a
+                # deploy, config change, or release — caused <sub-question>"), and using one as
+                # a finding title shipped this to a user:
+                #   "1. A recent internal change in the 'Stripe Subscriptions' area (touching
+                #    resolve churn, ...) — a deploy, config change, or release — caused What are
+                #    the top 3 distinct reasons driving customer churn."
+                # That is scaffolding, not a problem name. The members themselves say what the
+                # problem IS ("double charged for membership", "charged $399 twice"), so title
+                # the cluster from its own most-representative member — the same medoid labeller
+                # the semantic clusters already use. Falls back to the hypothesis text only if
+                # the medoid yields nothing usable.
+                confirmed[key] = {"label": str(hyp_by_id[key].get("text") or key).strip() or key,
+                                  "members": [], "_hyp": True}
                 order.append(key)
             confirmed[key]["members"].append(s)
         else:
             residual.append(s)
 
     groups = [confirmed[k] for k in order]
+    # Re-title every hypothesis-confirmed cluster from its own members (see the note above —
+    # the raw hypothesis text is a generated template, not a problem name). Only replaces the
+    # title when the medoid actually yields something; never invents, never drops evidence.
+    for g in groups:
+        if g.pop("_hyp", False) and g.get("members"):
+            better = _cluster_label(_cluster_medoid(ctx, g["members"]) if ctx is not None
+                                    else g["members"][0])
+            if better and len(str(better).strip()) >= 8:
+                g["label"] = better
     if residual:
         if ctx is not None:
             for cluster in _semantic_clusters(ctx, residual):
@@ -817,7 +1079,7 @@ def _noconclusion_result(query, em, ctx):
             "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 
 
-def _drive_loop(em, gen):
+def _drive_loop(em, gen, hard_deadline_ts):
     """Consume the agentloop generator, relaying its REASONING/CONTENT deltas onto a single
     throttled running "agent_loop" stage card (mirroring `investigate_all._investigate`'s own
     `_live()` head-anchored-buffer pattern, so the cadence/shape matches everywhere else on
@@ -827,9 +1089,18 @@ def _drive_loop(em, gen):
     until this loop asks for the next item, so the extension lands before the kernel's own
     LLM calls fire. Never lets a provider/transport exception here crash the whole run — that
     is exactly the kind of failure `_auto_finish` + the no-conclusion/halted fallbacks exist
-    to degrade gracefully from."""
+    to degrade gracefully from.
+
+    V1 hardening: `gen` is now consumed through Layer 2 (`_bounded_iter`) — one `next()` pull
+    is one model turn or one tool call, capped so a single wedged one can't hang this forever
+    (see the module note above `HARD_DEADLINE_GRACE_SEC`). The cap starts at
+    EXPLORE_STEP_MAX_SEC and is bumped to the far more generous FINISH_STEP_MAX_SEC the
+    moment we see the model's own "Finishing investigation" step — the pull immediately
+    AFTER that one spans the ENTIRE bound->investigate->debate->synthesize chain with no
+    yield in between, which is legitimately allowed up to KERNEL_RESERVE_SEC."""
     reasoning_buf, content_buf = [], []
     r_state, c_state = [0, 0.0], [0, 0.0]
+    step_cap = [EXPLORE_STEP_MAX_SEC]
 
     def _flush(buf, state):
         full = "".join(buf)
@@ -841,8 +1112,9 @@ def _drive_loop(em, gen):
             em.stage("agent_loop", "Investigator agent — reasoning", "brain", status="running",
                      cot=(full[:cap] + "…") if len(full) > cap else full)
 
+    bgen = _bounded_iter(gen, lambda: step_cap[0], hard_deadline_ts)
     try:
-        for ev in gen:
+        for ev in bgen:
             if not isinstance(ev, dict):
                 continue
             et = ev.get("type")
@@ -858,12 +1130,18 @@ def _drive_loop(em, gen):
                     # I8 runway guarantee for the agent-initiated finish path (the auto-finish
                     # fallback below does the same for the loop-ended-without-a-call path).
                     llm_mod.extend_deadline_to(time.time() + KERNEL_RESERVE_SEC)
+                    # V1 — the NEXT pull off `gen` is the kernel's own single long call; give
+                    # it the kernel's generous cap instead of the tight exploration one.
+                    step_cap[0] = FINISH_STEP_MAX_SEC
             elif et == "exhausted":
                 em.note("The model produced no usable answer this round; the investigation continues.")
             # "stage"/"answer_ready" already streamed live via the ctx.emit bridge the instant
             # the tool produced them; "tool_calls"/"done" carry nothing this stream renders.
     except llm_mod.HaltError:
         raise
+    except _StepTimeout as e:
+        em.note(f"A single step took too long ({e}) and was abandoned — finalizing with "
+                "what was gathered so far. Nothing was fabricated.")
     except Exception as e:                                        # noqa: BLE001 — never crash the run
         em.note(f"agent loop stopped early ({type(e).__name__}: {e}); finalizing with what was gathered.")
 
@@ -894,17 +1172,97 @@ def run_investigation(query, context="", emit=None, db=None, budget_sec=None, ca
 
     budget_sec = float(budget_sec or DEFAULT_BUDGET_SEC)
     llm_mod.set_deadline(time.time() + budget_sec)
+    # V1 — Layer 1's ABSOLUTE ceiling, independent of the `llm.py` deadline just set above
+    # (see the long module note near `HARD_DEADLINE_GRACE_SEC`). This is what guarantees a
+    # terminal event even if something inside the run defeats `llm.py`'s own deadline entirely
+    # (a non-LLM hang, or a call already in flight when the deadline is checked).
+    hard_deadline_ts = time.time() + budget_sec + HARD_DEADLINE_GRACE_SEC
     try:
-        return _run(query, context, em, db, budget_sec, cancel_fn)
+        return _run_watchdog(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts)
     except llm_mod.HaltError:
         res = _halted_result(query, em)
         em.final(res)
+        _seal_emitter(em)
+        return res
+    except Exception as e:                                            # noqa: BLE001 — V1: NEVER crash silently
+        # Structural guarantee: even an unexpected bug anywhere in the run must still ship a
+        # terminal event — a frozen or crashed run is worse than an honest failure message.
+        print(f"[agentic] run_investigation crashed: {type(e).__name__}: {e}", flush=True)
+        res = _halted_result(query, em)
+        res["answer"] = ("⚠️ This investigation hit an unexpected internal error and had to "
+                          "stop. Nothing was fabricated. Please try again.")
+        em.final(res)
+        _seal_emitter(em)
         return res
     finally:
         llm_mod.clear_deadline()
 
 
-def _run(query, context, em, db, budget_sec, cancel_fn):
+def _run_watchdog(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
+    """V1 Layer 1 — drive `_run_body` on a daemon worker thread and enforce the ABSOLUTE
+    wall-clock ceiling from OUT HERE, on a thread that is completely separate from whatever
+    might be stuck inside the run. If the worker hasn't finished by `hard_deadline_ts` we stop
+    waiting for it (there is no safe way to force-terminate a live Python thread — see the
+    module note above) and raise `HaltError` ourselves so `run_investigation`'s existing
+    honest-halt path fires. The worker is a daemon thread, so it can never block process exit
+    even if abandoned. A heartbeat note is emitted whenever the stream has been quiet for
+    HEARTBEAT_IDLE_SEC so the UI is never dead while we wait."""
+    box = {"result": None, "error": None}
+    done = threading.Event()
+
+    def _worker():
+        try:
+            box["result"] = _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts)
+        except BaseException as e:                                    # noqa: BLE001 — relay everything, incl. HaltError
+            box["error"] = e
+        finally:
+            done.set()
+
+    t = threading.Thread(target=_worker, name="agentic-investigation", daemon=True)
+    t.start()
+
+    last_activity = [time.time()]
+    orig_send = em._send                                              # noqa: SLF001 — instrumented below, restored after
+
+    def _tracked_send(ev):
+        last_activity[0] = time.time()
+        return orig_send(ev)
+
+    em._send = _tracked_send                                          # noqa: SLF001
+    try:
+        while True:
+            remaining = hard_deadline_ts - time.time()
+            if remaining <= 0:
+                break
+            done.wait(timeout=min(WATCHDOG_POLL_SEC, remaining))
+            if done.is_set():
+                break
+            if time.time() - last_activity[0] >= HEARTBEAT_IDLE_SEC:
+                last_activity[0] = time.time()          # one pulse per idle window, not a storm
+                try:
+                    em.note("Still investigating — this is taking longer than usual; "
+                            "continuing in the background.")
+                except Exception:
+                    pass
+    finally:
+        em._send = orig_send                                          # noqa: SLF001 — heartbeat tracking is scoped to the wait only
+
+    if done.is_set():
+        if box["error"] is not None:
+            raise box["error"]
+        return box["result"]
+
+    # Hard deadline reached and the worker STILL hasn't finished — give up waiting. The
+    # caller (`run_investigation`) turns this HaltError into the honest halted result and then
+    # calls `_seal_emitter` so the abandoned worker (still possibly running in the background)
+    # can never ship a stray event after that one terminal `final` has gone out.
+    em.note(f"Investigation exceeded its hard wall-clock ceiling "
+            f"({budget_sec + HARD_DEADLINE_GRACE_SEC:.0f}s) — halting now rather than waiting "
+            "indefinitely. Nothing was fabricated.")
+    raise llm_mod.HaltError("agentic investigation exceeded the hard wall-clock deadline")
+
+
+def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
     em.stage("router", "Starting the agentic investigation", "brain", status="done", cot=(
         "This question needs graph-grounded root-cause investigation over the connected tools "
         "— driving the agentic tool belt (11 tools, plan-first) over a bounded, seed-driven "
@@ -942,14 +1300,15 @@ def _run(query, context, em, db, budget_sec, cancel_fn):
     gen = agentloop_loop.run(spec, msgs, tool_names=list(agent_tools.TOOL_NAMES),
                              cancel_fn=cancel_fn, max_turns=DEFAULT_MAX_TURNS,
                              max_sec=loop_max_sec)
-    _drive_loop(em, gen)
+    _drive_loop(em, gen, hard_deadline_ts)
 
     if ctx.final_result is None:
         # I11/I7 — the loop ended without the model concluding (never called
         # finish_investigation, or hit the turn/time cap). Run the SAME locked kernel it would
         # have, with an honest hint, so every run still gets a real evidence-gated answer.
         llm_mod.extend_deadline_to(time.time() + KERNEL_RESERVE_SEC)
-        _auto_finish(ctx, "the agent's turn/time budget was reached without an explicit conclusion")
+        _auto_finish(ctx, "the agent's turn/time budget was reached without an explicit conclusion",
+                     hard_deadline_ts)
 
     if ctx.final_result is None:
         halted = False
@@ -968,5 +1327,10 @@ def _run(query, context, em, db, budget_sec, cancel_fn):
     # `(F3)`-style refs (reasoner_prompt.py), the fallback paths write kg:// links already;
     # this is idempotent on both (an already-linked answer has no bare refs left to match).
     result = _linkify_citations(result)
+    # A1 — final code-side cleanup of any self-referential "the prompt instructs…"/
+    # "(mandated ceiling)"/bare hypothesis-id language before the answer ships (see the
+    # module note above `_sanitize_prompt_leakage`). Same chokepoint as `_linkify_citations`,
+    # right before `em.final`.
+    result = _sanitize_prompt_leakage(result)
     em.final(result)
     return result

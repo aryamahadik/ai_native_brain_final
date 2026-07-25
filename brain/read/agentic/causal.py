@@ -165,7 +165,8 @@ def _mentions(text, needle):
     return re.search(r"(?<![a-z0-9])" + re.escape(nd) + r"(?![a-z0-9])", t) is not None
 
 
-def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=None):
+def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=None,
+                          diagnostics=None):
     """Rank grounded candidate causes for an observed effect. Deterministic, no LLM.
 
     `candidates`: [{id, label, text, entities:[...], timestamp, kind}]
@@ -174,6 +175,14 @@ def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=
              down-weighted. Wrong causal direction is a hard rule; temporal proximity is only ever
              a prior (Google SRE: absence of a deploy at incident time is itself evidence).
     `effect_entities`: resolved entity labels on the effect side (versions/services/bugs).
+    `diagnostics`: optional mutable dict. When given, populated with a plain-English breakdown of
+        WHY candidates did or didn't rank (has_effect_text/has_effect_entities/has_onset/
+        excluded_after_onset/no_grounded_leg/scanned/ranked) — purely additive bookkeeping, never
+        changes scoring/gating/the returned list. This is what lets a caller report an HONEST zero
+        ("ranked 0 of 6 because X") instead of a bare "ranked 0" (a real production bug: the
+        agentic hypothesize tool was calling this BEFORE any effect-side evidence existed, so of
+        course nothing could reference-match or shared-entity-match yet, and the bare number gave
+        no way to tell that apart from "genuinely no grounded cause exists").
 
     Returns a RANKED list with a per-signal receipt for each candidate. Never a single verdict:
     GALA measures Acc@1 42.2% vs Avg@5 77.3%, so the true cause is much more often in the top few
@@ -183,6 +192,14 @@ def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=
     eff_ents = {_norm_token(e) for e in (effect_entities or []) if _norm_token(e)}
     eff_shas = {s.lower() for s in _SHA_RX.findall(eff_text) if re.search(r"[a-f]", s, re.I)}
 
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    diag["scanned"] = len(candidates or [])
+    diag["has_effect_text"] = bool(eff_text.strip())
+    diag["has_effect_entities"] = bool(eff_ents)
+    diag["has_onset"] = onset is not None
+    diag["excluded_after_onset"] = 0
+    diag["no_grounded_leg"] = 0
+
     ranked = []
     for c in (candidates or []):
         cid = c.get("id")
@@ -190,6 +207,7 @@ def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=
         ctext = str(c.get("text") or label)
         cts = c.get("timestamp")
         if onset is not None and cts is not None and cts > onset:
+            diag["excluded_after_onset"] += 1
             continue                                   # hard exclusion: after the effect began
 
         signals, score = {}, 0.0
@@ -232,6 +250,7 @@ def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=
             signals["temporal"] = f"{dh:.1f}h before onset (proximity {prox:.2f})"
 
         if not signals:
+            diag["no_grounded_leg"] += 1
             continue                                   # no grounded leg at all -> not a candidate
         ranked.append({"id": cid, "label": label[:120], "score": round(score, 4),
                        "signals": signals, "kind": c.get("kind"),
@@ -240,6 +259,7 @@ def rank_candidate_causes(candidates, effect_texts, onset=None, effect_entities=
     ranked.sort(key=lambda x: (-x["score"], str(x["id"])))
     for i, r in enumerate(ranked, 1):
         r["rank"] = i
+    diag["ranked"] = len(ranked)
     return ranked
 
 

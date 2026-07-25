@@ -63,11 +63,79 @@ THE INVARIANTS THIS FILE MUST NEVER VIOLATE (I1-I11)
       `ctx.emit`) emits it as an `answer_ready`-shaped event BEFORE returning — so a
       controller that runs an optional tail (metric derivation, viz) afterward can never
       lose an already-finished answer to a tail failure.
+
+FIX PASS 2026-07-25 — a live production trace froze after `verify_claim` and never reached
+`finish_investigation`; the SAME run judged only 10 of 634 in-scope signals and got 0 survivors;
+`hypothesize` repeated itself 7 times; `rank_candidate_causes` scanned 6 candidates and ranked 0
+with no explanation. Four fixes, all inside this file + `causal.py` (nothing else touched):
+
+  V1 THE HANG, STRUCTURALLY CLOSED. Every one of the 11 tool handlers is a GENERATOR — the
+     controller drives it by calling `next()` until it yields `("__result__", ...)`. Nothing in
+     this file (or `llm.py`'s `_check_deadline()`/`HaltError`, I8) can interrupt a single blocking
+     call that is ALREADY in flight — a `_check_deadline()` at the top of a handler only refuses
+     to *start* a new call; it cannot reach into a call this file made into a module it does not
+     own (a provider HTTP call, an ArcadeDB query, a stuck lock) and cut it off mid-flight. So a
+     genuine per-call hang anywhere downstream — even a `LLM_TIMEOUT`-bounded one that never fires
+     because the socket never returns a byte — reads to the user as "the investigation just
+     freezes." Fixed at the ONE boundary this file controls unconditionally: every registered
+     `handler=` is now wrapped by `_watchdogged(...)`, which drives the generator ONE step at a
+     time on a worker thread and enforces a hard wall-clock cap on EACH `next()` call
+     (`_drive_with_watchdog`). If a single step exceeds its cap, that call is abandoned (Python
+     cannot forcibly kill a thread — the stuck thread is left to finish or die on its own and its
+     result is discarded) and ONE honest `[TOOL ERROR] ... watchdog ...` result is returned instead
+     of nothing at all — the controller ALWAYS gets a turn back. This makes a full-run freeze
+     structurally impossible regardless of which downstream module misbehaves, not just the ones
+     this file happens to know about today. A second, subtler hang path was closed alongside it:
+     `_config_override`/`_reasoning_override` unconditionally acquired `_CFG_LOCK` — if the thread
+     holding it were ever abandoned by the watchdog above, every LATER call needing that lock would
+     itself block forever, turning one timeout into a cascading one. Both now acquire with a bounded
+     timeout and raise a plain error instead of blocking unconditionally.
+  V2 A SMALL/ARBITRARY judge_evidence SET NO LONGER STARVES THE GATE. The live run judged only 10
+     of 634 in-scope signals (whatever the model happened to hand-pick) and got 0 survivors, while
+     other runs on the SAME KG produced 15-24 — the gate (I1) was fine, the INPUT was bad.
+     `judge_evidence` now AUGMENTS a request smaller than `_JUDGE_AUGMENT_FLOOR` with the best
+     remaining candidates from `ctx.candidates`/the in-scope scope signals, ranked by the same
+     deterministic ml cosine (I3, never a new gate/threshold), up to `_JUDGE_NODES_CAP`, and SAYS so
+     in the result string. A 0-survivor result now also tells the model exactly what to try next
+     instead of leaving it to guess. The deterministic canonical rescue inside
+     `finish_investigation` (unchanged in its own logic) is additionally hardened so it can never be
+     silently skipped by a hypothesis-generation failure: if `prelim_hypotheses` errors or returns
+     nothing, the rescue now falls back to one generic hypothesis (the same minimal fallback already
+     used at synthesis time) so `judge_evidence`'s deterministic rescue pass still gets a stance
+     target to judge against, rather than skipping straight past it to the honest no-data exit.
+  V3 HYPOTHESIZE THRASH FIXED AT THE CACHE KEY, AND THE CAUSE-RANKING IS NEVER STALE. The prior
+     `(focus, lens)` cache never hit across 7 near-identical live calls because the raw focus text
+     differs call to call — normalizing it (case/whitespace) still isn't enough for a genuinely
+     reworded repeat, so `hypothesize` now resolves a cache HIT via `_find_hyp_cache_key`: an exact
+     match on the normalized focus, OR a token-Jaccard near-duplicate at the SAME lens
+     (deterministic, no LLM/embedder). A hit emits the DISTINCT quiet stage ("Hypotheses already
+     formed", not the original card) instead of recomputing the expensive LLM hypothesis call. A
+     separate, latent correctness bug surfaced while fixing this: the OLD code cached the
+     candidate-cause ranking (`cause_block`/`ranked_causes`) TOGETHER with the hypothesis text — so
+     even a legitimate repeat call made AFTER `judge_evidence` finally produced survivors would have
+     kept returning the STALE (often empty) ranking from before any evidence existed. Fixed by
+     splitting the cache: only the hypothesis TEXT is cached (cheap to reuse, I4-reproducible); the
+     cause-ranking is now recomputed via the shared `_recompute_cause_ranking(ctx)` helper on EVERY
+     call, hit or miss (it's pure CPU/regex over already-fetched rows, effectively free) — and
+     `finish_investigation` calls the SAME helper fresh right before its temporal-necessity check,
+     so the final answer never relies on a ranking computed before the run had any evidence.
+  V4 "RANKED 0 OF 6" NOW EXPLAINS WHY. Root cause (found, not guessed): `rank_candidate_causes` was
+     being called from the FIRST `hypothesize` call in the run, made BEFORE `judge_evidence` had
+     ever produced a survivor — so `effect_texts` (built from `ctx.survivors`) was empty, and with
+     no onset yet either, only a literal-reference or shared-entity match could ground a candidate;
+     neither had anything real to check against. A legitimate "0 ranked" is possible (and must stay
+     possible — I1/I3 are never weakened to manufacture a ranking), so `causal.rank_candidate_causes`
+     gained an optional `diagnostics` out-param (purely additive bookkeeping: scanned/
+     has_effect_text/has_effect_entities/excluded_after_onset/no_grounded_leg/ranked) and
+     `_recompute_cause_ranking` turns that into a plain-English reason list attached to BOTH the
+     stage card and the tool result — "no survivors yet", "N excluded — after the onset", "N had no
+     grounded leg at all" — instead of a bare number the model has no way to interpret.
 """
 from __future__ import annotations
 
 import contextlib
 import os
+import queue
 import re
 import threading
 import time
@@ -100,6 +168,11 @@ _SEARCH_SHOW_CAP = 40           # max candidates rendered in a search_kg/expand_
 _NOVELTY_FLOOR = 0.15           # R5: below this new-id fraction, say so plainly
 _JUDGE_NODES_CAP = int(os.environ.get("AGENTIC_JUDGE_NODES_CAP", "40"))   # task 3b: pre-rank+cap
                                                                           # a single judge_evidence call
+_JUDGE_AUGMENT_FLOOR = int(os.environ.get("AGENTIC_JUDGE_AUGMENT_FLOOR", "25"))  # V2: below this
+                                              # many requested node_ids, top up with the best
+                                              # remaining candidates (ranked by ml cosine, I3)
+                                              # rather than judging a tiny hand-picked set as-is
+_HYP_NEAR_DUP_JACCARD = float(os.environ.get("AGENTIC_HYP_NEAR_DUP_JACCARD", "0.72"))  # V3
 
 # ── P4 RESILIENCE (measured root cause, see `_h_finish_investigation`) ─────────────────────
 # R8 (investigate.py) and R9 (debate.py) pass small, HARDCODED max_tokens (900 / 800 — sized
@@ -118,6 +191,12 @@ _KERNEL_SYNTH_MIN_TOKENS = int(os.environ.get("AGENTIC_SYNTH_MIN_TOKENS", "28000
 _KERNEL_R8R9_EFFORT = os.environ.get("AGENTIC_KERNEL_R8R9_EFFORT", "none")
 
 _CFG_LOCK = threading.RLock()
+# V1 — bounded acquire timeout for the two config-override contextmanagers below. See the
+# module-docstring FIX PASS note: an unconditional `with _CFG_LOCK:` would let ONE watchdog-
+# abandoned thread (still holding the lock, still physically running whatever blocked it) turn
+# into a SECOND, cascading hang for every later call that needs the lock. A bounded acquire turns
+# that into an honest, immediate error instead.
+_CFG_LOCK_TIMEOUT_SEC = float(os.environ.get("AGENTIC_CFG_LOCK_TIMEOUT_SEC", "30"))
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -160,7 +239,10 @@ class AgentCtx:
         self.onset = None                 # causal.detect_onset(...) receipt, set by `timeline`
         self.ranked_causes = []           # causal.rank_candidate_causes(...) output, set by `hypothesize`
         self._join_health_cache = None    # task 2: computed at most once per run (see _join_health)
-        self._hyp_cache = {}              # D3: (focus, lens) -> (hyps, lines, cause_block, detail)
+        self._hyp_cache = {}              # V3: (normalized_focus, lens) -> (hyps, lines).
+                                           # ONLY the hypothesis text is cached — the cause-
+                                           # ranking is recomputed fresh every call, see
+                                           # `_recompute_cause_ranking`'s docstring (V4).
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -176,8 +258,15 @@ def _config_override(**kv):
     mechanism through which `tiers.py`'s discrete tiers take effect. Locked (RLock) so two
     overlapping tool calls can never interleave and observe each other's temporary value;
     an agentic run is effectively sequential (the controller awaits each tool result before
-    choosing the next), but this makes that an enforced invariant, not an assumption."""
-    with _CFG_LOCK:
+    choosing the next), but this makes that an enforced invariant, not an assumption.
+
+    Acquires with a bounded timeout (V1) rather than blocking forever — see `_CFG_LOCK_TIMEOUT_SEC`
+    at its definition."""
+    if not _CFG_LOCK.acquire(timeout=_CFG_LOCK_TIMEOUT_SEC):
+        raise TimeoutError(
+            f"could not acquire the agentic config lock within {_CFG_LOCK_TIMEOUT_SEC}s — a prior "
+            f"call is still holding it (likely a watchdog-abandoned call, see the V1 fix note)")
+    try:
         old = {}
         for k, v in kv.items():
             old[k] = getattr(config, k)
@@ -187,6 +276,8 @@ def _config_override(**kv):
         finally:
             for k, v in old.items():
                 setattr(config, k, v)
+    finally:
+        _CFG_LOCK.release()
 
 
 @contextlib.contextmanager
@@ -201,15 +292,23 @@ def _reasoning_override(fireworks_effort):
     `finally` so a HaltError/exception mid-call never leaves the process pinned to a
     degraded reasoning level for every OTHER caller of `brain.llm_core` (chat, initiatives,
     the scraper, ...) — this is a narrow, scoped, always-restored override, not a global
-    policy change."""
+    policy change.
+
+    Acquires with a bounded timeout (V1), same reasoning as `_config_override`."""
     from ... import llm_core
-    with _CFG_LOCK:
+    if not _CFG_LOCK.acquire(timeout=_CFG_LOCK_TIMEOUT_SEC):
+        raise TimeoutError(
+            f"could not acquire the agentic config lock within {_CFG_LOCK_TIMEOUT_SEC}s — a prior "
+            f"call is still holding it (likely a watchdog-abandoned call, see the V1 fix note)")
+    try:
         old = llm_core.FIREWORKS_PRODUCT_EFFORT
         llm_core.FIREWORKS_PRODUCT_EFFORT = fireworks_effort
         try:
             yield
         finally:
             llm_core.FIREWORKS_PRODUCT_EFFORT = old
+    finally:
+        _CFG_LOCK.release()
 
 
 def _ensure_edge_endpoint_aliases(kg):
@@ -466,6 +565,235 @@ def _effect_entities(ctx):
 
 
 _TOKEN_RX = re.compile(r"[a-zA-Z0-9_.\-]{2,}")
+
+
+def _norm_focus_key(s):
+    """V3 — cheap, deterministic normalisation for the hypothesize cache key: lowercase, strip,
+    collapse internal whitespace. Catches exact-content repeats that merely differ in case or
+    formatting (the majority of the 7 live-run repeats)."""
+    return re.sub(r"\s+", " ", str(s or "").strip().lower())
+
+
+_HYP_STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "do", "does", "did", "why", "how", "what", "when", "where", "which", "who",
+    "in", "on", "at", "of", "to", "for", "and", "or", "with", "this", "that", "it",
+})
+
+
+def _stem_token(tok):
+    """Naive, deterministic suffix strip (no stemmer dependency) — just enough to fold an
+    obvious plural/singular pair ('checkout'/'checkouts') into the same token for the
+    near-duplicate comparison below."""
+    if len(tok) > 4 and tok.endswith("ies"):
+        return tok[:-3] + "y"
+    if len(tok) > 3 and tok.endswith("es"):
+        return tok[:-2]
+    if len(tok) > 3 and tok.endswith("s") and not tok.endswith("ss"):
+        return tok[:-1]
+    return tok
+
+
+def _focus_tokens(s):
+    """Content tokens for the near-duplicate check: drop stopwords/question-words (the words
+    MOST likely to differ between a trivial reword — 'why ARE checkouts' vs 'why IS checkout' —
+    without changing the actual subject) and fold obvious plural/singular pairs together.
+    Deterministic; no LLM/embedder."""
+    return {_stem_token(t) for t in _TOKEN_RX.findall(_norm_focus_key(s)) if t not in _HYP_STOPWORDS}
+
+
+def _find_hyp_cache_key(ctx, focus, lens):
+    """V3 — resolve a hypothesize cache HIT: an exact match on the normalised focus, else the
+    highest-overlap NEAR-DUPLICATE focus at the same `lens` (token-Jaccard >= threshold).
+    Deterministic — no LLM, no embedder — so it never introduces its own run-to-run variance.
+    Catches a trivially reworded repeat ("why are checkouts dropping" vs "why is checkout
+    dropping") that an exact-string key would treat as brand new every time, which measured 0
+    cache hits across 7 near-identical calls in the live production trace this fixes."""
+    norm = _norm_focus_key(focus)
+    exact = (norm, lens)
+    if exact in ctx._hyp_cache:
+        return exact
+    toks = _focus_tokens(focus)
+    if not toks:
+        return None
+    best_key, best_jacc = None, 0.0
+    for key in ctx._hyp_cache:
+        k_focus, k_lens = key
+        if k_lens != lens:
+            continue
+        k_toks = _focus_tokens(k_focus)
+        if not k_toks:
+            continue
+        jacc = len(toks & k_toks) / len(toks | k_toks)
+        if jacc >= _HYP_NEAR_DUP_JACCARD and jacc > best_jacc:
+            best_key, best_jacc = key, jacc
+    return best_key
+
+
+def _recompute_cause_ranking(ctx):
+    """V4 — deterministic candidate-cause ranking, ALWAYS recomputed fresh from the CURRENT
+    `ctx.survivors`/`ctx.candidates`/`ctx.onset` (never cached — see the module docstring: the
+    old code cached this together with the hypothesis text, so a legitimate repeat call made
+    AFTER `judge_evidence` finally produced survivors kept returning a STALE, often-empty
+    ranking from before any evidence existed). Shared by `hypothesize` (so a cache HIT on the
+    hypothesis text still gets a live ranking) and `finish_investigation` (so the final
+    temporal-necessity check never relies on a ranking computed earlier in the run).
+
+    I5: this is a query-time receipt over already-retrieved nodes, recomputed fresh every call,
+    never a persisted causal claim. Cheap — pure CPU/regex over rows this run has already
+    fetched, no LLM, no new network I/O beyond the (already-hydrated) candidate pool.
+
+    Returns (ranked, cause_block, cause_detail). `cause_detail["zero_reason"]` (and the matching
+    prose folded into `cause_block`) is populated whenever candidates were scanned but none
+    ranked, so a legitimate zero (I1/I3 are never weakened to manufacture a fake ranking) is
+    always EXPLAINED rather than reported as a bare number (V4).
+    """
+    cause_block = ""
+    cause_detail = {"cause_candidates_scanned": 0, "ranked_causes": 0}
+    ranked = []
+    try:
+        cand_pool = _gather_cause_candidates(ctx)
+        onset_dt = (ctx.onset or {}).get("onset")
+        cause_diag = {}
+        ranked = causal.rank_candidate_causes(
+            cand_pool,
+            [ctx.kg.node_text(s["id"], max_chars=800) for s in ctx.survivors],
+            onset=onset_dt, effect_entities=_effect_entities(ctx), diagnostics=cause_diag)
+        ctx.ranked_causes = ranked
+        cause_detail = {"cause_candidates_scanned": len(cand_pool), "ranked_causes": len(ranked)}
+        if ranked:
+            top3 = ranked[:3]
+            cause_lines = [f"#{r['rank']} {r['id']} \"{r['label']}\" score={r['score']} "
+                           f"legs={r['grounded_legs']} :: "
+                           + "; ".join(f"{k}={v}" for k, v in r["signals"].items())
+                           for r in top3]
+            has_competitor, competing_note = causal.competing_paths(ranked)
+            cause_detail["competing"] = has_competitor
+            cause_block = ("\n\nCandidate causes (ranked, deterministic — grounded via literal "
+                           "reference / shared entity / rate test / temporal proximity; the true "
+                           "cause is more often in the top few than at rank 1 [GALA: Acc@1 42% vs "
+                           "Avg@5 77%], so weigh all shown, not just #1):\n" + "\n".join(cause_lines))
+            if has_competitor:
+                cause_block += f"\n{competing_note}"
+        elif cand_pool:
+            # V4 — a legitimate zero, EXPLAINED (never a bare "ranked 0"). Most common real cause,
+            # measured on the live trace: hypothesize was called before judge_evidence ever
+            # produced a survivor, so there was no effect-side text/entities to check against yet.
+            reasons = []
+            if not ctx.survivors:
+                reasons.append(
+                    "no survivors yet, so there is no effect-side text to check literal "
+                    "references against — call judge_evidence to get survivors, then this "
+                    "ranking will have real evidence to check candidates against")
+            elif not cause_diag.get("has_effect_text"):
+                reasons.append("your survivors carry no usable text to reference-match against")
+            if not cause_diag.get("has_effect_entities"):
+                reasons.append("no anchor/survivor entities to check for a shared resolved "
+                                "entity/version")
+            if cause_diag.get("excluded_after_onset"):
+                reasons.append(f"{cause_diag['excluded_after_onset']} candidate(s) excluded — "
+                                f"timestamp is AFTER the observed onset (wrong causal direction)")
+            if cause_diag.get("no_grounded_leg"):
+                reasons.append(f"{cause_diag['no_grounded_leg']} candidate(s) had NO grounded leg "
+                                f"at all (no literal reference, no shared entity, no rate test)")
+            if not reasons:
+                reasons.append("none had a grounded link to the effect evidence gathered so far")
+            cause_detail["zero_reason"] = reasons
+            cause_block = (f"\n\nScanned {len(cand_pool)} release/deploy/version/commit-ish "
+                           "node(s) already retrieved, but ranked 0 as candidate causes — why: "
+                           + "; ".join(reasons) + ". Widen retrieval (search_kg/expand_graph) "
+                           "and/or call judge_evidence first so there is real effect-side "
+                           "evidence, then re-check.")
+    except Exception as e:                                          # noqa: BLE001
+        print(f"[agentic] candidate-cause ranking failed: {type(e).__name__}: {e}", flush=True)
+    return ranked, cause_block, cause_detail
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# V1 — the per-tool-call watchdog (see the FIX PASS note in the module docstring).
+#
+# Every `_h_*` handler below is a GENERATOR: the controller drives it by calling `next()`
+# repeatedly until it yields `("__result__", ...)`. Nothing in this process can preempt a
+# single blocking call already in flight inside one of those `next()` steps — a stalled
+# provider HTTP connection, a wedged ArcadeDB query, a lock held by another thread. The
+# watchdog makes that impossible to matter: it drives the generator ONE step at a time on a
+# DAEMON thread and bounds EACH step with `queue.Queue.get(timeout=...)`, which returns/raises
+# on its own clock regardless of whether the step has even produced anything yet. If a step
+# is abandoned, the underlying thread is NOT killed (Python cannot forcibly terminate a
+# thread) — it is left to finish or die in the background, its result discarded, and the
+# watchdog yields one honest `[TOOL ERROR]` instead. Every registered tool handler is wrapped
+# by this; nothing about a handler's own body needs to change to be protected by it.
+#
+# DELIBERATELY daemon threads, NOT a `concurrent.futures.ThreadPoolExecutor` (measured, not
+# assumed): a `ThreadPoolExecutor`'s worker threads are non-daemon, and the module registers
+# an `atexit` hook that JOINS every one of them — so a single abandoned call (still physically
+# running its stuck blocking operation in the background) would make the WHOLE PROCESS hang on
+# exit until that call finally returns, trading a mid-run freeze for a shutdown freeze. A
+# `daemon=True` thread is simply abandoned at interpreter exit, never joined, so a stuck call
+# can delay clean shutdown of nothing.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+_TOOL_WATCHDOG_SEC = {
+    # heavier tools get more room; everything else uses _DEFAULT_TOOL_WATCHDOG_SEC below.
+    "judge_evidence": int(os.environ.get("AGENTIC_JUDGE_WATCHDOG_SEC", "240")),
+    "finish_investigation": int(os.environ.get("AGENTIC_FINISH_WATCHDOG_SEC", "360")),
+    "investigation_plan": int(os.environ.get("AGENTIC_PLAN_WATCHDOG_SEC", "20")),
+}
+_DEFAULT_TOOL_WATCHDOG_SEC = int(os.environ.get("AGENTIC_TOOL_WATCHDOG_SEC", "150"))
+
+_WATCHDOG_DONE = object()   # sentinel distinguishable from any real yielded value (incl. None)
+
+
+def _drive_with_watchdog(gen, tool_name, timeout):
+    """Drive `gen` (one `_h_*` call), yielding through everything it yields, but bound EVERY
+    single `next()` step to `timeout` seconds on a fresh daemon thread. On a timeout, abandon
+    the generator (see the module-level note above) and yield ONE `[TOOL ERROR]` __result__ so
+    the controller always gets its turn back — this is what makes a full-run freeze
+    structurally impossible, independent of which downstream module actually stalled.
+
+    NOTE (tradeoff, stated plainly): if a step is abandoned WHILE it was mutating shared
+    `AgentCtx` state, that state could in principle keep changing in the background after this
+    function has already moved on. This can only happen on the exceptional timeout path (never
+    on a normal run), and a rare inconsistent-but-alive state is strictly better than an
+    investigation that never returns at all.
+    """
+    while True:
+        box = queue.Queue(maxsize=1)
+
+        def _step(_gen=gen, _box=box):
+            try:
+                _box.put((True, next(_gen, _WATCHDOG_DONE)))
+            except BaseException as exc:                     # noqa: BLE001 - relayed, not swallowed
+                try:
+                    _box.put((False, exc))
+                except Exception:
+                    pass
+
+        threading.Thread(target=_step, name=f"agentic-watchdog-{tool_name}", daemon=True).start()
+        try:
+            ok, item = box.get(timeout=timeout)
+        except queue.Empty:
+            yield ("__result__",
+                   f"[TOOL ERROR] {tool_name} exceeded its {timeout}s watchdog cap and was "
+                   f"abandoned so the investigation can continue. Try a narrower/cheaper call "
+                   f"(fewer node_ids, a smaller breadth/depth) or move toward "
+                   f"finish_investigation instead of repeating this call.")
+            return
+        if not ok:
+            raise item                    # an exception the generator raised — surface unchanged
+        if item is _WATCHDOG_DONE:
+            return
+        yield item
+
+
+def _watchdogged(tool_name, fn):
+    """Wrap a `_h_*` handler so DRIVING it is watchdog-protected end to end — see
+    `_drive_with_watchdog`. This is what gets passed as `handler=` at registration time."""
+    timeout = _TOOL_WATCHDOG_SEC.get(tool_name, _DEFAULT_TOOL_WATCHDOG_SEC)
+
+    def _wrapped(args, trace):
+        return _drive_with_watchdog(fn(args, trace), tool_name, timeout)
+
+    return _wrapped
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -851,13 +1179,46 @@ def register_all(ctx):
             return
         ids = list(dict.fromkeys(ids))                              # dedup, preserve order
         cap_note = ""
+        augment_note = ""
         try:
             qvec = ctx.query_emb if ctx.query_emb is not None else embed_client.embed([ctx.query or ""])[0]
-            # I3 — deterministic ml cosine, computed over the FULL requested set first (vector-
-            # only, no hydrate needed) so it can pre-rank BEFORE the expensive per-node judging
-            # (task 3b: never silently truncate — say so, and judge the BEST candidates, not
-            # just the first N the caller happened to list).
-            ml_scores_all = score_mod.score_nodes(ctx.query, qvec, ids, ctx.kg)
+
+            # V2 — AUGMENT a small/arbitrary hand-picked set instead of judging it as-is. MEASURED
+            # on the live churn run: the model judged only 10 of 634 in-scope signals and got 0
+            # survivors, while other runs on the SAME KG produced 15-24 — the gate (I1) was fine,
+            # the INPUT was starved. Below `_JUDGE_AUGMENT_FLOOR`, top up with the best REMAINING
+            # candidates from `ctx.candidates` (search_kg/expand_graph results) and the in-scope
+            # signals (`ctx.scope.scope_signal_ids`), ranked by the SAME deterministic ml cosine
+            # (I3 — never a new/looser gate, only a wider input to the existing one).
+            requested_n = len(ids)
+            pool_extra = []
+            if requested_n < _JUDGE_AUGMENT_FLOOR:
+                pool_extra = [n for n in dict.fromkeys(
+                    list(ctx.candidates.keys())
+                    + list((ctx.scope or {}).get("scope_signal_ids") or [])
+                ) if n not in ids]
+
+            # I3 — deterministic ml cosine, computed over the requested set + augmentation pool
+            # together (vector-only, no hydrate needed) so both the augmentation pick AND the
+            # cap-selection below rank on one consistent score (task 3b: never silently truncate
+            # — say so, and judge the BEST candidates, not just the first N the caller listed).
+            score_ids = list(dict.fromkeys(ids + pool_extra))
+            ml_scores_all = score_mod.score_nodes(ctx.query, qvec, score_ids, ctx.kg)
+
+            if pool_extra:
+                ranked_extra = sorted(pool_extra, key=lambda n: -float(ml_scores_all.get(n, 0.0)))
+                want = min(_JUDGE_NODES_CAP, requested_n + len(ranked_extra)) - requested_n
+                add = ranked_extra[:max(want, 0)]
+                if add:
+                    ids = ids + add
+                    augment_note = (
+                        f"\nNOTE — you asked to judge only {requested_n} node(s); a hand-picked set "
+                        f"that small risks starving the evidence gate before it gets a fair shot. "
+                        f"Augmented with {len(add)} additional high-scoring candidate(s) from your "
+                        f"current search/scope pool (deterministic ml-cosine ranked, I3) — judged "
+                        f"{len(ids)} total. The gate itself (ml-score AND consensus AND verbatim "
+                        f"span, I1) is unchanged; this only widens what was fed to it.")
+
             judge_ids = ids
             if len(ids) > _JUDGE_NODES_CAP:
                 judge_ids = sorted(ids, key=lambda n: -float(ml_scores_all.get(n, 0.0)))[:_JUDGE_NODES_CAP]
@@ -898,18 +1259,31 @@ def register_all(ctx):
             f"span=\"{(s.get('evidence_span') or '')[:80]}\""
             for s in new_survivors[:30]
         ]
-        detail = {"strictness": tier_name or "normal", "requested": len(ids), "judged": stats.get("judged"),
+        detail = {"strictness": tier_name or "normal", "requested": requested_n, "judged": stats.get("judged"),
                   "survivors_this_call": stats.get("survivors"),
                   "survivors_total": len(ctx.survivors),
                   "ml_floor": round(strictness["ml_floor"], 3),
                   "consensus_needed": round(strictness["consensus"], 3),
-                  "capped": bool(cap_note)}
+                  "capped": bool(cap_note), "augmented": bool(augment_note)}
         yield _stage(ctx, "judge_evidence", "Judged evidence", "count", "done",
                     cot=f"{stats.get('judged')} node(s) judged, {stats.get('survivors')} survived "
                         f"the ml-score AND consensus AND verbatim-span gate "
                         f"({len(ctx.survivors)} total across this run)."
+                        + (" (auto-augmented a small request — see detail)" if augment_note else "")
                         + (" (pre-ranked + capped — see detail)" if cap_note else ""), detail=detail)
         # task 3c — the model needs to KNOW the total and that judging more is the lever.
+        # V2 — a 0-survivor result must say exactly what to try next, not leave the model to guess.
+        next_step_note = ""
+        if len(ctx.survivors) == 0:
+            next_step_note = (
+                "\n0 survivors so far across this run — do NOT conclude there is no evidence yet. "
+                "Try, in order: (1) search_kg with a different query/mode or a wider breadth, or "
+                "expand_graph from your best candidates so far, then judge_evidence again; (2) "
+                "judge a larger/different node set (a too-small hand-picked set is already "
+                "auto-augmented, see any NOTE above — but a differently-worded search may surface "
+                "better candidates entirely); (3) only after a real attempt at (1)/(2), "
+                "finish_investigation will still run one more deterministic rescue pass before "
+                "honestly reporting no data.")
         result = (f"Judged {stats.get('judged')} node(s) at strictness={tier_name or 'normal'} "
                   f"(ml_floor>={strictness['ml_floor']:.2f}, consensus>={strictness['consensus']:.2f}). "
                   f"{stats.get('survivors')} new survivor(s) "
@@ -919,7 +1293,7 @@ def register_all(ctx):
                   f"this low limits confidence downstream.\n"
                   "Survivors:\n" + ("\n".join(surv_lines) or "(none)")
                   + "\nDropped:\n" + ("\n".join(drop_lines[:20]) or "(none)")
-                  + cap_note
+                  + cap_note + augment_note + next_step_note
                   + ("\nTip: before finish_investigation, verify_claim your leading root-cause "
                      "claim against the strongest survivor(s) above — a code-side NLI check, "
                      "not a self-report." if new_survivors else ""))
@@ -1060,103 +1434,79 @@ def register_all(ctx):
         if lens not in ("causal", "alternative", "falsifier"):
             lens = "causal"
         n = args.get("n")
-        cache_key = (focus, lens)
         yield {"type": "step", "step": {"kind": "sparkle", "title": "Forming hypotheses",
                                         "detail": f"lens={lens}"}}
         if not focus:
             yield ("__result__", "[TOOL ERROR] hypothesize requires a focus.")
             return
-        # D3 — STOP REPEAT THRASH: an identical (focus, lens) call is fully deterministic (I4)
-        # so a repeat would recompute byte-identical output — a measured failure mode (4
-        # identical calls in one live run). Cache on ctx and, on a repeat, return the SAME
-        # hypotheses instantly with a plain instruction not to call it again.
-        cached = ctx._hyp_cache.get(cache_key)
+
+        # V3 — STOP REPEAT THRASH: an identical (focus, lens) call is fully deterministic (I4)
+        # so a repeat would recompute byte-identical hypothesis text — a measured failure mode
+        # (7 near-identical calls in one live run, because the raw focus string almost never
+        # repeats byte-for-byte). `_find_hyp_cache_key` resolves a HIT on the normalised focus OR
+        # a near-duplicate at the same lens (see its docstring); on a hit, reuse the hypothesis
+        # TEXT instantly (no LLM re-run) but still recompute the cause-ranking FRESH below — see
+        # `_recompute_cause_ranking`'s docstring for why that must never be cached alongside it.
+        hit_key = _find_hyp_cache_key(ctx, focus, lens)
+        cached = ctx._hyp_cache.get(hit_key) if hit_key else None
         if cached is not None:
-            hyps_c, lines_c, cause_block_c, detail_c = cached
-            ctx.hypotheses = hyps_c
-            lines_show = lines_c[:n] if isinstance(n, int) and n > 0 else lines_c
-            yield _stage(ctx, "hypothesize", "Hypotheses already formed", "sparkle", "done",
-                        cot=(f"Already formed {len(hyps_c)} {lens} hypothesis(es) for this focus "
-                             f"— returning the cached set unchanged (deterministic, I4). Do NOT "
-                             f"call hypothesize again with the same focus/lens; move to "
-                             f"expand_graph/judge_evidence/verify_claim instead."),
-                        detail={**detail_c, "cached": True})
-            yield ("__result__",
-                   "Already formed — reusing the cached hypotheses for this focus/lens (do NOT "
-                   "call hypothesize again with the same focus/lens; proceed to expand_graph/"
-                   "judge_evidence/verify_claim):\n" + "\n".join(lines_show) + cause_block_c)
-            return
-        err = _deadline_error()
-        if err:
-            yield ("__result__", err)
-            return
-        topic_labels = [t.get("label", "") for t in (ctx.scope or {}).get("topics", [])]
-        anchor_labels = [e.get("label", "") for e in (ctx.scope or {}).get("anchors", {}).get("entities", [])]
-        q = focus + (_LENS_NOTE.get(lens, "") if lens != "causal" else "")
-        try:
-            # I4: cache_sig pins these to the CURRENT KG state — a re-run on unchanged data
-            # reproduces the identical hypothesis set (§0l), keeping downstream judge_evidence
-            # runs deterministic.
-            hyps = scope_mod.prelim_hypotheses(q, [], topic_labels, anchor_labels,
-                                               cache_sig=ctx.kg_signature, mode="causal")
-        except llm_mod.HaltError as e:
-            yield ("__result__", f"[TOOL ERROR] {e}")
-            return
-        except Exception as e:                                    # noqa: BLE001
-            yield ("__result__", f"[TOOL ERROR] hypothesize failed: {type(e).__name__}: {e}")
-            return
-        if isinstance(n, int) and n > 0:
-            hyps = hyps[:n]
-        ctx.hypotheses = hyps
-        lines = [f"{h['id']}: {h['text']}" for h in hyps]
+            hyps, lines = cached
+            ctx.hypotheses = hyps
+            stage_title = "Hypotheses already formed"
+            base_cot = (f"Already formed {len(hyps)} {lens} hypothesis(es) for this focus — "
+                        f"reusing the cached set (deterministic, I4). Do NOT call hypothesize "
+                        f"again with the same focus/lens; move to expand_graph/judge_evidence/"
+                        f"verify_claim instead.")
+            result_prefix = ("Already formed — reusing the cached hypotheses for this focus/lens "
+                             "(do NOT call hypothesize again with the same focus/lens; proceed to "
+                             "expand_graph/judge_evidence/verify_claim):\n")
+        else:
+            err = _deadline_error()
+            if err:
+                yield ("__result__", err)
+                return
+            topic_labels = [t.get("label", "") for t in (ctx.scope or {}).get("topics", [])]
+            anchor_labels = [e.get("label", "") for e in
+                             (ctx.scope or {}).get("anchors", {}).get("entities", [])]
+            q = focus + (_LENS_NOTE.get(lens, "") if lens != "causal" else "")
+            try:
+                # I4: cache_sig pins these to the CURRENT KG state — a re-run on unchanged data
+                # reproduces the identical hypothesis set (§0l), keeping downstream judge_evidence
+                # runs deterministic.
+                hyps = scope_mod.prelim_hypotheses(q, [], topic_labels, anchor_labels,
+                                                   cache_sig=ctx.kg_signature, mode="causal")
+            except llm_mod.HaltError as e:
+                yield ("__result__", f"[TOOL ERROR] {e}")
+                return
+            except Exception as e:                                    # noqa: BLE001
+                yield ("__result__", f"[TOOL ERROR] hypothesize failed: {type(e).__name__}: {e}")
+                return
+            if isinstance(n, int) and n > 0:
+                hyps = hyps[:n]
+            ctx.hypotheses = hyps
+            lines = [f"{h['id']}: {h['text']}" for h in hyps]
+            ctx._hyp_cache[(_norm_focus_key(focus), lens)] = (hyps, lines)
+            stage_title = "Formed hypotheses"
+            base_cot = (f"Formed {len(hyps)} {lens} hypothesis(es), cached on this KG state so a "
+                        f"re-run reproduces the same set.")
+            result_prefix = "Hypotheses (ids are stable refs — pass them to judge_evidence):\n"
 
-        # task 1b — deterministic candidate-CAUSE ranking over everything this run has already
-        # seen (I5: causality is never stored — this is a query-time receipt over already-
-        # retrieved nodes, recomputed fresh every call, not a persisted claim).
-        cause_block, cause_detail = "", {"cause_candidates_scanned": 0, "ranked_causes": 0}
-        try:
-            cand_pool = _gather_cause_candidates(ctx)
-            onset_dt = (ctx.onset or {}).get("onset")
-            ranked = causal.rank_candidate_causes(
-                cand_pool,
-                [ctx.kg.node_text(s["id"], max_chars=800) for s in ctx.survivors],
-                onset=onset_dt, effect_entities=_effect_entities(ctx))
-            ctx.ranked_causes = ranked
-            cause_detail = {"cause_candidates_scanned": len(cand_pool), "ranked_causes": len(ranked)}
-            if ranked:
-                top3 = ranked[:3]
-                cause_lines = [f"#{r['rank']} {r['id']} \"{r['label']}\" score={r['score']} "
-                               f"legs={r['grounded_legs']} :: "
-                               + "; ".join(f"{k}={v}" for k, v in r["signals"].items())
-                               for r in top3]
-                has_competitor, competing_note = causal.competing_paths(ranked)
-                cause_detail["competing"] = has_competitor
-                cause_block = ("\n\nCandidate causes (ranked, deterministic — grounded via literal "
-                               "reference / shared entity / rate test / temporal proximity; the true "
-                               "cause is more often in the top few than at rank 1 [GALA: Acc@1 42% vs "
-                               "Avg@5 77%], so weigh all shown, not just #1):\n" + "\n".join(cause_lines))
-                if has_competitor:
-                    cause_block += f"\n{competing_note}"
-            elif cand_pool:
-                cause_block = (f"\n\nScanned {len(cand_pool)} release/deploy/version/commit-ish "
-                               f"node(s) already retrieved, but none had a grounded link (literal "
-                               f"reference / shared entity / rate test / temporal proximity) to the "
-                               f"effect evidence yet — widen retrieval (search_kg/expand_graph) and/or "
-                               f"judge_evidence before relying on a cause ranking.")
-        except Exception as e:                                    # noqa: BLE001
-            print(f"[agentic] candidate-cause ranking failed: {type(e).__name__}: {e}", flush=True)
+        lines_show = lines[:n] if isinstance(n, int) and n > 0 else lines
 
-        detail = {"lens": lens, "count": len(hyps), "kg_signature": ctx.kg_signature, **cause_detail}
-        ctx._hyp_cache[cache_key] = (hyps, lines, cause_block, detail)
-        yield _stage(ctx, "hypothesize", "Formed hypotheses", "sparkle", "done",
-                    cot=(f"Formed {len(hyps)} {lens} hypothesis(es), cached on this KG state so a "
-                         f"re-run reproduces the same set."
-                         + (f" Ranked {cause_detail.get('ranked_causes', 0)} of "
-                            f"{cause_detail.get('cause_candidates_scanned', 0)} scanned candidate "
-                            f"cause(s)." if cause_detail.get("cause_candidates_scanned") else "")),
-                    detail=detail)
-        yield ("__result__", "Hypotheses (ids are stable refs — pass them to judge_evidence):\n"
-                             + "\n".join(lines) + cause_block)
+        # V4 — ALWAYS recompute the candidate-cause ranking fresh, even on a cache HIT above, so
+        # a repeat call made AFTER judge_evidence gains survivors gets a LIVE ranking instead of
+        # the stale (often empty) one from before any evidence existed. See
+        # `_recompute_cause_ranking`'s docstring; it also supplies the honest "why ranked 0"
+        # explanation instead of a bare count.
+        ranked, cause_block, cause_detail = _recompute_cause_ranking(ctx)
+
+        cot = base_cot + (f" Ranked {cause_detail.get('ranked_causes', 0)} of "
+                          f"{cause_detail.get('cause_candidates_scanned', 0)} scanned candidate "
+                          f"cause(s)." if cause_detail.get("cause_candidates_scanned") else "")
+        detail = {"lens": lens, "count": len(ctx.hypotheses or []), "kg_signature": ctx.kg_signature,
+                  "cached": cached is not None, **cause_detail}
+        yield _stage(ctx, "hypothesize", stage_title, "sparkle", "done", cot=cot, detail=detail)
+        yield ("__result__", result_prefix + "\n".join(lines_show) + cause_block)
 
     # ── 10. verify_claim ─────────────────────────────────────────────────────────────────
     def _h_verify_claim(args, trace):
@@ -1266,6 +1616,15 @@ def register_all(ctx):
                 except Exception as e:                                # noqa: BLE001
                     print(f"[agentic] canonical hypotheses failed: {type(e).__name__}: {e}",
                           flush=True)
+                if not hyps:
+                    # V2 — the rescue must NEVER be silently skipped just because hypothesis
+                    # GENERATION itself failed or returned nothing (a real gap: `all_ids and hyps`
+                    # below would otherwise fall straight past the rescue to the no-data exit even
+                    # with hundreds of real candidates sitting in `all_ids`). Fall back to one
+                    # generic stance target — the SAME minimal default already used at synthesis
+                    # time further below — so judge_evidence's deterministic rescue pass still has
+                    # something to judge against.
+                    hyps = [{"id": "H1", "text": root_cause_hint or f"An explanation for: {ctx.query}"}]
             if all_ids and hyps:
                 strictness = tiers.resolve("strictness", None)      # default tier, never looser
                 try:
@@ -1332,9 +1691,17 @@ def register_all(ctx):
         # task 1c — temporal necessity of the LEADING ranked candidate cause vs the effect
         # timeline, computed BEFORE synthesis and always attached (never hidden): a pre-dating
         # effect event is decisive counter-evidence.
+        #
+        # V4 — recompute the cause ranking FRESH here rather than trusting `ctx.ranked_causes`,
+        # which may only ever have been set by an EARLY hypothesize call made before
+        # judge_evidence (or the rescue above) produced any survivors — exactly the state that
+        # measured "ranked 0 of 6" on the live run this fixes. `ctx.survivors` is guaranteed
+        # non-empty by this point (the no-data exit above already returned otherwise), so this
+        # recompute has real effect-side evidence to check candidates against.
+        fresh_ranked, _cause_block_unused, _cause_detail_unused = _recompute_cause_ranking(ctx)
         temporal_necessity_result = None
         try:
-            lead = ctx.ranked_causes[0] if ctx.ranked_causes else None
+            lead = fresh_ranked[0] if fresh_ranked else None
             onset_dt = (ctx.onset or {}).get("onset")
             if lead is not None and onset_dt is not None:
                 cause_ts = ctx.kg.signal_timestamp(lead["id"])
@@ -1427,7 +1794,7 @@ def register_all(ctx):
                                              "description": "2-5 short investigation steps"},
                                    "rationale": {"type": "string"}},
                     "required": ["steps", "rationale"]},
-        handler=_h_investigation_plan)
+        handler=_watchdogged("investigation_plan", _h_investigation_plan))
 
     registry.register(
         "scope_topics",
@@ -1438,7 +1805,7 @@ def register_all(ctx):
         parameters={"type": "object",
                     "properties": {"query": {"type": "string"}, "breadth": _breadth_enum},
                     "required": ["query", "breadth"]},
-        handler=_h_scope_topics)
+        handler=_watchdogged("scope_topics", _h_scope_topics))
 
     registry.register(
         "search_kg",
@@ -1456,7 +1823,7 @@ def register_all(ctx):
                         "integrations": {"type": "array", "items": {"type": "string"}},
                     },
                     "required": ["query", "mode", "breadth"]},
-        handler=_h_search_kg)
+        handler=_watchdogged("search_kg", _h_search_kg))
 
     registry.register(
         "expand_graph",
@@ -1477,7 +1844,7 @@ def register_all(ctx):
                                                      "['REFERENCES','SHARED_ENTITY']"},
                     },
                     "required": ["seed_ids", "depth"]},
-        handler=_h_expand_graph)
+        handler=_watchdogged("expand_graph", _h_expand_graph))
 
     registry.register(
         "read_records",
@@ -1489,7 +1856,7 @@ def register_all(ctx):
                     "properties": {"node_ids": {"type": "array", "items": {"type": "string"}},
                                    "full": {"type": "boolean"}},
                     "required": ["node_ids"]},
-        handler=_h_read_records)
+        handler=_watchdogged("read_records", _h_read_records))
 
     registry.register(
         "judge_evidence",
@@ -1510,7 +1877,7 @@ def register_all(ctx):
                         "strictness": _strictness_enum,
                     },
                     "required": ["node_ids", "hypotheses", "strictness"]},
-        handler=_h_judge_evidence)
+        handler=_watchdogged("judge_evidence", _h_judge_evidence))
 
     registry.register(
         "timeline",
@@ -1525,7 +1892,7 @@ def register_all(ctx):
                         "bucket": {"type": "string", "enum": ["day", "week", "month"]},
                     },
                     "required": ["bucket"]},
-        handler=_h_timeline)
+        handler=_watchdogged("timeline", _h_timeline))
 
     registry.register(
         "count_events",
@@ -1548,7 +1915,7 @@ def register_all(ctx):
                                                    "dotted field key)"},
                     },
                     "required": ["filters"]},
-        handler=_h_count_events)
+        handler=_watchdogged("count_events", _h_count_events))
 
     registry.register(
         "hypothesize",
@@ -1565,7 +1932,7 @@ def register_all(ctx):
                         "n": {"type": "integer"},
                     },
                     "required": ["focus", "lens"]},
-        handler=_h_hypothesize)
+        handler=_watchdogged("hypothesize", _h_hypothesize))
 
     registry.register(
         "verify_claim",
@@ -1580,7 +1947,7 @@ def register_all(ctx):
                     "properties": {"claim": {"type": "string"},
                                    "node_ids": {"type": "array", "items": {"type": "string"}}},
                     "required": ["claim", "node_ids"]},
-        handler=_h_verify_claim)
+        handler=_watchdogged("verify_claim", _h_verify_claim))
 
     registry.register(
         "finish_investigation",
@@ -1603,4 +1970,4 @@ def register_all(ctx):
                                                     "kept — invented ids are dropped)"},
                     },
                     "required": ["root_cause", "confidence_reason", "citations"]},
-        handler=_h_finish_investigation)
+        handler=_watchdogged("finish_investigation", _h_finish_investigation))

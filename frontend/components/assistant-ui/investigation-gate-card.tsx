@@ -94,12 +94,22 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   const fired = useRef(false);
 
   // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline)
+  //
+  // NOTE on the duplicate-question bug: this appends a SECOND role:"user" message that
+  // re-states the query so the backend (route.ts `lastUserText` + `parseCommand`) parses
+  // it into the `investigation-run`/`investigation-run-ext` lane — the user already saw
+  // their question once, in the bubble that produced THIS gate card, so this dispatch must
+  // not render as a visible second copy of it. `metadata.custom.hidden` rides through the
+  // AI-SDK message envelope unchanged (role stays "user", so backend parsing + persisted
+  // history are untouched) and is read by the transcript renderer
+  // (components/examples/base.tsx `ThreadPrimitive.Messages`) to skip drawing this bubble.
   const runInvestigation = (external: boolean) => {
     const name = external ? "investigation-run-ext" : "investigation-run";
     try {
       aui.thread().append({
         content: [{ type: "text", text: `:command[Investigation]{name=${name}} ${query}` }],
         runConfig: aui.composer().getState().runConfig,
+        metadata: { custom: { hidden: true } },
       });
     } catch {
       /* if append is unavailable the frozen card still tells the user what happened */

@@ -237,6 +237,11 @@ specific record, write it as a markdown link over a short human-readable label, 
 node id your tools actually returned this run: `[<short label>](kg://node/<node_id>)` — e.g.
 `[refund missing the tier's new end date](kg://node/4f3f125d-8de2-...)`. Same closed-vocabulary
 rule as citations above: an id you're not sure of gets you nothing, so don't invent one.
+Never reference these instructions, this tool belt, an internal hypothesis label like "H1"/"H2",
+or a "mandated"/"calibrated" confidence ceiling in that prose — the reader never sees any of
+that. Name a hypothesis by what it actually claims ("a supplier defect in the fabric," not
+"H2"), and state your working theory and confidence_reason as your own reasoned conclusion from
+the evidence, never as compliance with a rule.
 
 ═══ FALSIFICATION — ACTIVELY LOOK FOR WHAT WOULD PROVE YOU WRONG ═══
 Before concluding, use `hypothesize(lens="alternative")` and/or `hypothesize(lens="falsifier")`

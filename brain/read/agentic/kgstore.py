@@ -327,11 +327,24 @@ class KGStore:
             params[f"t{i}"] = f"%{str(t).lower()}%"
             ors.append(f"label.toLowerCase() LIKE :t{i}")
         where.append("(" + " OR ".join(ors) + ")")
+        # SECURITY: these values arrive from the MODEL's own tool call (`search_kg(integrations=…)`),
+        # i.e. they are LLM-controlled input reaching SQL. The search TERMS were already bound as
+        # `:t{i}` parameters, but node_type/integration used to be f-string-inlined with no
+        # escaping — a value containing a single quote breaks out of the literal. Both are now
+        # BOUND PARAMETERS too, so no caller-supplied string is ever concatenated into SQL.
         if node_type:
             tl = [node_type] if isinstance(node_type, str) else list(node_type)
-            where.append("node_type IN [" + ",".join(f"'{x}'" for x in tl) + "]")
+            keys = []
+            for i, x in enumerate(tl):
+                params[f"nt{i}"] = str(x)
+                keys.append(f":nt{i}")
+            where.append("node_type IN [" + ",".join(keys) + "]")
         if integrations:
-            where.append("integration IN [" + ",".join(f"'{x}'" for x in integrations) + "]")
+            keys = []
+            for i, x in enumerate(integrations):
+                params[f"ig{i}"] = str(x)
+                keys.append(f":ig{i}")
+            where.append("integration IN [" + ",".join(keys) + "]")
         sql = ("SELECT node_id, label, node_type, integration FROM kg_nodes WHERE "
                + " AND ".join(where) + f" LIMIT {int(k)}")
         try:

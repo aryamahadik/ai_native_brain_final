@@ -358,6 +358,15 @@ const Thread: FC = () => {
         >
           <ThreadPrimitive.Messages>
             {({ message }) => {
+              // Client-driven flows (e.g. the investigation pre-run gate,
+              // investigation-gate-card.tsx `runInvestigation`) dispatch a follow-up
+              // turn by appending a SECOND role:"user" message that re-states the
+              // question, purely so the backend re-parses it into the run lane —
+              // without this guard that dispatch renders as a visible duplicate of
+              // the question already shown above the gate card. It still travels
+              // through the runtime as a normal user message (history + backend
+              // parsing untouched); only ITS RENDERING is suppressed here.
+              if (message.metadata?.custom?.hidden) return null;
               if (message.composer.isEditing) return <EditComposer />;
               if (message.role === "user") return <UserMessage />;
               return <AssistantMessage />;
