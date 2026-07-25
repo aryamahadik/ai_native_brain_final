@@ -2,16 +2,18 @@
 
 import { create } from "zustand";
 
-// Shared open/close state for the chat's ONE right-docked side panel. Two contents share
-// the mount: the live web-scrape detail (logs / pages / items / stop) and the Grok-style
-// source detail. Deliberately NOT persisted (unlike model-store): a live scrape id must not
+// Shared open/close state for the chat's ONE right-docked side panel. Three contents share
+// the mount: the live web-scrape detail (logs / pages / items / stop), the Grok-style
+// source detail, and a KG record detail (opened from an investigation citation — reuses the
+// Data section's own NodeDetailBody so a citation and a Data-table row show the identical
+// detail). Deliberately NOT persisted (unlike model-store): a live scrape id must not
 // survive a reload, or a reopened tab would poll a job that is long gone.
 //
 // zustand rather than a React context because tool cards are registered globally via
 // useAssistantToolUI and a non-React caller needs to be able to fire
 // `usePanel.getState().openScrape(...)` straight from an event handler.
 
-export type PanelKind = "scrape" | "sources";
+export type PanelKind = "scrape" | "sources" | "record";
 
 export type PanelSource = {
   url: string;
@@ -32,8 +34,13 @@ type PanelState = {
   seeds: string[];
   sources: PanelSource[];
   activeUrl: string | null;
+  /** the kg_nodes.node_id of the record showing, when the panel is kind="record" */
+  recordId: string | null;
+  /** the citation's own label text — shown as the panel title while the fetch resolves */
+  recordLabel: string;
   openScrape: (query: string, scrapeId: string | null, seeds?: string[]) => void;
   openSources: (sources: PanelSource[], activeUrl?: string | null) => void;
+  openRecord: (nodeId: string, label?: string) => void;
   close: () => void;
 };
 
@@ -45,10 +52,14 @@ export const usePanel = create<PanelState>((set) => ({
   seeds: [],
   sources: [],
   activeUrl: null,
+  recordId: null,
+  recordLabel: "",
   openScrape: (query, scrapeId, seeds = []) =>
     set({ open: true, kind: "scrape", query, scrapeId, seeds }),
   openSources: (sources, activeUrl = null) =>
     set({ open: true, kind: "sources", sources, activeUrl }),
+  openRecord: (nodeId, label = "") =>
+    set({ open: true, kind: "record", recordId: nodeId, recordLabel: label }),
   // Only `open` flips. The payload is kept so the exit animation still has something to
   // render — the panel unmounts on the EXIT_MS timer, not the instant open goes false.
   close: () => set({ open: false }),

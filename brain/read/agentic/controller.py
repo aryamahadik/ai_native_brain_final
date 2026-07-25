@@ -58,6 +58,8 @@ import os
 import re
 import time
 
+import numpy as np
+
 from agentloop import loop as agentloop_loop
 from agentloop import registry as agentloop_registry
 
@@ -94,6 +96,29 @@ DEFAULT_MODEL = os.environ.get(
     "READ_AGENTIC_MODEL",
     os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash"))
 DEFAULT_EFFORT = os.environ.get("READ_AGENTIC_EFFORT", "high")
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# P2 fix — semantic clustering threshold for grouping survivors that confirmed no hypothesis
+# into candidate "findings" (replaces the old integration/entity_type fallback bucket, which
+# reported "Jira / Zendesk / Intercom" as three separate findings when all three were records
+# about the SAME real problem — a data SOURCE is not a problem). Survivors already live in the
+# shared 768-d embedding space every other semantic path in this codebase trusts
+# (`kg_nodes.embedding` via `KGStore`'s ANN index — I3, cosine only, no model call, no network).
+#
+# CLAUDE.md §6 measured that space on a controlled two-phrase comparison: >=0.85 = same topic
+# reworded, 0.55-0.85 = related siblings under one umbrella, <0.45 = unrelated. MEASURED HERE,
+# separately, on real noisy production survivors (a genuine cross-tool "upgrade-fee refund"
+# incident spanning jira/github/zendesk/intercom/slack, from the live `atmos_kg` — see this
+# module's own test harness for the exact ids/numbers): every pair WITHIN that one real problem
+# scored 0.51-0.73 cosine, while every pair AGAINST an unrelated bluetooth/sync incident topped
+# out at 0.43 and against an unrelated lab-results incident topped out at 0.42. Real cross-tool,
+# cross-author text about one incident sits lower than the clean two-phrase "same topic" band
+# CLAUDE.md measured, but stays well clear of "unrelated" — so the default here is calibrated
+# against the messier real-world case, not the clean one. 0.50 sits in the measured gap: at or
+# below every real within-problem pair observed, above every real cross-problem pair observed.
+# Exposed as a knob rather than baked into the clustering logic.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+THEME_CLUSTER_COSINE = float(os.environ.get("READ_AGENTIC_THEME_COSINE", "0.50"))
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -137,13 +162,75 @@ def _bridge_emit(em):
             ev2["t"] = round(time.time() - em.t0, 2)
             res = ev2.get("result")
             if ev2.get("type") == "answer_ready" and isinstance(res, dict):
-                res = dict(res)
+                res = _linkify_citations(dict(res))     # (F3) -> [label](kg://node/<id>)
                 res["route"] = "investigation"
                 ev2["result"] = res
             em._send(ev2)          # noqa: SLF001 — the Emitter's own send/record primitive, reused as designed
         except Exception:
             pass
     return _fn
+
+
+# Reference markers the narrative writer emits, e.g. "(F3)", "F12", "(E4)". `reasoner_prompt.py`
+# (the SUCCESSFUL-path narrative prompt) numbers its evidence this way and the `evidence_chain`
+# already carries the F# -> node_id mapping — nothing was turning one into the other.
+_FREF_RX = re.compile(r"\(?\b([FE])(\d{1,3})\b\)?")
+
+
+def _linkify_citations(result):
+    """Turn the narrative's `(F3)`-style refs into CLICKABLE kg:// citations.
+
+    WHY THIS EXISTS (found by live verification, not theory): the semantic-clustering /
+    plain-English / kg:// composer added to this module only runs on the FAILURE path
+    (`_noconclusion_result`). On a SUCCESSFUL investigation the answer comes from
+    `synthesize.synthesize()` -> `reasoner_prompt.py`, a different, pre-existing prompt that
+    writes plain-text `(F3)` refs. So a healthy run still shipped unclickable citations — the
+    exact complaint, just spelled `(F3)` instead of a raw uuid.
+
+    The mapping needed to fix it was ALREADY being shipped: `evidence_chain[i] = {"cite": "F3",
+    "node_id": "<real id>", "claim": "..."}`. This rewrites each ref in place to
+    `[<human label>](kg://node/<node_id>)`, which `markdown-text.tsx` intercepts and opens in the
+    right-hand side panel via `NodeDetailBody`.
+
+    Grounding is preserved exactly (I10): a ref is only ever linked when it resolves to a real
+    node_id already present in the shipped evidence chain. An unknown ref is left untouched —
+    never invented, never dropped.
+    """
+    if not isinstance(result, dict):
+        return result
+    answer = result.get("answer")
+    chain = result.get("evidence_chain") or []
+    if not isinstance(answer, str) or not answer or not isinstance(chain, list):
+        return result
+
+    by_ref, cites = {}, []
+    for e in chain:
+        if not isinstance(e, dict):
+            continue
+        ref, nid = str(e.get("cite") or "").strip().upper(), e.get("node_id")
+        if not ref or not nid:
+            continue
+        claim = re.sub(r"\s+", " ", str(e.get("claim") or "")).strip()
+        label = (claim[:58].rstrip(" ,.;:-") + "…") if len(claim) > 58 else (claim or ref)
+        by_ref[ref] = (str(nid), label)
+        cites.append({"node_id": str(nid), "label": label, "ref": ref,
+                      "span": claim[:240] or None})
+    if not by_ref:
+        return result
+
+    def _sub(m):
+        ref = f"{m.group(1).upper()}{int(m.group(2))}"
+        hit = by_ref.get(ref)
+        if not hit:
+            return m.group(0)                      # unknown ref — leave exactly as written
+        nid, label = hit
+        return f"[{label}](kg://node/{nid})"
+
+    out = dict(result)
+    out["answer"] = _FREF_RX.sub(_sub, answer)
+    if not out.get("citations"):
+        out["citations"] = cites
+    return out
 
 
 def _auto_finish(ctx, reason):
@@ -331,59 +418,163 @@ def _retry_synthesis(query, ctx):
 
 
 # The initiative marker stage3/stage4 write into signal text — the grounded, problem-shaped
-# grouping key (see _theme_groups). Tolerates straight or curly quotes.
+# label preferred by `_cluster_label` below. Tolerates straight or curly quotes.
 _THEME_RX = re.compile(r"part of ['\"‘’“”]([^'\"‘’“”]{8,180})",
                        re.I)
 
 
-def _theme_groups(survivors, hyps):
+def _survivor_vec(ctx, node_id):
+    """Unit-norm embedding for one survivor, read straight from `KGStore`'s already-built ANN
+    sidecar matrix (`ctx.store._mat[ctx.store._pos[node_id]]` — I3: free, deterministic numpy
+    cosine, no model call, no network). Returns None on any miss (unknown id, index not built,
+    corrupt row) so a caller can degrade to a singleton rather than crash or guess."""
+    try:
+        pos = getattr(ctx.store, "_pos", None) or {}
+        mat = getattr(ctx.store, "_mat", None)
+        p = pos.get(node_id)
+        if mat is None or p is None or not (0 <= p < len(mat)):
+            return None
+        v = np.asarray(mat[p], dtype="float32")
+        n = float(np.linalg.norm(v))
+        return (v / n) if n > 0 else None
+    except Exception:
+        return None
+
+
+def _semantic_clusters(ctx, survivors, threshold=None):
+    """P2 — deterministic, model-free clustering of survivors into candidate 'findings' by
+    cosine similarity in the shared embedding space (see THEME_CLUSTER_COSINE above).
+
+    A single deterministic pass, order-stable for identical input (I3/I4 discipline — nothing
+    here is a coin flip): sort survivors by `ml_score` DESC, ties broken by id (so a re-run on
+    the same jury output clusters identically), seed a new cluster with the highest-scoring
+    UNASSIGNED survivor, absorb every remaining unassigned survivor whose cosine to that SEED's
+    embedding is >= threshold, repeat until every survivor is placed. A survivor with no
+    resolvable embedding (index not built, or the node genuinely carries none) becomes its own
+    singleton cluster — never dropped, never crashes the fallback, just less clustered. Returns
+    a list of member-lists, in seed-strength (strongest evidence first) order."""
+    try:
+        ctx.store.ensure_ann()
+    except Exception:
+        pass
+    thr = THEME_CLUSTER_COSINE if threshold is None else threshold
+    vecs = {}
+    for s in survivors:
+        sid = s.get("id")
+        if sid and sid not in vecs:
+            vecs[sid] = _survivor_vec(ctx, sid)
+    remaining = sorted(survivors, key=lambda s: (-float(s.get("ml_score", 0.0)), str(s.get("id") or "")))
+    clusters = []
+    while remaining:
+        seed = remaining.pop(0)
+        seed_vec = vecs.get(seed.get("id"))
+        cluster, rest = [seed], []
+        if seed_vec is not None:
+            for s in remaining:
+                v = vecs.get(s.get("id"))
+                if v is not None and float(np.dot(seed_vec, v)) >= thr:
+                    cluster.append(s)
+                else:
+                    rest.append(s)
+        else:
+            rest = remaining
+        clusters.append(cluster)
+        remaining = rest
+    return clusters
+
+
+def _cluster_medoid(ctx, members):
+    """The member whose embedding is, on average, closest to every OTHER member of its own
+    cluster — the most representative record, used ONLY to name the cluster (never to drop the
+    others — every member still ships as a citation). Falls back to the highest-`ml_score`
+    member when embeddings can't settle it (all missing); trivially the sole member of a
+    singleton cluster."""
+    if len(members) == 1:
+        return members[0]
+    pairs = [(m, _survivor_vec(ctx, m.get("id"))) for m in members]
+    best, best_score = None, None
+    for i, (m, v) in enumerate(pairs):
+        if v is None:
+            continue
+        sims = [float(np.dot(v, ov)) for j, (_om, ov) in enumerate(pairs) if j != i and ov is not None]
+        score = (sum(sims) / len(sims)) if sims else -1.0
+        if best_score is None or score > best_score:
+            best, best_score = m, score
+    return best if best is not None else max(members, key=lambda m: float(m.get("ml_score", 0.0)))
+
+
+def _lead_phrase(text, cap=100):
+    """A short, sentence-ish leading phrase lifted verbatim from a record's own text — used to
+    name a cluster (or a citation) when no initiative marker is present. Never paraphrases or
+    invents wording; only trims to a clean word boundary."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return ""
+    if len(t) <= cap:
+        return t
+    cut = t[:cap]
+    sp = cut.rfind(" ")
+    if sp > cap * 0.4:
+        cut = cut[:sp]
+    return cut.rstrip(",.;:—-") + "…"
+
+
+def _cluster_label(medoid):
+    """Name a semantic cluster from its own medoid's real text — never a fixed vocabulary,
+    never an integration name (P2, generalizes to any workspace/query — nothing hardcoded).
+    Prefers the grounded `part of '...'` initiative marker already written into signal text
+    when the medoid carries one (the strongest, most explanatory label when it exists);
+    otherwise derives a short label from the medoid's own leading phrase."""
+    brief = medoid.get("brief") or {}
+    for text in (str(brief.get("label") or ""), str(medoid.get("text") or "")):
+        m = _THEME_RX.search(text)
+        if m:
+            theme = re.sub(r"\s+", " ", m.group(1)).strip().strip("'\"")
+            if len(theme) >= 8:
+                return theme[:160]
+    label = _lead_phrase(brief.get("label") or medoid.get("text") or medoid.get("id") or "")
+    return label or "Untitled finding"
+
+
+def _theme_groups(survivors, hyps, ctx=None):
     """D5(b) — deterministic clustering of gated survivors into candidate 'findings', no LLM,
-    nothing invented. A survivor is grouped under the hypothesis it actually CONFIRMS (a real
-    read of its jury-derived `stance`, computed in `jury.py`/`reduce.py` — never a guess here),
-    so each theme reads as one candidate PROBLEM — exactly how "3 problems ..." questions are
-    framed. A survivor confirming no hypothesis (or when none were ever formed) buckets by its
-    own real integration/entity_type instead — still a grounded, non-fabricated grouping key."""
+    nothing invented. A survivor confirming a hypothesis groups under it first (the strongest,
+    most explanatory signal — a real read of its jury-derived `stance`, computed in
+    `jury.py`/`reduce.py`, never guessed here), so that theme reads as one candidate PROBLEM —
+    exactly how "N problems ..." questions are framed.
+
+    Everything else (P2 fix) is grouped by REAL SEMANTIC SIMILARITY (`_semantic_clusters`) —
+    the shared embedding space every other part of this codebase already trusts (I3) — instead
+    of by data source, so one real cross-tool problem (jira + zendesk + intercom records about
+    the same failing refund) lands in ONE finding instead of being shattered into a
+    per-integration bucket. `ctx` is required to embed (it holds the KGStore); when it's
+    unavailable each residual survivor becomes its own singleton group rather than being
+    mis-grouped from nothing."""
     hyp_by_id = {h.get("id"): h for h in (hyps or []) if isinstance(h, dict) and h.get("id")}
-    buckets, order = {}, []
+    confirmed, order, residual = {}, [], []
     for s in survivors:
         stance = s.get("stance") or {}
-        confirmed = [hid for hid, st in stance.items() if st == "confirm" and hid in hyp_by_id]
-        if confirmed:
-            key = confirmed[0]
-            label = str(hyp_by_id[key].get("text") or key).strip() or key
+        hit = [hid for hid, st in stance.items() if st == "confirm" and hid in hyp_by_id]
+        if hit:
+            key = hit[0]
+            if key not in confirmed:
+                label = str(hyp_by_id[key].get("text") or key).strip() or key
+                confirmed[key] = {"label": label, "members": []}
+                order.append(key)
+            confirmed[key]["members"].append(s)
         else:
-            # MEASURED FIX: bucketing straight to `integration` made a live answer list
-            # "1. Datadog / 2. Linear" as the top revenue problems. An integration is a DATA
-            # SOURCE, not a problem — that reads as nonsense for a business question, even
-            # though every cited record under it was real.
-            #
-            # The records themselves already carry the real theme: the KG writes an initiative
-            # marker into signal text, e.g.
-            #   "part of 'whoop 5.0/mg heart-rate accuracy regression & algorithm re-architecture'"
-            #   "part of 'whoop mg clasp / band-detachment field failure & rma program'"
-            # Grouping on THAT yields actual problems. This is still 100% grounded — the label
-            # is lifted verbatim from the record, never synthesised — it just picks a
-            # problem-shaped key instead of a source-shaped one. Integration stays the last
-            # resort so a corpus without initiative markers still groups somehow.
-            key = label = None
-            for text in (str((s.get("brief") or {}).get("label") or ""), str(s.get("text") or "")):
-                m = _THEME_RX.search(text)
-                if m:
-                    theme = re.sub(r"\s+", " ", m.group(1)).strip().strip("'\"").lower()
-                    if len(theme) >= 8:
-                        key, label = f"init:{theme}", theme[:160]
-                        break
-            if not key:
-                brief = s.get("brief") or {}
-                tag = (brief.get("entity_type") or brief.get("integration")
-                       or brief.get("type") or "other")
-                key = f"theme:{tag}"
-                label = str(tag).replace("_", " ").title()
-        if key not in buckets:
-            buckets[key] = {"label": label, "members": []}
-            order.append(key)
-        buckets[key]["members"].append(s)
-    return [buckets[k] for k in order]
+            residual.append(s)
+
+    groups = [confirmed[k] for k in order]
+    if residual:
+        if ctx is not None:
+            for cluster in _semantic_clusters(ctx, residual):
+                medoid = _cluster_medoid(ctx, cluster)
+                groups.append({"label": _cluster_label(medoid), "members": cluster})
+        else:
+            for s in residual:
+                groups.append({"label": _cluster_label(s), "members": [s]})
+    return groups
 
 
 def _group_weight(group):
@@ -394,34 +585,112 @@ def _group_weight(group):
     return sum(float(m.get("ml_score", 0.0)) for m in members) + 0.2 * len(members)
 
 
-def _finding_block(idx, group):
-    """Render one ranked finding: its grounded member records (bounded), each with its real
-    verbatim evidence_span when the jury captured one (I2's grounding lock). Returns the block
-    text plus the real node ids it cites (I10 — filtered against known ids by the caller)."""
-    members = sorted(group["members"], key=lambda m: -float(m.get("ml_score", 0.0)))
-    cites = [m.get("id") for m in members if m.get("id")]
-    lines = [f"{idx}. **{group['label']}** — {len(members)} grounded record(s):"]
-    for m in members[:4]:
+def _join_and(items):
+    """'a, b, and c' — plain-English enumeration, never a raw comma-joined dump (P3)."""
+    items = [str(x) for x in items if x]
+    if not items:
+        return ""
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return ", ".join(items[:-1]) + f", and {items[-1]}"
+
+
+def _cite_label(member):
+    """A short, human, NEVER-a-bare-uuid label for one citation (P1) — the record's real source
+    plus a verbatim, truncated slice of its own text."""
+    brief = member.get("brief") or {}
+    src = str(brief.get("integration") or brief.get("entity_type") or brief.get("type") or "record")
+    text = _lead_phrase(brief.get("label") or member.get("text") or "", cap=70)
+    return f"{src} · {text}" if text else src
+
+
+def _md_cite(member):
+    """THE CITATION CONTRACT (backend half, P1): an ordinary markdown link
+    `[<short human label>](kg://node/<node_id>)`. This is the ONE place a citation is rendered
+    in the deterministic composer — a bare node id must never reach the user as prose."""
+    sid = member.get("id")
+    if not sid:
+        return None
+    return f"[{_cite_label(member)}](kg://node/{sid})"
+
+
+def _citations_payload(survivors, cited_ids):
+    """P1 — the structured sibling of the inline markdown citations: a de-duplicated
+    `[{node_id, label, integration, span}, ...]` for every id actually cited, so the frontend
+    can render a sources strip without re-parsing the prose. Only ever built from ids the
+    caller has already filtered to the closed vocabulary (I10)."""
+    by_id = {s.get("id"): s for s in survivors if s.get("id")}
+    seen, out = set(), []
+    for cid in cited_ids:
+        if not cid or cid in seen or cid not in by_id:
+            continue
+        seen.add(cid)
+        m = by_id[cid]
         brief = m.get("brief") or {}
-        src = brief.get("integration") or brief.get("entity_type") or brief.get("type") or "record"
-        label = str(brief.get("label") or m.get("id"))[:120]
+        out.append({
+            "node_id": cid,
+            "label": _cite_label(m),
+            "integration": brief.get("integration") or brief.get("entity_type") or brief.get("type"),
+            "span": (str(m.get("evidence_span") or "").strip() or None),
+        })
+    return out
+
+
+def _finding_block(idx, group):
+    """Render one ranked finding in plain English (P3): a bold title naming the problem, then
+    what the evidence actually says — quoting its own verbatim spans, never an invented cause,
+    number, or business impact — then clickable citations, never a bare uuid (P1). Returns the
+    block text plus the real node ids it cites (I10 — filtered against known ids by the
+    caller)."""
+    members = sorted(group["members"], key=lambda m: -float(m.get("ml_score", 0.0)))
+    n = len(members)
+    sources = []
+    for m in members:
+        brief = m.get("brief") or {}
+        src = brief.get("integration") or brief.get("entity_type") or brief.get("type")
+        if src and src not in sources:
+            sources.append(str(src))
+    where = _join_and(sources[:4]) if sources else "the connected data"
+    title = str(group.get("label") or "Untitled finding").strip()
+    lines = [f"**{idx}. {title[:1].upper()}{title[1:]}**",
+             f"{n} record{'s' if n != 1 else ''} in {where} point to this."]
+    spans, seen_spans = [], set()
+    for m in members:
         span = str(m.get("evidence_span") or "").strip()
-        quote = f' — "{span}"' if span else ""
-        lines.append(f"   - [{src}] {label} ({m.get('id')}){quote}")
-    if len(members) > 4:
-        lines.append(f"   - …and {len(members) - 4} more.")
+        if span and span not in seen_spans:
+            seen_spans.add(span)
+            spans.append(span)
+        if len(spans) >= 2:
+            break
+    for span in spans:
+        lines.append(f'> "{span}"')
+    # Every member is cited (so `result["citations"]` — and the caller's I10 filter — cover the
+    # whole finding, not just what's visually rendered); only the INLINE link list is capped at
+    # 6 for readability, with the rest folded into a plain "…and N more" (never a bare id/uuid).
+    cite_links, cites = [], [m["id"] for m in members if m.get("id")]
+    for m in members[:6]:
+        c = _md_cite(m)
+        if c:
+            cite_links.append(c)
+    if len(members) > 6:
+        cite_links.append(f"…and {len(members) - 6} more")
+    if cite_links:
+        lines.append("Sources: " + " · ".join(cite_links))
     return "\n".join(lines), cites
 
 
 def _compose_deterministic_answer(query, ctx, survivors):
     """D5(b)/D4 — when `_retry_synthesis` (and the kernel's own attempt before it) both come
-    back empty, build a STRUCTURED, grounded answer FROM CODE ALONE: group survivors into
-    themes (`_theme_groups`), rank by evidence weight (`_group_weight`), and shape the output
-    to the count/framing parsed from the question (`_question_shape`) — the requested number of
-    ranked findings first, then a clearly separated 'Also found' section for the rest. Never an
-    unranked dump. Every line traces to a real survivor id; nothing is invented. Returns
-    `(narrative, cited_ids)`."""
-    groups = _theme_groups(survivors, list(getattr(ctx, "hypotheses", None) or []))
+    back empty, build a plain-English (P3), structured, grounded answer FROM CODE ALONE: group
+    survivors into real findings (`_theme_groups`, P2 — semantic clustering, not by data
+    source), rank by evidence weight (`_group_weight`), and shape the output to the count/
+    framing parsed from the question (`_question_shape`) — the requested number of ranked
+    findings first, then a short 'Also worth knowing' section for the rest. Every citation is a
+    clickable `kg://node/<id>` link (P1 — never a bare uuid). Never an unranked dump; nothing is
+    invented; every line traces to a real survivor. Returns `(narrative, cited_ids)`."""
+    groups = _theme_groups(survivors, list(getattr(ctx, "hypotheses", None) or []), ctx)
     groups.sort(key=lambda g: -_group_weight(g))
     n_req, framing = _question_shape(query)
     headline_n = n_req if n_req else min(3, len(groups))
@@ -430,9 +699,13 @@ def _compose_deterministic_answer(query, ctx, survivors):
 
     lines, cites = [], []
     if head:
-        lede = f"The {n_req or headline_n} most-evidenced "
-        lede += f"issue(s) {framing}" if framing else "finding(s)"
-        lede += ", ranked by grounded evidence (each cites the real record(s) behind it):"
+        count_word = str(n_req or headline_n)
+        noun = "problem" if headline_n == 1 else "problems"
+        if framing:
+            lede = f"Here's the {count_word} biggest {noun} {framing}, based on what the evidence actually shows:"
+        else:
+            lede = (f"Here's what's going wrong — the {count_word} biggest {noun}, ranked by how "
+                     f"much evidence backs each one:")
         lines += [lede, ""]
         for i, g in enumerate(head, 1):
             block, c = _finding_block(i, g)
@@ -440,19 +713,27 @@ def _compose_deterministic_answer(query, ctx, survivors):
             cites.extend(c)
     if rest:
         rest_n = sum(len(g["members"]) for g in rest)
-        lines.append(f"**Also found during the investigation** ({rest_n} more grounded record(s) "
-                     f"across {len(rest)} theme(s)):")
+        lines.append(f"**Also worth knowing** — {rest_n} more grounded record{'s' if rest_n != 1 else ''} "
+                     f"point to {len(rest)} other area{'s' if len(rest) != 1 else ''}:")
         for g in rest:
-            c = [m.get("id") for m in g["members"] if m.get("id")]
-            cites.extend(c)
-            shown = ", ".join(c[:5]) + (", …" if len(c) > 5 else "")
-            lines.append(f"- {g['label']} — {len(g['members'])} record(s): {shown}")
+            links = []
+            for m in g["members"][:5]:
+                c = _md_cite(m)
+                if c:
+                    links.append(c)
+                if m.get("id"):
+                    cites.append(m["id"])
+            more = len(g["members"]) - 5
+            if more > 0:
+                links.append(f"…and {more} more")
+            title = str(g.get("label") or "Untitled").strip()
+            lines.append(f"- **{title[:1].upper()}{title[1:]}** — " + " · ".join(links))
     if not lines:
         lines = ["I have grounded evidence but could not group it into distinct findings."]
     narrative = "\n".join(lines).strip() + (
-        "\n\nNote: the reasoning model was unavailable for the written analysis, so this is a "
-        "structured summary of the grounded evidence itself — nothing above was invented; every "
-        "item cites a record this investigation actually read.")
+        "\n\nA note on this answer: the write-up model wasn't available, so this summary was "
+        "built directly from the grounded evidence itself — nothing above was invented, and "
+        "every citation opens the real record it came from.")
     return narrative, cites
 
 
@@ -471,6 +752,7 @@ def _noconclusion_result(query, em, ctx):
     """
     survivors = list(getattr(ctx, "survivors", None) or [])
     source = None
+    citations_payload = []
     if survivors:
         narrative, cites = None, []
         try:
@@ -493,6 +775,7 @@ def _noconclusion_result(query, em, ctx):
                      | set(getattr(ctx, "candidates", None) or [])
                      | set(getattr(ctx, "_seen_ids", None) or []))
         cites = [c for c in cites if c in known_ids]                 # I10 closed-vocabulary filter
+        citations_payload = _citations_payload(survivors, cites)     # P1 — structured sources strip
         msg = narrative
         em.stage("partial_evidence", "Evidence gated, synthesis unavailable", "magnifying-glass",
                  status="done",
@@ -530,6 +813,7 @@ def _noconclusion_result(query, em, ctx):
             "stats": {"survivors": len(survivors), "tool_calls": budget.get("calls", 0),
                       "fallback_source": source},
             "case_file": None, "sub_questions": [], "topics": scope.get("topics", []),
+            "citations": citations_payload,          # P1 — structured sources for the frontend
             "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 
 
@@ -680,5 +964,9 @@ def _run(query, context, em, db, budget_sec, cancel_fn):
         result = dict(ctx.final_result)
         result["route"] = "investigation"          # normalize for drop-in NDJSON/frontend compatibility
 
+    # Every shipped result goes out with clickable citations — the successful path writes
+    # `(F3)`-style refs (reasoner_prompt.py), the fallback paths write kg:// links already;
+    # this is idempotent on both (an already-linked answer has no bare refs left to match).
+    result = _linkify_citations(result)
     em.final(result)
     return result

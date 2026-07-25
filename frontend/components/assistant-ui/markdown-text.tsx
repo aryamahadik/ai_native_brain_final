@@ -9,8 +9,9 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
-import { type FC, memo, useMemo, useState } from "react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { isValidElement, type FC, type ReactNode, memo, useMemo, useState } from "react";
+import { CheckIcon, CopyIcon, FileTextIcon } from "lucide-react";
+import { defaultUrlTransform } from "react-markdown";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { useAuiState } from "@assistant-ui/react";
@@ -24,12 +25,24 @@ import { cn } from "@/lib/utils";
 // bordered tables, code blocks with a language header + copy button, and the
 // streaming "●" dot cursor (dot.css). One deviation: the registry's `defer` prop
 // does not exist in @assistant-ui/react-markdown 0.14.x, so it is omitted.
+// react-markdown's default urlTransform allow-lists only http(s)/irc(s)/mailto/xmpp and
+// otherwise SANITIZES THE HREF TO "" (see react-markdown/lib/index.js `defaultUrlTransform` /
+// `safeProtocol`) — so the KG citation contract's `kg://node/<id>` scheme would silently lose
+// its href before CitationLink ever sees it. Pass those straight through unchanged (it never
+// leaves the app — CitationLink intercepts the click and never navigates), everything else
+// keeps the normal safety sanitization.
+function urlTransform(value: string): string {
+  if (KG_NODE_HREF_RX.test(value)) return value;
+  return defaultUrlTransform(value);
+}
+
 const MarkdownTextImpl = () => {
   return (
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm]}
       className="aui-md"
       components={defaultComponents}
+      urlTransform={urlTransform}
     />
   );
 };
@@ -42,12 +55,34 @@ export const MarkdownText = memo(MarkdownTextImpl);
    message's source parts, it becomes a pill carrying that site's real favicon + its index.
    Everything else stays an ordinary link.
 
+   KG RECORD CITATIONS — the investigator's answer contract (see brain/read/agentic): every
+   evidence reference is an ordinary markdown link `[<short human label>](kg://node/<node_id>)`.
+   Plain markdown so it degrades gracefully anywhere; here the `kg://` scheme is intercepted and
+   opens that record's full detail in the chat's right-hand side panel (reusing the exact same
+   NodeDetailBody the Data section uses) instead of navigating — so a user never sees a raw
+   node-id/uuid in the answer text, only a clickable label.
+
    Why the `a` override and nothing fancier: rehype-raw is not installed, so any injected raw
    HTML would render as escaped text, and GFM footnotes would need the model to reliably emit
    matching definition blocks. This path needs no new markdown machinery.
 
    MUST live at module scope and read state via useAuiState — defaultComponents is wrapped by
    memoizeMarkdownComponents, so a closure-captured prop would be frozen. */
+const KG_NODE_HREF_RX = /^kg:\/\/node\/([^/?#\s]+)/i;
+
+// Flatten a link's rendered children (usually plain text, but GFM can nest e.g. `**bold**`)
+// into a plain string for aria-label/title — never render raw markup into those attributes.
+function flattenChildrenText(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(flattenChildrenText).join("");
+  if (isValidElement(node)) {
+    const props = node.props as { children?: ReactNode };
+    return flattenChildrenText(props?.children);
+  }
+  return "";
+}
+
 function normalizeUrl(u?: string): string {
   if (!u) return "";
   try {
@@ -74,6 +109,34 @@ const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children
       null
     );
   }, [href, sources]);
+
+  const kgMatch = href ? KG_NODE_HREF_RX.exec(href) : null;
+  if (kgMatch) {
+    const nodeId = decodeURIComponent(kgMatch[1]);
+    const label = flattenChildrenText(children).trim();
+    return (
+      <a
+        className={cn("aui-md-cite aui-md-cite--kg", className)}
+        href={href}
+        role="button"
+        aria-label={label ? `Open record: ${label}` : "Open record"}
+        title={label || undefined}
+        onClick={(e) => {
+          e.preventDefault();
+          usePanel.getState().openRecord(nodeId, label);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          usePanel.getState().openRecord(nodeId, label);
+        }}
+        {...props}
+      >
+        <FileTextIcon className="aui-md-cite-kg-ico size-3" />
+        <span className="aui-md-cite-kg-label">{children}</span>
+      </a>
+    );
+  }
 
   if (!hit) {
     return (

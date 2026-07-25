@@ -1,10 +1,12 @@
 "use client";
 
-/* The chat's ONE right-docked side panel. Two contents share the mount:
+/* The chat's ONE right-docked side panel. Three contents share the mount:
      kind="scrape"  → live scrape detail: status, pages/items scraped, current source,
                       the log feed, the seed list, and a STOP button.
      kind="sources" → Grok-style source detail: a tile list plus the selected source's
                       full title/domain/snippet/URL.
+     kind="record"  → a KG record's full detail (opened from an investigation citation),
+                      reusing the Data section's own NodeDetailBody so it matches exactly.
 
    RIGHT, not left: the left slot in base.tsx is already the thread-list rail, and Grok /
    ChatGPT / Perplexity all dock sources on the right. One mount = one animation contract.
@@ -25,6 +27,9 @@ import { EXIT_MS, reducedMotion } from "@/lib/motion";
 import { usePanel } from "@/components/aichat/panel-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
+import { getGraphNode } from "@/lib/graphApi";
+import { cleanLabel, detailKind } from "@/lib/kgNode";
+import NodeDetailBody from "@/components/data/NodeDetailBody";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -302,6 +307,71 @@ function SourcesBody() {
   );
 }
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function RecordBody() {
+  const { recordId, recordLabel } = usePanel();
+  const [detail, setDetail] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Re-fetch whenever the citation (or an in-panel neighbor click) changes the target node.
+  // `alive` guards a setState landing after the id has already moved on — chasing neighbors
+  // fast enough to fire two fetches is the exact case this exists for.
+  useEffect(() => {
+    let alive = true;
+    setDetail(null);
+    setLoading(true);
+    if (!recordId) {
+      setLoading(false);
+      return undefined;
+    }
+    getGraphNode(recordId).then((d) => {
+      if (!alive) return;
+      setDetail(d);
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [recordId]);
+
+  const title = cleanLabel(detail?.node?.label) || recordLabel || "Record";
+  const sub = detailKind(detail, loading);
+
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title">
+            {title}
+          </div>
+          <div className="aui-panel-sub">
+            <span className="truncate">{sub}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+
+      <div className="aui-side-panel-body">
+        <NodeDetailBody
+          detail={detail}
+          loading={loading}
+          onNavigate={(e: { id?: string; label?: string }) =>
+            e?.id && usePanel.getState().openRecord(e.id, e.label)
+          }
+        />
+      </div>
+    </>
+  );
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 export function SidePanel() {
   const open = usePanel((s) => s.open);
   const kind = usePanel((s) => s.kind);
@@ -355,7 +425,7 @@ export function SidePanel() {
       aria-labelledby="aui-panel-title"
       /* deliberately NOT aria-modal and no focus trap — the thread stays usable */
     >
-      {kind === "scrape" ? <ScrapeBody /> : <SourcesBody />}
+      {kind === "scrape" ? <ScrapeBody /> : kind === "record" ? <RecordBody /> : <SourcesBody />}
     </aside>
   );
 }

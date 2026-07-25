@@ -101,6 +101,22 @@ _NOVELTY_FLOOR = 0.15           # R5: below this new-id fraction, say so plainly
 _JUDGE_NODES_CAP = int(os.environ.get("AGENTIC_JUDGE_NODES_CAP", "40"))   # task 3b: pre-rank+cap
                                                                           # a single judge_evidence call
 
+# ── P4 RESILIENCE (measured root cause, see `_h_finish_investigation`) ─────────────────────
+# R8 (investigate.py) and R9 (debate.py) pass small, HARDCODED max_tokens (900 / 800 — sized
+# for a fast structured-JSON call) directly to `llm.complete_stream`. `brain.llm_core` pins
+# every non-chat product call's Fireworks reasoning_effort to MAX regardless of what the
+# caller asks for (see llm_core.py's `_fireworks_effort` — only an explicit "off"/"none" is
+# honored). MEASURED live against the real primary model (deepseek-v4-flash via Fireworks,
+# investigate.py's exact prompt shape): forced-max reasoning burns the ENTIRE 900-token
+# budget before any JSON is written -> 0 content, reproduced on every attempt and every seed
+# tried. Turning reasoning OFF for just these two calls, at the SAME 900-token budget,
+# returned valid JSON reliably (3/3 seeds) -- "low" effort did not (0/3, still non-trivial
+# and unpredictable reasoning burn). R10 (synthesize.py) keeps its own explicit
+# reasoning_effort="high" (real prose synthesis benefits from it, and it already has a
+# repair-attempt + deterministic-fallback gate) -- it is given MORE budget instead, below.
+_KERNEL_SYNTH_MIN_TOKENS = int(os.environ.get("AGENTIC_SYNTH_MIN_TOKENS", "28000"))
+_KERNEL_R8R9_EFFORT = os.environ.get("AGENTIC_KERNEL_R8R9_EFFORT", "none")
+
 _CFG_LOCK = threading.RLock()
 
 
@@ -171,6 +187,66 @@ def _config_override(**kv):
         finally:
             for k, v in old.items():
                 setattr(config, k, v)
+
+
+@contextlib.contextmanager
+def _reasoning_override(fireworks_effort):
+    """Temporarily override `brain.llm_core.FIREWORKS_PRODUCT_EFFORT` — the ONE knob that
+    decides how much of a Fireworks call's max_tokens budget the model is allowed to spend
+    on reasoning before it writes any content (see the P4 RESILIENCE note above). Shares
+    `_CFG_LOCK` with `_config_override`: both are process-wide module-attribute overrides,
+    and the lock is what keeps that safe against a concurrent investigation running in
+    another thread (an agentic run is internally sequential, but two overlapping runs are
+    not — same reasoning as `_config_override`'s own docstring). Restored exactly in
+    `finally` so a HaltError/exception mid-call never leaves the process pinned to a
+    degraded reasoning level for every OTHER caller of `brain.llm_core` (chat, initiatives,
+    the scraper, ...) — this is a narrow, scoped, always-restored override, not a global
+    policy change."""
+    from ... import llm_core
+    with _CFG_LOCK:
+        old = llm_core.FIREWORKS_PRODUCT_EFFORT
+        llm_core.FIREWORKS_PRODUCT_EFFORT = fireworks_effort
+        try:
+            yield
+        finally:
+            llm_core.FIREWORKS_PRODUCT_EFFORT = old
+
+
+def _ensure_edge_endpoint_aliases(kg):
+    """SECOND, SEPARATE root cause found while diagnosing P4 (not a reasoning/token issue):
+    `bound.py`'s R7 PCST step is SHARED with the legacy `graph.py` pipeline and reads
+    `e["from_id"]`/`e["to_id"]` off every edge dict `kg.neighbors()` returns (that key shape
+    matches `graph.py`'s own edges, sourced `outV().node_id AS from_id, inV().node_id AS
+    to_id`). This agentic `LazyKG`'s edges are built with `from`/`to` instead (see
+    `lazykg.py`'s own `.g` property, which already reads them that way) — a real interface
+    mismatch between the two KG implementations `bound.bound()` is shared across. MEASURED
+    live: `bound_mod.bound(ctx.kg, ctx.survivors)` raises `KeyError: 'from_id'` on every call
+    where at least one pair of selected survivors/bridges shares an edge (i.e. almost any real
+    investigation) — the resulting `[TOOL ERROR] finish_investigation kernel failed` is a
+    second, independent way the kernel was failing to ever produce `ctx.final_result`.
+
+    Fixed here (not in `bound.py`/`lazykg.py`, both out of this file's ownership) by aliasing
+    the missing keys onto the SAME edge dict objects `kg.edges` already holds — pure key
+    aliasing, never changes what an edge IS, no invariant touched. Edges are hydrated LAZILY,
+    and `bound.bound()` itself triggers MORE hydration mid-call (`kg.neighbors()` hydrates a
+    node on first touch), so a one-time pass over `kg.edges` up front isn't enough; `neighbors`
+    itself is wrapped so every edge dict it ever RETURNS carries the alias, no matter when it
+    was hydrated. Idempotent — patching twice on the same `kg` instance is a no-op."""
+    if getattr(kg, "_endpoint_alias_patched", False):
+        return
+    real_neighbors = kg.neighbors
+
+    def _patched(nid, edge_types=None):
+        out = real_neighbors(nid, edge_types=edge_types)
+        for _nbr, e in out:
+            if "from_id" not in e:
+                e["from_id"] = e.get("from")
+            if "to_id" not in e:
+                e["to_id"] = e.get("to")
+        return out
+
+    kg.neighbors = _patched
+    kg._endpoint_alias_patched = True
 
 
 def _stage(ctx, stage, title, icon, status="done", cot="", detail=None, **extra):
@@ -1273,14 +1349,26 @@ def register_all(ctx):
             print(f"[agentic] temporal_necessity check failed: {type(e).__name__}: {e}", flush=True)
 
         try:
+            _ensure_edge_endpoint_aliases(ctx.kg)   # see docstring — a separate real bug, fixed here
             bnd = bound_mod.bound(ctx.kg, ctx.survivors)
             reduced_like = {"survivors": ctx.survivors, "hyp_tally": _tally_survivors(ctx.survivors, hyps),
                             "suggest_next": [], "stats": {"survivors": len(ctx.survivors)}}
-            r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)          # I5
-            primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
-                           r8["hypotheses"][0] if r8["hypotheses"] else {"statement": root_cause_hint})
-            debate_out = debate_mod.debate(ctx.query, primary.get("statement", ""), r8["evidence_pack"])
-            synth = synthesize_mod.synthesize(ctx.kg, ctx.query, r8, debate_out, bound=bnd)      # I5/I6
+            # P4 RESILIENCE — see the module-level note above `_KERNEL_SYNTH_MIN_TOKENS`: R8/R9's
+            # own hardcoded max_tokens (900/800) are reliably starved to 0 content by the
+            # product-wide forced-max Fireworks reasoning pin; scoping reasoning OFF for just
+            # these two calls (measured reliable at that same small budget) is what makes them
+            # actually run instead of silently falling back to a thin tally/no-review degrade.
+            with _reasoning_override(_KERNEL_R8R9_EFFORT):
+                r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)      # I5
+                primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
+                               r8["hypotheses"][0] if r8["hypotheses"] else {"statement": root_cause_hint})
+                debate_out = debate_mod.debate(ctx.query, primary.get("statement", ""), r8["evidence_pack"])
+            # R10 keeps its own reasoning_effort="high" (a real prose synthesis benefits from
+            # it) but is given a genuinely sane token budget so max-effort reasoning doesn't
+            # crowd out the narrative it's supposed to write (raises, never lowers, an
+            # operator-configured READ_SYNTH_MAX_TOKENS).
+            with _config_override(SYNTH_MAX_TOKENS=max(config.SYNTH_MAX_TOKENS, _KERNEL_SYNTH_MIN_TOKENS)):
+                synth = synthesize_mod.synthesize(ctx.kg, ctx.query, r8, debate_out, bound=bnd)  # I5/I6
         except llm_mod.HaltError as e:
             yield ("__result__", f"[TOOL ERROR] {e}")
             return
