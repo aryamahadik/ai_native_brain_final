@@ -355,13 +355,17 @@ const defaultComponents = memoizeMarkdownComponents({
     />
   ),
   table: ({ className, ...props }) => (
-    <table
-      className={cn(
-        "aui-md-table my-3 w-full border-separate border-spacing-0 overflow-y-auto",
-        className,
-      )}
-      {...props}
-    />
+    // Wrapped so a wide table scrolls horizontally instead of squishing its columns
+    // (was `w-full overflow-y-auto` with no horizontal escape — see aichat.css .aui-md-table-wrap).
+    <div className="aui-md-table-wrap">
+      <table
+        className={cn(
+          "aui-md-table border-separate border-spacing-0",
+          className,
+        )}
+        {...props}
+      />
+    </div>
   ),
   th: ({ className, ...props }) => (
     <th

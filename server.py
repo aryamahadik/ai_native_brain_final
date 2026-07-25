@@ -705,6 +705,18 @@ def _start_meeting_scheduler():
         _act_poller.start()
     except Exception as e:
         print("[act-sentry-poll] start failed:", e)
+    # initiative-build watchdog: recover background builds orphaned by a process restart/crash (daemon
+    # threads don't survive one) so an initiative never sits stuck on "building" with empty fields.
+    try:
+        if _INIT_BUILD_WATCHDOG_ENABLED:
+            threading.Thread(target=_initiative_build_watchdog_loop,
+                             name="initiative-build-watchdog", daemon=True).start()
+            print(f"[init-watchdog] started (poll {_INIT_BUILD_WATCHDOG_POLL_SEC}s, "
+                  f"stale {_INIT_BUILD_WATCHDOG_STALE_SEC}s, max-attempts {_INIT_BUILD_MAX_ATTEMPTS})")
+        else:
+            print("[init-watchdog] disabled (INIT_BUILD_WATCHDOG_ENABLED=0)")
+    except Exception as e:
+        print("[init-watchdog] start failed:", e)
     # One-time local-install migration: legacy integration rows predate workspace
     # ownership. It is fail-closed (only one workspace makes ownership unambiguous)
     # and runs before schedulers read any connection configuration.
@@ -3086,6 +3098,11 @@ class InitiativeCreate(BaseModel):
     message_id: str | None = None
 
 
+class AichatInvResultReq(BaseModel):
+    message_id: str
+    result: dict = {}
+
+
 class InitiativeUpdate(BaseModel):
     name: str | None = None
     type: str | None = None
@@ -3746,9 +3763,14 @@ def _generate_initiative_title(result):
            "Safari', 'Reduce time-to-first-contact for support', 'Promo-code validation failing at checkout'. "
            "Reply with ONLY the title — no preamble, no reasoning.")
     try:
-        # reasoning eats tokens before content — give enough headroom so content isn't empty
+        # A title is a FORMATTING task, not a reasoning one. Force reasoning OFF (honored end-to-end
+        # by llm_core's Fireworks path AND the nemotron fallbacks, §0aw/§0av → 0 reasoning tokens) so
+        # the model emits the title DIRECTLY. The old reasoning_effort="low" still burned hidden
+        # chain-of-thought that (at MAX, which the product pin forces "low" up to) truncated/emptied
+        # the content → _clean_ai_title returned None → the noisy raw root_cause/query fallback below.
+        # Off = clean content every time, no leak to strip, and ~1.7s faster per build.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=1200, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
+                               max_tokens=120, reasoning_effort="none", seed=7)
         title = _clean_ai_title(out)
         if title:
             return title
@@ -3862,8 +3884,12 @@ def _generate_problem_statement(result):
            "keys: {\"who\":\"\",\"what\":\"\",\"when\":\"\",\"impact\":\"\"} — each ONE concise sentence, grounded "
            "in the findings, no preamble, no markdown.")
     try:
+        # reasoning OFF (honored end-to-end → 0 reasoning tokens): this is 4-field EXTRACTION from the
+        # investigation's OWN summary, not a reasoning task. The product pin (§0aw) would otherwise force
+        # MAX reasoning and burn seconds of hidden thinking on a mapping the answer already did. The
+        # deterministic `fb` still covers any miss, so accuracy degrades gracefully, not sharply.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=2000, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
+                               max_tokens=600, reasoning_effort="none", seed=7)
         d = _parse_json_obj(out)
         if d:
             return {k: (str(d.get(k)).strip()[:300] or fb[k]) for k in ("who", "what", "when", "impact")}
@@ -3922,8 +3948,10 @@ def _cluster_signals(signals_list):
            "goes in a cluster titled exactly 'Orphan signals'. Every signal number must appear in exactly one "
            "cluster. No prose.")
     try:
+        # reasoning OFF: grouping labeled signals into named issue clusters is a mapping task; the
+        # deterministic by-integration fallback below covers any miss.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
-                               max_tokens=900, reasoning_effort="low", seed=7)
+                               max_tokens=900, reasoning_effort="none", seed=7)
         data = _parse_json_obj(out)
         clusters, used, res = (data or {}).get("clusters") or [], set(), []
         for c in clusters:
@@ -3991,8 +4019,9 @@ def _name_clusters_ai(groups):
     sys = ("Name each signal cluster with a short, specific PM issue title (3-6 words, drawn from the signal "
            "text). Return ONLY JSON {\"names\":{\"<cluster id>\":\"title\"}}. No prose.")
     try:
+        # reasoning OFF: naming clusters from their own member labels is a labeling task, not a reasoning one.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
-                               max_tokens=400, reasoning_effort="low", seed=7)
+                               max_tokens=400, reasoning_effort="none", seed=7)
         d = _parse_json_obj(out)
         names = (d or {}).get("names") or {}
         if isinstance(names, dict) and names:
@@ -4500,6 +4529,201 @@ def _spawn_initiative_build(iid, result, thread_id, message_id):
             _auth_ctx.reset_active()
 
     threading.Thread(target=_run, daemon=True, name=f"initiative-build-{iid}").start()
+
+
+# ── INITIATIVE-BUILD WATCHDOG ──────────────────────────────────────────────────────────────
+# The background build runs on a daemon thread (_spawn_initiative_build). A daemon thread is killed
+# the instant the process exits — a production deploy, uvicorn --reload in dev, an OOM, or any crash
+# mid-build — WITHOUT running its own except→fail_build. The row is then frozen at build_status=
+# 'running' forever: the detail banner sits on "Building this initiative…" permanently, and every
+# heavy field (problem statement, clusters, solutions, tracking metric, …) stays empty — the exact
+# "stuck building + missing data" the user hit in production. Nothing else ever unsticks it.
+#
+# This watchdog is that recovery. Because create_pending() now stashes the investigation result on the
+# row (build_input), an orphaned build can be RE-SPAWNED, not just failed — so the initiative actually
+# COMPLETES after a restart instead of being abandoned. Startup does a one-shot sweep (every in-flight
+# row is orphaned by the restart → resume all), then a periodic loop catches a build that hangs mid-run
+# without a restart (heartbeat = updated_at, pinged at every stage). Bounded by build_attempts so a
+# genuinely un-buildable result fails cleanly instead of looping. Mirrors act/poller.py's per-workspace
+# context binding (a fresh daemon thread inherits none of the request contextvars).
+_INIT_BUILD_WATCHDOG_ENABLED = os.environ.get("INIT_BUILD_WATCHDOG_ENABLED", "1") not in ("0", "false", "False", "")
+_INIT_BUILD_WATCHDOG_POLL_SEC = int(os.environ.get("INIT_BUILD_WATCHDOG_POLL_SEC", "120"))
+# 900s (not a few minutes): a single build-stage LLM call can, worst case, walk the full fallback chain
+# (deepseek → 2 nemotron:free, each ~90s×2 retries ≈ up to ~540s) BETWEEN two set_build_status heartbeats,
+# so a threshold below that would wrongly resume a build that is genuinely still running → a double build.
+# 900s sits safely above that. This threshold only governs a build that HANGS without a process restart;
+# a build orphaned BY a restart is recovered immediately by the startup one-shot below (stale_sec=0).
+_INIT_BUILD_WATCHDOG_STALE_SEC = int(os.environ.get("INIT_BUILD_WATCHDOG_STALE_SEC", "900"))
+_INIT_BUILD_MAX_ATTEMPTS = int(os.environ.get("INIT_BUILD_MAX_ATTEMPTS", "3"))
+_INIT_BUILD_MAX_PER_TICK = int(os.environ.get("INIT_BUILD_MAX_PER_TICK", "8"))
+
+
+def _enumerate_workspaces_for_build():
+    """[{id, db, kg_db}] from the global auth DB. [] for the genuine single-user/auth-off case (→ scan
+    the global default DB). None on a query FAILURE so the caller SKIPS the tick rather than mis-scanning
+    the global DB while per-workspace data is transiently unreachable."""
+    AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+    try:
+        rows = _arcade_http("query", AUTH_DB, "SELECT id, db_name, kg_db_name FROM workspaces LIMIT 5000", {})
+    except Exception as e:
+        print("[init-watchdog] workspace enumeration failed (skipping tick):", e)
+        return None
+    out = []
+    for r in (rows or []):
+        if r.get("db_name") and r.get("kg_db_name"):
+            out.append({"id": r.get("id"), "db": r.get("db_name"), "kg_db": r.get("kg_db_name")})
+    return out
+
+
+def _resume_or_finalize_stale_build(row, db):
+    """One orphaned in-flight row: finalize a stuck cancel, resume a resumable build, or fail an
+    un-recoverable one. Context is already bound to the workspace by the caller."""
+    iid = row.get("id")
+    if not iid:
+        return
+    status = row.get("build_status")
+    if status == "cancelling":
+        # a cancel the worker never finalized (thread died mid-cancel) → finalize it honestly now
+        initiatives.mark_build_cancelled(iid, target=db)
+        print(f"[init-watchdog] finalized stuck cancel {iid}", flush=True)
+        return
+    attempts = _si(row.get("build_attempts"), 0)
+    result = row.get("build_input") if isinstance(row.get("build_input"), dict) else None
+    if not result or attempts >= _INIT_BUILD_MAX_ATTEMPTS:
+        # no stashed result to re-run, or we've already retried enough — fail it VISIBLY (retryable
+        # banner) instead of leaving it stuck on "building" forever.
+        initiatives.fail_build(iid, "Build was interrupted and could not be resumed automatically.", target=db)
+        print(f"[init-watchdog] failed unrecoverable build {iid} (attempts={attempts}, has_result={bool(result)})", flush=True)
+        return
+    src = row.get("source") if isinstance(row.get("source"), dict) else {}
+    n = initiatives.bump_build_attempt(iid, target=db)   # also refreshes updated_at so the next tick won't re-grab it
+    print(f"[init-watchdog] resuming orphaned build {iid} (attempt {n})", flush=True)
+    _spawn_initiative_build(iid, result, src.get("thread_id"), src.get("message_id"))
+
+
+def _initiative_build_watchdog_tick(stale_sec, before_iso=None):
+    """Scan every workspace for stale in-flight builds and resume/finalize each. Never raises.
+    `before_iso` (startup sweep only) is the process boot time — see list_stale_builds."""
+    workspaces = _enumerate_workspaces_for_build()
+    if workspaces is None:
+        return 0
+
+    def _scan(db):
+        c = 0
+        try:
+            stale = initiatives.list_stale_builds(stale_sec=stale_sec, before_iso=before_iso, target=db)
+        except Exception as e:
+            print("[init-watchdog] list_stale_builds failed:", e)
+            return 0
+        for row in stale[:_INIT_BUILD_MAX_PER_TICK]:
+            try:
+                _resume_or_finalize_stale_build(row, db)
+                c += 1
+            except Exception as e:
+                print("[init-watchdog] handle", row.get("id"), "failed:", e)
+        return c
+
+    if not workspaces:   # single-user / auth-off → global default DB (contextvars None)
+        return _scan(_auth_ctx.active_db())
+    n = 0
+    for ws in workspaces:
+        try:
+            _auth_ctx.set_active(ws["db"], ws["kg_db"], ws["id"], None)
+            n += _scan(ws["db"])
+        except Exception as e:
+            print("[init-watchdog] workspace", ws.get("id"), "failed:", e)
+        finally:
+            _auth_ctx.reset_active()
+    return n
+
+
+def _initiative_build_watchdog_loop():
+    """Startup one-shot (resume every in-flight build touched BEFORE this process booted — all orphaned
+    by the restart) + a periodic sweep for builds that hang mid-run without a restart. Daemon thread;
+    started from the startup hook."""
+    import time as _t
+    from datetime import datetime as _dt, timezone as _tz
+    boot_cutoff = _dt.now(_tz.utc).strftime("%Y-%m-%dT%H:%M:%S")   # captured BEFORE the settle sleep = ~process boot
+    _t.sleep(5)   # let the app + schema settle before the first sweep
+    try:
+        # stale_sec=0 + boot_cutoff: resume anything last touched before boot (orphaned by the restart),
+        # never a build the current process started in these first seconds (its updated_at is post-boot).
+        n = _initiative_build_watchdog_tick(stale_sec=0, before_iso=boot_cutoff)
+        if n:
+            print(f"[init-watchdog] startup: recovered {n} orphaned build(s)", flush=True)
+    except Exception as e:
+        print("[init-watchdog] startup sweep failed:", e, flush=True)
+    while True:
+        _t.sleep(max(30, _INIT_BUILD_WATCHDOG_POLL_SEC))
+        try:
+            _initiative_build_watchdog_tick(stale_sec=_INIT_BUILD_WATCHDOG_STALE_SEC)
+        except Exception as e:
+            print("[init-watchdog] loop error:", e, flush=True)
+
+
+# ── FAST GENERATE-INITIATIVE: server-side cache of a chat investigation's structured result ────────
+# The chat lane runs `/api/investigate` EPHEMERAL (nothing persisted) and streams only the answer TEXT
+# to the browser — so the structured result (subgraph/hypotheses/events/tracking_metric) the initiative
+# needs lived NOWHERE the "Generate initiative" button could read it, forcing the button to RE-RUN the
+# whole investigation (~20-40s) just to recover it. route.ts now fire-and-forgets that result here,
+# keyed by the assistant message id, right after the stream's terminal frame; the button reads it and
+# creates the initiative DIRECTLY — MAPPING the already-computed investigation instead of recomputing it.
+# Workspace-scoped (arcade_query/command → active_db); the message id is a client-minted unguessable uuid.
+_AICHAT_INV_CACHE_TYPE = "aichat_inv_cache"
+
+
+def _ensure_aichat_inv_cache():
+    try:
+        arcade_command(f"CREATE DOCUMENT TYPE {_AICHAT_INV_CACHE_TYPE} IF NOT EXISTS")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+
+@app.post("/api/aichat/investigation-result")
+def aichat_store_inv_result(req: AichatInvResultReq):
+    mid = (req.message_id or "").strip()[:120]
+    if not mid or not isinstance(req.result, dict) or not req.result:
+        return {"ok": False}
+    _ensure_aichat_inv_cache()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        # idempotent replace (no unique index on this type → DELETE then INSERT, the project's
+        # UPSERT-emulation pattern) + bounded retention so the cache can't grow without limit.
+        arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m", {"m": mid})
+        arcade_command(f"INSERT INTO {_AICHAT_INV_CACHE_TYPE} CONTENT :doc",
+                       {"doc": {"message_id": mid, "result": req.result, "created_at": now}})
+        ttl_days = int(os.environ.get("AICHAT_INV_CACHE_TTL_DAYS", "14"))
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE created_at < :c", {"c": cutoff})
+        except Exception:
+            pass
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("aichat inv-result store failed:", e)
+        return {"ok": False}
+    return {"ok": True}
+
+
+@app.get("/api/aichat/investigation-result/{message_id}")
+def aichat_get_inv_result(message_id: str):
+    mid = (message_id or "").strip()[:120]
+    if not mid:
+        return {"found": False}
+    _ensure_aichat_inv_cache()
+    try:
+        rows = arcade_query(f"SELECT result FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m LIMIT 1", {"m": mid})
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("aichat inv-result get failed:", e)
+        return {"found": False}
+    if rows and isinstance(rows[0].get("result"), dict) and rows[0].get("result"):
+        return {"found": True, "result": rows[0]["result"]}
+    return {"found": False}
 
 
 @app.post("/api/initiatives")
@@ -6626,8 +6850,12 @@ def _generate_default_solutions(result, problem_statement, name):
             s["from_hyp_id"] = hid or primary_id or (nhyps[0]["id"] if nhyps else "")
         return sols
     try:
+        # reasoning OFF: drafting concrete fixes from the investigation's OWN root cause + hypotheses is a
+        # grounded mapping — the product pin would force MAX reasoning (thousands of hidden tokens on a
+        # 4k-token generation = the single slowest build step). The grounded `_template_solutions` fallback
+        # keeps Decide populated on any miss, so this is speed with a graceful, not sharp, accuracy tradeoff.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=4000, model=DECIDE_GEN_MODEL, reasoning_effort="low", seed=11)
+                               max_tokens=1800, reasoning_effort="none", seed=11)
         sols = _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
         return _stamp_grounded(sols) if sols else _template_solutions()
     except Exception as e:                                            # noqa: BLE001

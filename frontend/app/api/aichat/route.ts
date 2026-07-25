@@ -770,7 +770,8 @@ function investigationResponse(
   const stream = createUIMessageStream({
     originalMessages: messages as never,
     execute: async ({ writer }) => {
-      writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
+      const assistantMessageId = `msg-${crypto.randomUUID()}`;
+      writer.write({ type: "start", messageId: assistantMessageId });
       writer.write({ type: "start-step" });
 
       // ── FORCE STOP: the composer's Cancel button aborts the incoming /api/aichat request,
@@ -1079,6 +1080,22 @@ function investigationResponse(
       }
       writer.write({ type: "finish-step" });
       writer.write({ type: "finish" });
+
+      // ── FAST "Generate initiative": stash this run's FULL structured result server-side, keyed by
+      // this assistant message id, so the initiative button can MAP it directly instead of RE-RUNNING
+      // the whole investigation. Fire-and-forget AFTER the terminal `finish` frame — NOT awaited and
+      // error-swallowed, so it can never delay, reorder, or drop any SSE frame the browser received.
+      // Only when there's a real grounded result (`res`); a stopped/errored/empty run caches nothing.
+      if (res && typeof res.answer === "string" && res.answer.trim()) {
+        void fetch(`${BACKEND_BASE}/api/aichat/investigation-result`, {
+          method: "POST",
+          headers: { cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ message_id: assistantMessageId, result: res }),
+          cache: "no-store",
+        }).catch(() => {
+          /* best-effort — the button falls back to a re-run on a cache miss */
+        });
+      }
     },
   });
   return createUIMessageStreamResponse({ stream });

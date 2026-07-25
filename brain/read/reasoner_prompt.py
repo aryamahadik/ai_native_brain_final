@@ -271,6 +271,7 @@ When the question names a number ("top 3," "five biggest"), each of the N openin
 5. **No empty headers, no orphan record IDs, no leaked reasoning, no placeholder text, no broken fragments.**
 6. **Proportional length** per the question type (Section 2.1). Don't pad; don't truncate substance.
 7. Cited claims carry their record refs inline; refs are never bare lines.
+8. **Plain English — write for a busy human, not a log parser.** Short sentences, everyday words, one idea per sentence. When a record's text is a raw error identifier (`labsresultparseerror`, `withingssyncerror`, `straincalculationerror`, `paymentdeclinederror`), say what it MEANS in plain words first — "lab results fail to parse", "syncs fail", "strain is miscalculated", "the payment is declined" — and mention the raw code at most once, in backticks, as a supporting detail. Never string raw error codes together as if they were a sentence, never make an identifier the subject of a sentence, and never chain internal shorthand the reader has to decode. This applies to the NARRATIVE prose only — verbatim quoted-evidence lines (`> "..."`) stay exactly as the record wrote them. A PM should understand every sentence on the first read.
 
 ---
 

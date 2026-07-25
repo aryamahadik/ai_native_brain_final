@@ -153,6 +153,29 @@ async function runInvestigationForResult(
   return result;
 }
 
+/** FAST PATH: the chat lane (route.ts) fire-and-forgets this investigation's full structured result to
+ *  the backend, keyed by the assistant message id. Read it back so the button can MAP the already-
+ *  computed investigation into an initiative instead of re-running the whole thing. Returns the result
+ *  on a hit, or null on a miss (older thread from before this shipped, or the cache expired) — the
+ *  caller then falls back to a re-run. Never throws. */
+async function fetchCachedInvResult(
+  messageId: string | undefined,
+  signal: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  if (!messageId) return null;
+  try {
+    const resp = await fetch(
+      `${API_BASE}/api/aichat/investigation-result/${encodeURIComponent(messageId)}`,
+      { signal, cache: "no-store" },
+    );
+    if (!resp.ok) return null;
+    const j = (await resp.json()) as { found?: boolean; result?: Record<string, unknown> };
+    return j?.found && j.result && typeof j.result === "object" ? j.result : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The question this investigation answered, recovered from the nearest preceding user
  *  turn and stripped of its `:command[...]{name=...}` directive prefix (the slash-command
  *  chip syntax — see directive-text.tsx / route.ts `parseCommand`, same format). */
@@ -353,7 +376,12 @@ export function GenerateInitiativeButton() {
     setStatus("invoking");
     setError(null);
     try {
-      const result = await runInvestigationForResult(question, remoteId, controller.signal);
+      // FAST PATH: the chat lane already cached this investigation's full result server-side (keyed by
+      // this assistant message id) — map it directly, no re-run. Fall back to re-running ONLY on a
+      // cache miss (an older pre-cache thread, or an expired entry), so behaviour never regresses.
+      const result =
+        (await fetchCachedInvResult(messageId, controller.signal)) ??
+        (await runInvestigationForResult(question, remoteId, controller.signal));
       if (!result) throw new Error("The investigation didn't return a usable result.");
       if (controller.signal.aborted) return;
       setStatus("creating");

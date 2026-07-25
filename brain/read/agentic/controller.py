@@ -456,7 +456,11 @@ def _chip_label(integration, snippet):
     numbered clickable chip (`[N](kg://node/<id>)`), so an older/fallback result shape with no
     `ref_meta` is never regressed."""
     integ = re.sub(r"\s+", " ", str(integration or "")).strip()[:24]
-    snip = _lead_phrase(snippet, cap=70).replace("[", "(").replace("]", ")").strip()
+    # 48, not 70: the frontend pill (`.aui-md-cite-kg-label`) shows only this snippet and clamps
+    # it — a 70-char label overran that clamp and got CSS-chopped MID-WORD ("suspected labsr…").
+    # `_lead_phrase` already trims to a WORD boundary + "…", so a snippet that fits the pill means
+    # the reader sees a clean word-aware ellipsis instead of a mid-word chop.
+    snip = _lead_phrase(snippet, cap=48).replace("[", "(").replace("]", ")").strip()
     if integ and snip:
         return f"{integ} · {snip}"
     return snip or integ or ""
@@ -578,8 +582,16 @@ def _linkify_citations_inner(result, answer, chain):
                 # citation — so the run is left byte-verbatim rather than rewritten into a chip
                 # that would silently edit quoted evidence.
                 return m.group(0)
-            return ((m.group("open") or "") + ", ".join(_chip(r) for r in refs)
-                    + (m.group("close") or ""))
+            chips = ", ".join(_chip(r) for r in refs)
+            # A FULLY-parenthesised citation run — "(F1)" / "(F1, F2)" — otherwise renders as a
+            # wall of "([intercom · …](kg://…))": a rendered pill is ALREADY a self-contained,
+            # visually-bracketed chip, so the wrapping parens are pure clutter (this is exactly
+            # what the report-preview path strips too — see frontend/lib/parseCaseFile.js
+            # PAREN_CITE_RE). Drop BOTH parens ONLY when the run is fully enclosed; keep a lone
+            # open/close so "(see F3)" -> "(see [1])" and "(F3 @2025-03-11)" stay correct.
+            if m.group("open") and m.group("close"):
+                return chips
+            return (m.group("open") or "") + chips + (m.group("close") or "")
         return _sub
 
     out = dict(result)
@@ -1386,7 +1398,7 @@ def _cite_label(member):
     plus a verbatim, truncated slice of its own text."""
     brief = member.get("brief") or {}
     src = str(brief.get("integration") or brief.get("entity_type") or brief.get("type") or "record")
-    text = _lead_phrase(brief.get("label") or member.get("text") or "", cap=70)
+    text = _lead_phrase(brief.get("label") or member.get("text") or "", cap=48)   # fits the frontend pill (see _chip_label)
     return f"{src} · {text}" if text else src
 
 

@@ -366,6 +366,26 @@ def _product_name(product_id, target):
     return None, ""   # product not found in this workspace → leave unbound rather than fabricate
 
 
+def _placeholder_name(text):
+    """A short, CLEAN initiative-name PLACEHOLDER from a possibly-long root_cause/query. Shown only
+    while the background build runs — finish_build swaps in the AI-generated title. A real investigation
+    query can be a multi-line, multi-clause dump ("3 issues costing revenue ... 1) ... 2) ..."); using
+    that whole blob as the name read as a noisy title, so take just the first line + first sentence and
+    cap it tight. Never invents wording; only trims to a word boundary."""
+    t = str(text or "").strip()
+    if not t:
+        return ""
+    t = re.split(r"[\r\n]+", t)[0].strip()                    # first line
+    t = re.split(r"(?<=[.!?])\s+", t)[0].strip()              # first sentence
+    t = re.sub(r"\s+", " ", t)
+    if len(t) > 72:
+        cut = t[:72]
+        sp = cut.rfind(" ")
+        t = (cut[:sp] if sp > 30 else cut).rstrip(",.;:—- ") + "…"
+    t = t.rstrip(",.;:—- ").strip()
+    return (t[:1].upper() + t[1:]) if t else ""
+
+
 def _derive(result):
     """Map a real investigation result → the initiative's derived fields. No fabrication: every value
     comes from the result, with documented defaults for the PM-classification fields (type/category/
@@ -373,8 +393,7 @@ def _derive(result):
     result = result or {}
     rc = (result.get("root_cause") or "").strip()
     q = (result.get("query") or "").strip()
-    name = (rc or q or "Investigation").strip()[:160]
-    name = name[:1].upper() + name[1:] if name else name
+    name = _placeholder_name(rc or q) or "Investigation"
 
     # No default here (was "medium"): a result with no real `confidence` — a manually-created
     # initiative's stub `{query, root_cause}` — has NOTHING to derive a confidence FROM. Falling back to
@@ -911,6 +930,12 @@ def create_pending(payload, target=None):
         "build_error": "",
         "build_started_at": now,
         "build_finished_at": None,
+        # RESUMABILITY: stash the raw investigation result on the row so a background build orphaned by
+        # a process restart/crash/reload (a daemon thread can't survive one, and the result is otherwise
+        # gone) can be RE-SPAWNED by the build watchdog. Cleared by finish_build. Never surfaced by
+        # _shape → never leaks to the frontend.
+        "build_input": result,
+        "build_attempts": 0,
     }
     _arcade(f"INSERT INTO {_TYPE} CONTENT :doc", {"doc": doc}, target, kind="command")
     return _shape(doc, detail=True)
@@ -982,8 +1007,8 @@ def mark_build_cancelled(iid, target=None):
             return False
         try:
             _arcade(f"UPDATE {_TYPE} SET build_status=:pbs, build_step=:pbstep, build_finished_at=:pbfin, "
-                    f"updated_at=:pup WHERE id=:id",
-                    {"pbs": "cancelled", "pbstep": "Cancelled", "pbfin": _now(), "pup": _now(), "id": iid},
+                    f"build_input=:pbin, updated_at=:pup WHERE id=:id",
+                    {"pbs": "cancelled", "pbstep": "Cancelled", "pbfin": _now(), "pbin": {}, "pup": _now(), "id": iid},
                     target, kind="command")
             return True
         except Exception as e:                                        # noqa: BLE001
@@ -1002,9 +1027,9 @@ def fail_build(iid, error, target=None):
             return False
         try:
             _arcade(f"UPDATE {_TYPE} SET build_status=:pbs, build_step=:pbstep, build_error=:pberr, "
-                    f"build_finished_at=:pbfin, updated_at=:pup WHERE id=:id",
+                    f"build_finished_at=:pbfin, build_input=:pbin, updated_at=:pup WHERE id=:id",
                     {"pbs": "failed", "pbstep": "Failed", "pberr": str(error)[:2000], "pbfin": _now(),
-                     "pup": _now(), "id": iid}, target, kind="command")
+                     "pbin": {}, "pup": _now(), "id": iid}, target, kind="command")
             return True
         except Exception as e:                                        # noqa: BLE001
             print("[initiatives] fail_build failed:", e)
@@ -1052,18 +1077,78 @@ def finish_build(iid, fields, target=None):
             "ptm": fields.get("tracking_metric") if isinstance(fields.get("tracking_metric"), dict) else {},
             "pext": fields.get("external_signals") if isinstance(fields.get("external_signals"), dict) else {},
             "pbstatus": "ready", "pbstep": "", "pberr": "", "pbfin": _now(),
+            "pbin": {},   # drop the stashed investigation result now the build is done (resumability no longer needed)
         }
         sql = (f"UPDATE {_TYPE} SET name=:pname, problem_statement=:pprob, clusters=:pcl, validate=:pval, "
                f"hypotheses_src=:phsrc, primary_hyp_id=:pphid, solutions_src=:pssrc, signals_list=:psl, "
                f"signals_total=:pst, source_mix=:psm, event_signal_ids=:pesi, signals=:psig, tc=:ptc, "
                f"tracking_metric=:ptm, external_signals=:pext, build_status=:pbstatus, build_step=:pbstep, "
-               f"build_error=:pberr, build_finished_at=:pbfin, updated_at=:pup WHERE id=:id")
+               f"build_error=:pberr, build_finished_at=:pbfin, build_input=:pbin, updated_at=:pup WHERE id=:id")
         try:
             _arcade(sql, params, target, kind="command")
         except Exception as e:                                        # noqa: BLE001
             print("[initiatives] finish_build failed:", e)
             return None
     return get_initiative(iid, target, detail=True)
+
+
+def _parse_ts(ts):
+    try:
+        return datetime.strptime(str(ts)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) if ts else None
+    except Exception:
+        return None
+
+
+def list_stale_builds(stale_sec=0, before_iso=None, target=None):
+    """Rows whose background build is IN-FLIGHT ('pending'/'running'/'cancelling') but that a live worker
+    can no longer finish or fail on its own (its daemon thread died on a process restart/crash/reload).
+    Two, AND-ed, staleness signals:
+      • `stale_sec` — heartbeat age: updated_at (pinged by set_build_status at every stage) older than
+        this. The PERIODIC loop uses a generous value so it never grabs a build that's merely slow.
+      • `before_iso` — an absolute cutoff: only rows last touched BEFORE this timestamp. The STARTUP
+        sweep passes the process boot time here so it resumes builds orphaned by the PREVIOUS process
+        WITHOUT ever grabbing a build the CURRENT process just started (whose updated_at is post-boot).
+    Returns the minimal fields the watchdog needs to resume/finalize each: id, build_status,
+    build_attempts, the stashed build_input (the investigation result to re-run), source
+    (thread_id/message_id) and name. Never raises → [] on failure."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(
+            f"SELECT id, build_status, build_attempts, build_input, source, name, updated_at "
+            f"FROM {_TYPE} WHERE build_status IN ['pending','running','cancelling']", None, target)
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] list_stale_builds failed:", e)
+        return []
+    now = datetime.now(timezone.utc)
+    cutoff = _parse_ts(before_iso) if before_iso else None
+    out = []
+    for r in rows or []:
+        d = _parse_ts(r.get("updated_at"))
+        age = (now - d).total_seconds() if d else 1e9
+        if age < stale_sec:
+            continue
+        # boot-cutoff gate (startup sweep only): skip anything touched AT/AFTER boot — a build the
+        # CURRENT process started, whose live thread we must not race. A row with an unparseable
+        # updated_at is left for the periodic loop (before_iso=None) rather than resumed blindly here.
+        if cutoff is not None and (d is None or d >= cutoff):
+            continue
+        out.append(r)
+    return out
+
+
+def bump_build_attempt(iid, target=None):
+    """Increment build_attempts AND refresh updated_at (so a just-resumed build isn't immediately
+    re-detected as stale before its worker's first heartbeat). Returns the new count (0 on failure)."""
+    target = ensure_schema(target)
+    try:
+        cur = _arcade(f"SELECT build_attempts FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": iid}, target)
+        n = _int(cur[0].get("build_attempts") if cur else 0) + 1
+        _arcade(f"UPDATE {_TYPE} SET build_attempts=:n, updated_at=:pup WHERE id=:id",
+                {"n": n, "pup": _now(), "id": iid}, target, kind="command")
+        return n
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] bump_build_attempt failed:", e)
+        return 0
 
 
 def list_initiatives(product_id=None, include_archived=True, target=None):

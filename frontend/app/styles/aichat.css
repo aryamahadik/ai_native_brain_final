@@ -709,9 +709,22 @@
 .auic .aui-md-cite-kg-ico { color: var(--aui-muted-foreground); flex: none; }
 .auic .aui-md-cite-kg-label {
   font-size: 12px; font-weight: 500;
-  max-width: 22em; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; vertical-align: bottom;
+  max-width: 26em; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: middle;
 }
+
+/* ── markdown table: never squish, scroll a wide one instead ────────────────
+   The renderer (markdown-text.tsx) wraps every table in `.aui-md-table-wrap`. A
+   wide table (many columns / long cells) used to be forced to `w-full` with no
+   horizontal escape, so its columns collapsed and the alignment read as broken.
+   Now the wrapper scrolls horizontally and the table grows to its content, only
+   filling 100% when it's actually narrower than the message column. */
+.auic .aui-md-table-wrap {
+  max-width: 100%; overflow-x: auto; margin: 12px 0;
+  -webkit-overflow-scrolling: touch;
+}
+.auic .aui-md-table { min-width: 100%; width: auto; margin: 0; }
+.auic .aui-md-table-wrap > .aui-md-table { margin: 0; }
 
 /* ── monogram favicon fallback (replaces the old globe tile) ─────────────── */
 .auic .aui-ws-favicon--fallback {
