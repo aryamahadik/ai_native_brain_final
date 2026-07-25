@@ -52,6 +52,7 @@ import {
   createInitiative,
   getInitiativeBuildStatus,
 } from "@/lib/initiativesApi";
+import { setInitiativeBuilding } from "@/lib/initiativeBuildState";
 
 /** How often the button re-checks the server while a build is pending/running. Gentle —
  *  this is a background job that can run for a while, not a value worth hammering. */
@@ -226,6 +227,19 @@ export function GenerateInitiativeButton() {
     },
     [stopPolling],
   );
+
+  // C1: report "am I actively building" up to the shared store so the surrounding
+  // <ActionBarPrimitive.Root autohide=…> (AssistantActionBar in base.tsx) can force
+  // itself visible for this message while a build the user started is in flight — see
+  // lib/initiativeBuildState.ts for why this can't just be a prop. Cleared on unmount
+  // (thread switch mid-build) so a stale entry can never force-pin an action bar that no
+  // longer has a live GenerateInitiativeButton behind it.
+  useEffect(() => {
+    if (!messageId) return;
+    const active = status === "invoking" || status === "creating" || status === "building";
+    setInitiativeBuilding(messageId, active);
+    return () => setInitiativeBuilding(messageId, false);
+  }, [messageId, status]);
 
   const openInitiative = useCallback((id: string) => {
     window.dispatchEvent(new CustomEvent("atmos-open-initiative", { detail: { id } }));

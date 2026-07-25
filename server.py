@@ -4351,7 +4351,11 @@ def _maybe_refresh_existing(existing, req):
     to the normal 'exists' refusal (e.g. no usable result payload)."""
     result = req.result or {}
     sg = result.get("subgraph") if isinstance(result.get("subgraph"), dict) else {}
-    if not sg.get("nodes"):     # no real investigation payload to re-derive from → keep the 1:1 refusal
+    # A real investigation payload to re-derive from = the LEGACY subgraph OR the AGENTIC shape
+    # (evidence_chain / ref_to_id, which carry the relevant survivor node ids). A manual/thin stub has
+    # none of these → keep the 1:1 "exists" refusal.
+    has_payload = bool(sg.get("nodes")) or bool(result.get("evidence_chain")) or bool(result.get("ref_to_id"))
+    if not has_payload:
         return None
     if existing.get("build_status") in ("pending", "running"):
         # D1: a background build for THIS SAME initiative is already in flight — this synchronous
@@ -4403,45 +4407,62 @@ def _spawn_initiative_build(iid, result, thread_id, message_id):
         st = initiatives.get_build_status(iid, target=db)
         return (st or {}).get("build_status") in ("cancelling", "cancelled")
 
+    def _bound(fn):
+        """Wrap a heavy step so it runs in a pool thread with the CAPTURED workspace context bound. A
+        fresh ThreadPoolExecutor thread inherits NONE of the request's auth.context contextvars, so
+        arcade_kg / _signal_embeddings / _cluster_signals_embed would silently read the GLOBAL default
+        KG instead of the caller's workspace — the same trap the outer _run() guards. Always reset."""
+        def _w():
+            _auth_ctx.set_active(db, kg_db, wid, user)
+            try:
+                return fn()
+            finally:
+                _auth_ctx.reset_active()
+        return _w
+
     def _run():
         try:
             _auth_ctx.set_active(db, kg_db, wid, user)
             try:
+                from concurrent.futures import ThreadPoolExecutor
+
                 initiatives.set_build_status(iid, "running", step="Reading investigation signals", target=db)
-                # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
+                # Identify substrate — deterministic, fast. Reads the legacy subgraph OR the agentic
+                # evidence_chain/ref_to_id (KG-enriched). BOTH parallel phases below depend on it.
                 ident = initiatives.derive_identify(result, thread_id=thread_id)
                 if _cancel_requested():
                     initiatives.mark_build_cancelled(iid, target=db); return
 
-                initiatives.set_build_status(iid, "running", step="Naming the initiative", target=db)
-                name = _generate_initiative_title(result)   # AI
+                # ── PHASE 1 (concurrent): the three INDEPENDENT heavy steps that were the serial spine of the
+                #    old ~59s build — AI title, AI problem statement, and HDBSCAN clustering (embeddings + LLM
+                #    naming). None depends on another, so they run at once; each worker binds the workspace ctx.
+                initiatives.set_build_status(iid, "running", step="Naming, clustering & summarizing", target=db)
+                with ThreadPoolExecutor(max_workers=3, thread_name_prefix=f"init-p1-{iid}") as ex:
+                    f_name = ex.submit(_bound(lambda: _generate_initiative_title(result)))         # AI
+                    f_problem = ex.submit(_bound(lambda: _generate_problem_statement(result)))     # AI, fallback-safe
+                    # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
+                    # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
+                    f_clusters = ex.submit(_bound(lambda: _cluster_signals_embed(
+                        ident.get("cluster_signals") or ident.get("signals_list") or [])))
+                    name = f_name.result()
+                    problem_statement = f_problem.result()
+                    clusters = f_clusters.result()
                 if _cancel_requested():
                     initiatives.mark_build_cancelled(iid, target=db); return
 
-                initiatives.set_build_status(iid, "running", step="Writing the problem statement", target=db)
-                problem_statement = _generate_problem_statement(result)   # AI, fallback-safe
-                if _cancel_requested():
-                    initiatives.mark_build_cancelled(iid, target=db); return
-
-                initiatives.set_build_status(iid, "running", step="Clustering signals", target=db)
-                # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
-                # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
-                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
-                if _cancel_requested():
-                    initiatives.mark_build_cancelled(iid, target=db); return
-
-                initiatives.set_build_status(iid, "running", step="Building the validate graph", target=db)
-                # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
-                validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
-                            "confidence": _build_validate_confidence(result, ident)}
-                if _cancel_requested():
-                    initiatives.mark_build_cancelled(iid, target=db); return
-
-                initiatives.set_build_status(iid, "running", step="Generating default solutions", target=db)
-                # Decide tab: DEFAULT SOLUTIONS generated from the investigation (root cause + hypotheses) — the
-                # strongest, most detailed fixes for the issue. The PM picks the starting one later; new signals
-                # then attach/contradict/seed solutions in Decide. Built once at create, AI-touched lazily on view.
-                solutions_src = _generate_default_solutions(result, problem_statement, name)
+                # ── PHASE 2 (concurrent): the two steps that DEPEND on phase 1 but are independent of EACH
+                #    OTHER — the Decide default solutions (needs name + problem statement) and the Validate
+                #    graph+confidence (needs clusters + name). Run them concurrently too.
+                initiatives.set_build_status(iid, "running", step="Building solutions & validation", target=db)
+                with ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"init-p2-{iid}") as ex:
+                    # Decide → DEFAULT SOLUTIONS from the investigation (root cause + hypotheses) — strongest fixes;
+                    # AI-touched lazily on view. Validate → grounded correlation graph + confidence decomposition.
+                    f_sol = ex.submit(_bound(lambda: _generate_default_solutions(result, problem_statement, name)))
+                    f_val = ex.submit(_bound(lambda: {
+                        "graph": _build_validate_graph(result, ident, clusters, name=name),
+                        "confidence": _build_validate_confidence(result, ident)}))
+                    solutions_src = f_sol.result()
+                    validate = f_val.result()
                 # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
                 hyps_src = _normalize_raw_hyps(result.get("hypotheses"))
                 if _cancel_requested():

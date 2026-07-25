@@ -808,6 +808,53 @@ def _recompute_cause_ranking(ctx):
     return ranked, cause_block, cause_detail
 
 
+def _build_ref_meta(ctx, pack):
+    """A1 — per-ref PRESENTATION metadata for EVERY F#/E# citation ref in the evidence pack:
+    the record's real integration + a short verbatim snippet, so `controller._linkify_citations`
+    (a pure function on `result`, with NO KG access) can render the integration LOGO + a
+    truncated snippet — the frontend's `<source> · <snippet>` citation contract
+    (`markdown-text.tsx` CITE_SOURCE_RX) — instead of the regressed generic doc icon + bare
+    number.
+
+    Purely presentational and grounded: it only ever describes node_ids ALREADY in the closed
+    citation vocabulary `build_evidence_pack` minted (`ref_to_id`) — nothing invented, no new
+    retrieval, I10 preserved. The integration is read straight off the node (empty for an
+    entity/topic, never a node_type — so the frontend degrades to a clean doc icon rather than a
+    stray "entity ·" prefix); the snippet reuses the SAME verbatim quote/label/line the pack
+    already resolved for each ref."""
+    meta = {}
+    pack = pack or {}
+    facts_by_ref = {str(f.get("ref") or "").strip().upper(): f
+                    for f in (pack.get("facts") or []) if isinstance(f, dict)}
+    events_by_ref = {str(f.get("ref") or "").strip().upper(): f
+                     for f in (pack.get("event_facts") or []) if isinstance(f, dict)}
+    for raw_ref, nid in (pack.get("ref_to_id") or {}).items():
+        ref = str(raw_ref or "").strip().upper()
+        if not ref:
+            continue
+        integ = ""
+        if nid:
+            try:
+                integ = str((ctx.kg.get(nid) or {}).get("integration") or "").strip()
+            except Exception:                                     # noqa: BLE001
+                integ = ""
+        f = facts_by_ref.get(ref)
+        ef = events_by_ref.get(ref)
+        if f is not None:
+            snippet = str(f.get("quote") or f.get("label") or "").strip()
+        elif ef is not None:
+            snippet = str(ef.get("line") or "").strip()
+        else:
+            snippet = ""
+            if nid:
+                try:
+                    snippet = str(ctx.kg.label(nid) or "").strip()
+                except Exception:                                 # noqa: BLE001
+                    snippet = ""
+        meta[ref] = {"integration": integ, "snippet": snippet}
+    return meta
+
+
 # ─────────────────────────────────────────────────────────────────────────────────────────
 # V1 — the per-tool-call watchdog (see the FIX PASS note in the module docstring).
 #
@@ -2134,6 +2181,10 @@ def register_all(ctx):
             # is still I10-safe: every id in it is one `build_evidence_pack` already resolved from
             # a real survivor/telemetry-sample node — nothing invented, nothing widened.
             "ref_to_id": dict(r8["evidence_pack"].get("ref_to_id") or {}),
+            # A1 — per-ref integration + short snippet so controller._linkify_citations can render
+            # the integration LOGO + a truncated snippet chip (see `_build_ref_meta`). Grounded in
+            # the SAME nodes ref_to_id resolved — nothing invented, I10 preserved.
+            "ref_meta": _build_ref_meta(ctx, r8.get("evidence_pack") or {}),
             "stats": {"survivors": len(ctx.survivors), "tool_calls": ctx.budget.get("calls", 0),
                       "elapsed_sec": round(time.time() - ctx.budget.get("started_at", time.time()), 1)},
             "case_file": synth.get("case_file"), "sub_questions": [],

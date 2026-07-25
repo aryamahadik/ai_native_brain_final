@@ -460,11 +460,56 @@ def _read_scope_cache(thread_id):
         return []
 
 
+def _kg_signal_meta(ids):
+    """{signal_id: {integration, stream, label}} from the ACTIVE workspace KG's signal_clean — the
+    enrichment the AGENTIC investigation shape needs. The agentic result ships its RELEVANT survivors
+    only as NODE IDS (evidence_chain[].node_id + the closed-vocabulary ref_to_id map); it carries NO
+    `subgraph` with the integration/stream/label the legacy path read inline. signal_id == the kg
+    node_id for a signal node, so a resolved row ALSO proves the id is a real signal — an entity/topic
+    id simply won't resolve, keeping the Identify + cluster set to clusterable signals. Bounded IN-lists
+    (≤200) over the NO-INDEX signal_clean table (the SAME safe pattern server._signal_embeddings uses —
+    PK lookups, no scan, no stale-index risk) → {} on any failure, so the caller degrades to the
+    scope-cache fallback and never raises. Tenant-isolated: reads ONLY the active workspace KG."""
+    ids = [str(i) for i in ids if i]
+    if not ids:
+        return {}
+    kg_db = _active_kg_db()
+    if not kg_db:
+        if _auth_enforced():
+            return {}                     # fail closed (I037) — never read the global KG cross-tenant
+        kg_db = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
+    out = {}
+    for i in range(0, len(ids), 200):
+        chunk = ids[i:i + 200]
+        inlist = ", ".join("'" + c.replace("'", "") + "'" for c in chunk)
+        try:
+            rows = arcade.query_on(
+                kg_db,
+                "SELECT signal_id, integration, stream, normalized_text, embed_text "
+                f"FROM signal_clean WHERE signal_id IN [{inlist}]", None)
+        except Exception as e:                                            # noqa: BLE001
+            print("[initiatives] kg signal meta fetch failed:", e)
+            continue
+        for r in (rows or []):
+            sid = r.get("signal_id")
+            if not sid:
+                continue
+            lbl = (r.get("normalized_text") or r.get("embed_text") or "").strip()
+            out[str(sid)] = {"integration": r.get("integration") or "", "stream": r.get("stream") or "",
+                             "label": lbl[:160]}
+    return out
+
+
 def derive_identify(result, thread_id=None):
     """Deterministic Identify substrate from a real investigation result: a compact per-signal list
     (capped) + the integration SOURCE MIX. (The AI problem-statement + cluster grouping are computed
     in the server endpoint and merged onto the doc — they need an LLM.) There are NO web/scraped
-    sources in an investigation result — every source is one of the internal integration slugs."""
+    sources in an investigation result — every source is one of the internal integration slugs.
+
+    Reads BOTH investigation result shapes: the LEGACY pipeline's `subgraph.nodes` (which carry
+    integration/stream/label inline) AND the AGENTIC investigator's `evidence_chain` + `ref_to_id`
+    (which ship only survivor node IDS — enriched from the KG here), so an agentic run's Identify
+    substrate + clusters are populated instead of silently empty."""
     result = result or {}
     events = result.get("events") or {}
     # UNION every real signal source so the full set shows (and the count matches), deduped by id:
@@ -490,6 +535,43 @@ def derive_identify(result, thread_id=None):
         if isinstance(n, dict) and n.get("type") == "signal":
             _add(n.get("id"), n.get("label"), n.get("integration"), n.get("stream"),
                  n.get("outcome") or "", n.get("time") or "")
+    if not signals:
+        # AGENTIC investigation shape: the result carries NO `subgraph`. Its RELEVANT survivors live in
+        # `evidence_chain` (node_id + claim + timestamp) and the COMPLETE closed-vocabulary `ref_to_id`
+        # (F#/E# → node_id) map. Recover those ids and enrich integration/stream/label from the KG so the
+        # Identify substrate + clusters aren't silently EMPTY for an agentic run. This is exactly the
+        # RELEVANT evidence set (jury/PPR survivors) — preferred over the noisier scope_records fallback
+        # below. It does NOT fire for a legacy result (whose subgraph already populated `signals`).
+        ec_label, ec_time, order = {}, {}, []
+
+        def _note(nid, label, time):
+            nid = str(nid or "")
+            if not nid:
+                return
+            if nid not in ec_label:
+                order.append(nid)
+                ec_label[nid] = label or ""
+                ec_time[nid] = time or ""
+            else:                              # seen again — keep the first non-empty label/time
+                if label and not ec_label[nid]:
+                    ec_label[nid] = label
+                if time and not ec_time[nid]:
+                    ec_time[nid] = time
+
+        for c in (result.get("evidence_chain") if isinstance(result.get("evidence_chain"), list) else []):
+            if isinstance(c, dict):
+                _note(c.get("node_id") or c.get("cite"), c.get("claim") or c.get("label"),
+                      c.get("timestamp") or c.get("time"))
+        for v in (result.get("ref_to_id") if isinstance(result.get("ref_to_id"), dict) else {}).values():
+            _note(v, "", "")
+        if order:
+            meta = _kg_signal_meta(order)      # {id:{integration,stream,label}} — resolving PROVES signal-hood
+            for nid in order:
+                m = meta.get(nid)
+                if not m:                      # not a real signal (entity/topic id, or evicted) → drop
+                    continue
+                _add(nid, ec_label.get(nid) or m.get("label"), m.get("integration"), m.get("stream"),
+                     "", ec_time.get(nid) or "")
     if not signals:
         # FALLBACK only when the investigation surfaced NO relevant subgraph signals (a sparse case) — then use
         # the scoped records so the Identify view isn't empty. (A healthy investigation always has survivors.)

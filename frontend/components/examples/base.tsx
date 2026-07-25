@@ -22,6 +22,7 @@ import {
 import { ScrapeConfigCard, ScrapeConfigDock } from "@/components/assistant-ui/scrape-config-card";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
+import { useIsInitiativeBuilding } from "@/lib/initiativeBuildState";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
 import {
@@ -908,6 +909,22 @@ const AssistantMessage: FC = () => {
   // reserves space for action bar and compensates with `-mb` for consistent msg spacing
   // keeps hovered action bar from shifting layout (autohide doesn't support absolute positioning well)
   // for pt-[n] use -mb-[n + 6] & min-h-[n + 6] to preserve compensation
+  //
+  // C1 FIX (hover flicker / "doesn't come back"): the footer's negative `-mb` cancels its
+  // own height so `MessagePrimitive.Root`'s auto-height (and therefore the flex `gap-y-6`
+  // spacing to the NEXT message) ends at the content div's bottom — but the footer is a
+  // real, always-mounted 30px box (min-h-7.5) painted immediately below that point, so its
+  // bottom (pt-1.5's 6px) spills 6px past the 24px flex gap into the geometric space where
+  // the next message's Root begins. Verified with a headless render
+  // (getBoundingClientRect + elementFromPoint): that overlapped band hit-tests to the NEXT
+  // message, not this one's footer — so hovering the low edge of the action bar (or the
+  // cursor re-entering through it) fires mouseenter on the WRONG `MessagePrimitive.Root`,
+  // and this message's `isHovering` never goes true. Root's own `pb-1.5` (matching
+  // ACTION_BAR_PT) blocks the margin collapsing THROUGH Root's bottom edge — Root's
+  // computed height then correctly reserves the full 30px the footer actually paints, so
+  // the next message starts exactly where the footer ends (0px overlap, confirmed by the
+  // same headless measurement) with no visible shift in resting spacing. Keep this in sync
+  // with ACTION_BAR_PT if that value ever changes.
   const ACTION_BAR_PT = "pt-1.5";
   const ACTION_BAR_HEIGHT = `-mb-7.5 min-h-7.5 ${ACTION_BAR_PT}`;
 
@@ -915,7 +932,7 @@ const AssistantMessage: FC = () => {
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
       data-role="assistant"
-      className="fade-in slide-in-from-bottom-1 animate-in relative mx-auto w-full max-w-(--thread-max-width) duration-150"
+      className="fade-in slide-in-from-bottom-1 animate-in relative mx-auto w-full max-w-(--thread-max-width) pb-1.5 duration-150"
     >
       <div
         data-slot="aui_assistant-message-content"
@@ -1028,10 +1045,19 @@ const AssistantMessage: FC = () => {
 };
 
 const AssistantActionBar: FC = () => {
+  // C1 (b): while THIS message's own "Generate initiative" build is running, keep the
+  // action bar mounted+visible regardless of hover — `autohide="not-last"` would otherwise
+  // unmount the whole `<ActionBarPrimitive.Root>` (see ActionBarRoot.tsx: Hidden → `return
+  // null`) the instant the cursor leaves, taking the in-flight build's stop/progress
+  // affordance with it. See lib/initiativeBuildState.ts for why this is a tiny shared
+  // store rather than a prop (the button and this bar are siblings).
+  const messageId = useAuiState((s) => s.message.id);
+  const building = useIsInitiativeBuilding(messageId);
+
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      autohide={building ? "never" : "not-last"}
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ml-1 flex gap-1 duration-200"
     >
       <ActionBarPrimitive.Copy asChild>

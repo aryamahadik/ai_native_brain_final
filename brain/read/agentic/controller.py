@@ -189,6 +189,10 @@ EXPLORE_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_STEP_MAX_SEC", "180"))
 # generously), so it gets its own larger budget instead of EXPLORE_STEP_MAX_SEC.
 FINISH_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_FINISH_STEP_MAX_SEC",
                                             str(KERNEL_RESERVE_SEC + 120.0)))
+# A2 — hard wall-clock cap on the post-answer tracking-metric sidecar. The answer is already
+# streamed before it runs, so this is purely how long the ADDITIVE metric derivation may take
+# before it is abandoned and the good answer ships without it (never a lost answer).
+METRIC_SIDECAR_MAX_SEC = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "90"))
 
 
 class _StepTimeout(Exception):
@@ -440,18 +444,41 @@ _REF_RUN_RX = re.compile(
 _REF_ONE_RX = re.compile(r"[FE]\d{1,3}")
 
 
+def _chip_label(integration, snippet):
+    """A1 — the `<integration> · <verbatim snippet>` citation-chip label the frontend splits
+    (`markdown-text.tsx` `citeSource` / `CITE_SOURCE_RX`) to render the integration LOGO + a
+    truncated snippet, the way citations looked before the numbered-chip regression. The
+    integration is kept short (the frontend caps the source segment at 32 chars) and is only
+    prefixed when the node actually HAS one — an entity/topic node (no integration) ships just
+    the snippet, so the frontend degrades to a clean doc icon + text instead of a stray
+    "entity ·" prefix. `[`/`]` in the record's own text are neutralised so the enclosing markdown
+    link can never break. Returns '' when there is nothing to show — the caller then keeps its
+    numbered clickable chip (`[N](kg://node/<id>)`), so an older/fallback result shape with no
+    `ref_meta` is never regressed."""
+    integ = re.sub(r"\s+", " ", str(integration or "")).strip()[:24]
+    snip = _lead_phrase(snippet, cap=70).replace("[", "(").replace("]", ")").strip()
+    if integ and snip:
+        return f"{integ} · {snip}"
+    return snip or integ or ""
+
+
 def _linkify_citations(result):
     """Rewrite the narrative's `(F3)` / `(F2, F4, F7)` refs into short, quiet, CLICKABLE
-    numbered citation chips. See the block comment above for the two defects this fixes.
+    citation chips carrying the integration logo + a truncated snippet. See the block comment
+    above for the two defects this fixes.
 
     Grounding is preserved exactly (I10): a chip only ever LINKS when its ref resolves to a real
     node_id already present in the shipped evidence chain; an unresolved ref keeps its number but
     ships as a plain `[N]` marker — never invented, never silently dropped, never left looking
     half-broken next to a real link.
 
-    Idempotent: after one pass no `F#`/`E#` token survives outside a uuid, so the second call
-    (the `final` event, after the streamed `answer_ready`) is a no-op and both events carry a
-    byte-identical answer.
+    Called twice per run (once for the streamed `answer_ready` copy, once for `final`) but ALWAYS
+    on an independent dict derived from the SAME raw `ctx.final_result["answer"]` — this never
+    mutates its input's answer (it builds a fresh dict), so both calls transform the identical raw
+    prose and both events carry a byte-identical linked answer. It is NOT run on its own output:
+    a chip's snippet label can legitimately contain a record's own `F3`-like token, so a genuine
+    second pass over an already-linked string is deliberately never taken (and `re.sub` never
+    re-scans its own replacement text within one pass, so an inserted snippet is safe mid-pass).
 
     Never raises: `_run_body` calls this un-guarded on the finished result, so a bug in this
     presentation layer must never be able to discard a real, gated answer (same doctrine as
@@ -502,6 +529,23 @@ def _linkify_citations_inner(result, answer, chain):
         elif nid:
             by_ref[ref] = (str(nid), claim)
 
+    # A1 — per-ref chip LABEL (`<integration> · <snippet>`) from the `ref_meta` map tools.py ships
+    # alongside `ref_to_id` (the pure-function boundary: this module has no KG access, so the
+    # integration + snippet must arrive on `result`). A ref with no meta (older/fallback shape)
+    # keeps its numbered clickable chip below — never a regression.
+    ref_label = {}
+    ref_meta = result.get("ref_meta")
+    if isinstance(ref_meta, dict):
+        for raw_ref, m in ref_meta.items():
+            if not isinstance(m, dict):
+                continue
+            rk = str(raw_ref or "").strip().upper()
+            if not rk:
+                continue
+            lbl = _chip_label(m.get("integration"), m.get("snippet"))
+            if lbl:
+                ref_label[rk] = lbl
+
     numbers, ordered = {}, []
 
     def _chip(ref):
@@ -511,7 +555,13 @@ def _linkify_citations_inner(result, answer, chain):
             numbers[ref] = n
             ordered.append(ref)
         hit = by_ref.get(ref)
-        return f"[{n}](kg://node/{hit[0]})" if hit else f"[{n}]"
+        if not hit:
+            return f"[{n}]"
+        # A1 — restore the integration LOGO + truncated snippet: label the chip
+        # `<integration> · <verbatim snippet>` (the frontend's citeSource contract) when
+        # ref_meta resolved one; otherwise keep the numbered clickable chip so nothing regresses.
+        label = ref_label.get(ref)
+        return f"[{label}](kg://node/{hit[0]})" if label else f"[{n}](kg://node/{hit[0]})"
 
     def _make_sub(verbatim):
         def _sub(m):
@@ -752,6 +802,143 @@ def _sanitize_prompt_leakage(result):
         result = dict(result)
         result["answer"] = text
     return result
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# A2 — TRACKING-METRIC SIDECAR (2026-07-25). The agentic path produced NO North-Star tracking
+# metric at all — `brain/read/agentic/` never called `brain.read.metric`, so the "first the
+# internal metric, then the web-scraping external metric" behaviour the legacy pipeline emits
+# was gone. This wires the SAME sidecar `investigate_all.run` runs (~L1292): after the answer is
+# ready, derive the grounded metric SET (internal north-star + supporting, menu-locked to REAL
+# events, + the external/web-scrape definition slot), ride it into `result["tracking_metric"]`,
+# and emit a live `metric_derived` event.
+#
+# It is PURELY ADDITIVE and CANNOT lose the finished answer: the answer already streamed
+# (answer_ready) before this runs, it is derived on a bounded daemon thread that is abandoned
+# (never blocking `em.final`) if it overruns, and every failure is swallowed. `metric.py` never
+# touches a gate — this can only ADD a metric, never change the verdict.
+#
+# The one real dependency is a telemetry `event_scan` carrying the `evidence_contract` that
+# `metric._scope_and_menu` reads. The agentic path traverses the KG LAZILY (LazyKG), but
+# `events.intelligent_scan`/`scan` need the whole-graph interface (`.signals`/`.nodes`), so the
+# sidecar loads the full graph ONCE here (cheap from the KG snapshot cache, and post-answer so it
+# never delays the user's answer) exactly as the legacy pipeline already does.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+def _build_event_scan(events_mod, embed_client, full_kg, ctx, query, survivor_ids):
+    """Build the telemetry `event_scan` (carrying the `evidence_contract` metric.py consumes),
+    mirroring investigate_all.run's own intelligent_scan/scan branch. Best-effort: returns None
+    when there is too little product/transaction telemetry — then no metric is derived (honest,
+    exactly the legacy behaviour on a workspace with no business telemetry)."""
+    if getattr(brain_config, "EVENTS_INTELLIGENT", True):
+        try:
+            es = events_mod.intelligent_scan(full_kg, query_text=query, survivor_ids=survivor_ids)
+            if es:
+                return es
+        except llm_mod.HaltError:
+            raise
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] metric intelligent_scan failed: {type(e).__name__}: {e}", flush=True)
+    try:
+        qvec = getattr(ctx, "query_emb", None)
+        if qvec is None:
+            qvec = embed_client.embed([query])[0]
+        return events_mod.scan(full_kg, qvec, query_text=query, survivor_ids=survivor_ids)
+    except llm_mod.HaltError:
+        raise
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] metric events.scan failed: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+def _derive_tracking_metric(query, ctx, result, em, is_live):
+    """A2 — the post-answer North-Star tracking-metric derivation, mirroring investigate_all.run's
+    own metric block. Derives the grounded metric SET (north-star + supporting + external slot),
+    rides it into `result["tracking_metric"]` and emits `metric_derived`. Runs ONLY when the run
+    reached a real, evidence-backed conclusion (survivors present, not halted); a no-data/halted
+    result never fabricates a metric.
+
+    `is_live()` gates the final attach+emit — `_run_metric_sidecar` runs this on a bounded thread
+    and flips it False the instant it stops waiting, so an abandoned-then-late-finishing derivation
+    can never mutate `result` after `em.final` shipped or emit a stray event."""
+    if not getattr(brain_config, "METRIC_DERIVE", False):
+        return
+    if not (ctx.survivors and result.get("answer") and not result.get("halted")):
+        return
+    try:
+        from .. import graph as graph_mod
+        from .. import events as events_mod
+        from .. import metric as metric_mod
+        from .. import embed_client as embed_mod
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] metric sidecar imports unavailable: {type(e).__name__}: {e}", flush=True)
+        return
+
+    # Workspace isolation (HARD RULE): graph.load() reads BRAIN_DB. In production the agentic run is
+    # spawned with BRAIN_DB=active_kg_db and db resolved from it, so they already match; when a
+    # caller passed an explicit db, point BRAIN_DB at it for the load and restore it after.
+    store_db = getattr(getattr(ctx, "store", None), "db", None)
+    prev_brain_db = os.environ.get("BRAIN_DB")
+    if store_db and store_db != prev_brain_db:
+        os.environ["BRAIN_DB"] = store_db
+    tm = None
+    try:
+        # Give the sidecar's own LLM picks real runway (the answer is already shipped); the bounded
+        # runner + the Layer-1 hard deadline still cap total wall-clock.
+        try:
+            llm_mod.extend_deadline_to(time.time() + METRIC_SIDECAR_MAX_SEC)
+        except Exception:                                        # noqa: BLE001
+            pass
+        full_kg = graph_mod.load()
+        survivor_ids = [s["id"] for s in (ctx.survivors or []) if s.get("id")]
+        event_scan = _build_event_scan(events_mod, embed_mod, full_kg, ctx, query, survivor_ids)
+        partial = dict(result)
+        partial.setdefault("evidence_frame", {"query": query})
+        _derive = (metric_mod.derive_metric_set
+                   if getattr(brain_config, "METRIC_SET_ENABLE", True)
+                   else metric_mod.derive_tracking_metric)
+        tm = _derive(full_kg, query, partial, event_scan, cache_sig=ctx.kg_signature or "")
+    finally:
+        if prev_brain_db is None:
+            os.environ.pop("BRAIN_DB", None)
+        elif os.environ.get("BRAIN_DB") != prev_brain_db:
+            os.environ["BRAIN_DB"] = prev_brain_db
+
+    if tm and is_live():
+        result["tracking_metric"] = tm            # rides into `final` + persistence
+        try:
+            em.metric_derived(tm)                 # live event (rides the whole nested metric_set)
+        except Exception:                          # noqa: BLE001
+            pass
+
+
+def _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts):
+    """A2 — run `_derive_tracking_metric` on a BOUNDED daemon thread so it can NEVER delay or
+    displace the finished answer. It gets at most METRIC_SIDECAR_MAX_SEC (and always leaves a
+    margin before the Layer-1 hard deadline); if it overruns it is abandoned and `em.final(result)`
+    still ships the good answer immediately. `state['live']` is flipped False on abandonment so a
+    late-finishing derivation can't emit/attach after the answer shipped. Never raises."""
+    try:
+        cap = min(METRIC_SIDECAR_MAX_SEC, hard_deadline_ts - time.time() - 15.0)
+    except Exception:                                            # noqa: BLE001
+        return
+    if cap <= 1.0:
+        return
+    state = {"live": True}
+
+    def _work():
+        try:
+            _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
+        except Exception as e:                                    # noqa: BLE001 — never crash the run
+            print(f"[agentic] tracking-metric sidecar failed (non-fatal): {type(e).__name__}: {e}",
+                  flush=True)
+
+    t = threading.Thread(target=_work, name="agentic-metric-sidecar", daemon=True)
+    t.start()
+    t.join(timeout=cap)
+    if t.is_alive():
+        state["live"] = False
+        print(f"[agentic] tracking-metric sidecar exceeded {cap:.0f}s — shipping the answer "
+              f"without it (additive; nothing was lost).", flush=True)
 
 
 def _auto_finish(ctx, reason, hard_deadline_ts):
@@ -1649,5 +1836,11 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
     # module note above `_sanitize_prompt_leakage`). Same chokepoint as `_linkify_citations`,
     # right before `em.final`.
     result = _sanitize_prompt_leakage(result)
+    # A2 — post-answer North-Star TRACKING-METRIC sidecar (additive; mirrors investigate_all.run
+    # ~L1292). Bounded on its own thread so it can never delay/displace the already-streamed
+    # answer; a failure/overrun is swallowed and `result` ships exactly as synthesized. Attaches
+    # `result["tracking_metric"]` (north-star + nested metric_set incl. the external/web slot) and
+    # emits a live `metric_derived` event.
+    _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts)
     em.final(result)
     return result
