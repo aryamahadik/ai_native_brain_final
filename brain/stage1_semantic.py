@@ -26,6 +26,10 @@ from datetime import datetime, timezone
 
 from . import arcade, config, drain, embedder, minhash_stage, normalize, vecio
 
+# Fixed namespace for deterministic signal ids (see _insert_signal_clean). Any constant UUID
+# works; it must never change, or every signal_id changes with it.
+_SIGNAL_NS = uuid.UUID("6f1d0b1e-8a3c-4f9e-9c2a-000000000001")
+
 DEDUP_STAGE = "semantic"
 STATUS_IN = "b3_done"
 STATUS_CLEAN = "clean"
@@ -111,7 +115,16 @@ def _hnsw_dedup(items, threshold, seed=None):
 
 def _insert_signal_clean(bw, rec):
     params = {
-        "sid": str(uuid.uuid4()), "rid": rec["raw_id"],
+        # DETERMINISTIC signal_id (2026-07-25) — was uuid.uuid4(), regenerated on EVERY run.
+        # That single random value was the root of the pipeline's run-to-run graph drift:
+        # stage3 builds SHARED_ENTITY pairs from `sorted(signal_ids)` and then TRUNCATES at
+        # KG_SHARED_ENTITY_MAX_FANOUT, so sorting freshly-random ids re-ordered the list and cut
+        # a DIFFERENT subset every rebuild (MEASURED: kg_edges 4829 vs 4806 on identical input,
+        # with the model caches disabled — i.e. not a caching artifact).
+        # uuid5 over the raw_id is stable across runs, still globally unique (raw_id is unique
+        # per signal_clean row), and needs no migration: signal_clean is dropped and rebuilt on
+        # every run anyway, and everything referencing a signal_id is rebuilt with it.
+        "sid": str(uuid.uuid5(_SIGNAL_NS, str(rec["raw_id"]))), "rid": rec["raw_id"],
         "i": rec.get("integration"), "s": rec.get("stream"),
         "nt": rec["_text"], "sf": json.dumps(rec.get("payload"), ensure_ascii=False, default=str),
         "t": now_iso(),

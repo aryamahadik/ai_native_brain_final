@@ -10,7 +10,7 @@ string — see the _pair_input note below for the bug that fixed.
 Only TEXT-lane (T / H-body) relation triples need this; structured-lane facts are
 already field-grounded and skip NLI (see stage2_v).
 """
-from . import config
+from . import config, model_cache
 from .embedder import MODEL_LOAD_LOCK, _apply_thread_budget  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _pipe = None
@@ -106,6 +106,30 @@ def entailment_scores(pairs, batch_size=None):
     if not inputs:
         return out
 
+    # ── CACHE (2026-07-25) ───────────────────────────────────────────────────────────────
+    # The entailment score is a pure function of (model, premise, hypothesis). §2.V re-scores
+    # every text-lane triple on every rebuild, over immutable source text. A hit returns the
+    # model's own float verbatim, so it is identical to recomputing. The key includes the model
+    # id AND the premise truncation, so changing either misses rather than reusing a score
+    # computed from a different premise.
+    ckey = {}
+    if model_cache.enabled():
+        for j, d in enumerate(inputs):
+            ckey[j] = model_cache.key("nli", config.NLI_MODEL, str(config.NLI_MAX_CHARS),
+                                      d["text"], d["text_pair"])
+        hits = model_cache.get_many(list(ckey.values()))
+        keep_in, keep_idx, keep_key = [], [], []
+        for j, d in enumerate(inputs):
+            got = hits.get(ckey[j])
+            if isinstance(got, (int, float)):
+                out[idx[j]] = float(got)
+            else:
+                keep_in.append(d); keep_idx.append(idx[j]); keep_key.append(ckey[j])
+        inputs, idx = keep_in, keep_idx
+        if not inputs:
+            return out
+        ckey = dict(enumerate(keep_key))
+
     # ── LENGTH BUCKETING (2026-07-25) ────────────────────────────────────────────────────
     # transformers' pipeline pads each batch to its longest member and does NOT sort. Stage
     # 2.V scores many hypotheses against the SAME premise, and premises vary from a one-line
@@ -118,15 +142,22 @@ def entailment_scores(pairs, batch_size=None):
                    key=lambda j: (inputs[j]["text"], len(inputs[j]["text"]) + len(inputs[j]["text_pair"])))
     inputs = [inputs[j] for j in order]
     idx = [idx[j] for j in order]
+    ckey = {n: ckey[j] for n, j in enumerate(order)} if ckey else {}
 
     res = get_pipe()(inputs, batch_size=bs)
     if inputs and not isinstance(res[0], list):
         res = [res]                          # single-input shape normalization
+    writes = []
     for j, rows in enumerate(res):
         for d in (rows if isinstance(rows, list) else [rows]):
             if str(d.get("label", "")).lower() == "entailment":
-                out[idx[j]] = float(d.get("score", 0.0))
+                sc = float(d.get("score", 0.0))
+                out[idx[j]] = sc
+                if j in ckey:
+                    writes.append((ckey[j], sc))
                 break
+    if writes and model_cache.enabled():
+        model_cache.put_many(writes)
     return out
 
 

@@ -11,7 +11,9 @@ head/tail entity TYPES are recovered by mapping the relation strings back to the
 NER pass. Schema-guided (fixed entity types + fixed predicate list) keeps it
 grounded — the model can only emit sanctioned types/predicates.
 """
-from . import config
+import json
+
+from . import config, model_cache
 from .embedder import MODEL_LOAD_LOCK, _apply_thread_budget  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _model = None
@@ -73,8 +75,41 @@ def extract_many(texts, batch_size=None):
     nonempty = [(i, t) for i, t in enumerate(prepped) if t]
     if not nonempty:
         return results
-    m = get_model()
     ET, RT = list(config.ENTITY_TYPES), list(config.RELATION_TYPES)
+
+    # ── CACHE (2026-07-25) ───────────────────────────────────────────────────────────────
+    # GLiNER2's output is a pure function of (model, entity types, relation types, thresholds,
+    # text) — and §2.T is the single most expensive stage in the pipeline because it runs TWO
+    # encoder passes per text. Payloads are immutable, so a rebuild re-extracts text whose
+    # answer we already have. The key covers every input that can change the result, so a
+    # threshold or vocabulary change misses rather than returning a stale answer.
+    # Identical texts are collapsed to ONE model call (a re-post or boilerplate description is
+    # common), then fanned back out.
+    _sig = (config.GLINER_MODEL, ET, RT, config.NER_THRESHOLD, config.RE_THRESHOLD,
+            config.GLINER_MAX_CHARS)
+    ck = {t: model_cache.key("gliner2", *[json.dumps(x, default=str) for x in _sig], t)
+          for _i, t in nonempty}
+    hits = model_cache.get_many(list(ck.values())) if model_cache.enabled() else {}
+    todo = []
+    for i, t in nonempty:
+        got = hits.get(ck[t])
+        if isinstance(got, dict) and "entities" in got:
+            results[i] = got
+        else:
+            todo.append((i, t))
+    if not todo:
+        return results
+    # collapse duplicate texts so the model sees each distinct string once
+    seen_t, nonempty = set(), []
+    for i, t in todo:
+        if t not in seen_t:
+            seen_t.add(t)
+            nonempty.append((i, t))
+    dup_of = {}
+    for i, t in todo:
+        dup_of.setdefault(t, []).append(i)
+
+    m = get_model()
 
     # ── LENGTH BUCKETING (2026-07-25) ────────────────────────────────────────────────────
     # A transformer batch is padded to its LONGEST member, so mixing a 5-word slack message
@@ -109,10 +144,16 @@ def extract_many(texts, batch_size=None):
         except Exception:                          # batch API hiccup -> per-text fallback
             ners = [m.extract_entities(t, ET, threshold=config.NER_THRESHOLD) for t in sub]
             rels = [m.extract_relations(t, RT, threshold=config.RE_THRESHOLD) for t in sub]
-        for (i, _), nr, rr in zip(chunk, ners, rels):
+        writes = []
+        for (i, txt), nr, rr in zip(chunk, ners, rels):
             ner = (nr or {}).get("entities", {}) if isinstance(nr, dict) else {}
             rel = (rr or {}).get("relation_extraction", {}) if isinstance(rr, dict) else {}
-            results[i] = _postprocess(ner, rel)
+            out = _postprocess(ner, rel)
+            for j in dup_of.get(txt, [i]):        # fan the one result back to every duplicate
+                results[j] = out
+            writes.append((ck[txt], out))
+        if model_cache.enabled():
+            model_cache.put_many(writes)
     return results
 
 

@@ -181,6 +181,41 @@ def gate_index_staleness():
     return ok, "\n".join(lines)
 
 
+def gate_caches():
+    """A cache HIT must be identical to a recompute — otherwise it is a correctness bug.
+
+    All three heavy models are cached (embeddings, GLiNER2 extraction, NLI scores) on the
+    grounds that each output is a pure function of its input. That claim is only safe if a hit
+    reproduces the computed value exactly, so it is asserted rather than trusted.
+    """
+    import numpy as _np
+    from brain import embed_cache, model_cache
+    checks = []
+
+    # embeddings: byte-identical round-trip through the cache
+    rng = _np.random.default_rng(11)
+    v = rng.normal(size=768).astype("float32"); v /= _np.linalg.norm(v)
+    txt = "__verify_all__ synthetic probe text"
+    embed_cache.put_many([txt], [v])
+    got = embed_cache.get_many([txt]).get(0)
+    checks.append(("embedding hit is byte-identical",
+                   got is not None and bool(_np.array_equal(_np.asarray(got), v))))
+    checks.append(("embedding miss on changed model",
+                   embed_cache.get_many([txt], model="other/model").get(0) is None))
+
+    # model outputs: exact JSON round-trip + key sensitivity
+    k = model_cache.key("verify", "a", "b")
+    payload = {"entities": {"bug": ["x"]}, "triples": [{"head": "a"}]}
+    model_cache.put_many([(k, payload)])
+    checks.append(("model-output hit is identical", model_cache.get_many([k]).get(k) == payload))
+    checks.append(("model-output key is input-sensitive",
+                   model_cache.key("verify", "a", "b") == k
+                   and model_cache.key("verify", "a", "c") != k))
+    checks.append(("caches enabled", embed_cache.enabled() and model_cache.enabled()))
+    ok = all(c for _, c in checks)
+    return ok, "\n".join(f"    {'OK ' if c else 'BAD'}  {n}" for n, c in checks)
+
+
 def gate_nli_encoding():
     """The grounding gate must use PAIR encoding, and discriminate real from fake."""
     from brain import verifier
@@ -215,6 +250,7 @@ def main():
         ("_VecIndex matmul == dot loop", gate_vecindex),
         ("vector codec dual-format round-trip", gate_vecio),
         ("indexes not stale (indexed == scan)", gate_index_staleness),
+        ("model caches: hit == recompute", gate_caches),
     ]
     results = []
     for name, fn in inline:

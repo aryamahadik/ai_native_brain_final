@@ -297,6 +297,18 @@ def run(dry_run=False, do_reset=False, limit=None):
                 {"ids": non_node_ids[off:off + 400]},
             )
     mentions = _collect_mentions()
+    # DETERMINISTIC MENTION ORDER (2026-07-25). The docstring has always claimed "mentions
+    # processed in stable order", but there was no sort: `_collect_mentions` returns raw DB row
+    # order from two un-ORDERed queries. Order MATTERS here — the first mention of a name mints
+    # the canonical node and later ones merge INTO it, so a different order can produce a
+    # different (still valid, but different) entity set run-to-run.
+    # Sorted on content-derived, run-stable fields. `sid` is now itself deterministic
+    # (stage1_semantic uses uuid5 over raw_id), so this ordering is reproducible across
+    # rebuilds; triple_id is the last resort tiebreak and only separates otherwise-identical
+    # mentions, where the choice cannot change the outcome.
+    mentions.sort(key=lambda m: (str(m.get("sid") or ""), str(m.get("type") or ""),
+                                 str(m.get("name") or ""), str(m.get("role") or ""),
+                                 str(m.get("tid") or "")))
     if limit:
         mentions = mentions[:int(limit)]
     # Entity text is not enough to identify a real-world referent. Keep the source

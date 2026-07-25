@@ -40,6 +40,10 @@ def main():
     ap.add_argument("--rows", type=int, default=1200)
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--drop-only", action="store_true")
+    ap.add_argument("--twice", action="store_true",
+                    help="run the pipeline TWICE on the same data and report both times — the "
+                         "second run is what a rebuild actually costs once the deterministic "
+                         "model caches are warm")
     args = ap.parse_args()
 
     if args.drop_only:
@@ -56,10 +60,37 @@ def main():
     print(f"  cloned {n} integration_raw rows\n")
 
     env = {**os.environ, "BRAIN_DB": SCRATCH, "PYTHONUNBUFFERED": "1"}
-    t0 = time.perf_counter()
-    proc = subprocess.run([sys.executable, "-u", "-m", "brain.run_all"],
-                          env=env, capture_output=True, text=True)
-    dt = time.perf_counter() - t0
+
+    def _run_once():
+        t = time.perf_counter()
+        pr = subprocess.run([sys.executable, "-u", "-m", "brain.run_all"],
+                            env=env, capture_output=True, text=True)
+        return pr, time.perf_counter() - t
+
+    def _snapshot():
+        """The graph's shape — what a cached rebuild must reproduce EXACTLY."""
+        from brain import arcade as _a
+        out = {}
+        for t, q in (("signal_clean", "SELECT count(*) as c FROM signal_clean"),
+                     ("triples", "SELECT count(*) as c FROM candidate_triples"),
+                     ("verified", "SELECT count(*) as c FROM candidate_triples WHERE status='written'"),
+                     ("entities", "SELECT count(*) as c FROM kg_nodes WHERE node_type='entity'"),
+                     ("kg_nodes", "SELECT count(*) as c FROM kg_nodes"),
+                     ("kg_edges", "SELECT count(*) as c FROM kg_edges"),
+                     ("facts", "SELECT count(*) as c FROM kg_node_facts")):
+            try:
+                out[t] = _a.query_on(SCRATCH, q)[0]["c"]
+            except Exception:
+                out[t] = None
+        return out
+
+    bad_cache = []
+    first, snap1, snap2 = None, None, None
+    proc, dt = _run_once()
+    if args.twice and proc.returncode == 0:
+        first, snap1 = dt, _snapshot()
+        proc, dt = _run_once()          # same data, warm caches = a real rebuild
+        snap2 = _snapshot()
     if proc.returncode != 0:
         print("  run_all FAILED:\n" + (proc.stdout or "")[-3000:] + "\n" + (proc.stderr or "")[-3000:])
         if not args.keep:
@@ -70,10 +101,24 @@ def main():
     st = arcade.query_on(SCRATCH, "SELECT state FROM brain_status WHERE id='current'")
     state = json.loads(st[0]["state"]) if st and isinstance(st[0].get("state"), str) else (st[0].get("state") if st else {})
 
-    print(f"  run_all finished in {dt:.1f}s   error={state.get('error')}\n")
+    if first is not None:
+        print(f"  COLD build   {first:7.1f}s   (models compute everything)")
+        print(f"  REBUILD      {dt:7.1f}s   (deterministic model caches warm)"
+              f"   = {first/max(dt,1e-9):.2f}x faster\n")
+        print("  SAME GRAPH? a cached rebuild must reproduce the cold build exactly:")
+        drift = [k for k in snap1 if snap1[k] != snap2.get(k)]
+        for k in snap1:
+            same = snap1[k] == snap2.get(k)
+            print(f"    {'OK ' if same else 'DRIFT'}  {k:<14} cold {str(snap1[k]):>7}   "
+                  f"rebuild {str(snap2.get(k)):>7}")
+        if drift:
+            bad_cache.append("cached rebuild changed: " + ", ".join(drift))
+        print()
+    else:
+        print(f"  run_all finished in {dt:.1f}s   error={state.get('error')}\n")
     print(f"  {'stage':<24}{'status':<10}{'remaining':>10}  stats")
     print("  " + "-" * 74)
-    bad = []
+    bad = list(bad_cache)
     for s in state.get("stages", []):
         stats = s.get("stats") or {}
         rem = stats.get("remaining", "")

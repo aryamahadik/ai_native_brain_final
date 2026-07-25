@@ -81,6 +81,14 @@ LOOP_MAX_SEC_ENV = os.environ.get("READ_AGENTIC_LOOP_MAX_SEC")
 # consumed — the exact `investigate_all.run` doctrine (`llm.extend_deadline_to`), reused here.
 KERNEL_RESERVE_SEC = float(os.environ.get("READ_AGENTIC_KERNEL_RESERVE_SEC",
                                            str(brain_config.SYNTH_MIN_RUNWAY_SEC)))
+# Fraction of the run budget the EXPLORATION loop may spend. The remainder is what lets the
+# locked kernel (bound -> investigate -> debate -> synthesize) actually run. Measured: at 1.0
+# the loop timed out mid-exploration (302.6s/300s) and never concluded.
+EXPLORE_FRACTION = float(os.environ.get("READ_AGENTIC_EXPLORE_FRACTION", "0.6"))
+# An agentic run does strictly more work than the fixed pipeline (N tool calls, each with its own
+# model round-trip), so it gets its OWN default budget instead of inheriting the fixed pipeline's
+# 300s. brain/config.INVESTIGATION_BUDGET_SEC is left untouched — the legacy path is unaffected.
+DEFAULT_BUDGET_SEC = float(os.environ.get("READ_AGENTIC_BUDGET_SEC", "900"))
 DEFAULT_PROVIDER = os.environ.get("READ_AGENTIC_PROVIDER", "fireworks")
 DEFAULT_MODEL = os.environ.get(
     "READ_AGENTIC_MODEL",
@@ -209,6 +217,36 @@ def _question_shape(query):
     return n, (fm.group(0) if fm else None)
 
 
+_RAW_SCRATCHPAD_RX = re.compile(
+    r"^\s*(we (are given|must|need to|have)\b|let'?s (list|break down|think|see|start)\b|"
+    r"let me (think|start|list|break down)\b|okay,? (so|let)\b|first,? (let'?s|i need)\b)", re.I)
+
+
+def _looks_like_raw_scratchpad(text):
+    """D5(a) hardening — LIVE-OBSERVED FAILURE (2026-07-25 E2E verification run): a reasoning
+    model's BLOCKING completion can return its visible chain-of-thought preamble ("We are given
+    a question... We must only use the evidence provided... Let's list all evidence items...")
+    directly in `message.content` instead of a clean final answer — and when `max_tokens` is hit
+    while still in that preamble, the response is silently TRUNCATED mid-sentence with no answer
+    ever written. That is a WORSE failure than an empty response: it looks like a real answer,
+    passes the `if text:` truthiness check, and would have shipped a half-finished scratchpad
+    with no ranked findings — undermining the exact "a failed writer must not ship garbage"
+    guarantee D5 exists for. Detect it two ways, both code-side (I2/I6 — never an LLM
+    self-report): (a) opens with a stock meta-reasoning phrase, or (b) doesn't end on sentence-
+    terminating punctuation/markup (a real answer this long always closes a sentence, a bullet,
+    or a code span; scratchpad cut off by the token limit never does). A false positive here
+    only costs a fallback to the deterministic composer (D5b, always clean, never empty) — never
+    a crash and never fabricated content, so this stays a strict widening of the safety net."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _RAW_SCRATCHPAD_RX.search(t):
+        return True
+    if len(t) > 400 and t[-1] not in ".!?\"'`)]*_":
+        return True
+    return False
+
+
 def _retry_synthesis(query, ctx):
     """D5(a) — RETRY the written answer across `brain.llm_core`'s OWN model fallback chain
     (deepseek-v4-flash -> nemotron-3-ultra:free -> nemotron-3-super:free) directly, independent
@@ -217,7 +255,9 @@ def _retry_synthesis(query, ctx):
     is a second, independent shot with a lighter-weight, self-contained prompt (no dossier/
     debate machinery that may itself be what broke) over the SAME grounded survivors already
     held. Returns `(narrative, cited_ids)`, or `(None, [])` if the whole chain is also
-    down/empty — the caller then falls to the deterministic code composer (D5b)."""
+    down/empty OR its response looks like a truncated reasoning scratchpad rather than a real
+    answer (`_looks_like_raw_scratchpad`) — the caller then falls to the deterministic code
+    composer (D5b), which always ships a complete, well-formed answer."""
     survivors = list(getattr(ctx, "survivors", None) or [])[:24]
     if not survivors:
         return None, []
@@ -262,17 +302,38 @@ def _retry_synthesis(query, ctx):
           "If the evidence is thin for some claim, say so honestly rather than inventing detail."
     )
     try:
+        # reasoning_effort="low", not "high": the hard reasoning already happened during the
+        # investigation itself (this call only COMPOSES a write-up from evidence already
+        # gathered) — and "high" is the LIVE-OBSERVED cause of the scratchpad-truncation bug
+        # above: it can burn the whole max_tokens budget on visible chain-of-thought before
+        # ever writing the answer. max_tokens raised 1600->2200 as a second, independent margin.
         text = llm_core.call_llm_with_fallback(
             [{"role": "system", "content": "You are a careful, grounded incident/root-cause "
                                             "analyst. Never state a fact that is not present in "
-                                            "the evidence given to you."},
+                                            "the evidence given to you. Respond with ONLY the "
+                                            "final answer in the requested markdown format — do "
+                                            "not narrate your reasoning process, do not think "
+                                            "out loud, do not preface with phrases like 'we are "
+                                            "given', 'let's list', or 'first I need to'. Go "
+                                            "straight to the ranked findings."},
              {"role": "user", "content": user}],
-            max_tokens=1600, reasoning_effort="high", temperature=0.0, seed=brain_config.LLM_SEED)
+            max_tokens=2200, reasoning_effort="low", temperature=0.0, seed=brain_config.LLM_SEED)
     except llm_core.LLMCoreError as e:
         print(f"[agentic] retry synthesis chain exhausted: {e}", flush=True)
         return None, []
     text = (text or "").strip()
+    if text and _looks_like_raw_scratchpad(text):
+        print(f"[agentic] retry synthesis returned a raw/truncated scratchpad "
+              f"({len(text)} chars) — discarding, falling to the deterministic composer.",
+              flush=True)
+        return None, []
     return (text, cites) if text else (None, [])
+
+
+# The initiative marker stage3/stage4 write into signal text — the grounded, problem-shaped
+# grouping key (see _theme_groups). Tolerates straight or curly quotes.
+_THEME_RX = re.compile(r"part of ['\"‘’“”]([^'\"‘’“”]{8,180})",
+                       re.I)
 
 
 def _theme_groups(survivors, hyps):
@@ -291,10 +352,33 @@ def _theme_groups(survivors, hyps):
             key = confirmed[0]
             label = str(hyp_by_id[key].get("text") or key).strip() or key
         else:
-            brief = s.get("brief") or {}
-            tag = brief.get("integration") or brief.get("entity_type") or brief.get("type") or "other"
-            key = f"theme:{tag}"
-            label = str(tag).replace("_", " ").title()
+            # MEASURED FIX: bucketing straight to `integration` made a live answer list
+            # "1. Datadog / 2. Linear" as the top revenue problems. An integration is a DATA
+            # SOURCE, not a problem — that reads as nonsense for a business question, even
+            # though every cited record under it was real.
+            #
+            # The records themselves already carry the real theme: the KG writes an initiative
+            # marker into signal text, e.g.
+            #   "part of 'whoop 5.0/mg heart-rate accuracy regression & algorithm re-architecture'"
+            #   "part of 'whoop mg clasp / band-detachment field failure & rma program'"
+            # Grouping on THAT yields actual problems. This is still 100% grounded — the label
+            # is lifted verbatim from the record, never synthesised — it just picks a
+            # problem-shaped key instead of a source-shaped one. Integration stays the last
+            # resort so a corpus without initiative markers still groups somehow.
+            key = label = None
+            for text in (str((s.get("brief") or {}).get("label") or ""), str(s.get("text") or "")):
+                m = _THEME_RX.search(text)
+                if m:
+                    theme = re.sub(r"\s+", " ", m.group(1)).strip().strip("'\"").lower()
+                    if len(theme) >= 8:
+                        key, label = f"init:{theme}", theme[:160]
+                        break
+            if not key:
+                brief = s.get("brief") or {}
+                tag = (brief.get("entity_type") or brief.get("integration")
+                       or brief.get("type") or "other")
+                key = f"theme:{tag}"
+                label = str(tag).replace("_", " ").title()
         if key not in buckets:
             buckets[key] = {"label": label, "members": []}
             order.append(key)
@@ -524,8 +608,7 @@ def run_investigation(query, context="", emit=None, db=None, budget_sec=None, ca
         em.final(res)
         return res
 
-    budget_sec = float(budget_sec or os.environ.get("READ_AGENTIC_BUDGET_SEC")
-                       or brain_config.INVESTIGATION_BUDGET_SEC)
+    budget_sec = float(budget_sec or DEFAULT_BUDGET_SEC)
     llm_mod.set_deadline(time.time() + budget_sec)
     try:
         return _run(query, context, em, db, budget_sec, cancel_fn)
@@ -562,7 +645,15 @@ def _run(query, context, em, db, budget_sec, cancel_fn):
     msgs = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}]
 
     spec = _model_spec()
-    loop_max_sec = float(LOOP_MAX_SEC_ENV) if LOOP_MAX_SEC_ENV else budget_sec
+    # BUDGET SPLIT (measured fix): the loop used to get budget_sec — the WHOLE clock — so a live
+    # run spent 302.6s of a 300s budget still exploring, never called finish_investigation, and
+    # fell into a fallback. Exploration must not be allowed to consume the time needed to
+    # CONCLUDE. The loop now gets only EXPLORE_FRACTION of the budget; when it hits that, the
+    # existing `_auto_finish` path below runs the locked kernel with its own guaranteed
+    # KERNEL_RESERVE_SEC extension. So every run reaches a real gated answer instead of a
+    # timeout fallback. An explicit READ_AGENTIC_LOOP_MAX_SEC still wins (operator override).
+    loop_max_sec = (float(LOOP_MAX_SEC_ENV) if LOOP_MAX_SEC_ENV
+                    else max(60.0, budget_sec * EXPLORE_FRACTION))
 
     gen = agentloop_loop.run(spec, msgs, tool_names=list(agent_tools.TOOL_NAMES),
                              cancel_fn=cancel_fn, max_turns=DEFAULT_MAX_TURNS,

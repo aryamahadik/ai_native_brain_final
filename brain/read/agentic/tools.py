@@ -1147,13 +1147,49 @@ def register_all(ctx):
         # This does NOT weaken I7 or I1: survivors STILL only ever come out of the same
         # score -> jury -> reduce AND-gate, at the DEFAULT (normal) strictness. If the gate
         # still returns 0, the no-data exit below fires exactly as before.
-        if not ctx.survivors and ctx.candidates:
-            # task 3a — the single highest-leverage fix: rank the FULL candidate pool by the
-            # deterministic ml cosine FIRST (cheap, vector-only, no hydrate needed), THEN judge
-            # only the best `cap` of them — cheap-narrows/expensive-ranks, not "first N seen".
+        if not ctx.survivors:
+            # DETERMINISTIC RESCUE (measured need): the same question returned 6 survivors on one
+            # run and 0 on the next. Root cause is NOT the jury (ministral @ temp0 is reproducible)
+            # — it is that BOTH inputs to the gate were whatever the agent happened to wander into:
+            # which nodes it judged, and which hypotheses it had formed that run. Two varying
+            # inputs => a varying verdict.
+            #
+            # So the rescue no longer depends on the agent's path. It rebuilds a CANONICAL input:
+            #   candidates  = top-N by deterministic ANN cosine for THIS query (KGStore.semantic is
+            #                 a fixed index => same query + same KG => same ids, every run)
+            #   hypotheses  = scope.prelim_hypotheses, which is CACHED on (query, KG-signature)
+            #                 per §0l => same query + same KG => the same hypothesis set
+            # Same query + same KG now yields the same rescue verdict, run after run. The agent's
+            # own findings are still merged on top — this is a reproducible FLOOR, not a ceiling.
+            #
+            # Still no weakening of I7/I1: survivors only ever come out of the same
+            # score -> jury -> reduce AND-gate at DEFAULT strictness. 0 out of the gate still
+            # means the honest no-data exit fires below.
             cap = int(os.environ.get("AGENTIC_AUTOJUDGE_MAX", "120"))
             all_ids = [n for n in ctx.candidates if n]
+            try:
+                qvec = (ctx.query_emb if ctx.query_emb is not None
+                        else embed_client.embed([ctx.query or ""])[0])
+                canon = [nid for nid, _ in ctx.store.semantic(qvec, k=cap, node_type="signal")]
+                # canonical ids FIRST (stable order), then anything the agent surfaced
+                all_ids = list(dict.fromkeys(canon + all_ids))
+            except Exception as e:                                    # noqa: BLE001
+                print(f"[agentic] canonical rescue seeding failed: {type(e).__name__}: {e}",
+                      flush=True)
             hyps = list(ctx.hypotheses or [])
+            if not hyps:
+                # No hypotheses formed (or the agent never called hypothesize) — derive the
+                # canonical, CACHED set so the rescue is still reproducible rather than skipped.
+                try:
+                    sc = ctx.scope or {}
+                    hyps = scope_mod.prelim_hypotheses(
+                        ctx.query, [],
+                        [t.get("label") for t in (sc.get("topics") or [])],
+                        [a.get("label") for a in ((sc.get("anchors") or {}).get("entities") or [])],
+                        cache_sig=ctx.kg_signature or "") or []
+                except Exception as e:                                # noqa: BLE001
+                    print(f"[agentic] canonical hypotheses failed: {type(e).__name__}: {e}",
+                          flush=True)
             if all_ids and hyps:
                 strictness = tiers.resolve("strictness", None)      # default tier, never looser
                 try:

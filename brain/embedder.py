@@ -10,7 +10,7 @@ import threading
 
 import numpy as np
 
-from . import config
+from . import config, embed_cache
 
 _model = None
 
@@ -127,10 +127,8 @@ def get_model():
     return _model
 
 
-def embed(texts, prompt_name=None, batch_size=None):
-    """Return L2-normalized float32 embeddings as a numpy array [len(texts), dim]."""
-    if not texts:
-        return np.zeros((0, config.EMBED_DIM), dtype="float32")
+def _encode(texts, prompt, batch_size):
+    """Raw model encode — no cache. Returns float32 [n, dim]."""
     model = get_model()
     kwargs = {
         "normalize_embeddings": True,
@@ -138,7 +136,6 @@ def embed(texts, prompt_name=None, batch_size=None):
         "convert_to_numpy": True,
         "show_progress_bar": False,
     }
-    prompt = prompt_name if prompt_name is not None else config.EMBED_PROMPT
     if prompt:
         try:
             return model.encode(texts, prompt_name=prompt, **kwargs).astype("float32")
@@ -146,3 +143,45 @@ def embed(texts, prompt_name=None, batch_size=None):
             # model doesn't define this prompt name -> fall back to default encoding
             pass
     return model.encode(texts, **kwargs).astype("float32")
+
+
+def embed(texts, prompt_name=None, batch_size=None):
+    """Return L2-normalized float32 embeddings as a numpy array [len(texts), dim].
+
+    CACHED (2026-07-25). An embedding is a PURE function of (model, prompt, dim, text), and
+    integration_raw payloads are immutable, so a rebuild used to recompute ~13,000 vectors that
+    were bit-for-bit what it already had. MEASURED model throughput: 82 texts/s on MPS, 50/s on
+    CPU — i.e. 2.6 / 4.3 minutes of pure model time thrown away on every re-run.
+    Now only genuinely-new text reaches the model. A hit returns the exact stored float32 bytes,
+    so results are BYTE-IDENTICAL to recomputing (see brain/embed_cache).
+    Cache lookups happen on the DEDUPLICATED text set, so repeated identical strings in one call
+    (common for structured signals) cost one lookup and one encode, not N.
+    Disable with BRAIN_EMBED_CACHE=0.
+    """
+    if not texts:
+        return np.zeros((0, config.EMBED_DIM), dtype="float32")
+    prompt = prompt_name if prompt_name is not None else config.EMBED_PROMPT
+
+    if not embed_cache.enabled():
+        return _encode(texts, prompt, batch_size)
+
+    # de-duplicate first: identical text -> identical vector, so encode it once
+    uniq, first = [], {}
+    for t in texts:
+        if t not in first:
+            first[t] = len(uniq)
+            uniq.append(t)
+
+    cached = embed_cache.get_many(uniq, prompt=prompt)
+    missing = [i for i in range(len(uniq)) if i not in cached]
+
+    out = np.zeros((len(uniq), config.EMBED_DIM), dtype="float32")
+    for i, v in cached.items():
+        out[i] = v
+    if missing:
+        fresh = _encode([uniq[i] for i in missing], prompt, batch_size)
+        for j, i in enumerate(missing):
+            out[i] = fresh[j]
+        embed_cache.put_many([uniq[i] for i in missing], fresh, prompt=prompt)
+
+    return np.vstack([out[first[t]] for t in texts]) if len(texts) != len(uniq) else out

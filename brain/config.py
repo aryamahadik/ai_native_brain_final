@@ -96,7 +96,7 @@ EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "128"))
 # matrix and the per-batch memory spike without adding throughput, and on the production box the
 # web app is sharing those cores. Applied by embedder.resolved_batch_size() when device == cpu.
 # Vectors are batch-independent, so this can never change an embedding.
-EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "32"))
+EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "16"))
 
 # Stored-vector format: "json" (a 6dp float array, the historical format) or "base64"
 # (raw float32 — MEASURED 156x faster to encode, 1.85x smaller, and EXACT rather than
