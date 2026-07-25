@@ -3749,13 +3749,62 @@ def _generate_initiative_title(result):
         # reasoning eats tokens before content — give enough headroom so content isn't empty
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
                                max_tokens=1200, reasoning_effort="low", seed=7, model="nvidia/nemotron-3-super-120b-a12b:free")
-        title = _short_title(out, 80)
-        low = title.lower()
-        if title and 4 <= len(title) and not low.startswith(("here", "title", "sure", "the title", "initiative", "okay", "i ")):
+        title = _clean_ai_title(out)
+        if title:
             return title
     except Exception as e:
         print("initiative title gen failed:", e)
     return fallback
+
+
+# Reasoning-model leak guard for AI-generated titles. MEASURED BUG: nemotron with
+# reasoning_effort="low" still emits its chain-of-thought as CONTENT, so the old
+# `_short_title(out, 80)` returned the first 80 chars of the reasoning — shipping initiative
+# names like "First, the user says: You name product initiatives. From an investigation's" and
+# "We are given an investigation's findings about top reasons impacting churn". A real title is
+# ONE short line with no meta-narration; a leaked reasoning dump is multi-line and opens with a
+# reasoning move ("first,", "we are given", "let me", "the user"...). So: take the LAST non-empty
+# line (a reasoning model that leaks puts its actual answer last), strip list/quote/label chrome,
+# and reject anything that still smells like reasoning — returning None so the caller falls back
+# to the deterministic root_cause/query title.
+_TITLE_REASON_RX = re.compile(
+    r"^(here|title|sure|the title|initiative|okay|ok\b|i\b|i'?ll|i'?m|let me|let'?s|first|"
+    r"we (are|need|should|have|can)|the (user|investigation|question|answer|evidence|findings|"
+    r"key|root|summary|main|primary)|based on|from the|looking at|given the|so\b|now\b|"
+    r"to (name|write|create)|analy|reasoning|thought)\b", re.I)
+
+
+def _clean_ai_title(out):
+    """Extract a clean one-line title from a possibly-reasoning-laden model output, or None."""
+    text = (out or "").strip()
+    if not text:
+        return None
+    # last non-empty line — where a leaking reasoning model puts its final answer
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for cand in reversed(lines):
+        c = cand.strip().strip("`").strip()
+        c = re.sub(r'^\s*(?:[-*•]\s*|\d+[.)]\s*|title\s*[:\-]\s*)', "", c, flags=re.I).strip()
+        c = c.strip('"“”\'').rstrip(".!").strip()
+        # "Final answer: X" / "So the title is: X" / "Title: X" — a reasoning model often prefixes
+        # the real title with a short lead-in and a colon. When the pre-colon part is short (a
+        # lead-in, not the title itself) and the tail is a valid title, keep the tail.
+        if ":" in c:
+            head, tail = c.split(":", 1)
+            tail = tail.strip().strip('"“”\'').rstrip(".!").strip()
+            if len(head.split()) <= 5 and tail and 3 <= len(tail.split()) <= 14:
+                c = tail
+        if not c or len(c) < 4:
+            continue
+        wc = len(c.split())
+        # a title is a short noun phrase; a leaked reasoning sentence is long or self-referential
+        if wc < 3 or wc > 14 or len(c) > 90:
+            continue
+        if _TITLE_REASON_RX.match(c):
+            continue
+        if c.endswith((":",)) or c.lower().startswith(("the prompt", "reply with")):
+            continue
+        return _short_title(c, 80)
+    return None
 
 
 def _si(v, d=0):

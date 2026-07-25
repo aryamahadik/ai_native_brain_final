@@ -934,19 +934,21 @@ def finish_build(iid, fields, target=None):
     validate/hypotheses_src/primary_hyp_id/solutions_src + the Identify substrate (`fields['ident']` —
     signals_list/signals_total/source_mix/event_signal_ids, which also corrects `signals`/`tc.i` from
     create_pending()'s provisional counts) + tracking_metric/external_signals, then build_status='ready'.
-    Lock-protected: refuses to write 'ready' over a row already 'cancelling'/'cancelled' — that guard is
-    the actual correctness backstop for cancellation (a worker's own per-stage checks are only for
-    stopping wasted work early; this is what guarantees a cancelled build never gets silently completed
-    and presented to the user as done). Returns the fresh DETAIL row, or None on failure/lost race."""
+    Lock-protected: refuses to write 'ready' unless the row is CURRENTLY 'pending'/'running' — i.e. it
+    ONLY ever completes a build that is genuinely still in flight, never overwrites a row that already
+    reached ANY terminal state (cancelling/cancelled/failed/ready) by some other path. That allowlist
+    (not just a cancelled-specific denylist) is the actual correctness backstop for cancellation — a
+    worker's own per-stage checks are only for stopping wasted work early; this is what guarantees a
+    cancelled OR failed build can never be silently resurrected as 'ready' and presented as done, even
+    if a stray/duplicate finish_build() call landed late. Returns the fresh DETAIL row, or None on
+    failure/lost race."""
     target = ensure_schema(target)
     fields = fields or {}
     ident = fields.get("ident") if isinstance(fields.get("ident"), dict) else {}
     with _update_lock:
         existing = get_initiative(iid, target)
-        if not existing:
-            return None
-        if existing.get("build_status") in ("cancelling", "cancelled"):
-            return None    # the user cancelled — never resurrect this row as 'ready'
+        if not existing or existing.get("build_status") not in ("pending", "running"):
+            return None    # not in flight anymore (terminal some other way) — never overwrite it as 'ready'
         signals_total = _int(ident.get("signals_total"))
         existing_tc = existing.get("tc") if isinstance(existing.get("tc"), dict) else {}
         tc = {**existing_tc, "i": signals_total or existing_tc.get("i")}
