@@ -37,7 +37,7 @@
     "tailwind-merge": "^3.6.0",
     "unicode-emoji-json": "^0.9.0",
     "vaul": "^1.1.2",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.31",
     "zod": "^4.4.3",
@@ -50,5 +50,9 @@
     "@types/react-dom": "^19.2.3",
     "tailwindcss": "^4.3.3",
     "typescript": "5.8.2"
+  },
+  "overrides": {
+    "postcss": "^8.5.22",
+    "sharp": "^0.35.0"
   }
 }

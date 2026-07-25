@@ -26,12 +26,47 @@ class ArcadeError(RuntimeError):
     """Raised when ArcadeDB rejects a statement or is unreachable."""
 
 
-# Transient WRITE conflicts under concurrency — safe to retry with backoff (a sqlscript batch is one
-# atomic transaction, so a retry never double-applies). NEVER occurs single-writer, so this is a no-op
-# for the current pipeline and the concurrency-safety foundation for parallel writers (Phase 4).
+# Transient WRITE conflicts — safe to retry with backoff (a sqlscript batch is ONE atomic
+# transaction, so a retry can never double-apply).
+#
+# MEASURED BUG (2026-07-25): the old pattern `ConcurrentModification` (one word) did NOT match
+# what ArcadeDB 26.5 actually emits — "Cannot execute command: **Concurrent modification** on page
+# PageId(atmos_kg/177/8282) ... **Please retry the operation**" (two words, lowercase m). It is
+# ALSO returned as HTTP **503**, and the old `_post` raised on any `status_code >= 400` BEFORE ever
+# consulting this pattern — so the retry path was unreachable for the one error it exists to handle.
+# Consequence: a routine page-version conflict aborted the whole sqlscript, BatchWriter fell back to
+# per-statement writes (~200x slower, each an unindexed scan), and the stage effectively hung. The
+# real run log showed **310** such fallbacks. Both halves are fixed: this pattern now matches the
+# real text (incl. the DB's own "Please retry" instruction), and `_post` retries retryable HTTP
+# statuses instead of raising. This is NOT single-writer-only: ArcadeDB's page/LSM-index maintenance
+# conflicts with our own multi-bucket batches.
 _TRANSIENT_CONFLICT = re.compile(
-    r"ConcurrentModification|DuplicatedKey|NeedRetry|record .*(was|has been) (modified|deleted)|MVCC",
+    r"concurrent\s*modification"          # "Concurrent modification on page ..." (the real one)
+    r"|please\s+retry"                    # ArcadeDB explicitly telling us to retry
+    r"|duplicated\s*key"
+    r"|need\s*retry"
+    r"|record .*(was|has been) (modified|deleted)"
+    r"|MVCC"
+    r"|timeout on acquiring lock|lock is not available|database is (closed|offline)",
     re.IGNORECASE)
+
+# HTTP statuses that are transient by definition. 503 is what ArcadeDB returns for a page-version
+# conflict; 409 is a conflict; 429/500/502/504 are standard transient server-side conditions.
+# A 4xx that is NOT in this set (e.g. 400 bad SQL) must still fail loudly and immediately.
+_RETRYABLE_STATUS = frozenset({409, 429, 500, 502, 503, 504})
+
+_CONFLICT_RETRIES = int(os.environ.get("ARCADE_CONFLICT_RETRIES", "6"))
+_BACKOFF_CAP = float(os.environ.get("ARCADE_BACKOFF_CAP", "4.0"))
+
+
+def _backoff(attempt):
+    """Exponential backoff with FULL JITTER, capped.
+
+    Jitter is not cosmetic here: without it, N contending writers retry in lockstep and collide
+    again on the same page (the classic thundering herd). Random spread is what actually breaks
+    the collision cycle."""
+    import random
+    return random.uniform(0, min(_BACKOFF_CAP, config.HTTP_BACKOFF * (2 ** attempt)))
 
 
 # ── pooled client ────────────────────────────────────────────────────────────
@@ -76,16 +111,21 @@ def _post(kind, sql, params=None, language="sql", db=None):
         body["params"] = params
     url = f"{config.ARCADE_URL}/api/v1/{kind}/{db or config.ARCADE_DB}"
 
+    # A page-version conflict is genuinely transient and often needs more than the 3 attempts a
+    # connection error gets — under a heavy batch write the same page can be contended repeatedly.
+    # Knob: ARCADE_CONFLICT_RETRIES.
+    attempts = max(config.HTTP_RETRIES, _CONFLICT_RETRIES)
     last_exc = None
-    for attempt in range(config.HTTP_RETRIES):
+    for attempt in range(attempts):
         try:
             r = _client().post(url, json=body)
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError,
                 httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError) as e:
             last_exc = e
             if attempt < config.HTTP_RETRIES - 1:
-                time.sleep(config.HTTP_BACKOFF * (2 ** attempt))
-            continue
+                time.sleep(_backoff(attempt))
+                continue
+            break
 
         if r.status_code >= 400:
             detail = r.text
@@ -94,6 +134,15 @@ def _post(kind, sql, params=None, language="sql", db=None):
                 detail = (f"{j.get('error', '')}: {j.get('detail', '')}").strip(": ") or detail
             except Exception:
                 pass
+            # RETRY a transient server-side condition instead of aborting the batch. Identified by
+            # the HTTP status OR the message text (ArcadeDB returns its page-conflict as a 503 whose
+            # body literally says "Please retry the operation"). Retrying an ATOMIC sqlscript that
+            # failed is safe — nothing was applied, so it can never double-apply.
+            if (r.status_code in _RETRYABLE_STATUS or _TRANSIENT_CONFLICT.search(detail)) \
+                    and attempt < attempts - 1:
+                last_exc = ArcadeError(f"HTTP {r.status_code} — {detail[:200]}")
+                time.sleep(_backoff(attempt))
+                continue
             raise ArcadeError(f"ArcadeDB {kind} HTTP {r.status_code} — {detail}\nSQL: {sql[:500]}")
 
         try:
@@ -105,15 +154,15 @@ def _post(kind, sql, params=None, language="sql", db=None):
             err = f"{j.get('error')}: {j.get('detail', '')}"
             # retry a transient write conflict (MVCC / concurrent unique-key race) with backoff;
             # everything else fails loudly with the offending SQL.
-            if _TRANSIENT_CONFLICT.search(err) and attempt < config.HTTP_RETRIES - 1:
+            if _TRANSIENT_CONFLICT.search(err) and attempt < attempts - 1:
                 last_exc = ArcadeError(err)
-                time.sleep(config.HTTP_BACKOFF * (2 ** attempt))
+                time.sleep(_backoff(attempt))
                 continue
             raise ArcadeError(f"ArcadeDB error — {err}\nSQL: {sql[:500]}")
         return j.get("result", []) if isinstance(j, dict) else []
 
     raise ArcadeError(
-        f"ArcadeDB unreachable after {config.HTTP_RETRIES} attempts ({last_exc}) — URL: {url}"
+        f"ArcadeDB unreachable/contended after {attempts} attempts ({last_exc}) — URL: {url}"
     )
 
 
