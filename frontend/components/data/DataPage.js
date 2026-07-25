@@ -301,10 +301,12 @@ export default function DataPage({ openFilters = null, onConsumeOpen, openNodeId
   // the search) must land the user on page 1, or they see "no rows" simply because page 7 of the
   // old result set doesn't exist in the new one.
   const filterSig = `${JSON.stringify(pmFilters)}|${JSON.stringify(scopeFilters)}|${searchQ}|${sort}`;
-  const lastSigRef = useRef(filterSig);
-  useEffect(() => {
-    if (lastSigRef.current !== filterSig) { lastSigRef.current = filterSig; setPage(1); }
-  }, [filterSig]);
+  // Adjusted DURING RENDER, not in an effect: an effect would let the fetch fire once with the
+  // stale page (e.g. still on page 5 of the previous filter, which the new set may not have →
+  // a flash of "no rows") and then again with page 1. React re-runs the component before
+  // committing, so the fetch below only ever sees the reset value.
+  const [lastSig, setLastSig] = useState(filterSig);
+  if (lastSig !== filterSig) { setLastSig(filterSig); setPage(1); }
 
   const togglePmFilter = (key, value) => {
     setPmFilters((prev) => {
