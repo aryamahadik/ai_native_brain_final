@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { listWorkspaceMembers } from '@/lib/meetingsApi';
 import { Avatar } from '@/lib/avatars';
+import Floating from './Floating';
 
 // module cache so the member list isn't refetched on every keystroke / block
 let _membersCache = null;
@@ -24,11 +25,20 @@ export default function MentionMenu({ state, onPick, onClose }) {
   const q = (state.q || '').toLowerCase();
   const filtered = members.filter((m) => !q || (m.name || '').toLowerCase().includes(q) || (m.email || '').toLowerCase().includes(q)).slice(0, 8);
   if (!filtered.length) return null;
+  // AT THE CARET, ALWAYS ON SCREEN. This used to be a bare `position:fixed` div rendered INSIDE
+  // `.app{zoom:var(--zoom)}` — a fixed child of a zoomed ancestor is laid out in the ZOOMED
+  // coordinate space, so viewport-px caret coords landed at `coord × zoom` (up to +25% off on a
+  // wide monitor). Its clamp also GUESSED the popup's size (`60 + rows*42` tall, 268 wide) instead
+  // of measuring it. <Floating> portals to <body> (escaping the zoom) and clamps/flips against the
+  // REAL measured box — the same primitive the slash menu and block menus use.
+  // `rect` arrives in two shapes: a real caret DOMRect (PageEditor) or `{bottom, left}` from a
+  // textarea (PageComments), so normalise before handing it over.
   const r = state.rect || {};
-  const top = Math.min((r.bottom || 80) + 4, (typeof window !== 'undefined' ? window.innerHeight : 800) - 60 - filtered.length * 42);
-  const left = Math.min(r.left || 40, (typeof window !== 'undefined' ? window.innerWidth : 800) - 268);
+  const aTop = r.top != null ? r.top : (r.bottom != null ? r.bottom : 80);
+  const aBottom = r.bottom != null ? r.bottom : aTop;
+  const anchor = { top: aTop, bottom: aBottom, left: r.left || 0, x: r.x != null ? r.x : (r.left || 0) };
   return (
-    <div className="menu" style={{ position: 'fixed', top, left, minWidth: 236, zIndex: 1100 }}>
+    <Floating anchor={anchor} className="menu" zIndex={1100} gap={4} onDismiss={onClose} style={{ minWidth: 236 }}>
       <div className="faint" style={{ fontSize: 9, textTransform: 'uppercase', letterSpacing: '.08em', padding: '4px 9px 6px' }}>Mention a teammate</div>
       {filtered.map((m) => (
         <button type="button" key={m.id} className="menu__item" onMouseDown={(e) => { e.preventDefault(); onPick(m); }}>
@@ -39,6 +49,6 @@ export default function MentionMenu({ state, onPick, onClose }) {
           </span>
         </button>
       ))}
-    </div>
+    </Floating>
   );
 }

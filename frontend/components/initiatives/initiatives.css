@@ -11419,67 +11419,53 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-attrib__src { color: var(--text-3); }
 .iv-attrib__sep { color: var(--text-3); opacity: .55; }
 .iv-attrib__when { font-size: 10px; }
+/* riding INSIDE a `.hyprow__m` meta line the attribution is one more inline fact, not a
+   tier of its own: no block gap, and it takes the meta line's own type size so the row
+   doesn't read as two different scales butted together. `flex:none` for the same reason
+   app.css pins the meta line's plain spans — squeezed, it would wrap INTERNALLY and grow
+   the row; unshrinkable, it simply wraps to the next meta line as one unit. */
+.iv-attrib--inline { margin-top: 0; font-size: var(--t-xs); flex: none; }
+.iv-attrib--inline .iv-attrib__when { font-size: var(--t-xs); }
 
-/* ── ROUTE CARD (Decide · one proposed/attached signal) ───────────────────────
-   Replaces the shared `.att-row` layout this card used to borrow from app.css. That
-   class is the Files view's row (nowrap + ellipsis title, one flat meta line), so a
-   long filename truncated and nine unrelated facts — verdict, routing, state chips,
-   counts — ran together on a single line with nothing separating them.
+/* ── PROPOSAL ROW (Decide · one proposed/attached signal) ─────────────────────
+   The SAME row grammar as the Validate hypothesis list and the Decide solution list
+   (`.hyplist > .hyprow-wrap > .hyprow`, app.css): lead | title + ONE wrapping meta
+   line | inline actions | chevron. This used to be six full-width tiers, which made
+   one proposal ~2.5× the height of the solution row it hangs under — a stack of cards
+   where the section reads in rows everywhere else.
 
-   The card is now four stacked tiers inside one left gutter, each answering ONE
-   question: WHAT (title) → VERDICT (assessment) → ROUTING (+state) → WHO
-   (provenance) → ACTIONS. Its own namespace, so the Files view is untouched.
-   All spacing/colour comes from the design tokens the rest of the section uses. */
-.iv-rc {
-    border-top: 1px solid var(--hairline);
-    padding: 15px 0 0;
-}
-.iv-rc:first-child { border-top: 0; padding-top: 3px; }
+   COMPOUND selectors (`.hyprow.iv-prow…`, 0,2,0+) throughout: app.css loads FIRST, so a
+   bare `.iv-prow` would still lose to its `.hyprow:hover` / `.hyprow:last-child` — the
+   same trap `.hyprow.iv-unrelbox` above was written for. */
+.hyprow.iv-prow          { align-items: flex-start; padding: 12px 14px; cursor: default; }
+.hyprow.iv-prow:hover    { background: transparent; }
+/* only an EXPANDABLE row is clickable, so only it may look clickable */
+.hyprow.iv-prow--x       { cursor: pointer; }
+.hyprow.iv-prow--x:hover { background: var(--hover); }
 
-.iv-rc__head { display: flex; align-items: flex-start; gap: 10px; }
-.iv-rc__head--x { cursor: pointer; }
-.iv-rc__head--x:hover .iv-rc__t { color: var(--text-strong); }
-.iv-rc__lead {
-    flex: none; display: flex; align-items: center; justify-content: center;
-    width: 24px; height: 24px; border-radius: var(--r-sm, 6px);
-    background: var(--fill); color: var(--text-3); margin-top: 1px;
-}
-/* the tiers are separated by a real gap — this is the whole reason the card used to read as
-   one unbroken string of words when the browser collapsed the markup's own whitespace */
-.iv-rc__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+/* the rank slot squared off and kept quiet — this one holds a real file thumbnail, which a
+   27px circle would clip, and an accent-tinted source glyph would out-shout the title. */
+.hyprow.iv-prow .iv-prow__lead { border-radius: var(--r-sm, 6px); color: var(--text-3); margin-top: 1px; }
+.hyprow.iv-prow .iv-prow__lead svg { color: var(--text-3); }
+/* a non-clickable row must not tint its lead on hover either — app.css tints `.hyprow__rank`
+   from `.hyprow:hover`, which would fire on a row whose own background never changes */
+.hyprow.iv-prow:not(.iv-prow--x):hover .iv-prow__lead { background: var(--fill); }
 
-/* ① WHAT — the name and its state badge share one line, and it wraps: a truncated filename
-   or quoted sentence is unusable evidence. */
-.iv-rc__title { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; }
-.iv-rc__t {
-    font-size: var(--t-sm);
-    font-weight: 550;
-    line-height: 1.4;
-    color: var(--text-strong);
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
-.iv-rc__go { flex: none; display: flex; color: var(--text-3); margin-top: 3px; transition: transform var(--d1, .15s); }
-.iv-rc__go--open { transform: rotate(180deg); }
-
-/* ② JUDGEMENT — one TagPill per verdict (relation · worth · R-score · count). Pills, not
-   bare coloured words: three verdicts with nothing but whitespace between them is what
-   rendered as "alignsworth itR 7.0". */
-.iv-rc__verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-
-/* ③ LINKAGE — its own line: `matches IN-5-S1 · addresses IN-5-H1 · match 92%` is long
-   enough to push every chip after it off the end of a shared row. */
-.iv-rc__route { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: var(--t-xs); }
-.iv-rc__target { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
-.iv-rc__target svg { flex: none; }
+/* the action slot — and the REVIEW COMPLETED pill that replaces it once a task exists —
+   sit as direct row children, the way the solution row places its two drawer buttons */
+.iv-prow__acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.hyprow.iv-prow > .tagpill { flex: none; }
+.hyprow.iv-prow .hyprow__chev { margin-top: 4px; transition: transform var(--d1, .15s); }
+.iv-prow__chev--open { transform: rotate(180deg); }
 
 .iv-rc__note { font-size: var(--t-xs); line-height: 1.45; color: var(--text-3); }
 
-/* ⑤ RATIONALE + members — indented to the body edge (lead box + gap), not a magic number.
-   The rationale gets a quiet rule and real padding so a paragraph reads as prose rather
-   than as one more meta line jammed under the pills. */
+/* RATIONALE + members + the unmatched note — indented to the ROW's text edge (14px padding
+   + 27px lead + 15px gap), not a magic number. The rationale gets a quiet rule and real
+   padding so a paragraph reads as prose rather than as one more meta line. */
 .iv-rc__how,
-.iv-rc__members { margin: 11px 0 0 34px; }
+.iv-rc__members { margin: 0 14px 12px 56px; }
+.iv-rc__note    { margin: -2px 14px 12px 56px; }
 .iv-rc__how {
     font-size: var(--t-xs); line-height: 1.6; color: var(--text-2);
     border-left: 2px solid var(--hairline);
@@ -11490,17 +11476,8 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-rc__member { display: flex; align-items: center; gap: 8px; font-size: var(--t-xs); color: var(--text-3); }
 .iv-rc__member-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ⑥ ACTIONS — one padded row on the body's left edge, clear of the tiers above. The hint is
-   pushed to the far edge so the advice can never butt into the buttons. */
-.iv-rc__act {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-    margin: 13px 0 0 34px; padding-bottom: 15px;
-}
-.iv-rc__hint { font-size: var(--t-xs); color: var(--text-3); margin-left: auto; }
-
 @media (max-width: 620px) {
-    .iv-rc__how, .iv-rc__members, .iv-rc__act { margin-left: 0; }
-    .iv-rc__hint { margin-left: 0; }
+    .iv-rc__how, .iv-rc__members, .iv-rc__note { margin-left: 14px; }
 }
 
 /* ── EVIDENCE METADATA GRID ───────────────────────────────────────────────────

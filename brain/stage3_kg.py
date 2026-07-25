@@ -121,11 +121,20 @@ def _signal_upsert_stmt(r):
 
 # ── edges ─────────────────────────────────────────────────────────────────────
 def _edge_stmt(from_id, to_id, edge_type, predicate, evidence, conf, sig_id, raw_id, tid):
+    # from_node_id / to_node_id are MATERIALIZED copies of the edge endpoints (2026-07-25).
+    # ArcadeDB cannot index a traversal function, so `WHERE inV().node_id IN :ids` is a FULL
+    # edge scan with a per-edge vertex dereference — MEASURED at 5,556 ms for ONE 400-id chunk
+    # against 79,650 edges, i.e. ~2.7 min for stage2_er._entity_contexts alone at 13k rows, and
+    # quadratic (entities x edges) beyond that. Storing the endpoints as plain indexed STRING
+    # columns turns every one of those reads into an index lookup.
+    # The graph topology is unchanged — these are redundant scalars alongside the real edge,
+    # written in the same statement, so they cannot drift.
     return (
         "CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
         "TO (SELECT FROM kg_nodes WHERE node_id=:t) SET edge_id=:eid, edge_type=:et, "
         "predicate=:p, evidence_span=:ev, confidence=:c, source_signal_id=:sid, "
-        "source_raw_id=:rid, triple_id=:tid, status='active', valid_from=:vf",
+        "source_raw_id=:rid, triple_id=:tid, status='active', valid_from=:vf, "
+        "from_node_id=:f, to_node_id=:t",
         {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type, "p": predicate,
          "ev": (evidence or "")[:300], "c": conf, "sid": sig_id, "rid": raw_id, "tid": tid,
         "vf": now_iso()})
@@ -179,8 +188,9 @@ def _shared_pairs_already_written():
     """
     out = set()
     try:
+        # indexed scalar endpoints, not inV()/outV() (unindexable -> full edge scan)
         rows = arcade.query(
-            "SELECT outV().node_id as a, inV().node_id as b FROM kg_edges "
+            "SELECT from_node_id as a, to_node_id as b FROM kg_edges "
             "WHERE edge_type='SHARED_ENTITY'"
         )
         for r in rows:
@@ -201,28 +211,47 @@ def _historical_mentions(entity_ids):
     already mention that entity.  The MENTIONS edges are the durable graph index;
     consulting them here makes the relationship append-only and cross-run.
     """
+    # PERF (2026-07-25): was a single query projecting outV().<prop>, i.e. a full kg_edges scan
+    # with a vertex dereference per edge. Now split into (1) an INDEXED endpoint lookup on the
+    # materialized from_node_id/to_node_id columns and (2) one kg_nodes fetch per DISTINCT signal
+    # by its UNIQUE node_id index — which also de-duplicates the property reads (a signal
+    # mentioning 12 entities used to have its embedding re-read 12 times).
     by_entity, integrations, vectors, source_urls = defaultdict(set), {}, {}, {}
     ids = sorted({x for x in entity_ids if x})
+    pairs = []
     for off in range(0, len(ids), 400):
         try:
-            rows = arcade.query(
-                "SELECT outV().node_id as sid, outV().integration as integration, outV().embedding as embedding, "
-                "outV().source_url as source_url, "
-                "inV().node_id as entity_id FROM kg_edges WHERE edge_type='MENTIONS' "
-                "AND inV().node_id IN :ids",
-                {"ids": ids[off:off + 400]},
-            )
+            pairs += [(r.get("sid"), r.get("entity_id")) for r in arcade.query(
+                "SELECT from_node_id as sid, to_node_id as entity_id FROM kg_edges "
+                "WHERE edge_type='MENTIONS' AND to_node_id IN :ids",
+                {"ids": ids[off:off + 400]})]
         except Exception:
             continue
-        for r in rows:
-            sid, eid = r.get("sid"), r.get("entity_id")
-            if sid and eid:
-                by_entity[eid].add(sid)
-                integrations[sid] = r.get("integration")
-                source_urls[sid] = r.get("source_url")
-                vec = _as_vector(r.get("embedding"))
-                if vec is not None:
-                    vectors[sid] = vec
+
+    sig_ids = sorted({s for s, _e in pairs if s})
+    props = {}
+    for off in range(0, len(sig_ids), 400):
+        try:
+            for row in arcade.query(
+                    "SELECT node_id, integration, embedding, source_url FROM kg_nodes "
+                    "WHERE node_id IN :ids", {"ids": sig_ids[off:off + 400]}):
+                if row.get("node_id"):
+                    props[row["node_id"]] = row
+        except Exception:
+            continue
+
+    for sid, eid in pairs:
+        if not (sid and eid):
+            continue
+        by_entity[eid].add(sid)
+        row = props.get(sid)
+        if row is None:
+            continue
+        integrations[sid] = row.get("integration")
+        source_urls[sid] = row.get("source_url")
+        vec = _as_vector(row.get("embedding"))
+        if vec is not None:
+            vectors[sid] = vec
     return by_entity, integrations, vectors, source_urls
 
 

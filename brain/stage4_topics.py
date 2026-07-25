@@ -521,7 +521,8 @@ def _set_member_count(node_id, n):
 def _edge(from_id, to_id, edge_type, method=None, score=None):
     sql = ("CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
            "TO (SELECT FROM kg_nodes WHERE node_id=:t) "
-           "SET edge_id=:eid, edge_type=:et, status='active', valid_from=:vf, method=:m, score=:s")
+           "SET edge_id=:eid, edge_type=:et, status='active', valid_from=:vf, method=:m, score=:s, "
+           "from_node_id=:f, to_node_id=:t")   # indexed endpoints, see stage3_kg._edge_stmt
     params = {"f": from_id, "t": to_id, "eid": str(uuid.uuid4()), "et": edge_type,
               "vf": now_iso(), "m": method, "s": (round(float(score), 4) if score is not None else None)}
     if _BW is not None:
@@ -715,18 +716,28 @@ def run(dry_run=False, do_reset=False, limit=None):
         return leaf_order[j], float(sims[j])
 
     # ── grounding maps (from MENTIONS) ────────────────────────────────────────
+    # PERF + CORRECTNESS (2026-07-25): this used inV()/outV() (unindexable -> full edge scan with
+    # a per-edge vertex deref) AND its `LIMIT 200000` was dead code — ArcadeDB's HTTP API capped
+    # the result at 20,000 rows regardless, so with 24,706 MENTIONS edges this silently dropped
+    # 19% of the entity votes that decide topic membership. Both are fixed: indexed scalar
+    # endpoints, and arcade.query() no longer truncates (see brain/arcade.py::_post).
     ent_type = {}
     sig_entities = defaultdict(list)
-    for m in arcade.query(
-            "SELECT outV().node_id as sig, inV().node_id as ent, inV().entity_type as ent_type "
-            "FROM kg_edges WHERE edge_type='MENTIONS' LIMIT 200000"):
+    mentions = arcade.query(
+        "SELECT from_node_id as sig, to_node_id as ent FROM kg_edges WHERE edge_type='MENTIONS'")
+    for m in mentions:
         sig, ent = m.get("sig"), m.get("ent")
         if not ent:
             continue
         if sig:
             sig_entities[sig].append(ent)
-        if m.get("ent_type"):
-            ent_type[ent] = m["ent_type"]
+    # entity_type once per DISTINCT entity, by UNIQUE node_id index (was re-read per edge)
+    ent_ids = sorted({e for e in (m.get("ent") for m in mentions) if e})
+    for off in range(0, len(ent_ids), 400):
+        for row in arcade.query("SELECT node_id, entity_type FROM kg_nodes WHERE node_id IN :ids",
+                                {"ids": ent_ids[off:off + 400]}):
+            if row.get("node_id") and row.get("entity_type"):
+                ent_type[row["node_id"]] = row["entity_type"]
 
     def ent_distributions():
         """entity → Counter(topic → votes), tallied over the signals CURRENTLY topic'd

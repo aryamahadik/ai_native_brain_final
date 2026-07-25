@@ -6,7 +6,10 @@ discipline, but a landscape must not be coerced into a single root cause or broa
 event telemetry.  This module deliberately uses the user's wording only to select
 the *analysis shape*; it never names a product, source, or domain.
 """
+import os
 import re
+
+from .. import arcade
 
 
 _LANDSCAPE_RX = re.compile(
@@ -98,11 +101,103 @@ def direct_evidence_span(text, terms, max_chars=460):
     return raw[left:right].strip()
 
 
+# ── scale guard for the full-corpus scan below ────────────────────────────────────
+# direct_signal_ids() is the legacy landscape path's stand-in for PPR recall: it must
+# see the WHOLE corpus (a topic inventory that silently dropped signals would be a
+# grounding regression), but scanning every in-memory signal's node_text() in a Python
+# loop is O(all signals) — a wall at 100k-500k. Above the threshold below, candidate ids
+# are first narrowed SERVER-SIDE (a bounded, parameterized LIKE over signal_clean —
+# same shape as the tested KGStore.lexical() in brain/read/agentic/kgstore.py, not
+# imported here to avoid pulling the agentic package into the legacy path). This is a
+# PRE-FILTER ONLY: every id it returns is still re-checked below with the exact same
+# direct_match()/node_text() the in-memory path always used, so a candidate it
+# surfaces can never be accepted or rejected differently than before. The only way
+# this can narrow recall is the (capped, logged) SQL result itself — never silent.
+# HARD RULE (CLAUDE.md): no new ArcadeDB index on signal_clean — bounded WHERE+LIMIT only.
+QUESTION_MODE_DIRECT_SQL_MIN_SIGNALS = int(
+    os.environ.get("QUESTION_MODE_DIRECT_SQL_MIN_SIGNALS", "5000"))
+QUESTION_MODE_DIRECT_SQL_CAP = int(
+    os.environ.get("QUESTION_MODE_DIRECT_SQL_CAP", "20000"))
+
+
+def _resolve_db():
+    """Same DB resolution the rest of the read path uses (workspace isolation, I9):
+    the investigation subprocess is spawned with BRAIN_DB set to the active workspace's
+    KG (see brain/read/graph.py::_cache_path / brain/read/agentic/kgstore.py::KGStore)."""
+    return os.environ.get("BRAIN_DB") or "atmos_kg"
+
+
+def _like_term(term):
+    # ArcadeDB's SQL parser rejects a `LIKE … ESCAPE` clause (verified elsewhere in this
+    # codebase — brain/read/evidence_tools.py::_like_escape), so wildcard characters are
+    # stripped from the bound value instead: a stray '%'/'_' in a subject term can't widen
+    # the SQL-side match into a scan-everything wildcard. direct_match() below still makes
+    # the real (exact, word-bounded) decision, so this is purely a candidate-pool quality
+    # knob, not a correctness dependency.
+    return str(term).replace("%", "").replace("_", "").replace("\\", "")
+
+
+def _db_candidate_signal_ids(terms, cap):
+    """Bounded, parameterized literal-term prefilter over signal_clean.
+
+    Returns ``(ids, truncated)`` on success, or ``None`` when the DB path is
+    unavailable (falls back to the full in-memory scan — never a silent empty
+    result). Matches against ``normalized_text`` (the same primary text
+    ``node_text()`` reads), ``structured_fields`` (the raw per-record field JSON —
+    the closest server-side proxy for the NLI-extracted facts ``node_text()`` also
+    folds in) and ``embed_text`` (the templated fallback used when
+    ``normalized_text`` is near-empty) — OR'd across every supplied term, so this can
+    only ever return a SUPERSET of what a full scan would keep.
+    """
+    like_terms = [t for t in (terms or []) if t][:6]
+    if not like_terms:
+        return None
+    where, params = [], {}
+    for i, t in enumerate(like_terms):
+        params[f"t{i}"] = f"%{_like_term(t)}%"
+        where.append(
+            f"(normalized_text.toLowerCase() LIKE :t{i} "
+            f"OR structured_fields.toLowerCase() LIKE :t{i} "
+            f"OR embed_text.toLowerCase() LIKE :t{i})")
+    cap = max(1, int(cap))
+    sql = ("SELECT signal_id FROM signal_clean WHERE (" + " OR ".join(where) + ") "
+           f"LIMIT {cap + 1}")
+    try:
+        rows = arcade.query_on(_resolve_db(), sql, params) or []
+    except Exception as e:
+        print(f"[question_mode] direct-match SQL prefilter unavailable ({e}) — "
+              f"falling back to the full in-memory scan", flush=True)
+        return None
+    ids = [r.get("signal_id") for r in rows if r.get("signal_id")]
+    truncated = len(ids) > cap
+    if truncated:
+        print(f"[question_mode] direct-match SQL prefilter capped at {cap} candidate "
+              f"signal(s) — more rows matched the literal term(s); some direct evidence "
+              f"may be missed on this run. Raise QUESTION_MODE_DIRECT_SQL_CAP if this "
+              f"recurs.", flush=True)
+        ids = ids[:cap]
+    return ids, truncated
+
+
 def direct_signal_ids(kg, query):
-    """Every direct text match in the loaded KG, stable by ID for reproducibility."""
+    """Every direct text match in the loaded KG, stable by ID for reproducibility.
+
+    A corpus at or below QUESTION_MODE_DIRECT_SQL_MIN_SIGNALS signals scans
+    in-memory exactly as before (byte-identical results). Above that threshold,
+    candidate ids are first narrowed server-side (see _db_candidate_signal_ids);
+    every candidate is then re-checked with the SAME direct_match()/node_text()
+    the in-memory path always used, so the per-record verdict never changes —
+    only the number of records paid for in the Python loop does.
+    """
     terms = subject_terms(query)
-    ids = []
-    for nid in sorted(kg.signals):
-        if direct_match(kg.node_text(nid), terms):
-            ids.append(nid)
+    if not terms:
+        return [], terms
+    signals = getattr(kg, "signals", None) or {}
+    candidate_pool = None
+    if len(signals) > QUESTION_MODE_DIRECT_SQL_MIN_SIGNALS:
+        db_result = _db_candidate_signal_ids(terms, QUESTION_MODE_DIRECT_SQL_CAP)
+        if db_result is not None:
+            candidate_pool = db_result[0]
+    pool = sorted(candidate_pool) if candidate_pool is not None else sorted(signals)
+    ids = [nid for nid in pool if direct_match(kg.node_text(nid), terms)]
     return ids, terms

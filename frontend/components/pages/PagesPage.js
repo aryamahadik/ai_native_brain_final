@@ -10,9 +10,11 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
-import { listPages, createPage, deletePage, saveBlocks, updatePageMeta, getTranscriptFolder, getInitiativesFolder, movePage } from '@/lib/pagesApi';
+import { listPages, createPage, deletePage, duplicatePage, saveBlocks, updatePageMeta, getTranscriptFolder, getInitiativesFolder, movePage } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
-import { confirmDialog } from '@/lib/notify';
+import { confirmDialog, toast } from '@/lib/notify';
+import useMultiSelect, { isTypingTarget } from '@/lib/useMultiSelect';
+import SelectionBar from '@/components/common/SelectionBar';
 import PageEditor from './PageEditor';
 import EmojiPicker from './EmojiPicker';
 import Dropdown from '@/components/ui/Dropdown';
@@ -86,7 +88,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   const [filter, setFilter] = useState('all');
   const [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [newMenu, setNewMenu] = useState(false);
+  const [newMenu, setNewMenu] = useState(null);   // null | anchor rect for the ＋ (new page/folder) menu
   const [transcriptId, setTranscriptId] = useState(null);
   const [transcriptFolder, setTranscriptFolder] = useState(null);  // the pinned folder object (fallback if listPages raced)
   const [initiativesId, setInitiativesId] = useState(null);
@@ -112,11 +114,8 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
     return () => { live = false; };
   }, []);
   useEffect(() => load(), [load]);
-  useEffect(() => {
-    if (!newMenu) return undefined;
-    const h = (e) => { if (newMenuRef.current && !newMenuRef.current.contains(e.target)) setNewMenu(false); };
-    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
-  }, [newMenu]);
+  // (the ＋ menu's outside-click / Escape dismissal now comes from <Floating>, which owns it for
+  // every Pages popover — one implementation instead of a per-menu listener)
   useEffect(() => {
     if (!menu) return undefined;
     const h = (e) => { if (!e.target.closest || !e.target.closest('.pg-ctx')) setMenu(null); };
@@ -161,7 +160,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
 
   // create a page or folder (optionally a child + from a template); seeds template blocks, opens it (pages only)
   const createWith = useCallback(async ({ parent_id = null, template = null, is_folder = false } = {}) => {
-    if (creatingRef.current) return; creatingRef.current = true; setCreating(true); setNewMenu(false); setMenu(null);
+    if (creatingRef.current) return; creatingRef.current = true; setCreating(true); setNewMenu(null); setMenu(null);
     try {
       const tpl = template;
       const p = await createPage({ title: is_folder ? 'New folder' : (tpl?.title || ''), icon: is_folder ? '📁' : (tpl?.icon || ''), parent_id, is_folder });
@@ -284,7 +283,19 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
     try { await movePage(srcId, realDst); } catch (e) { setErr(e.message || 'Could not move'); load(); }
   }, [updateLocal, load]);
 
-  const openMenu = (id, e) => { e.preventDefault(); e.stopPropagation(); const r = (e.currentTarget.closest('.doctree__item') || e.currentTarget).getBoundingClientRect(); setMenu({ id, x: r.right - 4, top: r.top, bottom: r.bottom }); };
+  // A menu opens AT THE CURSOR. For a right-click that is the pointer itself (a context menu that
+  // appears at the row's right edge instead of under the pointer is the thing that reads as "the
+  // dropdown came from nowhere"); for a click on the ⋯ control it is that control. <Floating> then
+  // flips/clamps it into the viewport from there.
+  const openMenu = (id, e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (e.type === 'contextmenu' && e.clientX) {
+      setMenu({ id, x: e.clientX, top: e.clientY, bottom: e.clientY });
+      return;
+    }
+    const r = (e.currentTarget || e.target).getBoundingClientRect();
+    setMenu({ id, x: r.left, top: r.top, bottom: r.bottom });
+  };
 
   const renderNode = (p, depth, flat = false) => {
     const kids = flat ? [] : childrenOf(p.id);
@@ -295,7 +306,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
     return (
       <div key={p.id}>
         <div
-          className={`doctree__item${active === p.id ? ' doctree__item--active' : ''}${dragId === p.id ? ' doctree__item--dragging' : ''}${dropping ? ' doctree__item--drop' : ''}`}
+          className={`doctree__item${active === p.id ? ' doctree__item--active' : ''}${msel.isSel(p.id) ? ' doctree__item--sel' : ''}${dragId === p.id ? ' doctree__item--dragging' : ''}${dropping ? ' doctree__item--drop' : ''}`}
           style={{ marginLeft: `${depth * 14}px`, opacity: dragId === p.id ? 0.4 : 1, outline: dropping ? '1.5px dashed var(--accent)' : 'none' }}
           role="button" tabIndex={0}
           draggable={p.id !== transcriptId && p.id !== initiativesId}
@@ -304,7 +315,14 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
           onDragOver={(e) => { if (canDrop(dragRef.current, p.id)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (dropId !== p.id) setDropId(p.id); } }}
           onDragLeave={(e) => { if (dropId === p.id && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
           onDrop={(e) => { if (canDrop(dragRef.current, p.id)) { e.preventDefault(); e.stopPropagation(); doMove(dragRef.current, p.id); } }}
-          onClick={() => { if (isFolder) { setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); } else setActive(p.id); }}
+          onClick={(e) => {
+            // ⌘/Ctrl-click toggles, Shift-click ranges — both are SELECTION gestures and must not
+            // also navigate/expand. A plain click keeps doing exactly what it always did.
+            const pinned = p.id === transcriptId || p.id === initiativesId;
+            if (!pinned && (e.metaKey || e.ctrlKey || e.shiftKey)) { msel.onRow(p.id, e, visibleIds); return; }
+            if (msel.count) msel.clear();
+            if (isFolder) { setExpanded((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }); } else setActive(p.id);
+          }}
           onContextMenu={(e) => openMenu(p.id, e)}
         >
           <span
@@ -323,7 +341,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
             <input className="input" style={{ height: 24, padding: '0 6px', fontSize: 'var(--t-sm)' }} autoFocus defaultValue={p.title || ''}
               onClick={(e) => e.stopPropagation()}
               onFocus={(e) => e.target.select()}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); commitRename(p.id, e.currentTarget.value); } if (e.key === 'Escape') setRenaming(null); }}
               onBlur={(e) => commitRename(p.id, e.currentTarget.value)} />
           ) : (
             <span className="subitem__t">{p.title || (isFolder ? 'Untitled folder' : 'Untitled')}</span>
@@ -350,18 +368,117 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   const initiatives = (initiativesId && byId[initiativesId]) || initiativesFolder;
   const rootItems = childrenOf(null).filter((p) => p.id !== transcriptId && p.id !== initiativesId);   // tree minus the pinned folders
 
+  // ── MULTI-SELECT ──────────────────────────────────────────────────────────────────────────────
+  // The rail's only row state was `active` (which document is OPEN) — a navigation pointer, not a
+  // selection — so there was no way to act on several pages at once. `visibleIds` is the rail in
+  // the exact order it is PAINTED (the flattened, expanded tree, or the flat match list while
+  // filtering), which is what a shift-range must run over. The two pinned system folders are
+  // excluded: they can't be deleted or copied, so they must never join a selection.
+  const visibleIds = [];
+  {
+    const walk = (p) => {
+      if (p.id === transcriptId || p.id === initiativesId) return;
+      visibleIds.push(p.id);
+      if (expanded.has(p.id)) childrenOf(p.id).forEach(walk);
+    };
+    if (filtering) flatMatches.forEach((p) => { if (p.id !== transcriptId && p.id !== initiativesId) visibleIds.push(p.id); });
+    else rootItems.forEach(walk);
+  }
+  const msel = useMultiSelect(visibleIds);
+  const [clip, setClip] = useState([]);          // ⌘C buffer — page ids to copy on ⌘V
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const railRef = useRef(null);
+
+  // Delete every selected page. The store cascades each subtree server-side, so a folder takes its
+  // contents with it and nothing is left orphaned.
+  const bulkDelete = useCallback(async () => {
+    const ids = msel.ids.filter((id) => id !== transcriptId && id !== initiativesId);
+    if (!ids.length || bulkBusy) return;
+    const ok = await confirmDialog(
+      `Delete ${ids.length} item${ids.length > 1 ? 's' : ''}? Anything inside a selected folder is deleted too.`,
+      { title: 'Delete pages', danger: true, confirmLabel: 'Delete' },
+    );
+    if (!ok) return;
+    setBulkBusy(true);
+    const gone = new Set(ids);
+    // include descendants in the optimistic prune so the tree doesn't briefly show orphans
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const p of (pages || [])) {
+        if (p.parent_id && gone.has(p.parent_id) && !gone.has(p.id)) { gone.add(p.id); grew = true; }
+      }
+    }
+    setPages((prev) => (prev || []).filter((p) => !gone.has(p.id)));
+    if (gone.has(active)) setActive(null);
+    let failed = 0;
+    for (const id of ids) {
+      try { await deletePage(id); } catch { failed += 1; }
+    }
+    setBulkBusy(false);
+    msel.clear();
+    if (failed) { toast(`${failed} item${failed > 1 ? "s couldn't" : " couldn't"} be deleted`, { type: 'error' }); load(); }
+    else toast(`Deleted ${ids.length} item${ids.length > 1 ? 's' : ''}`, { type: 'success' });
+  }, [msel, bulkBusy, pages, active, load, transcriptId, initiativesId]);
+
+  // ⌘V pastes into the OPEN folder when one is open, else at the tree root.
+  const bulkPaste = useCallback(async () => {
+    if (!clip.length || bulkBusy) return;
+    setBulkBusy(true);
+    const cur = byId[active];
+    const dest = cur ? (cur.is_folder ? cur.id : (cur.parent_id || '')) : '';
+    let failed = 0;
+    for (const id of clip) {
+      try { await duplicatePage(id, dest); } catch { failed += 1; }
+    }
+    setBulkBusy(false);
+    load();
+    if (failed) toast(`${failed} item${failed > 1 ? 's' : ''} could not be copied`, { type: 'error' });
+    else toast(`Pasted ${clip.length} item${clip.length > 1 ? 's' : ''}`, { type: 'success' });
+  }, [clip, bulkBusy, byId, active, load]);
+
+  // ⌘A · ⌘C · ⌘V · Delete/Backspace · Escape. Bound to the RAIL, not the window: the editor owns
+  // its own ⌘A (select the text you are writing) and Backspace, and stealing either would be a
+  // data-loss bug. `isTypingTarget` additionally protects the inline rename input and the search box.
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return undefined;
+    const onKey = (e) => {
+      if (isTypingTarget(e.target)) return;
+      const meta = e.metaKey || e.ctrlKey;
+      if (meta && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); msel.selectAll(visibleIds); return; }
+      if (meta && (e.key === 'c' || e.key === 'C')) {
+        if (!msel.count) return;
+        e.preventDefault();
+        setClip(msel.ids);
+        toast(`Copied ${msel.count} item${msel.count > 1 ? 's' : ''}`, { type: 'success' });
+        return;
+      }
+      if (meta && (e.key === 'v' || e.key === 'V')) { if (clip.length) { e.preventDefault(); bulkPaste(); } return; }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && msel.count) { e.preventDefault(); bulkDelete(); return; }
+      if (e.key === 'Escape' && msel.count) { msel.clear(); }
+    };
+    el.addEventListener('keydown', onKey);
+    return () => el.removeEventListener('keydown', onKey);
+  }, [msel, visibleIds, clip, bulkPaste, bulkDelete]);
+
   return (
     <div className="split" style={{ flex: 1, minHeight: 0 }}>
-      <aside className="subnav subnav--pages">
+      <aside ref={railRef} tabIndex={-1} className="subnav subnav--pages">
         <div className="subnav__head">
           <div className="subnav__title">
             <span className="subnav__sub">WORKSPACE</span>
             <span className="subnav__t">Pages</span>
           </div>
           <div style={{ position: 'relative' }} ref={newMenuRef}>
-            <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating} onClick={() => setNewMenu((v) => !v)} />
+            <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setNewMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 200 }));
+              }} />
             {newMenu ? (
-              <div className="menu pg-new-menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 200, zIndex: 60 }}>
+              <Floating anchor={newMenu} className="menu pg-new-menu" zIndex={240} gap={4}
+                onDismiss={() => setNewMenu(null)} style={{ minWidth: 200 }}>
                 <div className="menu__item" role="button" onClick={() => createWith({ is_folder: true })}>
                   <span>📁</span><span className="menu__item-t">New folder</span>
                 </div>
@@ -372,7 +489,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
                     <span>{t.icon}</span><span className="menu__item-t">{t.name}</span>
                   </div>
                 ))}
-              </div>
+              </Floating>
             ) : null}
           </div>
         </div>
@@ -459,6 +576,12 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
           <InitRailPicker onPick={addInitiativePage} busyId={initBusy} />
         </Floating>
       ) : null}
+
+      <SelectionBar
+        count={msel.count} clipCount={clip.length} noun="page" busy={bulkBusy}
+        onCopy={() => { setClip(msel.ids); toast(`Copied ${msel.count} item${msel.count > 1 ? 's' : ''}`, { type: 'success' }); }}
+        onPaste={bulkPaste} onDelete={bulkDelete} onClear={() => { msel.clear(); setClip([]); }}
+      />
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   listStorage, listFolders, getStorageUsage, getStorageItem,
-  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, uploadWithProgress,
+  createFolder, renameFolder, deleteFolder, updateItem, deleteItem, duplicateItem, uploadWithProgress,
   storageDownloadUrl, downloadStorageItem,
 } from '@/lib/storageApi';
 import { toast, confirmDialog } from '@/lib/notify';
@@ -12,6 +12,8 @@ import { Button, IconButton, Icon, Select, Tabs, EmptyState as AtmosEmpty, Spinn
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import FileThumb, { FileGlyph } from '@/components/common/FileThumb';
 import FileViewer from './FileViewer';
+import useMultiSelect, { isTypingTarget } from '@/lib/useMultiSelect';
+import SelectionBar from '@/components/common/SelectionBar';
 import './storage.css';
 
 
@@ -548,6 +550,97 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   const usedGb = usage ? usage.used_gb : 0;
   const pct = usage ? Math.min(usage.pct || 0, 100) : 0;
 
+  // ── MULTI-SELECT ────────────────────────────────────────────────────────────────────────────
+  // Storage's only selection was `picked` — ONE id — so acting on several files was impossible.
+  // `selOrder` is everything on screen in paint order (folders, then the file list, then any
+  // Latest-strip file that isn't already in the list), which is what a shift-range must run over.
+  // Folder ids carry the same `f:` prefix `picked` uses, so the two never collide.
+  const selOrder = useMemo(() => {
+    const out = visFolders.map((f) => `f:${f.id}`);
+    const seen = new Set();
+    for (const it of rows) { if (!seen.has(it.id)) { seen.add(it.id); out.push(it.id); } }
+    for (const it of latest) { if (!seen.has(it.id)) { seen.add(it.id); out.push(it.id); } }
+    return out;
+  }, [visFolders, rows, latest]);
+  const msel = useMultiSelect(selOrder);
+  const [clip, setClip] = useState([]);        // ⌘C buffer — FILE ids (folders have no copy API)
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const bodyRef = useRef(null);
+
+  // A row click: a modifier is a SELECTION gesture and is swallowed; a plain click keeps the
+  // existing single-pick behaviour (and drops any multi-selection, like Finder).
+  const onPickRow = useCallback((id, e) => {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey)) { msel.onRow(id, e, selOrder); return true; }
+    if (msel.count) msel.clear();
+    setPicked(id);
+    return false;
+  }, [msel, selOrder]);
+
+  const bulkDelete = useCallback(async () => {
+    const ids = msel.ids;
+    if (!ids.length || bulkBusy) return;
+    const fileIds = ids.filter((i) => !i.startsWith('f:'));
+    const folderIds = ids.filter((i) => i.startsWith('f:')).map((i) => i.slice(2));
+    const ok = await confirmDialog(
+      `Remove ${ids.length} item${ids.length > 1 ? 's' : ''} from your storage index?`
+      + (folderIds.length ? ` ${folderIds.length} folder${folderIds.length > 1 ? 's are' : ' is'} included — the files inside are detached, not deleted.` : '')
+      + ' The originals stay where they were created.',
+      { title: 'Remove from storage?', confirmLabel: 'Remove', danger: true },
+    );
+    if (!ok) return;
+    setBulkBusy(true);
+    let failed = 0;
+    for (const id of fileIds) { const r = await deleteItem(id); if (!r.ok) failed += 1; }
+    for (const id of folderIds) { const r = await deleteFolder(id); if (!r.ok) failed += 1; }
+    const goneFiles = new Set(fileIds);
+    setRows((rs) => rs.filter((x) => !goneFiles.has(x.id)));
+    setLatest((ls) => ls.filter((x) => !goneFiles.has(x.id)));
+    if (selected && goneFiles.has(selected.id)) setSelected(null);
+    setBulkBusy(false);
+    msel.clear();
+    loadUsage(); loadRows(1, false); loadFolders();
+    if (failed) toast(`${failed} item${failed > 1 ? "s couldn't" : " couldn't"} be removed`);
+    else toast(`Removed ${ids.length} item${ids.length > 1 ? 's' : ''}`);
+  }, [msel, bulkBusy, selected, loadRows, loadFolders, loadUsage]);
+
+  const bulkPaste = useCallback(async () => {
+    if (!clip.length || bulkBusy) return;
+    setBulkBusy(true);
+    const dest = isFolderView ? view : '';      // paste into the folder you are standing in
+    let failed = 0;
+    for (const id of clip) { const r = await duplicateItem(id, dest); if (!r.ok) failed += 1; }
+    setBulkBusy(false);
+    loadRows(1, false); loadUsage();
+    if (failed) toast(`${failed} file${failed > 1 ? 's' : ''} could not be copied`);
+    else toast(`Pasted ${clip.length} file${clip.length > 1 ? 's' : ''}`);
+  }, [clip, bulkBusy, isFolderView, view, loadRows, loadUsage]);
+
+  const copySelection = useCallback(() => {
+    const fileIds = msel.ids.filter((i) => !i.startsWith('f:'));
+    if (!fileIds.length) { toast('Only files can be copied — folders have no copy action'); return; }
+    setClip(fileIds);
+    toast(`Copied ${fileIds.length} file${fileIds.length > 1 ? 's' : ''}`);
+  }, [msel]);
+
+  // ⌘A · ⌘C · ⌘V · Delete/Backspace · Escape — scoped to the file BODY, and skipped entirely while
+  // the user is typing (the rename input, the search box), so a rename can never be eaten by a
+  // bulk delete and ⌘A still selects text inside a field.
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return undefined;
+    const onKey = (e) => {
+      if (isTypingTarget(e.target)) return;
+      const meta = e.metaKey || e.ctrlKey;
+      if (meta && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); msel.selectAll(selOrder); return; }
+      if (meta && (e.key === 'c' || e.key === 'C')) { if (msel.count) { e.preventDefault(); copySelection(); } return; }
+      if (meta && (e.key === 'v' || e.key === 'V')) { if (clip.length) { e.preventDefault(); bulkPaste(); } return; }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && msel.count) { e.preventDefault(); bulkDelete(); return; }
+      if (e.key === 'Escape' && msel.count) { msel.clear(); }
+    };
+    el.addEventListener('keydown', onKey);
+    return () => el.removeEventListener('keydown', onKey);
+  }, [msel, selOrder, clip, copySelection, bulkPaste, bulkDelete]);
+
   // The Information popup floats WITHOUT a scrim (the page stays live behind it, like the
   // macOS Get Info window), so Esc is the keyboard way out; the ✕ is the pointer way.
   useEffect(() => {
@@ -628,7 +721,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
 
       {/* Inside a folder the h1 above names it, and the breadcrumb bar carries the way back up
           (setShellNav supplies both the trail and a labelled Back), so the body needs no header. */}
-      <div className="stg-body">
+      <div className="stg-body" ref={bodyRef} tabIndex={-1}>
         {/* FOLDERS — tile grid (grid mode) OR compact rows (list mode), so the layout toggle
             visibly reorganizes Home even when there are no loose files. Hidden while a source/kind
             filter is on: those filter FILES, so leaving folders up would imply they were filtered too. */}
@@ -639,7 +732,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                 <div className="stg-frows">
                   {visFolders.map((f) => (
                     <FolderRow key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
-                               onPick={() => setPicked(`f:${f.id}`)}
+                               onPick={(e) => onPickRow(`f:${f.id}`, e)} selected={msel.isSel(`f:${f.id}`)}
                                active={picked === `f:${f.id}` || (!!selected && selected.__folder && selected.id === f.id)}
                                onCtx={(e) => onCtx(e, f, true)}
                                renaming={renaming === f.id}
@@ -651,7 +744,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                 <div className="stg-fgrid">
                   {visFolders.map((f) => (
                     <FolderTile key={f.id} f={f} onOpen={() => onOpenFolder(f.id)}
-                                onPick={() => setPicked(`f:${f.id}`)}
+                                onPick={(e) => onPickRow(`f:${f.id}`, e)} selected={msel.isSel(`f:${f.id}`)}
                                 active={picked === `f:${f.id}` || (!!selected && selected.__folder && selected.id === f.id)}
                                 onCtx={(e) => onCtx(e, f, true)}
                                 renaming={renaming === f.id}
@@ -676,7 +769,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   {latest.map((it) => (
                     <FileRow key={`latest-${it.id}`} it={it}
                              active={picked === it.id || (selected && selected.id === it.id)}
-                             onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                             onPick={(e) => onPickRow(it.id, e)} selected={msel.isSel(it.id)} onView={() => openViewer(it)}
                              renaming={fileRenaming(it, 'latest')}
                              onRename={(name) => commitFileRename(it.id, name)}
                              onCancelRename={() => setRenamingFile(null)}
@@ -688,7 +781,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   {latest.map((it) => (
                     <FileCard key={`latest-${it.id}`} it={it}
                               active={picked === it.id || (selected && selected.id === it.id)}
-                              onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                              onPick={(e) => onPickRow(it.id, e)} selected={msel.isSel(it.id)} onView={() => openViewer(it)}
                               renaming={fileRenaming(it, 'latest')}
                               onRename={(name) => commitFileRename(it.id, name)}
                               onCancelRename={() => setRenamingFile(null)}
@@ -717,7 +810,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   {rows.map((it) => (
                     <FileCard key={it.id} it={it}
                               active={picked === it.id || (selected && selected.id === it.id)}
-                              onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                              onPick={(e) => onPickRow(it.id, e)} selected={msel.isSel(it.id)} onView={() => openViewer(it)}
                               renaming={fileRenaming(it, 'main')}
                               onRename={(name) => commitFileRename(it.id, name)}
                               onCancelRename={() => setRenamingFile(null)}
@@ -735,7 +828,7 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
                   {rows.map((it) => (
                     <FileRow key={it.id} it={it}
                              active={picked === it.id || (selected && selected.id === it.id)}
-                             onPick={() => setPicked(it.id)} onView={() => openViewer(it)}
+                             onPick={(e) => onPickRow(it.id, e)} selected={msel.isSel(it.id)} onView={() => openViewer(it)}
                              renaming={fileRenaming(it, 'main')}
                              onRename={(name) => commitFileRename(it.id, name)}
                              onCancelRename={() => setRenamingFile(null)}
@@ -789,6 +882,12 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           onClose={() => setViewing(null)}
         />
       )}
+
+      <SelectionBar
+        count={msel.count} clipCount={clip.length} noun="item" busy={bulkBusy}
+        onCopy={copySelection} onPaste={bulkPaste} onDelete={bulkDelete}
+        onClear={() => { msel.clear(); setClip([]); }}
+      />
 
       {/* full-window drop overlay */}
       {dragOver && (
@@ -938,10 +1037,10 @@ function FolderGlyph({ size = 64, className = '' }) {
 // right-click = the menu (Open / Information / Rename / Delete). The count is FLAT
 // (list_items matches folder_id exactly, no recursion), so a parent holding a full
 // subfolder honestly reads "Empty" rather than faking a rollup.
-function FolderTile({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
+function FolderTile({ f, active, selected, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}`}
+    <div className={`stg-ftile${active ? ' stg-ftile--active' : ''}${selected ? ' stg-sel' : ''}`}
          onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onOpen}
          onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name} aria-selected={!!active}
@@ -961,10 +1060,10 @@ function FolderTile({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCa
 // reorganizes Home even when there are no loose files. Click selects, double-click opens.
 // Renaming support mirrors FolderTile — without it, the context menu's Rename set state this
 // row never rendered, so renaming a folder in LIST layout silently did nothing.
-function FolderRow({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
+function FolderRow({ f, active, selected, onOpen, onPick, onCtx, renaming, onRename, onCancelRename }) {
   const sub = f.count ? `${f.count} item${f.count === 1 ? '' : 's'}` : 'Empty';
   return (
-    <div className={`stg-frow${active ? ' stg-frow--active' : ''}`}
+    <div className={`stg-frow${active ? ' stg-frow--active' : ''}${selected ? ' stg-sel' : ''}`}
          onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onOpen}
          onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={f.name}
@@ -984,9 +1083,9 @@ function FolderRow({ f, active, onOpen, onPick, onCtx, renaming, onRename, onCan
 // else. Single-click selects, double-click (or Enter) opens, right-click = every action
 // (Open / Information / Star / Copy link / Move / Rename / Download / Delete). The uploader,
 // size and date live in Information now.
-function FileCard({ it, active, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
+function FileCard({ it, active, selected, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
   return (
-    <div className={`stg-file${active ? ' stg-file--active' : ''}`}
+    <div className={`stg-file${active ? ' stg-file--active' : ''}${selected ? ' stg-sel' : ''}`}
          onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onView} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-label={it.name} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onView(); }}>
@@ -1041,10 +1140,10 @@ function UploadRow({ u }) {
 // ── list row — real-content thumb + name; details stay tabular (that is what a list view is
 // for), but the uploader avatar and the hover action buttons are gone: click selects,
 // double-click opens, right-click has everything.
-function FileRow({ it, active, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
+function FileRow({ it, active, selected, onPick, onView, onCtx, renaming, onRename, onCancelRename }) {
   const sm = srcMeta(it.source);
   return (
-    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}`}
+    <div className={`stg-tbl__row${active ? ' stg-tbl__row--active' : ''}${selected ? ' stg-sel' : ''}`}
          onClick={renaming ? undefined : onPick} onDoubleClick={renaming ? undefined : onView} onContextMenu={onCtx}
          role="button" tabIndex={0} aria-selected={!!active}
          onKeyDown={(e) => { if (!renaming && e.key === 'Enter') onView(); }}>

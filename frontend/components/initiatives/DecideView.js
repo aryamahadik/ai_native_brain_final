@@ -84,18 +84,21 @@ const xs = { fontSize: 'var(--t-xs)' };
    proposal is a person's suggestion, so "who said this" is part of the evidence, not
    decoration — a PM reviewing a proposal needs to know whose it is before acting.
    `by` is the person who tagged/sent it; `marked_by` is a PM who hand-marked it as
-   evidence. Renders nothing when the backend has neither (uploads, system signals). */
-function SignalAttribution({ a, src }) {
+   evidence. Renders nothing when the backend has neither (uploads, system signals).
+   `inline` drops the block gap + shrinks the avatar so it can ride ON a `.hyprow__m`
+   meta line as one more inline fact rather than as its own tier. */
+function SignalAttribution({ a, src, inline = false }) {
   const person = a.by || a.marked_by || null;
   const when = a.at || a.time || '';
   const origin = a.integration || (src && src.label) || a.source || '';
   if (!person && !origin && !when) return null;
   return (
-    <div className="iv-attrib" title={person ? `From ${person.name || person.email || 'a teammate'}` : undefined}>
+    <div className={`iv-attrib${inline ? ' iv-attrib--inline' : ''}`}
+      title={person ? `From ${person.name || person.email || 'a teammate'}` : undefined}>
       {person && (
         <UserAvatar
           user={{ id: person.id, name: person.name, email: person.email, avatar: person.avatar }}
-          size={17}
+          size={inline ? 15 : 17}
         />
       )}
       {person && <span className="iv-attrib__who">{person.name || person.email || 'Unknown'}</span>}
@@ -131,28 +134,23 @@ function relTime(v) {
 }
 
 /* ── ROUTE CARD ───────────────────────────────────────────────────────────────────
-   One proposed/attached signal. It was a single run-on meta line that jammed nine
-   unrelated facts together — judgement ("aligns", "worth it", "R 7.0"), routing
-   ("matches IN-5-S1 · addresses IN-5-H1 · match 92%"), state chips, counts — behind a
-   title that ellipsised, so it read as one unbroken string of words. Rebuilt as SIX
-   tiers, each answering ONE question and each with its own line, so the card is
-   scannable top-to-bottom:
+   One proposed/attached signal, as a ROW in the section's shared list grammar —
+   `.hyplist > .hyprow-wrap > .hyprow` (app.css), the exact recipe the Validate
+   hypothesis list and the Decide solution list already use:
 
-     ① WHAT      title (wraps — a filename/quote must read in full) + its STATE badge
-     ② JUDGEMENT the assessment as gapped pills: relation · worth · R-score · count
-     ③ LINKAGE   what it matches/addresses (own quiet line — this string is long)
-     ④ WHO       provenance (person, source, when)
-     ⑤ RATIONALE the "how", padded and ruled so the prose is readable
-     ⑥ ACTIONS   accept / reject, with the recommendation pushed to the far edge
+     [lead glyph] [title + ONE wrapping meta line] [inline actions] [chevron]
 
-   The judgement facts are real `TagPill`s (the section's one tag primitive) rather than
-   bare coloured words — three verdicts butted together with nothing but a gap between
-   them is exactly what read as "alignsworth itR 7.0".
+   It used to stack the same facts as SIX full-width tiers (title / verdict pills /
+   routing / provenance / actions), which made one proposal ~2.5× the height of the
+   solution row it sits under — the list read as a stack of cards rather than as rows.
+   The wrapping `.hyprow__m` line solves the readability problem the tiers were fixing
+   (nine facts running together) without spending the vertical space: it wraps only
+   when it must, and only the two facts that carry a semantic COLOUR stay `TagPill`s —
+   state and worth. Relation, R-score, count and routing are plain spans, exactly like
+   the solution row's "Effort M" and the hypothesis row's "2 supporting · 1 against".
 
-   Its own `iv-rc-*` namespace rather than the shared `.att-row` from app.css, which
-   the Files view also uses — restyling that would have changed an unrelated surface.
    ONE component, so the decide ROW drawer, the Proposed-new drawer, the solution
-   DETAIL page and the unassigned list all get the identical card. */
+   DETAIL page and the unassigned list all get the identical row. */
 function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, canAccept, canEdit = true }) {
   const [open, setOpen] = useState(false);
   const w = WORTH[a.worth] || WORTH.grey;
@@ -166,8 +164,8 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
   const showRouting = !!(routing && !routing.hideTarget);
   const expandable = !!(a.how || (a.members && a.members.length > 0));
   return (
-    <div className="iv-rc">
-      <div className={`iv-rc__head${expandable ? ' iv-rc__head--x' : ''}`}
+    <div className="hyprow-wrap">
+      <div className={`hyprow iv-prow${expandable ? ' iv-prow--x' : ''}`}
         {...(expandable
           ? {
             onClick: () => setOpen(!open),
@@ -179,61 +177,64 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
           : {})}>
         {/* a FILE signal leads with the file itself, typeset from the text the signal carries
             (an initiative file keeps no bytes, so there is nothing to rasterize); every other
-            source keeps its kind icon. No text → the type glyph. */}
-        <span className="iv-rc__lead" aria-hidden="true">
+            source keeps its kind icon. No text → the type glyph. The rank slot is squared off
+            for this row — a file thumbnail in a 27px circle reads as a clipped mistake. */}
+        <span className="hyprow__rank iv-prow__lead" aria-hidden="true">
           {a.source === 'file'
-            ? <FileThumb size={22} it={toFileItem({ name: a.label || 'File' },
+            ? <FileThumb size={20} it={toFileItem({ name: a.label || 'File' },
                 { id: '', has_content: false, preview: a.how || a.excerpt || '' })} />
             : <Icon name={src.icon} size={15} />}
         </span>
-        <div className="iv-rc__body">
-          {/* ① WHAT — the name and WHAT KIND OF THING it is, together. The state badge used
-              to sit two lines down, wedged behind the long routing string. The title wraps to
-              as many lines as it needs; a truncated filename is useless. */}
-          <div className="iv-rc__title">
-            <span className="iv-rc__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</span>
-            {isLive && <TagPill tone="accent">LIVE</TagPill>}
-          </div>
-
-          {/* ② JUDGEMENT — one pill per verdict, on ONE horizontal row. The status tag
-              (POST-CREATION PROPOSAL / TASK CREATED) rides here too so it reads inline with
-              "aligns · worth it · R 7.0" instead of stacked on its own line above the title. */}
-          <div className="iv-rc__verdict">
+        <div className="hyprow__main">
+          <div className="hyprow__t">{a.label || 'Signal'}{a.count > 1 ? ` ×${a.count}` : ''}</div>
+          {/* ONE wrapping meta line, the same grammar as the hypothesis row's
+              "IN-5-H1 · ANCHORED · 2 supporting". Only STATE and WORTH stay pills — they are
+              the two facts whose colour means something. Relation, R-score, count and routing
+              are plain spans (app.css pins `.hyprow__m > span{flex:none}` so they read in full
+              and wrap as a unit instead of being squeezed). */}
+          <div className="hyprow__m tag-group">
             {isProposal && (
               <TagPill tone={reviewAccepted ? 'success' : 'warn'}>
-                {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'POST-CREATION PROPOSAL'}
+                {reviewAccepted ? `TASK CREATED${a.review_task_ref ? ` · ${a.review_task_ref}` : ''}` : 'PROPOSAL'}
               </TagPill>
             )}
-            <TagPill mono={false} tone={rel.tone}>{rel.label}</TagPill>
+            {isLive && <TagPill tone="accent">LIVE</TagPill>}
             <TagPill mono={false} tone={w.tone}>{w.label}</TagPill>
-            {worthScore && <TagPill tone="muted" title="Worth score, out of 10">{worthScore}</TagPill>}
-            {memberCount > 0 && <TagPill mono={false} tone="muted">{`${memberCount} attached`}</TagPill>}
+            <span style={{ color: rel.color }}>{rel.label}</span>
+            {worthScore && <span title="Worth score, out of 10">{worthScore}</span>}
+            {memberCount > 0 && <span>{`${memberCount} attached`}</span>}
+            {showRouting && <span style={{ color: routing.color }}>{routing.label}</span>}
+            {/* WHO — a post-creation proposal is somebody's suggestion, so the person is part
+                of the evidence, not decoration. Inline, so it costs no extra row height. */}
+            <SignalAttribution a={a} src={src} inline />
           </div>
-
-          {/* ③ LINKAGE — its own quiet line, because `matches … · addresses … · match N%`
-              is long enough to shove everything after it off a shared row */}
-          {showRouting && (
-            <div className="iv-rc__route">
-              <span className="iv-rc__target" style={{ color: routing.color }}>
-                <Icon name="arrowR" size={11} />{routing.label}
-              </span>
-            </div>
-          )}
-
-          {/* ④ WHO — where this came from and who it came from. A post-creation proposal is
-              somebody's suggestion, so the person (with their avatar) is part of the evidence. */}
-          <SignalAttribution a={a} src={src} />
-
-          {isProposal && a.alignment_status !== 'matched' && a.match_reason && (
-            <div className="iv-rc__note">Not linked to a hypothesis automatically: {a.match_reason}</div>
-          )}
         </div>
+        {canEdit && reviewAccepted && <TagPill tone="success">REVIEW COMPLETED</TagPill>}
+        {canEdit && !reviewAccepted && (
+          // the row itself toggles the drawer, so the buttons must swallow their own clicks
+          <span className="iv-prow__acts" onClick={(e) => e.stopPropagation()}>
+            <Button size="sm" icon="check" disabled={acceptBusy || !canAccept}
+              title={a.worth === 'green' ? 'Recommended' : 'Review first'}
+              onClick={() => onAccept && onAccept(a)}>
+              {acceptBusy ? 'Adding…' : 'Accept'}
+            </Button>
+            <Button variant="ghost" size="sm" className="btn--ghost-danger" disabled={rejectBusy}
+              onClick={() => onReject && onReject(a)}>Reject</Button>
+          </span>
+        )}
         {expandable && (
-          <span className={`iv-rc__go${open ? ' iv-rc__go--open' : ''}`}><Icon name="chevDown" size={14} /></span>
+          <span className={`hyprow__chev${open ? ' iv-prow__chev--open' : ''}`} aria-hidden="true">
+            <Icon name="chevDown" size={14} />
+          </span>
         )}
       </div>
 
-      {/* ⑤ RATIONALE — the reasoning behind the proposal. Padded and ruled so a paragraph
+      {/* the unmatched note is rare AND long — kept below the row so it can never inflate it */}
+      {isProposal && a.alignment_status !== 'matched' && a.match_reason && (
+        <div className="iv-rc__note">Not linked to a hypothesis automatically: {a.match_reason}</div>
+      )}
+
+      {/* RATIONALE — the reasoning behind the proposal. Padded and ruled so a paragraph
           reads as prose instead of as another meta line. */}
       {open && a.how && <div className="iv-rc__how">{a.how}</div>}
       {open && a.members && a.members.length > 0 && (
@@ -245,26 +246,6 @@ function RouteCard({ a, routing, onAccept, onReject, acceptBusy, rejectBusy, can
               {m.count > 1 && <span className="mono">×{m.count}</span>}
             </div>
           ))}
-        </div>
-      )}
-
-      {/* ⑥ ACTIONS — one row on the body's left edge, the recommendation pushed to the far
-          right so the buttons and the advice can never butt into each other. */}
-      {canEdit && reviewAccepted && (
-        <div className="iv-rc__act">
-          <TagPill tone="success">REVIEW COMPLETED</TagPill>
-          <span className="iv-rc__hint">{a.review_task_ref ? `Act task ${a.review_task_ref} was created.` : 'An Act task was created.'}</span>
-        </div>
-      )}
-      {canEdit && !reviewAccepted && (
-        <div className="iv-rc__act">
-          <Button size="sm" icon="check" disabled={acceptBusy || !canAccept}
-            onClick={() => onAccept && onAccept(a)}>
-            {acceptBusy ? 'Adding…' : 'Accept · create task'}
-          </Button>
-          <Button variant="ghost" size="sm" className="btn--ghost-danger" disabled={rejectBusy}
-            onClick={() => onReject && onReject(a)}>Reject</Button>
-          <span className="iv-rc__hint">{a.worth === 'green' ? 'recommended' : 'review first'}</span>
         </div>
       )}
     </div>
@@ -467,7 +448,10 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
           <div className="block__head">
             <span className="eyebrow">Solution / task proposals · {totalReview}</span>
           </div>
-          <div className="col">
+          {/* `.hyplist`, not a bare `.col` — the proposals are rows in the SAME list chrome
+              (hairline dividers) as the solutions above them; inside `.iv-dec-expandbox` the
+              list's own border is already stripped so it reads as nested, not as a second box. */}
+          <div className="hyplist">
             {reviewItems.map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: reviewRouteLabel(a), color: 'var(--accent)', hideTarget: false }}
@@ -518,7 +502,7 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
       </div>
       {open && atts.length > 0 && (
         <div className="block block--box iv-dec-expandbox">
-          <div className="col">
+          <div className="hyplist">
             {atts.map((a) => (
               <RouteCard key={a.signal_id} a={a}
                 routing={{ label: 'new solution', color: 'var(--success)', hideTarget: false }}
@@ -632,7 +616,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
               <div className="block block--box">
                 <div className="block__head"><span className="eyebrow">POST-CREATION SOLUTION/TASK REVIEW · {pend.length}</span></div>
                 <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>Only later solution/task proposals appear here. Grounded statements are shown with their hypothesis evidence; accepting a proposal creates Act work and does not turn it into direct solution evidence.</p>
-                <div className="col">
+                <div className="hyplist">
                   {pend.map((a) => (
                     <RouteCard key={a.signal_id} a={a}
                       routing={{ label: reviewRouteLabel(a), color: 'var(--accent)', hideTarget: false }}
@@ -1045,7 +1029,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
               <p className="faint" style={{ ...xs, margin: '-4px 0 10px' }}>
                 These actions did not safely match an existing intervention. They remain separate for human review; they are not new solution cards and do not affect hypothesis confidence.
               </p>
-              <div className="col">
+              <div className="hyplist">
                 {unassignedReviews.map((a) => (
                   <RouteCard key={a.signal_id} a={a}
                     routing={{ label: reviewRouteLabel(a), color: 'var(--warn)', hideTarget: false }}

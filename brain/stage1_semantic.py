@@ -24,7 +24,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from . import arcade, config, embedder, minhash_stage, normalize
+from . import arcade, config, drain, embedder, minhash_stage, normalize
 
 DEDUP_STAGE = "semantic"
 STATUS_IN = "b3_done"
@@ -135,10 +135,25 @@ def _load_survivor_seeds(scope_keys):
     seed_by_scope = defaultdict(list)
     if not scope_keys:
         return seed_by_scope
-    for s in arcade.query(
+    # PERF (2026-07-25): same fix as minhash_stage._load_survivor_sig_seeds — this pulled EVERY
+    # stored 768-float embedding and filtered in Python. At 500k that is ~1.5 GB of JSON per
+    # call, for a sync that may touch one scope. `integration`/`stream` are indexed; push the
+    # filter down. The IN-pair over-approximates (cross product), so the exact scope test below
+    # still runs. Sorted in Python so seed ORDER — which decides which survivor a later record
+    # collapses onto — is deterministic regardless of DB row order.
+    ints = sorted({k[0] for k in scope_keys if k[0] is not None})
+    strs = sorted({k[1] for k in scope_keys if k[1] is not None})
+    where, params = "semantic_embedding IS NOT NULL", {}
+    if ints:
+        where += " AND integration IN :ints"
+        params["ints"] = ints
+    if strs:
+        where += " AND stream IN :strs"
+        params["strs"] = strs
+    _rows = arcade.query(
         "SELECT first_seen_raw_id, integration, stream, external_id, semantic_embedding "
-        "FROM signal_dedup_index WHERE semantic_embedding IS NOT NULL"
-    ):
+        f"FROM signal_dedup_index WHERE {where}", params or None)
+    for s in sorted(_rows, key=lambda r: str(r.get("first_seen_raw_id") or "")):
         sk = (s.get("integration"), s.get("stream"))
         if sk not in scope_keys:
             continue
@@ -158,11 +173,11 @@ def _load_survivor_seeds(scope_keys):
     return seed_by_scope
 
 
-def run(dry_run=False, do_reset=False, limit=None, incremental=False):
+def _run_batch(dry_run=False, do_reset=False, limit=None, incremental=False):
     if do_reset and not dry_run:
         reset()
 
-    cap = int(limit or config.SAMPLE_CAP)
+    cap = int(limit or config.BATCH_ROWS)
     rows = arcade.query(
         "SELECT raw_id, integration, stream, external_id, payload FROM integration_raw "
         f"WHERE pipeline_status = '{STATUS_IN}' ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}"
@@ -232,6 +247,37 @@ def run(dry_run=False, do_reset=False, limit=None, incremental=False):
     if not dry_run:
         bw.flush()
     return stats
+
+
+
+# ── BATCH DRAIN (2026-07-25) — see brain/drain.py and the note in minhash_stage.run_stage.
+# Batches after the first run incremental=True so the per-scope HNSW is pre-seeded with the
+# vectors of already-committed survivors; without that a semantic near-dup landing in a later
+# batch would survive instead of collapsing.
+def run(dry_run=False, do_reset=False, limit=None, incremental=False):
+    if dry_run:
+        return _run_batch(dry_run=True, do_reset=do_reset, limit=limit, incremental=incremental)
+
+    def _remaining():
+        return arcade.count(f"SELECT count(*) as c FROM integration_raw "
+                            f"WHERE pipeline_status = '{STATUS_IN}'")
+
+    first = {"v": True}
+
+    def _fetch(_b, is_first):
+        # do_reset must force the first pass — see the note in stage2_embed.run.
+        if is_first and do_reset:
+            return [1]
+        return [1] if _remaining() > 0 else []
+
+    def _process(_rows, _f):
+        st = _run_batch(dry_run=False, do_reset=(do_reset and first["v"]), limit=limit,
+                        incremental=(incremental or not first["v"]))
+        first["v"] = False
+        return st
+
+    return drain.drain(_fetch, _process, remaining=_remaining, batch_rows=1,
+                       label="1.4_semantic")
 
 
 def main():

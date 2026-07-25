@@ -14,6 +14,7 @@ from .store import (
     list_channels, get_channel, can_view_channel, create_channel, update_channel, delete_channel,
     get_or_create_dm, create_group, list_rooms, get_room, is_room_member, update_room,
     add_room_members, remove_room_member,
+    hide_conversation, hidden_keys, clear_hidden,
     create_message, list_messages, get_message, edit_message, delete_message,
     set_pin, list_pins, thread_summary, search_messages,
     add_reaction, remove_reaction,

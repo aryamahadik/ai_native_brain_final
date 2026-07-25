@@ -56,6 +56,9 @@ _TRANSIENT_CONFLICT = re.compile(
 _RETRYABLE_STATUS = frozenset({409, 429, 500, 502, 503, 504})
 
 _CONFLICT_RETRIES = int(os.environ.get("ARCADE_CONFLICT_RETRIES", "6"))
+# -1 = unbounded. See the long note in _post() — ArcadeDB silently caps HTTP query results at
+# 20,000 rows unless the request body says otherwise.
+_ROW_LIMIT = int(os.environ.get("ARCADE_ROW_LIMIT", "-1"))
 _BACKOFF_CAP = float(os.environ.get("ARCADE_BACKOFF_CAP", "4.0"))
 
 
@@ -105,10 +108,28 @@ def _close_client():
             _CLIENT = None
 
 
-def _post(kind, sql, params=None, language="sql", db=None):
+def _post(kind, sql, params=None, language="sql", db=None, row_limit=None):
     body = {"command": sql, "language": language}
     if params:
         body["params"] = params
+    if kind == "query":
+        # ── THE 20,000-ROW SILENT TRUNCATION (fixed 2026-07-25) ───────────────────────────
+        # ArcadeDB's HTTP query API applies a DEFAULT limit of 20000 rows, and the request
+        # body's `limit` field is the ONLY way to override it. An explicit SQL `LIMIT 200000`
+        # does NOT help — the transport cap wins. MEASURED on the live DB (87,214
+        # candidate_triples):
+        #     arcade.query("SELECT triple_id FROM candidate_triples")               -> 20000
+        #     arcade.query("SELECT triple_id FROM candidate_triples LIMIT 200000")  -> 20000
+        #     raw body limit=100000 / limit=-1                                      -> 87214
+        # Consequence before this fix: every SELECT returning >20k rows was SILENTLY
+        # truncated with no error and no warning — stage3 saw 20,000 of 67,049 resolved
+        # triples (~70% of the graph never written), stage4's MENTIONS scan saw 20,000 of
+        # 24,706 (19% of entity topic-votes missing), and the read path's "exact count"
+        # tools (evidence_tools) were wrong above 20k. This was already firing at 12,966
+        # rows — it is NOT a future scale problem.
+        # -1 = unbounded (verified to return the full 87,214). Callers that genuinely want a
+        # bound pass row_limit= explicitly; ARCADE_ROW_LIMIT is the global escape hatch.
+        body["limit"] = int(row_limit if row_limit is not None else _ROW_LIMIT)
     url = f"{config.ARCADE_URL}/api/v1/{kind}/{db or config.ARCADE_DB}"
 
     # A page-version conflict is genuinely transient and often needs more than the 3 attempts a
@@ -166,9 +187,13 @@ def _post(kind, sql, params=None, language="sql", db=None):
     )
 
 
-def query(sql, params=None):
-    """Run a read query, returning the result list (possibly empty)."""
-    return _post("query", sql, params)
+def query(sql, params=None, row_limit=None):
+    """Run a read query, returning the result list (possibly empty).
+
+    Returns ALL matching rows by default. Pass row_limit=N only when a bound is genuinely
+    wanted — note that ArcadeDB's own default would otherwise cap the result at 20,000 rows
+    with no error (see _post)."""
+    return _post("query", sql, params, row_limit=row_limit)
 
 
 def command(sql, params=None):
@@ -185,9 +210,9 @@ def script(sql, params=None):
 # Same pooled client + retry, but the caller picks the database explicitly. Used by the
 # ingest layer (which targets `atmos`, NOT the brain's BRAIN_DB default of `atmos_kg`) and
 # by the per-integration purge (which must reach BOTH `atmos` and `atmos_kg`).
-def query_on(db, sql, params=None):
-    """Run a read query against a SPECIFIC database."""
-    return _post("query", sql, params, db=db)
+def query_on(db, sql, params=None, row_limit=None):
+    """Run a read query against a SPECIFIC database (unbounded by default — see query())."""
+    return _post("query", sql, params, db=db, row_limit=row_limit)
 
 
 def command_on(db, sql, params=None):

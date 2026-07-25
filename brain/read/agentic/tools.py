@@ -1,0 +1,1378 @@
+"""tools.py — the 11-tool agentic investigator belt, registered into `agentloop.registry`.
+
+WHAT THIS FILE IS
+------------------
+An 11-tool ReAct belt (R1/R4: single loop, plan-first, capped tool count — see below) that
+lets a controller LLM drive the SAME battle-tested read-path stages
+(`scope`/`score`/`jury`/`reduce`/`bound`/`investigate`/`debate`/`synthesize`) one call at a
+time instead of the fixed R0-R11 pipeline running end-to-end. Every stage is WRAPPED, never
+rewritten — the wrapping is what keeps every anti-hallucination invariant (I1-I11 below)
+intact, because the invariants live IN those modules (the AND-gate in `reduce.py`, the
+grounding lock in `jury.py`, the NLI gate in `synthesize.py`) and this file never touches
+their logic, only their call-time parameters.
+
+THIS FILE DOES NOT BUILD THE CONTROLLER LOOP. It builds the tool belt + the per-run session
+state (`AgentCtx`) the belt operates on. A caller constructs one `AgentCtx`, calls
+`register_all(ctx)`, and then drives `agentloop.loop.run(...)` with
+`tool_names=list(TOOL_NAMES)` — exactly the `agentloop/tools_kg.py` pattern, generalized to
+wrap in-process read-path stages instead of RPC-ing a worker.
+
+RESEARCH LAW HONORED HERE (12-agent research pass, see the build spec)
+  R1  tool count <= 12 — this belt is exactly 11.
+  R2  discrete tiers only — see tiers.py; no raw numeric knob is ever a tool parameter.
+  R3  plan-first — tool #1 (investigation_plan) is pure bookkeeping the controller prompt is
+      expected to call before the first retrieval tool; nothing here forces it (that is a
+      controller-prompt concern), but the tool exists and records the plan into ctx.plan.
+  R5  novelty guard — search_kg and expand_graph track the UNION of every candidate id
+      returned so far this run (`ctx._seen_ids`) and say so PLAINLY when a call returns
+      <15% new ids, instead of silently truncating or letting the model loop forever.
+  R6  judge correlation — STRICTNESS never auto-increases jury votes (see tiers.py).
+
+THE INVARIANTS THIS FILE MUST NEVER VIOLATE (I1-I11)
+  I1  reduce.py's AND-gate (ml>=floor AND consensus AND verbatim span) stays a hard AND.
+      `judge_evidence` only ever moves the ml_floor/consensus THRESHOLDS (via tiers.py's
+      hard-clamped tiers), never the gate's boolean structure, and never touches the
+      grounding-lock leg at all.
+  I2  the grounding lock is CODE-side (jury.py `_grounded`, a verbatim-substring re-check).
+      Nothing here re-implements or bypasses it — verify_claim exposes a SEPARATE, equally
+      code-side NLI check (`verifier.entailment_scores`), never an LLM self-report.
+  I3  ml_score is `score.score_nodes` — deterministic numpy cosine. Never replaced by a
+      model-produced float.
+  I4  temp=0 + fixed seed on every stage except final synthesis prose — enforced INSIDE the
+      wrapped modules (llm.py's `_body`); `hypothesize` additionally passes a live KG
+      signature as `cache_sig` so repeated calls on unchanged data are reproducible (§0l).
+  I5  causality is never stored — `finish_investigation` runs the locked kernel
+      (investigate -> debate -> synthesize) at CALL TIME and returns a `causal_status`
+      derived by `synthesize.py`'s NLI-checked causal-evidence gate; nothing here persists a
+      causal claim as a fact.
+  I6  confidence is the structural ceiling `synthesize.py` computes from evidence shape,
+      never a model self-report — `finish_investigation`'s `confidence_reason` argument is
+      recorded as a HINT ONLY (`confidence_reason_hint` on the result) and never overrides
+      `synth["confidence"]`.
+  I7  0 grounded survivors -> `finish_investigation` returns the honest no-data result
+      (`causal_status: "no_data"`) instead of fabricating an answer.
+  I8  every retrieval/judge/synth call checks `llm.HaltError` via `llm._check_deadline()`
+      first and returns an honest `[TOOL ERROR]` instead of running past budget.
+  I9  every DB access resolves through `AgentCtx`'s `KGStore`, itself resolved from
+      `BRAIN_DB` (`kgstore.get_store(db)` — see kgstore.py's own docstring); this file never
+      opens a bare/global connection.
+  I10 `finish_investigation`'s `citations` argument is filtered to a CLOSED VOCABULARY (the
+      union of every node id this run has actually seen: survivors + PPR/search candidates)
+      — any id the model invents is silently stripped, never surfaced as a citation.
+  I11 `finish_investigation` builds the full result dict and (when the controller supplied
+      `ctx.emit`) emits it as an `answer_ready`-shaped event BEFORE returning — so a
+      controller that runs an optional tail (metric derivation, viz) afterward can never
+      lose an already-finished answer to a tail failure.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import threading
+import time
+
+from ... import config
+from ... import verifier
+from .. import scope as scope_mod
+from .. import jury as jury_mod
+from .. import reduce as reduce_mod
+from .. import bound as bound_mod
+from .. import score as score_mod
+from .. import investigate as investigate_mod
+from .. import debate as debate_mod
+from .. import synthesize as synthesize_mod
+from .. import tools as legacy_tools          # brain/read/tools.py — timeline()/find_path()/...
+from .. import llm as llm_mod                 # set_deadline / _check_deadline / HaltError
+from .. import embed_client
+from .. import evidence_tools
+from . import kgstore, lazykg, tiers, causal
+
+TOOL_NAMES = (
+    "investigation_plan", "scope_topics", "search_kg", "expand_graph", "read_records",
+    "judge_evidence", "timeline", "count_events", "hypothesize", "verify_claim",
+    "finish_investigation",
+)
+assert len(TOOL_NAMES) == 11, "the belt is spec'd at exactly 11 tools (R1)"
+
+_READ_RECORDS_CAP = 25          # token-discipline: max records materialised per read_records call
+_SEARCH_SHOW_CAP = 40           # max candidates rendered in a search_kg/expand_graph result string
+_NOVELTY_FLOOR = 0.15           # R5: below this new-id fraction, say so plainly
+_JUDGE_NODES_CAP = int(os.environ.get("AGENTIC_JUDGE_NODES_CAP", "40"))   # task 3b: pre-rank+cap
+                                                                          # a single judge_evidence call
+
+_CFG_LOCK = threading.RLock()
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# Session state — ONE instance per investigation run, shared by every registered tool.
+# ─────────────────────────────────────────────────────────────────────────────────────────
+class AgentCtx:
+    """Mutable session state for one agentic investigation, threaded through all 11 tools.
+
+    Construct ONE per run, call `register_all(ctx)`, then drive
+    `agentloop.loop.run(spec, msgs, tool_names=list(TOOL_NAMES), ...)`.
+
+    `db` — the workspace KG database name. Left `None` to resolve from `BRAIN_DB` (I9); pass
+    an explicit name only when the caller has already resolved the active workspace itself
+    (e.g. from `auth.context.active_kg_db()`), matching the pattern every other read-path
+    entrypoint (`investigate_all.py`, `kg_worker.py`) uses.
+
+    `emit` — optional `callable(event_dict)`. Every tool that yields a `{"type":"stage",...}`
+    passthrough dict (the agentloop-timeline shape) ALSO best-effort mirrors it through
+    `ctx.emit`, unchanged. This lets a controller bridge the SAME stage cards into a
+    top-level NDJSON stream (the `em.stage(...)` contract described in the build spec)
+    without this file needing to know anything about that stream's transport. Never raises —
+    a broken `emit` can never break a tool call.
+    """
+
+    def __init__(self, db=None, query="", emit=None):
+        self.store = kgstore.get_store(db)
+        self.kg = lazykg.LazyKG(self.store)
+        self.query = query
+        self.query_emb = None
+        self.scope = None                 # scope.scope() output, set by scope_topics
+        self.hypotheses = []              # [{"id": "H1", "text": "..."}], set by hypothesize
+        self.candidates = {}              # node_id -> {"source": tool, "score": float}
+        self.survivors = []               # accumulated judge_evidence survivors (merged by id)
+        self.plan = {"steps": [], "rationale": ""}
+        self.budget = {"calls": 0, "started_at": time.time(), "history": []}
+        self.emit = emit if callable(emit) else None
+        self.kg_signature = self.store.signature()
+        self.final_result = None          # set by finish_investigation
+        self._seen_ids = set()            # R5 novelty guard: union of every candidate id seen
+        self.onset = None                 # causal.detect_onset(...) receipt, set by `timeline`
+        self.ranked_causes = []           # causal.rank_candidate_causes(...) output, set by `hypothesize`
+        self._join_health_cache = None    # task 2: computed at most once per run (see _join_health)
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# small shared helpers
+# ─────────────────────────────────────────────────────────────────────────────────────────
+@contextlib.contextmanager
+def _config_override(**kv):
+    """Temporarily override `brain.config` module attributes for the duration of ONE legacy-
+    stage call, then restore them exactly.
+
+    WHY THIS EXISTS: `scope.py` and `reduce.py` read several retrieval/gate knobs straight
+    off the `config` MODULE at call time (not as function parameters) — this is the actual
+    mechanism through which `tiers.py`'s discrete tiers take effect. Locked (RLock) so two
+    overlapping tool calls can never interleave and observe each other's temporary value;
+    an agentic run is effectively sequential (the controller awaits each tool result before
+    choosing the next), but this makes that an enforced invariant, not an assumption."""
+    with _CFG_LOCK:
+        old = {}
+        for k, v in kv.items():
+            old[k] = getattr(config, k)
+            setattr(config, k, v)
+        try:
+            yield
+        finally:
+            for k, v in old.items():
+                setattr(config, k, v)
+
+
+def _stage(ctx, stage, title, icon, status="done", cot="", detail=None, **extra):
+    """Build the `{"type":"stage",...}` passthrough dict every handler yields (matches the
+    `em.stage(...)` shape described in the build spec) and best-effort mirror it to
+    `ctx.emit`. Returned dict is what the handler itself yields into the agentloop timeline."""
+    d = {"type": "stage", "stage": stage, "title": title, "icon": icon, "status": status,
+         "cot": cot, "detail": detail or {}, "t": time.time(), **extra}
+    if callable(ctx.emit):
+        try:
+            ctx.emit(dict(d))
+        except Exception:
+            pass
+    return d
+
+
+def _bump(ctx, tool):
+    ctx.budget["calls"] += 1
+    ctx.budget["history"].append({"tool": tool, "t": time.time()})
+
+
+def _deadline_error():
+    """None if there's runway; else an honest [TOOL ERROR] string (I8)."""
+    try:
+        llm_mod._check_deadline()
+        return None
+    except llm_mod.HaltError as e:
+        return f"[TOOL ERROR] investigation wall-clock budget exceeded: {e}"
+    except Exception as e:                                        # never let a stray error hide the halt
+        return f"[TOOL ERROR] deadline check failed: {type(e).__name__}: {e}"
+
+
+def _novelty_note(ctx, ids):
+    """R5 NOVELTY GUARD. Marks `ids` seen, returns (new_count, plain-text note-or-empty-string).
+    Only fires once at least one prior call has actually seeded `_seen_ids` — a run's FIRST
+    retrieval call is never flagged as "not novel" against nothing."""
+    had_prior = bool(ctx._seen_ids)
+    new_ids = [n for n in ids if n not in ctx._seen_ids]
+    frac_new = (len(new_ids) / len(ids)) if ids else 1.0
+    ctx._seen_ids.update(ids)
+    note = ""
+    if had_prior and ids and frac_new < _NOVELTY_FLOOR:
+        note = (f"\nNOTE — low novelty: only {len(new_ids)}/{len(ids)} results are new versus "
+                f"everything retrieved so far this run. Widen differently (a different query, "
+                f"mode, node_type, or seed set) or move on instead of repeating this call.")
+    return len(new_ids), note
+
+
+def _rrf_fuse(rank_lists, k=60):
+    """Reciprocal Rank Fusion over 2+ ranked [(id, score)] lists -> [(id, fused_score)] desc."""
+    scores = {}
+    for lst in rank_lists:
+        for rank, (nid, _val) in enumerate(lst):
+            scores[nid] = scores.get(nid, 0.0) + 1.0 / (k + rank + 1)
+    return sorted(scores.items(), key=lambda x: -x[1])
+
+
+def _merge_survivors(existing, new):
+    """Union by node id, keeping the higher ml_score copy — lets judge_evidence be called
+    more than once (e.g. widening) without losing earlier grounded survivors."""
+    by_id = {s["id"]: s for s in existing}
+    for s in new:
+        prev = by_id.get(s["id"])
+        if prev is None or float(s.get("ml_score", 0.0)) > float(prev.get("ml_score", 0.0)):
+            by_id[s["id"]] = s
+    return sorted(by_id.values(), key=lambda r: -float(r.get("ml_score", 0.0)))
+
+
+def _tally_survivors(survivors, hyps):
+    """Hypothesis scoreboard (Sigma confirm - Sigma refute), mirroring `reduce._tally` — kept
+    as a small local duplicate (pure arithmetic, no invariant lives here) rather than reaching
+    into that module's underscored helper from another module."""
+    t = {h["id"]: {"text": h.get("text", ""), "confirm": 0, "refute": 0, "score": 0} for h in hyps}
+    for s in survivors:
+        for hid, c in (s.get("stance_counts") or {}).items():
+            if hid in t:
+                t[hid]["confirm"] += c.get("confirm", 0)
+                t[hid]["refute"] += c.get("refute", 0)
+    for hid in t:
+        t[hid]["score"] = t[hid]["confirm"] - t[hid]["refute"]
+    return t
+
+
+def _resolve_hyps(item_list, ctx):
+    """Each item is either a KNOWN hypothesis id (e.g. "H1", from a prior `hypothesize` call —
+    its real text + id are reused so F#/E# evidence_for refs stay stable) or raw new text (gets
+    a fresh id). Dedup by id, order preserved."""
+    by_id = {h["id"]: h for h in (ctx.hypotheses or [])}
+    out, seen = [], set()
+    for i, item in enumerate(item_list):
+        text = str(item).strip()
+        h = by_id.get(text) or {"id": f"H{i + 1}", "text": text}
+        if h["id"] in seen:
+            continue
+        seen.add(h["id"])
+        out.append(h)
+    return out
+
+
+def _join_health(ctx):
+    """Task 2 — `ctx.kg.signal_join_health()`, computed at most once per run and cached on ctx.
+    Only caches a result once the sample actually contains hydrated signal nodes (`sampled>0`);
+    before that the check has nothing to say yet (no signal node has been hydrated), so it is
+    left uncached and re-tried cheaply on the next call instead of freezing a premature
+    'no signal nodes hydrated yet' verdict for the rest of the run."""
+    if ctx._join_health_cache is not None:
+        return ctx._join_health_cache
+    try:
+        h = ctx.kg.signal_join_health()
+    except Exception as e:                                        # noqa: BLE001
+        h = {"joined": 0, "sampled": 0, "healthy": None,
+             "note": f"join-health check failed: {type(e).__name__}: {e}"}
+    if h.get("sampled"):
+        ctx._join_health_cache = h
+    return h
+
+
+def _json_safe_onset(res):
+    """`causal.detect_onset(...)`'s `onset` field is a real datetime — make a JSON-safe copy
+    (ISO string) for embedding as a stage-card receipt; `ctx.onset` itself keeps the original."""
+    if not res:
+        return res
+    out = dict(res)
+    onset = out.get("onset")
+    if hasattr(onset, "isoformat"):
+        out["onset"] = onset.isoformat()
+    return out
+
+
+_CAUSE_LABEL_RX = re.compile(
+    r"(deploy(ed|ment)?|releas(e|ed)?|commit(ted)?|merge[sd]?|rollout|rollback|hotfix|"
+    r"patch(ed)?|shipped|migrat(ed|ion)|config\s*change|\bversion\b|\bv\d+\.\d+)",
+    re.I,
+)
+_SHA_LABEL_RX = re.compile(r"\b[0-9a-f]{7,40}\b", re.I)
+
+
+def _looks_cause_like(row):
+    """Task 1b's candidate filter — deterministic (entity_type + regex over an already-fetched
+    node row), never model-chosen. `rank_candidate_causes` still requires a grounded signal
+    (reference/shared-entity/rate-test/temporal) to keep a hit, so casting a slightly wide net
+    here is safe: it only WIDENS what gets a chance to be ranked, never asserts causality."""
+    row = row or {}
+    if row.get("node_type") == "entity" and str(row.get("entity_type") or "").lower() == "version":
+        return True
+    label = str(row.get("label") or "")
+    if _CAUSE_LABEL_RX.search(label):
+        return True
+    if _SHA_LABEL_RX.search(label) and re.search("[a-f]", label, re.I):
+        return True
+    return False
+
+
+def _gather_cause_candidates(ctx, cap=60, fetch_cap=400):
+    """Task 1b — grounded candidate CAUSES from everything this run has already retrieved
+    (ctx.candidates ∪ ctx.survivors): release/deploy/version/commit-ish nodes. The filter is
+    pure regex/entity_type over already-known node rows (deterministic, no LLM, no new
+    retrieval); only the filtered slice gets hydrated for text/entities/timestamp, so this stays
+    cheap even against a large candidate pool."""
+    pool_ids = list(dict.fromkeys(
+        [nid for nid, _ in sorted(ctx.candidates.items(), key=lambda kv: -float(kv[1].get("score", 0.0)))]
+        + [s["id"] for s in ctx.survivors]
+    ))[:fetch_cap]
+    if not pool_ids:
+        return []
+    try:
+        rows = ctx.store.fetch_nodes(pool_ids)
+    except Exception:                                             # noqa: BLE001
+        rows = [{} for _ in pool_ids]
+    hit_ids = [nid for nid, row in zip(pool_ids, rows) if _looks_cause_like(row)][:cap]
+    if not hit_ids:
+        return []
+    try:
+        ctx.kg.hydrate(hit_ids, with_edges=True, with_facts=True)
+    except Exception:                                              # noqa: BLE001
+        pass
+    out = []
+    for nid in hit_ids:
+        n = ctx.kg.get(nid) or {}
+        label = ctx.kg.label(nid)
+        ents = {label} if n.get("node_type") == "entity" else set()
+        try:
+            for nbr, _e in list(ctx.kg.neighbors(nid))[:15]:
+                nb = ctx.kg.get(nbr)
+                if nb and nb.get("node_type") == "entity":
+                    ents.add(ctx.kg.label(nbr))
+        except Exception:                                          # noqa: BLE001
+            pass
+        try:
+            ts = ctx.kg.signal_timestamp(nid)
+        except Exception:                                          # noqa: BLE001
+            ts = None
+        out.append({
+            "id": nid, "label": label, "text": ctx.kg.node_text(nid, max_chars=500),
+            "entities": [e for e in ents if e][:10], "timestamp": ts,
+            "kind": n.get("entity_type") or n.get("integration") or n.get("node_type") or "node",
+        })
+    return out
+
+
+def _effect_entities(ctx):
+    """Resolved entity labels on the EFFECT side — scope anchors + entities linked to accumulated
+    survivors — grounding `rank_candidate_causes`'s SHARED_ENTITY leg."""
+    labels = set()
+    for e in (ctx.scope or {}).get("anchors", {}).get("entities", []):
+        if e.get("label"):
+            labels.add(e["label"])
+    for s in ctx.survivors:
+        try:
+            for nbr, _e in list(ctx.kg.neighbors(s["id"]))[:15]:
+                nb = ctx.kg.get(nbr)
+                if nb and nb.get("node_type") == "entity":
+                    labels.add(ctx.kg.label(nbr))
+        except Exception:                                          # noqa: BLE001
+            pass
+    return sorted(labels)
+
+
+_TOKEN_RX = re.compile(r"[a-zA-Z0-9_.\-]{2,}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+# the 11 tools
+# ─────────────────────────────────────────────────────────────────────────────────────────
+def _normalize_vote(v, hyp_ids):
+    """Repair a juror vote whose JSON SHAPE drifted, without loosening any gate.
+
+    MEASURED on the live jury (ministral-3b-2512, json_mode, 1 hypothesis): the model routinely
+    nests the span INSIDE `stance` instead of emitting it at the top level —
+
+        {"relevant": true, "stance": {"H1": "neutral", "evidence_span": ""}}
+        {"relevant": true, "stance": {"H1": {"stance": "neutral", "evidence_span": "..."}}}
+
+    `jury._aggregate` reads `v["evidence_span"]` at the TOP level, so it saw "" for every vote →
+    `_grounded()` False → the grounding lock rewrote every stance to neutral → consensus 0.0 →
+    the AND-gate dropped 60/60 candidates and the run reported "no grounded evidence" on a corpus
+    that plainly contained the answer.
+
+    This ONLY re-homes fields the model already produced (it never invents a span, never upgrades
+    a stance, never bypasses `_grounded`): the verbatim-substring grounding lock (I2) and the hard
+    AND-gate (I1) still run afterwards, unchanged, inside the legacy `_aggregate`.
+    """
+    if not isinstance(v, dict):
+        return v
+    out = dict(v)
+    st = out.get("stance")
+    span = str(out.get("evidence_span") or "").strip()
+    if isinstance(st, dict):
+        flat = {}
+        for k, val in st.items():
+            if isinstance(val, dict):                      # {"H1": {"stance":..,"evidence_span":..}}
+                if not span:
+                    span = str(val.get("evidence_span") or "").strip()
+                flat[k] = val.get("stance") or val.get("verdict") or "neutral"
+            elif k in ("evidence_span", "span", "quote"):   # span smuggled in as a stance key
+                if not span:
+                    span = str(val or "").strip()
+            else:
+                flat[k] = val
+        out["stance"] = {h: flat.get(h, "neutral") for h in hyp_ids}
+    for alt in ("span", "quote", "evidence", "evidence_quote"):
+        if not span:
+            span = str(out.get(alt) or "").strip()
+    out["evidence_span"] = span
+    return out
+
+
+def _judge_normalized(kg, node_ids, question, hypotheses, votes=None):
+    """`jury.judge` with the shape repair above applied between the LLM call and aggregation.
+
+    Deliberately reuses `jury.build_user`, `llm.judge_batch` and `jury._aggregate` verbatim so the
+    prompt, the grounding lock and the consensus math stay byte-identical to the legacy path — the
+    ONLY difference is that a mis-shaped-but-valid vote is no longer silently read as ungrounded.
+    """
+    hyp_ids = [h["id"] for h in hypotheses]
+    texts = [kg.node_text(nid) for nid in node_ids]
+    prompts = [jury_mod.build_user(kg, nid, question, hypotheses) for nid in node_ids]
+    batched = llm_mod.judge_batch(prompts, model=config.JURY_MODEL,
+                                  votes=votes or config.JURY_VOTES,
+                                  system=jury_mod._SYSTEM, json_mode=True, max_tokens=280)
+    return [jury_mod._aggregate(node_ids[i],
+                                texts[i],
+                                [_normalize_vote(v, hyp_ids) for v in batched[i]],
+                                hyp_ids)
+            for i in range(len(node_ids))]
+
+
+def register_all(ctx):
+    """Register all 11 tools, bound (via closure) to ONE `AgentCtx`. Call once per run."""
+
+    # ── 1. investigation_plan ──────────────────────────────────────────────────────────
+    def _h_investigation_plan(args, trace):
+        _bump(ctx, "investigation_plan")
+        steps = [str(s).strip() for s in (args.get("steps") or []) if str(s).strip()][:8]
+        rationale = str(args.get("rationale") or "").strip()[:600]
+        yield {"type": "step", "step": {"kind": "list", "title": "Recording investigation plan",
+                                        "detail": f"{len(steps)} step(s)"}}
+        if not steps:
+            yield ("__result__", "[TOOL ERROR] investigation_plan requires at least one step.")
+            return
+        ctx.plan = {"steps": steps, "rationale": rationale}
+        yield _stage(ctx, "investigation_plan", "Investigation plan", "list", "done",
+                     cot=f"Recorded a {len(steps)}-step plan." + (f" {rationale}" if rationale else ""),
+                     detail={"steps": steps, "rationale": rationale})
+        yield ("__result__", "Plan recorded:\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)))
+
+    # ── 2. scope_topics ─────────────────────────────────────────────────────────────────
+    def _h_scope_topics(args, trace):
+        _bump(ctx, "scope_topics")
+        query = str(args.get("query") or ctx.query or "").strip()
+        tier_name = args.get("breadth")
+        breadth = tiers.resolve("breadth", tier_name)
+        yield {"type": "step", "step": {"kind": "funnel", "title": "Scoping topics",
+                                        "detail": f"breadth={tier_name or 'normal'}"}}
+        if not query:
+            yield ("__result__", "[TOOL ERROR] scope_topics requires a query.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            with _config_override(SCOPE_TOP_TOPICS=breadth["top_topics"],
+                                   SCOPE_TOP_ANCHORS=breadth["top_anchors"],
+                                   SCOPE_MIN_TOPIC_COSINE=breadth["topic_floor"]):
+                sc = scope_mod.scope(ctx.kg, query)
+        except llm_mod.HaltError as e:
+            yield ("__result__", f"[TOOL ERROR] {e}")
+            return
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] scope_topics failed: {type(e).__name__}: {e}")
+            return
+        ctx.scope = sc
+        ctx.query_emb = sc.get("query_emb")
+        ctx.kg.query_vec = ctx.query_emb
+        new_ids = ({t["id"] for t in sc.get("topics", [])}
+                   | {e["id"] for e in sc["anchors"]["entities"]}
+                   | {s["id"] for s in sc["anchors"]["signals"]})
+        _n, _note = _novelty_note(ctx, sorted(new_ids))
+        topic_lines = [f"{t['id']} \"{t['label']}\" cos={t['cosine']}" for t in sc.get("topics", [])][:8]
+        anchor_lines = [f"{e['id']} \"{e['label']}\"" for e in sc["anchors"]["entities"]][:8]
+        detail = {"breadth": tier_name or "normal", "topics": len(sc.get("topics", [])),
+                  "scope_signals": len(sc.get("scope_signal_ids") or []),
+                  "anchor_entities": len(sc["anchors"]["entities"]),
+                  "anchor_signals": len(sc["anchors"]["signals"])}
+        yield _stage(ctx, "scope_topics", "Scoped topics", "funnel", "done",
+                    cot=f"Entered {len(sc.get('topics', []))} topic(s) covering "
+                        f"{len(sc.get('scope_signal_ids') or [])} in-scope signal(s).", detail=detail)
+        result = (f"Entered {len(sc.get('topics', []))} topic(s) (breadth={tier_name or 'normal'}), "
+                  f"scope={len(sc.get('scope_signal_ids') or [])} signals, "
+                  f"{len(sc['anchors']['entities'])} anchor entities, "
+                  f"{len(sc['anchors']['signals'])} anchor signals.\n"
+                  "Topics: " + ("; ".join(topic_lines) or "(none above floor)") + "\n"
+                  "Anchor entities: " + ("; ".join(anchor_lines) or "(none)"))
+        yield ("__result__", (result + _note)[:3000])
+
+    # ── 3. search_kg ────────────────────────────────────────────────────────────────────
+    _NODE_TYPE_MAP = {"topic": ("topic", "umbrella")}
+
+    def _h_search_kg(args, trace):
+        _bump(ctx, "search_kg")
+        query = str(args.get("query") or "").strip()
+        mode = str(args.get("mode") or "hybrid").strip().lower()
+        if mode not in ("semantic", "lexical", "hybrid"):
+            mode = "hybrid"
+        tier_name = args.get("breadth")
+        breadth = tiers.resolve("breadth", tier_name)
+        nt_arg = args.get("node_type")
+        node_type = None if not nt_arg or nt_arg == "any" else _NODE_TYPE_MAP.get(nt_arg, nt_arg)
+        integrations = [str(x) for x in (args.get("integrations") or []) if x] or None
+        yield {"type": "step", "step": {"kind": "search", "title": "Searching knowledge graph",
+                                        "detail": f"{mode} · breadth={tier_name or 'normal'}"}}
+        if not query:
+            yield ("__result__", "[TOOL ERROR] search_kg requires a query.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            qvec = embed_client.embed([query])[0]
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] embedding failed: {type(e).__name__}: {e}")
+            return
+        k = breadth["top_k"]
+        try:
+            sem = (ctx.store.semantic(qvec, k=k, node_type=node_type, integrations=integrations)
+                   if mode in ("semantic", "hybrid") else [])
+            lex = (ctx.store.lexical(_TOKEN_RX.findall(query)[:6], k=k, node_type=node_type,
+                                      integrations=integrations)
+                   if mode in ("lexical", "hybrid") else [])
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] search_kg failed: {type(e).__name__}: {e}")
+            return
+        fused = _rrf_fuse([sem, lex])[:k] if mode == "hybrid" else (sem if mode == "semantic" else lex)
+        ids = [nid for nid, _ in fused]
+        for nid, sc in fused:
+            ctx.candidates[nid] = {"source": mode, "score": float(sc)}
+        new_n, note = _novelty_note(ctx, ids)
+        cap = min(len(ids), _SEARCH_SHOW_CAP)
+        try:
+            rows = ctx.store.fetch_nodes(ids[:cap])
+        except Exception:
+            rows = [{} for _ in ids[:cap]]
+        score_of = dict(fused)
+        lines = []
+        for nid, row in zip(ids[:cap], rows):
+            row = row or {}
+            nt = row.get("node_type") or "?"
+            integ = row.get("integration") or ""
+            lab = str(row.get("label") or nid)[:110]
+            lines.append(f"{nid} [{nt}{'/' + integ if integ else ''}] score={score_of.get(nid, 0.0):.3f} — {lab}")
+        detail = {"mode": mode, "breadth": tier_name or "normal", "returned": len(ids),
+                  "shown": cap, "new_ids": new_n}
+        yield _stage(ctx, "search_kg", f"Searched KG ({mode})", "search", "done",
+                    cot=f"{mode} search for '{query[:60]}' returned {len(ids)} candidate(s), "
+                        f"{new_n} new.", detail=detail)
+        result = (f"{len(ids)} candidate(s) found ({mode}, breadth={tier_name or 'normal'}), "
+                  f"showing top {cap}:\n" + ("\n".join(lines) or "(none)"))
+        yield ("__result__", (result + note)[:4000])
+
+    # ── 4. expand_graph ─────────────────────────────────────────────────────────────────
+    def _h_expand_graph(args, trace):
+        _bump(ctx, "expand_graph")
+        seeds = [str(s) for s in (args.get("seed_ids") or []) if s]
+        tier_name = args.get("depth")
+        depth = tiers.resolve("depth", tier_name)
+        edge_types = [str(x) for x in (args.get("edge_types") or []) if x] or None
+        yield {"type": "step", "step": {"kind": "graph", "title": "Expanding graph",
+                                        "detail": f"{len(seeds)} seed(s) · depth={tier_name or '2'}"}}
+        if not seeds:
+            yield ("__result__", "[TOOL ERROR] expand_graph requires seed_ids.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            if edge_types:
+                # KGStore.ppr() (the EXACT, default algorithm) has no edge-type filter — an
+                # edge_types request is honored via the local-push variant instead. Said
+                # plainly in the result so the model knows which algorithm actually ran.
+                ranked = ctx.store.local_ppr(seeds, alpha=depth["alpha"], top_n=depth["top_n"],
+                                             edge_types=edge_types)
+                algo = "local_ppr (edge_types filter requested)"
+            else:
+                ranked = ctx.store.ppr(seeds, alpha=depth["alpha"], top_n=depth["top_n"])
+                algo = "ppr (exact)"
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] expand_graph failed: {type(e).__name__}: {e}")
+            return
+        ids = [nid for nid, _ in ranked]
+        for nid, mass in ranked:
+            ctx.candidates[nid] = {"source": "ppr", "score": float(mass)}
+        new_n, note = _novelty_note(ctx, ids)
+        cap = min(len(ids), _SEARCH_SHOW_CAP)
+        try:
+            rows = ctx.store.fetch_nodes(ids[:cap])
+        except Exception:
+            rows = [{} for _ in ids[:cap]]
+        lines = [f"{nid} [{(row or {}).get('node_type', '?')}] mass={mass:.5f} — "
+                 f"{str((row or {}).get('label') or nid)[:110]}"
+                 for (nid, mass), row in zip(ranked[:cap], rows)]
+        detail = {"depth": tier_name or "2", "algo": algo, "seeds": len(seeds),
+                  "returned": len(ids), "new_ids": new_n}
+        yield _stage(ctx, "expand_graph", "Expanded graph", "graph", "done",
+                    cot=f"{algo} from {len(seeds)} seed(s) surfaced {len(ids)} node(s), "
+                        f"{new_n} new.", detail=detail)
+        result = (f"{algo} from {len(seeds)} seed(s) (depth={tier_name or '2'}) surfaced "
+                  f"{len(ids)} node(s), showing top {cap} by mass:\n" + ("\n".join(lines) or "(none)"))
+        yield ("__result__", (result + note)[:4000])
+
+    # ── 5. read_records ─────────────────────────────────────────────────────────────────
+    def _h_read_records(args, trace):
+        _bump(ctx, "read_records")
+        ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        full = bool(args.get("full"))
+        capped = ids[:_READ_RECORDS_CAP]
+        dropped = max(0, len(ids) - len(capped))
+        yield {"type": "step", "step": {"kind": "doc", "title": "Reading records",
+                                        "detail": f"{len(capped)} record(s)"
+                                                  + (f" (+{dropped} dropped, cap {_READ_RECORDS_CAP})"
+                                                     if dropped else "")}}
+        if not capped:
+            yield ("__result__", "[TOOL ERROR] read_records requires node_ids.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            ctx.kg.hydrate(capped, with_edges=True, with_facts=True)
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] read_records failed: {type(e).__name__}: {e}")
+            return
+        max_chars = None if full else 700
+        lines = []
+        for nid in capped:
+            n = ctx.kg.get(nid) or {}
+            nt = n.get("node_type") or "?"
+            integ = n.get("integration")
+            txt = ctx.kg.node_text(nid, max_chars=max_chars)
+            lines.append(f"### {nid} [{nt}{'/' + integ if integ else ''}]\n{txt}")
+        over_note = (f"\n[capped: {dropped} of {len(ids)} requested id(s) were dropped — "
+                     f"read_records materialises at most {_READ_RECORDS_CAP} per call]"
+                     if dropped else "")
+        detail = {"requested": len(ids), "read": len(capped), "dropped": dropped, "full": full}
+        yield _stage(ctx, "read_records", "Read records", "doc", "done",
+                    cot=f"Materialised {'full' if full else 'truncated'} text for "
+                        f"{len(capped)} record(s).", detail=detail)
+        yield ("__result__", ("\n\n".join(lines) + over_note)[:8000])
+
+    # ── 6. judge_evidence ───────────────────────────────────────────────────────────────
+    def _h_judge_evidence(args, trace):
+        _bump(ctx, "judge_evidence")
+        ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        hyp_texts = [str(h).strip() for h in (args.get("hypotheses") or []) if str(h).strip()]
+        tier_name = args.get("strictness")
+        strictness = tiers.resolve("strictness", tier_name)
+        yield {"type": "step", "step": {"kind": "count", "title": "Judging evidence",
+                                        "detail": f"{len(ids)} node(s) · strictness={tier_name or 'normal'} "
+                                                  f"· EXPENSIVE: ~{len(ids)} juror LLM call(s)"}}
+        if not ids:
+            yield ("__result__", "[TOOL ERROR] judge_evidence requires node_ids.")
+            return
+        hyps = _resolve_hyps(hyp_texts, ctx) if hyp_texts else list(ctx.hypotheses or [])
+        if not hyps:
+            yield ("__result__", "[TOOL ERROR] no hypotheses — call hypothesize first or pass "
+                                 "`hypotheses`.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        ids = list(dict.fromkeys(ids))                              # dedup, preserve order
+        cap_note = ""
+        try:
+            qvec = ctx.query_emb if ctx.query_emb is not None else embed_client.embed([ctx.query or ""])[0]
+            # I3 — deterministic ml cosine, computed over the FULL requested set first (vector-
+            # only, no hydrate needed) so it can pre-rank BEFORE the expensive per-node judging
+            # (task 3b: never silently truncate — say so, and judge the BEST candidates, not
+            # just the first N the caller happened to list).
+            ml_scores_all = score_mod.score_nodes(ctx.query, qvec, ids, ctx.kg)
+            judge_ids = ids
+            if len(ids) > _JUDGE_NODES_CAP:
+                judge_ids = sorted(ids, key=lambda n: -float(ml_scores_all.get(n, 0.0)))[:_JUDGE_NODES_CAP]
+                cap_note = (f"\n[{len(ids)} node(s) were requested — pre-ranked by ml-score cosine "
+                            f"and judged only the top {_JUDGE_NODES_CAP}; "
+                            f"{len(ids) - len(judge_ids)} lower-ranked node(s) were NOT judged this "
+                            f"call. Call judge_evidence again with a narrower/different set to reach "
+                            f"them.]")
+            ml_scores = {n: ml_scores_all.get(n, 0.0) for n in judge_ids}
+            ctx.kg.hydrate(judge_ids, with_edges=True, with_facts=True)
+            jr = _judge_normalized(ctx.kg, judge_ids, ctx.query, hyps, votes=strictness["votes"])  # I2/I4
+            with _config_override(JURY_SCORE_FLOOR=strictness["ml_floor"],
+                                   JURY_CONSENSUS=strictness["consensus"]):
+                reduced = reduce_mod.reduce(jr, ml_scores, ctx.kg, hyps)             # I1 — hard AND-gate
+        except llm_mod.HaltError as e:
+            yield ("__result__", f"[TOOL ERROR] {e}")
+            return
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] judge_evidence failed: {type(e).__name__}: {e}")
+            return
+        new_survivors = reduced["survivors"]
+        ctx.survivors = _merge_survivors(ctx.survivors, new_survivors)
+        ctx.hypotheses = ctx.hypotheses or hyps
+        stats = reduced["stats"]
+        surv_ids = {s["id"] for s in new_survivors}
+        drop_lines = []
+        for r in jr:
+            if r["id"] in surv_ids:
+                continue
+            ml = float(ml_scores.get(r["id"], 0.0))
+            reason = ("ml_floor" if ml < strictness["ml_floor"]
+                      else "consensus" if r.get("consensus", 0.0) < strictness["consensus"]
+                      else "span" if not r.get("span_grounded") else "dedup")
+            drop_lines.append(f"{r['id']}: dropped ({reason}, ml={ml:.3f})")
+        surv_lines = [
+            f"{s['id']} ml={s['ml_score']:.3f} cons={s['consensus']:.2f} "
+            f"stance={ {k: v for k, v in (s.get('stance') or {}).items() if v != 'neutral'} } "
+            f"span=\"{(s.get('evidence_span') or '')[:80]}\""
+            for s in new_survivors[:30]
+        ]
+        detail = {"strictness": tier_name or "normal", "requested": len(ids), "judged": stats.get("judged"),
+                  "survivors_this_call": stats.get("survivors"),
+                  "survivors_total": len(ctx.survivors),
+                  "ml_floor": round(strictness["ml_floor"], 3),
+                  "consensus_needed": round(strictness["consensus"], 3),
+                  "capped": bool(cap_note)}
+        yield _stage(ctx, "judge_evidence", "Judged evidence", "count", "done",
+                    cot=f"{stats.get('judged')} node(s) judged, {stats.get('survivors')} survived "
+                        f"the ml-score AND consensus AND verbatim-span gate "
+                        f"({len(ctx.survivors)} total across this run)."
+                        + (" (pre-ranked + capped — see detail)" if cap_note else ""), detail=detail)
+        # task 3c — the model needs to KNOW the total and that judging more is the lever.
+        result = (f"Judged {stats.get('judged')} node(s) at strictness={tier_name or 'normal'} "
+                  f"(ml_floor>={strictness['ml_floor']:.2f}, consensus>={strictness['consensus']:.2f}). "
+                  f"{stats.get('survivors')} new survivor(s) "
+                  f"(of {stats.get('survivors_pre_dedup')} pre-dedup); {len(ctx.survivors)} total "
+                  f"survivor(s) across this run. If confidence still needs to be higher, judging MORE "
+                  f"node(s) (from search_kg/expand_graph) is the way to raise it — a survivor count "
+                  f"this low limits confidence downstream.\n"
+                  "Survivors:\n" + ("\n".join(surv_lines) or "(none)")
+                  + "\nDropped:\n" + ("\n".join(drop_lines[:20]) or "(none)")
+                  + cap_note)
+        yield ("__result__", result[:6500])
+
+    # ── 7. timeline ─────────────────────────────────────────────────────────────────────
+    def _h_timeline(args, trace):
+        _bump(ctx, "timeline")
+        ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        integrations = [str(x).lower() for x in (args.get("integrations") or []) if x] or None
+        bucket = str(args.get("bucket") or "day").strip().lower()
+        if bucket not in ("day", "week", "month"):
+            bucket = "day"
+        if not ids:
+            pool = [s["id"] for s in ctx.survivors]
+            if ctx.scope:
+                pool += list(ctx.scope.get("scope_signal_ids") or [])
+            ids = list(dict.fromkeys(pool))[:500]
+        yield {"type": "step", "step": {"kind": "list", "title": "Building timeline",
+                                        "detail": f"{len(ids)} node(s) · bucket={bucket}"}}
+        if not ids:
+            yield ("__result__", "[TOOL ERROR] no node_ids given and no survivors/scope yet — "
+                                 "call scope_topics or judge_evidence first, or pass node_ids.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            ctx.kg.hydrate(ids, with_edges=False, with_facts=False)
+            rows = legacy_tools.timeline(ctx.kg, ids, limit=500)
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] timeline failed: {type(e).__name__}: {e}")
+            return
+        if integrations:
+            rows = [r for r in rows if (r.get("integration") or "").lower() in integrations]
+        if not rows:
+            # task 2 — honest degradation: "no timestamped signals" is misleading when the real
+            # cause is a KG generation whose signal nodes don't join to signal_clean anymore.
+            health = _join_health(ctx)
+            note = (f" {health['note']}" if health.get("healthy") is False
+                    else " No node among these has a derivable event timestamp.")
+            yield _stage(ctx, "timeline", "Timeline", "list", "done",
+                        cot="No timestamped signals among the given nodes." + note,
+                        detail={"rows": 0, "join_health": health})
+            yield ("__result__", "No timestamped signals found among the given node(s)." + note)
+            return
+        fmt = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}[bucket]
+        buckets = {}
+        for r in rows:
+            key = r["ts"].strftime(fmt)
+            buckets[key] = buckets.get(key, 0) + 1
+        ordered = sorted(buckets.items())
+        counts = [c for _, c in ordered]
+        total_others = sum(counts)
+
+        def _mean_other(i):
+            n = max(1, len(counts) - 1)
+            return (total_others - counts[i]) / n
+
+        # deterministic, honest heuristic: a bucket is a "spike" when it has >=3 events AND
+        # more than 2x the mean of every OTHER bucket (never an LLM judgment call).
+        spikes = [b for i, (b, c) in enumerate(ordered) if c >= 3 and c > 2 * max(_mean_other(i), 0.5)]
+        lines = [f"{b}: {c}" + ("  <-- spike" if b in spikes else "") for b, c in ordered]
+        first, last = rows[0], rows[-1]
+
+        # task 1a — deterministic onset detection (exact conditional-binomial rate test),
+        # cached on ctx so `hypothesize`/`finish_investigation` can reuse it (I5: this is a
+        # query-time receipt over already-retrieved events, never a stored causal claim).
+        onset_res = causal.detect_onset([r["ts"] for r in rows])
+        onset_line = causal.summarize_onset(onset_res)
+        ctx.onset = onset_res
+
+        health = _join_health(ctx)
+        health_note = f" {health['note']}" if health.get("healthy") is False else ""
+
+        detail = {"bucket": bucket, "rows": len(rows), "buckets": len(ordered), "spikes": spikes,
+                  "first": first["iso"], "last": last["iso"], "onset": _json_safe_onset(onset_res),
+                  "join_health": health}
+        yield _stage(ctx, "timeline", f"Built timeline ({bucket})", "list", "done",
+                    cot=(f"{len(rows)} timestamped record(s) across {len(ordered)} {bucket}-bucket(s)"
+                         + (f"; spike(s) at {', '.join(spikes)}." if spikes else "; no clear spike.")
+                         + f" {onset_line}." + health_note),
+                    detail=detail)
+        result = (f"{len(rows)} timestamped record(s), {first['iso']} -> {last['iso']}. By {bucket}:\n"
+                  + "\n".join(lines) + f"\n\nOnset: {onset_line}" + health_note)
+        yield ("__result__", result[:4000])
+
+    # ── 8. count_events ──────────────────────────────────────────────────────────────────
+    def _h_count_events(args, trace):
+        _bump(ctx, "count_events")
+        filters = args.get("filters") or {}
+        group_by = args.get("group_by")
+        yield {"type": "step", "step": {"kind": "count", "title": "Counting events",
+                                        "detail": (f"grouped by {group_by}" if group_by
+                                                   else "exact count")}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            out = evidence_tools.breakdown(filters, by=group_by) if group_by else evidence_tools.count(filters)
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] count_events failed: {type(e).__name__}: {e}")
+            return
+        recipe = out.get("recipe") or {}
+        if group_by:
+            rows = out.get("rows") or []
+            cot = f"Grouped by {group_by}: {len(rows)} distinct value(s)."
+            result = (f"Breakdown by {group_by} (recipe: {recipe}):\n"
+                      + "\n".join(f"{v}: {c}" for v, c in rows)
+                      + (f"\n(+{out.get('other_values', 0)} more value(s), "
+                         f"{out.get('other_count', 0)} row(s) not shown)" if out.get("other_values") else "")
+                      + (f"\n[server-side scan capped at {config.EVIDENCE_SCAN_CAP} rows — the count "
+                         f"may be a floor, not exact]" if out.get("capped") else ""))
+            detail = {"group_by": group_by, "distinct_values": len(rows), "recipe": recipe}
+        else:
+            cot = f"Counted {out.get('value')} matching record(s) (server_side={out.get('server_side')})."
+            result = (f"Count = {out.get('value')} (recipe: {recipe}"
+                      + (", exact server-side count" if out.get("server_side")
+                         else ", row-side residual (time-range filter) — capped scan") + ")")
+            detail = {"value": out.get("value"), "server_side": out.get("server_side"), "recipe": recipe}
+        yield _stage(ctx, "count_events", "Counted events", "count", "done", cot=cot, detail=detail)
+        yield ("__result__", result[:3000])
+
+    # ── 9. hypothesize ──────────────────────────────────────────────────────────────────
+    _LENS_NOTE = {
+        "alternative": (" Focus on ALTERNATIVE explanations — genuinely different candidate "
+                        "causes, not a rewording of the most obvious one."),
+        "falsifier": (" Focus on hypotheses that, IF TRUE, would rule out or contradict the "
+                      "leading explanation already under consideration — what would falsify it?"),
+    }
+
+    def _h_hypothesize(args, trace):
+        _bump(ctx, "hypothesize")
+        focus = str(args.get("focus") or ctx.query or "").strip()
+        lens = str(args.get("lens") or "causal").strip().lower()
+        if lens not in ("causal", "alternative", "falsifier"):
+            lens = "causal"
+        n = args.get("n")
+        yield {"type": "step", "step": {"kind": "sparkle", "title": "Forming hypotheses",
+                                        "detail": f"lens={lens}"}}
+        if not focus:
+            yield ("__result__", "[TOOL ERROR] hypothesize requires a focus.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        topic_labels = [t.get("label", "") for t in (ctx.scope or {}).get("topics", [])]
+        anchor_labels = [e.get("label", "") for e in (ctx.scope or {}).get("anchors", {}).get("entities", [])]
+        q = focus + (_LENS_NOTE.get(lens, "") if lens != "causal" else "")
+        try:
+            # I4: cache_sig pins these to the CURRENT KG state — a re-run on unchanged data
+            # reproduces the identical hypothesis set (§0l), keeping downstream judge_evidence
+            # runs deterministic.
+            hyps = scope_mod.prelim_hypotheses(q, [], topic_labels, anchor_labels,
+                                               cache_sig=ctx.kg_signature, mode="causal")
+        except llm_mod.HaltError as e:
+            yield ("__result__", f"[TOOL ERROR] {e}")
+            return
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] hypothesize failed: {type(e).__name__}: {e}")
+            return
+        if isinstance(n, int) and n > 0:
+            hyps = hyps[:n]
+        ctx.hypotheses = hyps
+        lines = [f"{h['id']}: {h['text']}" for h in hyps]
+
+        # task 1b — deterministic candidate-CAUSE ranking over everything this run has already
+        # seen (I5: causality is never stored — this is a query-time receipt over already-
+        # retrieved nodes, recomputed fresh every call, not a persisted claim).
+        cause_block, cause_detail = "", {"cause_candidates_scanned": 0, "ranked_causes": 0}
+        try:
+            cand_pool = _gather_cause_candidates(ctx)
+            onset_dt = (ctx.onset or {}).get("onset")
+            ranked = causal.rank_candidate_causes(
+                cand_pool,
+                [ctx.kg.node_text(s["id"], max_chars=800) for s in ctx.survivors],
+                onset=onset_dt, effect_entities=_effect_entities(ctx))
+            ctx.ranked_causes = ranked
+            cause_detail = {"cause_candidates_scanned": len(cand_pool), "ranked_causes": len(ranked)}
+            if ranked:
+                top3 = ranked[:3]
+                cause_lines = [f"#{r['rank']} {r['id']} \"{r['label']}\" score={r['score']} "
+                               f"legs={r['grounded_legs']} :: "
+                               + "; ".join(f"{k}={v}" for k, v in r["signals"].items())
+                               for r in top3]
+                has_competitor, competing_note = causal.competing_paths(ranked)
+                cause_detail["competing"] = has_competitor
+                cause_block = ("\n\nCandidate causes (ranked, deterministic — grounded via literal "
+                               "reference / shared entity / rate test / temporal proximity; the true "
+                               "cause is more often in the top few than at rank 1 [GALA: Acc@1 42% vs "
+                               "Avg@5 77%], so weigh all shown, not just #1):\n" + "\n".join(cause_lines))
+                if has_competitor:
+                    cause_block += f"\n{competing_note}"
+            elif cand_pool:
+                cause_block = (f"\n\nScanned {len(cand_pool)} release/deploy/version/commit-ish "
+                               f"node(s) already retrieved, but none had a grounded link (literal "
+                               f"reference / shared entity / rate test / temporal proximity) to the "
+                               f"effect evidence yet — widen retrieval (search_kg/expand_graph) and/or "
+                               f"judge_evidence before relying on a cause ranking.")
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] candidate-cause ranking failed: {type(e).__name__}: {e}", flush=True)
+
+        detail = {"lens": lens, "count": len(hyps), "kg_signature": ctx.kg_signature, **cause_detail}
+        yield _stage(ctx, "hypothesize", "Formed hypotheses", "sparkle", "done",
+                    cot=(f"Formed {len(hyps)} {lens} hypothesis(es), cached on this KG state so a "
+                         f"re-run reproduces the same set."
+                         + (f" Ranked {cause_detail.get('ranked_causes', 0)} of "
+                            f"{cause_detail.get('cause_candidates_scanned', 0)} scanned candidate "
+                            f"cause(s)." if cause_detail.get("cause_candidates_scanned") else "")),
+                    detail=detail)
+        yield ("__result__", "Hypotheses (ids are stable refs — pass them to judge_evidence):\n"
+                             + "\n".join(lines) + cause_block)
+
+    # ── 10. verify_claim ─────────────────────────────────────────────────────────────────
+    def _h_verify_claim(args, trace):
+        _bump(ctx, "verify_claim")
+        claim = str(args.get("claim") or "").strip()
+        ids = [str(s) for s in (args.get("node_ids") or []) if s]
+        yield {"type": "step", "step": {"kind": "check", "title": "Verifying claim",
+                                        "detail": f"against {len(ids)} node(s)"}}
+        if not claim or not ids:
+            yield ("__result__", "[TOOL ERROR] verify_claim requires a claim and node_ids.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        try:
+            ctx.kg.hydrate(ids, with_edges=False, with_facts=True)
+            premises = [ctx.kg.node_text(nid, max_chars=1200) for nid in ids]
+            scores = verifier.entailment_scores([(p, claim) for p in premises])   # I2 — code-side NLI
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] verify_claim failed: {type(e).__name__}: {e}")
+            return
+        ranked = sorted(zip(ids, premises, scores), key=lambda r: -r[2])
+        best_id, best_premise, best_score = ranked[0]
+        entailed = best_score >= config.ANSWER_NLI_ENTAIL_MIN
+        lines = [f"{nid}: score={sc:.3f}" for nid, _p, sc in ranked[:10]]
+        detail = {"claim": claim[:300], "best_id": best_id, "best_score": round(float(best_score), 3),
+                  "entailed": bool(entailed), "threshold": config.ANSWER_NLI_ENTAIL_MIN}
+        yield _stage(ctx, "verify_claim", "Verified claim", "check", "done",
+                    cot=f"Best NLI entailment {best_score:.3f} from {best_id} "
+                        f"({'>=' if entailed else '<'} the {config.ANSWER_NLI_ENTAIL_MIN} threshold).",
+                    detail=detail)
+        result = (f'Claim: "{claim}"\n'
+                  f'Best support: {best_id} score={best_score:.3f} '
+                  f'({"ENTAILED" if entailed else "NOT entailed"} at threshold {config.ANSWER_NLI_ENTAIL_MIN})\n'
+                  f'best_span: "{best_premise[:220]}"\nAll scores:\n' + "\n".join(lines))
+        yield ("__result__", result[:3000])
+
+    # ── 11. finish_investigation ─────────────────────────────────────────────────────────
+    def _h_finish_investigation(args, trace):
+        _bump(ctx, "finish_investigation")
+        root_cause_hint = str(args.get("root_cause") or "").strip()
+        confidence_reason = str(args.get("confidence_reason") or "").strip()
+        citations_raw = [str(c).strip() for c in (args.get("citations") or []) if str(c).strip()]
+        yield {"type": "step", "step": {"kind": "sparkle", "title": "Finishing investigation",
+                                        "detail": "running the locked synthesis kernel"}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        # I10 — closed-vocabulary citation filter: only ids this run has ACTUALLY seen
+        # (survivors, PPR/search candidates) may be cited; anything the model invents is
+        # silently stripped, never surfaced.
+        known_ids = {s["id"] for s in ctx.survivors} | set(ctx.candidates) | set(ctx._seen_ids)
+        citations = [c for c in citations_raw if c in known_ids]
+
+        # RESCUE BEFORE I7 (measured need): on the first live end-to-end run the model went
+        # plan -> scope -> search -> read -> finish and NEVER called judge_evidence, so
+        # ctx.survivors was empty and the honest no-data exit fired on top of 400+ real
+        # candidates. That is an agent FLOW mistake being reported as an evidence FACT, which
+        # is its own kind of dishonesty. Prompting alone can't guarantee a tool call, so the
+        # kernel runs the gate itself.
+        #
+        # This does NOT weaken I7 or I1: survivors STILL only ever come out of the same
+        # score -> jury -> reduce AND-gate, at the DEFAULT (normal) strictness. If the gate
+        # still returns 0, the no-data exit below fires exactly as before.
+        if not ctx.survivors and ctx.candidates:
+            # task 3a — the single highest-leverage fix: rank the FULL candidate pool by the
+            # deterministic ml cosine FIRST (cheap, vector-only, no hydrate needed), THEN judge
+            # only the best `cap` of them — cheap-narrows/expensive-ranks, not "first N seen".
+            cap = int(os.environ.get("AGENTIC_AUTOJUDGE_MAX", "120"))
+            all_ids = [n for n in ctx.candidates if n]
+            hyps = list(ctx.hypotheses or [])
+            if all_ids and hyps:
+                strictness = tiers.resolve("strictness", None)      # default tier, never looser
+                try:
+                    qvec = (ctx.query_emb if ctx.query_emb is not None
+                            else embed_client.embed([ctx.query or ""])[0])
+                    ml_scores_all = score_mod.score_nodes(ctx.query, qvec, all_ids, ctx.kg)   # I3
+                except Exception as e:                             # noqa: BLE001
+                    print(f"[agentic] auto-judge pre-rank failed: {type(e).__name__}: {e}", flush=True)
+                    ml_scores_all = {}
+                pool = sorted(all_ids, key=lambda n: -float(ml_scores_all.get(n, 0.0)))[:cap]
+                yield {"type": "step", "step": {"kind": "count", "title": "Auto-judging evidence",
+                                                "detail": f"agent never gated — ranked {len(all_ids)} "
+                                                          f"candidate(s) by ml-score, judging the "
+                                                          f"best {len(pool)} before any no-data verdict"}}
+                try:
+                    ctx.kg.hydrate(pool, with_edges=True, with_facts=True)
+                    ml_scores = {n: ml_scores_all.get(n, 0.0) for n in pool}
+                    jr = _judge_normalized(ctx.kg, pool, ctx.query, hyps,
+                                        votes=strictness["votes"])                        # I2/I4
+                    with _config_override(JURY_SCORE_FLOOR=strictness["ml_floor"],
+                                          JURY_CONSENSUS=strictness["consensus"]):
+                        reduced = reduce_mod.reduce(jr, ml_scores, ctx.kg, hyps)          # I1
+                    ctx.survivors = _merge_survivors(ctx.survivors, reduced["survivors"])
+                    yield _stage(ctx, "judge_evidence", "Auto-judged evidence", "gavel", "done",
+                                cot=(f"The agent finished without gating, so the kernel ranked "
+                                     f"{len(all_ids)} candidate(s) by ml-score cosine and judged "
+                                     f"the best {len(pool)} at normal strictness: "
+                                     f"{len(ctx.survivors)} survivor(s)."),
+                                detail={"candidates_seen": len(all_ids), "judged": len(pool),
+                                        "survivors": len(ctx.survivors), "auto": True})
+                except llm_mod.HaltError:
+                    pass                                   # fall through to the honest exits
+                except Exception as e:                     # noqa: BLE001
+                    print(f"[agentic] auto-judge failed: {type(e).__name__}: {e}", flush=True)
+
+        if not ctx.survivors:
+            # I7 — NO-DATA EXIT: never fabricate an answer from zero grounded survivors.
+            result = {
+                "route": "agentic", "query": ctx.query,
+                "answer": "I have no grounded evidence for this question.",
+                "root_cause": None, "confidence": "low", "causal_status": "no_data",
+                "evidence_chain": [], "ruled_out": [], "counter_evidence": [],
+                "missing_data": "No node survived the evidence gate (judge_evidence found 0 survivors).",
+                "hypotheses": ctx.hypotheses, "primary": None, "timeline": [],
+                "stats": {"survivors": 0, "tool_calls": ctx.budget.get("calls", 0)}, "case_file": None,
+                "sub_questions": [], "topics": (ctx.scope or {}).get("topics", []),
+                "grounding": {"checked": 0, "entailed": 0, "pass_rate": None},
+                "plan": ctx.plan, "temporal_necessity": None,
+            }
+            ctx.final_result = result
+            yield _stage(ctx, "finish_investigation", "No grounded evidence", "sparkle", "done",
+                        cot="0 survivors — returning the honest no-data result (I7).",
+                        detail={"survivors": 0})
+            if callable(ctx.emit):
+                try:
+                    ctx.emit({"type": "answer_ready", "result": result})   # I11
+                except Exception:
+                    pass
+            yield ("__result__", "No grounded evidence — returned an honest no-data result.")
+            return
+
+        hyps = ctx.hypotheses or [{"id": "H1", "text": root_cause_hint or f"An explanation for: {ctx.query}"}]
+
+        # task 1c — temporal necessity of the LEADING ranked candidate cause vs the effect
+        # timeline, computed BEFORE synthesis and always attached (never hidden): a pre-dating
+        # effect event is decisive counter-evidence.
+        temporal_necessity_result = None
+        try:
+            lead = ctx.ranked_causes[0] if ctx.ranked_causes else None
+            onset_dt = (ctx.onset or {}).get("onset")
+            if lead is not None and onset_dt is not None:
+                cause_ts = ctx.kg.signal_timestamp(lead["id"])
+                effect_ts = [ctx.kg.signal_timestamp(s["id"]) for s in ctx.survivors]
+                holds, tn_note = causal.temporal_necessity(cause_ts, effect_ts)
+                temporal_necessity_result = {
+                    "holds": holds, "note": tn_note, "candidate_id": lead["id"],
+                    "candidate_label": lead.get("label"),
+                    "candidate_timestamp": cause_ts.isoformat() if hasattr(cause_ts, "isoformat") else None,
+                }
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] temporal_necessity check failed: {type(e).__name__}: {e}", flush=True)
+
+        try:
+            bnd = bound_mod.bound(ctx.kg, ctx.survivors)
+            reduced_like = {"survivors": ctx.survivors, "hyp_tally": _tally_survivors(ctx.survivors, hyps),
+                            "suggest_next": [], "stats": {"survivors": len(ctx.survivors)}}
+            r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)          # I5
+            primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
+                           r8["hypotheses"][0] if r8["hypotheses"] else {"statement": root_cause_hint})
+            debate_out = debate_mod.debate(ctx.query, primary.get("statement", ""), r8["evidence_pack"])
+            synth = synthesize_mod.synthesize(ctx.kg, ctx.query, r8, debate_out, bound=bnd)      # I5/I6
+        except llm_mod.HaltError as e:
+            yield ("__result__", f"[TOOL ERROR] {e}")
+            return
+        except Exception as e:                                    # noqa: BLE001
+            yield ("__result__", f"[TOOL ERROR] finish_investigation kernel failed: "
+                                 f"{type(e).__name__}: {e}")
+            return
+
+        result = {
+            "route": "agentic", "query": ctx.query, "answer": synth.get("narrative"),
+            "root_cause": synth.get("root_cause"), "confidence": synth.get("confidence"),  # I6: structural
+            "causal_status": synth.get("causal_status"),                                    # I5: query-time
+            "evidence_chain": synth.get("evidence_chain"), "ruled_out": synth.get("ruled_out"),
+            "missing_data": synth.get("missing_data"), "counter_evidence": synth.get("counter_evidence"),
+            "hypotheses": r8.get("hypotheses"), "primary": r8.get("primary"),
+            "timeline": r8["evidence_pack"].get("timeline"),
+            "stats": {"survivors": len(ctx.survivors), "tool_calls": ctx.budget.get("calls", 0),
+                      "elapsed_sec": round(time.time() - ctx.budget.get("started_at", time.time()), 1)},
+            "case_file": synth.get("case_file"), "sub_questions": [],
+            "topics": (ctx.scope or {}).get("topics", []), "grounding": synth.get("grounding"),
+            "plan": ctx.plan, "temporal_necessity": temporal_necessity_result,
+            # HINTS ONLY (I6): the model's own root_cause/confidence_reason/citations never
+            # override the kernel's own derived values above.
+            "confidence_reason_hint": confidence_reason[:500] or None,
+            "citations_hint": citations or None,
+        }
+        ctx.final_result = result
+        detail = {"confidence": synth.get("confidence"), "causal_status": synth.get("causal_status"),
+                  "survivors": len(ctx.survivors)}
+        yield _stage(ctx, "finish_investigation", "Investigation complete", "sparkle", "done",
+                    cot=f"Locked synthesis kernel produced a {synth.get('confidence')}-confidence "
+                        f"{synth.get('causal_status')} answer from {len(ctx.survivors)} survivor(s).",
+                    detail=detail)
+        if callable(ctx.emit):
+            try:
+                ctx.emit({"type": "answer_ready", "result": result})       # I11 — before any tail
+            except Exception:
+                pass
+        yield ("__result__", f"Investigation complete. Root cause: {str(synth.get('root_cause'))[:300]} "
+                             f"(confidence={synth.get('confidence')}, status={synth.get('causal_status')}).")
+
+    # ── schemas + registration ───────────────────────────────────────────────────────────
+    from agentloop import registry
+
+    _breadth_enum = {"type": "string", "enum": ["narrow", "normal", "wide", "exhaustive"]}
+    _strictness_enum = {"type": "string", "enum": ["strict", "normal", "lenient"]}
+    _depth_enum = {"type": "string", "enum": ["1", "2", "3"]}
+
+    registry.register(
+        "investigation_plan",
+        description=("Record or update your investigation plan (2-5 steps) BEFORE you start "
+                     "retrieving. Pure bookkeeping — does not touch the graph. Plan first, "
+                     "then act (front-loaded planning strongly predicts a correct answer)."),
+        parameters={"type": "object",
+                    "properties": {"steps": {"type": "array", "items": {"type": "string"},
+                                             "description": "2-5 short investigation steps"},
+                                   "rationale": {"type": "string"}},
+                    "required": ["steps", "rationale"]},
+        handler=_h_investigation_plan)
+
+    registry.register(
+        "scope_topics",
+        description=("Enter the graph through TOPICS (not a raw node scan) — the bounded, "
+                     "navigational entry point. Returns which topics/umbrellas the question "
+                     "falls into, how many signals are in scope, and the top anchor "
+                     "entities/signals. Call this FIRST, before search_kg/expand_graph."),
+        parameters={"type": "object",
+                    "properties": {"query": {"type": "string"}, "breadth": _breadth_enum},
+                    "required": ["query", "breadth"]},
+        handler=_h_scope_topics)
+
+    registry.register(
+        "search_kg",
+        description=("Search the knowledge graph for candidate nodes by meaning (semantic), "
+                     "literal keyword (lexical), or both fused (hybrid — the default choice). "
+                     "Optionally restrict by node_type or integrations. Returns ranked "
+                     "candidate ids + labels, and flags when a call is returning mostly "
+                     "already-seen results (widen differently instead of repeating it)."),
+        parameters={"type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "mode": {"type": "string", "enum": ["semantic", "lexical", "hybrid"]},
+                        "breadth": _breadth_enum,
+                        "node_type": {"type": "string", "enum": ["signal", "entity", "topic", "any"]},
+                        "integrations": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["query", "mode", "breadth"]},
+        handler=_h_search_kg)
+
+    registry.register(
+        "expand_graph",
+        description=("Expand outward from seed node ids via Personalized PageRank over the "
+                     "grounded graph edges (REFERENCES/SHARED_ENTITY/etc.) — finds nodes "
+                     "structurally connected to your seeds, ranked by PPR mass. `depth` "
+                     "controls how far the spread reaches. Use after scope_topics/search_kg "
+                     "to follow the evidence trail from strong anchors."),
+        parameters={"type": "object",
+                    "properties": {
+                        "seed_ids": {"type": "array", "items": {"type": "string"}},
+                        "depth": _depth_enum,
+                        "edge_types": {"type": "array", "items": {"type": "string"},
+                                      "description": "optional edge-type filter, e.g. "
+                                                     "['REFERENCES','SHARED_ENTITY']"},
+                    },
+                    "required": ["seed_ids", "depth"]},
+        handler=_h_expand_graph)
+
+    registry.register(
+        "read_records",
+        description=(f"Read the FULL text of specific node ids (the only way to see record "
+                     f"text). Capped at {_READ_RECORDS_CAP} ids per call for token discipline "
+                     f"— call again for more. `full=true` returns untruncated text (use "
+                     f"sparingly, only for records you're about to cite)."),
+        parameters={"type": "object",
+                    "properties": {"node_ids": {"type": "array", "items": {"type": "string"}},
+                                   "full": {"type": "boolean"}},
+                    "required": ["node_ids"]},
+        handler=_h_read_records)
+
+    registry.register(
+        "judge_evidence",
+        description=("EXPENSIVE — runs one LLM juror call PER node (plus a deterministic "
+                     "ml-score cosine check). Judges whether each node confirms/refutes/is "
+                     "neutral on your hypotheses, with a code-enforced grounding lock (a "
+                     "stance requires a real verbatim quote from the node's own text, or it "
+                     "is forced neutral). Only nodes that pass ALL THREE gates — ml-score >= "
+                     "floor AND juror consensus AND a grounded quote — survive as usable "
+                     "evidence. Survivors accumulate across calls this run. Call with a "
+                     "focused candidate set (from search_kg/expand_graph), not the whole KG."),
+        parameters={"type": "object",
+                    "properties": {
+                        "node_ids": {"type": "array", "items": {"type": "string"}},
+                        "hypotheses": {"type": "array", "items": {"type": "string"},
+                                      "description": "hypothesis ids from hypothesize (e.g. "
+                                                     "'H1') or raw new hypothesis text"},
+                        "strictness": _strictness_enum,
+                    },
+                    "required": ["node_ids", "hypotheses", "strictness"]},
+        handler=_h_judge_evidence)
+
+    registry.register(
+        "timeline",
+        description=("Order nodes by their REAL derived event time and bucket them (day/week/"
+                     "month) to find when things started and whether there's a spike/change "
+                     "point. Defaults to your accumulated survivors + in-scope signals when "
+                     "node_ids is omitted."),
+        parameters={"type": "object",
+                    "properties": {
+                        "node_ids": {"type": "array", "items": {"type": "string"}},
+                        "integrations": {"type": "array", "items": {"type": "string"}},
+                        "bucket": {"type": "string", "enum": ["day", "week", "month"]},
+                    },
+                    "required": ["bucket"]},
+        handler=_h_timeline)
+
+    registry.register(
+        "count_events",
+        description=("A grounded, receipt-carrying count (or grouped breakdown) of records "
+                     "matching exact filters — server-side SQL, not an LLM guess. Returns the "
+                     "exact number plus the filter recipe used to produce it. Sample records "
+                     "first (read_records) to learn real field names before filtering."),
+        parameters={"type": "object",
+                    "properties": {
+                        "filters": {"type": "object",
+                                   "description": "integrations/streams/pairs/text/time_from/"
+                                                  "time_to/ids — all optional, combine freely"},
+                        "group_by": {"type": "string",
+                                    "description": "optional grouping dim (event_name/version/"
+                                                   "platform/actor/outcome/time, or a literal "
+                                                   "dotted field key)"},
+                    },
+                    "required": ["filters"]},
+        handler=_h_count_events)
+
+    registry.register(
+        "hypothesize",
+        description=("Form 2-4 candidate explanations for `focus` (cheap model, cached on the "
+                     "current KG state so a re-run is reproducible). `lens=causal` proposes "
+                     "the leading candidate causes; `lens=alternative` proposes genuinely "
+                     "different alternatives; `lens=falsifier` proposes what would DISPROVE "
+                     "the leading hypothesis. Call before judge_evidence — it needs stance "
+                     "targets."),
+        parameters={"type": "object",
+                    "properties": {
+                        "focus": {"type": "string"},
+                        "lens": {"type": "string", "enum": ["causal", "alternative", "falsifier"]},
+                        "n": {"type": "integer"},
+                    },
+                    "required": ["focus", "lens"]},
+        handler=_h_hypothesize)
+
+    registry.register(
+        "verify_claim",
+        description=("The NLI grounding check, exposed directly: does the text of the given "
+                     "nodes actually ENTAIL your claim? A code-side deterministic check "
+                     "(never an LLM self-report) — returns the best-supporting node, its "
+                     "entailment score, and whether it clears the grounding threshold."),
+        parameters={"type": "object",
+                    "properties": {"claim": {"type": "string"},
+                                   "node_ids": {"type": "array", "items": {"type": "string"}}},
+                    "required": ["claim", "node_ids"]},
+        handler=_h_verify_claim)
+
+    registry.register(
+        "finish_investigation",
+        description=("TERMINAL — call this LAST, once you have judged survivors. Runs the "
+                     "locked synthesis kernel (hypothesize-with-evidence, PM/Engineer debate, "
+                     "NLI-gated cited synthesis) over your accumulated survivors and produces "
+                     "the final answer. You do NOT write the answer prose yourself — "
+                     "root_cause/confidence_reason are a HINT for the kernel's framing, never "
+                     "the shipped confidence or verdict (those are computed from evidence "
+                     "structure). 0 survivors returns an honest 'no evidence' result instead "
+                     "of a guess."),
+        parameters={"type": "object",
+                    "properties": {
+                        "root_cause": {"type": "string",
+                                      "description": "your working theory, as a hint only"},
+                        "confidence_reason": {"type": "string"},
+                        "citations": {"type": "array", "items": {"type": "string"},
+                                     "description": "node ids you believe are most load-bearing "
+                                                    "(only ones this run actually retrieved are "
+                                                    "kept — invented ids are dropped)"},
+                    },
+                    "required": ["root_cause", "confidence_reason", "citations"]},
+        handler=_h_finish_investigation)

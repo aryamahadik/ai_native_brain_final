@@ -37,7 +37,7 @@ function relTime(iso) {
 
 const RANGES = [['7d', '7d'], ['30d', '30d'], ['qtd', 'QTD']];
 
-export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOpenEntity }) {
+export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOpenEntity, onOpenTask }) {
   const [range, setRange] = useState('7d');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -177,7 +177,8 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOp
           <InitiativeTimeline series={data?.initiatives_series} total={data?.initiatives_total_active} createdTotal={data?.initiatives_created_total} loading={loading} onAll={() => nav('initiatives')} />
 
           <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
-            <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')} />
+            <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')}
+              onOpen={(iid, tid) => (onOpenTask && iid ? onOpenTask(iid, tid) : nav('tasks'))} />
             <InboxCard items={data?.inbox} unread={data?.inbox_unread} q={actq} setQ={setActq} loading={loading} onAll={() => nav('inbox')} />
           </div>
 
@@ -226,7 +227,10 @@ const TASK_CAT = {
   todo: { dot: 'muted', label: 'To do' },
   done: { dot: 'success', label: 'Done' },
 };
-const PRI_TONE = { urgent: 'danger', high: 'warn' };
+// The real Act priority values are critical | high | medium | low (`urgent` was never one of
+// them, so a critical task rendered with no chip at all). Keep `urgent` mapped as a harmless alias
+// in case an older row still carries it.
+const PRI_TONE = { critical: 'danger', urgent: 'danger', high: 'warn' };
 
 function dueLabel(iso) {
   if (!iso) return '';
@@ -243,7 +247,7 @@ function dueLabel(iso) {
   return due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function MyTasksCard({ data, loading, onAll }) {
+function MyTasksCard({ data, loading, onAll, onOpen }) {
   const d = data || {};
   const items = d.items || [];
   const open = (d.open || 0) + (d.active || 0);   // everything not done = on your plate
@@ -278,7 +282,7 @@ function MyTasksCard({ data, loading, onAll }) {
             const tone = PRI_TONE[t.priority];
             return (
               <button
-                type="button" key={t.id} onClick={onAll}
+                type="button" key={t.id} onClick={() => onOpen(t.initiative_id, t.id)}
                 className="row between dash-task"
                 style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none', borderBottom: '1px solid var(--hairline)', padding: '9px 0', cursor: 'pointer', gap: 10, alignItems: 'center' }}
               >

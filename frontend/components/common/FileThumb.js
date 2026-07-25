@@ -79,10 +79,16 @@ export default function FileThumb({
   // failure from the previous file would otherwise glyph the new one forever
   useEffect(() => { setErr(false); }, [tUrl]);
 
+  // `has_content` means "the registry row carries the bytes". It is NOT the same as "the backend
+  // can render a thumbnail": a row registered with only a `content_ref` (a report, say) has no
+  // bytes yet is fully reproducible server-side. Gating on it meant those files could never even
+  // ATTEMPT a thumbnail. Try the request instead — `onError` already degrades to the glyph, which
+  // is exactly the outcome the old gate was hard-coding.
+  const canRaster = it.has_content || !!it.content_ref;
   // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the text sheet.
-  const isImg = !err && it.has_content && !!tUrl && ext !== 'svg' && mime !== 'image/svg+xml'
+  const isImg = !err && canRaster && !!tUrl && ext !== 'svg' && mime !== 'image/svg+xml'
     && (kind === 'image' || mime.startsWith('image/'));
-  const isPdf = !err && it.has_content && !!tUrl
+  const isPdf = !err && canRaster && !!tUrl
     && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || OFFICE_EXTS.includes(ext));
   const isVid = !err && it.has_content && !!mediaUrl(it) && (kind === 'video' || mime.startsWith('video/'));
   const text = (it.preview || '').trim();

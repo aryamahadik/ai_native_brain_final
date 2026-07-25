@@ -45,10 +45,10 @@ def _load_topic_centroids():
 
 
 def _topiced_signal_ids():
-    """Signal node ids that already carry a HAS_TOPIC edge (edge endpoints via outV())."""
+    """Signal node ids that already carry a HAS_TOPIC edge (indexed scalar endpoints)."""
     out = set()
     try:
-        for r in arcade.query("SELECT outV().node_id AS sid FROM kg_edges WHERE edge_type='HAS_TOPIC'"):
+        for r in arcade.query("SELECT from_node_id AS sid FROM kg_edges WHERE edge_type='HAS_TOPIC'"):
             if r.get("sid"):
                 out.add(r["sid"])
     except Exception:
@@ -60,14 +60,19 @@ def _edge_source_ids(edge_type, node_type=None):
     """Source node ids with a particular topic-layer edge, optionally by node type."""
     out = set()
     try:
-        sql = "SELECT outV().node_id AS sid FROM kg_edges WHERE edge_type=:et"
-        params = {"et": edge_type}
-        if node_type:
-            sql += " AND outV().node_type=:nt"
-            params["nt"] = node_type
-        for r in arcade.query(sql, params):
-            if r.get("sid"):
-                out.add(r["sid"])
+        rows = arcade.query(
+            "SELECT from_node_id AS sid FROM kg_edges WHERE edge_type=:et", {"et": edge_type})
+        ids = sorted({r["sid"] for r in rows if r.get("sid")})
+        if not node_type:
+            return set(ids)
+        # node_type lives on the vertex; resolve it by the UNIQUE node_id index instead of
+        # dereferencing outV() per edge.
+        for off in range(0, len(ids), 400):
+            for r in arcade.query(
+                    "SELECT node_id FROM kg_nodes WHERE node_id IN :ids AND node_type=:nt",
+                    {"ids": ids[off:off + 400], "nt": node_type}):
+                if r.get("node_id"):
+                    out.add(r["node_id"])
     except Exception:
         pass
     return out
@@ -76,7 +81,7 @@ def _edge_source_ids(edge_type, node_type=None):
 def _member_count(tid):
     try:
         r = arcade.query("SELECT count(*) AS c FROM kg_edges WHERE edge_type='HAS_TOPIC' "
-                         "AND inV().node_id = :t", {"t": tid})
+                         "AND to_node_id = :t", {"t": tid})
         return (r[0].get("c") if r else 0) or 0
     except Exception:
         return None
@@ -96,8 +101,8 @@ def _entity_topic_votes(signal_ids, topic_ids):
     for off in range(0, len(ids), 400):
         try:
             rows = arcade.query(
-                "SELECT outV().node_id as sid, inV().node_id as entity_id FROM kg_edges "
-                "WHERE edge_type='MENTIONS' AND outV().node_id IN :ids",
+                "SELECT from_node_id as sid, to_node_id as entity_id FROM kg_edges "
+                "WHERE edge_type='MENTIONS' AND from_node_id IN :ids",
                 {"ids": ids[off:off + 400]},
             )
         except Exception:
@@ -113,8 +118,8 @@ def _entity_topic_votes(signal_ids, topic_ids):
     for off in range(0, len(entities), 400):
         try:
             rows = arcade.query(
-                "SELECT outV().node_id as entity_id, inV().node_id as topic_id FROM kg_edges "
-                "WHERE edge_type='ENTITY_TOPIC' AND outV().node_id IN :ids",
+                "SELECT from_node_id as entity_id, to_node_id as topic_id FROM kg_edges "
+                "WHERE edge_type='ENTITY_TOPIC' AND from_node_id IN :ids",
                 {"ids": entities[off:off + 400]},
             )
         except Exception:

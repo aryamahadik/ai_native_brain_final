@@ -169,3 +169,11 @@ export async function updateItem(id, patch) {
 export async function deleteItem(id) {
   return jx(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+// Copy a file (⌘C / ⌘V). `folderId` null = keep the source's folder; '' = the workspace root.
+export async function duplicateItem(id, folderId = null) {
+  return jx(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(folderId === null ? {} : { folder_id: folderId }),
+  });
+}

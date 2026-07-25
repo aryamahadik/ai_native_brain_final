@@ -46,10 +46,23 @@ function Head({ label, children }) {
   return <div className="block__head" style={{ justifyContent: 'space-between' }}><div className="eyebrow">{label}</div>{children}</div>;
 }
 
+// The three connection actions (Sync now · Test sync · Pause) as curvy universal pills — rendered
+// as a fragment so the enclosing `.ig-actions` provides the shared pill styling. Used in the Overview
+// header AND every ETL tab's upper toolbar so the actions look and behave identically everywhere.
+export function IgActions({ syncing, onSync, testing, onTest, hasCreds, paused, onTogglePause }) {
+  return (
+    <>
+      <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={onSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
+      <Button size="sm" icon="activity" onClick={onTest} disabled={testing || !hasCreds}>{testing ? 'Testing…' : 'Test sync'}</Button>
+      <Button size="sm" className={paused ? 'btn--on' : undefined} icon="clock" onClick={onTogglePause}>{paused ? 'Resume' : 'Pause'}</Button>
+    </>
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 //  EVENTS — the ingested-records feed
 // ═══════════════════════════════════════════════════════════════════════════════
-export function EventsTab({ slug }) {
+export function EventsTab({ slug, actions }) {
   const [data, setData] = useState(null);
   const [stream, setStream] = useState('');
   const [search, setSearch] = useState('');
@@ -78,18 +91,21 @@ export function EventsTab({ slug }) {
 
   return (
     <div className="dbody ig-dbody"><div className="ig-tab">
-      <div>
-        <div className="ig-tbar">
-          <div><div className="eyebrow">EVENT STREAM</div>
-            <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 4 }}>{fmt(data?.total)} records ingested from this source</div></div>
-          <div className="ig-tbar__l">
-            <Input placeholder="Search id…" defaultValue={search} style={{ width: 170 }}
-              onChange={(e) => { const v = e.target.value; if (searchT.current) clearTimeout(searchT.current); searchT.current = setTimeout(() => { setSearch(v); setPage(1); }, 300); }} />
-            <Select sm width={158} value={stream} onChange={(v) => { setStream(v); setPage(1); }}
-              options={[{ value: '', label: 'All streams' }, ...streams.map((s) => ({ value: s.stream, label: `${titleCase(s.stream)} · ${s.count}` }))]} />
-            <Button size="sm" className={auto ? 'btn--on' : undefined} icon="bolt" onClick={() => setAuto((a) => !a)} title="Auto-refresh 5s">{auto ? 'Live' : 'Live'}</Button>
-            <Button size="sm" icon={loading ? <Spinner size={13} /> : 'refresh'} onClick={load} disabled={loading} />
+      <div className="ig-panel">
+        <div className="ig-panel__bar">
+          <div className="ig-panel__title">
+            <div className="eyebrow">EVENT STREAM</div>
+            <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>{fmt(data?.total)} records ingested from this source</div>
           </div>
+          {actions && <div className="ig-actions"><IgActions {...actions} /></div>}
+        </div>
+        <div className="row gap2" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
+          <Input placeholder="Search id…" defaultValue={search} style={{ flex: 1, minWidth: 160 }}
+            onChange={(e) => { const v = e.target.value; if (searchT.current) clearTimeout(searchT.current); searchT.current = setTimeout(() => { setSearch(v); setPage(1); }, 300); }} />
+          <Select sm width={158} value={stream} onChange={(v) => { setStream(v); setPage(1); }}
+            options={[{ value: '', label: 'All streams' }, ...streams.map((s) => ({ value: s.stream, label: `${titleCase(s.stream)} · ${s.count}` }))]} />
+          <Button size="sm" className={auto ? 'btn--on' : undefined} icon="bolt" onClick={() => setAuto((a) => !a)} title="Auto-refresh 5s">Live</Button>
+          <Button size="sm" icon={loading ? <Spinner size={13} /> : 'refresh'} onClick={load} disabled={loading} />
         </div>
 
         {loading && !data ? (
@@ -133,7 +149,7 @@ export function EventsTab({ slug }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  LOGS — sync-run history
 // ═══════════════════════════════════════════════════════════════════════════════
-export function LogsTab({ runs, onSync, syncing }) {
+export function LogsTab({ runs, actions }) {
   const [filter, setFilter] = useState('all');
   const [open, setOpen] = useState(null);
   const all = runs || [];
@@ -155,14 +171,15 @@ export function LogsTab({ runs, onSync, syncing }) {
         {kpi('Last run', last ? ago(last.started_at) : '—', last ? (last.dry_run ? 'dry-run' : 'live') : 'never')}
       </div>
 
-      <div>
-        <Head label="SYNC LOG">
-          <div className="row gap2" style={{ alignItems: 'center' }}>
+      <div className="ig-panel">
+        <div className="ig-panel__bar">
+          <div className="ig-panel__title"><div className="eyebrow">SYNC LOG</div></div>
+          <div className="row gap2" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Select sm width={132} value={filter} onChange={setFilter}
               options={[{ value: 'all', label: 'All runs' }, { value: 'live', label: 'Live only' }, { value: 'errors', label: 'With errors' }]} />
-            {onSync && <Button size="sm" variant="accent" icon={syncing ? <Spinner size={13} /> : 'bolt'} onClick={onSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>}
+            {actions && <div className="ig-actions"><IgActions {...actions} /></div>}
           </div>
-        </Head>
+        </div>
         {!list.length ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No sync runs yet — hit “Sync now”.</p> : (
           /* A real table. Every run used to cram "records · duration · errors" into ONE cell as a
              dot-joined string, so nothing lined up between rows and comparing two runs meant
@@ -262,7 +279,7 @@ export function WebhooksTab({ slug, connected, toast }) {
   return (
     <div className="dbody ig-dbody"><div className="ig-tab">
       {!wh?.enabled ? (
-        <div className="ig-tab--narrow">
+        <div className="ig-tab--narrow ig-panel">
           <Head label="INBOUND WEBHOOK" />
           <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 16 }}>
             Push events into Vernais in real time instead of waiting for the next sync. Enable a webhook to get a
@@ -279,7 +296,7 @@ export function WebhooksTab({ slug, connected, toast }) {
             {kpi('Target stream', wh.stream, 'events land here')}
           </div>
 
-          <div className="ig-tab--narrow">
+          <div className="ig-panel">
             <Head label="ENDPOINT"><Switch checked={wh.enabled} onChange={() => act('disable')} disabled={!!busy} /></Head>
             <div className="ig-sfield">
               <span className="ig-sfield__l">Webhook URL</span>
@@ -300,7 +317,7 @@ export function WebhooksTab({ slug, connected, toast }) {
             </div>
           </div>
 
-          <div>
+          <div className="ig-panel">
             <Head label="RECENT DELIVERIES" />
             {!deliveries.length ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No deliveries yet — click “Send test event” to try it.</p> : (
               <div className="ig-tbl ig-tbl--del">
@@ -439,76 +456,86 @@ export function SettingsTab({ slug, detail, streams, onSaved, onDisconnect, onPu
     /* Centred, like the main Settings page: one measured column on a page card with vacant space
        either side, instead of a narrow strip pinned to the left edge of a full-width body. */
     <div className="dbody ig-dbody ig-dbody--set"><div className="ig-tab ig-set">
-      <div>
+      <div className="ig-set__sec">
         <Head label="CONNECTION" />
-        <div className="tk-props">
-          <Fact k="Display name"><Input value={name} onChange={(e) => setName(e.target.value)} style={{ maxWidth: 260 }} /></Fact>
-          <Fact k="Integration" v={slug} mono />
-          <Fact k="Connection id" v={conn.id || '—'} mono />
+        <div className="ig-set__panel">
+          <div className="tk-props">
+            <Fact k="Display name"><Input value={name} onChange={(e) => setName(e.target.value)} style={{ maxWidth: 260 }} /></Fact>
+            <Fact k="Integration" v={slug} mono />
+            <Fact k="Connection id" v={conn.id || '—'} mono />
+          </div>
         </div>
       </div>
 
-      <div>
+      <div className="ig-set__sec">
         <Head label="SYNC SCHEDULE" />
-        <div className="tk-props">
-          <Fact k="Auto-sync">
-            <Select sm width={168} value={interval} onChange={setInterval}
-              options={[{ value: 'off', label: 'Manual only' }, { value: '15m', label: 'Every 15 min' }, { value: '1h', label: 'Every hour' }, { value: '6h', label: 'Every 6 hours' }, { value: '24h', label: 'Daily' }]} />
-          </Fact>
-          <Fact k="Paused">
-            <span className="row gap2" style={{ alignItems: 'center' }}><Switch checked={paused} onChange={() => setPaused((v) => !v)} />
-              <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>{paused ? 'Paused' : 'Runs on schedule'}</span></span>
-          </Fact>
+        <div className="ig-set__panel">
+          <div className="tk-props">
+            <Fact k="Auto-sync">
+              <Select sm width={168} value={interval} onChange={setInterval}
+                options={[{ value: 'off', label: 'Manual only' }, { value: '15m', label: 'Every 15 min' }, { value: '1h', label: 'Every hour' }, { value: '6h', label: 'Every 6 hours' }, { value: '24h', label: 'Daily' }]} />
+            </Fact>
+            <Fact k="Paused">
+              <span className="row gap2" style={{ alignItems: 'center' }}><Switch checked={paused} onChange={() => setPaused((v) => !v)} />
+                <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>{paused ? 'Paused' : 'Runs on schedule'}</span></span>
+            </Fact>
+          </div>
         </div>
-        <div style={{ marginTop: 14 }}>
+        <div className="ig-set__save">
           <Button variant="accent" size="sm" icon={saving ? <Spinner size={13} /> : 'check'} onClick={save} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save changes'}</Button>
         </div>
       </div>
 
       {conn.is_owner && (
-        <div>
+        <div className="ig-set__sec">
           <Head label="ACCESS" />
-          <div className="tk-props">
-            <Fact k="Private to my account">
-              <span className="row gap2" style={{ alignItems: 'center' }}>
-                <Switch checked={ownerOnly} onChange={toggleVisibility} disabled={visBusy} />
-                <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>
-                  {ownerOnly ? 'Only you can see & use this integration' : 'Shared with this workspace'}
+          <div className="ig-set__panel">
+            <div className="tk-props">
+              <Fact k="Private to my account">
+                <span className="row gap2" style={{ alignItems: 'center' }}>
+                  <Switch checked={ownerOnly} onChange={toggleVisibility} disabled={visBusy} />
+                  <span className="faint" style={{ fontSize: 'var(--t-sm)' }}>
+                    {ownerOnly ? 'Only you can see & use this integration' : 'Shared with this workspace'}
+                  </span>
                 </span>
-              </span>
-            </Fact>
+              </Fact>
+            </div>
           </div>
-          <span className="faint" style={{ fontSize: 'var(--t-xs)', display: 'block', marginTop: 6 }}>
+          <span className="ig-set__note">
             When on, this integration is visible only to your account across all your workspaces, and hidden from every other account and workspace.
           </span>
         </div>
       )}
 
       {!!(streams || []).length && (
-        <div>
+        <div className="ig-set__sec">
           <Head label="STREAM SYNC MODE" />
-          <div className="tk-props">
-            {streams.map((s) => (
-              <Fact key={s.stream} k={s.display_name || titleCase(s.stream)}>
-                <Select sm width={158} value={modes[s.stream] || 'full_refresh'} onChange={(v) => setStreamMode(s.stream, v)}
-                  options={[{ value: 'full_refresh', label: 'Full refresh' }, { value: 'incremental', label: 'Incremental' }]} />
-              </Fact>
-            ))}
+          <div className="ig-set__panel">
+            <div className="tk-props">
+              {streams.map((s) => (
+                <Fact key={s.stream} k={s.display_name || titleCase(s.stream)}>
+                  <Select sm width={158} value={modes[s.stream] || 'full_refresh'} onChange={(v) => setStreamMode(s.stream, v)}
+                    options={[{ value: 'full_refresh', label: 'Full refresh' }, { value: 'incremental', label: 'Incremental' }]} />
+                </Fact>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      <div>
+      <div className="ig-set__sec">
         <div className="block__head"><div className="eyebrow" style={{ color: 'var(--danger)' }}>DANGER ZONE</div></div>
-        <div className="ig-danger-row">
-          <div className="col" style={{ gap: 2 }}><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Disconnect</span>
-            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Remove the connection + stream selections. Synced data is kept.</span></div>
-          <Button size="sm" className="ig-danger" onClick={onDisconnect}>Disconnect</Button>
-        </div>
-        <div className="ig-danger-row">
-          <div className="col" style={{ gap: 2 }}><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Purge data</span>
-            <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Delete every record this integration ingested (raw, signals, graph). Keeps the connection.</span></div>
-          <Button size="sm" variant="ghost" className="ig-danger" onClick={onPurge}>Purge data</Button>
+        <div className="ig-set__danger">
+          <div className="ig-danger-row">
+            <div className="col" style={{ gap: 2 }}><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Disconnect</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Remove the connection + stream selections. Synced data is kept.</span></div>
+            <Button size="sm" className="ig-danger" onClick={onDisconnect}>Disconnect</Button>
+          </div>
+          <div className="ig-danger-row">
+            <div className="col" style={{ gap: 2 }}><span className="strong" style={{ fontSize: 'var(--t-sm)' }}>Purge data</span>
+              <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Delete every record this integration ingested (raw, signals, graph). Keeps the connection.</span></div>
+            <Button size="sm" variant="ghost" className="ig-danger" onClick={onPurge}>Purge data</Button>
+          </div>
         </div>
       </div>
     </div></div>

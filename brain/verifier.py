@@ -1,14 +1,17 @@
 """NLI grounding verifier for Stage 2.V. Lazy singleton (DeBERTa-v3 MNLI, cached).
 
 Checks whether a source sentence ENTAILS a verbalized triple — the anti-
-hallucination gate. API (load-tested): clf(f"{premise}</s>{hypothesis}",
-top_k=None) -> [{label: entailment|neutral|contradiction, score}].
+hallucination gate. API: clf({"text": premise, "text_pair": hypothesis}, top_k=None)
+-> [{label: entailment|neutral|contradiction, score}].
+
+The premise/hypothesis MUST be passed as a PAIR, not concatenated with a separator
+string — see the _pair_input note below for the bug that fixed.
 
 Only TEXT-lane (T / H-body) relation triples need this; structured-lane facts are
 already field-grounded and skip NLI (see stage2_v).
 """
 from . import config
-from .embedder import MODEL_LOAD_LOCK  # ONE shared load lock across all torch models (§0au meta-tensor race)
+from .embedder import MODEL_LOAD_LOCK, _apply_thread_budget  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _pipe = None
 _lock = MODEL_LOAD_LOCK   # serialize DeBERTa-NLI's load with EmbeddingGemma/GLiNER2 (background pre-warm safety)
@@ -37,6 +40,7 @@ def get_pipe():
                     from transformers import pipeline
                 except ImportError as e:  # pragma: no cover
                     raise RuntimeError("transformers required for Stage 2.V — pip install transformers") from e
+                _apply_thread_budget()   # CPU thread budget, see embedder
                 try:                              # GPU (MPS/CUDA) ~2-4× the old pinned CPU
                     _pipe = pipeline("text-classification", model=config.NLI_MODEL,
                                      top_k=None, device=_device())
@@ -51,13 +55,32 @@ def verbalize(subject, predicate, obj):
     return f"{subject} {str(predicate).replace('_', ' ')} {obj}".strip()
 
 
+# ── NLI PAIR ENCODING (fixed 2026-07-25) ─────────────────────────────────────────────────
+# This gate used to build its input as ONE string: f"{premise}</s>{hypothesis}".
+# But `</s>` is NOT a special token for DeBERTa-v3. VERIFIED against the cached tokenizer:
+#   sep_token = '[SEP]';  all_special_tokens = ['[CLS]','[SEP]','[UNK]','[PAD]','[MASK]']
+#   '</s>'  ->  ['▁<', '/', 's', '>']          (four literal characters)
+# So the model received the wrong boundary marker, only ONE [SEP] (at the very end instead of
+# the pair form's two), and NO token_type_ids separating premise from hypothesis (the correct
+# encoding marks premise 0 / hypothesis 1). DeBERTa-v3-base-mnli-fever-anli was fine-tuned on
+# proper PAIR encoding, so this fed out-of-distribution input to the ONE gate CLAUDE.md §7
+# calls non-negotiable.
+#
+# The fix is to pass the pair as a pair. `transformers`' text-classification pipeline accepts
+# {"text": premise, "text_pair": hypothesis} and encodes it correctly.
+# NOTE: this CHANGES SCORES, so NLI_ENTAIL_KEEP / NLI_REVIEW_LOW were recalibrated against it
+# (tools/measure_nli_encoding.py) rather than carried over blindly.
+def _pair_input(premise, hypothesis):
+    return {"text": premise, "text_pair": hypothesis}
+
+
 def entailment_score(premise, hypothesis):
     """Return P(entailment) of hypothesis given premise (0..1). Empty premise -> 0."""
     premise = (premise or "").strip()[:config.NLI_MAX_CHARS]
     hypothesis = (hypothesis or "").strip()
     if not premise or not hypothesis:
         return 0.0
-    out = get_pipe()(f"{premise}</s>{hypothesis}")
+    out = get_pipe()(_pair_input(premise, hypothesis))
     rows = out[0] if (out and isinstance(out[0], list)) else out
     for d in rows:
         if str(d.get("label", "")).lower() == "entailment":
@@ -78,10 +101,24 @@ def entailment_scores(pairs, batch_size=None):
         p = (p or "").strip()[:config.NLI_MAX_CHARS]
         h = (h or "").strip()
         if p and h:
-            inputs.append(f"{p}</s>{h}")
+            inputs.append(_pair_input(p, h))   # proper pair encoding — see _pair_input
             idx.append(i)
     if not inputs:
         return out
+
+    # ── LENGTH BUCKETING (2026-07-25) ────────────────────────────────────────────────────
+    # transformers' pipeline pads each batch to its longest member and does NOT sort. Stage
+    # 2.V scores many hypotheses against the SAME premise, and premises vary from a one-line
+    # slack message to a 400-char ticket body, so an unsorted batch pads nearly everything to
+    # the longest premise in it. Sorting by (premise, total length) groups same-premise pairs
+    # together AND similar lengths together.
+    # OUTPUT-IDENTICAL: a classification score depends only on its own input pair, never on
+    # what else is in the batch; the permutation is undone below via `idx`.
+    order = sorted(range(len(inputs)),
+                   key=lambda j: (inputs[j]["text"], len(inputs[j]["text"]) + len(inputs[j]["text_pair"])))
+    inputs = [inputs[j] for j in order]
+    idx = [idx[j] for j in order]
+
     res = get_pipe()(inputs, batch_size=bs)
     if inputs and not isinstance(res[0], list):
         res = [res]                          # single-input shape normalization

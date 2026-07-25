@@ -191,6 +191,15 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
     offs.push(s.on('room_new', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
     offs.push(s.on('room_update', (m) => { setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b); syncViewRoom(m.room); }));
+    // I deleted this conversation on another device — drop it here too (and its stale unread,
+    // which the shell's nav badge sums). room_new (above) is the matching un-hide.
+    offs.push(s.on('room_hidden', (m) => {
+      setBoot((b) => b ? { ...b, rooms: (b.rooms || []).filter((r) => r.id !== m.id) } : b);
+      setUnread((u) => { const n = { ...u }; delete n[`room:${m.id}`]; return n; });
+      setPreviews((p) => { const n = { ...p }; delete n[`room:${m.id}`]; return n; });
+      const v = viewRef.current;
+      if (v && v.kind === 'room' && v.id === m.id) setView(null);
+    }));
     offs.push(s.on('reconnect', () => { refreshUnread(); refreshPreviews(); s.presence(coarsePresence(getPresence())); const v = viewRef.current; if (v) reloadView(v); }));
     offs.push(s.on('open', () => s.presence(coarsePresence(getPresence()))));
     s.connect();
@@ -512,6 +521,26 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       toast('You left the group', { type: 'success' });
     } catch (e) { toast(e.message || 'Could not leave', { type: 'error' }); }
   }, [boot, openChannel]);
+  /* "Delete conversation" — hides it for ME only (the other side keeps theirs, and a new message
+     brings it back). Deliberately not onLeaveRoom: leaving rewrites the shared member list and
+     destroys the room for everyone once it empties. */
+  const onHideRoom = useCallback(async (rid) => {
+    try {
+      await api.hideRoom(rid);
+      setBoot((b) => (b ? { ...b, rooms: (b.rooms || []).filter((r) => r.id !== rid) } : b));
+      // drop the orphaned per-conversation state — the effect above SUMS `unread` into the
+      // shell's "Live chat" nav badge, so a stale entry for a row that no longer renders would
+      // keep that badge lit with nothing to click.
+      const key = `room:${rid}`;
+      setUnread((u) => { const n = { ...u }; delete n[key]; return n; });
+      setPreviews((p) => { const n = { ...p }; delete n[key]; return n; });
+      if (viewRef.current && viewRef.current.kind === 'room' && viewRef.current.id === rid) {
+        const first = (boot?.channels || [])[0];
+        if (first) openChannel(first); else setView(null);
+      }
+      toast('Conversation removed from your list', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not remove the conversation', { type: 'error' }); }
+  }, [boot, openChannel]);
 
   // Click an avatar / author → open that user's profile card (resolves the snapshot from the roster).
   const onOpenProfile = useCallback((id) => {
@@ -580,7 +609,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         onSelectRoom={(r) => { if (r._peer) onOpenDM(r._peer); else openRoom(r); }}
         onNewConversation={openCompose}
         onCreateChannel={(catId) => setModal({ kind: 'channel', catId })}
-        onDeleteChannel={onDeleteChannel} />
+        onDeleteChannel={onDeleteChannel} onHideRoom={onHideRoom} />
 
       {/* main */}
       {view && view.kind === 'compose' ? (

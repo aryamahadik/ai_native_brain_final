@@ -11,6 +11,7 @@ from .store import (  # noqa: F401
     update_page_meta,
     save_blocks,
     delete_page,
+    duplicate_page,
     normalize_blocks,
     list_comments,
     add_comment,

@@ -506,6 +506,49 @@ def get_item(item_id, target=None):
         return None
 
 
+def duplicate_item(item_id, folder_id=None, target=None):
+    """Copy ONE registry row (bytes included) as a new item — the backend for ⌘C/⌘V in Storage.
+
+    Copies the RAW row rather than going through `register()` on purpose: register() is keyed for
+    idempotent re-registration and would DELETE the original whenever (source, source_id) matched.
+    The copy therefore drops `source_id` and is re-sourced as an `upload`, so it is a standalone
+    file that can never collide with, or evict, the row it was copied from.
+    """
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
+        if not rows:
+            return None
+        src = dict(rows[0])
+        src.pop("@rid", None); src.pop("@type", None); src.pop("@cat", None)
+        iid = "fil_" + uuid.uuid4().hex[:16]
+        now = _now()
+        name = str(src.get("name") or "Untitled")
+        stem, dot, ext = name.rpartition(".")
+        copy_name = (f"{stem} (copy).{ext}" if dot else f"{name} (copy)")[:240]
+        doc = {
+            **src,
+            "id": iid,
+            "name": copy_name,
+            "source": "upload",
+            "source_id": "",                       # never inherit the idempotency key (see above)
+            "folder_id": (folder_id if folder_id is not None else src.get("folder_id")) or "",
+            "starred": False,
+            "deleted": False,
+            "created_by": _actor(),
+            "created_by_id": str((_actor() or {}).get("id") or ""),
+            "workspace_id": _active_ws_id(),
+            "seq": int(time.time() * 1_000_000),
+            "created_at": now,
+            "updated_at": now,
+        }
+        _insert_item(target, doc)
+        return get_item(iid, target)
+    except Exception as e:
+        print("[storage] duplicate failed:", e)
+        return None
+
+
 def usage_bytes(target=None):
     """Total virtual bytes used in this workspace (non-deleted)."""
     target = ensure_schema(target)

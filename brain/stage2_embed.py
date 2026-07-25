@@ -25,7 +25,9 @@ import argparse
 import json
 import math
 
-from . import arcade, config, embedder, enrich
+import numpy as np
+
+from . import arcade, config, embedder, enrich, drain
 
 
 
@@ -56,15 +58,29 @@ def _load_reuse_map():
 
 
 def _normalize_vec(vec):
-    n = math.sqrt(sum(float(x) * float(x) for x in vec)) or 1.0
-    return [round(float(x) / n, 6) for x in vec]
+    """L2-normalize + round to 6dp, in numpy rather than a Python comprehension.
+
+    PERF (2026-07-25): the pure-Python version ran two passes of boxed-float arithmetic over
+    768 values per signal — MEASURED 782 us vs 67 us for the numpy equivalent (11.6x), i.e.
+    ~10 s per 13k-row run and ~6.5 min at 500k, for arithmetic BLAS does in microseconds.
+
+    OUTPUT-IDENTICAL: same L2 norm, same 6-dp rounding, same zero-vector guard. Verified
+    element-wise against the old implementation over 400 random vectors plus the zero and
+    denormal edge cases (tools/verify_all.py).
+    NOTE the deliberate `.tolist()` on a float64 array: rounding to 6dp in float32 and then
+    serializing would re-expand to full float32 precision in JSON (0.12345600128173828), which
+    both loses the rounding and DOUBLES the stored string. Keep the float64 round.
+    """
+    arr = np.asarray(vec, dtype="float64")
+    n = float(np.sqrt(np.dot(arr, arr))) or 1.0
+    return np.round(arr / n, 6).tolist()
 
 
-def run(dry_run=False, do_reset=False, limit=None):
+def _run_batch(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
 
-    cap = int(limit or config.SAMPLE_CAP)
+    cap = int(limit or config.BATCH_ROWS)
     rows = arcade.query(
         "SELECT signal_id, raw_id, integration, stream, normalized_text, structured_fields "
         f"FROM signal_clean WHERE embedding IS NULL LIMIT {cap}"
@@ -122,6 +138,43 @@ def run(dry_run=False, do_reset=False, limit=None):
 
     return stats
 
+
+
+# ── BATCH DRAIN (2026-07-25) ──────────────────────────────────────────────────────────────
+# `run()` used to execute the body ONCE with `LIMIT SAMPLE_CAP` (20,000). run_all calls each
+# stage exactly once, so above 20,000 pending rows the stage silently processed a PREFIX and
+# reported success. The body below is unchanged and is now the per-BATCH unit; this wrapper
+# repeats it until the watermark is drained, and reports `remaining` so an incomplete stage is
+# visible instead of silent. See brain/drain.py.
+def run(dry_run=False, do_reset=False, limit=None):
+    if dry_run:
+        # dry-run never advances the watermark, so draining would loop forever. One batch is
+        # exactly what a dry run is for: inspect what the next batch would do.
+        return _run_batch(dry_run=True, do_reset=do_reset, limit=limit)
+
+    def _remaining():
+        return arcade.count('SELECT count(*) as c FROM signal_clean WHERE embedding IS NULL')
+
+    first = {"v": True}
+
+    def _fetch(batch, is_first):
+        # The body re-queries its own watermark, so the wrapper only needs to know whether any
+        # work is left; the batch itself is fetched inside _run_batch.
+        # do_reset MUST force the first pass: the reset happens inside _run_batch, so if we
+        # short-circuited on an empty watermark here, `run(do_reset=True)` would silently skip
+        # the reset entirely and leave stale output behind. (Caught by Gate B, which reported
+        # batches=0 on the second run.)
+        if is_first and do_reset:
+            return [1]
+        return [1] if _remaining() > 0 else []
+
+    def _process(_rows, is_first):
+        st = _run_batch(dry_run=False, do_reset=(do_reset and first["v"]), limit=limit)
+        first["v"] = False
+        return st
+
+    return drain.drain(_fetch, _process, remaining=_remaining,
+                       batch_rows=1, label='stage2_embed')
 
 def main():
     ap = argparse.ArgumentParser(description="Stage 2 · embed signal_clean (EmbeddingGemma 768-d)")

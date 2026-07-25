@@ -28,7 +28,11 @@ function classify(it) {
   const k = it.file_kind || '';
   const ext = (it.ext || '').toLowerCase();
   const mime = (it.mime || '').toLowerCase();
-  if (!it.has_content) return 'fallback';                       // no bytes stored → preview text only
+  // `has_content` = "the registry row carries the bytes". A row registered with only a
+  // `content_ref` (a report, say) has none but IS reproducible server-side, and /download now
+  // resolves it. Treating "no bytes" as "unviewable" is what turned a real 414 KB PDF into the
+  // "content lives in its source section" card. Try to render; the per-kind paths already degrade.
+  if (!it.has_content && !it.content_ref) return 'fallback';    // genuinely nothing to serve
   if (k === 'image' || mime.startsWith('image/')) return 'image';
   if (k === 'video' || mime.startsWith('video/')) return 'video';
   if (k === 'audio' || mime.startsWith('audio/')) return 'audio';
@@ -64,7 +68,7 @@ function canOpenInline(it) {
   if (mime === 'image/svg+xml' || mime.startsWith('text/html')
       || ['html', 'htm', 'xhtml', 'svg'].includes(ext)
       || /\.(html|htm|xhtml|svg)$/.test(name)) return false;   // never inline (SEC-019)
-  if (!it.has_content) return true;                            // no bytes → served as the text preview
+  if (!it.has_content && !it.content_ref) return true;         // no bytes → served as the text preview
   if (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/')) return true;
   if (mime === 'application/pdf') return true;
   return _INLINE_MIME.has(mime) || _INLINE_EXT.includes(ext);
@@ -162,7 +166,7 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
     body = (
       <div className="stg-fv__fallback">
         <div className="stg-fv__badge mono">{(item.ext || item.file_kind || 'file').toUpperCase().slice(0, 4)}</div>
-        <p className="faint">{item.has_content
+        <p className="faint">{(item.has_content || item.content_ref)
           ? 'This file type can’t preview in the browser — download it to open.'
           : 'This file’s content lives in its source section. Open it there for the full document.'}</p>
         {item.preview ? <div className="stg-fv__preview faint mono">{item.preview}</div> : null}

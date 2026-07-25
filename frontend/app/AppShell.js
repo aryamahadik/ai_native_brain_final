@@ -1048,6 +1048,11 @@ export default function AppShell() {
         onNavigate={navigateTo}
         onOpenEntity={openEntity}
         onOpenInitiative={(id) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        /* the dashboard's "My tasks" rows open the actual task — the SAME deep-link MyTasksPage
+           uses below. They used to just navigate to the tasks section with default filters, which
+           (because that board hid every non-nontech type) landed the user on a board that provably
+           did not contain the row they had just clicked. */
+        onOpenTask={(iid, taskId) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id: iid, tab: 'Act', taskId }); setActiveSection('initiatives'); }}
       />
     );
     else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={reportOpen} onSubChange={setDetailSub} />;

@@ -3,6 +3,26 @@
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
+// Absolutize an asset path the API returns RELATIVE (today: a page's cover image,
+// `/api/pages/{pid}/cover-image/{iid}`).
+//
+// This is load-bearing in dev: the app runs on :3000 and the API on :8000, and Next has no
+// rewrite proxying /api/* — so a bare `/api/...` in an <img src> or a background-image resolves
+// against the Next origin, which serves nothing for it. Every uploaded page cover was therefore
+// dead. In PRODUCTION the app and API share one origin (Caddy proxies /api/*), so prefer the
+// page's OWN origin there: that way a mis-baked NEXT_PUBLIC_API_BASE (e.g. the localhost default
+// when the bundle was built without the env) can never break an image.
+// Mirrors `storageApi.fileBase()` / `livechatApi.fileUrl()`, which already solve this exact split.
+export function pageAssetUrl(url) {
+  const u = String(url || '');
+  if (!u || !u.startsWith('/')) return u;           // '' , a data:/blob: URI, or an absolute URL
+  if (typeof window !== 'undefined') {
+    const o = window.location.origin;
+    if (o && !/localhost|127\.0\.0\.1/.test(o)) return `${o}${u}`;
+  }
+  return `${API_BASE}${u}`;
+}
+
 async function call(path, { method = 'GET', body = null } = {}) {
   let res;
   try {
@@ -174,6 +194,14 @@ export async function deletePage(pid) {
   const d = await call(`/api/pages/${encodeURIComponent(pid)}`, { method: 'DELETE' });
   if (!d?.ok) throw new Error(d?.error || 'Could not delete the page');
   return true;
+}
+
+// Copy a page (or a folder + everything inside it) — the backend for ⌘C / ⌘V in the rail.
+// `parentId` '' / null = the tree root. Returns the new page.
+export async function duplicatePage(pid, parentId = '') {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/duplicate`, { method: 'POST', body: { parent_id: parentId || '' } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not copy the page');
+  return d.page;
 }
 
 // Tag this page to one or more initiatives — the WHOLE page is sent to each as a signal (correlated +

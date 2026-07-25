@@ -21,10 +21,35 @@ from datetime import datetime, timezone
 
 from datasketch import MinHash, MinHashLSH
 
-from . import arcade, config, normalize
+from . import arcade, config, drain, normalize
 
 NUM_PERM = 128
 SHINGLE_K = 3
+
+# ── SHARED PERMUTATION ARRAY (perf, 2026-07-25) ──────────────────────────────────────────
+# `MinHash(num_perm=128)` REGENERATES a (2, 128) random permutation array on every call — and
+# this module built one per record, twice (§1.2 and §1.3), plus one per seeded survivor.
+# MEASURED (min-of-300, this box):
+#     MinHash(num_perm=128)                          277.2 us
+#     MinHash(num_perm=128, permutations=_PERM)        1.1 us   = 252x
+#     MinHash(num_perm=128, hashvalues=hv)           278.8 us
+#     MinHash(..., hashvalues=hv, permutations=_PERM)  0.5 us   = 558x
+# The permutations are seeded deterministically from num_perm, so a shared array produces
+# BYTE-IDENTICAL signatures — verified with np.array_equal against the old path (see
+# tools/verify_minhash_equivalence.py). Marked read-only so a future caller cannot silently
+# corrupt every signature in the process; datasketch only reads it.
+_PERM = MinHash(num_perm=NUM_PERM).permutations
+try:
+    _PERM.flags.writeable = False
+except Exception:      # pragma: no cover — tuple/immutable in a future datasketch
+    pass
+
+
+def _mh(hashvalues=None):
+    """A MinHash sharing the process-wide permutation array (see _PERM)."""
+    if hashvalues is None:
+        return MinHash(num_perm=NUM_PERM, permutations=_PERM)
+    return MinHash(num_perm=NUM_PERM, hashvalues=hashvalues, permutations=_PERM)
 
 
 def now_iso():
@@ -40,9 +65,11 @@ def shingles(text):
 
 
 def build_minhash(shingle_set):
-    m = MinHash(num_perm=NUM_PERM)
-    for s in shingle_set:
-        m.update(s.encode("utf-8"))
+    # update_batch does the same hashing in one vectorized pass instead of a Python loop:
+    # MEASURED 456.0 us -> 123.3 us (3.7x) over 200 shingles, output byte-identical.
+    m = _mh()
+    if shingle_set:
+        m.update_batch([s.encode("utf-8") for s in shingle_set])
     return m
 
 
@@ -123,10 +150,27 @@ def _load_survivor_sig_seeds(sig_column, scope_keys, seen_raw_ids):
     seeds = defaultdict(list)
     if not scope_keys:
         return seeds
+    # PERF (2026-07-25): this used to SELECT the whole table (every stored 128-int signature)
+    # and discard non-matching scopes in Python — at 500k that is gigabytes transferred to keep
+    # one integration's slice. `integration` and `stream` ARE indexed on signal_dedup_index, so
+    # push the filter into SQL. The IN-pair is an over-approximation (it admits cross products
+    # of the two lists), so the exact `sk not in scope_keys` test below is still required.
+    # The ORDER BY moved to Python: seed ORDER decides WHICH survivor a later row collapses
+    # onto, so it must be deterministic — sorting here guarantees that independently of
+    # whatever order the DB returns.
+    ints = sorted({k[0] for k in scope_keys if k[0] is not None})
+    strs = sorted({k[1] for k in scope_keys if k[1] is not None})
+    where, params = f"{sig_column} IS NOT NULL", {}
+    if ints:
+        where += " AND integration IN :ints"
+        params["ints"] = ints
+    if strs:
+        where += " AND stream IN :strs"
+        params["strs"] = strs
     rows = arcade.query(
         f"SELECT first_seen_raw_id, integration, stream, external_id, {sig_column} "
-        f"FROM signal_dedup_index WHERE {sig_column} IS NOT NULL ORDER BY first_seen_raw_id ASC"
-    )
+        f"FROM signal_dedup_index WHERE {where}", params or None)
+    rows = sorted(rows, key=lambda r: str(r.get("first_seen_raw_id") or ""))
     i = 0
     for s in rows:
         sk = (s.get("integration"), s.get("stream"))
@@ -144,7 +188,7 @@ def _load_survivor_sig_seeds(sig_column, scope_keys, seen_raw_ids):
         if not sig:
             continue
         i += 1
-        mh = MinHash(num_perm=NUM_PERM, hashvalues=np.array(sig, dtype=np.uint64))
+        mh = _mh(hashvalues=np.array(sig, dtype=np.uint64))
         seeds[sk].append({
             "key": rid, "order": -i, "minhash": mh, "has_text": True,
             "preexisting_survivor": True,
@@ -166,42 +210,22 @@ def _reset(status_in, status_out, dedup_stage, sig_column):
     arcade.command(f"UPDATE signal_dedup_index REMOVE {sig_column}")
 
 
-def _load_reuse_sigs(reuse_sig_column, raw_ids):
-    """PERF (2026-07-24): bulk-load a PRIOR stage's persisted 128-perm signatures for `raw_ids`.
-
-    Stage 1.3 (loose) reads exactly Stage 1.2's (tight) survivors and would otherwise re-shingle +
-    re-hash every one from scratch — but the MinHash signature is a function of ONLY the 3-word
-    shingles + NUM_PERM, and BOTH stages use the identical shingles and NUM_PERM (only the LSH
-    query threshold differs). integration_raw payloads are immutable and normalize is deterministic,
-    so the tight signature Stage 1.2 already stored IS bit-for-bit the signature Stage 1.3 would
-    recompute. Reconstructing it from the stored hashvalues (no shingling, no 128-perm hashing —
-    the stage's dominant cost) is therefore an exact reuse, not an approximation. Any row missing a
-    stored signature (no-text passthroughs never persist one) falls back to a fresh make_item."""
-    import numpy as np
-    sigs = {}
-    for i in range(0, len(raw_ids), 500):
-        chunk = raw_ids[i:i + 500]
-        rows = arcade.query(
-            f"SELECT first_seen_raw_id, {reuse_sig_column} FROM signal_dedup_index "
-            f"WHERE first_seen_raw_id IN :ids AND {reuse_sig_column} IS NOT NULL",
-            {"ids": chunk},
-        )
-        for s in rows:
-            sig = s.get(reuse_sig_column)
-            if isinstance(sig, str):
-                try:
-                    sig = json.loads(sig)
-                except Exception:
-                    sig = None
-            if sig:
-                sigs[s.get("first_seen_raw_id")] = MinHash(
-                    num_perm=NUM_PERM, hashvalues=np.array(sig, dtype=np.uint64))
-    return sigs
-
-
-def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
-              dry_run=False, do_reset=False, limit=None, incremental=False,
-              reuse_sig_column=None):
+# ── REMOVED: _load_reuse_sigs (2026-07-25) ───────────────────────────────────────────────
+# Stage 1.3 used to bulk-load Stage 1.2's persisted signatures to avoid re-shingling. That
+# optimization's whole premise was that rebuilding a MinHash is expensive — and it WAS, at
+# ~278 us a pop, entirely because of the regenerated permutation array. With _PERM shared,
+# `_mh(hashvalues=...)` costs 0.5 us and a full re-shingle+hash costs ~123 us, so recomputing
+# all 6,885 signatures is under a second.
+# Meanwhile the loader itself was measured at 39.34 s to save ~1.5 s: it issued chunked
+# `WHERE first_seen_raw_id IN :ids` queries (500 ids at a time) against what was then an
+# UNINDEXED column — O(n/500) full table scans, i.e. O(n^2).
+# It is deleted rather than merely re-pointed, for a second reason: it was the only IN-list
+# query shape against first_seen_raw_id, and IN + index is precisely the combination that
+# produced wrong counts in the CLAUDE.md §0h incident. Removing it keeps the new index's
+# exposure to `= :param` equality only.
+def _run_stage_batch(threshold, status_in, status_out, dedup_stage, sig_column,
+                     dry_run=False, do_reset=False, limit=None, incremental=False,
+                     reuse_sig_column=None):   # reuse_sig_column: accepted+ignored
     """Run one MinHash near-dup stage.
 
     Reads integration_raw rows at `status_in` (to process) plus `status_out`
@@ -213,19 +237,33 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
     Survivors advance to `status_out` and get their signature stored in
     `sig_column`; near-dups become 'duplicate' (dedup_stage, duplicate_of_raw_id).
 
-    `reuse_sig_column` (Stage 1.3): reuse a prior stage's persisted signatures
-    instead of recomputing them from scratch — see `_load_reuse_sigs`.
+    `reuse_sig_column` is accepted for call-site compatibility and IGNORED — signatures are
+    now recomputed directly (see the REMOVED note above; it is faster than fetching them).
     """
     if do_reset and not dry_run:
         _reset(status_in, status_out, dedup_stage, sig_column)
 
-    cap = int(limit or config.SAMPLE_CAP)
-    rows = arcade.query(
-        "SELECT raw_id, integration, stream, external_id, payload, pipeline_status FROM integration_raw "
-        "WHERE pipeline_status = :si OR pipeline_status = :so "
-        f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
-        {"si": status_in, "so": status_out},
-    )
+    cap = int(limit or config.BATCH_ROWS)
+    # BATCHING NOTE (2026-07-25): the `OR pipeline_status = :so` arm pulls already-committed
+    # survivors in so they can act as collapse targets (crash-safe resume). Under the drain
+    # loop that arm is what would make each batch re-read every prior survivor's full payload —
+    # O(n^2) transfer. When `incremental` is set (every batch after the first) the survivors
+    # arrive far more cheaply as PERSISTED SIGNATURES via _load_survivor_sig_seeds, so we then
+    # fetch ONLY the unprocessed rows. Same collapse targets, a fraction of the bytes.
+    if incremental:
+        rows = arcade.query(
+            "SELECT raw_id, integration, stream, external_id, payload, pipeline_status "
+            "FROM integration_raw WHERE pipeline_status = :si "
+            f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
+            {"si": status_in},
+        )
+    else:
+        rows = arcade.query(
+            "SELECT raw_id, integration, stream, external_id, payload, pipeline_status FROM integration_raw "
+            "WHERE pipeline_status = :si OR pipeline_status = :so "
+            f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
+            {"si": status_in, "so": status_out},
+        )
 
     scopes = defaultdict(list)
     for idx, r in enumerate(rows):
@@ -239,17 +277,11 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
         seen = {r.get("raw_id") for r in rows}
         seed_by_scope = _load_survivor_sig_seeds(sig_column, set(scopes.keys()), seen)
 
-    # PERF: reuse the prior stage's persisted signatures for this batch's rows (see _load_reuse_sigs).
-    reuse_sigs = {}
-    if reuse_sig_column:
-        reuse_sigs = _load_reuse_sigs(reuse_sig_column, [r["raw_id"] for r in rows])
-
     stats = {
         "dry_run": dry_run, "reset": bool(do_reset), "threshold": threshold,
         "scanned": len(rows), "scopes": len(scopes), "survivors": 0,
         "near_dups": 0, "no_text_passthrough": 0, "kept_existing": 0,
         "seeded_survivors": sum(len(v) for v in seed_by_scope.values()),
-        "reused_sigs": len(reuse_sigs),
     }
 
     bw = arcade.BatchWriter() if not dry_run else None
@@ -258,18 +290,9 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
         for order, r in members:
             rid = r["raw_id"]
             pre = (r.get("pipeline_status") == status_out)
-            mh = reuse_sigs.get(rid)
-            if mh is not None:
-                # exact reuse of the prior stage's signature (text-bearing survivor)
-                items.append({
-                    "key": rid, "order": order, "minhash": mh, "has_text": True,
-                    "preexisting_survivor": pre,
-                    "ext": (str(r.get("external_id")) if r.get("external_id") not in (None, "") else None),
-                })
-            else:
-                text = normalize.normalized_text(r.get("payload"))
-                items.append(make_item(rid, order, text, preexisting_survivor=pre,
-                                       external_id=r.get("external_id")))
+            text = normalize.normalized_text(r.get("payload"))
+            items.append(make_item(rid, order, text, preexisting_survivor=pre,
+                                   external_id=r.get("external_id")))
 
         verdicts = assign_near_dups(items, threshold)
 
@@ -305,3 +328,47 @@ def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
     if not dry_run:
         bw.flush()
     return stats
+
+
+# ── BATCH DRAIN (2026-07-25) ──────────────────────────────────────────────────────────────
+# The body above used to run ONCE with LIMIT SAMPLE_CAP (20,000), so a corpus larger than that
+# was silently deduped in part and reported as complete. It is now the per-BATCH unit.
+#
+# CORRECTNESS — the part that actually matters here: splitting dedup into batches is only safe
+# if a near-dup in batch 2 can still collapse onto its survivor from batch 1. That is exactly
+# what `incremental=True` does — _load_survivor_sig_seeds pre-seeds each scope's LSH with the
+# PERSISTED signatures of already-committed survivors. So every batch after the first is forced
+# incremental regardless of what the caller asked for. Verified by tools/verify_drain_equivalence.py:
+# a batched run must produce the SAME survivor/duplicate verdicts as a single-batch run.
+def run_stage(threshold, status_in, status_out, dedup_stage, sig_column,
+              dry_run=False, do_reset=False, limit=None, incremental=False,
+              reuse_sig_column=None):
+    if dry_run:
+        return _run_stage_batch(threshold, status_in, status_out, dedup_stage, sig_column,
+                                dry_run=True, do_reset=do_reset, limit=limit,
+                                incremental=incremental)
+
+    def _remaining():
+        return arcade.count("SELECT count(*) as c FROM integration_raw WHERE pipeline_status = :si",
+                            {"si": status_in})
+
+    first = {"v": True}
+
+    def _fetch(_batch, is_first):
+        # do_reset must force the first pass — otherwise the reset inside _run_stage_batch
+        # never runs when the watermark is already empty.
+        if is_first and do_reset:
+            return [1]
+        return [1] if _remaining() > 0 else []
+
+    def _process(_rows, _is_first):
+        st = _run_stage_batch(
+            threshold, status_in, status_out, dedup_stage, sig_column,
+            dry_run=False, do_reset=(do_reset and first["v"]), limit=limit,
+            # after the first batch, prior survivors MUST seed the LSH (see note above)
+            incremental=(incremental or not first["v"]))
+        first["v"] = False
+        return st
+
+    return drain.drain(_fetch, _process, remaining=_remaining, batch_rows=1,
+                       label=f"minhash[{dedup_stage}]")

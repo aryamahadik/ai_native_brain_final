@@ -64,7 +64,22 @@ INVALID_PCT_MAX = 1.0
 # so a null there is not a data-quality failure.
 CRITICAL_FIELDS = ("raw_id", "integration", "stream", "content_hash", "payload")
 
-SAMPLE_CAP = 20000        # max rows pulled per (integration, stream) for inference
+SAMPLE_CAP = 20000        # stage0_drift ONLY: max rows sampled per (integration, stream) for
+                          # schema inference. It is a genuine SAMPLE there (results carry a
+                          # `sampled` flag). Every OTHER stage used to (mis)use it as a bare
+                          # whole-corpus LIMIT, which silently processed only the first 20,000
+                          # rows and reported success — see brain/drain.py. Those stages now use
+                          # BATCH_ROWS below and loop until the watermark is drained.
+
+# ── Batch draining (the scale fix) ───────────────────────────────────────────
+# Rows pulled per batch by a watermark-driven stage. This is a MEMORY knob, not a work limit:
+# the stage loops until nothing is pending, so lowering it reduces peak RAM without dropping
+# work. 5,000 x ~3 KB/row of payload + vectors is a few hundred MB, comfortable inside a 24 GB
+# box that is also serving the web app.
+BATCH_ROWS = int(os.environ.get("BRAIN_BATCH_ROWS", "5000"))
+# Runaway guard. At BATCH_ROWS=5000 this allows 10M rows in one stage — far above any real
+# corpus, so it only ever fires on a genuine bug (a watermark that never advances).
+BATCH_MAX_BATCHES = int(os.environ.get("BRAIN_BATCH_MAX_BATCHES", "2000"))
 SCHEMA_DIFF_MAX_DEPTH = 6  # guard against pathologically deep schema trees
 
 # ── Stage 1.4 semantic dedup + Stage 2 embed (ONE shared model instance) ──────
@@ -76,7 +91,12 @@ EMBED_DIM = int(os.environ.get("BRAIN_EMBED_DIM", "768"))
 # "auto" picks the Apple GPU (mps) / cuda / cpu. MPS is ~2x faster than CPU on
 # this model and numerically identical (verified cos=1.0).
 EMBED_DEVICE = os.environ.get("BRAIN_EMBED_DEVICE", "auto")
-EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "128"))   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
+EMBED_BATCH = int(os.environ.get("BRAIN_EMBED_BATCH", "128"))
+# CPU wants a SMALLER batch than a GPU: past a point a bigger batch only inflates the padded
+# matrix and the per-batch memory spike without adding throughput, and on the production box the
+# web app is sharing those cores. Applied by embedder.resolved_batch_size() when device == cpu.
+# Vectors are batch-independent, so this can never change an embedding.
+EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "32"))   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
 # sentence-transformers prompt name. EmbeddingGemma's "Classification" prompt gave
 # the cleanest dedup separation on real data (same-meaning ~0.84 vs different ~0.47),
 # far better than no-prompt (~0.73/0.38) or "Clustering" (compresses everything up).

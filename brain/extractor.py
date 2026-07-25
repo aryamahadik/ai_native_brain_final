@@ -12,7 +12,7 @@ NER pass. Schema-guided (fixed entity types + fixed predicate list) keeps it
 grounded — the model can only emit sanctioned types/predicates.
 """
 from . import config
-from .embedder import MODEL_LOAD_LOCK  # ONE shared load lock across all torch models (§0au meta-tensor race)
+from .embedder import MODEL_LOAD_LOCK, _apply_thread_budget  # ONE shared load lock across all torch models (§0au meta-tensor race)
 
 _model = None
 _lock = MODEL_LOAD_LOCK   # serialize GLiNER2's load with EmbeddingGemma/DeBERTa (background pre-warm safety)
@@ -42,6 +42,7 @@ def get_model():
                     from gliner2 import GLiNER2
                 except ImportError as e:  # pragma: no cover
                     raise RuntimeError("gliner2 is required for Lane T — pip install gliner2") from e
+                _apply_thread_budget()   # CPU thread budget, see embedder
                 dev = _device()
                 try:                              # GPU (MPS/CUDA) ~2× CPU; fall back if unsupported
                     _model = GLiNER2.from_pretrained(config.GLINER_MODEL, map_location=dev)
@@ -74,12 +75,26 @@ def extract_many(texts, batch_size=None):
         return results
     m = get_model()
     ET, RT = list(config.ENTITY_TYPES), list(config.RELATION_TYPES)
+
+    # ── LENGTH BUCKETING (2026-07-25) ────────────────────────────────────────────────────
+    # A transformer batch is padded to its LONGEST member, so mixing a 5-word slack message
+    # with a 400-word jira description makes every short text cost as much as the long one.
+    # gliner2 uses DataLoader(shuffle=False) and does NOT sort, so we sort here: adjacent
+    # texts get similar lengths, padding waste collapses.
+    # OUTPUT-IDENTICAL — per-text extraction does not depend on batch composition, and the
+    # original order is restored via the stable `i` index that already rides along.
+    nonempty.sort(key=lambda it: len(it[1]))
+
     for k in range(0, len(nonempty), bs):
         chunk = nonempty[k:k + bs]
         sub = [t for _, t in chunk]
         try:
-            ners = m.batch_extract_entities(sub, ET, threshold=config.NER_THRESHOLD)
-            rels = m.batch_extract_relations(sub, RT, threshold=config.RE_THRESHOLD)
+            # batch_size MUST be forwarded: gliner2's own default is 8, so GLINER_BATCH only
+            # ever controlled this outer Python slice — the model still ran 8 at a time.
+            ners = m.batch_extract_entities(sub, ET, batch_size=len(sub),
+                                            threshold=config.NER_THRESHOLD)
+            rels = m.batch_extract_relations(sub, RT, batch_size=len(sub),
+                                             threshold=config.RE_THRESHOLD)
         except Exception:                          # batch API hiccup -> per-text fallback
             ners = [m.extract_entities(t, ET, threshold=config.NER_THRESHOLD) for t in sub]
             rels = [m.extract_relations(t, RT, threshold=config.RE_THRESHOLD) for t in sub]

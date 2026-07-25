@@ -176,20 +176,94 @@ def _signal_contexts(signal_ids):
     return out
 
 
+class _VecIndex:
+    """Per-entity-type vector index: ONE matmul instead of a Python dot-product loop.
+
+    The ER embedding match used to be `for nid2, v2 in embed_index[etype]: np.dot(v, v2)` —
+    a pure-Python loop over EVERY existing entity of that type, per mention. That is
+    O(mentions x entities) with Python-level overhead on each pair; at 500k it is one of the
+    dominant costs. Stacking the vectors once and doing `M @ v` pushes the whole comparison
+    into BLAS. (Same fix already shipped in memory/facts.py, §0ax.)
+
+    OUTPUT-IDENTICAL tie-breaking: the old loop used `if sim > best` (STRICT), so on a tie it
+    kept the EARLIER entry; np.argmax also returns the FIRST maximum. And because `best`
+    started at 0.0 and only moved on a strictly-greater value, a max of <= 0 left best_nid
+    None — `best()` reproduces that exactly. Both ER thresholds (ER_EMBED_THRESHOLD=0.88,
+    ER_REVIEW_LOW=0.80) are far above 0, so no branch can observe a difference either way.
+
+    The stacked matrix is rebuilt lazily only after an append, so minting new entities
+    mid-run stays correct without re-stacking on every lookup.
+    """
+    __slots__ = ("ids", "_vecs", "_mat")
+
+    def __init__(self):
+        self.ids = []
+        self._vecs = []
+        self._mat = None
+
+    def __len__(self):
+        return len(self.ids)
+
+    def append(self, nid, vec):
+        self.ids.append(nid)
+        self._vecs.append(np.asarray(vec, dtype="float32"))
+        self._mat = None            # invalidate; re-stacked on next best()
+
+    def best(self, v):
+        """(best_node_id, best_similarity), or (None, 0.0) when nothing scores above 0."""
+        if not self.ids:
+            return None, 0.0
+        if self._mat is None or self._mat.shape[0] != len(self._vecs):
+            self._mat = np.vstack(self._vecs)
+        sims = self._mat @ np.asarray(v, dtype="float32")
+        j = int(np.argmax(sims))
+        s = float(sims[j])
+        return (self.ids[j], s) if s > 0.0 else (None, 0.0)
+
+
 def _entity_contexts(entity_ids):
-    """Load existing MENTIONS contexts per entity for context-aware exact matching."""
+    """Load existing MENTIONS contexts per entity for context-aware exact matching.
+
+    PERF (2026-07-25) — this was the single most expensive query in the write path.
+    It used to read `SELECT inV().node_id, outV().embedding FROM kg_edges WHERE
+    edge_type='MENTIONS' AND inV().node_id IN :ids`. ArcadeDB cannot index a traversal
+    function, so EVERY 400-id chunk was a full scan of kg_edges plus a vertex dereference
+    per edge: MEASURED 5,556 ms per chunk against 79,650 edges = ~2.7 min per ER pass at
+    13k rows, growing as (entities x edges).
+
+    Now it is two INDEX lookups: the edge endpoints come from the materialized
+    from_node_id/to_node_id columns, then the mentioning signals' vectors come from
+    kg_nodes by its UNIQUE node_id index. Same rows, same vectors, same order per entity —
+    only the access path changed (proven by tools/verify_er_contexts.py).
+    """
     out = defaultdict(list)
     ids = sorted({nid for nid in entity_ids if nid})
+    if not ids:
+        return out
+
+    # 1 · edge endpoints, via the indexed scalar columns (no traversal function)
+    pairs = []
     for off in range(0, len(ids), 400):
-        rows = arcade.query(
-            "SELECT inV().node_id as entity_id, outV().embedding as embedding FROM kg_edges "
-            "WHERE edge_type='MENTIONS' AND inV().node_id IN :ids",
-            {"ids": ids[off:off + 400]},
-        )
-        for row in rows:
-            vec = _as_vector(row.get("embedding"))
-            if vec is not None and row.get("entity_id"):
-                out[row["entity_id"]].append(vec)
+        pairs += [(r.get("from_node_id"), r.get("to_node_id")) for r in arcade.query(
+            "SELECT from_node_id, to_node_id FROM kg_edges "
+            "WHERE edge_type='MENTIONS' AND to_node_id IN :ids",
+            {"ids": ids[off:off + 400]})]
+
+    # 2 · the mentioning signal nodes' embeddings, by UNIQUE-indexed node_id.
+    #     Fetched once per distinct signal even when it mentions many entities.
+    sig_ids = sorted({f for f, _t in pairs if f})
+    vecs = {}
+    for off in range(0, len(sig_ids), 400):
+        for row in arcade.query("SELECT node_id, embedding FROM kg_nodes WHERE node_id IN :ids",
+                                {"ids": sig_ids[off:off + 400]}):
+            v = _as_vector(row.get("embedding"))
+            if v is not None and row.get("node_id"):
+                vecs[row["node_id"]] = v
+
+    for f, t in pairs:
+        v = vecs.get(f)
+        if v is not None and t:
+            out[t].append(v)
     return out
 
 
@@ -246,10 +320,10 @@ def run(dry_run=False, do_reset=False, limit=None):
             first_to_full[first] = full
     person_first_map = {k: v for k, v in first_to_full.items() if v}
 
-    # per-type embedding index: {type: [(node_id, vec)]} for cosine matching.
+    # per-type embedding index for cosine matching (see _VecIndex — one matmul, not a Python loop).
     # Pre-seed with EXISTING entity embeddings so a later run can vector-match
     # against nodes minted in a previous run (not just this run's new ones).
-    embed_index = defaultdict(list)
+    embed_index = defaultdict(_VecIndex)
     for nid, rec in nodes.items():
         et = rec.get("entity_type")
         if et in EMBED_TYPES and rec.get("embedding"):
@@ -257,7 +331,7 @@ def run(dry_run=False, do_reset=False, limit=None):
                 ev = rec["embedding"]
                 ev = json.loads(ev) if isinstance(ev, str) else ev
                 if ev:
-                    embed_index[et].append((nid, np.asarray(ev, dtype="float32")))
+                    embed_index[et].append(nid, np.asarray(ev, dtype="float32"))
             except Exception:
                 pass
 
@@ -370,12 +444,8 @@ def run(dry_run=False, do_reset=False, limit=None):
         if strat == "embed" and not dry_run:
             n = er_matcher.normalize(name)
             v = name_vec.get((etype, n))
-            if v is not None and embed_index[etype]:
-                best_nid, best = None, 0.0
-                for nid2, v2 in embed_index[etype]:
-                    sim = float(np.dot(v, v2))
-                    if sim > best:
-                        best, best_nid = sim, nid2
+            if v is not None and len(embed_index[etype]):
+                best_nid, best = embed_index[etype].best(v)
                 if best >= config.ER_EMBED_THRESHOLD:
                     context_hit, _score, used_context = context_candidate([best_nid], m)
                     if context_hit:
@@ -394,7 +464,7 @@ def run(dry_run=False, do_reset=False, limit=None):
             # context was incompatible; otherwise mint the normal canonical entity.
             nid = mint(etype, name, ck, er_matcher.alias_keys(etype, name) | {ck}, v, m, split=bool(hits))
             if v is not None:
-                embed_index[etype].append((nid, v))
+                embed_index[etype].append(nid, v)
             return nid, "new_context_sense" if hits else "new"
 
         # 3) exact_id / exact_norm / alias with no hit → new node

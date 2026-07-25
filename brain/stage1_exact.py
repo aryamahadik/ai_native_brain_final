@@ -35,7 +35,7 @@ import argparse
 import json
 from datetime import datetime, timezone
 
-from . import arcade, config
+from . import arcade, config, drain
 
 STATUS_NEW = "b1_done"
 STATUS_DUP = "duplicate"
@@ -189,7 +189,7 @@ def reset():
 
 
 # ── orchestrator ─────────────────────────────────────────────────────────────
-def run(dry_run=False, do_reset=False, limit=None):
+def _run_batch(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         reset()
 
@@ -205,11 +205,24 @@ def run(dry_run=False, do_reset=False, limit=None):
                         "first_seen_raw_id": e["first_seen_raw_id"],
                     }
 
-    cap = int(limit or config.SAMPLE_CAP)
+    cap = int(limit or config.BATCH_ROWS)
+    # ── BLIND-INGEST FIX (2026-07-25) ────────────────────────────────────────────────────
+    # This query used to have NO pipeline_status predicate, so with a `LIMIT cap` it returned
+    # the OLDEST `cap` rows — every one of which is already in _PROCESSED and skipped by the
+    # loop below. Result: once integration_raw exceeded `cap` (20,000) rows, a workspace
+    # NEVER admitted a newly-synced record to the cascade again. That silently breaks the
+    # whole streaming write path (§0aj) at 20k rows, not at 100k.
+    # The predicate mirrors the in-Python `status in _PROCESSED` skip exactly, so the set of
+    # rows actually PROCESSED is unchanged — only which rows the LIMIT selects changes.
+    # Note the added parentheses around the record_status OR: without them the new AND would
+    # bind to only the right-hand side of the OR and silently widen the filter.
     rows = arcade.query(
         "SELECT raw_id, integration, stream, external_id, payload, pipeline_status "
-        "FROM integration_raw WHERE record_status IS NULL OR record_status <> 'superseded' "
-        f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}"
+        "FROM integration_raw "
+        "WHERE (record_status IS NULL OR record_status <> 'superseded') "
+        "  AND (pipeline_status IS NULL OR NOT (pipeline_status IN :done)) "
+        f"ORDER BY fetched_at ASC, raw_id ASC LIMIT {cap}",
+        {"done": sorted(_PROCESSED)},
     )
 
     stats = {
@@ -306,6 +319,38 @@ def run(dry_run=False, do_reset=False, limit=None):
         bw.flush()
     stats["identities"] = sum(len(v) for v in index.values())
     return stats
+
+
+
+# ── BATCH DRAIN (2026-07-25) — see brain/drain.py.
+# Safe to batch without extra seeding: _run_batch reloads the content-identity index from
+# signal_dedup_index at the top of every call, so batch 2 already sees batch 1's identities and
+# a byte-exact duplicate spanning batches still collapses.
+def run(dry_run=False, do_reset=False, limit=None):
+    if dry_run:
+        return _run_batch(dry_run=True, do_reset=do_reset, limit=limit)
+
+    def _remaining():
+        return arcade.count(
+            "SELECT count(*) as c FROM integration_raw "
+            "WHERE (record_status IS NULL OR record_status <> 'superseded') "
+            "  AND (pipeline_status IS NULL OR NOT (pipeline_status IN :done))",
+            {"done": sorted(_PROCESSED)})
+
+    first = {"v": True}
+
+    def _fetch(_b, is_first):
+        # do_reset must force the first pass — see the note in stage2_embed.run.
+        if is_first and do_reset:
+            return [1]
+        return [1] if _remaining() > 0 else []
+
+    def _process(_rows, _f):
+        st = _run_batch(dry_run=False, do_reset=(do_reset and first["v"]), limit=limit)
+        first["v"] = False
+        return st
+
+    return drain.drain(_fetch, _process, remaining=_remaining, batch_rows=1, label="1.1_exact")
 
 
 def main():

@@ -312,6 +312,17 @@
 }
 .subnav--pages .doctree__item--active .subitem__t { font-weight: 550; }
 
+/* MULTI-SELECTED row (⌘/Shift-click). Deliberately distinct from --active: `active` means "this is
+   the document you are reading", `--sel` means "this is one of the rows a bulk action will hit", and
+   a row can be both. The accent tint + inset edge reads as a selection without stealing the
+   open-document highlight. */
+.subnav--pages .doctree__item--sel {
+  background: color-mix(in oklab, var(--canvas), var(--accent) 13%);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text-strong);
+}
+.subnav--pages .doctree__item--sel:hover { background: color-mix(in oklab, var(--canvas), var(--accent) 19%); }
+
 /* drop-target row */
 .subnav--pages .doctree__item--drop {
   background: var(--accent-weak);
@@ -488,18 +499,45 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
 .pg-seltb__ai { color: var(--accent); font-weight: 600; }
 .pg-seltb__caret { color: var(--text-3); font-size: 9px; margin-left: 1px; }
 .pg-seltb__sep { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--hairline); }
-.pg-seltb__menu { position: absolute; top: calc(100% + 5px); left: 0; min-width: 190px; max-height: 300px; overflow-y: auto; }
+.pg-seltb__menu { position: absolute; top: calc(100% + 5px); left: 0; min-width: 190px; max-height: 300px; overflow-y: auto; max-width: calc(100vw - 16px); }
+/* Selecting text low on the page used to drop a 300px submenu straight off the bottom edge — it
+   always opened DOWN with no viewport awareness. SelToolbar measures itself and adds `--up` when
+   there isn't room below, flipping every submenu above the bar. */
+.pg-seltb--up .pg-seltb__menu { top: auto; bottom: calc(100% + 5px); }
 .pg-cgroup { font-family: var(--mono); font-size: 9px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-3); padding: 6px 9px 2px; }
 
-/* item 28 — continuous "AI is working" dots: shades of light blue / purple / white, blinking (no line, no bar) */
-.pg-ai-think { display: inline-flex; align-items: center; gap: 9px; margin: 6px 0; padding: 7px 12px; border-radius: var(--r-sm); border: 1px solid color-mix(in oklab, #7aa2ff 34%, transparent); background: color-mix(in oklab, var(--canvas), #7aa2ff 6%); font-size: var(--t-sm); color: var(--text-2); }
-.pg-ai-think__dots { display: inline-flex; align-items: center; gap: 4px; }
-.pg-ai-think__dot { width: 6px; height: 6px; border-radius: 50%; background: #8ab4ff; animation: pg-ai-blink 1.1s ease-in-out infinite; }
-.pg-ai-think__dot:nth-child(3n+1) { background: #a78bfa; }
-.pg-ai-think__dot:nth-child(3n+2) { background: #8ab4ff; }
-.pg-ai-think__dot:nth-child(3n) { background: #dbe6ff; }
-@keyframes pg-ai-blink { 0%, 100% { opacity: .25; transform: scale(.78); } 45% { opacity: 1; transform: scale(1.15); } }
-@media (prefers-reduced-motion: reduce) { .pg-ai-think__dot { animation: none; opacity: .8; } .pg-live__dot { animation: none; } }
+/* ── "AI is working" DOT FIELD (AiDotField.js) ───────────────────────────────────────────────
+   Replaces the old `.pg-ai-think` labelled pill. No text, 3px dots, spread edge-to-edge over the
+   ENTIRE box being changed, blinking as a diagonal WAVE (the per-dot animation-delay is computed
+   in JS from col+row; here we only own the look and the keyframe).
+   Pure overlay: it never takes layout space and never eats clicks. */
+.pg-aif {
+  position: absolute; inset: 0; z-index: 8;
+  pointer-events: none;                       /* the surface underneath stays inspectable */
+  border-radius: inherit; overflow: hidden;
+  /* a barely-there veil so the field reads as "this region is being worked on" without hiding it */
+  background: color-mix(in oklab, var(--canvas) 34%, transparent);
+}
+.pg-aif__grid { display: grid; width: 100%; height: 100%; place-items: center; }
+.pg-aif__d {
+  width: 3px; height: 3px; border-radius: 50%;
+  background: #8ab4ff;
+  animation: pg-aif-wave 1.9s ease-in-out infinite;   /* DUR in AiDotField.js must match */
+  will-change: opacity, transform;
+}
+/* the same light blue / purple / white family the old dots used, cycled so the wave shimmers */
+.pg-aif__d:nth-child(3n+1) { background: #a78bfa; }
+.pg-aif__d:nth-child(3n)   { background: #dbe6ff; }
+@keyframes pg-aif-wave {
+  0%, 100% { opacity: .12; transform: scale(.6); }
+  42%      { opacity: .95; transform: scale(1.55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-aif__d { animation: none; opacity: .55; }
+  .pg-live__dot { animation: none; }
+}
+/* the AI field covers a single block, so the block body must be a positioned ancestor */
+.pg-blockbody { position: relative; }
 
 /* item — clicking a comment highlights its anchored passage YELLOW in the editor (CSS Custom Highlight
    API → no DOM mutation; a whole-block flash is the fallback). */
@@ -512,3 +550,61 @@ html[data-theme="dark"] ::highlight(pg-comment-hl), :root[data-theme="dark"] ::h
 .pg-editor-pad .btn, .pg-aigen .btn { border-radius: var(--r-sm); }
 .pg-tag-dd .menu__list { max-height: 260px; }
 .pg-aigen { border-radius: var(--r); }
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════
+   SIDE PANELS (comments · version history) — RESERVE their width instead of painting over the page
+   ══════════════════════════════════════════════════════════════════════════════════════════════
+   Both panels are `position:fixed` and portaled to <body>. That is deliberate and load-bearing:
+   a fixed element laid out inside `.app{zoom:var(--zoom)}` has its right edge pushed off-screen
+   (see the comments at PageComments.js / PageHistory.js). The bug was that nothing on the other
+   side of that trade ever reserved the space, so the panel simply covered the right ~348/480px of
+   the document — and `overflow-x:hidden` on the editor column then CLIPPED whatever was under it.
+
+   One source of truth for the two widths, consumed by the panel CSS, the panel JSX and the
+   reservation below, so they can never drift apart. */
+:root {
+  --pg-panel-comments-w: 348px;
+  --pg-panel-history-w: 480px;
+  --pg-panel-gap: 14px;          /* the floating card's inset from the screen edges */
+}
+@media (max-width: 720px) { :root { --pg-panel-comments-w: 92vw; --pg-panel-history-w: 96vw; } }
+
+@media (min-width: 721px) {
+  /* what the shell must give up = the panel PLUS the gap it floats in */
+  .app[data-route="pages"] { --pg-panel-w: 0px; }
+  .app[data-route="pages"][data-pg-panel="comments"] { --pg-panel-w: calc(var(--pg-panel-comments-w) + var(--pg-panel-gap)); }
+  .app[data-route="pages"][data-pg-panel="history"]  { --pg-panel-w: calc(var(--pg-panel-history-w) + var(--pg-panel-gap)); }
+  /* The panel is UNZOOMED (its portal wrapper carries no [data-zoom]) while this card lives inside
+     `.app{zoom:var(--zoom)}` — a margin of X here paints as X*zoom real px, so reserving N REAL px
+     needs N / var(--zoom). Skipping the divide under-reserves by up to 20% on a wide monitor.
+     The CHILD combinator is mandatory: `.app[data-route="pages"] .main` also matches the INNER
+     editor column; only the outer shell card is a direct child of `.app`. */
+  .app[data-route="pages"] > .main {
+    margin-right: calc(var(--frame-pad) + var(--pg-panel-w, 0px) / var(--zoom, 1));
+    transition: margin-right .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  }
+}
+/* Page zoom can make the document wider than the column; scroll it instead of cutting it off. */
+.app[data-route="pages"] .split > .main { overflow-x: auto; }
+
+/* ── the zoom % control (top-right of the editor, outside `.doc` so it never scales itself) ── */
+.pg-zoombtn {
+  flex: none; height: 22px; padding: 0 8px; margin-left: 2px;
+  border: 1px solid transparent; border-radius: var(--r-sm);
+  background: none; cursor: pointer;
+  font: inherit; font-family: var(--mono); font-size: var(--t-2xs);
+  color: var(--text-3); font-variant-numeric: tabular-nums;
+  transition: background var(--d1, .12s) var(--ease, ease), color var(--d1, .12s) var(--ease, ease), border-color var(--d1, .12s) var(--ease, ease);
+}
+.pg-zoombtn:hover { background: var(--fill); color: var(--text); border-color: var(--hairline); }
+.pg-zoom-menu { padding: 4px; }
+.pg-zoom-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.pg-zoom-step {
+  width: 26px; height: 24px; flex: none;
+  border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: var(--over); color: var(--text-2); cursor: pointer;
+  font: inherit; font-size: 14px; line-height: 1;
+}
+.pg-zoom-step:hover { background: var(--fill); color: var(--text); }
+.pg-zoom-val { flex: 1; text-align: center; font-size: var(--t-xs); color: var(--text); font-variant-numeric: tabular-nums; }
+.pg-zoom-note { padding: 6px 9px 2px; font-size: var(--t-2xs); line-height: 1.45; }

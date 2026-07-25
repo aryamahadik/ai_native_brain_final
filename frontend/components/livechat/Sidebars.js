@@ -19,6 +19,7 @@ function previewLine(p, rosterMap, isChannel) {
 export default function ChatNav({
   workspaceName, categories, channels, rooms, previews = {}, unread, presence, rosterMap, me,
   activeKey, isAdmin, onSelectChannel, onSelectRoom, onNewConversation, onCreateChannel, onDeleteChannel,
+  onHideRoom,
 }) {
   const [q, setQ] = useState('');
   const [menuFor, setMenuFor] = useState(null);
@@ -97,6 +98,31 @@ export default function ChatNav({
           <span className="lc-row__last">{previewLine(p, rosterMap, r.kind === 'group')}</span>
         </span>
         {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
+        {/* Same hover menu as a channel row, but the action is per-USER: it clears the
+            conversation from THIS person's list only. It is not a leave and not a delete for
+            everyone — the other side keeps their copy, and a new message brings it back. */}
+        <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
+          <IconButton variant="ghost" size="sm" title="Conversation options"
+            icon={<Icon name="more" size={14} />}
+            onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === r.id ? null : r.id); }} />
+          {menuFor === r.id && (
+            <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
+                onClick={async () => {
+                  setMenuFor(null);
+                  const ok = await confirmDialog(
+                    r.kind === 'group'
+                      ? 'Remove this group from your list? It stays for everyone else, and it comes back if someone sends a new message.'
+                      : 'Remove this conversation from your list? It stays for the other person, and it comes back if they message you again.',
+                    { title: 'Delete conversation', confirmLabel: 'Delete for me', danger: true });
+                  if (ok && onHideRoom) onHideRoom(r.id);
+                }}>
+                <Icon name="trash" size={14} />
+                <span className="menu__item-t">Delete conversation</span>
+              </div>
+            </div>
+          )}
+        </span>
       </div>
     );
   };

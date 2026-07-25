@@ -51,6 +51,12 @@ export const updateRoom = (rid, fields) =>
   call(`/api/livechat/rooms/${encodeURIComponent(rid)}`, { method: 'POST', body: fields }).then((d) => d.room);
 export const leaveRoom = (rid) =>
   call(`/api/livechat/rooms/${encodeURIComponent(rid)}/leave`, { method: 'POST', body: {} });
+// "delete on my side" — removes the conversation from MY list only. Membership and everyone
+// else's copy are untouched, and a new message brings it back.
+export const hideRoom = (rid) =>
+  call(`/api/livechat/rooms/${encodeURIComponent(rid)}/hide`, { method: 'POST', body: {} });
+export const unhideRoom = (rid) =>
+  call(`/api/livechat/rooms/${encodeURIComponent(rid)}/hide`, { method: 'DELETE' });
 
 // ── messages ────────────────────────────────────────────────────────────────
 export function listMessages({ scope, parent_id, thread_id = '', before = null, since = null, limit = 80 }) {
@@ -161,7 +167,7 @@ export const fileUrl = (path) => (path && path.startsWith('/api/') ? `${_fileBas
 export default {
   bootstrap, getRoster, listChannels, createChannel, updateChannel, deleteChannel,
   createCategory, updateCategory, deleteCategory, openDM, createGroup, listRooms,
-  updateRoom, leaveRoom, listMessages, sendMessage, editMessage, deleteMessage,
+  updateRoom, leaveRoom, hideRoom, unhideRoom, listMessages, sendMessage, editMessage, deleteMessage,
   pinMessage, listPins, searchMessages, getPreviews, listConversationFiles,
   addReaction, removeReaction, markRead,
   getUnread, searchGifs, registerDevice, getDevices, uploadFile, fileUrl,

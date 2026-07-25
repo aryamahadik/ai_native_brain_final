@@ -67,7 +67,8 @@ function sameLayout(a, b) {
 export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor, getBlockRect, getAnchorRect, onHighlightAnchor }) {
   const [comments, setComments] = useState(null);
   const [backlinks, setBacklinks] = useState([]);
-  const [draft, setDraft] = useState('');          // bottom dock (general) compose
+  const [draft, setDraft] = useState('');          // general (un-anchored) compose
+  const [composing, setComposing] = useState(false); // is the general composer open? (off by default)
   const [aDraft, setADraft] = useState('');         // anchored (per-passage) compose
   const [pending, setPending] = useState(null);     // { block_id, quote, top } — anchored compose target
   const [busy, setBusy] = useState(false);
@@ -199,11 +200,12 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
       e.stopPropagation();
       if (mention) setMention(null);
       else if (pending) { setPending(null); setADraft(''); }
+      else if (composing) { setComposing(false); setDraft(''); }
       else onClose && onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [mention, pending, onClose]);
+  }, [mention, pending, composing, onClose]);
 
   // report the unresolved count to the parent AFTER render (never inside a setState updater)
   useEffect(() => { if (comments && onCount) onCount(comments.filter((x) => !x.resolved).length); }, [comments]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -236,6 +238,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
       const c = await addComment(pid, t, '', '');
       setComments((prev) => [...(prev || []), c]);
       setDraft('');
+      setComposing(false);                       // collapse again — the panel is a reading surface
       if (taRef.current) taRef.current.style.height = 'auto';
     } catch (e) { toast(e.message || 'Could not add comment', { type: 'error' }); }
     setBusy(false);
@@ -375,7 +378,7 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
               <span className="pc-empty-ico"><Icon name="inbox" size={22} /></span>
               <div className="pc-empty-t">
                 {all.length === 0
-                  ? 'No comments yet. Select a passage in the editor to comment on it, or start the discussion below.'
+                  ? 'No comments yet. Select a passage in the editor to comment on it, or use “Add a comment” below.'
                   : 'No open comments. Everything here is resolved.'}
               </div>
             </div>
@@ -411,20 +414,36 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
             </div>
           ) : null}
 
-          <div className="pc-composer">
-            <textarea
-              ref={taRef}
-              className="pc-ta"
-              value={draft}
-              placeholder="Add a general comment… (@ to mention)"
-              rows={1}
-              onChange={onDraftChange}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }}
-            />
-            <Button className="pc-send" variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>
-              {busy ? '…' : 'Comment'}
-            </Button>
-          </div>
+          {/* The general composer is NOT parked open at the bottom of the panel. It opens from
+              this affordance and closes again on cancel/submit, so the panel is a reading surface
+              by default instead of permanently reserving space for an empty box + button. */}
+          {composing ? (
+            <div className="pc-composer-wrap">
+              <textarea
+                ref={taRef}
+                className="pc-ta"
+                value={draft}
+                placeholder="Add a general comment… (@ to mention)"
+                rows={2}
+                autoFocus
+                onChange={onDraftChange}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); }
+                  if (e.key === 'Escape') { e.stopPropagation(); setComposing(false); setDraft(''); setMention(null); }
+                }}
+              />
+              <div className="pc-composer-acts">
+                <button type="button" className="pc-composer-cancel" onClick={() => { setComposing(false); setDraft(''); setMention(null); }}>Cancel</button>
+                <Button className="pc-send" variant="accent" size="sm" onClick={add} disabled={!draft.trim() || busy}>
+                  {busy ? '…' : 'Comment'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="pc-add" onClick={() => setComposing(true)}>
+              <Icon name="plus" size={13} />Add a comment
+            </button>
+          )}
         </div>
       </aside>
 

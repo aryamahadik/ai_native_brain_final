@@ -26,10 +26,11 @@ DEDUP_STAGE = "minhash_loose"
 SIG_COLUMN = "minhash_sig_loose"
 
 
-# Stage 1.2 (tight) already stored a 128-perm signature over the SAME 3-word shingles for exactly
-# these survivors; reuse it verbatim instead of re-shingling + re-hashing (bit-identical — only the
-# LSH threshold below differs between the two stages). See minhash_stage._load_reuse_sigs.
-REUSE_SIG_COLUMN = "minhash_sig_tight"
+# Stage 1.2 (tight) stores a 128-perm signature over the SAME 3-word shingles for exactly these
+# survivors. We used to fetch and reuse it; with the shared permutation array (minhash_stage._PERM)
+# recomputing is CHEAPER than fetching, so the reuse path was deleted — see the REMOVED note in
+# minhash_stage.py. Kept as a named constant only to document the equivalence.
+REUSE_SIG_COLUMN = None
 
 
 def run(dry_run=False, do_reset=False, limit=None, incremental=False):

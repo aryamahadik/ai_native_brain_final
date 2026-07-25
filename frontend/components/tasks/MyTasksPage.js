@@ -53,10 +53,14 @@ export default function MyTasksPage({ onOpenTask }) {
   const [err, setErr] = useState('');
   const [view, setView] = useState('board');
   const [group, setGroup] = useState('phase');
-  /* A task TYPE is ALWAYS selected (default non-tech) — there is deliberately no "All types":
-     each type runs a different WORKFLOW, so its board has different stage columns; mixing
-     types would leave no coherent column set to render. */
-  const [f, setF] = useState({ ini: '', type: 'nontech', pri: '', metric: '' });
+  /* The type filter DEFAULTS TO ALL. It used to be pinned to `nontech` with no "All types"
+     option at all, because each type runs a different WORKFLOW and mixing them leaves no coherent
+     stage-column set. The cost was worse than the problem it solved: the dashboard's "My tasks"
+     card lists the whole assigned queue, so a tech task shown there was UNREACHABLE on this board
+     — click it and you landed on a board that provably did not contain it. With no type selected
+     the board falls back to the four universal PHASE columns (see `stageCols`), which every
+     workflow maps onto, so a mixed board still renders coherently. */
+  const [f, setF] = useState({ ini: '', type: '', pri: '', metric: '' });
   const [q, setQ] = useState('');
   const [members, setMembers] = useState([]);
   /* per-initiative ACTIVE workflows (workflow settings) — they define the stage columns
@@ -121,7 +125,11 @@ export default function MyTasksPage({ onOpenTask }) {
      renamed/extra stages render as their own columns. Falls back to the built-in flow when
      workflows haven't loaded. Bugs ride the tech pipeline when no dedicated bug board exists. */
   const stageCols = useMemo(() => {
-    const tag = f.type || 'nontech';
+    // No type selected → the board spans every type, so no single workflow's columns apply.
+    // Fall back to the four universal phases each workflow's stages map onto (`wfPhaseOf` /
+    // `phaseOf`), which `stageBuckets` already routes unknown statuses to.
+    if (!f.type) return PHASE_ORDER.map((ph) => ({ id: ph, label: PHASE[ph].label, phase: ph }));
+    const tag = f.type;
     const wfs = [];
     iniList.forEach(({ id }) => {
       const act = wfsByIni[id] || [];
@@ -418,12 +426,14 @@ export default function MyTasksPage({ onOpenTask }) {
                     options: [{ value: '', label: 'All initiatives', count: pool.length },
                       ...iniList.map((x) => ({ value: x.id, label: `${x.code} · ${x.name}`,
                         count: pool.filter((t) => t.initiative_id === x.id).length }))] },
-                  /* No "All types": each type runs its own workflow → its own stage columns.
-                     Non-tech is the default board; the row only counts as a filter off-default. */
-                  { key: 'type', label: 'Type', value: f.type || 'nontech', allValue: 'nontech',
-                    onChange: (v) => setFilter({ type: v || 'nontech' }),
-                    options: [...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label })),
-                      { value: 'bug', label: 'Bug' }] },
+                  /* "All types" is the default — picking one narrows to that type's own workflow
+                     columns; leaving it shows the whole queue on the universal phase columns. */
+                  { key: 'type', label: 'Type', value: f.type, allValue: '',
+                    onChange: (v) => setFilter({ type: v }),
+                    options: [{ value: '', label: 'All types', count: pool.length },
+                      ...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label,
+                        count: pool.filter((t) => !isBug(t) && t.flow === k).length })),
+                      { value: 'bug', label: 'Bug', count: pool.filter(isBug).length }] },
                   { key: 'pri', label: 'Priority', value: f.pri, allValue: '',
                     onChange: (v) => setFilter({ pri: v }),
                     options: [{ value: '', label: 'All priorities' },

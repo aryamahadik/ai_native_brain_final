@@ -36,7 +36,7 @@ import httpx
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, File, Form, Body, Request, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -94,6 +94,22 @@ BRAIN_PYTHON = os.environ.get(
 )
 BRAIN_LOG = "/tmp/atmos_brain_run.log"
 
+# ── Investigator v3 (brain/read/agentic/) — FLAG-GATED swap-in for the legacy R0-R11
+# orchestrator. Default OFF: every spawn site below still targets brain.read.investigate_all,
+# byte-identical to before this flag existed. Flip INVESTIGATOR_V3=1 to spawn
+# brain.read.agentic.run instead, at every call site, in one place. The two modules accept the
+# same argv (positional query, --context-file, --pretty) and emit the same NDJSON event shape
+# (agentic/controller.py imports investigate_all.Emitter verbatim) — see brain/read/agentic/run.py's
+# module docstring, which documents this as an intentional drop-in contract.
+INVESTIGATOR_V3 = os.environ.get("INVESTIGATOR_V3", "0") == "1"
+
+
+def _investigator_module():
+    """The -m module target for a spawned investigation subprocess. ONE place that decides
+    legacy vs v3 so every spawn site (POST /api/investigate, the deep_investigate agent tool)
+    stays in lockstep; do not branch on INVESTIGATOR_V3 anywhere else."""
+    return "brain.read.agentic.run" if INVESTIGATOR_V3 else "brain.read.investigate_all"
+
 
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
@@ -131,6 +147,10 @@ def _err(e, msg="internal error", where=""):
 _TRANSIENT_DB_HINTS = ("concurrent", "rollback", "mvcc", "being modified", "cannot modif",
                        "timeout", "lock", "service unavailable", "try again")
 
+# Row cap sent to ArcadeDB's HTTP query API. -1 = unbounded. See the long note in
+# _arcade_http: without this, ArcadeDB silently truncates EVERY result set at 20,000 rows.
+_ARCADE_ROW_LIMIT = int(os.environ.get("ARCADE_ROW_LIMIT", "-1"))
+
 
 _HTTP_CLIENT = None
 
@@ -146,10 +166,23 @@ def _http_client():
     return _HTTP_CLIENT
 
 
-def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5):
+def _arcade_http(kind, db, sql, params=None, timeout=20, retries=5, row_limit=None):
     body = {"command": sql, "language": "sql"}
     if params:
         body["params"] = params
+    if kind == "query":
+        # ── THE 20,000-ROW SILENT TRUNCATION (fixed 2026-07-25) ───────────────────────────
+        # ArcadeDB's HTTP query API caps results at 20000 rows unless the request body says
+        # otherwise, and an explicit SQL `LIMIT 200000` does NOT override it — only this field
+        # does. MEASURED against 87,214 candidate_triples: no body limit -> 20000 rows;
+        # limit=-1 -> 87214.
+        # This client is separate from brain/arcade.py, so it needed the same fix: every API
+        # endpoint reading more than 20k rows was silently returning a PREFIX with no error.
+        # That includes the read path's evidence_tools, whose entire contract (§0h) is that its
+        # counts are exact receipts.
+        # -1 = unbounded. Endpoints that genuinely want a bound already express it in SQL
+        # (SKIP/LIMIT pagination) or can pass row_limit=.
+        body["limit"] = int(row_limit if row_limit is not None else _ARCADE_ROW_LIMIT)
     url = f"{ARCADE_URL}/api/v1/{kind}/{db}"
     last = None
     for attempt in range(retries + 1):
@@ -883,6 +916,57 @@ except Exception as _e:
 try:
     from storage import api_routes as _storage_routes
     _storage_routes.register(app)
+
+    # A REPORT is registered in Storage with a `content_ref` (the initiative id) and no bytes, so its
+    # tile showed a glyph and the viewer said "this file's content lives in its source section" —
+    # even though the PDF is fully reproducible from that id. This resolver re-renders it on demand,
+    # so those rows preview + download like any other file. Best-effort: any failure falls straight
+    # back to the previous behaviour.
+    def _report_content_resolver(item):
+        iid = (item or {}).get("content_ref") or ""
+        if not iid:
+            return None
+        try:
+            from reports import pdf as _report_pdf
+            rep = _reports.get_report(iid, target=_auth_ctx.active_db())
+            if not rep or not (rep.get("spec") or {}).get("sections"):
+                return None
+            data = _report_pdf.render_pdf(rep)
+            return (data, "application/pdf") if data else None
+        except Exception:
+            return None
+
+    _storage_routes.register_content_resolver("report", _report_content_resolver)
+
+    # An INITIATIVE FILE (an upload, a tagged chat, a meeting transcript, a page pushed into an
+    # initiative) is mirrored into Storage with `content_ref="initiative_file:<iid>:<fid>"` and no
+    # bytes — its content lives as BLOCKS on the initiative-file row. Those are the bulk of the
+    # metadata-only rows, and the viewer could only ever show the short `excerpt`. Rebuild the full
+    # text from the blocks so Quick Look shows the whole document instead of a two-line snippet.
+    def _initiative_file_resolver(item):
+        ref = (item or {}).get("content_ref") or ""
+        parts = ref.split(":")
+        if len(parts) != 3 or parts[0] != "initiative_file":
+            return None
+        try:
+            from initiatives import files as _ifiles
+            f = _ifiles.get_file(parts[1], parts[2], target=_auth_ctx.active_db())
+            if not f:
+                return None
+            out = []
+            for b in (f.get("blocks") or []):
+                if not isinstance(b, dict):
+                    continue
+                t = (b.get("text") or "").strip()
+                if t:
+                    out.append(t)
+            text = "\n\n".join(out).strip() or (f.get("excerpt") or "").strip()
+            return (text.encode("utf-8"), "text/plain; charset=utf-8") if text else None
+        except Exception:
+            return None
+
+    for _src in ("initiative", "chat", "recording"):
+        _storage_routes.register_content_resolver(_src, _initiative_file_resolver)
     print("storage API routes registered")
 except Exception as _e:
     import traceback as _tb_st
@@ -4430,11 +4514,25 @@ def download_initiative_report_pdf_ep(iid: str):
         raise HTTPException(status_code=500, detail="pdf render failed")
     if not pdf_bytes:
         raise HTTPException(status_code=500, detail="pdf render failed")
-    # Best-effort: index the report PDF in central Storage (metadata only; downloadable via this route).
+    # Best-effort: index the report PDF in central Storage — WITH ITS BYTES.
+    # It used to register metadata only (`content_ref=iid`, no `content_b64`) even though the
+    # rendered PDF was right here in scope, so `has_content` was False: the Storage tile fell back
+    # to a glyph, /thumbnail 404'd, and opening it in the viewer showed "this file's content lives
+    # in its source section" instead of the document. Storing the bytes (under the same size cap
+    # every other upload respects) makes the report previewable like any other file.
     try:
+        import base64                # server.py imports base64 per-function, never at module scope
         import storage as _storage
+        _b64 = ""
+        try:
+            # the store applies the same ceiling to the encoded string (_BLOB_CAP * 1.4); check the
+            # RAW length here so a too-big report is skipped before we pay to base64 it
+            if len(pdf_bytes) <= _storage.store._BLOB_CAP:
+                _b64 = base64.b64encode(pdf_bytes).decode("ascii")
+        except Exception:
+            _b64 = ""
         _storage.register(fname, source="report", source_id=iid, mime="application/pdf",
-                          size_bytes=len(pdf_bytes), content_ref=iid,
+                          size_bytes=len(pdf_bytes), content_ref=iid, content_b64=(_b64 or None),
                           meta={"initiative": iid, "human_id": (rep.get("meta") or {}).get("human_id") or ""})
     except Exception as _se:
         print("report storage register failed:", _se)
@@ -9997,6 +10095,26 @@ def delete_page_ep(pid: str):
     return {"ok": True}
 
 
+class PageDuplicateIn(BaseModel):
+    parent_id: str = ""
+
+
+@app.post("/api/pages/{pid}/duplicate")
+def duplicate_page_ep(pid: str, req: PageDuplicateIn = Body(default=PageDuplicateIn())):
+    """Copy a page (or a folder subtree) — the backend for ⌘C/⌘V in the Pages rail.
+    `pages_store.duplicate_page` enforces the same visibility check as a read, so a page the
+    caller cannot see cannot be copied."""
+    try:
+        copy = pages_store.duplicate_page(pid, parent_id=(req.parent_id or None))
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    if not copy:
+        return {"ok": False, "error": "This page can’t be copied."}
+    activity.record("page.duplicated", title="Duplicated a page", detail=copy.get("title") or "Untitled",
+                    target_type="page", target_id=copy.get("id"), meta={"source_id": pid})
+    return {"ok": True, "page": copy}
+
+
 # ── Validate → Correlations: metric pairs whose activity MOVES TOGETHER (grounded in the KG) ──
 # A complementary view to the Validate GRAPH (node↔node edges): the Correlations sub-tab surfaces
 # METRIC-level correlations — pairs of (integration·stream) activity series — quantified with a REAL
@@ -12984,7 +13102,7 @@ def _deep_investigate_handler(args, trace):
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
     try:
-        proc = subprocess.Popen([BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", q],
+        proc = subprocess.Popen([BRAIN_PYTHON, "-u", "-m", _investigator_module(), q],
                                 cwd=str(PROJECT_ROOT), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 text=True, bufsize=1, env=env, start_new_session=True)
         deadline = time.time() + AGENT_DEEP_INVESTIGATE_MAX_SEC
@@ -15014,7 +15132,10 @@ def dashboard_overview(range: str = "7d"):
             else:
                 open_c += 1
                 open_items.append(t)
-        _PRI = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "": 4}
+        # The real Act priority vocabulary is critical | high | medium | low. This copy of the
+        # sort key still said "urgent", so a CRITICAL task fell into the default bucket and sorted
+        # BELOW a low-priority one — the dashboard's top-6 was showing the wrong six.
+        _PRI = {"critical": 0, "urgent": 0, "high": 1, "medium": 2, "low": 3, "": 4}
         open_items.sort(key=lambda t: (
             0 if (t.get("status_cat") == "active") else 1,
             _PRI.get((t.get("priority") or "").lower(), 4),
@@ -16433,7 +16554,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
         # write the thread memory/context to a temp file the subprocess reads (the read
         # path uses it so follow-ups answer FROM the prior investigation, consistently).
         ctx_path = None
-        cmd = [BRAIN_PYTHON, "-u", "-m", "brain.read.investigate_all", query]
+        cmd = [BRAIN_PYTHON, "-u", "-m", _investigator_module(), query]
         # Phase 3: pull the latest investigation's STRUCTURED evidence frame from this
         # thread and append it to the context — follow-ups compose filters frame ∩ query
         # (scope, window, recipes) instead of re-searching from raw keywords.

@@ -54,6 +54,8 @@ except Exception:
 
 _TYPES = ("lc_categories", "lc_channels", "lc_rooms", "lc_messages",
           "lc_reactions", "lc_read", "lc_attachments", "lc_devices", "lc_emojis",
+          # lc_hidden: per-user "delete this conversation on MY side" (one row per user+room).
+          "lc_hidden",
           # lc_meta: small per-workspace facts. Nothing writes it today — it only holds the
           # legacy 'seeded' marker from when a default channel was auto-created at bootstrap.
           "lc_meta")
@@ -414,12 +416,16 @@ def create_group(member_ids, name="", target=None, seed_message=None):
 
 
 def list_rooms(user_id=None, target=None):
-    """All DM/group rooms the user belongs to, newest activity first."""
+    """All DM/group rooms the user belongs to, newest activity first — minus the ones they have
+    hidden ("delete on my side"). This is the SINGLE chokepoint every room list flows through
+    (bootstrap, GET /rooms, unread counts, last_previews), so filtering here covers the whole UI
+    without touching membership/authz anywhere."""
     target = ensure_schema(target)
     uid = user_id or active_user().get("id")
     rows = _arcade("SELECT FROM lc_rooms ORDER BY last_message_at DESC LIMIT 2000", None, target)
-    out = [_shape_room(r) for r in rows if uid in (r.get("member_ids") or [])]
-    return out
+    hidden = hidden_keys(uid, target)
+    return [_shape_room(r) for r in rows
+            if uid in (r.get("member_ids") or []) and f"room:{r.get('id')}" not in hidden]
 
 
 def get_room(rid, target=None):
@@ -469,6 +475,66 @@ def remove_room_member(rid, uid, target=None):
         _arcade("DELETE FROM lc_rooms WHERE id=:id", {"id": rid}, target, kind="command")
         return {"deleted": True}
     return update_room(rid, {"member_ids": members}, target)
+
+
+# ── per-user conversation hide ("delete on my side") ──────────────────────────
+# One row per (user, conversation). This is a LIST preference, NOT authz — a hidden room still
+# delivers, still accepts sends, and un-hides itself on new activity. Nothing is ever removed for
+# the other person: deleting a DM for both sides would destroy someone else's record of a
+# conversation, which is not ours to do (that is what `remove_room_member` above would do, and
+# why hide is deliberately not implemented as a leave).
+def _hide_id(uid, scope, parent_id):
+    return f"{uid}:{scope}:{parent_id}"
+
+
+def hide_conversation(scope, parent_id, user_id=None, target=None):
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    if not uid or scope not in ("room", "channel") or not parent_id:
+        return None
+    hid = _hide_id(uid, scope, parent_id)
+    # emulated upsert (DELETE + INSERT CONTENT) — ArcadeDB UPSERT needs a unique index and this
+    # project forbids indexes on these tables; same pattern as set_read / register_device.
+    _arcade("DELETE FROM lc_hidden WHERE id=:id", {"id": hid}, target, kind="command")
+    doc = {"id": hid, "user_id": uid, "scope": scope, "parent_id": parent_id, "hidden_at": _now()}
+    _arcade("INSERT INTO lc_hidden CONTENT :doc", {"doc": doc}, target, kind="command")
+    return doc
+
+
+def hidden_keys(user_id=None, target=None):
+    """{'room:<id>', …} this user has hidden. Fail-soft (show everything) — this sits on the
+    room-list read path, and a hide-list hiccup must never take the conversation list down."""
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    if not uid:
+        return set()
+    try:
+        rows = _arcade("SELECT FROM lc_hidden WHERE user_id=:u LIMIT 5000", {"u": uid}, target)
+    except Exception:
+        return set()
+    return {f"{r.get('scope')}:{r.get('parent_id')}" for r in rows}
+
+
+def clear_hidden(scope, parent_id, user_id=None, target=None):
+    """Un-hide, returning the user ids that were ACTUALLY un-hidden (so the caller can push them a
+    room_new). user_id=None clears it for everyone who hid it — the new-message path: a message
+    RESURRECTS the conversation rather than being silently swallowed."""
+    target = ensure_schema(target)
+    try:
+        if user_id:
+            rows = _arcade("SELECT FROM lc_hidden WHERE id=:id LIMIT 1",
+                           {"id": _hide_id(user_id, scope, parent_id)}, target)
+        else:
+            rows = _arcade("SELECT FROM lc_hidden WHERE scope=:s AND parent_id=:p LIMIT 500",
+                           {"s": scope, "p": parent_id}, target)
+    except Exception:
+        return []      # fail-soft: this runs on every room send — never block a message
+    if not rows:
+        return []
+    ids = [r.get("id") for r in rows if r.get("id")]
+    if ids:
+        _arcade("DELETE FROM lc_hidden WHERE id IN :ids", {"ids": ids}, target, kind="command")
+    return [r.get("user_id") for r in rows if r.get("user_id")]
 
 
 def _shape_room(r):

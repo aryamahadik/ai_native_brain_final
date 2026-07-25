@@ -10,7 +10,7 @@ import os
 import re
 import threading
 
-from fastapi import File, Form, UploadFile, Request
+from fastapi import Body, File, Form, UploadFile, Request
 from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
 
@@ -33,6 +33,38 @@ except Exception:  # pragma: no cover
     _ent = None
 
 GB = 1024 ** 3
+
+# ── CONTENT RESOLVERS ────────────────────────────────────────────────────────────────────────
+# `store.register()` persists bytes only when a caller passes `content_b64`, and most producers
+# don't have them handy — they register METADATA plus a `content_ref` pointing at where the real
+# content lives. Nothing ever read that pointer back, so those rows were permanently unviewable:
+# /thumbnail 404'd and /download fell through to a text snippet, which is what made most of the
+# Storage section un-previewable.
+#
+# A resolver turns a (source, content_ref) back into real bytes on demand. server.py registers one
+# for reports (it can re-render the PDF from the initiative id). Resolvers are best-effort and must
+# never raise; a miss simply degrades to today's behaviour.
+_CONTENT_RESOLVERS = {}
+
+
+def register_content_resolver(source, fn):
+    """fn(item_dict) -> (bytes, mime) | None. Called only when the row has no stored bytes."""
+    _CONTENT_RESOLVERS[source] = fn
+
+
+def _resolve_bytes(c):
+    """Real bytes for a metadata-only row, or None. `c` is a get_content()-shaped dict."""
+    fn = _CONTENT_RESOLVERS.get((c or {}).get("source") or "")
+    if not fn or not (c or {}).get("content_ref"):
+        return None
+    try:
+        got = fn(c)
+    except Exception as e:                                          # never break a download
+        print("[storage] content resolver failed:", e)
+        return None
+    if not got or not got[0]:
+        return None
+    return got
 
 
 def _me():
@@ -63,6 +95,11 @@ class ItemPatch(BaseModel):
     name: str = None
     folder_id: str = None
     starred: bool = None
+
+
+class DuplicateIn(BaseModel):
+    # "" = the workspace root; omitted/None = keep the source's folder
+    folder_id: str = None
 
 
 def _safe_fname(name):
@@ -107,6 +144,16 @@ _INLINE_AS_TEXT_EXT = (".txt", ".md", ".csv", ".tsv", ".json", ".log", ".yaml", 
                        ".xml", ".js", ".py", ".css", ".ini", ".conf", ".sql", ".sh")
 
 
+# extension → the image type we will FORCE. Only formats every target browser renders natively;
+# heic/avif are omitted on purpose (Chrome/Firefox do not decode heic, so an inline attempt would
+# just show a broken image — those keep the attachment path and the server-rendered thumbnail).
+_IMG_EXT_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+}
+
+
 def _inline_mode(mime, name=""):
     """How (if at all) this file may be served inline → (serve_inline, forced_media_type|None).
 
@@ -122,6 +169,16 @@ def _inline_mode(mime, name=""):
         return False, None
     if m in _INLINE_SAFE_MIME:
         return True, None
+    # EXTENSION fallback for images. The gate above is MIME-only, but a real upload frequently
+    # arrives as `application/octet-stream` (or with no type at all) — the OS simply doesn't know —
+    # and `_make_thumb` already classifies those by extension. The mismatch meant a perfectly good
+    # .png/.jpg was refused inline and "previewed" as a download. We FORCE the media type from the
+    # extension (never echo the uploaded one), exactly as the text branch does, so the SEC-019
+    # guarantee is unchanged. `.svg` is deliberately ABSENT (it can carry inline script = stored
+    # XSS) and is hard-blocked above regardless.
+    for _sfx, _mt in _IMG_EXT_MIME.items():
+        if n.endswith(_sfx):
+            return True, _mt
     # SEC-019: video/* and audio/* are non-executable media — no subtype of either runs script — so
     # "Open in new tab" PLAYS the clip instead of silently downloading it (FileViewer already previews
     # both kinds in-app). The guarantee is unchanged: the html/svg mime+name hard-block above still runs
@@ -620,7 +677,17 @@ def register(app):
             disp = "inline" if serve_inline else "attachment"
             return Response(content=raw, media_type=(forced if serve_inline and forced else mt),
                             headers=_download_headers(disp, fname, inline=serve_inline))
-        # no stored bytes → this file lives in its source section; serve the available text preview.
+        # No stored bytes — but the row may carry a `content_ref` we can resolve back into the real
+        # file (e.g. a report PDF re-rendered from its initiative). Try that before degrading.
+        got = _resolve_bytes(c)
+        if got:
+            raw, rmime = got
+            allow, forced = _inline_mode(rmime, c.get("name"))
+            serve_inline = bool(inline) and allow
+            return Response(content=raw, media_type=(forced if serve_inline and forced else rmime),
+                            headers=_download_headers("inline" if serve_inline else "attachment", fname,
+                                                      inline=serve_inline))
+        # still nothing → this file lives in its source section; serve the available text preview.
         # Always text/plain (never the item's own type), so an inline render is safe by construction.
         text = c.get("preview") or "This file’s content lives in its source section — open it there for the full document."
         return Response(content=text.encode("utf-8"), media_type="text/plain; charset=utf-8",
@@ -634,8 +701,10 @@ def register(app):
         gate (SEC-IDOR), 404 everywhere to avoid existence leakage. Only ever serves an
         image/jpeg|png WE encoded — the uploaded bytes are never re-served (SEC-019)."""
         c = store.get_content(item_id)
-        if not c or c.get("deleted") or not (c.get("content_b64") or ""):
+        if not c or c.get("deleted"):
             return Response(status_code=404)
+        if not (c.get("content_b64") or "") and not _CONTENT_RESOLVERS.get(c.get("source") or ""):
+            return Response(status_code=404)          # no bytes and nothing that can produce them
         if _forbidden_item(request, store.get_item(item_id)):
             return Response(status_code=404)
         item_ws = c.get("workspace_id") or ""
@@ -644,15 +713,25 @@ def register(app):
             return Response(status_code=404)
         hit = _thumb_cache.get(item_id)
         if hit is None:
+            mime = c.get("mime")
             try:
                 raw = base64.b64decode(c.get("content_b64") or "")
             except Exception:
                 raw = b""
-            made = _make_thumb(raw, c.get("mime"), c.get("name"), item_id=item_id) if raw else None
-            if len(_thumb_cache) >= _THUMB_CACHE_CAP:
-                _thumb_cache.pop(next(iter(_thumb_cache)), None)   # FIFO evict
+            if not raw:                                # metadata-only row → ask the resolver
+                got = _resolve_bytes(c)
+                if got:
+                    raw, mime = got
+            made = _make_thumb(raw, mime, c.get("name"), item_id=item_id) if raw else None
+            # Cache SUCCESS only. A failure here is very often TRANSIENT — LibreOffice not yet warm,
+            # a momentary memory/CPU spike, a pdf renderer hiccup — and caching `("", b"")` made that
+            # blip PERMANENT for the life of the process: the file showed a glyph forever and no
+            # retry could ever fix it. A miss now simply re-tries on the next request.
+            if made:
+                if len(_thumb_cache) >= _THUMB_CACHE_CAP:
+                    _thumb_cache.pop(next(iter(_thumb_cache)), None)   # FIFO evict
+                _thumb_cache[item_id] = made
             hit = made or ("", b"")
-            _thumb_cache[item_id] = hit
         mt, data = hit
         if not data:
             return Response(status_code=404)
@@ -728,6 +807,20 @@ def register(app):
             return {"ok": False, "error": "not_found"}
         ok = store.update_item(item_id, name=req.name, folder_id=req.folder_id, starred=req.starred)
         return {"ok": ok, "item": store.get_item(item_id)}
+
+    @app.post("/api/storage/item/{item_id}/duplicate")
+    def storage_duplicate_item(request: Request, item_id: str, req: DuplicateIn = Body(default=DuplicateIn())):
+        """Copy a file — the backend for ⌘C/⌘V in the Storage browser. Reuses the SAME per-user
+        ownership gate as read/rename/delete, so a file the caller may not see cannot be copied."""
+        it = store.get_item(item_id)
+        if not it or _forbidden_item(request, it):   # per-user ownership gate (SEC-IDOR); 404 hides existence
+            return {"ok": False, "error": "not_found"}
+        copy = store.duplicate_item(item_id, folder_id=(req.folder_id if req.folder_id is not None else None))
+        if not copy:
+            return {"ok": False, "error": "copy_failed"}
+        _log("storage.duplicated", title=f"Copied “{it.get('name')}”",
+             target_type="storage_item", target_id=copy.get("id"), target_label=copy.get("name"))
+        return {"ok": True, "item": copy}
 
     @app.delete("/api/storage/item/{item_id}")
     def storage_delete_item(request: Request, item_id: str):

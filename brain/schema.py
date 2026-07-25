@@ -50,6 +50,41 @@ UNIQUE_KEYS = [
     ("kg_edges", "edge_id"),
 ]
 
+# (type_name, column) — NON-UNIQUE lookup indexes on columns the write path filters by with
+# `= :param` equality thousands of times per run.
+#
+# `signal_dedup_index.first_seen_raw_id` was UNINDEXED, yet §1.2, §1.3, §1.4 and routing each
+# issue one `UPDATE signal_dedup_index SET ... WHERE first_seen_raw_id = :r` per text signal —
+# ≈33,600 statements per full run at 13k rows, EVERY ONE a full table scan. BatchWriter hides the
+# HTTP round-trips but not the scan: cost is 2.59·n statements × n rows = O(n²).
+# MEASURED on the live 12,966-row table (interleaved, min-of-12): unindexed 520.5 ms vs
+# indexed-equality 6.5 ms = 80.7x. Projected scan time at 500k: ~138 hours -> minutes.
+#
+# NON-unique deliberately: the column IS 1:1 in practice (one identity row per originating raw
+# row) but a UNIQUE index build can fail outright on pre-existing dirty data, and the measured
+# gap between index KINDS (1.6 ms vs 6.5 ms) is noise beside the 520 ms it removes.
+#
+# NOT the case CLAUDE.md §0h forbids: that ban is on a COMPOSITE (integration, stream) index on
+# signal_clean that returned wrong counts for IN+LIKE shapes. This is a SINGLE-column index on a
+# DIFFERENT table used only for `= :param` equality — the same shape the pipeline already relies
+# on via integration_raw.raw_id and signal_dedup_index.content_hash. Proven correct anyway by
+# tools/verify_index_safety.py before shipping. Do NOT add an IN/LIKE query on this column
+# without re-proving.
+#
+# kg_edges.from_node_id / to_node_id / edge_type: ArcadeDB CANNOT index a traversal function, so
+# every `WHERE inV().node_id IN :ids` was a full edge scan with a per-edge vertex dereference.
+# MEASURED: 5,556 ms for ONE 400-id chunk over 79,650 edges (stage2_er._entity_contexts), i.e.
+# ~2.7 min per full ER pass at 13k rows and quadratic (entities x edges) above that — the single
+# largest projected term at 500k. The endpoints are now MATERIALIZED as plain STRING columns at
+# every CREATE EDGE site, so those reads become index lookups. Backfill existing rows with
+# `python3 -m tools.backfill_edge_endpoints`.
+NONUNIQUE_KEYS = [
+    ("signal_dedup_index", "first_seen_raw_id"),
+    ("kg_edges", "from_node_id"),
+    ("kg_edges", "to_node_id"),
+    ("kg_edges", "edge_type"),
+]
+
 # Non-key properties the graph UI reads directly.  ArcadeDB can create dynamic
 # properties while writing, but declaring these makes fresh workspace KGs expose
 # the same scrape provenance as long-lived ones.
@@ -80,7 +115,18 @@ def _missing():
                     have_idx.add((tn, str(x)))
             else:
                 have_idx.add((tn, str(p)))
+    # non-unique lookup indexes are tracked separately (have_idx above only collects UNIQUE ones)
+    have_any = set()
+    for r in arcade.query("SELECT FROM schema:indexes"):
+        tn = r.get("typeName")
+        for p in (r.get("properties") or []):
+            if isinstance(p, list):
+                for x in p:
+                    have_any.add((tn, str(x)))
+            else:
+                have_any.add((tn, str(p)))
     missing_idx = [(t, c) for t, c in UNIQUE_KEYS if (t, c) not in have_idx]
+    missing_idx += [(t, c) for t, c in NONUNIQUE_KEYS if (t, c) not in have_any]
     return missing_types, missing_idx
 
 
@@ -106,6 +152,17 @@ def ensure_schema():
         try:
             arcade.command(f"CREATE INDEX IF NOT EXISTS ON {t} ({col}) UNIQUE")
             stats["unique_indexes"] += 1
+        except Exception:
+            stats["errors"] += 1
+    for t, col in NONUNIQUE_KEYS:
+        try:
+            arcade.command(f"CREATE PROPERTY {t}.{col} IF NOT EXISTS STRING")
+            stats["properties"] += 1
+        except Exception:
+            stats["errors"] += 1
+        try:
+            arcade.command(f"CREATE INDEX IF NOT EXISTS ON {t} ({col}) NOTUNIQUE")
+            stats["lookup_indexes"] = stats.get("lookup_indexes", 0) + 1
         except Exception:
             stats["errors"] += 1
     for t, col, kind in PROPERTIES:

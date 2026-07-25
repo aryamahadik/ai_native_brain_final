@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import './integrations.css';
 import FieldSelector from './FieldSelector';
 import ConnectModal from './ConnectModal';
-import { EventsTab, LogsTab, WebhooksTab, PermissionsTab, SettingsTab } from './DetailTabs';
+import { EventsTab, LogsTab, WebhooksTab, PermissionsTab, SettingsTab, IgActions } from './DetailTabs';
 import {
   getCatalog, getIntegrationDetail, getStreamFields,
   saveStreamSelection, syncIntegration, getSyncStatus,
@@ -13,7 +13,7 @@ import { listProducts, createProduct, setProductIntegration } from '@/lib/produc
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
-  Search, Input, Spinner, Skeleton, EmptyState, Icon, Tabs, useMenu, useToast,
+  Search, Input, Spinner, Skeleton, EmptyState, Icon, useMenu, useToast,
 } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 
@@ -355,8 +355,8 @@ function ProductAccessTab({ slug, integrationName, toast }) {
   }
 
   return (
-    <div className="block" style={{ marginBottom: 0 }}>
-      <div className="block__head row between">
+    <div className="ig-panel">
+      <div className="block__head row between" style={{ marginBottom: 12 }}>
         <div className="eyebrow">PRODUCTS FED</div>
         <div className="row gap2">
           {products && <Chip mono>{added.length} added</Chip>}
@@ -474,7 +474,7 @@ function OverflowMenu({ onEditCreds, onEditFields, onPurge, onDisconnect }) {
     { label: 'Purge synced data', icon: 'trash', danger: true, onClick: onPurge },
     ...(onDisconnect ? [{ label: 'Disconnect', icon: 'plug', danger: true, onClick: onDisconnect }] : []),
   ]);
-  return <IconButton icon="dots" onClick={open} aria-label="More actions" title="More actions" />;
+  return <IconButton size="sm" icon="dots" onClick={open} aria-label="More actions" title="More actions" />;
 }
 
 // ── detail: tabbed connection workspace (Overview · Field mapping · …) ─────────
@@ -633,6 +633,11 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
   const activeStream = detail.streams.find((s) => s.stream === active);
   const cinfo = detail.connection || {};
   const connected = !!cinfo.has_credentials || cinfo.status === 'connected';
+  const togglePause = () => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); };
+  // shared Sync/Test/Pause action props — the Overview header AND every ETL tab's toolbar use these
+  const etlActions = connected
+    ? { syncing, onSync: doSync, testing, onTest: doTest, hasCreds: !!cinfo.has_credentials, paused, onTogglePause: togglePause }
+    : null;
   const totalRecords = detail.streams.reduce((a, s) => a + (s.total_records || 0), 0);
   // honest overview metrics — derived from REAL sync_runs, never fabricated
   const today0 = new Date(); today0.setHours(0, 0, 0, 0);
@@ -657,10 +662,24 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
   return (
     <div className="ig-work">
       <div className={`detail fade-in grow${tab === 'Field mapping' ? ' ig-detail--fm' : ''}`}>
-      {/* ── HEADER ───────────────────────────────────────────────────────────
-          One row: WHO this is on the left, WHAT YOU CAN DO on the right. The actions
-          used to sit in a strip ABOVE the title, so the first thing on the page was a
-          row of buttons for a connection you hadn't been told the name of yet. */}
+      {/* ── NAV BOX ──────────────────────────────────────────────────────────
+          The connection tabs as a compact rounded box in the top-left — matching the
+          Initiatives phase-nav box. ALWAYS visible so navigation works on every tab; the
+          identity + actions + vitals header below shows ONLY on Overview. */}
+      <div className="ig-navrow">
+        <nav className="ig-navbox" aria-label="Connection sections">
+          {DETAIL_TABS.map((t) => (
+            <button key={t} type="button"
+              className={`ig-navtab${tab === t ? ' is-on' : ''}`}
+              aria-current={tab === t ? 'page' : undefined}
+              onClick={() => setTab(t)}>{t}</button>
+          ))}
+        </nav>
+      </div>
+
+      {/* ── HEADER CARD (Overview only) ──────────────────────────────────────
+          WHO this is on the left, WHAT YOU CAN DO on the right, then the vitals strip. */}
+      {tab === 'Overview' && (
       <div className="dhead">
         <div className="dhead__top">
           <div className="dhead__title">
@@ -685,9 +704,7 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
               </>
             ) : (
               <>
-                <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={doSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
-                <Button size="sm" icon="activity" onClick={doTest} disabled={testing || !cinfo.has_credentials}>{testing ? 'Testing…' : 'Test sync'}</Button>
-                <Button size="sm" className={paused ? 'btn--on' : undefined} icon="clock" onClick={() => { setPaused((p) => !p); toast(paused ? 'Auto-sync resumed' : 'Auto-sync paused', 'ok'); }}>{paused ? 'Resume' : 'Pause'}</Button>
+                <IgActions {...etlActions} />
                 <OverflowMenu
                   onEditCreds={() => setShowConnect(true)}
                   onEditFields={() => setTab('Field mapping')}
@@ -713,15 +730,8 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
           </div>
         </div>
 
-        {/* ── TABS ─────────────────────────────────────────────────────────────
-            Horizontal, under the header, where a detail entity's tabs belong — and
-            where every other detail screen in the product (and outside it) puts them.
-            They were eight rows in a 236px left rail, which spent a whole column on
-            navigation for ONE record and pushed the content into a narrow middle
-            strip between that rail and the contextual rail on the right. */}
-        <Tabs className="ig-tabs" value={tab} onChange={setTab}
-          tabs={DETAIL_TABS.map((t) => ({ value: t, label: t }))} />
       </div>
+      )}
 
       {/* ── OVERVIEW ──────────────────────────────────────────────────────── */}
       {tab === 'Overview' && (
@@ -779,9 +789,6 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
             <div className="drail__card">
               <span className="eyebrow">DOCUMENTATION</span>
               {docLink('Setup guide')}
-              <button className="ig-rail" onClick={() => setTab('Field mapping')}><Icon name="file" size={14} /><span>Field reference</span><Icon name="arrowR" size={12} /></button>
-              {docLink('Troubleshooting')}
-              {docLink('API reference')}
             </div>
           </div>
         </div>
@@ -840,8 +847,8 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
       )}
 
       {/* ── ETL tabs (Events · Logs · Webhooks · Permissions · Settings) ───── */}
-      {tab === 'Events' && <EventsTab slug={slug} />}
-      {tab === 'Logs' && <LogsTab runs={runs} onSync={connected ? doSync : null} syncing={syncing} />}
+      {tab === 'Events' && <EventsTab slug={slug} actions={etlActions} />}
+      {tab === 'Logs' && <LogsTab runs={runs} actions={etlActions} />}
       {tab === 'Webhooks' && <WebhooksTab slug={slug} connected={connected} toast={toast} />}
       {tab === 'Permissions' && <PermissionsTab slug={slug} onTest={connected ? doTest : null} testing={testing} />}
       {tab === 'Settings' && (

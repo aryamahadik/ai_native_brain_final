@@ -26,34 +26,35 @@
   gap: 24px;
 }
 
-/* premium hairline surfaces for the Overview blocks inside the main page card */
+/* THE PAGE CARD — the Overview (and Permissions) main column is now a real big rounded card,
+   not loose blocks on the canvas (matches every other section's surface). */
 .detail .ig-dbody .ig-pagecard{
-  padding: 18px 22px 6px;
+  padding: 22px 24px;
+  background: var(--over);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
 }
 .detail .ig-dbody .ig-pagecard > .block{
+  margin-bottom: 0;
   border-top: 1px solid var(--hairline);
-  padding-top: 16px;
-  margin-top: 16px;
+  padding-top: 18px;
+  margin-top: 18px;
 }
 .detail .ig-dbody .ig-pagecard > .block:first-child{
   border-top: 0;
   padding-top: 0;
   margin-top: 0;
 }
-/* the block right after the KPI box needs no divider line of its own — the box's
-   bottom border already separates it (else you get two stacked lines under the box) */
-.detail .ig-dbody .ig-pagecard > .kpis + .block{
+/* KILL THE DOUBLE DIVIDER (the "duplicate dividing line above and below" report): the global
+   `.block > .block__head{ border-top }` (app.css) stacked a SECOND hairline ~16px under the
+   section divider on `.block` above → two lines bracketing SYNC ACTIVITY / RECENT ACTIVITY /
+   REQUIRED CREDENTIALS. The `.block` divider is the single separator; its head adds none. */
+.detail .ig-dbody .ig-pagecard > .block > .block__head{
   border-top: 0;
   padding-top: 0;
 }
-/* .kpis carries its OWN box border (all 4 sides) — only reset the section-divider
-   spacing, NEVER strip its border-top or the box loses its top line */
-.detail .ig-dbody .ig-pagecard > .kpis:first-child{
-  padding-top: 0;
-  margin-top: 0;
-}
 
-/* KPI cards — one seamless bordered box (cells divided by their border-left),
+/* KPI cards (Logs / Webhooks) — one seamless bordered box (cells divided by their border-left),
    consistent with the KPI blocks elsewhere in the app; no inter-cell gap */
 .detail .ig-dbody .kpis{
   gap: 0;
@@ -93,20 +94,14 @@
   min-height: min-content;
 }
 .detail .dhead{
-  /* flex:none — A HEADER MUST NEVER SHRINK. A flex child defaults to `flex-shrink:1`, so inside
-     this clipped column the header would give up height under pressure, and because it also clips
-     (below) the give would come out of its BOTTOM — silently eating the vitals strip and the tab
-     bar rather than scrolling them into reach. `overflow:hidden` is only here to clip the
-     full-bleed tab bar to the card's radius; pinning the height is what makes that safe. */
+  /* flex:none — a header must never shrink. Inside this clipped column a shrinkable header would
+     give up height under pressure and quietly eat the vitals strip. Overview-only now (the tabs
+     moved OUT to the nav box above), so it is a plain identity+vitals card with full padding. */
   flex: none;
-  padding: 20px 24px 0;
+  padding: 20px 24px 22px;
   background: var(--over);
   border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
-  /* the tab bar inside carries no rule of its own — this is the single line under the tabs
-     (the two used to stack and draw a visible pair) */
-  border-bottom: 1px solid var(--hairline);
-  overflow: hidden;
 }
 /* the body must not be squeezed either — it scrolls with the page, it does not compress */
 .detail .ig-dbody{ flex: none; }
@@ -117,9 +112,24 @@
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 20px; flex-wrap: wrap;
 }
+/* THE ACTION BUTTONS (Sync now · Test sync · Pause · ⋯) — curvy, universal, spaced.
+   views.css `.ig-actions{...}` + `.ig-actions .btn{border-radius:0;border:0;border-left:...}`
+   squared them into a joined segmented bar (the "not curvy" report). Undo that box and give
+   each button a full-pill radius + its own hairline border, so they read as clean pills. */
 .detail .ig-actions{
   display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
+  border: 0; border-radius: 0; overflow: visible;
 }
+.detail .ig-actions .btn{
+  border-radius: 999px;
+  /* full border on all four edges — overrides views.css `.ig-actions .btn{border:0;border-left:1px}`
+     (equal specificity, later source), so no separate `:first-child` rule is needed (one that used
+     var(--border) would tint the accent pill's left edge neutral). */
+  border: 1px solid var(--border);
+}
+.detail .ig-actions .btn--accent{ border-color: var(--accent); }
+.detail .ig-actions .btn--ghost{ border-color: transparent; }
+.detail .ig-actions .btn.btn--on{ border-color: var(--accent-line); }
 
 /* THE VITALS STRIP — the four facts you open a connection to check, given the full
    width instead of being crushed into the header's right margin. */
@@ -150,18 +160,44 @@
 .detail .ig-vital__v--sm{ font-size: var(--t-lg); }
 .detail .ig-vital__v i{ font-style: normal; font-size: var(--t-sm); color: var(--text-3); }
 
-/* The tab bar runs to the card's edges and IS the header card's bottom edge — so its own
-   `border-bottom` is the single rule there, not one of two. */
-.detail .ig-tabs{
-  margin: 20px -24px 0;
-  padding: 0 24px;
-  border-bottom: 0;
+/* ══ THE CONNECTION NAV BOX (2026-07-24) ═══════════════════════════════════════════
+   The eight tabs are now a compact, self-contained ROUNDED BOX in the top-left — modeled on the
+   Initiatives phase-nav box (`.iv-navbox`), with a slightly stronger active fill. It replaces the
+   full-width underline
+   <Tabs>, is ALWAYS visible so navigation works on every tab, and the identity/actions/vitals
+   header (`.dhead`) below it shows ONLY on Overview. Active tab = a filled pill. */
+.detail .ig-navrow{
+  flex: none;
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
 }
+.detail .ig-navbox{
+  display: inline-flex; align-items: center; gap: 2px;
+  width: max-content; max-width: 100%;
+  padding: 3px 4px;
+  border: 1px solid var(--hairline); border-radius: var(--r);
+  background: var(--over);
+  overflow-x: auto; scrollbar-width: none;
+}
+.detail .ig-navbox::-webkit-scrollbar{ display: none; }
+.detail .ig-navtab{
+  flex: none; height: 32px; padding: 0 12px;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-2);
+  font-family: inherit; font-size: var(--t-sm); font-weight: 500; letter-spacing: -.01em;
+  white-space: nowrap; cursor: pointer;
+  transition: background var(--d1), color var(--d1);
+}
+/* hover sits BETWEEN the box (--over) and the active pill (--fill-2), distinct from both in BOTH
+   themes — `--fill` in dark is only ~3/255 off --over, so hover would be invisible there. */
+.detail .ig-navtab:hover{ background: color-mix(in oklab, var(--over), var(--text) 6%); color: var(--text-strong); }
+.detail .ig-navtab.is-on{ background: var(--fill-2); color: var(--text-strong); font-weight: 600; }
+.detail .ig-navtab:focus-visible{ outline: 2px solid var(--accent); outline-offset: -2px; }
+
 @media (max-width: 980px){
   .detail .ig-vitals{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .detail .ig-tabs{ margin: 16px -18px 0; padding: 0 18px; overflow-x: auto; }
   .detail{ padding: 2px 14px 20px; }
-  .detail .dhead{ padding: 18px 18px 0; }
+  .detail .dhead{ padding: 18px 18px 18px; }
 }
 
 @media (max-width: 980px){
@@ -173,10 +209,6 @@
 .ellipsis{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .detail .ig-dbody .ig-tab{ display:flex; flex-direction:column; gap:26px; }
 .detail .ig-dbody .ig-tab--narrow{ max-width:680px; }
-
-/* toolbar above a table (search / filters / actions) */
-.ig-tbar{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
-.ig-tbar__l{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 
 /* aligned data table — CSS grid so every column lines up */
 .ig-tbl{ border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden; }
@@ -263,8 +295,10 @@
    layout already uses elsewhere. */
 
 /* 1 · give the tab body a bounded height. The pane normally scrolls the whole detail; for this
-   tab it must NOT, or an internally-scrolling child can never size itself. */
-.ig-work > .grow:has(.ig-detail--fm){ overflow: hidden; display: flex; flex-direction: column; }
+   tab it must NOT, or an internally-scrolling child can never size itself. NOTE: `.grow` and
+   `.ig-detail--fm` are the SAME element, so this must be a compound `.grow.ig-detail--fm`, not
+   `:has(.ig-detail--fm)` (which needs a descendant and so never matched). */
+.ig-work > .grow.ig-detail--fm{ overflow: hidden; display: flex; flex-direction: column; }
 .detail.ig-detail--fm{ flex: 1; min-height: 0; }
 .detail.ig-detail--fm .ig-dbody--fm{
   flex: 1; min-height: 0; display: flex;
@@ -317,7 +351,7 @@
 
 /* 5 · narrow screens keep the old stacked behaviour (a 288px rail is not viable there) */
 @media (max-width: 980px){
-  .ig-work > .grow:has(.ig-detail--fm){ overflow: auto; display: block; }
+  .ig-work > .grow.ig-detail--fm{ overflow: auto; display: block; }
   .detail.ig-detail--fm .ig-dbody--fm{ display: block; padding: 20px; }
   .detail.ig-detail--fm .ig-fm{ display: block; }
   .detail.ig-detail--fm .ig-fm__rail{ height: auto; border-right: 0; border-bottom: 1px solid var(--hairline); }
@@ -344,4 +378,75 @@
 .detail .ig-dbody--set .ig-set > :first-child{ margin-top: 0; }
 @media (max-width: 720px){
   .detail .ig-dbody--set .ig-set{ padding: 16px; border-radius: var(--r); }
+}
+
+/* ══ BIG PANEL CARD — every ETL tab (Events · Logs · Webhooks · Products) puts its content
+   inside ONE big rounded surface, matching the rest of the app's section cards. ═══════════ */
+.detail .ig-panel{
+  background: var(--over);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  padding: 18px 20px 20px;
+}
+/* the upper toolbar row inside a panel: title on the left, action buttons on the right */
+.detail .ig-panel__bar{
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+}
+.detail .ig-panel__title{ display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.detail .ig-panel__title .eyebrow{ margin-bottom: 0; }
+/* a panel whose last child is a bordered table needs no extra trailing margin */
+.detail .ig-panel > .ig-tbl:last-child,
+.detail .ig-panel > .ig-runs:last-child{ margin-bottom: 0; }
+/* the action-button row reused inside a panel toolbar gets the SAME curvy pills as the header */
+.detail .ig-panel .ig-actions{ flex: none; }
+
+/* ══ PERMISSIONS — the CREDENTIALS & ACCESS card, rebuilt clean ════════════════════════════
+   It read "fucked" because (a) the double section divider (fixed globally above) and (b) the
+   fact rows had no separation, so label/value pairs ran together across the wide card. Give
+   each row a hairline + comfortable height so it reads as a proper key/value list. */
+.detail .ig-dbody .ig-pagecard .tk-props{ margin-top: 2px; }
+.detail .ig-dbody .ig-pagecard .tk-prop{
+  min-height: 44px; padding: 9px 0;
+  border-top: 1px solid var(--hairline);
+}
+.detail .ig-dbody .ig-pagecard .block > .tk-props > .tk-prop:first-child{ border-top: 0; }
+/* the credential value + its chips (set / secret / not set) never crush together */
+.detail .ig-dbody .ig-pagecard .tk-prop__v{ gap: 8px; }
+
+/* ══ INTEGRATION SETTINGS — neatly grouped sections, each in its own bordered panel ══════════
+   Was a flat stack of eyebrow + loose rows that ran together. Each section is now a labelled
+   group whose rows live in a rounded hairline panel with row dividers (the app's settings look). */
+.detail .ig-dbody .ig-tab.ig-set{ gap: 22px; }   /* beats `.ig-dbody .ig-tab{gap:26px}` — tighter section rhythm */
+.detail .ig-set__sec{ display: flex; flex-direction: column; gap: 12px; }
+.detail .ig-set__sec > .block__head{ margin-bottom: 0; padding-top: 0; border-top: 0; }
+.detail .ig-set__panel{
+  border: 1px solid var(--hairline); border-radius: var(--r);
+  background: var(--over); padding: 4px 16px;
+}
+.detail .ig-set__panel .tk-prop{
+  min-height: 48px; padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+.detail .ig-set__panel .tk-prop:first-child{ border-top: 0; }
+.detail .ig-set__note{
+  font-size: var(--t-xs); color: var(--text-3); line-height: 1.55; margin: 2px 2px 0;
+}
+.detail .ig-set__save{ margin-top: 2px; }
+/* danger zone — its own tinted panel so destructive actions read as separate from settings.
+   `--danger-line` is not a defined token, so tint the border straight from --danger (both themes). */
+.detail .ig-set__danger{
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  border-radius: var(--r);
+  background: var(--danger-weak);
+  padding: 4px 16px;
+}
+.detail .ig-set__danger .ig-danger-row{ border-top-color: color-mix(in srgb, var(--danger) 20%, transparent); }
+
+/* ══ FIELD MAPPING — wrap the full-height split in one big rounded card (the "big box" look),
+   keeping the stream sidebar + field selector working inside it. ════════════════════════════ */
+.detail.ig-detail--fm .ig-dbody--fm{ padding: 0; }
+.detail.ig-detail--fm .ig-fm{
+  border: 1px solid var(--hairline); border-radius: var(--r-lg);
+  overflow: hidden; background: var(--over);
 }

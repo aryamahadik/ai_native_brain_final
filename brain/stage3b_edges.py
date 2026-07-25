@@ -97,7 +97,7 @@ def _create_edge(frm, to, edge_type, predicate, evidence, conf, src):
         "CREATE EDGE kg_edges FROM (SELECT FROM kg_nodes WHERE node_id=:f) "
         "TO (SELECT FROM kg_nodes WHERE node_id=:t) SET edge_id=:eid, edge_type=:et, "
         "predicate=:p, evidence_span=:ev, confidence=:c, source_signal_id=:s, "
-        "status='active', valid_from=:vf",
+        "status='active', valid_from=:vf, from_node_id=:f, to_node_id=:t",   # indexed endpoints, see stage3_kg._edge_stmt
         {"f": frm, "t": to, "eid": str(uuid.uuid4()), "et": edge_type, "p": predicate,
          "ev": (evidence or "")[:300], "c": conf, "s": src, "vf": now_iso()})
 

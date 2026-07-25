@@ -168,16 +168,8 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
     setBusy(false);
   };
 
-  // day-group the revision list for the timeline (rows arrive newest-first, already ordered)
-  const groups = [];
-  if (revs) {
-    let g = null;
-    for (const r of revs) {
-      const k = dayKey(r.updated_at);
-      if (!g || g.key !== k) { g = { key: k, label: dayLabel(r.updated_at), rows: [] }; groups.push(g); }
-      g.rows.push(r);
-    }
-  }
+  // (day GROUPING was dropped with the sidebar chrome — each row now carries its own full
+  // "Today, 4:12 PM" time-frame label, which is the only thing the sidebar shows.)
   const newestId = revs && revs[0] ? revs[0].id : null;
 
   // the diffed, position-merged block array + a per-block status lookup for ReadonlyBlocks
@@ -190,16 +182,15 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
   return createPortal(
     <div className="atmos-ui">
       {/* NON-MODAL: no scrim, no page dimming — the page stays fully visible behind the docked panel */}
+      {/* A FLOATING CARD, like the Activity section's side card: gapped off the top/right/bottom
+          screen edges, all four corners rounded, a full hairline frame. It used to opt OUT of the
+          card treatment with `borderRadius: 0` + three zeroed borders pinned flush to the edges.
+          Geometry comes from pages.css so the shell's space reservation reads the same numbers. */}
       <aside
         role="dialog"
         aria-modal="false"
         aria-label="Version history"
         className="card pgh-panel"
-        style={{
-          position: 'fixed', top: 0, right: 0, bottom: 0, width: 480, maxWidth: '96vw', zIndex: 60,
-          borderRadius: 0, borderTop: 0, borderRight: 0, borderBottom: 0,
-          background: 'var(--canvas)', boxShadow: '-8px 0 24px rgba(0,0,0,.18)',
-        }}
       >
         <div className="pgh-head">
           <span className="pgh-head-t">Version history</span>
@@ -209,43 +200,63 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
         </div>
 
         <div className="pgh-body">
-          {/* ── left: version timeline ── */}
+          {/* ── SIDEBAR: nothing but the TIME-FRAME rows + the Restore button. No author, no
+                 avatar, no "current" chip, no rail/dot, no day headers, no preview. Every other
+                 fact about the selected version now lives in the MAIN pane on the right. ── */}
           <div className="pgh-tl">
-            {revs === null ? (
-              <div className="pgh-empty">Loading…</div>
-            ) : revs.length === 0 ? (
-              <div className="pgh-empty">No history yet. Edits create versions.</div>
-            ) : (
-              groups.map((g) => (
-                <div key={g.key}>
-                  <div className="pgh-tl-day">{g.label}</div>
-                  <div className="pgh-tl-rows">
-                    {g.rows.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setSel(r.id)}
-                        className={`pgh-row${sel === r.id ? ' pgh-row--sel' : ''}`}
-                      >
-                        {/* timing only — a small timeline dot, the relative time, a muted exact clock */}
-                        <span className="pgh-dotn" aria-hidden="true" />
-                        <span className="pgh-row-time">{rel(r.updated_at)}</span>
-                        {r.id === newestId ? <span className="pgh-cur">current</span> : null}
-                        <span className="pgh-row-clock">{clock(r.updated_at)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
+            <div className="pgh-tl-scroll">
+              {revs === null ? (
+                <div className="pgh-empty">Loading…</div>
+              ) : revs.length === 0 ? (
+                <div className="pgh-empty">No history yet. Edits create versions.</div>
+              ) : (
+                revs.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setSel(r.id)}
+                    className={`pgh-row${sel === r.id ? ' pgh-row--sel' : ''}`}
+                  >
+                    <span className="pgh-row-when">{dayLabel(r.updated_at)}, {clock(r.updated_at)}</span>
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="pgh-restore">
+              <Button variant="accent" size="sm" onClick={restore} disabled={!sel || busy}>
+                {busy ? '…' : 'Restore this version'}
+              </Button>
+            </div>
           </div>
 
-          {/* ── right: diffed read-only preview ── */}
+          {/* ── right: everything ABOUT the version + the diffed read-only preview ── */}
           <div className="pgh-main">
             <div className="pgh-main-head">
-              <span className="pgh-main-when">
-                {selRev ? `${selRev.author?.name || 'Someone'} · ${rel(selRev.updated_at)}` : 'Version preview'}
-              </span>
+              <div className="pgh-main-meta">
+                <span className="pgh-main-when">
+                  {selRev ? `${dayLabel(selRev.updated_at)}, ${clock(selRev.updated_at)}` : 'Version preview'}
+                </span>
+                {selRev ? (
+                  <span className="pgh-main-sub">
+                    {/* moved out of the sidebar: who saved it, how long ago, and whether it is
+                        the version the page is currently on */}
+                    <span className="pgh-main-who">{selRev.author?.name || 'Someone'}</span>
+                    <span className="pgh-dot">·</span>
+                    <span>{rel(selRev.updated_at)}</span>
+                    {selRev.id === newestId ? <><span className="pgh-dot">·</span><span className="pgh-cur">current</span></> : null}
+                    {built && (built.added || built.removed || built.changed) ? (
+                      <>
+                        <span className="pgh-dot">·</span>
+                        <span className="pgh-counts">
+                          {built.added ? <span className="pgh-c pgh-c--add">+{built.added}</span> : null}
+                          {built.removed ? <span className="pgh-c pgh-c--rem">−{built.removed}</span> : null}
+                          {built.changed ? <span className="pgh-c">{built.changed} changed</span> : null}
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                ) : null}
+              </div>
               <span className="pgh-legend">
                 <span className="pgh-lg"><i className="pgh-sw pgh-sw--add" />Added</span>
                 <span className="pgh-lg"><i className="pgh-sw pgh-sw--rem" />Removed</span>
@@ -270,12 +281,10 @@ export default function PageHistory({ pid, currentBlocks, onClose, onRestore }) 
                 </>
               )}
             </div>
+            <div className="pgh-main-foot">
+              Restoring saves this version as a new edit — the current one stays in history.
+            </div>
           </div>
-        </div>
-
-        <div className="pgh-foot">
-          <span className="pgh-foot-note">Restoring saves this version as a new edit — the current one stays in history.</span>
-          <Button variant="accent" size="sm" onClick={restore} disabled={!sel || busy}>{busy ? '…' : 'Restore this version'}</Button>
         </div>
       </aside>
     </div>,

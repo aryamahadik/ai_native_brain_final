@@ -12,18 +12,37 @@ import { createPortal } from 'react-dom';
 export default function Floating({ anchor, className = '', role, zIndex = 250, gap = 4, onDismiss, children, style: extraStyle, ...rest }) {
   const ref = useRef(null);
   const [pos, setPos] = useState(null);
+  const [cap, setCap] = useState(null);          // viewport height budget, mirrored into the style
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !anchor) return undefined;
     const place = () => {
-      const h = el.offsetHeight, w = el.offsetWidth;
+      // ── HEIGHT FIT (computed from the ANCHOR only, never from the element) ──────────────
+      // A menu taller than the space on both sides used to be clamped to `pad` and then simply
+      // ran off the bottom of the screen (its own height is unchanged by moving it). Cap it to
+      // the larger of the two gaps and let it scroll, so the WHOLE menu is always reachable.
+      // Deriving the cap from the anchor (not from offsetHeight) keeps this loop-free: the cap
+      // never depends on the measurement it feeds, so the ResizeObserver below can't oscillate.
       const vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+      const below = vh - anchor.bottom - gap - pad;
+      const above = anchor.top - gap - pad;
+      const room = Math.max(below, above, 0);
+      const fit = Math.max(160, Math.min(room, vh - 2 * pad));   // never squeeze below usable
+      // Written straight to the node AND mirrored into React state below. The DOM write must
+      // land BEFORE the offsetHeight read on the next line (otherwise we'd place using the
+      // uncapped height); the state keeps React's rendered style in agreement so the next
+      // render can't silently drop the cap.
+      el.style.maxHeight = `${fit}px`;
+      setCap(fit);
+
+      const h = el.offsetHeight, w = el.offsetWidth;
       let top;
       if (anchor.bottom + gap + h <= vh - pad) top = anchor.bottom + gap;        // below (preferred)
       else if (anchor.top - gap - h >= pad) top = anchor.top - gap - h;          // flip above the anchor
-      else top = Math.max(pad, vh - h - pad);                                    // too tall both ways → clamp
+      else top = Math.max(pad, Math.min(anchor.top - gap - h, vh - h - pad));    // too tall both ways → clamp
+      top = Math.max(pad, Math.min(top, vh - h - pad));                          // final vertical clamp
       const left = Math.max(pad, Math.min(anchor.x, vw - w - pad));              // clamp into the viewport
       setPos({ top, left });
     };
@@ -64,7 +83,19 @@ export default function Floating({ anchor, className = '', role, zIndex = 250, g
         className={className}
         role={role}
         {...rest}
-        style={{ ...extraStyle, position: 'fixed', top: pos ? pos.top : -9999, left: pos ? pos.left : -9999, visibility: pos ? 'visible' : 'hidden', pointerEvents: 'auto' }}
+        style={{
+          overflowY: 'auto',                                     // a capped popover must scroll, not clip
+          ...extraStyle,                                         // a caller's own maxHeight/overflow still wins…
+          // …except the viewport fit, which is the whole point: take the SMALLER of the two so a
+          // caller's generous `maxHeight: 320` can never push the menu off the bottom of the screen.
+          maxHeight: cap == null ? extraStyle?.maxHeight
+            : Math.min(cap, typeof extraStyle?.maxHeight === 'number' ? extraStyle.maxHeight : Infinity),
+          position: 'fixed',
+          top: pos ? pos.top : -9999,
+          left: pos ? pos.left : -9999,
+          visibility: pos ? 'visible' : 'hidden',
+          pointerEvents: 'auto',
+        }}
       >
         {children}
       </div>

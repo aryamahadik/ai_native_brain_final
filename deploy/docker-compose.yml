@@ -14,9 +14,33 @@ services:
       # Password comes from the environment (default playwithdata) so this file is NEVER a local edit —
       # git pull stays clean. Override by exporting ARCADEDB_PASSWORD before `docker compose up`, or add
       # it to a deploy/.env. Must equal ARCADEDB_PASSWORD in ../.env (the app connects with that).
+      # ── JVM + ArcadeDB sizing ─────────────────────────────────────────────────────────
+      # This used to set ONLY the password, leaving the JVM on its defaults. On a 24 GB box
+      # the JVM's default max heap is ~1/4 of RAM (~6 GB) and it grows into that lazily, so
+      # ArcadeDB silently competes for memory with the Python app, the resident kg_worker and
+      # the brain's three torch models (~2.4 GB fp32) — on the SAME machine that must stay
+      # responsive for 5-7 users.
+      #
+      # Sizing rationale for a 24 GB / 8-core host:
+      #   4 GB  JVM heap for ArcadeDB   (Xms == Xmx: pre-allocated, so heap growth can never
+      #                                  race the models for pages mid-run)
+      #   6 GB  page cache              (ArcadeDB's off-heap buffer — this is what makes reads
+      #                                  fast; it is deliberately LARGER than the heap)
+      #  ~4 GB  brain pipeline (models + batch)
+      #  ~3 GB  web app + kg_worker
+      #   rest  OS page cache / headroom
+      # Override per-host with ARCADEDB_HEAP / ARCADEDB_PAGE_CACHE.
       JAVA_OPTS: >-
+        -Xms${ARCADEDB_HEAP:-4G} -Xmx${ARCADEDB_HEAP:-4G}
+        -XX:+UseG1GC -XX:MaxGCPauseMillis=200
+        -Darcadedb.pageCacheMax=${ARCADEDB_PAGE_CACHE:-6442450944}
         -Darcadedb.server.rootPassword=${ARCADEDB_PASSWORD:-playwithdata}
         -Darcadedb.server.defaultDatabases=atmos[root]
+    # A single heavy write batch must not be able to take the DB down with the whole box.
+    deploy:
+      resources:
+        limits:
+          memory: ${ARCADEDB_MEM_LIMIT:-11G}
     volumes:
       - arcadedb_data:/home/arcadedb/databases
 

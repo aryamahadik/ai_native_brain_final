@@ -9,8 +9,10 @@
 */
 
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, memo, createContext, useContext } from 'react';
+import { createPortal } from 'react-dom';
 import Floating from './Floating';
-import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives } from '@/lib/pagesApi';
+import AiDotField from './AiDotField';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives, pageAssetUrl } from '@/lib/pagesApi';
 import { listInitiatives } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
@@ -318,6 +320,12 @@ const AI_BUSY_LABEL = {
   lengthen: 'Making this longer…', summarize: 'Summarizing this text…', simplify: 'Simplifying this text…',
   continue: 'Continuing — the new paragraph lands here…',
 };
+// The PAGE-level AI lane (`pageAiBusy`). These are accessible labels only — the indicator itself is
+// the dot field over the affected box and shows no text (see AiDotField.js).
+const PAGE_AI_LABEL = {
+  summarize: 'Summarizing the page',
+  actions: 'Extracting action items',
+};
 const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
@@ -593,18 +601,8 @@ function DotGrid({ size = 11 }) {
   );
 }
 
-// A continuously-running "AI is working" indicator: a field of small dots blinking in shades of light
-// blue / purple / white (no line, no progress bar) — it just marks WHERE the AI output will land.
-function AiThinking({ label }) {
-  return (
-    <div className="pg-ai-think" role="status" aria-live="polite">
-      <span className="pg-ai-think__dots" aria-hidden="true">
-        {Array.from({ length: 8 }).map((_, i) => <span key={i} className="pg-ai-think__dot" style={{ animationDelay: `${i * 0.13}s` }} />)}
-      </span>
-      <span className="pg-ai-think__label">{label}</span>
-    </div>
-  );
-}
+// "AI is working" = <AiDotField> (a wave of tiny dots spread over the box being changed). The old
+// labelled pill that lived here is gone — see AiDotField.js.
 
 function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
@@ -692,9 +690,11 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
         {blockMenu}
         </>}
       </span>
+      {/* `pg-blockbody` is `position:relative` (pages.css) so the AI dot field can cover exactly
+          THIS block — the box the AI is rewriting — instead of sitting under it as a chip. */}
       <div className="pg-blockbody" style={{ minWidth: 0, textAlign: block.align || undefined, background: bg || undefined, borderRadius: bg ? 'var(--r-sm)' : undefined, padding: bg ? '3px 10px' : undefined }}>
         {body}
-        {aiBusy ? <AiThinking label={AI_BUSY_LABEL[aiBusy] || 'Working…'} /> : null}
+        {aiBusy ? <AiDotField label={AI_BUSY_LABEL[aiBusy] || 'Working…'} /> : null}
       </div>
     </div>
   );
@@ -726,20 +726,49 @@ function SlashMenu({ state, onPick, onClose }) {
 function SelToolbar({ tb, block, onMark, onTurn, onColor, onAlign, onLink, onComment, onAi }) {
   const [sub, setSub] = useState(null);   // 'turn' | 'color' | 'align' | 'link' | 'ai'
   const [linkVal, setLinkVal] = useState('');
+  const barRef = useRef(null);
+  // {top,left,up} — measured placement. `up` flips the submenus above the bar when the bar itself
+  // is sitting low enough that a 300px-tall submenu would run off the bottom of the screen.
+  const [pos, setPos] = useState(null);
   const key = tb ? `${tb.id}:${tb.start}:${tb.end}` : '';
   useEffect(() => { setSub(null); setLinkVal(''); }, [key]);
+
+  // MEASURED placement, portaled to <body>. Previously this was a bare `position:fixed` div rendered
+  // INSIDE `.app{zoom:var(--zoom)}` — so its viewport-px coords were re-scaled by the zoom — and its
+  // clamp assumed a 46px × 360px toolbar instead of measuring the real one. Now: portal (escapes the
+  // zoom, like every other Pages popover), real offsetWidth/Height, prefer ABOVE the selection,
+  // drop below only when there is genuinely no room, and clamp both axes.
+  const selTop = tb ? tb.selTop : 0;
+  const selLeft = tb ? tb.left : 0;
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el || !tb) { setPos(null); return undefined; }
+    const place = () => {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const vw = window.innerWidth, vh = window.innerHeight, pad = 8;
+      let top = selTop - h - 8;                                   // above the selection (preferred)
+      if (top < pad) top = selTop + 24;                           // no room → just below the line
+      top = Math.max(pad, Math.min(top, vh - h - pad));
+      const left = Math.max(pad, Math.min(selLeft, vw - w - pad));
+      setPos({ top, left, up: top + h + 310 > vh });              // 310 ≈ the tallest submenu + gap
+    };
+    place();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener('resize', place);
+    return () => { if (ro) ro.disconnect(); window.removeEventListener('resize', place); };
+  }, [tb, selTop, selLeft, sub]);
+
   if (!tb) return null;
   const type = block ? block.type : 'paragraph';
   const cur = SEL_TURN.find((t) => t.type === type) || SEL_TURN[0];
   const aiActions = aiActionsFor(type);
   const B = (props) => <button type="button" className="pg-seltb__b" onMouseDown={(e) => e.preventDefault()} {...props} />;
-  // clamp to the viewport so the toolbar is NEVER cut off screen (top row / right edge)
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
-  const tbTop = Math.min(Math.max(8, tb.top), vh - 46);
-  const tbLeft = Math.max(8, Math.min(tb.left, vw - 360));
-  return (
-    <div className="pg-seltb" style={{ position: 'fixed', top: tbTop, left: tbLeft, zIndex: 320 }} onMouseDown={(e) => e.preventDefault()}>
+  return createPortal(
+    <div className="atmos-ui" style={{ position: 'fixed', inset: 0, zIndex: 320, pointerEvents: 'none' }}>
+    <div ref={barRef} className={`pg-seltb${pos && pos.up ? ' pg-seltb--up' : ''}`}
+      style={{ position: 'fixed', top: pos ? pos.top : -9999, left: pos ? pos.left : -9999, visibility: pos ? 'visible' : 'hidden', pointerEvents: 'auto' }}
+      onMouseDown={(e) => e.preventDefault()}>
       <B className="pg-seltb__b pg-seltb__turn" title="Turn into" onClick={() => setSub((s) => (s === 'turn' ? null : 'turn'))}><span className="pg-seltb__ico">{cur.icon}</span>{cur.label}<span className="pg-seltb__caret">▾</span></B>
       <span className="pg-seltb__sep" />
       <B title="Bold (⌘B)" onClick={() => onMark('**')}><b>B</b></B>
@@ -783,6 +812,8 @@ function SelToolbar({ tb, block, onMark, onTurn, onColor, onAlign, onLink, onCom
         </div>
       )}
     </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -831,6 +862,78 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [commentCount, setCommentCount] = useState(0);
   const [coverBusy, setCoverBusy] = useState(false);
   const coverFileRef = useRef(null);
+
+  // ── PAGE ZOOM + SIDE-PANEL FIT ────────────────────────────────────────────────────────────────
+  // `zoom` is the user's own setting (⌘+ / ⌘- / ⌘0 and the % control top-right). `fit` is an
+  // AUTOMATIC scale-down applied while a side panel is docked, so the document keeps fitting the
+  // card that just got narrower instead of spilling past its right edge. The two multiply, and the
+  // product is written onto `.doc` as CSS `zoom` (not `transform`) so the flow, the caret geometry
+  // and the scroll height all stay correct. Nested `zoom` multiplies cleanly with the shell's own
+  // `.app{zoom}` — the Data graph already relies on that.
+  const padRef = useRef(null);
+  const [zoom, setZoom] = useState(1);
+  const [fit, setFit] = useState(1);
+  const baseWRef = useRef(0);              // pad width with NO panel open — the fit reference
+  const [zoomMenu, setZoomMenu] = useState(null);
+  const openPanel = showHistory ? 'history' : showComments ? 'comments' : null;
+
+  // Tell the shell WHICH panel is open so the main card can reserve exactly its width (pages.css).
+  // The panels are `position:fixed` portals on <body> — deliberately, so they escape `.app{zoom}` —
+  // which is why nothing in the layout knew about them and they simply painted over the page.
+  useEffect(() => {
+    const app = padRef.current && padRef.current.closest('.app');
+    if (!app) return undefined;
+    if (openPanel) app.setAttribute('data-pg-panel', openPanel);
+    else app.removeAttribute('data-pg-panel');
+    return () => app.removeAttribute('data-pg-panel');
+  }, [openPanel]);
+
+  // AUTO FIT. Measure the editor pad: with no panel open that width is the baseline; with one open
+  // the ratio of the two IS the scale that keeps the same content inside the narrower card. Clamped
+  // so the page can never become unreadable. Deriving it from the PAD (never from the document's own
+  // scrollWidth) keeps it non-circular — the measurement can't be changed by the zoom it produces.
+  useEffect(() => {
+    const el = padRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (!w) return;
+      if (!openPanel) { baseWRef.current = w; setFit(1); return; }
+      const base = baseWRef.current || w;
+      setFit(Math.max(0.7, Math.min(1, w / base)));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) ro.observe(el);
+    return () => { if (ro) ro.disconnect(); };
+  }, [openPanel]);
+
+  const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  const stepZoom = useCallback((dir) => {
+    setZoom((z) => {
+      if (dir === 0) return 1;
+      const i = ZOOM_STEPS.findIndex((s) => Math.abs(s - z) < 0.001);
+      const at = i >= 0 ? i : ZOOM_STEPS.reduce((b, s, k) => (Math.abs(s - z) < Math.abs(ZOOM_STEPS[b] - z) ? k : b), 0);
+      return ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, at + dir))];
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ⌘/Ctrl + = · - · 0 — capture phase (same pattern as the undo/redo binding) so it wins before a
+  // block's own handler, and preventDefault stops the BROWSER zooming the whole app instead.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key;
+      if (k === '=' || k === '+') { e.preventDefault(); stepZoom(1); }
+      else if (k === '-' || k === '_') { e.preventDefault(); stepZoom(-1); }
+      else if (k === '0') { e.preventDefault(); stepZoom(0); }
+    };
+    // window, not the pad: the shortcut must work wherever focus sits while a page is open (the
+    // rail, the title, the body). PageEditor only mounts inside the Pages section, so this cannot
+    // hijack ⌘+/− anywhere else in the app.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [stepZoom]);
   const hlTimer = useRef(null);   // temporary yellow-highlight timer for a clicked comment's anchor
   const hist = useRef({ past: [], future: [], lastT: 0 });   // block-array undo/redo history (Ctrl/Cmd+Z)
   const blocksStateRef = useRef([]);   // latest committed blocks (read synchronously by undo/redo)
@@ -1608,14 +1711,13 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
   // ── page-level AI — summarize the whole page or extract action items ──
   const [pageAiBusy, setPageAiBusy] = useState(false);
-  const [moreMenu, setMoreMenu] = useState(false);   // the ⋯ toolbar dropdown (all page actions)
+  // The ⋯ toolbar dropdown (all page actions). It holds ~20 rows, so as an `position:absolute;
+  // top:100%` child it ran straight off the bottom of the screen with no flip and no clamp — and
+  // being inside `.app{zoom}` it was mis-placed too. It now carries an anchor RECT and renders via
+  // <Floating> (portal + flip + viewport clamp + its own outside-click/Escape dismissal), which is
+  // why the bespoke mousedown listener below is gone.
+  const [moreMenu, setMoreMenu] = useState(null);    // null | DOMRect of the ⋯ button
   const moreRef = useRef(null);
-  useEffect(() => {
-    if (!moreMenu) return undefined;
-    const h = (e) => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreMenu(false); };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, [moreMenu]);
   const runPageAi = useCallback(async (kind) => {
     if (locked || pageAiBusy) return;
     setPageAiBusy(kind);
@@ -1723,7 +1825,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     if (!seenPresence.has(uid)) { seenPresence.add(uid); presenceAvatars.push(u); }
   }
   return (
-    <div className="view__pad view__pad--wide pg-editor-pad" style={{ paddingTop: 18 }}>
+    <div ref={padRef} className="view__pad view__pad--wide pg-editor-pad" style={{ paddingTop: 18 }}>
       <div className="row gap2" style={{ marginBottom: 8 }}>
         {verified ? <Chip mono title="This page is marked verified">✔ Verified</Chip> : null}
         {lockField ? <Chip mono title="This page is locked (read-only) — unlock it from the ⋯ menu">🔒 Locked</Chip> : null}
@@ -1732,10 +1834,49 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         {wordCount > 0 ? <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{wordCount} word{wordCount === 1 ? '' : 's'}</span> : null}
         <span className="grow" />
         <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{saved === 'saving' ? 'Saving…' : saved === 'error' ? 'Save failed' : 'Saved'}</span>
+        {/* ZOOM — top-right corner, OUTSIDE `.doc`, so the control itself never scales with the
+            page it controls. Shows the live %, opens a stepper + presets. */}
+        <button
+          type="button" className="pg-zoombtn mono"
+          title={`Page zoom — ⌘+ / ⌘− / ⌘0${fit < 1 ? ` · auto-fitted to ${Math.round(fit * 100)}% for the open panel` : ''}`}
+          aria-label="Page zoom"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setZoomMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 190 }));
+          }}
+        >
+          {Math.round(zoom * fit * 100)}%
+        </button>
+        {zoomMenu ? (
+          <Floating anchor={zoomMenu} className="menu pg-zoom-menu" role="menu" zIndex={330} gap={4}
+            onDismiss={() => setZoomMenu(null)} style={{ minWidth: 190 }}>
+            <div className="pg-zoom-row">
+              <button type="button" className="pg-zoom-step" title="Zoom out (⌘−)" onClick={() => stepZoom(-1)}>−</button>
+              <span className="pg-zoom-val mono">{Math.round(zoom * 100)}%</span>
+              <button type="button" className="pg-zoom-step" title="Zoom in (⌘+)" onClick={() => stepZoom(1)}>+</button>
+            </div>
+            <div className="menu__sep" />
+            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((z) => (
+              <div key={z} className="menu__item" role="button" onClick={() => { setZoom(z); setZoomMenu(null); }}>
+                <span className="menu__item-t">{Math.round(z * 100)}%</span>
+                {Math.abs(zoom - z) < 0.001 ? <span className="menu__item-ck"><Icon name="check" size={12} /></span> : null}
+              </div>
+            ))}
+            <div className="menu__sep" />
+            <div className="menu__item" role="button" onClick={() => { setZoom(1); setZoomMenu(null); }}>
+              <span className="menu__item-t">Reset to 100%</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘0</span>
+            </div>
+            {fit < 1 ? (
+              <div className="pg-zoom-note faint">
+                Auto-fitted to {Math.round(fit * 100)}% while the side panel is open, so the page still fits the card.
+              </div>
+            ) : null}
+          </Floating>
+        ) : null}
       </div>
-      <div className="doc fade-in" style={{ maxWidth: 'none' }}>
+      <div className="doc fade-in" style={{ maxWidth: 'none', zoom: zoom * fit }}>
         {cover ? (
-          <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
+          <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${pageAssetUrl(cover)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
             <div className="row gap2" style={{ position: 'absolute', right: 10, bottom: 10 }}>
               <Button size="sm" disabled={locked} onClick={() => setCoverEdit((v) => !v)}>Change cover</Button>
               <Button size="sm" disabled={locked} onClick={() => { setCover(''); saveMeta({ cover: '' }); }}>Remove</Button>
@@ -1768,22 +1909,29 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             ) : null}
             {/* all page actions folded into a ⋯ menu */}
             <div style={{ position: 'relative' }} ref={moreRef}>
-              <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions" onClick={() => setMoreMenu((v) => !v)}>
+              <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  // right-align the menu under the button: <Floating> clamps `x` as the LEFT edge,
+                  // so hand it the point that puts the (min 220px) panel's right edge on the button.
+                  setMoreMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 220 }));
+                }}>
                 {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
                     ellipsis changed the button's intrinsic size and made the toolbar jump */}
                 <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
               </IconButton>
               {moreMenu ? (
-                <div className="menu pg-more-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, minWidth: 220, zIndex: 60 }}>
+                <Floating anchor={moreMenu} className="menu pg-more-menu" role="menu" zIndex={330} gap={4}
+                  onDismiss={() => setMoreMenu(null)} style={{ minWidth: 220 }}>
                   <div className="menu__group">AI</div>
-                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
                   <div className="menu__sep" />
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setCommentAnchor(null); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
                   <div className="menu__sep" />
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(false); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
                   {/* SHARE — one control, three levels (replaces the old Public + Live-collaboration toggles). */}
                   <div className="menu__sep" />
                   <div className="menu__group">Share</div>
@@ -1798,7 +1946,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                       <div key={o.key} className="menu__item" role="button" aria-disabled={!canManage}
                         style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
                         title={!canManage ? 'Only the page’s creator can change sharing.' : undefined}
-                        onClick={() => { if (!canManage) return; setMoreMenu(false); setShareLevel(o.key); }}>
+                        onClick={() => { if (!canManage) return; setMoreMenu(null); setShareLevel(o.key); }}>
                         <span>{o.icon}</span><span className="menu__item-t">{o.label}</span>
                         {shareLevel === o.key ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}
                       </div>
@@ -1806,16 +1954,16 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   )}
                   <div className="menu__sep" />
                   <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                    onClick={() => { if (importing || locked) return; setMoreMenu(false); importRef.current && importRef.current.click(); }}>
+                    onClick={() => { if (importing || locked) return; setMoreMenu(null); importRef.current && importRef.current.click(); }}>
                     <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
                   </div>
                   {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
                   <div className="menu__sep" />
                   <div className="menu__group">Export</div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(false); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
-                </div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
+                </Floating>
               ) : null}
             </div>
             <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
@@ -1874,8 +2022,11 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         <CollabCaretCtx.Provider value={collabCaretValue}>
         <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
-          {pageAiBusy === 'summarize' ? (
-            <div style={{ marginBottom: 10 }}><AiThinking label="Summarizing the page — the summary will appear here…" /></div>
+          {/* PAGE-level AI (summarize / extract actions): ONE dot field over the whole block
+              container — the box the AI is about to change. Replaces the two per-kind labelled
+              chips that used to sit above and below the rows. */}
+          {pageAiBusy ? (
+            <AiDotField label={PAGE_AI_LABEL[pageAiBusy] || 'AI is working on this page'} />
           ) : null}
           {rows.map((row) => (
             <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
@@ -1914,9 +2065,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               ))}
             </div>
           ))}
-          {pageAiBusy === 'actions' ? (
-            <div style={{ marginTop: 10 }}><AiThinking label="Extracting action items — they'll be added here…" /></div>
-          ) : null}
         </div>
         </CollabCaretCtx.Provider>
         {!locked ? (

@@ -488,6 +488,54 @@ def create_page(title="", icon="", parent_id=None, visibility="private", is_fold
     return page
 
 
+def duplicate_page(pid, parent_id=None, target=None, _depth=0):
+    """Copy a page (or a whole folder subtree) as a NEW page under `parent_id`.
+
+    This is what ⌘C / ⌘V in the Pages rail resolves to — there is no "reference to the same page"
+    concept here, so a paste is a real copy. Blocks are copied with FRESH block ids: a block id is
+    the anchor for comments and for the version diff, so reusing one would tie the copy's history to
+    the original. Comments and revisions are deliberately NOT copied — they are a record of what
+    happened to the ORIGINAL document, and duplicating them would fabricate history.
+
+    Recurses into children so duplicating a folder duplicates what is inside it. `_depth` is a
+    cycle/runaway guard; parent_id is validated by the caller.
+    """
+    target = ensure_schema(target)
+    if _depth > 12:
+        return None
+    src = get_page(pid, target)          # get_page enforces the private/visibility check
+    if not src:
+        return None
+    title = src.get("title") or ""
+    copy = create_page(
+        title=(f"{title} (copy)" if _depth == 0 else title)[:300],
+        icon=src.get("icon") or "",
+        parent_id=parent_id,
+        visibility=src.get("visibility") or "private",
+        is_folder=bool(src.get("is_folder")),
+        target=target,
+    )
+    if not copy:
+        return None
+    blocks = src.get("blocks") if isinstance(src.get("blocks"), list) else []
+    if blocks:
+        fresh = []
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            nb = dict(b)
+            nb["id"] = f"b_{uuid.uuid4().hex[:12]}"
+            fresh.append(nb)
+        if fresh:
+            save_blocks(copy["id"], fresh, rev=None, target=target, system=True)
+            copy["blocks"] = fresh
+    for kid in _arcade(f"SELECT id FROM {_PAGES} WHERE parent_id=:p", {"p": pid}, target) or []:
+        kid_id = kid.get("id")
+        if kid_id:
+            duplicate_page(kid_id, parent_id=copy["id"], target=target, _depth=_depth + 1)
+    return copy
+
+
 _transcript_lock = threading.Lock()
 
 
@@ -897,10 +945,17 @@ def delete_page(pid, target=None):
             return False
         if prows and prows[0].get("kind") in ("transcript", "initiatives"):
             return False                          # pinned system folders are not user-deletable (authoritative guard)
-        _arcade(f"DELETE FROM {_PAGES} WHERE id=:id", {"id": pid}, target, kind="command")
-        _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id=:id", {"id": pid}, target, kind="command")
-        _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id=:id", {"id": pid}, target, kind="command")
-        _arcade(f"DELETE FROM {_REVISIONS} WHERE page_id=:id", {"id": pid}, target, kind="command")
+        # CASCADE. Deleting only this row orphaned every descendant: the child kept a parent_id
+        # pointing at a page that no longer exists, so it vanished from the tree (which walks
+        # parent links) while still coming back in search. The frontend already computed the
+        # closure for its optimistic update but only ever called DELETE on the root id — so the
+        # orphans were real rows in the DB. Delete the whole subtree here, server-side, where it
+        # is authoritative for every caller (single delete, bulk delete, API).
+        ids = [pid] + _descendant_ids(pid, target)
+        _arcade(f"DELETE FROM {_PAGES} WHERE id IN :ids", {"ids": ids}, target, kind="command")
+        _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
+        _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
+        _arcade(f"DELETE FROM {_REVISIONS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
         return True
     except Exception as e:
         print("[pages] delete failed:", e)

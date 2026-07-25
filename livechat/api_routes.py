@@ -384,6 +384,10 @@ def register(app):
         room = store.get_or_create_dm(req.peer_id)
         if not room:
             return {"ok": False, "error": "Cannot open DM"}
+        # get_or_create_dm returns the EXISTING row when there is one, so re-opening a DM the
+        # caller had hidden must un-hide it — otherwise it reappears optimistically and then
+        # vanishes again on the next bootstrap/previews refresh.
+        store.clear_hidden("room", room["id"], _me().get("id"))
         _publish(room.get("member_ids"), {"type": "room_new", "room": room})
         return {"ok": True, "room": room}
 
@@ -414,6 +418,9 @@ def register(app):
         room = store.create_group(req.member_ids, req.name, seed_message=seed)
         if not room:
             return {"ok": False, "error": "A group needs at least 2 other people"}
+        # create_group REUSES a group with an identical member set (and can land the seed/forward
+        # message in it), so a hidden one must come back for everyone who hid it.
+        store.clear_hidden("room", room["id"])
         _publish(room.get("member_ids"), {"type": "room_new", "room": room})
         return {"ok": True, "room": room}
 
@@ -460,6 +467,30 @@ def register(app):
             _publish(res.get("member_ids"), {"type": "room_update", "room": res})
         return {"ok": True}
 
+    @app.post("/api/livechat/rooms/{rid}/hide")
+    def lc_hide_room(rid: str):
+        """Remove this conversation from MY list only. Membership, history and every other
+        member's copy are untouched — deliberately NOT /leave (which rewrites the shared member
+        list and hard-deletes the room once it empties) and NOT admin-gated (every member hides
+        their own copy, so the guard is room membership)."""
+        me = _me().get("id")
+        if not store.is_room_member(rid, me):
+            raise HTTPException(403, "Not a member of this conversation")
+        store.hide_conversation("room", rid, me)
+        _publish([me], {"type": "room_hidden", "id": rid})     # sync my other devices
+        return {"ok": True}
+
+    @app.delete("/api/livechat/rooms/{rid}/hide")
+    def lc_unhide_room(rid: str):
+        me = _me().get("id")
+        if not store.is_room_member(rid, me):
+            raise HTTPException(403, "Not a member of this conversation")
+        store.clear_hidden("room", rid, me)
+        room = store.get_room(rid)
+        if room:
+            _publish([me], {"type": "room_new", "room": room})
+        return {"ok": True, "room": room}
+
     # ── messages ────────────────────────────────────────────────────────────────
     def _guard_scope(scope, parent_id):
         me = _me().get("id")
@@ -491,6 +522,13 @@ def register(app):
         if req.scope == "room":
             room = store.get_room(req.parent_id)
             recips = (room or {}).get("member_ids")
+            # a new message RESURRECTS the conversation for anyone who hid it — a hide is a
+            # list-tidying preference, never a silent block. room_new goes FIRST so the client
+            # has the room before the message lands (realtime.Connection drains one FIFO queue
+            # per socket, so call order is delivery order).
+            if room:
+                for _uid in store.clear_hidden("room", req.parent_id):
+                    _publish([_uid], {"type": "room_new", "room": room})
         else:
             recips = _channel_recipients(store.get_channel(req.parent_id))
         _publish(recips, {"type": "message", "message": msg, "nonce": nonce})

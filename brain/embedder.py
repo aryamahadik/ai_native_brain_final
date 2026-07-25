@@ -47,11 +47,66 @@ def _resolve_device(dev):
     return "cpu"
 
 
+# ── CPU THREAD BUDGET (2026-07-25) ───────────────────────────────────────────────────────
+# torch thread count was NEVER set anywhere in brain/. That matters on the production box,
+# which is 8-core CPU-ONLY and ALSO serves the web app for 5-7 users:
+#   * left at the default, torch grabs every core and starves the app during a brain run;
+#   * on a machine where another process already pinned it low, the models crawl.
+# Neither is acceptable, so the budget is explicit and leaves headroom by construction.
+# Default = max(1, cores - 2): 6 threads on an 8-core box, so uvicorn + ArcadeDB keep 2.
+# Knob: BRAIN_TORCH_THREADS (0/unset = the cores-2 default).
+#
+# Also pinned: OMP/MKL env vars. Some BLAS backends read those INSTEAD of torch's setting, and
+# they must be set BEFORE the native libs initialize, which is why this runs at model-load time
+# rather than deep inside a stage.
+_threads_set = False
+
+
+def _apply_thread_budget():
+    global _threads_set
+    if _threads_set:
+        return
+    _threads_set = True
+    import os as _os
+    try:
+        import torch
+        want = int(_os.environ.get("BRAIN_TORCH_THREADS", "0") or 0)
+        if want <= 0:
+            want = max(1, (_os.cpu_count() or 4) - 2)
+        for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                    "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+            _os.environ.setdefault(var, str(want))
+        torch.set_num_threads(want)
+        try:
+            torch.set_num_interop_threads(1)   # inter-op parallelism fights the intra-op pool
+        except RuntimeError:
+            pass                               # already initialized — fine, intra-op is what matters
+    except Exception:
+        pass
+
+
+def resolved_batch_size(explicit=None):
+    """Batch size for THIS device.
+
+    A GPU wants a big batch to stay saturated; a CPU does not — beyond a point a larger batch
+    just inflates the padded matrix and the per-batch memory spike without improving
+    throughput. config.EMBED_BATCH (128) was tuned for MPS; on CPU a smaller batch is both
+    faster and much kinder to a box that is simultaneously serving requests.
+    Vectors are batch-independent, so this NEVER changes an embedding.
+    """
+    if explicit:
+        return int(explicit)
+    if _resolve_device(config.EMBED_DEVICE) == "cpu":
+        return int(getattr(config, "EMBED_BATCH_CPU", 32))
+    return int(config.EMBED_BATCH)
+
+
 def get_model():
     """Load (once) and return the SentenceTransformer. Raises a clear error if the
     model can't be loaded (e.g. gated weights with no HF token)."""
     global _model
     if _model is None:
+        _apply_thread_budget()      # must precede the first native-lib init
         with _lock:
             if _model is None:
                 try:
@@ -79,7 +134,7 @@ def embed(texts, prompt_name=None, batch_size=None):
     model = get_model()
     kwargs = {
         "normalize_embeddings": True,
-        "batch_size": batch_size or config.EMBED_BATCH,
+        "batch_size": resolved_batch_size(batch_size),   # device-aware; CPU wants a smaller batch
         "convert_to_numpy": True,
         "show_progress_bar": False,
     }

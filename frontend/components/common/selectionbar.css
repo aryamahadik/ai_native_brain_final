@@ -1,0 +1,37 @@
+/* SelectionBar — the floating multi-select action bar (Pages rail + Storage).
+   Tokens only, light + dark. Component-scoped: imported by SelectionBar.js, not by layout.css. */
+
+.sel-bar {
+  position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+  z-index: 240;
+  display: flex; align-items: center; gap: 4px;
+  padding: 6px 8px 6px 12px;
+  background: var(--ink-panel);
+  border: 1px solid color-mix(in oklab, var(--ink-panel), var(--on-panel) 16%);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  animation: sel-bar-in .16s var(--ease, cubic-bezier(.22, .61, .36, 1));
+}
+@keyframes sel-bar-in { from { transform: translate(-50%, 8px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+
+.sel-bar__n { font-size: var(--t-xs); color: var(--on-panel-2); white-space: nowrap; }
+.sel-bar__n strong { color: var(--on-panel); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sel-bar__sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--on-panel-3); }
+
+/* the bar sits on the dark ink panel, so its buttons must invert off the app's default ghost */
+.sel-bar .btn { color: var(--on-panel-2); background: transparent; border-color: transparent; }
+.sel-bar .btn:hover:not(:disabled) { color: var(--on-panel); background: color-mix(in oklab, var(--ink-panel), var(--on-panel) 14%); border-color: transparent; }
+.sel-bar .btn:disabled { opacity: .38; }
+.sel-bar .btn--ghost-danger { color: color-mix(in oklab, var(--danger), var(--on-panel) 34%); }
+.sel-bar .btn--ghost-danger:hover:not(:disabled) { color: var(--on-panel); background: color-mix(in oklab, var(--danger) 70%, var(--ink-panel)); }
+
+.sel-bar__x {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; flex: none;
+  border: 0; border-radius: var(--r-sm); background: none; cursor: pointer;
+  color: var(--on-panel-3);
+  transition: color var(--d1, .12s) var(--ease, ease), background var(--d1, .12s) var(--ease, ease);
+}
+.sel-bar__x:hover { color: var(--on-panel); background: color-mix(in oklab, var(--ink-panel), var(--on-panel) 14%); }
+
+@media (prefers-reduced-motion: reduce) { .sel-bar { animation: none; } }

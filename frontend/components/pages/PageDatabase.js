@@ -12,6 +12,7 @@
 
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
+import AiDotField from './AiDotField';
 import { evalFormula, FORMULA_FUNCS } from './dbFormula';
 import { dbAutofill, dbGenerate } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
@@ -775,7 +776,10 @@ export default function PageDatabase({ block, onChange, locked = false }) {
         ) : (
           <CardsView {...{ props, viewRows, titleProp, setCell, addRow, addOption, onOpenRow: setOpenRowId }} />
         )}
-        {(busyAI || genBusy) ? <AiThinkOverlay label={genBusy ? (rows.length ? 'Updating the table with AI…' : 'Building the table with AI…') : 'Filling the column with AI…'} /> : null}
+        {/* AI is working ON THIS TABLE: a wave of tiny dots over the whole table box. No text —
+            the old overlay centred a labelled pill ("Updating the table with AI…") in the middle
+            of the box regardless of its size. The label survives only as the a11y announcement. */}
+        {(busyAI || genBusy) ? <AiDotField label={genBusy ? (rows.length ? 'Updating the table with AI' : 'Building the table with AI') : 'Filling the column with AI'} /> : null}
       </div>
 
       {openRowId ? <RowModal row={rows.find((r) => r.id === openRowId)} props={props} titleProp={titleProp} onClose={() => setOpenRowId(null)} onSetCell={(pid, v) => setCell(openRowId, pid, v)} onAddOption={addOption} /> : null}
@@ -817,31 +821,8 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
   );
 }
 
-// ── AI loading overlay — the SAME "AI is working" dot field the editor uses (.pg-ai-think: small dots
-// blinking in shades of light blue / purple / white), centered on a subtle scrim over the table area. Shown
-// while a column AI-autofill (busyAI) or a Fill-with-AI generation is running. Positioned absolute; its parent
-// is position:relative so it covers ONLY the table region, never the whole page. ──
-function AiThinkOverlay({ label = 'Filling the table with AI…' }) {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      style={{
-        position: 'absolute', inset: 0, zIndex: 8,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: 'color-mix(in oklab, var(--canvas) 70%, transparent)',
-        borderRadius: 'inherit',
-      }}
-    >
-      <div className="pg-ai-think">
-        <span className="pg-ai-think__dots" aria-hidden="true">
-          {Array.from({ length: 8 }).map((_, i) => <span key={i} className="pg-ai-think__dot" style={{ animationDelay: `${i * 0.13}s` }} />)}
-        </span>
-        <span className="pg-ai-think__label">{label}</span>
-      </div>
-    </div>
-  );
-}
+// AI loading overlay → <AiDotField> (see AiDotField.js). The labelled dot-pill that lived
+// here is gone; the field covers the whole table box instead.
 
 // ── Fill-with-AI popover — a NEAT instruction card: eyebrow · instruction textarea · a labeled "Rows" input
 // row · a right-aligned Cancel/Generate button row (item 32; NO window.prompt). Rendered inside <Floating>,
