@@ -1081,20 +1081,27 @@ function investigationResponse(
       writer.write({ type: "finish-step" });
       writer.write({ type: "finish" });
 
-      // ── FAST "Generate initiative": stash this run's FULL structured result server-side, keyed by
-      // this assistant message id, so the initiative button can MAP it directly instead of RE-RUNNING
-      // the whole investigation. Fire-and-forget AFTER the terminal `finish` frame — NOT awaited and
-      // error-swallowed, so it can never delay, reorder, or drop any SSE frame the browser received.
-      // Only when there's a real grounded result (`res`); a stopped/errored/empty run caches nothing.
+      // ── FAST "Generate initiative": stash this run's FULL structured result server-side (keyed by
+      // this assistant message id AND the query) so the initiative button MAPS it directly instead of
+      // RE-RUNNING the whole investigation (the ~15-min "circle loading" before the build). This runs
+      // AFTER the terminal `finish` frame — the answer already streamed, so it can neither delay nor
+      // drop anything the browser sees. AWAITED (capped at 4s, error-swallowed) rather than fire-and-
+      // forget so the write is GUARANTEED to land before the turn ends — otherwise a dropped background
+      // request would silently send the button back to the slow re-run. Cached only on a real result.
       if (res && typeof res.answer === "string" && res.answer.trim()) {
-        void fetch(`${BACKEND_BASE}/api/aichat/investigation-result`, {
-          method: "POST",
-          headers: { cookie, "Content-Type": "application/json" },
-          body: JSON.stringify({ message_id: assistantMessageId, result: res }),
-          cache: "no-store",
-        }).catch(() => {
+        try {
+          await Promise.race([
+            fetch(`${BACKEND_BASE}/api/aichat/investigation-result`, {
+              method: "POST",
+              headers: { cookie, "Content-Type": "application/json" },
+              body: JSON.stringify({ message_id: assistantMessageId, query: question, result: res }),
+              cache: "no-store",
+            }).catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 4000)),
+          ]);
+        } catch {
           /* best-effort — the button falls back to a re-run on a cache miss */
-        });
+        }
       }
     },
   });

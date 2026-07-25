@@ -3101,6 +3101,7 @@ class InitiativeCreate(BaseModel):
 class AichatInvResultReq(BaseModel):
     message_id: str
     result: dict = {}
+    query: str = ""
 
 
 class InitiativeUpdate(BaseModel):
@@ -3741,11 +3742,11 @@ def _short_title(s, maxlen=80):
     return (s[:maxlen].rsplit(" ", 1)[0] or s[:maxlen]).strip()
 
 
-def _generate_initiative_title(result):
-    """AI-generate a crisp PM initiative title from the investigation findings. Only runs for a real
-    investigation (with stats/events/hypotheses) — a manual seed keeps its typed name. Always returns a
-    COMPACT title (≤80 chars); falls back to a short root_cause/query on any failure, so creation never
-    breaks."""
+def _generate_initiative_title(result, use_llm=True):
+    """Initiative title from the investigation findings. `use_llm=False` (the FAST build default) skips the
+    LLM entirely and takes the title straight from the investigation's own root cause / primary hypothesis —
+    instant, no API round-trip, still grounded. `use_llm=True` polishes it via one model call. Always a
+    COMPACT title (≤80 chars); a manual/thin seed keeps its typed name."""
     result = result or {}
     rc = (result.get("root_cause") or "").strip()
     q = (result.get("query") or "").strip()
@@ -3755,6 +3756,9 @@ def _generate_initiative_title(result):
         return fallback   # manual / thin result → keep the given name
     hyps = result.get("hypotheses") or []
     primary = (hyps[0].get("statement") or hyps[0].get("text") or "") if (hyps and isinstance(hyps[0], dict)) else ""
+    if not use_llm:
+        # DETERMINISTIC (fast build): title from the investigation's root cause / primary hypothesis.
+        return _short_title(rc or primary or q or "Investigation", 80)
     ctx = (f"Question: {q}\nRoot cause: {rc}\nKey finding: {primary}\n"
            f"Summary: {(result.get('answer') or '')[:600]}").strip()
     sys = ("You name product initiatives. From an investigation's findings, write ONE crisp initiative "
@@ -3852,9 +3856,11 @@ def _parse_json_obj(s):
         return None
 
 
-def _generate_problem_statement(result):
-    """AI Who/What/When/Impact problem statement from the investigation, with a deterministic fallback
-    (never raises). Same token-budget discipline as _generate_initiative_title."""
+def _generate_problem_statement(result, use_llm=True):
+    """Who/What/When/Impact problem statement from the investigation. `use_llm=False` (the FAST build
+    default) returns the DETERMINISTIC statement composed straight from the investigation's root cause,
+    event totals and timeline — no LLM call, instant, grounded. `use_llm=True` polishes it via one model
+    call. Never raises."""
     result = result or {}
     rc = (result.get("root_cause") or "").strip()
     hyps = result.get("hypotheses") or []
@@ -3875,8 +3881,8 @@ def _generate_problem_statement(result):
         "impact": (f"{failed} failures across {total} measured events" if total else
                    ((result.get("confidence") or "medium") + " confidence")),
     }
-    if not (rc or primary or result.get("answer")):
-        return fb
+    if not use_llm or not (rc or primary or result.get("answer")):
+        return fb   # FAST build (no LLM) or nothing to summarize → the grounded deterministic statement
     ctx = (f"Root cause: {rc}\nPrimary hypothesis: {primary}\nSummary: {(result.get('answer') or '')[:600]}\n"
            f"Totals: {total} events, {failed} failed, {ok} succeeded\nAffected integrations: {', '.join(ints)}\n"
            f"Time range: {when_range}").strip()
@@ -3920,10 +3926,11 @@ def _reindex_clusters(clusters):
     return clusters
 
 
-def _cluster_signals(signals_list):
-    """Group signals into named issue-clusters (AI), then compute each cluster's source mix + samples +
-    member ids DETERMINISTICALLY in Python. Falls back to grouping by integration. Always returns ≥1
-    cluster when there are signals; never raises."""
+def _cluster_signals(signals_list, use_llm=True):
+    """Group signals into named issue-clusters. `use_llm=False` (the FAST build default) groups by
+    integration deterministically — no LLM call. `use_llm=True` groups by what each signal is ABOUT via
+    one model call, falling back to the same by-integration grouping. Source mix + samples + member ids
+    are computed in Python either way. Always ≥1 cluster when there are signals; never raises."""
     sigs = [s for s in (signals_list or []) if isinstance(s, dict) and s.get("id")]
     if not sigs:
         return []
@@ -3936,6 +3943,8 @@ def _cluster_signals(signals_list):
                for key, members in sorted(groups.items(), key=lambda kv: -len(kv[1]))]
         return _reindex_clusters(out)
 
+    if not use_llm:
+        return _fallback()   # FAST build: deterministic by-integration grouping, no LLM
     sample = sigs[:60]
     by_idx = {i: s for i, s in enumerate(sample)}
     listing = "\n".join(f"{i}. [{s.get('integration')}|{s.get('outcome') or '-'}] {s.get('label')}"
@@ -4000,9 +4009,10 @@ def _signal_embeddings(ids):
     return out
 
 
-def _name_clusters_ai(groups):
-    """ONE cheap LLM call to name HDBSCAN clusters from their member labels. groups = {cid: [labels]}.
-    Deterministic top-term fallback on any failure."""
+def _name_clusters_ai(groups, use_llm=True):
+    """Name HDBSCAN clusters from their member labels. `use_llm=False` (the FAST build default) uses the
+    deterministic top-term naming — no LLM call. `use_llm=True` names them with one model call, top-term
+    fallback on any failure. groups = {cid: [labels]}."""
     def _fallback():
         names = {}
         for cid, labels in groups.items():
@@ -4015,6 +4025,8 @@ def _name_clusters_ai(groups):
         return names
     if not groups:
         return {}
+    if not use_llm:
+        return _fallback()   # FAST build: deterministic top-term names, no LLM
     listing = "\n".join(f"Cluster {cid}: " + " | ".join((l or "")[:80] for l in labels[:8]) for cid, labels in groups.items())
     sys = ("Name each signal cluster with a short, specific PM issue title (3-6 words, drawn from the signal "
            "text). Return ONLY JSON {\"names\":{\"<cluster id>\":\"title\"}}. No prose.")
@@ -4672,6 +4684,13 @@ def _initiative_build_watchdog_loop():
 _AICHAT_INV_CACHE_TYPE = "aichat_inv_cache"
 
 
+def _norm_inv_query(q):
+    """Stable match key from the investigation question — the SAME user text route.ts and the button
+    both derive (minus the :command directive), whitespace-collapsed + lowercased so a trivial spacing
+    difference between the two can't cause a cache miss."""
+    return re.sub(r"\s+", " ", str(q or "").strip().lower())[:400]
+
+
 def _ensure_aichat_inv_cache():
     try:
         arcade_command(f"CREATE DOCUMENT TYPE {_AICHAT_INV_CACHE_TYPE} IF NOT EXISTS")
@@ -4693,7 +4712,8 @@ def aichat_store_inv_result(req: AichatInvResultReq):
         # UPSERT-emulation pattern) + bounded retention so the cache can't grow without limit.
         arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m", {"m": mid})
         arcade_command(f"INSERT INTO {_AICHAT_INV_CACHE_TYPE} CONTENT :doc",
-                       {"doc": {"message_id": mid, "result": req.result, "created_at": now}})
+                       {"doc": {"message_id": mid, "query_norm": _norm_inv_query(req.query),
+                                "result": req.result, "created_at": now}})
         ttl_days = int(os.environ.get("AICHAT_INV_CACHE_TTL_DAYS", "14"))
         cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
         try:
@@ -4709,20 +4729,39 @@ def aichat_store_inv_result(req: AichatInvResultReq):
 
 
 @app.get("/api/aichat/investigation-result/{message_id}")
-def aichat_get_inv_result(message_id: str):
+def aichat_get_inv_result(message_id: str, q: str = ""):
     mid = (message_id or "").strip()[:120]
-    if not mid:
-        return {"found": False}
     _ensure_aichat_inv_cache()
-    try:
-        rows = arcade_query(f"SELECT result FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m LIMIT 1", {"m": mid})
-    except HTTPException:
-        raise
-    except Exception as e:
-        print("aichat inv-result get failed:", e)
-        return {"found": False}
-    if rows and isinstance(rows[0].get("result"), dict) and rows[0].get("result"):
-        return {"found": True, "result": rows[0]["result"]}
+    row = None
+    # 1) exact message-id match (the run that produced THIS assistant message)
+    if mid:
+        try:
+            rows = arcade_query(f"SELECT result FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m LIMIT 1", {"m": mid})
+            if rows:
+                row = rows[0]
+        except HTTPException:
+            raise
+        except Exception as e:
+            print("aichat inv-result get(mid) failed:", e)
+    # 2) fallback: the LATEST run of this EXACT query in this workspace. The assistant message id can
+    #    be re-keyed by the chat runtime after persistence, so the query is the more reliable key for
+    #    the common "investigate then click Generate initiative" flow — this is what keeps the fast
+    #    path from silently degrading to the 15-min re-run.
+    if row is None:
+        qn = _norm_inv_query(q)
+        if qn:
+            try:
+                rows = arcade_query(
+                    f"SELECT result FROM {_AICHAT_INV_CACHE_TYPE} WHERE query_norm=:q ORDER BY created_at DESC LIMIT 1",
+                    {"q": qn})
+                if rows:
+                    row = rows[0]
+            except HTTPException:
+                raise
+            except Exception as e:
+                print("aichat inv-result get(q) failed:", e)
+    if row and isinstance(row.get("result"), dict) and row.get("result"):
+        return {"found": True, "result": row["result"]}
     return {"found": False}
 
 

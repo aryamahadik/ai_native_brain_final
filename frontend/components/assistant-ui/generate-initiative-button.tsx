@@ -160,12 +160,14 @@ async function runInvestigationForResult(
  *  caller then falls back to a re-run. Never throws. */
 async function fetchCachedInvResult(
   messageId: string | undefined,
+  question: string,
   signal: AbortSignal,
 ): Promise<Record<string, unknown> | null> {
-  if (!messageId) return null;
+  if (!messageId && !question) return null;
   try {
+    const qs = question ? `?q=${encodeURIComponent(question)}` : "";
     const resp = await fetch(
-      `${API_BASE}/api/aichat/investigation-result/${encodeURIComponent(messageId)}`,
+      `${API_BASE}/api/aichat/investigation-result/${encodeURIComponent(messageId || "_")}${qs}`,
       { signal, cache: "no-store" },
     );
     if (!resp.ok) return null;
@@ -380,7 +382,7 @@ export function GenerateInitiativeButton() {
       // this assistant message id) — map it directly, no re-run. Fall back to re-running ONLY on a
       // cache miss (an older pre-cache thread, or an expired entry), so behaviour never regresses.
       const result =
-        (await fetchCachedInvResult(messageId, controller.signal)) ??
+        (await fetchCachedInvResult(messageId, question, controller.signal)) ??
         (await runInvestigationForResult(question, remoteId, controller.signal));
       if (!result) throw new Error("The investigation didn't return a usable result.");
       if (controller.signal.aborted) return;
