@@ -850,6 +850,62 @@ def _build_event_scan(events_mod, embed_client, full_kg, ctx, query, survivor_id
         return None
 
 
+def _start_graph_prewarm(ctx):
+    """A2 — pre-warm the full-graph snapshot for the post-answer metric sidecar on a DAEMON thread,
+    started at run-START so it overlaps the (much longer, compute/LLM-bound) investigation.
+
+    WHY it must run early, not just in the sidecar: the agentic entry (`brain.read.agentic.run`)
+    NEVER calls `graph.load()` (the agentic path traverses the KG LAZILY), so the sidecar's own
+    load is the FIRST — and a cold build over the whole corpus can be tens of seconds. graph.load()
+    is I/O-bound (a DB fetch + build) so it overlaps the investigation's compute cheaply, and —
+    critically — it completes + SAVES the shared disk snapshot DURING the run, so the sidecar loads
+    it warm AND the snapshot is reliably built for every future run (nothing else in the agentic
+    process would build it). Best-effort; the result lands on `ctx._full_kg`; never raises.
+
+    Only started when `ctx.store.db == BRAIN_DB` (the production invariant — the real entry passes
+    `db=os.environ['BRAIN_DB']`), so this background load can NEVER read the wrong workspace's graph
+    (HARD RULE: workspace isolation). A mismatched direct import falls back to the sidecar's own
+    isolation-safe (BRAIN_DB-juggled) load."""
+    def _warm():
+        try:
+            from .. import graph as graph_mod
+            ctx._full_kg = graph_mod.load()
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] graph pre-warm failed (non-fatal): {type(e).__name__}: {e}", flush=True)
+    t = threading.Thread(target=_warm, name="agentic-graph-prewarm", daemon=True)
+    t.start()
+    return t
+
+
+def _acquire_full_graph(ctx, graph_mod):
+    """A2 — return the full `graph.KG` for the metric sidecar, RACE-FREE. Prefers the run-start
+    pre-warm (`ctx._full_kg`), joining its thread within budget; NEVER starts a competing load
+    while the pre-warm is still building (that would double-load the whole graph). Only when no
+    pre-warm ran (db mismatch / METRIC_DERIVE toggled) does it do a direct, isolation-safe load.
+    Returns the KG or None (None → skip the metric this run; the pre-warm's snapshot makes the next
+    run warm)."""
+    full_kg = getattr(ctx, "_full_kg", None)
+    if full_kg is not None:
+        return full_kg
+    warm_t = getattr(ctx, "_graph_warm_thread", None)
+    if warm_t is not None:
+        # a pre-warm IS running — wait for IT (never a competing load), bounded by our budget.
+        warm_t.join(timeout=max(1.0, METRIC_SIDECAR_MAX_SEC - 20.0))
+        return getattr(ctx, "_full_kg", None)     # None → still building; skip, don't compete
+    # No pre-warm ran (direct import with a mismatched db) — load now, isolation-safe.
+    store_db = getattr(getattr(ctx, "store", None), "db", None)
+    prev = os.environ.get("BRAIN_DB")
+    if store_db and store_db != prev:
+        os.environ["BRAIN_DB"] = store_db
+    try:
+        return graph_mod.load()
+    finally:
+        if prev is None:
+            os.environ.pop("BRAIN_DB", None)
+        elif os.environ.get("BRAIN_DB") != prev:
+            os.environ["BRAIN_DB"] = prev
+
+
 def _derive_tracking_metric(query, ctx, result, em, is_live):
     """A2 — the post-answer North-Star tracking-metric derivation, mirroring investigate_all.run's
     own metric block. Derives the grounded metric SET (north-star + supporting + external slot),
@@ -873,35 +929,23 @@ def _derive_tracking_metric(query, ctx, result, em, is_live):
         print(f"[agentic] metric sidecar imports unavailable: {type(e).__name__}: {e}", flush=True)
         return
 
-    # Workspace isolation (HARD RULE): graph.load() reads BRAIN_DB. In production the agentic run is
-    # spawned with BRAIN_DB=active_kg_db and db resolved from it, so they already match; when a
-    # caller passed an explicit db, point BRAIN_DB at it for the load and restore it after.
-    store_db = getattr(getattr(ctx, "store", None), "db", None)
-    prev_brain_db = os.environ.get("BRAIN_DB")
-    if store_db and store_db != prev_brain_db:
-        os.environ["BRAIN_DB"] = store_db
-    tm = None
+    # Give the sidecar's own LLM picks real runway (the answer is already shipped); the bounded
+    # runner + the Layer-1 hard deadline still cap total wall-clock.
     try:
-        # Give the sidecar's own LLM picks real runway (the answer is already shipped); the bounded
-        # runner + the Layer-1 hard deadline still cap total wall-clock.
-        try:
-            llm_mod.extend_deadline_to(time.time() + METRIC_SIDECAR_MAX_SEC)
-        except Exception:                                        # noqa: BLE001
-            pass
-        full_kg = graph_mod.load()
-        survivor_ids = [s["id"] for s in (ctx.survivors or []) if s.get("id")]
-        event_scan = _build_event_scan(events_mod, embed_mod, full_kg, ctx, query, survivor_ids)
-        partial = dict(result)
-        partial.setdefault("evidence_frame", {"query": query})
-        _derive = (metric_mod.derive_metric_set
-                   if getattr(brain_config, "METRIC_SET_ENABLE", True)
-                   else metric_mod.derive_tracking_metric)
-        tm = _derive(full_kg, query, partial, event_scan, cache_sig=ctx.kg_signature or "")
-    finally:
-        if prev_brain_db is None:
-            os.environ.pop("BRAIN_DB", None)
-        elif os.environ.get("BRAIN_DB") != prev_brain_db:
-            os.environ["BRAIN_DB"] = prev_brain_db
+        llm_mod.extend_deadline_to(time.time() + METRIC_SIDECAR_MAX_SEC)
+    except Exception:                                            # noqa: BLE001
+        pass
+    full_kg = _acquire_full_graph(ctx, graph_mod)
+    if full_kg is None:
+        return                                                   # graph not ready — skip (additive)
+    survivor_ids = [s["id"] for s in (ctx.survivors or []) if s.get("id")]
+    event_scan = _build_event_scan(events_mod, embed_mod, full_kg, ctx, query, survivor_ids)
+    partial = dict(result)
+    partial.setdefault("evidence_frame", {"query": query})
+    _derive = (metric_mod.derive_metric_set
+               if getattr(brain_config, "METRIC_SET_ENABLE", True)
+               else metric_mod.derive_tracking_metric)
+    tm = _derive(full_kg, query, partial, event_scan, cache_sig=ctx.kg_signature or "")
 
     if tm and is_live():
         result["tracking_metric"] = tm            # rides into `final` + persistence
@@ -1784,6 +1828,19 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
                   "Knowledge graph store ready."), detail=stats)
 
     agent_tools.register_all(ctx)
+
+    # A2 — kick off the full-graph pre-warm for the post-answer metric sidecar NOW, so its cold
+    # build overlaps the (much longer) investigation and its shared disk snapshot is reliably saved
+    # before the process exits (see `_start_graph_prewarm`). Best-effort; never blocks; gated on the
+    # workspace-isolation invariant so it can only ever load THIS run's KG.
+    ctx._full_kg = None
+    ctx._graph_warm_thread = None
+    if (getattr(brain_config, "METRIC_DERIVE", False)
+            and getattr(ctx.store, "db", None) == os.environ.get("BRAIN_DB")):
+        try:
+            ctx._graph_warm_thread = _start_graph_prewarm(ctx)
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] graph pre-warm start failed (non-fatal): {type(e).__name__}: {e}", flush=True)
 
     system_prompt = prompt_mod.assemble(ctx)
     user_msg = ((f"RECENT CONVERSATION (context for this investigation):\n{context}\n\n"

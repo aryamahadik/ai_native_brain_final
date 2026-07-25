@@ -418,6 +418,19 @@ def _deadline_error():
         return f"[TOOL ERROR] deadline check failed: {type(e).__name__}: {e}"
 
 
+def _query_vec(ctx):
+    """A3 (speed) — the investigation query's embedding, computed AT MOST ONCE per run and cached
+    on `ctx.query_emb`. Several finish-time paths embedded `ctx.query` independently (the rescue
+    block did it TWICE), and whenever `scope_topics` never set `query_emb` every one of them re-ran
+    the ~100ms EmbeddingGemma forward pass. Deterministic and gate-NEUTRAL: this is the SAME vector
+    each caller would otherwise compute (I3 — `score.score_nodes` still receives the identical
+    embedding), just not recomputed. Only ever caches the vector for `ctx.query`, never a tool-arg
+    search string (those genuinely embed different text)."""
+    if ctx.query_emb is None:
+        ctx.query_emb = embed_client.embed([ctx.query or ""])[0]
+    return ctx.query_emb
+
+
 # ── deterministic time-window filter parsing (search_kg / timeline / count_events
 # `since`/`until`) — CLAUDE.md's own lesson, restated by tiers.py: never ask the model for a
 # raw numeric knob (a 150-token hint overshot to 691, 3/3). A bounded regex vocabulary is
@@ -1484,7 +1497,7 @@ def register_all(ctx):
                      cot=f"Preparing to judge {len(ids)} requested node(s) at "
                          f"strictness={tier_name or 'normal'}.")
         try:
-            qvec = ctx.query_emb if ctx.query_emb is not None else embed_client.embed([ctx.query or ""])[0]
+            qvec = _query_vec(ctx)                                # A3: embed the query once, cache on ctx
 
             # V2 — AUGMENT a small/arbitrary hand-picked set instead of judging it as-is. MEASURED
             # on the live churn run: the model judged only 10 of 634 in-scope signals and got 0
@@ -1992,8 +2005,7 @@ def register_all(ctx):
             cap = int(os.environ.get("AGENTIC_AUTOJUDGE_MAX", "120"))
             all_ids = [n for n in ctx.candidates if n]
             try:
-                qvec = (ctx.query_emb if ctx.query_emb is not None
-                        else embed_client.embed([ctx.query or ""])[0])
+                qvec = _query_vec(ctx)                            # A3: embed the query once, cache on ctx
                 canon = [nid for nid, _ in ctx.store.semantic(qvec, k=cap, node_type="signal")]
                 # canonical ids FIRST (stable order), then anything the agent surfaced
                 all_ids = list(dict.fromkeys(canon + all_ids))
@@ -2026,8 +2038,7 @@ def register_all(ctx):
             if all_ids and hyps:
                 strictness = tiers.resolve("strictness", None)      # default tier, never looser
                 try:
-                    qvec = (ctx.query_emb if ctx.query_emb is not None
-                            else embed_client.embed([ctx.query or ""])[0])
+                    qvec = _query_vec(ctx)                        # A3: embed the query once, cache on ctx
                     ml_scores_all = score_mod.score_nodes(ctx.query, qvec, all_ids, ctx.kg)   # I3
                 except Exception as e:                             # noqa: BLE001
                     print(f"[agentic] auto-judge pre-rank failed: {type(e).__name__}: {e}", flush=True)
