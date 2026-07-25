@@ -197,7 +197,11 @@ def read_initiative(iid, target=None):
     return {
         "id": r.get("id"), "name": r.get("name") or "", "stage": r.get("stage") or "identify",
         "category": r.get("category") or "quality", "impact": r.get("impact") or "medium",
-        "confidence_pct": r.get("confidence_pct") or 0,
+        # `or 0` collapsed "never assessed" into "measured at 0%" — a manual initiative (no
+        # investigation behind it) has confidence_pct=None by design, and an Act card must not
+        # render that as a hard 0%. Preserve the distinction; only a REAL 0 stays 0.
+        "confidence_pct": (r.get("confidence_pct")
+                           if r.get("confidence_pct") is not None else None),
         "problem_statement": r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {},
         "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
         "current_solution_id": r.get("current_solution_id") or "",

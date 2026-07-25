@@ -877,6 +877,20 @@
   margin-inline-start: -1px;
 }
 
+/* ── the LIVE composer chip (directive-text.tsx `ComposerDirectiveChip`,
+   C3) ── the composer's own container styling (base.tsx `.aui-composer-input`
+   className) already matches the sent pill's Badge `variant="info"` colours/
+   radius/padding/font-size 1:1 (both literally spell out
+   `bg-blue-100 … dark:bg-blue-900/50 … rounded-md px-1.5 py-0.5 text-[13px]
+   leading-none font-medium`) — only the flex gap differs (composer: `gap-1`
+   inline vs the sent pill's `gap-1.5`). Three classes here (`.auic
+   .aui-composer-input .aui-directive-chip`) outrank that inline utility's
+   two-class descendant selector, so this is the one deliberate override,
+   not a full restyle. */
+.auic .aui-composer-input .aui-directive-chip {
+  gap: 6px;
+}
+
 /* ── integration brand mark inside the chat (integration-logo.tsx) ───────────
    `.brandlogo` + its per-theme `[data-brand]` colours come from atmosphor.css — the
    ONE source of truth — so nothing about the marks is redefined here; this only

@@ -47,6 +47,7 @@ import {
 } from "@/components/assistant-ui/quote";
 import { ComposerTriggerPopover } from "@/components/assistant-ui/composer-trigger-popover";
 import { DirectiveText } from "@/components/assistant-ui/directive-text";
+import { UserCopyAction } from "@/components/assistant-ui/user-copy-action";
 import { File } from "@/components/assistant-ui/file";
 import {
   ActionBarMorePrimitive,
@@ -141,6 +142,61 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
 ] = "atmos-cot-groupby-v4-inv-gate";
+
+/**
+ * A collapsible tool-call group whose header keeps animating for as long as
+ * the ASSISTANT MESSAGE is genuinely still running and this group holds the
+ * TAIL of the part stream — not just while its own last child part happens
+ * to be mid-flight.
+ *
+ * DIAGNOSIS (C4 — "tool call text has no animation, looks like the query
+ * stopped"): `ToolGroupTrigger`'s `active` prop used to be fed
+ * `part.status.type === "running"` directly (see the old group-web /
+ * group-investigation / group-tool cases below). A group's `status` is
+ * ONLY the status of its LAST contained part — assistant-ui core computes
+ * it in `MessageGroupedParts.tsx::renderNode`:
+ *   `const status = parts[node.indices.at(-1)!]?.status ?? COMPLETE_STATUS;`
+ * A part goes `complete` the instant its `done` SSE event lands (route.ts
+ * `closeStep()`). So the header goes fully static the moment the LATEST
+ * step finishes — even though the assistant message (the SSE stream) is
+ * still open and the next step just hasn't arrived yet. Two real gaps hit
+ * this: (1) a near-instant tool (`investigation_plan` ran done at the same
+ * timestamp it started) leaves its part complete immediately; (2) a slow
+ * stage with no intermediate progress events (`judge_evidence` ran silent
+ * for 66s between its own running/done) leaves the LAST part sitting
+ * complete for the entire silent stretch. Both are exactly the "the
+ * collapsed group shows a plain '6 tool calls' with no motion at all"
+ * symptom — the per-step DotMatrix animation was never broken; it just
+ * only covers the instant a single step is in flight.
+ *
+ * FIX: treat the group as alive whenever the MESSAGE is still running
+ * (`message.status.type === "running"`, the real backend/SSE state — no
+ * timer) AND this group currently holds the tail of `message.parts` (no
+ * part has been appended after it yet). That is exactly "the group the
+ * user is staring at right now, while the backend keeps working on it or
+ * on what comes next inside it." A group that's been superseded by
+ * something newer (more reasoning, a later group, the final answer text)
+ * correctly goes static — the work visibly moved on from it.
+ */
+const LiveToolGroup: FC<{
+  indices: readonly number[];
+  label?: string;
+  children: ReactNode;
+}> = ({ indices, label, children }) => {
+  const messageRunning = useAuiState(
+    (s) => s.message.status?.type === "running",
+  );
+  const totalParts = useAuiState((s) => s.message.parts.length);
+  const isTailGroup = indices[indices.length - 1] === totalParts - 1;
+  const active = messageRunning && isTailGroup;
+
+  return (
+    <ToolGroupRoot variant="ghost">
+      <ToolGroupTrigger count={indices.length} active={active} label={label} />
+      <ToolGroupContent>{children}</ToolGroupContent>
+    </ToolGroupRoot>
+  );
+};
 
 const Logo: FC = () => {
   return (
@@ -910,43 +966,36 @@ const AssistantMessage: FC = () => {
                 // cards. Expand → the rich search card (query + result rows) and read cards.
                 // A reasoning part between batches starts a fresh group, so the timeline
                 // reads: [reasoning] → [N tool calls] → [reasoning] → [N tool calls] → answer.
+                // `active` (see LiveToolGroup) stays true for as long as the message is
+                // running AND this is the tail group — not just while one card streams.
                 return (
-                  <ToolGroupRoot variant="ghost">
-                    <ToolGroupTrigger
-                      count={part.indices.length}
-                      active={part.status.type === "running"}
-                    />
-                    <ToolGroupContent>
-                      <div className="aui-cot-web">{children}</div>
-                    </ToolGroupContent>
-                  </ToolGroupRoot>
+                  <LiveToolGroup indices={part.indices}>
+                    <div className="aui-cot-web">{children}</div>
+                  </LiveToolGroup>
                 );
               case "group-investigation":
                 // The investigation now interleaves like a Claude/GPT agent turn: batches
                 // of stages COLLAPSE under a live "N tool calls" count (each batch ends at
                 // an AI-reasoning stage), and a reasoning block follows (group-reasoning).
                 // Each group restarts the count. Rendered identically to the data-tool
-                // group so it matches the pattern the user referenced.
+                // group so it matches the pattern the user referenced. The label reads as
+                // real progress (a live, non-fabricated step count) instead of the generic
+                // "N tool calls" wording while the investigation is the active group.
                 return (
-                  <ToolGroupRoot variant="ghost">
-                    <ToolGroupTrigger
-                      count={part.indices.length}
-                      active={part.status.type === "running"}
-                    />
-                    <ToolGroupContent>{children}</ToolGroupContent>
-                  </ToolGroupRoot>
+                  <LiveToolGroup
+                    indices={part.indices}
+                    label={`Investigating · ${part.indices.length} step${
+                      part.indices.length === 1 ? "" : "s"
+                    }`}
+                  >
+                    {children}
+                  </LiveToolGroup>
                 );
               case "group-tool":
                 // Data-lookup tool batches collapse under the "N tool call(s)" trigger
                 // (unchanged) — only the web lane gets the rich inline timeline cards.
                 return (
-                  <ToolGroupRoot variant="ghost">
-                    <ToolGroupTrigger
-                      count={part.indices.length}
-                      active={part.status.type === "running"}
-                    />
-                    <ToolGroupContent>{children}</ToolGroupContent>
-                  </ToolGroupRoot>
+                  <LiveToolGroup indices={part.indices}>{children}</LiveToolGroup>
                 );
               case "group-reasoning": {
                 const running = part.status.type === "running";
@@ -1086,8 +1135,14 @@ const UserActionBar: FC = () => {
     <ActionBarPrimitive.Root
       hideWhenRunning
       autohide="not-last"
-      className="aui-user-action-bar-root flex flex-col items-end"
+      className="aui-user-action-bar-root flex flex-col items-end gap-1"
     >
+      {/* C2: the user's own message had no copy affordance (Edit only). Uses the
+          assistant bar's exact idiom (TooltipIconButton + Copy↔Check icon swap) via
+          UserCopyAction — see that file for why it can't reuse
+          ActionBarPrimitive.Copy (that primitive's getCopyText() returns the raw
+          `:command[...]{...}` directive markup instead of what the user typed). */}
+      <UserCopyAction />
       <ActionBarPrimitive.Edit asChild>
         <TooltipIconButton tooltip="Edit" className="aui-user-action-edit">
           <PencilIcon />

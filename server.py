@@ -16438,6 +16438,74 @@ class InvestigateReq(BaseModel):
     external_data: bool = False
 
 
+# ── explicit STOP for a live /api/investigate run ────────────────────────────────────────
+# The composer's Cancel button aborts the CLIENT's fetch; that alone does not kill the
+# spawned `brain.read.agentic.run` subprocess (start_new_session=True → it and any model
+# subprocess it spawns keep running/burning budget). This registry + endpoint let the
+# frontend explicitly request a real stop, reusing the SAME cooperative-cancel primitive
+# (webtool.cancel) the agent/deep-research lanes already use, plus a hard OS-level kill of
+# the subprocess's process group (the investigator has no in-process cancel_fn hook to call
+# across a process boundary, so termination IS the cancellation here).
+_INV_RUNS: dict = {}          # run_id -> {"proc": Popen, "pgid": int|None, "ws": str|None}
+_INV_RUNS_LOCK = threading.Lock()
+
+
+class InvestigateStopReq(BaseModel):
+    run_id: str
+
+
+@app.post("/api/investigate/stop")
+def investigate_stop(req: InvestigateStopReq, ctx=Depends(_iam_authz.require("investigation.run"))):
+    """Force-stop a live investigation by run_id (the id streamed on the `started` event,
+    == the run's thread_id). Two-pronged like /api/brain/stop: set the cooperative cancel
+    Event (belt-and-suspenders / future in-process hooks) + SIGTERM the subprocess's
+    process group now, escalating to SIGKILL after a short grace if it ignores TERM. The
+    read path is PURE READ (never writes to the DB), and killing a separate OS process
+    can't leave any lock in THIS process held — safe to hard-kill mid-run."""
+    run_id = (req.run_id or "").strip()
+    if not run_id:
+        return {"ok": False, "status": "missing_run_id"}
+    try:
+        _cs = _auth_ctx.active_workspace_id()
+    except Exception:
+        _cs = None
+    with _INV_RUNS_LOCK:
+        entry = _INV_RUNS.get(run_id)
+    # Scope-check: a run registered under a different workspace must not be stoppable here
+    # (never leak existence either — same "not_found" for absent vs. wrong-scope).
+    if not entry or entry.get("ws") != _cs:
+        # still flip the cancel Event in case this races the registration (stop arrives a
+        # beat before Popen returns) — cheap, harmless if the slot never gets used.
+        webtool.cancel.cancel(run_id, scope=_cs)
+        return {"ok": False, "status": "not_found"}
+    webtool.cancel.cancel(run_id, scope=_cs)
+    proc = entry.get("proc")
+    pgid = entry.get("pgid")
+    killed = False
+    if proc is not None and proc.poll() is None:
+        try:
+            if pgid:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                proc.terminate()
+            killed = True
+        except Exception as e:
+            print("[investigate_stop] SIGTERM failed:", e)
+
+        def _reap(_proc=proc, _pgid=pgid):
+            try:
+                time.sleep(5)
+                if _proc.poll() is None:
+                    if _pgid:
+                        os.killpg(_pgid, signal.SIGKILL)
+                    else:
+                        _proc.kill()
+            except Exception:
+                pass
+        threading.Thread(target=_reap, daemon=True).start()
+    return {"ok": True, "status": "stopping", "killed": killed}
+
+
 @app.post("/api/investigate")
 def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigation.run"))):
     """Stream a live investigation over the knowledge graph (PURE READ — writes nothing
@@ -16599,7 +16667,28 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             yield sse({"type": "error",
                        "message": "Could not start the investigator.", "ref": _log_exc(e, "investigate_spawn")})
             return
-        yield sse({"type": "started", "query": query})
+
+        # register this run so /api/investigate/stop can reach it, and hand the client the
+        # run_id (== thread_id) on the `started` event — this is the ONLY place an ephemeral
+        # caller (the chat lane) learns it, since the `thread` event is skipped when ephemeral.
+        try:
+            _cs = _auth_ctx.active_workspace_id()
+        except Exception:
+            _cs = None
+        try:
+            _pgid = os.getpgid(proc.pid)
+        except Exception:
+            _pgid = proc.pid   # start_new_session=True → the child leads its own session/group
+        cancel_ev = webtool.cancel.register(thread_id, scope=_cs)
+        with _INV_RUNS_LOCK:
+            _INV_RUNS[thread_id] = {"proc": proc, "pgid": _pgid, "ws": _cs}
+
+        def _unregister_run():
+            with _INV_RUNS_LOCK:
+                _INV_RUNS.pop(thread_id, None)
+            webtool.cancel.clear(thread_id, scope=_cs)
+
+        yield sse({"type": "started", "query": query, "run_id": thread_id})
 
         # accumulate stages + the final result so the whole investigation can be persisted
         # to the thread (end-to-end memory: every stage's data + the cited case file).
@@ -16700,11 +16789,49 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                     _enrich_external_metric(final_result)
                 yield sse(ev)
         finally:
+            # An EXPLICIT stop (POST /api/investigate/stop, e.g. the composer's Cancel button)
+            # sets this Event — distinct from an accidental disconnect, which must NOT be
+            # treated as a stop (that's the detach-and-persist path below, unchanged). A
+            # deliberate stop always hard-kills now, regardless of how close to done the run
+            # was — the user asked it to stop.
+            was_stopped = cancel_ev.is_set()
+            if was_stopped:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(_pgid, signal.SIGKILL) if _pgid else proc.kill()
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+                if ctx_path:
+                    try:
+                        os.remove(ctx_path)
+                    except Exception:
+                        pass
+                _persist_turn()          # no-op unless a result already landed before the stop
+                _unregister_run()
+                try:
+                    yield sse({"type": "stopped", "message": "Investigation stopped."})
+                except RuntimeError:
+                    pass                  # generator already closing (client gone too)
+                if _saved["done"]:
+                    try:
+                        yield sse({"type": "saved", "thread_id": thread_id,
+                                   "thinkingSeconds": _saved["secs"]})
+                    except RuntimeError:
+                        pass
+                return
             if proc.poll() is None and final_result is None and answer_ready_result is None:
-                # Client gone MID-RUN (SSE dropped: proxy idle cut, tab closed, HMR remount).
-                # Killing here threw away 4-5 min of work at 95% done — observed live, 4×.
-                # Instead DETACH: a daemon thread drains the runner's remaining events and
-                # persists the finished answer to the thread, so reopening the chat shows it.
+                # Client gone MID-RUN (SSE dropped: proxy idle cut, tab closed, HMR remount) —
+                # NOT an explicit stop (handled above). Killing here threw away 4-5 min of work
+                # at 95% done — observed live, 4×. Instead DETACH: a daemon thread drains the
+                # runner's remaining events and persists the finished answer to the thread, so
+                # reopening the chat shows it.
                 def _drain_and_persist():
                     nonlocal final_result, answer_ready_result
                     deadline = time.time() + float(os.environ.get("READ_DETACH_DRAIN_MAX_SEC", "900"))
@@ -16748,6 +16875,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                             except Exception:
                                 pass
                         _persist_turn()
+                        _unregister_run()
                         print(f"investigate: client disconnected mid-run; detached drain persisted "
                               f"(final={final_result is not None}, answer_ready={answer_ready_result is not None})")
                 threading.Thread(target=_drain_and_persist, daemon=True).start()
@@ -16763,6 +16891,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                     pass
             # persist FIRST (no yields — safe under GeneratorExit on client disconnect)
             _persist_turn()
+            _unregister_run()
             if proc.returncode not in (0, None):
                 try:
                     yield sse({"type": "error",

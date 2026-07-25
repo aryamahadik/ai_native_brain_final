@@ -759,13 +759,53 @@ const INV_REASONING_STAGES = new Set([
   "debate", // pressure-testing the verdict
 ]);
 
-function investigationResponse(messages: unknown[], question: string, cookie: string, externalData = false) {
+function investigationResponse(
+  messages: unknown[],
+  question: string,
+  cookie: string,
+  externalData = false,
+  signal?: AbortSignal,
+) {
   const TOOL = "investigation_step";
   const stream = createUIMessageStream({
     originalMessages: messages as never,
     execute: async ({ writer }) => {
       writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
       writer.write({ type: "start-step" });
+
+      // ── FORCE STOP: the composer's Cancel button aborts the incoming /api/aichat request,
+      // which fires `signal`'s "abort" event. That alone only drops OUR fetch to the backend —
+      // it does NOT kill the subprocess the backend spawned (brain.read.agentic.run). So on
+      // abort we explicitly tell the backend to stop the run (POST /api/investigate/stop with
+      // the run_id learned from the `started` event) AND cancel our reader so this request
+      // tears down immediately instead of continuing to drain the backend stream. */
+      let runId: string | null = null;
+      let stopRequested = false;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      const requestStop = () => {
+        if (stopRequested || !runId) return;
+        stopRequested = true;
+        fetch(`${BACKEND_BASE}/api/investigate/stop`, {
+          method: "POST",
+          headers: { cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ run_id: runId }),
+          cache: "no-store",
+        }).catch(() => {
+          /* best-effort — the SSE fetch abort below still drops our side of the connection */
+        });
+      };
+      const onAbort = () => {
+        requestStop();
+        try {
+          reader?.cancel();
+        } catch {
+          /* ignore */
+        }
+      };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }
 
       type Obj = Record<string, unknown>;
       type Step = { id: string; done: boolean; title: string; icon: string; stage: string };
@@ -783,6 +823,7 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
       let openId: string | null = null;
       let result: Obj | null = null;
       let errored = "";
+      let stoppedByUser = false;
       // U3: the agentic controller no longer opens an "Investigator agent — reasoning"
       // timeline card; its throttled internal-monologue pulses arrive as `note` events
       // instead (brain/read/agentic/controller.py `em.note(...)`). Previously route.ts
@@ -877,7 +918,16 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
       };
 
       const handle = (ev: Obj): boolean => {
-        if (ev.type === "stage") {
+        if (ev.type === "started") {
+          if (typeof ev.run_id === "string" && ev.run_id) runId = ev.run_id;
+          // the abort may have already fired before we learned the run_id (race) — fire the
+          // stop now that we can actually address the run.
+          if (signal?.aborted) requestStop();
+          return false;
+        } else if (ev.type === "stopped") {
+          stoppedByUser = true;
+          return true; // backend confirmed the kill — stop consuming
+        } else if (ev.type === "stage") {
           const stage = String(ev.stage ?? "");
           if (!stage) return false;
           const title = String(ev.title ?? stage);
@@ -944,9 +994,13 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
           // web_scrape signals the pre-investigation scrape ingested into this workspace KG.
           body: JSON.stringify({ query: question, ephemeral: true, external_data: externalData }),
           cache: "no-store",
+          // tie this backend request to the INCOMING request's abort — the composer's Cancel
+          // aborts `signal`, which now drops this connection immediately too (on top of the
+          // explicit /api/investigate/stop above, which is what actually kills the subprocess).
+          signal,
         });
         if (!resp.ok || !resp.body) throw new Error(`investigation failed (${resp.status})`);
-        const reader = resp.body.getReader();
+        reader = resp.body.getReader();
         const dec = new TextDecoder();
         let buf = "";
         outer: while (true) {
@@ -978,7 +1032,14 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
           }
         }
       } catch (e) {
-        errored = e instanceof Error ? e.message : "investigation failed";
+        if (signal?.aborted || stoppedByUser) {
+          // deliberate stop (or the ensuing connection drop) — not a real error
+          stoppedByUser = true;
+        } else {
+          errored = e instanceof Error ? e.message : "investigation failed";
+        }
+      } finally {
+        if (signal) signal.removeEventListener("abort", onAbort);
       }
 
       // close any step still open so nothing spins forever
@@ -999,12 +1060,23 @@ function investigationResponse(messages: unknown[], question: string, cookie: st
           .trim();
         const conf = typeof res.confidence === "string" ? res.confidence : "";
         if (conf) text += `\n\n_Confidence: **${conf}**_`;
+      } else if (stoppedByUser) {
+        // stopped before any answer existed — end the turn immediately, no misleading
+        // "no answer" prose and no slow typewriter reveal (nothing is being composed).
+        text = "";
       } else if (errored) {
         text = `The investigation could not finish: ${errored}`;
       } else {
         text = "The investigation finished without a grounded answer — there may not be enough connected data for this question.";
       }
-      await typeOut(writer, "inv-answer", text); // paced typewriter so the answer WRITES, not pops
+      if (text) {
+        await typeOut(writer, "inv-answer", text); // paced typewriter so the answer WRITES, not pops
+      } else if (stoppedByUser) {
+        const tid = "inv-stopped";
+        writer.write({ type: "text-start", id: tid });
+        writer.write({ type: "text-delta", id: tid, delta: "Stopped." });
+        writer.write({ type: "text-end", id: tid });
+      }
       writer.write({ type: "finish-step" });
       writer.write({ type: "finish" });
     },
@@ -1253,7 +1325,7 @@ export async function POST(req: Request) {
   if (cmd?.mode === "investigation-run") {
     // dispatched by the gate card — run the investigation directly (no gate), optionally WITH the
     // scraped external web data already ingested into the KG.
-    return investigationResponse(messages, cmd.query, cookie, !!cmd.externalData);
+    return investigationResponse(messages, cmd.query, cookie, !!cmd.externalData, req.signal);
   }
   if (cmd?.mode === "webscrape") {
     if (!cmd.query) {
@@ -1327,6 +1399,10 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(messages),
     tools: guardToolErrors(makeTools(cookie, sourceSink)),
     stopWhen: stepCountIs(MAX_STEPS),
+    // Composer Cancel aborts this request's signal — forward it so the provider call (and
+    // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps
+    // after the UI has already returned to idle.
+    abortSignal: req.signal,
     // A model that runs out of native tool-call attempts writes the call as PROSE.
     // Never let that machinery render as the answer.
     experimental_transform: leakGuardTransform(),

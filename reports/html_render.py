@@ -60,6 +60,10 @@ _CONF = {
     "medium": ("Medium confidence", "#b7791f", "#fbf1de"),
     "low": ("Low confidence", "#c05621", "#fbe9df"),
     "unverifiable": ("Unverifiable", "#8a8681", "#f0ede8"),
+    # NOT the same as "unverifiable" (which means we looked and could not confirm). This means no
+    # assessment has happened yet at all — a manual initiative with no signals behind it. Rendering
+    # it as "Medium confidence · 0%" invented a measurement that was never taken.
+    "unassessed": ("Not yet assessed", "#8a8681", "#f0ede8"),
 }
 
 
