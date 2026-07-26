@@ -79,6 +79,7 @@ export default function MasterPanel({
   hiddenSections = [],
   theme = 'dark',
   onToggleTheme,
+  hidden = false,   // keep the rail MOUNTED but display:none (Settings) so it never remounts + re-animates
 }) {
   // The rail's ancestor `.app` applies an adaptive `zoom` (0.8 on a MacBook-size viewport → up to 1.0 on
   // a big monitor, see AtmosProvider.computeAutoZoom). getBoundingClientRect() already returns POST-ZOOM
@@ -193,7 +194,8 @@ export default function MasterPanel({
   const railStyle = collapsed ? { width: 64 } : { width: rail.width };
 
   return (
-    <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'} style={railStyle}>
+    <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'}
+      style={hidden ? { ...railStyle, display: 'none' } : railStyle}>
       {/* Brand — the vector Vernais lockup (accent mark + 800-weight wordmark), shared with the
           login / sign-up / profile-setup screens. Themes by token, so no invert filter.
           Collapsed rail → the mark alone, centered. */}

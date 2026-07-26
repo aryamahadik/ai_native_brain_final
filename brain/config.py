@@ -597,7 +597,7 @@ LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 # Threaded per call in brain/read/llm.py (WS-A); inert until that lands.
 ROUTER_TEMP  = float(os.environ.get("READ_ROUTER_TEMP", "1.0"))   # R0 router — default / intelligent
 STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LLM stages — deterministic
-SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.4"))   # R10 final answer — lowered 0.73→0.4 to cut run-to-run PROSE drift (version string, recomputed %s) while keeping natural phrasing; substance was already stable
+SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.0"))   # R10 final answer — 0 (was 0.73→0.4) to KILL run-to-run PROSE drift (version string, recomputed %s); the (query,KG-sig) result cache makes a re-run identical anyway, and temp 0 makes even a first/uncached run's wording stable. Substance was already deterministic-given-input
 CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
 GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
 GPTOSS_REASONING_EFFORT = os.environ.get("READ_GPTOSS_REASONING_EFFORT", "medium")  # inner-stage default. RESTORED low→medium (router/synth restored medium→HIGH): lowering effort regressed the reasoning — the synth stopped cross-checking its falsifiers against its OWN hypothesis list (claimed "no pre-trigger errors" while H4 was a pre-trigger discount-code bug) and used the generous version-count (196) instead of the specific-error count (62 PromoValidationError). The rigor needs the depth; the wall-clock HALT (INVESTIGATION_BUDGET_SEC), NOT low effort, is what bounds a stalled run now. Router + synth pass "high" explicitly.

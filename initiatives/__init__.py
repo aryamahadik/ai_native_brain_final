@@ -20,6 +20,7 @@ from .store import (  # noqa: F401
     list_with_counts,
     get_initiative,
     find_by_thread,
+    find_all_by_thread,
     update_initiative,
     advance_stage,
     set_effective_confidence,

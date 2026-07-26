@@ -3098,6 +3098,24 @@ class InitiativeCreate(BaseModel):
     message_id: str | None = None
 
 
+class InitiativeSplitReq(BaseModel):
+    # Divide ONE investigation into N initiatives. `groups` = one entry per initiative to create:
+    # {label?, hyp_ids:[...]} — the hypotheses (issues) that go into that initiative. "3 separate" = 3
+    # single-hyp groups; "merge 1&2" = one group with two hyp_ids. Each initiative is built from a
+    # result view scoped to ITS hypotheses (own evidence + hypotheses + solutions).
+    result: dict = {}
+    product_id: str | None = None
+    thread_id: str | None = None
+    message_id: str | None = None
+    groups: list = []
+
+
+class AttachChatReq(BaseModel):
+    # Attach a chat message / follow-up to an initiative AS A SIGNAL (same pipeline as a live-chat tag:
+    # AI-organize → relevance → store as a `chat` signal → route into hypotheses/Validate/Decide).
+    text: str = ""
+
+
 class AichatInvResultReq(BaseModel):
     message_id: str
     result: dict = {}
@@ -4708,19 +4726,47 @@ def _ensure_aichat_inv_cache():
         pass
 
 
-def _store_inv_result(message_id, query, result):
-    """Write/replace an investigation's FULL structured result into aichat_inv_cache so the chat
-    'Generate initiative' button can MAP it directly — instead of RE-RUNNING the entire investigation
-    (the multi-minute stall). Keyed by BOTH the assistant message_id (exact fast-path) AND the
-    normalized query (the durable key the button's GET falls back to — the assistant message id is
-    re-keyed by the chat runtime after persistence, so query_norm is the reliable match). Idempotent
-    replace, workspace-scoped (arcade_command → active_db), TTL-pruned; best-effort, never raises into
-    the caller except an auth 401. Returns True on a real write.
+def _kg_signature():
+    """A cheap "same until new data" fingerprint of the ACTIVE workspace KG (nodes-edges-signals) — the
+    reproducibility key. An investigation result cached under a query is replayed only while this matches;
+    a sync or a brain run changes the counts → the next run is genuinely fresh. Mirrors the read path's
+    KGStore.signature(). '' on any failure (→ no replay, always fresh — the safe default)."""
+    try:
+        def _c(t):
+            r = arcade_kg(f"SELECT count(*) AS c FROM {t}")
+            return int((r[0].get("c") if r else 0) or 0)
+        return f"{_c('kg_nodes')}-{_c('kg_edges')}-{_c('signal_clean')}"
+    except Exception:
+        return ""
 
-    THIS is what makes the fast path authoritative: the chat lane runs the investigation EPHEMERALLY
-    (persists no case file), so without a server-side stash here the result exists only transiently and
-    the button is forced to re-run. Writing it at investigation time makes the button's read always hit,
-    independent of the fragile browser round-trip route.ts otherwise depended on."""
+
+def _lookup_inv_cache(query, kg_sig):
+    """A cached investigation for this EXACT query on this EXACT KG signature (the consistency key) —
+    {result, stages} or None. Used BEFORE spawning so a repeat of the same question on the same graph
+    replays the identical answer instead of re-running the non-deterministic agentic loop."""
+    qn = _norm_inv_query(query)
+    if not qn or not kg_sig:
+        return None
+    _ensure_aichat_inv_cache()
+    try:
+        rows = arcade_query(
+            f"SELECT result, stages FROM {_AICHAT_INV_CACHE_TYPE} "
+            "WHERE query_norm=:q AND kg_sig=:s ORDER BY created_at DESC LIMIT 1",
+            {"q": qn, "s": str(kg_sig)})
+        if rows and isinstance(rows[0].get("result"), dict) and (rows[0]["result"].get("answer") or "").strip():
+            return {"result": rows[0]["result"], "stages": rows[0].get("stages") or []}
+    except Exception as e:
+        print("inv cache lookup failed:", e)
+    return None
+
+
+def _store_inv_result(message_id, query, result, stages=None, kg_sig=None):
+    """Write/replace an investigation's FULL structured result into aichat_inv_cache so (a) the chat
+    'Generate initiative' button can MAP it directly instead of RE-RUNNING the whole investigation, and
+    (b) a repeat of the SAME query on the SAME KG (kg_sig) can be REPLAYED for consistency. Keyed by the
+    assistant message_id (exact fast-path), the normalized query (durable), AND the KG signature. Also
+    stores the live `stages` so a replay can reproduce the timeline. Idempotent replace, workspace-scoped
+    (arcade_command → active_db), TTL-pruned; best-effort, never raises except an auth 401."""
     if not isinstance(result, dict) or not result or not (result.get("answer") or "").strip():
         return False
     mid = (message_id or "").strip()[:120]
@@ -4729,6 +4775,9 @@ def _store_inv_result(message_id, query, result):
         return False
     _ensure_aichat_inv_cache()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    doc = {"message_id": mid or ("q:" + qn[:110]), "query_norm": qn, "result": result,
+           "stages": stages if isinstance(stages, list) else [], "kg_sig": str(kg_sig or ""),
+           "created_at": now}
     try:
         # DELETE-then-INSERT (no unique index on this type → the project's UPSERT-emulation) on
         # whichever keys are present, so a re-investigation of the same query replaces the old row.
@@ -4736,9 +4785,7 @@ def _store_inv_result(message_id, query, result):
             arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m", {"m": mid})
         if qn:
             arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE query_norm=:q", {"q": qn})
-        arcade_command(f"INSERT INTO {_AICHAT_INV_CACHE_TYPE} CONTENT :doc",
-                       {"doc": {"message_id": mid or ("q:" + qn[:110]), "query_norm": qn,
-                                "result": result, "created_at": now}})
+        arcade_command(f"INSERT INTO {_AICHAT_INV_CACHE_TYPE} CONTENT :doc", {"doc": doc})
         ttl_days = int(os.environ.get("AICHAT_INV_CACHE_TTL_DAYS", "14"))
         cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
         try:
@@ -4753,8 +4800,8 @@ def _store_inv_result(message_id, query, result):
         return False
 
 
-@app.post("/api/aichat/investigation-result")
-def aichat_store_inv_result(req: AichatInvResultReq):
+@app.post("/api/investigation-result")   # NOT under /api/aichat — Caddy routes /api/aichat* to the Next.js
+def aichat_store_inv_result(req: AichatInvResultReq):   # server (the chat-stream route), which would 404 this backend endpoint on production
     mid = (req.message_id or "").strip()[:120]
     if not mid or not isinstance(req.result, dict) or not req.result:
         return {"ok": False}
@@ -4781,7 +4828,7 @@ def aichat_store_inv_result(req: AichatInvResultReq):
     return {"ok": True}
 
 
-@app.get("/api/aichat/investigation-result/{message_id}")
+@app.get("/api/investigation-result/{message_id}")   # NOT /api/aichat/* (Caddy sends that to Next.js → 404 on prod)
 def aichat_get_inv_result(message_id: str, q: str = ""):
     mid = (message_id or "").strip()[:120]
     _ensure_aichat_inv_cache()
@@ -4920,6 +4967,130 @@ def create_initiative_ep(req: InitiativeCreate):
     if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
         activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
                         target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
+    return {"ok": True, "initiative": it}
+
+
+def _scoped_result(result, hyp_ids):
+    """A shallow copy of an investigation result NARROWED to one group of hypotheses (the split flow):
+    only the given hypotheses (primary = the first), and — when the result carries `ref_to_id` — only the
+    subgraph/evidence_chain signals those hypotheses cite. Every existing build helper (derive_identify,
+    _cluster_signals_embed, _generate_problem_statement / _generate_default_solutions, _build_validate_*)
+    then runs over this narrowed view UNCHANGED, so each split initiative gets its OWN hypotheses +
+    evidence + solutions. Degrades gracefully: with no ref_to_id it keeps the shared evidence but still
+    scopes hypotheses + primary + solutions to the group."""
+    result = result or {}
+    hid_list = [str(h) for h in (hyp_ids or []) if str(h).strip()]
+    hset = set(hid_list)
+    scoped = dict(result)
+    hyps = [h for h in (result.get("hypotheses") or []) if isinstance(h, dict) and str(h.get("id")) in hset]
+    scoped["hypotheses"] = hyps
+    scoped["primary"] = hid_list[0] if hid_list else (result.get("primary") or "")
+    # this group's evidence node ids = every ref its hypotheses cite, resolved via ref_to_id
+    ref_to_id = result.get("ref_to_id") if isinstance(result.get("ref_to_id"), dict) else {}
+    refs = set()
+    for h in hyps:
+        for k in ("evidence_for", "for", "evidence_against", "against"):
+            v = h.get(k)
+            if isinstance(v, list):
+                refs.update(str(x) for x in v)
+    ids = {ref_to_id.get(r) for r in refs if ref_to_id.get(r)}
+    if ids:   # only narrow the evidence carriers when we can actually resolve this group's signals
+        sg = result.get("subgraph")
+        if isinstance(sg, dict) and isinstance(sg.get("nodes"), list):
+            scoped["subgraph"] = {**sg, "nodes": [
+                n for n in sg["nodes"]
+                if not (isinstance(n, dict) and n.get("type") == "signal") or str(n.get("id")) in ids]}
+        ec = result.get("evidence_chain")
+        if isinstance(ec, list):
+            scoped["evidence_chain"] = [
+                c for c in ec if isinstance(c, dict)
+                and (ref_to_id.get(str(c.get("cite") or c.get("ref"))) in ids or str(c.get("node_id")) in ids)]
+    return scoped
+
+
+@app.post("/api/initiatives/split")
+def split_initiative_ep(req: InitiativeSplitReq):
+    """Divide ONE investigation into N initiatives — the "I found 3 issues; make 3 separate / merge 1&2 /
+    custom" flow. Each group is built from a result view scoped to ITS hypotheses (own evidence +
+    hypotheses + solutions), reusing the exact same synchronous build as create_initiative_ep. Idempotent
+    per thread: re-splitting first deletes the thread's existing initiative(s), then creates the new set."""
+    _require_workspace_member()   # SEC-028
+    result = req.result or {}
+    groups = [g for g in (req.groups or []) if isinstance(g, dict) and (g.get("hyp_ids") or g.get("label"))]
+    if not groups:
+        return {"ok": False, "error": "no groups"}
+    tid = (req.thread_id or "").strip()
+    built = []   # (initiative, scoped_result) pairs
+    try:
+        with _initiative_create_lock:
+            # replace any existing initiative(s) for this thread so a re-split is clean (no duplicates)
+            if tid:
+                try:
+                    for ex in initiatives.find_all_by_thread(tid):
+                        initiatives.delete_initiative(ex.get("id"))
+                except Exception as e:
+                    print("split: clear existing failed:", e)
+            total = len(groups)
+            for idx, g in enumerate(groups):
+                scoped = _scoped_result(result, g.get("hyp_ids"))
+                name = (g.get("label") or "").strip()[:160] or _generate_initiative_title(scoped)
+                ident = initiatives.derive_identify(scoped, thread_id=req.thread_id)
+                problem_statement = _generate_problem_statement(scoped)
+                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+                validate = {"graph": _build_validate_graph(scoped, ident, clusters, name=name),
+                            "confidence": _build_validate_confidence(scoped, ident)}
+                solutions_src = _generate_default_solutions(scoped, problem_statement, name)
+                it = initiatives.create_from_investigation({
+                    "result": scoped, "product_id": req.product_id,
+                    "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                    "validate": validate,
+                    "hypotheses_src": _normalize_raw_hyps(scoped.get("hypotheses")),
+                    "primary_hyp_id": (scoped.get("primary") or "").strip(),
+                    "solutions_src": solutions_src,
+                    "source_extra": {"split_index": idx + 1, "split_total": total, "group_label": name},
+                })
+                built.append((it, scoped))
+    except Exception as e:
+        print("split_initiative failed:", e)
+        return _err(e)
+    if not built:
+        return {"ok": False, "error": "no initiatives created"}
+    for it, scoped in built:
+        activity.record("initiative.created", title="Created an initiative (from a split)",
+                        detail=it.get("name") or "", target_type="initiative", target_id=it.get("id"),
+                        target_label=it.get("name") or "", meta={"split": True, "signals": it.get("signals")})
+        try:
+            _report_autobuild(it.get("id"), scoped, _auth_ctx.active_db(), initiative=it)
+        except Exception as e:
+            print("split: report autobuild failed:", e)
+    return {"ok": True, "initiatives": [it for it, _ in built]}
+
+
+@app.post("/api/initiatives/{iid}/attach-chat")
+def attach_chat_to_initiative_ep(iid: str, req: AttachChatReq):
+    """Attach a chat message / follow-up to an initiative AS A SIGNAL — the AI-chat equivalent of tagging
+    an initiative in live chat. Reuses the EXACT same pipeline (`_route_chat_tag_to_initiatives`):
+    AI-organize the text into a note → judge relevance (GLM) → store as a `chat` initiative_file → route
+    into the right hypothesis + Validate-Evidence + Decide. So the attached signal shows up in Validate →
+    Evidence with its relatedness score, identical to a live-chat tag. Returns the fresh initiative."""
+    _require_workspace_member()
+    text = (req.text or "").strip()
+    if not text:
+        return {"ok": False, "error": "no text"}
+    db = _auth_ctx.active_db()
+    wid = _active_workspace_id()
+    try:
+        _route_chat_tag_to_initiatives(text, [iid], _me() or {}, db, workspace_id=wid)
+    except Exception as e:
+        print("attach_chat_to_initiative failed:", e)
+        return _err(e)
+    try:
+        it = initiatives.get_initiative(iid, target=db)
+    except Exception:
+        it = None
+    if not it:
+        return {"ok": False, "error": "not found"}
     return {"ok": True, "initiative": it}
 
 
@@ -5809,6 +5980,32 @@ def _build_evidence_catalog(payload):
             "quote": prev.get("quote") or "",
             "source": prev.get("source") or ("telemetry" if ref.startswith("E") else "fact"),
         }
+    # Seed from the COMPLETE per-ref fact map (ref → node_id + integration/stream + verbatim quote). The
+    # evidence_chain/subgraph loops above only cover the PRIMARY hypothesis's cited path, so a non-primary
+    # hypothesis's evidence used to fall through to the bare fallback with no node_id → the "Grounded fact
+    # cited / ORIGIN: fact" row with no data. Seeding from `facts` gives every such ref a real node_id, so
+    # the Validate UI's existing KgNodeMeta/NodeDetailBody renders the full record (fields, source, etc.).
+    for f in payload.get("facts") or []:
+        if not isinstance(f, dict):
+            continue
+        ref = str(f.get("ref") or "").strip().upper()
+        if not ref:
+            continue
+        prev = catalog.get(ref) or {}
+        integ, stream, _ = _parse_integration_fields(prev.get("integration"), prev.get("stream"), f.get("source"))
+        quote = (f.get("quote") or "").strip()
+        label = (f.get("label") or prev.get("label") or "").strip()
+        catalog[ref] = {
+            "ref": ref,
+            "claim": (prev.get("claim") or quote or label)[:320],
+            "label": (label or quote)[:120],
+            "node_id": prev.get("node_id") or str(f.get("id") or ""),
+            "integration": integ or prev.get("integration") or "",
+            "stream": stream or prev.get("stream") or "",
+            "time": prev.get("time") or f.get("time"),
+            "quote": prev.get("quote") or quote,
+            "source": prev.get("source") or ("telemetry" if ref.startswith("E") else "fact"),
+        }
     ev_scan = payload.get("events")
     if isinstance(ev_scan, dict):
         try:
@@ -5829,6 +6026,16 @@ def _build_evidence_catalog(payload):
                     "claim": "",
                     "source": "telemetry" if ref.startswith("E") else "fact",
                 }
+    # Final node_id backfill from the closed-vocabulary ref→node_id map — so ANY grounded ref that still
+    # lacks a node_id (e.g. the bare hypothesis-fallback rows above) resolves to a real node and the
+    # Validate evidence drawer can show its full metadata instead of "Grounded fact cited".
+    r2i = payload.get("ref_to_id") if isinstance(payload.get("ref_to_id"), dict) else {}
+    if r2i:
+        for ref, c in catalog.items():
+            if not c.get("node_id"):
+                nid = r2i.get(ref) or r2i.get(str(ref).strip().upper())
+                if nid:
+                    c["node_id"] = str(nid)
     return catalog
 
 
@@ -16976,6 +17183,10 @@ class InvestigateReq(BaseModel):
     # user's actual reply) instead of re-printing the original question.
     product_id: str | None = None
     display_text: str | None = None
+    # CONSISTENCY: skip the (query, KG-signature) result cache and force a genuinely fresh run — a
+    # "Re-investigate" override. Default False → a repeat of the same question on the same graph replays
+    # the identical cached answer instead of re-running the non-deterministic agentic loop.
+    force_fresh: bool = False
     # EPHEMERAL (the new AI-chat lane): run + stream the full investigation WITHOUT touching
     # chat persistence — no thread create, no save_message, no case-file store. The caller owns
     # its own thread/message persistence (the aichat history adapter), so writing here would
@@ -17073,6 +17284,22 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             yield sse({"type": "final", "result": {"route": "chat",
                        "answer": "Ask me why something is happening across your tools."}})
             return
+
+        # ── CONSISTENCY (same query + same KG → same answer). Compute the KG signature ONCE (used by the
+        # replay below AND the stash in _persist_turn). For an EPHEMERAL (chat) run, replay a cached
+        # investigation of this exact question on the CURRENT graph instead of re-running the
+        # non-deterministic agentic loop (which returns a different answer each time). A sync/brain run
+        # flips the signature → a genuine fresh run; `force_fresh` (a "Re-investigate" click) skips it.
+        _inv_kg_sig = _kg_signature()
+        if req.ephemeral and not req.force_fresh:
+            _hit = _lookup_inv_cache(query, _inv_kg_sig)
+            if _hit:
+                for _stev in (_hit.get("stages") or []):
+                    if isinstance(_stev, dict):
+                        yield sse(_stev)
+                yield sse({"type": "answer_ready", "result": _hit["result"]})
+                yield sse({"type": "final", "result": _hit["result"]})
+                return
 
         # ── thread: create on first message, persist the user turn (so investigations
         # survive a thread switch / reload exactly like normal chat does) ──
@@ -17258,7 +17485,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                 # guarded by _saved so the multiple _persist_turn call sites don't re-write.
                 if res is not None and not _saved["done"]:
                     try:
-                        _store_inv_result(None, req.query, res)
+                        _store_inv_result(None, req.query, res, stages=stages, kg_sig=_inv_kg_sig)
                     except Exception as e:
                         print("ephemeral inv-result stash failed:", e)
                     _saved["done"] = True

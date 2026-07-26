@@ -1261,6 +1261,11 @@ def _investigate(query, context, em):
         "case_file": case.get("case_file"),
         "hypotheses": r8["hypotheses"],
         "primary": r8.get("primary"),   # the LLM-chosen primary hypothesis ID (already in viz_result)
+        # the COMPLETE per-ref fact map (ref → node_id + integration/stream + quote) + ref→node_id map —
+        # so the Validate evidence drawer resolves EVERY hypothesis's evidence to a real node (full
+        # metadata), not just the primary chain's. Grounded; nothing invented (built by build_evidence_pack).
+        "facts": pack.get("facts") or [],
+        "ref_to_id": pack.get("ref_to_id") or {},
         "timeline": pack.get("timeline"),
         "graph_chains": pack.get("graph_chains"),
         "subgraph": {"nodes": sub_nodes, "edges": bd["edges"]},

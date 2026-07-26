@@ -219,6 +219,23 @@ export async function createInitiative({ result, product_id = null, thread_id = 
   return data.initiative;
 }
 
+/**
+ * @param {{ result: object, groups: Array<object>, product_id?: string|null, thread_id?: string|null, message_id?: string|null }} args
+ * Divide ONE investigation into N initiatives. `groups` = one entry per initiative to create:
+ * [{ label?, hyp_ids:[...] }]. "3 separate" = 3 single-hyp groups; "merge 1&2" = one group with two
+ * hyp_ids. Each initiative gets ITS hypotheses' own evidence + hypotheses + solutions. Re-splitting a
+ * thread replaces its existing initiative(s). Returns the array of created initiatives.
+ */
+export async function splitInitiative({ result, groups, product_id = null, thread_id = null, message_id = null }) {
+  const data = await call('/api/initiatives/split', {
+    method: 'POST', body: { result, groups, product_id, thread_id, message_id },
+  });
+  if (!data?.ok || !Array.isArray(data.initiatives) || !data.initiatives.length) {
+    throw new Error(data?.error || 'Could not create the initiatives');
+  }
+  return data.initiatives;
+}
+
 // Lean poll of an in-flight background build (name/status/step/error only — cheap to hit every few
 // seconds). Falls back to the full getInitiative() shape's fields, so callers can use either
 // interchangeably; kept separate in case the backend exposes a dedicated lightweight route.

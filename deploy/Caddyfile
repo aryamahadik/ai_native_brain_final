@@ -35,6 +35,10 @@ app.vernais.com {
 	# generic /api/* proxy below, or FastAPI answers it with {"detail":"Not Found"}.
 	# (handle blocks match in the order they appear.) The route self-authenticates by
 	# forwarding the session cookie to the backend's /api/auth/me.
+	# ⚠️ This wildcard sends EVERYTHING under /api/aichat* to Next.js. A BACKEND (server.py) endpoint
+	# must therefore NEVER use the /api/aichat* prefix — it would be shadowed here and 404 on prod
+	# while working fine on localhost (no Caddy). The investigation-result cache learned this the hard
+	# way; it lives at /api/investigation-result (backend), NOT /api/aichat/investigation-result.
 	handle /api/aichat* {
 		reverse_proxy 127.0.0.1:3000
 	}

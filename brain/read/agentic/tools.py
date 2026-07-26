@@ -2192,6 +2192,10 @@ def register_all(ctx):
             # is still I10-safe: every id in it is one `build_evidence_pack` already resolved from
             # a real survivor/telemetry-sample node — nothing invented, nothing widened.
             "ref_to_id": dict(r8["evidence_pack"].get("ref_to_id") or {}),
+            # the COMPLETE per-ref fact map (ref → node_id + integration/stream + verbatim quote) — lets
+            # the Validate evidence drawer resolve EVERY hypothesis's evidence to a real node (full record),
+            # not just the primary chain's. Grounded — same nodes ref_to_id already resolved, I10-safe.
+            "facts": list(r8["evidence_pack"].get("facts") or []),
             # A1 — per-ref integration + short snippet so controller._linkify_citations can render
             # the integration LOGO + a truncated snippet chip (see `_build_ref_meta`). Grounded in
             # the SAME nodes ref_to_id resolved — nothing invented, I10 preserved.

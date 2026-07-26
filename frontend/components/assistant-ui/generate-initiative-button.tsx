@@ -34,7 +34,8 @@
    threads, navigating away and clicking again) — a re-click just re-observes whatever the
    server says is really happening, never a locally-remembered guess. */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   unstable_defaultDirectiveFormatter,
   useAuiState,
@@ -45,12 +46,14 @@ import {
   ExternalLinkIcon,
   Loader2Icon,
   RocketIcon,
+  XIcon,
 } from "lucide-react";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import {
   cancelInitiativeBuild,
   createInitiative,
   getInitiativeBuildStatus,
+  splitInitiative,
 } from "@/lib/initiativesApi";
 import { setInitiativeBuilding } from "@/lib/initiativeBuildState";
 
@@ -90,7 +93,7 @@ async function fetchCachedInvResult(
   try {
     const qs = question ? `?q=${encodeURIComponent(question)}` : "";
     const resp = await fetch(
-      `${API_BASE}/api/aichat/investigation-result/${encodeURIComponent(messageId || "_")}${qs}`,
+      `${API_BASE}/api/investigation-result/${encodeURIComponent(messageId || "_")}${qs}`,
       { signal, cache: "no-store" },
     );
     if (!resp.ok) return null;
@@ -138,6 +141,174 @@ function useInvestigationQuestion(): string {
 // server on every poll tick, never assumed. "done"/"error" are terminal.
 type Status = "idle" | "invoking" | "creating" | "building" | "done" | "error";
 
+/* ── Multi-issue split (Claude-Code-style "I found N issues; how do you want them?" question) ──────
+   The investigation often surfaces several distinct issues (hypotheses). Rather than silently folding
+   all of them into ONE initiative, when there is more than one the button asks the user how to create
+   them — separate / merge / custom-group — and routes each issue's OWN evidence + solutions into its own
+   initiative (POST /api/initiatives/split). Research-backed shape: pre-select the RECOMMENDED default so
+   the common case is one click, always offer a Cancel escape, and never over-ask (N≤1 skips the dialog). */
+type Hyp = { id: string; statement: string; evidence: number };
+type SplitGroup = { label?: string; hyp_ids: string[] };
+type SplitMode = "separate" | "merge" | "custom";
+
+function shortLabel(s: string, n = 64): string {
+  s = (s || "").replace(/\s+/g, " ").trim();
+  return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "") + "…";
+}
+
+/** The distinct "issues" (hypotheses) in an investigation result — id + readable statement + evidence count. */
+function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp[] {
+  const raw = (result?.hypotheses as unknown[]) || [];
+  const out: Hyp[] = [];
+  for (const h of raw) {
+    if (!h || typeof h !== "object") continue;
+    const o = h as Record<string, unknown>;
+    const id = String(o.id ?? "").trim();
+    const statement = String(o.statement ?? o.text ?? "").trim();
+    if (!id || !statement) continue;
+    const f = Array.isArray(o.evidence_for) ? o.evidence_for : Array.isArray(o.for) ? o.for : [];
+    const a = Array.isArray(o.evidence_against) ? o.evidence_against : Array.isArray(o.against) ? o.against : [];
+    out.push({ id, statement, evidence: f.length + a.length });
+  }
+  return out;
+}
+
+const SPLIT_MODES: { id: SplitMode; label: string; desc: string }[] = [
+  { id: "separate", label: "Separate", desc: "One initiative per issue — each with its own evidence, hypothesis & solutions" },
+  { id: "merge", label: "Merge into one", desc: "Treat all issues as a single initiative (one combined problem)" },
+  { id: "custom", label: "Custom grouping", desc: "Group the issues yourself — merge the ones that share a root cause" },
+];
+
+function SplitDialog({
+  hyps, busy, onCancel, onConfirm,
+}: {
+  hyps: Hyp[];
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (groups: SplitGroup[] | null) => void; // null = merge into ONE initiative (normal create)
+}) {
+  const [mode, setMode] = useState<SplitMode>("separate");
+  // per-issue group number for custom mode (default: each issue in its own group 1..N)
+  const [assign, setAssign] = useState<number[]>(() => hyps.map((_, i) => i + 1));
+
+  const groupCount = useMemo(() => {
+    if (mode === "merge") return 1;
+    if (mode === "separate") return hyps.length;
+    return new Set(assign).size;
+  }, [mode, assign, hyps.length]);
+
+  const buildGroups = useCallback((): SplitGroup[] | null => {
+    if (mode === "merge") return null;
+    if (mode === "separate") return hyps.map((h) => ({ label: shortLabel(h.statement), hyp_ids: [h.id] }));
+    const buckets = new Map<number, string[]>();
+    hyps.forEach((h, i) => {
+      const g = assign[i] || 1;
+      if (!buckets.has(g)) buckets.set(g, []);
+      buckets.get(g)!.push(h.id);
+    });
+    const groups = [...buckets.values()].map((ids) => {
+      const first = hyps.find((h) => h.id === ids[0]);
+      return { label: first ? shortLabel(first.statement) : undefined, hyp_ids: ids };
+    });
+    return groups.length <= 1 ? null : groups;
+  }, [mode, assign, hyps]);
+
+  const card: React.CSSProperties = {
+    background: "var(--popover, var(--background, #17171a))",
+    color: "var(--popover-foreground, var(--foreground, #e8e8ea))",
+    border: "1px solid var(--border, rgba(255,255,255,.1))",
+    borderRadius: 14, width: "min(560px, 92vw)", maxHeight: "86vh", overflow: "auto",
+    boxShadow: "0 24px 60px rgba(0,0,0,.5)", padding: 20,
+  };
+  const muted = "var(--muted-foreground, #9a9aa2)";
+
+  return createPortal(
+    <div
+      className="auic"
+      style={{ position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center",
+        justifyContent: "center", background: "rgba(0,0,0,.5)", backdropFilter: "blur(2px)" }}
+      onClick={busy ? undefined : onCancel}
+    >
+      <div style={card} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+          <div>
+            <div style={{ fontWeight: 650, fontSize: 15.5 }}>I found {hyps.length} issues in this investigation</div>
+            <div style={{ color: muted, fontSize: 13, marginTop: 3 }}>
+              How should I create initiatives? Each initiative gets its own evidence, hypothesis and solutions.
+            </div>
+          </div>
+          <button onClick={onCancel} disabled={busy} aria-label="Cancel"
+            style={{ background: "transparent", border: "none", color: muted, cursor: busy ? "default" : "pointer", padding: 2 }}>
+            <XIcon size={18} />
+          </button>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
+          {SPLIT_MODES.map((m) => {
+            const on = mode === m.id;
+            return (
+              <button key={m.id} onClick={() => setMode(m.id)} disabled={busy}
+                style={{ textAlign: "left", display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px",
+                  borderRadius: 10, cursor: busy ? "default" : "pointer",
+                  border: `1px solid ${on ? "var(--primary, #6d6df0)" : "var(--border, rgba(255,255,255,.1))"}`,
+                  background: on ? "color-mix(in oklab, var(--primary, #6d6df0) 12%, transparent)" : "transparent" }}>
+                <span style={{ marginTop: 2, width: 14, height: 14, borderRadius: 999, flexShrink: 0,
+                  border: `2px solid ${on ? "var(--primary, #6d6df0)" : muted}`,
+                  background: on ? "var(--primary, #6d6df0)" : "transparent" }} />
+                <span>
+                  <span style={{ fontWeight: 600, fontSize: 13.5 }}>
+                    {m.label}{m.id === "separate" ? <span style={{ color: "var(--primary, #6d6df0)", fontWeight: 600 }}> · recommended</span> : null}
+                  </span>
+                  <div style={{ color: muted, fontSize: 12.5, marginTop: 2 }}>{m.desc}</div>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 6 }}>
+          {hyps.map((h, i) => (
+            <div key={h.id} style={{ display: "flex", gap: 10, alignItems: "center",
+              padding: "8px 10px", borderRadius: 8, background: "var(--muted, rgba(255,255,255,.04))" }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: muted, minWidth: 20 }}>{i + 1}</span>
+              <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.35 }}>{shortLabel(h.statement, 120)}</span>
+              <span style={{ fontSize: 11, color: muted, whiteSpace: "nowrap" }}>{h.evidence} ev.</span>
+              {mode === "custom" ? (
+                <select value={assign[i]} disabled={busy}
+                  onChange={(e) => { const v = Number(e.target.value); setAssign((a) => a.map((x, j) => (j === i ? v : x))); }}
+                  style={{ background: "var(--background, #111)", color: "inherit", border: "1px solid var(--border, rgba(255,255,255,.14))",
+                    borderRadius: 6, fontSize: 12, padding: "2px 4px" }}>
+                  {hyps.map((_, g) => <option key={g} value={g + 1}>Group {g + 1}</option>)}
+                </select>
+              ) : null}
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 18, gap: 12 }}>
+          <div style={{ color: muted, fontSize: 12.5 }}>
+            → <b style={{ color: "var(--foreground, #e8e8ea)" }}>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={onCancel} disabled={busy}
+              style={{ padding: "8px 14px", borderRadius: 8, fontSize: 13, cursor: busy ? "default" : "pointer",
+                background: "transparent", color: "inherit", border: "1px solid var(--border, rgba(255,255,255,.14))" }}>
+              Cancel
+            </button>
+            <button onClick={() => onConfirm(buildGroups())} disabled={busy}
+              style={{ padding: "8px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
+                cursor: busy ? "default" : "pointer", background: "var(--primary, #6d6df0)", color: "var(--primary-foreground, #fff)", border: "none", opacity: busy ? 0.7 : 1 }}>
+              {busy ? <Loader2Icon size={14} className="animate-spin" /> : <RocketIcon size={14} />}
+              {busy ? "Creating…" : `Create ${groupCount === 1 ? "initiative" : `${groupCount} initiatives`}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function GenerateInitiativeButton() {
   const isInvestigation = useAuiState((s) =>
     s.message.role === "assistant" &&
@@ -154,6 +325,8 @@ export function GenerateInitiativeButton() {
   const [error, setError] = useState<string | null>(null);
   const [initiative, setInitiative] = useState<{ id: string; name: string } | null>(null);
   const [buildStep, setBuildStep] = useState<string | null>(null);
+  // when the investigation has >1 issue, this holds the result + issues for the "how to split?" dialog
+  const [splitData, setSplitData] = useState<{ result: Record<string, unknown>; hyps: Hyp[] } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   // Bumped on every cancel/unmount/new-build so an in-flight poll recognizes it's stale and
   // stops rescheduling itself instead of racing a fresher one.
@@ -184,10 +357,13 @@ export function GenerateInitiativeButton() {
   // longer has a live GenerateInitiativeButton behind it.
   useEffect(() => {
     if (!messageId) return;
-    const active = status === "invoking" || status === "creating" || status === "building";
+    // Also pin while the split dialog is open (splitData) — otherwise hovering off the action bar
+    // would unmount this button and take the dialog (which it renders) down with it mid-decision.
+    const active =
+      status === "invoking" || status === "creating" || status === "building" || splitData !== null;
     setInitiativeBuilding(messageId, active);
     return () => setInitiativeBuilding(messageId, false);
-  }, [messageId, status]);
+  }, [messageId, status, splitData]);
 
   const openInitiative = useCallback((id: string) => {
     window.dispatchEvent(new CustomEvent("atmos-open-initiative", { detail: { id } }));
@@ -281,6 +457,51 @@ export function GenerateInitiativeButton() {
     }
   }, [initiative, applyServerState, stopPolling]);
 
+  // Create ONE initiative from a result (the merge-all / single-issue path). Handles the idempotent
+  // "exists" case + the build poll — unchanged from the original single-initiative flow.
+  const runCreate = useCallback(async (result: Record<string, unknown>) => {
+    setStatus("creating");
+    setError(null);
+    try {
+      const created = await createInitiative({ result, thread_id: remoteId, message_id: messageId });
+      const createdBs = (created as { build_status?: BuildStatus }).build_status;
+      const done = applyServerState(created);
+      if (!done) pollBuild(created.id);
+      else if (isBuildDone(createdBs)) openInitiative(created.id);
+    } catch (e) {
+      const err = e as { code?: string; existing?: { id?: string; name?: string }; message?: string };
+      if (err?.code === "exists" && err.existing?.id) {
+        setStatus("building");
+        setInitiative({ id: err.existing.id, name: err.existing.name || "" });
+        pollBuild(err.existing.id);
+        return;
+      }
+      setError(err?.message || "Could not create the initiative.");
+      setStatus("error");
+    }
+  }, [remoteId, messageId, applyServerState, pollBuild, openInitiative]);
+
+  // Divide the investigation into N initiatives (the split flow) — each group gets its own evidence +
+  // hypothesis + solutions. Opens the first initiative on success.
+  const runSplit = useCallback(async (result: Record<string, unknown>, groups: SplitGroup[]) => {
+    setStatus("creating");
+    setError(null);
+    try {
+      const inits = await splitInitiative({ result, groups, thread_id: remoteId, message_id: messageId });
+      const first = inits[0] as { id: string; name?: string } | undefined;
+      if (first?.id) {
+        setInitiative({ id: first.id, name: first.name || "" });
+        setStatus("done");
+        openInitiative(first.id);
+      } else {
+        setStatus("idle");
+      }
+    } catch (e) {
+      setError((e as { message?: string })?.message || "Could not create the initiatives.");
+      setStatus("error");
+    }
+  }, [remoteId, messageId, openInitiative]);
+
   const handleClick = useCallback(async () => {
     if (status === "building") {
       handleCancel();
@@ -300,65 +521,62 @@ export function GenerateInitiativeButton() {
     abortRef.current = controller;
     setStatus("invoking");
     setError(null);
+    // The chat investigation already ran and SAVED its full result server-side (keyed by the question).
+    // Read that and map it directly — we NEVER re-run the investigation. On a miss (an older run from
+    // before results were saved), tell the user to re-run it in chat instead of a silent rebuild.
+    let result: Record<string, unknown> | null = null;
     try {
-      // The chat investigation already ran and SAVED its full result server-side (keyed by the
-      // question). Read that and map it directly — we NEVER re-run the investigation (the cold
-      // ~10-min agentic re-run this button used to do is gone). On a miss (an OLDER message from
-      // before results were saved), tell the user to re-run the investigation in chat instead of
-      // silently launching a multi-minute rebuild.
-      const result = await fetchCachedInvResult(messageId, question, controller.signal);
-      if (!result) {
-        setStatus("error");
-        setError(
-          "This investigation's data wasn't saved (it's an older run). Re-run the investigation in " +
-            "chat, then click Generate again — new runs are saved instantly, so Generate is immediate.",
-        );
-        return;
-      }
-      if (controller.signal.aborted) return;
-      setStatus("creating");
-      const created = await createInitiative({ result, thread_id: remoteId, message_id: messageId });
-      const createdBs = (created as { build_status?: BuildStatus }).build_status;
-      const done = applyServerState(created);
-      if (!done) {
-        pollBuild(created.id);
-      } else if (isBuildDone(createdBs)) {
-        // Actually finished (ready, or a legacy/pre-D1 backend with no build_status at all) —
-        // not "failed"/"cancelled", both of which are also terminal but must NOT auto-open.
-        openInitiative(created.id);
-      }
-    } catch (e) {
-      if (controller.signal.aborted) return;
-      const err = e as { code?: string; existing?: { id?: string; name?: string }; message?: string };
-      if (err?.code === "exists" && err.existing?.id) {
-        // The row already exists (idempotent per-thread dedupe) — re-check ITS real build
-        // state rather than assuming it's finished, so a re-click while it's still building
-        // resumes watching instead of opening a half-built initiative.
-        setStatus("building");
-        setInitiative({ id: err.existing.id, name: err.existing.name || "" });
-        pollBuild(err.existing.id);
-        return;
-      }
-      setError(err?.message || "Could not create the initiative.");
-      setStatus("error");
+      result = await fetchCachedInvResult(messageId, question, controller.signal);
+    } catch {
+      result = null;
     }
-  }, [status, initiative, question, remoteId, messageId, openInitiative, applyServerState, pollBuild, handleCancel]);
+    if (controller.signal.aborted) return;
+    if (!result) {
+      setStatus("error");
+      setError(
+        "This investigation's data wasn't saved (it's an older run). Re-run the investigation in " +
+          "chat, then click Generate again — new runs are saved instantly, so Generate is immediate.",
+      );
+      return;
+    }
+    // MULTIPLE distinct issues → ASK the user how to create them (separate / merge / custom) so each
+    // initiative gets its OWN evidence + hypothesis + solutions. A single issue → just create it.
+    const hyps = hypsFromResult(result);
+    if (hyps.length > 1) {
+      setStatus("idle");
+      setSplitData({ result, hyps });
+      return;
+    }
+    await runCreate(result);
+  }, [status, initiative, question, messageId, openInitiative, handleCancel, runCreate]);
+
+  // The split dialog committed a choice: null groups = "merge into one" → normal create; N groups = split.
+  const onSplitConfirm = useCallback(
+    async (groups: SplitGroup[] | null) => {
+      const data = splitData;
+      if (!data) return;
+      try {
+        if (!groups) await runCreate(data.result);
+        else await runSplit(data.result, groups);
+      } finally {
+        setSplitData(null);
+      }
+    },
+    [splitData, runCreate, runSplit],
+  );
 
   if (!isInvestigation || isRunning) return null;
 
+  let btn: React.ReactNode;
   if (status === "invoking" || status === "creating") {
-    return (
-      <TooltipIconButton
-        tooltip="Generating the initiative from this investigation's saved data…"
-        disabled
-      >
+    btn = (
+      <TooltipIconButton tooltip="Generating the initiative from this investigation's saved data…" disabled>
         <Loader2Icon className="animate-spin" />
       </TooltipIconButton>
     );
-  }
-  if (status === "building") {
+  } else if (status === "building") {
     const step = buildStep ? ` — ${buildStep}` : "";
-    return (
+    btn = (
       <TooltipIconButton
         tooltip={`Building the initiative${step} (running in the background — feel free to navigate away). Click to stop.`}
         onClick={handleClick}
@@ -366,9 +584,8 @@ export function GenerateInitiativeButton() {
         <CircleStopIcon />
       </TooltipIconButton>
     );
-  }
-  if (status === "done" && initiative) {
-    return (
+  } else if (status === "done" && initiative) {
+    btn = (
       <TooltipIconButton
         tooltip={initiative.name ? `Open “${initiative.name}”` : "Open the initiative"}
         onClick={handleClick}
@@ -376,20 +593,33 @@ export function GenerateInitiativeButton() {
         <ExternalLinkIcon />
       </TooltipIconButton>
     );
-  }
-  if (status === "error") {
-    return (
-      <TooltipIconButton
-        tooltip={`${error || "Could not create the initiative."} Click to retry.`}
-        onClick={handleClick}
-      >
+  } else if (status === "error") {
+    btn = (
+      <TooltipIconButton tooltip={`${error || "Could not create the initiative."} Click to retry.`} onClick={handleClick}>
         <AlertTriangleIcon />
       </TooltipIconButton>
     );
+  } else {
+    btn = (
+      <TooltipIconButton tooltip="Generate initiative from this investigation" onClick={handleClick}>
+        <RocketIcon />
+      </TooltipIconButton>
+    );
   }
+
   return (
-    <TooltipIconButton tooltip="Generate initiative from this investigation" onClick={handleClick}>
-      <RocketIcon />
-    </TooltipIconButton>
+    <>
+      {btn}
+      {splitData ? (
+        <SplitDialog
+          hyps={splitData.hyps}
+          busy={status === "creating"}
+          onCancel={() => {
+            if (status !== "creating") setSplitData(null);
+          }}
+          onConfirm={onSplitConfirm}
+        />
+      ) : null}
+    </>
   );
 }

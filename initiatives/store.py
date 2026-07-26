@@ -811,6 +811,9 @@ def create_from_investigation(payload, target=None):
             "thread_id": (payload.get("thread_id") or "")[:120],
             "message_id": (payload.get("message_id") or "")[:120],
             "query": (result.get("query") or "")[:400],
+            # SPLIT metadata (present only when one investigation is divided into N initiatives:
+            # split_index/split_total/group_label). {} for a normal single create → no-op there.
+            **(payload.get("source_extra") if isinstance(payload.get("source_extra"), dict) else {}),
         },
         "snapshot": d["snapshot"],
         "problem_statement": problem_statement,
@@ -900,6 +903,9 @@ def create_pending(payload, target=None):
             "thread_id": (payload.get("thread_id") or "")[:120],
             "message_id": (payload.get("message_id") or "")[:120],
             "query": (result.get("query") or "")[:400],
+            # SPLIT metadata (present only when one investigation is divided into N initiatives:
+            # split_index/split_total/group_label). {} for a normal single create → no-op there.
+            **(payload.get("source_extra") if isinstance(payload.get("source_extra"), dict) else {}),
         },
         "snapshot": d["snapshot"],
         "problem_statement": {},
@@ -1242,6 +1248,26 @@ def find_by_thread(thread_id, target=None, detail=False):
     except Exception as e:
         print("[initiatives] find_by_thread failed:", e)
         return None
+
+
+def find_all_by_thread(thread_id, target=None, detail=False):
+    """ALL initiatives created from a given investigation thread (source.thread_id), oldest first. Normally
+    a thread has exactly one (find_by_thread), but the split flow creates N siblings from one investigation
+    — this returns the whole set so the split endpoint can replace them and the UI can group them."""
+    thread_id = (thread_id or "").strip()
+    if not thread_id:
+        return []
+    target = ensure_schema(target)
+    out = []
+    try:
+        rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY created_at ASC", None, target)
+        for r in rows:
+            src = r.get("source") if isinstance(r.get("source"), dict) else {}
+            if (src.get("thread_id") or "") == thread_id:
+                out.append(_shape(r, detail=detail, target=target))
+    except Exception as e:
+        print("[initiatives] find_all_by_thread failed:", e)
+    return out
 
 
 def update_initiative(iid, patch, target=None, override=False):

@@ -952,6 +952,15 @@ export default function AppShell() {
        The keep-alive chat is rendered here TOO (first child), so opening Settings no longer
        unmounts the chat. */
     const inSettings = activeSection === 'settings' || activeSection === 'billing';
+    // The nav-rail props, shared by BOTH branches so React keeps ONE MasterPanel instance across a
+    // Settings open/close — it never remounts, so its `rail-in-left` enter animation never replays
+    // (the glitch: Settings had no MasterPanel, so returning to the app remounted + re-animated it).
+    const mpProps = {
+      activeSection, onSectionChange: navigateTo, reviewCount: inboxCount, liveChatCount: liveChatUnread,
+      workspaces, activeWorkspaceId, user: session?.user, onSwitchWorkspace,
+      onAddWorkspace: () => setShowAddWorkspace(true), onDeleteWorkspace, onLeaveWorkspace, onLogout,
+      onOpenAccount: () => openSettings('profile'), hiddenSections, theme, onToggleTheme: toggleTheme,
+    };
     if (inSettings || settingsLeaving) {
       // `frozen` = the exit beat: we have already navigated away, but we keep rendering the
       // settings subtree we captured on the last settings paint so the slide-out shows SETTINGS
@@ -965,6 +974,9 @@ export default function AppShell() {
              data-leaving={frozen ? '1' : undefined}
              style={{ '--zoom': String(zoom) }}>
           {keepAlive}
+          {/* Rail kept MOUNTED (display:none) at the SAME child index as the normal branch, so React
+              preserves the single instance across Settings → no remount → no enter-animation replay. */}
+          <MasterPanel {...mpProps} hidden />
           {/* No transition loader here — settings opens instantly (the loader was tried and
               removed 2026-07-21: it made a local nav change feel slower than it is). */}
           {frozen ? lastSettingsRef.current.node : content}
@@ -976,24 +988,9 @@ export default function AppShell() {
         {/* First child, SAME position as in the settings branch above, so React keeps this one
             instance mounted across a Settings open/close (the fix for chat vanishing). */}
         {keepAlive}
-        <MasterPanel
-          activeSection={activeSection}
-          onSectionChange={navigateTo}
-          reviewCount={inboxCount}
-          liveChatCount={liveChatUnread}
-          workspaces={workspaces}
-          activeWorkspaceId={activeWorkspaceId}
-          user={session?.user}
-          onSwitchWorkspace={onSwitchWorkspace}
-          onAddWorkspace={() => setShowAddWorkspace(true)}
-          onDeleteWorkspace={onDeleteWorkspace}
-          onLeaveWorkspace={onLeaveWorkspace}
-          onLogout={onLogout}
-          onOpenAccount={() => openSettings('profile')}
-          hiddenSections={hiddenSections}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-        />
+        {/* Same MasterPanel instance as the Settings branch (shared mpProps, same child index) — never
+            remounts across a Settings open/close, so the rail-in-left enter animation only plays once. */}
+        <MasterPanel {...mpProps} />
         {/* Shell main = TopBar + the single scrolling view, holding every "bare" section. When a
             self-layout section (or chat/livechat, now hoisted into `keepAlive`) owns the column it
             is display:none'd without taking a flex slot. */}

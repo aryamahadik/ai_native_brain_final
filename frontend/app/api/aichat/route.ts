@@ -170,6 +170,31 @@ function lastUserText(messages: unknown[]): string {
     .trim();
 }
 
+/* The prior conversation, formatted for the investigator's `context` (#5 chat-context-as-evidence): the
+   read path folds this into router/decompose/hypothesis reasoning, so if the user discussed the topic in
+   chat (e.g. DTF printing) the investigation SEES that context and can weigh it as evidence. We strip the
+   `:command[...]` chip prefix, drop the current (last) turn, and cap the length so it stays a lightweight
+   background — the KG remains the source of grounded, cited facts. */
+function conversationContext(messages: unknown[], cap = 6000): string {
+  const msgs = (messages as { role?: string; parts?: { type?: string; text?: string }[] }[]) || [];
+  const lines: string[] = [];
+  for (const m of msgs.slice(0, -1)) {
+    if (m?.role !== "user" && m?.role !== "assistant") continue;
+    let t = (m.parts ?? [])
+      .filter((p) => p?.type === "text")
+      .map((p) => p.text ?? "")
+      .join(" ")
+      .replace(/^:command\[[^\]]*\](?:\{[^}]*\})?\s*/u, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!t) continue;
+    if (t.length > 800) t = t.slice(0, 800) + "…";
+    lines.push(`${m.role === "user" ? "User" : "Assistant"}: ${t}`);
+  }
+  const joined = lines.join("\n");
+  return joined.length > cap ? joined.slice(joined.length - cap) : joined;
+}
+
 // `:command[label]{name=id}` — the blue chip the slash commands insert (assistant-ui
 // directive syntax). investigation + ai-webscraping are LANES; web-search forces the
 // web_search tool inside the normal loop; everything else falls through untouched.
@@ -477,6 +502,32 @@ function makeTools(cookie: string, sink: SourceHit[]) {
         return { ok: pages.some((p) => p.ok), pages };
       },
     }),
+
+    attach_to_initiative: tool({
+      description:
+        "Attach a chat message / the user's follow-up to one of THEIR initiatives AS A SIGNAL (evidence) — " +
+        "the same as tagging an initiative in live chat: the text is AI-organized, scored for relevance, and " +
+        "routed into that initiative's Validate → Evidence + hypotheses. Call this ONLY after the user has " +
+        "CONFIRMED they want it attached. Find the initiative id first with lookup_platform_data " +
+        "(entity:'initiatives'). Pass the exact observation/fact to attach as `text`.",
+      inputSchema: z.object({
+        initiative_id: z.string().describe("the target initiative id (from lookup_platform_data)"),
+        text: z.string().describe("the message / observation to attach as a signal"),
+      }),
+      execute: async (input) => {
+        const d = await backendJson(
+          cookie,
+          `/api/initiatives/${encodeURIComponent(input.initiative_id)}/attach-chat`,
+          { method: "POST", body: { text: input.text } },
+        );
+        const obj = (d.initiative ?? {}) as Record<string, unknown>;
+        return {
+          ok: !!d.ok,
+          ...(d.ok ? { attached_to: { id: obj.id, name: obj.name } } : {}),
+          ...(d.error ? { error: d.error } : {}),
+        };
+      },
+    }),
   };
 }
 
@@ -720,6 +771,7 @@ const ROUTER_GUIDE = [
   "· WEB DISCIPLINE: normally ONE parallel web_search (plus at most ONE parallel read_web_page) is enough for a turn. If a page is blocked or empty, DON'T retry it — use the search snippets. Once you have enough, STOP calling tools and WRITE the final answer. Every web turn MUST end with a written answer, never just the search cards.",
   "· NO NARRATION BETWEEN TOOLS: never write message text like 'Let me search…', 'Now let me read…', 'I'll check a source' between or before tool calls — that fragments the activity timeline. Call the tools silently (your private reasoning is fine), and put ALL prose into the SINGLE final answer at the very end.",
   "· The ONLY web exception is the USER'S OWN identity/account and their private workspace data: never web-search to answer \"who am I\", their role/employer, or anything that lives in their connected tools (a page someone published about themselves is not verification — use the account details and the data tools). This does NOT extend to anyone else: a question about ANY other named person, company or entity is an ordinary external question → web_search it. And if the user says don't search the web, honor that and answer from your own knowledge.",
+  "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
   "GROUNDING: any number or record about the workspace MUST come from a tool result this turn, and any current/external claim from a web result. If a tool returns nothing, say so — never invent data.",
   "A leading `:command[...]` directive on other commands (e.g. translate) is the user's picked mode — honor it in your answer.",
@@ -993,7 +1045,15 @@ function investigationResponse(
           headers: { cookie, "Content-Type": "application/json" },
           // external_data → the read path runs its dedicated external-signal scan over the
           // web_scrape signals the pre-investigation scrape ingested into this workspace KG.
-          body: JSON.stringify({ query: question, ephemeral: true, external_data: externalData }),
+          // #5 chat-context-as-evidence: pass the prior conversation so the investigation can consider
+          // what the user already discussed (the read path reasons over `context`). The KG stays the
+          // source of grounded/cited facts; this is weighed background, never fabricated evidence.
+          body: JSON.stringify({
+            query: question,
+            ephemeral: true,
+            external_data: externalData,
+            context: conversationContext(messages),
+          }),
           cache: "no-store",
           // tie this backend request to the INCOMING request's abort — the composer's Cancel
           // aborts `signal`, which now drops this connection immediately too (on top of the
@@ -1088,7 +1148,7 @@ function investigationResponse(
       if (res && typeof res.answer === "string" && res.answer.trim()) {
         try {
           await Promise.race([
-            fetch(`${BACKEND_BASE}/api/aichat/investigation-result`, {
+            fetch(`${BACKEND_BASE}/api/investigation-result`, {
               method: "POST",
               headers: { cookie, "Content-Type": "application/json" },
               body: JSON.stringify({ message_id: assistantMessageId, query: question, result: res }),
