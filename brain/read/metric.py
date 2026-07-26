@@ -134,7 +134,19 @@ def enumerate_menu(integrations, win_filters):
             "failure_count": int(oc.get("failure_count") or sum(x["count"] for x in fail)),
             "scan_capped": bool(oc.get("scan_capped")),
             "truncated": bool(oc.get("truncated")),
-            "recipe": {"integrations": [integ], **win_filters},
+            # The STREAM scope this entry was counted under. _scope_and_menu carries `streams` per
+            # integration precisely so a metric is not computed over every record the connector ever
+            # wrote — but it was dropped before reaching the stored recipe, so measure_recompute
+            # replayed each reading INTEGRATION-WIDE and every delta-vs-baseline was a scope artefact.
+            "scope_streams": (list(source.get("streams") or []) if isinstance(source, dict) else []),
+            # Were these counts narrowed by the QUERY-SCOPED id set? If so the baseline they produce is
+            # NOT reproducible by measure_recompute (a frozen id set cannot be replayed over a future
+            # window), so _compute re-counts the value id-free — see _count_replay.
+            "scope_ids_used": bool(isinstance(source, dict) and source.get("ids")),
+            "recipe": {"integrations": [integ],
+                       **({"streams": list(source["streams"])}
+                          if isinstance(source, dict) and source.get("streams") else {}),
+                       **win_filters},
         }
     return menu
 
@@ -314,17 +326,71 @@ def _fallback_spec(menu):
 
 
 # ── COMPUTE: grounded counts (sum the real per-value menu counts) ──────────────────────
+def _count_replay(integ, streams, values, win_filters):
+    """Count the chosen event values EXACTLY as measure_recompute will replay them: integration +
+    streams + window, summing the per-value classify counts — deliberately WITHOUT the query-scoped
+    `ids`.
+
+    WHY: the menu is counted id-scoped (that is the grounding lock that stops the LLM picking an
+    unrelated event from the same connector), but a frozen id set cannot be replayed over a FUTURE
+    window — measure_recompute only has integration+streams+window. Freezing an id-scoped baseline and
+    then reading a stream-scoped population guarantees a spurious delta on the very FIRST reading, so
+    the growth trend is a scope artefact rather than real movement. The invariant restored here is:
+    THE BASELINE MUST BE PRODUCED BY THE SAME RECIPE THE READINGS REPLAY.
+    Returns None on any failure → the caller keeps the id-scoped count (no worse than before)."""
+    flt = {"integrations": [integ], **({"streams": list(streams)} if streams else {}), **(win_filters or {})}
+    try:
+        oc = et.classify_events(flt, intent="both")
+    except Exception as e:                                       # noqa: BLE001
+        print("[metric] replay count failed:", str(e)[:120])
+        return None
+    by = {}
+    for grp in ("success", "failure", "neutral"):
+        for x in ((oc.get("buckets") or {}).get(grp) or []):
+            if x.get("value") is not None:
+                by[str(x["value"])] = int(x.get("count") or 0)
+    if not any(str(v) in by for v in values):
+        return None
+    return {"count": sum(by.get(str(v), 0) for v in values),
+            # the PER-VALUE counts too, so the receipt the PM sees ("show the math") adds up to the
+            # value instead of showing the superseded id-scoped rows beside a replay-scoped total.
+            "per_value": {str(v): by.get(str(v), 0) for v in values},
+            "capped": bool(oc.get("scan_capped") or oc.get("truncated"))}
+
+
+def _replay_faithful(menu, integ, side, win_filters):
+    """If this integration's menu entry was ID-scoped, swap in the replay-faithful count."""
+    m = menu.get(integ) or {}
+    if not m.get("scope_ids_used"):
+        return side                                              # no ids → already reproducible
+    rp = _count_replay(integ, m.get("scope_streams") or [], [r["value"] for r in side["rows"]], win_filters)
+    if not rp:
+        return side
+    # Rebuild the per-value rows from the SAME replay that produced the total — otherwise the stored
+    # receipt showed id-scoped rows next to a replay-scoped count and the math visibly didn't add up.
+    _pv = rp.get("per_value") or {}
+    rows = [{**r, "count": _pv.get(str(r.get("value")), r.get("count"))} for r in side["rows"]]
+    return {**side, "count": rp["count"], "rows": rows,
+            "capped": bool(side.get("capped")) or rp["capped"]}
+
+
 def _compute(spec, menu, window):
     win_after = (window or {}).get("after") if isinstance(window, dict) else None
     integ_n = spec["numerator"]["integration"]
     num = _count_from_menu(menu, integ_n, spec["numerator"]["events"])
     if not num:
         return None
+    _wf = _window_filters(window)
+    num = _replay_faithful(menu, integ_n, num, _wf)   # baseline == what a reading will recompute
     out = {"numerator": {
         "integration": integ_n, "dim": num["dim"], "count": num["count"],
         "events": [r["value"] for r in num["rows"]], "rows": num["rows"], "capped": num["capped"],
+        # `streams` rides along so measure_recompute replays the SAME population the baseline was
+        # counted over (see enumerate_menu's scope_streams note).
         "recipe": {"integration": integ_n, "dim": num["dim"], "method": "breakdown_sum",
-                   "values": [r["value"] for r in num["rows"]], "window": win_after}}}
+                   "values": [r["value"] for r in num["rows"]], "window": win_after,
+                   **({"streams": list((menu.get(integ_n) or {}).get("scope_streams") or [])}
+                      if (menu.get(integ_n) or {}).get("scope_streams") else {})}}}
     if spec["type"] == "count" or not spec.get("denominator"):
         out["denominator"] = None
         out["value"] = num["count"]
@@ -333,11 +399,14 @@ def _compute(spec, menu, window):
     den = _count_from_menu(menu, integ_d, spec["denominator"]["events"])
     if not den:
         return None
+    den = _replay_faithful(menu, integ_d, den, _wf)
     out["denominator"] = {
         "integration": integ_d, "dim": den["dim"], "count": den["count"],
         "events": [r["value"] for r in den["rows"]], "rows": den["rows"], "capped": den["capped"],
         "recipe": {"integration": integ_d, "dim": den["dim"], "method": "breakdown_sum",
-                   "values": [r["value"] for r in den["rows"]], "window": win_after}}
+                   "values": [r["value"] for r in den["rows"]], "window": win_after,
+                   **({"streams": list((menu.get(integ_d) or {}).get("scope_streams") or [])}
+                      if (menu.get(integ_d) or {}).get("scope_streams") else {})}}
     out["value"] = round(num["count"] / den["count"], 4) if den["count"] else None
     return out
 
@@ -565,32 +634,77 @@ def _derive_one(spec, query, partial, menu, window, integrations, key, kg_sig, *
 
 
 # ── entry point (single metric — UNCHANGED behavior/contract) ─────────────────────────
-def _volume_fallback_metric(query, partial, event_scan, measure_window, key, kg_sig):
+def _volume_fallback_metric(query, partial, event_scan, measure_window, key, kg_sig, *, scope=None):
     """GROUNDED last-resort North-Star when there is NO business-event funnel (a ticket/complaint/document
     problem, e.g. 'membership backlash'): a COUNT of the records the problem is about (lower is better —
     fewer complaints/incidents = improving). Uses evidence_tools.count over the investigation's frame
     (integrations + a problem keyword), so it's a real receipt-backed number, and it's ALWAYS available so
     the PM gets a trackable metric even without conversion telemetry. Honest — labeled a VOLUME proxy, never
     presented as a conversion rate. Returns a metric object (via _assemble) or None."""
+    # SCOPE. `scope` is an explicit override used by the MENU-EXISTS call sites: when real business
+    # telemetry was resolved but no usable rate came out of it, the volume proxy must still count THAT
+    # telemetry — not the jury's survivor documents. Falling back from telemetry to confluence/jira
+    # records is exactly what _scope_and_menu refuses to do ("a GitHub audit event must never become a
+    # North-Star"), and routing around it here would have reintroduced that. Only the genuinely
+    # no-telemetry path uses the survivor frame, which is the whole point of that path.
     frame = (partial or {}).get("evidence_frame") or {}
-    integs = [x for x in (frame.get("integrations") or []) if x][:6]
+    integs = [x for x in (scope or []) if x][:6]
+    if not integs:
+        integs = [x for x in (frame.get("integrations") or []) if x][:6]
     if not integs:
         bio = (event_scan or {}).get("by_integration_outcome") or []
         integs = [m.get("integration") for m in bio if isinstance(m, dict) and m.get("integration")][:6]
     if not integs:
         return None
     window = measure_window or frame.get("window") or {}
-    kw = _theme_keywords(query, partial, cap=1)
-    filters = {"integrations": integs}
-    filters.update(_window_filters(window) or {})
-    if kw:
-        filters["text"] = kw[0]
-    try:
-        c = et.count(filters) or {}
-    except Exception as e:                                     # noqa: BLE001
-        print("[metric] volume fallback count failed:", str(e)[:120])
-        return None
-    n = c.get("count")
+    # KEYWORD LADDER, then DROP THE THEME — the same shape as the chat lookup's theme ladder.
+    # Taking only the single top keyword was wrong twice over on real queries: _theme_keywords
+    # returned the PLURAL 'checkouts' (0 matching records, while 'checkout' matched 2) and, for
+    # "why is there membership backlash", the stopword 'there' (0 records). Either way a 0-match
+    # keyword produced NO metric at all — worse than an honest unfiltered count of the very records
+    # the investigation was scoped to. So: try each candidate keyword in rank order, keep the first
+    # that actually matches something, and if none do, count the frame's records with no text filter.
+    base = {"integrations": integs}
+    base.update(_window_filters(window) or {})
+    # Each candidate is probed as-is AND de-pluralised, because `text` matching is literal: the real
+    # case that motivated this ladder was 'checkouts' (0 records) vs 'checkout' (2). Order preserves
+    # the keyword ranking, with the singular tried immediately after its plural.
+    kw_list = []
+    for _k in (_theme_keywords(query, partial, cap=4) or []):
+        for _v in (_k, _k[:-1] if len(_k) > 4 and _k.endswith("s") and not _k.endswith("ss") else None):
+            if _v and _v not in kw_list:
+                kw_list.append(_v)
+    # BOUNDED. Each probe is a full server-side count over signal_clean — MEASURED at seconds on a
+    # real corpus (and ~20s on a loaded box), so an unbounded ladder would add minutes to what is a
+    # post-answer sidecar. Cap the number of probes AND the wall clock; whatever has not been tried by
+    # then falls through to the single unfiltered count below, which still yields a grounded metric.
+    _max_probes = int(getattr(config, "METRIC_VOLUME_PROBES", 3))
+    _deadline = time.time() + float(getattr(config, "METRIC_VOLUME_PROBE_SEC", 45))
+    chosen_kw, c = "", None
+    for k in kw_list[:_max_probes]:
+        if time.time() > _deadline:
+            print("[metric] volume fallback: probe budget spent, using the unfiltered frame count")
+            break
+        try:
+            probe = et.count({**base, "text": k}) or {}
+        except Exception as e:                                 # noqa: BLE001
+            print("[metric] volume fallback probe failed:", str(e)[:120])
+            continue
+        if isinstance(probe.get("value"), int) and probe["value"] > 0:
+            chosen_kw, c = k, probe
+            break
+    if c is None:
+        try:
+            c = et.count(base) or {}
+        except Exception as e:                                 # noqa: BLE001
+            print("[metric] volume fallback count failed:", str(e)[:120])
+            return None
+    kw = [chosen_kw] if chosen_kw else []
+    # evidence_tools.count() returns the number under "value" (with the filter recipe under "recipe"
+    # and the scan-cap flag inside it) — NOT "count". Reading the wrong key made `n` None on EVERY
+    # call, so this whole fallback silently returned None and the PM still saw "No tracking metric
+    # yet". Verified against the live KG: count({'integrations': ['sentry']}) -> {'value': 600, ...}.
+    n = c.get("value")
     if not isinstance(n, int) or n <= 0:
         return None
     lead = integs[0]
@@ -608,9 +722,20 @@ def _volume_fallback_metric(query, partial, event_scan, measure_window, key, kg_
     }
     computed = {
         "numerator": {"integration": lead, "dim": "record", "count": n, "events": [ev_label],
-                      "rows": [], "capped": bool(c.get("capped")),
-                      "recipe": c.get("recipe") or {"integrations": integs, "method": "count",
-                                                    "text": (kw[0] if kw else None)}},
+                      # `capped` lives INSIDE the recipe on the row-side residual path (count() only
+                      # sets it there); a server-side count is never capped. Surfacing it honestly is
+                      # the §0h no-silent-truncation rule.
+                      "rows": [], "capped": bool((c.get("recipe") or {}).get("capped")),
+                      # RECIPE SHAPE IS A CONTRACT with measure_recompute._count_recipe, which requires
+                      # `integration` + `values` and otherwise rejects the metric as "numerator recipe
+                      # missing" — i.e. the metric could be locked but could NEVER take a reading.
+                      # `method: "count"` also tells the replay to use evidence_tools.count (a RECORD
+                      # count) rather than classify_events (which counts event values — a different
+                      # population entirely), so a snapshot is apples-to-apples with this baseline.
+                      "recipe": {"integration": lead, "dim": "record", "method": "count",
+                                 "integrations": list(integs), "values": [ev_label],
+                                 **({"text": chosen_kw} if chosen_kw else {}),
+                                 "window": (window or {}).get("after") if isinstance(window, dict) else None}},
         "denominator": None, "value": n,
     }
     suit = _suitability(spec, computed, window)
@@ -645,7 +770,12 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
     if not _valid_spec(spec, menu):
         spec = _fallback_spec(menu)
     if not spec:
-        return None
+        # The menu existed but produced nothing usable (an all-NEUTRAL funnel makes _fallback_spec
+        # return None, or the pick was off-menu and every candidate failed to compute). Fall back to
+        # the SAME grounded record-volume North-Star the no-menu branch uses rather than shipping the
+        # PM no metric at all — an honest count they can watch shrink beats an empty Measure tab.
+        return _volume_fallback_metric(query, partial, event_scan, measure_window, key, cache_sig,
+                                       scope=list(menu.keys()))
 
     try:
         computed = _compute(spec, menu, window)
@@ -663,7 +793,12 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
             except Exception:
                 computed = None
     if not _computed_ok(computed):
-        return None
+        # The menu existed but produced nothing usable (an all-NEUTRAL funnel makes _fallback_spec
+        # return None, or the pick was off-menu and every candidate failed to compute). Fall back to
+        # the SAME grounded record-volume North-Star the no-menu branch uses rather than shipping the
+        # PM no metric at all — an honest count they can watch shrink beats an empty Measure tab.
+        return _volume_fallback_metric(query, partial, event_scan, measure_window, key, cache_sig,
+                                       scope=list(menu.keys()))
 
     suit = _suitability(spec, computed, window)
     metric = _assemble(spec, computed, window, integrations, suit, key, cache_sig)
@@ -942,7 +1077,15 @@ def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
     ns_metric, ns_spec = _derive_one(None, query, partial, menu, window, integrations, skey,
                                      cache_sig, role="northstar", slot_id="main")
     if not ns_metric:
-        return None
+        # The menu existed but produced nothing usable (an all-NEUTRAL funnel makes _fallback_spec
+        # return None, or the pick was off-menu and every candidate failed to compute). Fall back to
+        # the SAME grounded record-volume North-Star the no-menu branch uses rather than shipping the
+        # PM no metric at all — an honest count they can watch shrink beats an empty Measure tab.
+        # scope=menu.keys(): stay on the resolved TELEMETRY, never fall back to the jury's survivor
+        # documents (the invariant _scope_and_menu enforces).
+        return _volume_fallback_metric(query, partial, event_scan, measure_window,
+                                       _cache_key(query, cache_sig, root_cause), cache_sig,
+                                       scope=list(menu.keys()))
 
     # ── supporting (LLM pick → validate → dedup → grounded fallback pad; never fabricated) ──
     supp_metrics, supp_specs = [], []

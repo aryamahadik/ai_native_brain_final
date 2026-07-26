@@ -32,10 +32,20 @@ def _product_workflows(iid, target=None):
     Settings changed EVERY unbound initiative ("changing one workflow changes all"). Now editing a product
     only affects the initiatives actually assigned to it. To give an initiative a product's CUSTOM workflow,
     assign it to that product (Initiatives → ⋯ → Add to product)."""
+    # RESOLVE THE TARGET DB FIRST. This was the ONE `store._arcade(...)` call in act/ that passed the
+    # caller's raw `target` straight through instead of `store.ensure_schema(target)` like every other
+    # store function. With target=None it fell through brain.arcade to that module's PROCESS DEFAULT
+    # (config.ARCADE_DB = BRAIN_DB = 'atmos_kg'), which has no `initiatives` type → every call returned
+    # HTTP 500 "Type with name 'initiatives' was not found". Because 500 was blanket-retryable, each call
+    # burned the full backoff ladder. MEASURED on the live workspace: 6076ms → 9.1ms (668x), and
+    # _cockpit() 5027ms → ~50ms — this single line was ~99% of the Act section's load time, on EVERY
+    # load AND every 8s poll. It also meant the bound product's workflows NEVER resolved: resolve_board
+    # silently fell back to the built-in boards, so custom/edited product workflows were invisible.
     try:
         rows = store._arcade("SELECT product_id FROM initiatives WHERE id=:id LIMIT 1",
-                             {"id": iid}, target)
-    except Exception:
+                             {"id": iid}, store.ensure_schema(target))
+    except Exception as e:                                          # noqa: BLE001 — fail-open to built-ins
+        print("[act] workflow_resolve product lookup failed:", e)
         rows = []
     pid = (rows[0].get("product_id") if rows else "") or ""
     if not pid:

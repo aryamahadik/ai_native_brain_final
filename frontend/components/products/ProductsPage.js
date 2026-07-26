@@ -42,20 +42,16 @@ import {
   EmptyState, Skeleton, Icon, Ladder,
 } from '@/components/atmos-ui';
 // The SAME New-initiative popup the Initiatives page uses — opened in place from a product detail.
-import { NewInitiativeModal } from '@/components/initiatives/InitiativesPage';
+import { NewInitiativeModal, STAGES as STAGE_ORDER, STAGE_META as INITIATIVE_STAGE, normStage } from '@/components/initiatives/InitiativesPage';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import './products.css';
 
-// Initiative pipeline stages (mirrors the Initiatives section) — order = the ladder.
-const INITIATIVE_STAGE = {
-  discovered: { label: 'Discovered', color: '#5b6ee1' },
-  measured:   { label: 'Measured',   color: '#0e8a9b' },
-  validated:  { label: 'Validated',  color: '#7a5bd8' },
-  decided:    { label: 'Decided',    color: '#9b5bb0' },
-  acting:     { label: 'Acting',     color: '#b8862f' },
-  launched:   { label: 'Launched',   color: '#2f9e6b' },
-};
-const STAGE_ORDER = Object.keys(INITIATIVE_STAGE);
+/* Initiative pipeline stages — IMPORTED from the Initiatives section so there is ONE stage
+   vocabulary in the app. This file used to carry its own legacy 6-stage map
+   (discovered/measured/validated/decided/acting/launched) while `initiative.stage` actually
+   holds identify|validate|decide|act|measure (initiatives/store.py STAGES), so
+   `STAGE_ORDER.indexOf(it.stage)` was ALWAYS -1 → every row's ladder sat at stage 0 and every
+   label fell back to "Discovered". `normStage` also folds any legacy row onto the live flow. */
 
 const SWATCHES = ['#1863dc', '#5b6ee1', '#0e8a9b', '#2f9e6b', '#b8862f', '#9b5bb0', '#3b7dd8', '#cf5a7a'];
 const HEALTH = {
@@ -526,8 +522,10 @@ function OverviewTab({ stats, onOpenInitiative }) {
             <table className="ini-tbl">
               <tbody>
                 {list.map((it) => {
-                  const stageIdx = Math.max(0, STAGE_ORDER.indexOf(it.stage));
-                  const stg = INITIATIVE_STAGE[it.stage] || INITIATIVE_STAGE.discovered;
+                  // normStage folds a legacy/blank stage onto the live flow, so indexOf can never miss.
+                  const stage = normStage(it.stage);
+                  const stageIdx = Math.max(0, STAGE_ORDER.indexOf(stage));
+                  const stg = INITIATIVE_STAGE[stage];
                   const c = confPct(it);
                   const isProblem = String(it.type || '').toLowerCase() === 'problem';
                   return (

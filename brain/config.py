@@ -1180,6 +1180,12 @@ METRIC_SET_MAX_TOKENS    = int(os.environ.get("READ_METRIC_SET_MAX_TOKENS", "120
 METRIC_EXTERNAL_ENABLE   = os.environ.get("READ_METRIC_EXTERNAL_ENABLE", "1") not in ("0", "false", "")  # derive the external-data metric slot
 METRIC_EXTERNAL_SOURCE   = os.environ.get("READ_METRIC_EXTERNAL_SOURCE", "scrape")                    # scrape | none (web reserved)
 METRIC_EXTERNAL_WINDOW_D = float(os.environ.get("READ_METRIC_EXTERNAL_WINDOW_D", "7"))                # external reading window span (days) → "this week"
+# The record-VOLUME fallback North-Star (metric._volume_fallback_metric) probes candidate problem
+# keywords against signal_clean to find one that actually matches. Each probe is a full server-side
+# count (MEASURED at seconds on a real corpus), so both the probe COUNT and the wall clock are bounded;
+# exhausting either falls through to a single unfiltered count of the investigation's own frame.
+METRIC_VOLUME_PROBES     = int(os.environ.get("READ_METRIC_VOLUME_PROBES", "3"))                      # max keyword probes
+METRIC_VOLUME_PROBE_SEC  = float(os.environ.get("READ_METRIC_VOLUME_PROBE_SEC", "45"))                # max seconds spent probing
 
 # ── Phase 4: legacy event-scan scale guard ──
 EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"

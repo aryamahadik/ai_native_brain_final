@@ -757,6 +757,10 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   const [alignFilter, setAlignFilter] = useState('all'); // 'all' | 'anchored' — one shared filter for every row
   const mounted = useRef(true);
   const openedSolRef = useRef(null);   // deep-link: open a solution's detail once (/initiative/:id/decide/:sid)
+  // Monotonic ticket for the persist-on-toggle writes below. Ticking checkboxes quickly fires
+  // overlapping POSTs, and without this an EARLIER response landing last would setData() the older
+  // selection back over the newer one — the box would visibly re-tick itself.
+  const pickSeq = useRef(0);
   const detailSol = detailId ? (data?.solutions || []).find((solution) => solution.id === detailId) : null;
   // set true in the effect SETUP (React Strict Mode mounts→unmounts→remounts; the first cleanup sets false,
   // which would otherwise drop the select's setData on the re-mount).
@@ -802,11 +806,20 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
     if (next.has(sol.id)) next.delete(sol.id); else next.add(sol.id);
     const ids = cards.filter((s) => next.has(s.id)).map((s) => s.id);   // card order → primary first
     setPickIds(new Set(ids));   // optimistic — the checkbox flips instantly
+    const seq = (pickSeq.current += 1);
     try {
       const res = await selectSolutionSet(iid, ids);
+      // LAST WRITE WINS, BY TICKET. An out-of-order response must never re-apply an older selection.
+      if (!mounted.current || seq !== pickSeq.current) return;
       // adopt the server envelope so data.selected_ids matches (the sync effect then stays a no-op),
       // and onInitiativeUpdated bubbles the fresh current-solution to the shell (Overview/table).
-      if (mounted.current && res && res.ok) { setData(res); onInitiativeUpdated?.(await getInitiative(iid)); }
+      if (res && res.ok) {
+        setData(res);
+        try {
+          const fresh = await getInitiative(iid);
+          if (mounted.current && seq === pickSeq.current) onInitiativeUpdated?.(fresh);
+        } catch { /* shell refresh is best-effort */ }
+      }
     } catch { /* keep the optimistic pick; a later reload reconciles */ }
   };
 
@@ -1040,7 +1053,24 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
             {pickSet.size > 1 && <span className="faint"> — Act will get a task group for each</span>}
           </div>
           <div className="row gap2" style={{ alignItems: 'center' }}>
-            <Button pill size="sm" onClick={() => setPickIds(new Set())} disabled={moveBusyId === 'multi'}>Clear</Button>
+            {/* Clear must PERSIST, like every tick does. It only reset local state, so the server kept
+                the selection and the boxes re-checked themselves on the next load — the selection
+                looked un-clearable. Same last-write-wins ticket as togglePick. */}
+            <Button pill size="sm" disabled={moveBusyId === 'multi'} onClick={async () => {
+              setPickIds(new Set());
+              const seq = (pickSeq.current += 1);
+              try {
+                const res = await selectSolutionSet(iid, []);
+                if (!mounted.current || seq !== pickSeq.current) return;
+                if (res && res.ok) {
+                  setData(res);
+                  try {
+                    const fresh = await getInitiative(iid);
+                    if (mounted.current && seq === pickSeq.current) onInitiativeUpdated?.(fresh);
+                  } catch { /* shell refresh is best-effort */ }
+                }
+              } catch { /* keep the optimistic clear; a later reload reconciles */ }
+            }}>Clear</Button>
             <Button variant="accent" pill size="sm" iconRight="arrowR" onClick={moveSelectedToAct} disabled={moveBusyId === 'multi'}>
               {moveBusyId === 'multi' ? 'Working…' : `Move ${pickSet.size > 1 ? `${pickSet.size} ` : ''}to Act`}
             </Button>

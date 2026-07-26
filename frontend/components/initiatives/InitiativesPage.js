@@ -211,12 +211,12 @@ const IMPACT_META = {
   low: { label: "Low", color: "#8a8478" },
 };
 // The PM flow: Identify → Validate → Decide → Act → Measure.
-const STAGES = ["identify", "validate", "decide", "act", "measure"];
+export const STAGES = ["identify", "validate", "decide", "act", "measure"];
 /* The same five phases as TAB keys. `STAGES` is the DATA vocabulary (what `initiative.stage`
    holds and what `normStage` returns); the detail view's tab switch tests the CAPITALIZED form
    (`tab === "Identify"`). Index-aligned with STAGES, so `STAGES.indexOf(stage)` indexes both. */
 const PHASE_TABS = ["Identify", "Validate", "Decide", "Act", "Measure"];
-const STAGE_META = {
+export const STAGE_META = {
   identify: { label: "Identify", color: "#5b6ee1" },
   validate: { label: "Validate", color: "#0e8a9b" },
   decide: { label: "Decide", color: "#7a5bd8" },
@@ -249,7 +249,7 @@ const STAGE_ALIAS = {
   measured: "measure",
   launched: "measure",
 };
-const normStage = (s) => (STAGE_META[s] ? s : STAGE_ALIAS[s] || "identify");
+export const normStage = (s) => (STAGE_META[s] ? s : STAGE_ALIAS[s] || "identify");
 const TYPES = ["problem", "opportunity"];
 const CATEGORIES = [
   "quick_fix",
@@ -2282,6 +2282,11 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                     selectedTaskId={openEntityId}
                     onOpenTaskChange={setOpenEntityId}
                     onInitiativeUpdated={publishInitiative}
+                    /* Ship it → the initiative has just advanced to the Measure stage, so land the PM
+                       on the Measure pane (same idiom as Decide's onGoToAct above). Without this the
+                       stage changed underneath them while Act stayed on screen, which read as "the
+                       Ship button did nothing". */
+                    onShipped={() => onTabChange("Measure")}
                     canEdit={canEdit}
                   />
                 )}

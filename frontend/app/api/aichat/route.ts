@@ -1013,6 +1013,15 @@ function investigationResponse(
           }
           wrote();
         } else if (ev.type === "progress" || ev.type === "metric_derived") {
+          // The tracking metric is derived AFTER answer_ready, so `result` (set by answer_ready) does
+          // not carry it yet. This relay POSTs its own stash row keyed by the assistant message id,
+          // and that row WINS the read for the "Generate initiative" button — so without this the
+          // initiative was created with no metric whenever the run ended after the answer but before
+          // `final` (a stop, a deadline, a killed viz stage), and Measure showed "No tracking metric
+          // yet" even though the metric had been derived and streamed right here.
+          if (ev.type === "metric_derived" && ev.metric && result && !result.tracking_metric) {
+            result.tracking_metric = ev.metric as Obj;
+          }
           keepalive(); // the jury/agent go quiet — keep the open step's stream alive
           wrote();
         } else if (ev.type === "note") {

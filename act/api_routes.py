@@ -340,6 +340,60 @@ def _cascade(iid, meta):
             store.persist_task(t)
 
 
+def _primary_solution_id(iid, meta=None):
+    """The solution a newly-created, unattributed task belongs to: the meta's pinned current solution,
+    else the initiative's. Returns '' when nothing is chosen yet."""
+    meta = meta if isinstance(meta, dict) else (store.get_meta(iid) or {})
+    sid = str(meta.get("current_solution_id") or "").strip()
+    if not sid:
+        sid = str(((meta.get("solution") or {}) if isinstance(meta.get("solution"), dict) else {}).get("id") or "").strip()
+    if not sid:
+        sid = str((store.read_initiative(iid) or {}).get("current_solution_id") or "").strip()
+    return sid
+
+
+def _heal_task_solution_ids(iid, meta=None):
+    """Attribute any task that carries NO solution_id to the initiative's primary solution.
+
+    WHY THIS EXISTS — it is the root of the duplicate-task bug. Both act_draft and act_move_to_act decide
+    what still needs planning with
+        committed = {t['solution_id'] for t in tasks if t.get('solution_id')}
+        pending   = [s for s in selected if s['id'] not in committed]
+    An UNATTRIBUTED task contributes nothing to `committed` (new_task_doc defaults solution_id to '', which
+    is falsy), so on a board whose tasks predate the attribution — or that were made by hand via New task /
+    New bug / the auto-bug loop, which never set it — `committed` is EMPTY. Every selected solution then
+    looks unplanned, plan_status flips back to 'reviewing', the wizard re-drafts the SAME solution and the
+    PM creates the whole task set a SECOND time. It also made remove_solution_tasks a permanent no-op, so a
+    deselected solution's tasks were never cleaned up.
+    VERIFIED on the live workspace: all 13 tasks had solution_id=None while current_solution_id was 'S1'.
+    Idempotent and cheap (only writes the tasks actually missing the field)."""
+    sid = _primary_solution_id(iid, meta)
+    if not sid:
+        return 0
+    healed = 0
+    _tasks = store.list_tasks(iid)
+    _by_id = {t.get("id"): t for t in _tasks if t.get("id")}
+    for t in _tasks:
+        if not str(t.get("solution_id") or "").strip():
+            # A CHILD follows its PARENT's solution — an auto-filed Sentry bug or a hand-made sub-task
+            # belongs to the work it hangs off, not to whatever happens to be the current primary.
+            _p = _by_id.get(str(t.get("parent_id") or "")) or {}
+            t["solution_id"] = str(_p.get("solution_id") or "").strip() or sid
+            # INFERRED, not observed. The attribution is a best guess (the task predates the field, so
+            # the only evidence is "the primary solution was current when it was made"). It is good
+            # enough to answer "is this solution already planned?" — which is all the duplicate guard
+            # needs — but it must NEVER authorize DELETING the task: on a legacy board that really did
+            # span two solutions, deselecting the primary would otherwise wipe the other solution's
+            # work too. remove_solution_tasks skips these.
+            t["solution_id_inferred"] = True
+            try:
+                store.persist_task(t)
+                healed += 1
+            except Exception as e:                                    # noqa: BLE001 — never break a read
+                print("[act] solution_id heal failed:", e)
+    return healed
+
+
 # a sub-bug is always Tech (the standing guard in act_update_task + store.new_task_doc). It may be moved
 # onto a tech / bug / custom-tag board, but never onto the Non-tech or Design engine flow.
 _SUBBUG_FORBIDDEN_TYPES = {"nontech", "design"}
@@ -1402,6 +1456,25 @@ def register(app):
                 "tasks": mine, "initiatives": inis}
 
     # ── cockpit + lifecycle ──────────────────────────────────────────────────────
+    # ── STATIC /api/act/* ROUTES MUST BE DECLARED BEFORE /api/act/{iid} ──────────────────────────
+    # Starlette matches routes in REGISTRATION order and `{iid}` swallows any single segment, so a
+    # static sibling declared later is unreachable: GET /api/act/triage was being handled by the
+    # cockpit endpoint as iid="triage" (→ no such initiative), which is why the bug-triage queue was
+    # always empty and the Gantt over-allocation badges never rendered. `/api/act/mine` was already
+    # placed above for exactly this reason; these two had drifted below it.
+    @app.get("/api/act/overallocation")
+    def act_overallocation():
+        """{uid: conflict_count} for everyone with ≥1 open task — drives the Gantt over-allocation badges."""
+        _require_act_perm()
+        return {"ok": True, "overallocation": calendar_sync.workspace_overallocation()}
+
+    @app.get("/api/act/triage")
+    def act_triage():
+        loose = [t for t in store.list_workspace_tasks()
+                 if t.get("kind") == "subbug" and not (t.get("parent_id") or "")
+                 and "canceled" not in (t.get("cross_flags") or [])]
+        return {"ok": True, "bugs": loose}
+
     @app.get("/api/act/{iid}")
     def act_cockpit(iid: str):
         # NEVER let a cockpit build error become a raw 500: a 500 ships without CORS headers, so the
@@ -1451,10 +1524,19 @@ def register(app):
     def act_launch(iid: str):
         _require_act_perm(); _verify_act_initiative(iid)
         tasks = store.list_tasks(iid)
-        open_t = [t for t in tasks if not (t.get("status") == "done" or "canceled" in (t.get("cross_flags") or []))]
-        open_bugs = [t for t in tasks if t.get("kind") == "subbug"
-                     and not (t.get("status") == "done" or "canceled" in (t.get("cross_flags") or []))]
-        if open_t or open_bugs:
+        # DONE-ness must be WORKFLOW-AWARE. This used to test `status == "done"` literally, while the
+        # board's own canShip test is wfDoneStates(workflow).has(status) — so on any workflow whose Done
+        # state is not the literal id "done" (every CUSTOM workflow from the Settings canvas, whose state
+        # ids are generated), the button ENABLED and the server then rejected with "not_complete". That
+        # split-brain is the reported "Ship it button is not working". engine._is_closed is the codebase's
+        # existing correct answer — it reads the `status_cat` band (todo|active|done) that new_task_doc,
+        # apply_transition and _reconcile_task_workflows all keep in sync exactly so done/running can be
+        # detected without knowing a custom workflow's arbitrary ids.
+        open_t = [t for t in tasks if not engine._is_closed(t)]
+        open_bugs = [t for t in open_t if t.get("kind") == "subbug"]
+        if open_t:
+            # `open_tasks` stays the count of everything still open (what the toast reports); bugs are
+            # broken out because an open bug is the one blocker the board surfaces separately.
             return {"ok": False, "error": "not_complete",
                     "open_tasks": len(open_t), "open_bugs": len(open_bugs)}
         store.set_initiative_stage(iid, "measure")
@@ -1485,6 +1567,9 @@ def register(app):
         # INCREMENTAL: only draft solutions that DON'T already have committed tasks — so ADDING a solution
         # shows just the NEW solution's plan to review, and the existing tasks are left untouched. When
         # every selected solution already has tasks, there's nothing new to draft (the board is complete).
+        # The heal first: an unattributed task would otherwise be invisible here and the SAME solution
+        # would be re-drafted and re-created (the duplicate-task bug).
+        _heal_task_solution_ids(iid)
         _committed_sol_ids = {str(t.get("solution_id") or "") for t in (store.list_tasks(iid) or []) if t.get("solution_id")}
         if _committed_sol_ids:
             sols = [s for s in sols if str(s.get("id") or "") not in _committed_sol_ids]   # may be [] → empty draft
@@ -1651,6 +1736,10 @@ def register(app):
             #  • a DESELECTED solution (had committed tasks, no longer selected) → remove ONLY its tasks.
             #  • a newly-selected solution (no committed tasks yet) → the Act draft below adds its tasks.
             #  • already-Act'd solutions that stay selected → their tasks are KEPT untouched.
+            # Heal first — an unattributed task contributes nothing to task_sol_ids, which made
+            # pending_sols = EVERY selected solution on any pre-existing board, so the wizard re-drafted
+            # and the PM created duplicates. See _heal_task_solution_ids.
+            _heal_task_solution_ids(iid)
             existing_tasks = store.list_tasks(iid) or []
             task_sol_ids = {str(t.get("solution_id") or "") for t in existing_tasks if t.get("solution_id")}
             removed_sol_ids = {s for s in task_sol_ids if s and s not in selected_ids}
@@ -1717,11 +1806,37 @@ def register(app):
         # official board, or a custom one SWAPPED in for it) and start on its initial state. They NEVER land on
         # a custom-tag (manual) board — that binding is impossible since the AI produces no custom-typed tasks.
         board_wfs = workflow_resolve.board_workflows(iid)
+        _sol_default = _primary_solution_id(iid, meta)
+        # parent lookup for the child-inherits-parent rule below (one query, not one per row)
+        _existing_by_id = {t.get("id"): t for t in (store.list_tasks(iid) or []) if t.get("id")}
         rows = []
         for r in (req.tasks or []):
             r = dict(r)
             if _reporter and not (isinstance(r.get("reporter"), dict) and r["reporter"].get("id")):
                 r["reporter"] = _reporter
+            # SOLUTION ATTRIBUTION at create. The AI draft stamps each row explicitly (act_draft); a
+            # hand-made task (New task / New bug) never carried one and landed with solution_id="" —
+            # invisible to the "which solutions are already planned?" test, which produced duplicates.
+            #   • A CHILD belongs to whatever its PARENT belongs to. Stamping a sub-task or an
+            #     auto-filed bug with the *primary* solution would mis-file it whenever the parent came
+            #     from a different solution — and `remove_solution_tasks` has no parent awareness, so a
+            #     later deselect would delete it (or orphan it behind a deleted parent).
+            #   • A top-level hand-made task gets the current primary as a DEFAULT, which is a guess,
+            #     not an observation — so it is marked `inferred` and is never auto-deletable. Only an
+            #     explicitly-stamped (AI-drafted) task may be removed with its solution.
+            if not str(r.get("solution_id") or "").strip():
+                _pid = str(r.get("parent_id") or "").strip()
+                _parent_sol = ""
+                if _pid:
+                    _p = _existing_by_id.get(_pid) or store.get_task(_pid) or {}
+                    _parent_sol = str(_p.get("solution_id") or "").strip()
+                    if _p.get("solution_id_inferred"):
+                        r["solution_id_inferred"] = True
+                if _parent_sol:
+                    r["solution_id"] = _parent_sol
+                elif _sol_default:
+                    r["solution_id"] = _sol_default
+                    r["solution_id_inferred"] = True      # a default, not an observation → undeletable
             for k in ("priority", "label", "version"):   # cascade mirror at create (read-only thereafter)
                 r[k] = meta.get(k)
             if not (r.get("workflow_id") or "").strip():
@@ -1929,12 +2044,6 @@ def register(app):
         computed CONFLICT (over-allocation) windows. The assigner overlay reads this before you assign."""
         _require_act_perm()
         return {"ok": True, **calendar_sync.person_availability(uid, frm or None, to or None)}
-
-    @app.get("/api/act/overallocation")
-    def act_overallocation():
-        """{uid: conflict_count} for everyone with ≥1 open task — drives the Gantt over-allocation badges."""
-        _require_act_perm()
-        return {"ok": True, "overallocation": calendar_sync.workspace_overallocation()}
 
     @app.post("/api/act/tasks/{tid}/mirror-event")
     def act_mirror_event(tid: str):
@@ -2341,13 +2450,6 @@ def register(app):
                 "meta": meta, "region_warning": availability.region_warning(person_ids) if tasks else ""}
 
     # ── triage (loose, unrouted bugs only) ────────────────────────────────────────
-    @app.get("/api/act/triage")
-    def act_triage():
-        loose = [t for t in store.list_workspace_tasks()
-                 if t.get("kind") == "subbug" and not (t.get("parent_id") or "")
-                 and "canceled" not in (t.get("cross_flags") or [])]
-        return {"ok": True, "bugs": loose}
-
     # ── incoming-data SEAM (session-auth; no automatic external producer yet) ─────
     @app.post("/api/act/hooks")
     def act_hook(req: HookIn):

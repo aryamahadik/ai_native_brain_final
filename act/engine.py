@@ -134,6 +134,21 @@ def transition(task, to, *, actor=None, auto=False, all_tasks=None, force=False,
                                "reason": f"{flows.wf_status_label(wf, frm)} → {flows.wf_status_label(wf, to)} "
                                          f"is not an allowed move on this workflow"}])
 
+    # A MANUAL move off the canceled state REOPENS the ticket. Nothing anywhere in act/ ever removed
+    # the 'canceled' cross-flag once set, so it was PERMANENT: TaskDrawer renders the Stage pill as
+    # `canceled ? 'Canceled' : stLabel(t.status)`, meaning every later stage pick transitioned the
+    # underlying status successfully while the Details panel still read "Canceled" — a literal,
+    # deterministic "the stage is not changing", and the rail's Reopen button was a visual no-op.
+    # It also kept engine._is_closed/isTaskClosed counting the ticket as closed, so a live task could
+    # be silently shipped past.
+    # Placed AFTER the legality check so a REJECTED move never hands back a task whose flag was
+    # stripped in memory but never persisted (apply_transition returns the unpersisted task on
+    # failure and act_transition ships it to the client as r.task). Gated on `not auto` so git /
+    # Sentry / ripple automation can never resurrect a ticket the PM deliberately canceled.
+    if not auto and "canceled" in (task.get("cross_flags") or []):
+        task["cross_flags"] = [f for f in task["cross_flags"] if f != "canceled"]
+        _log(task, "reopened", actor, auto)
+
     now = store._now()
     frm_role, to_role = flows.wf_role(wf, frm), flows.wf_role(wf, to)
     task["status"] = to
@@ -526,7 +541,11 @@ def recompute(iid):
             if ps:
                 t["earliest_start"] = ps
     scheduler.schedule(meta, tasks, busy)
-    store.persist_many(tasks)
+    # Write ONLY the scheduler's own fields onto a fresh read — persist_many() rewrote every task's
+    # WHOLE document from the pre-schedule snapshot above, silently reverting any edit that landed in
+    # between (see store.persist_schedule). It also skips unchanged tasks, so a steady-state recompute
+    # no longer rewrites the entire board on every single field edit.
+    store.persist_schedule(iid, tasks)
     # timebox warning — the PLANNED span exceeds the timebox (~2 weeks) → an amber build-time signal, distinct
     # from the computed RED (completion past target). Set before rollup so rollup reads the fresh flag.
     tb = dict(meta.get("timebox") or {})

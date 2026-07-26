@@ -41,6 +41,38 @@ import { Avatar } from '@/lib/avatars';
 // share level → the page's `collab` flag), NOT a per-user toggle.
 const COLLAB_AVAILABLE = process.env.NEXT_PUBLIC_PAGES_COLLAB === '1';
 
+/* ── CSS Custom Highlight API styling — injected at RUNTIME, deliberately not in a .css file ──────
+   `::highlight()` is standard CSS (it is how the Custom Highlight API is styled, and it is the whole
+   point of using that API here: highlighting a comment's passage without mutating the contentEditable).
+   But Turbopack's CSS parser REJECTS it outright —
+       ./components/pages/pageComments.css:279:28  Parsing CSS source code failed
+       'highlight' is not recognized as a valid pseudo-element.
+   — and a CSS parse error is FATAL, so it did not merely drop this one rule: it took the ENTIRE APP
+   down with an HTTP 500 on every route (verified against the running dev server), and would fail
+   `next build` the same way. Injecting the rules at runtime keeps the appearance byte-identical, is
+   gated by the very same `CSS.highlights` feature-detect the highlight code already relies on, and
+   can never break a build again. Browsers without the API simply never get these rules and fall back
+   to the `.pg-anchor-hl` block wash, exactly as before. */
+let _pgHlStylesInstalled = false;
+function installCommentHighlightStyles() {
+  if (_pgHlStylesInstalled || typeof document === 'undefined') return;
+  try {
+    if (!(window.CSS && CSS.highlights)) return;   // no API → the .pg-anchor-hl fallback covers it
+    _pgHlStylesInstalled = true;
+    const el = document.createElement('style');
+    el.setAttribute('data-atmos', 'pg-comment-highlight');
+    // Order matters and mirrors the original stylesheets: the pages.css base first (incl. its dark
+    // override), then the .pg-editor-pad rules that outranked it, then the color-mix upgrade.
+    el.textContent = [
+      '::highlight(pg-comment-hl){background-color:#ffe37a;color:inherit;}',
+      'html[data-theme="dark"] ::highlight(pg-comment-hl),:root[data-theme="dark"] ::highlight(pg-comment-hl){background-color:#6b5a1e;color:inherit;}',
+      '.pg-editor-pad ::highlight(pg-comment-hl){background-color:#f8e6a8;color:inherit;}',
+      '.pg-editor-pad ::highlight(pg-comment-hl){background-color:color-mix(in oklab, var(--canvas, var(--bg)), #f5c518 26%);color:inherit;}',
+    ].join('\n');
+    document.head.appendChild(el);
+  } catch { /* styling is cosmetic — never let it break the editor */ }
+}
+
 // Give page-level AI the actual document, not only paragraph blocks. A summary or
 // action-item extraction must see simple tables, inline databases, equations and
 // linked content too; otherwise its answer silently omits the page's most useful data.
@@ -1557,6 +1589,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const quote = stripMarks(anchor.quote || '').trim();
     // Prefer the CSS Custom Highlight API (no DOM mutation → never disturbs the contentEditable)
     if (quote && typeof window !== 'undefined' && window.CSS && CSS.highlights && typeof Highlight !== 'undefined') {
+      installCommentHighlightStyles();                       // idempotent; see the note at module scope
       const text = el.textContent || ''; const idx = text.indexOf(quote);
       if (idx >= 0) {
         try {

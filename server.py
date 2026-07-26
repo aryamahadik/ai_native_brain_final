@@ -7879,6 +7879,25 @@ def _reconcile_post_creation_decide_artifacts(it, iid, db=None):
 
 def _sol_envelope(cards, it):
     current = (it.get("current_solution_id") or "").strip()
+    # SELECTION IS RE-DERIVED FROM THE SOURCE OF TRUTH ON EVERY READ — never trusted from the card cache.
+    # `cards` may come straight out of the persisted `solutions` cache (_current_solution_cards serves it
+    # whenever solutions_v == _DEC_BUILD_VERSION), and that cache is a SNAPSHOT of derived flags. Cards
+    # written before `is_selected` existed simply have no such key, so
+    #     selected_ids = [c['id'] for c in cards if c.get('is_selected')]
+    # evaluated to [] FOREVER — while current_solution_id was correctly persisted the whole time. The PM
+    # ticked a solution, went to Act, came back, and every checkbox was clear: the reported "the selected
+    # solution is gone". VERIFIED on the live workspace: solutions_v=4 (== _DEC_BUILD_VERSION), all four
+    # cached cards missing `is_selected` entirely, current_solution_id='S1'.
+    # Recomputing here (rather than only bumping the cache version) also makes this self-healing for any
+    # future derived flag, and needs no cache migration.
+    _ids = {c.get("id") for c in cards if isinstance(c, dict)}
+    _selected = {str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in _ids}
+    if current in _ids:
+        _selected.add(current)          # a single-select pick IS a one-element selection
+    for c in cards:
+        if isinstance(c, dict):
+            c["is_selected"] = c.get("id") in _selected
+            c["is_current"] = bool(current) and c.get("id") == current
     selected_ids = [c.get("id") for c in cards if c.get("is_selected")]
     reviews = _post_creation_solution_reviews(cards, it)
     pending_by_sol = reviews.get("by_solution") or {}
@@ -17936,7 +17955,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
 
         # accumulate stages + the final result so the whole investigation can be persisted
         # to the thread (end-to-end memory: every stage's data + the cited case file).
-        stages, final_result, answer_ready_result = [], None, None
+        stages, final_result, answer_ready_result, metric_event = [], None, None, None
         _saved = {"done": False, "secs": None}
 
         def _persist_turn():
@@ -17944,6 +17963,14 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             mid-stream can no longer lose a finished answer (Phase 4). answer_ready is the
             fallback when `final` never arrived (e.g. killed during the viz stage)."""
             res = final_result if final_result is not None else answer_ready_result
+            # THE METRIC IS DERIVED AFTER answer_ready. investigate_all emits answer_ready and only
+            # THEN runs the tracking-metric sidecar, so the metric exists on `final` alone. When the
+            # run ends between the two (viz stage killed, deadline hit, the user stops after reading
+            # the answer, a disconnect), this fallback persisted a result with tracking_metric={} —
+            # so the initiative was created with NO metric and Measure showed "No tracking metric
+            # yet" even though the metric HAD been derived and streamed. Splice it back on.
+            if res is not None and metric_event and not res.get("tracking_metric"):
+                res = {**res, "tracking_metric": metric_event}
             if req.ephemeral:
                 # The chat (aichat) lane runs the investigation EPHEMERALLY — it persists its own chat
                 # turn but otherwise DROPS the structured result, which the 'Generate initiative' button
@@ -18039,6 +18066,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                     # Fill the EXTERNAL metric slot in-process (the subprocess can't see the scrape
                     # corpus). Mutates ev["metric"] in place → the live card + persistence carry it.
                     _enrich_external_metric({"tracking_metric": ev.get("metric")})
+                    metric_event = ev.get("metric") or metric_event
                 elif ev["type"] == "final":
                     final_result = ev.get("result") or {}
                     _enrich_external_metric(final_result)
@@ -18088,7 +18116,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                 # runner's remaining events and persists the finished answer to the thread, so
                 # reopening the chat shows it.
                 def _drain_and_persist():
-                    nonlocal final_result, answer_ready_result
+                    nonlocal final_result, answer_ready_result, metric_event
                     deadline = time.time() + float(os.environ.get("READ_DETACH_DRAIN_MAX_SEC", "900"))
                     try:
                         while time.time() < deadline:
@@ -18113,6 +18141,10 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                                 _upsert(ev)
                             elif ev.get("type") == "answer_ready":
                                 answer_ready_result = ev.get("result") or {}
+                            elif ev.get("type") == "metric_derived":
+                                # same splice as above — a disconnect mid-run drains through HERE, and
+                                # the metric always arrives after answer_ready.
+                                metric_event = ev.get("metric") or metric_event
                             elif ev.get("type") == "final":
                                 final_result = ev.get("result") or {}
                                 # detached thread — no request context; fail SAFE (never read another

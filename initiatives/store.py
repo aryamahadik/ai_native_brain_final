@@ -754,6 +754,13 @@ def _shape(r, detail=False, target=None):
         out["solutions_v"] = _int(r.get("solutions_v"))
         out["solutions_polish"] = r.get("solutions_polish") if isinstance(r.get("solutions_polish"), dict) else {}
         out["current_solution_id"] = r.get("current_solution_id") or ""
+        # The MULTI-SELECT set. set_selected_solutions() writes this column, but _shape never read it
+        # back — so every consumer of the shaped initiative (_build_initiative_solutions and
+        # _sol_envelope in server.py, which derive the Decide checkboxes and the Act hand-off) saw
+        # None and fell back to the single `current_solution_id`. That is why picking several
+        # solutions carried exactly ONE into Act, and why the extra ticks vanished on reload.
+        out["selected_solution_ids"] = ([str(x) for x in r.get("selected_solution_ids") if x]
+                                        if isinstance(r.get("selected_solution_ids"), list) else [])
         # compose Jira-style child ids scoped under the initiative: IN-1212-H1 / -S1 (reuse the local H{n}/S{n} ids)
         _hp = out.get("human_id") or ""
         if _hp:

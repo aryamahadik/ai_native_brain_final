@@ -31,6 +31,13 @@ from .store import (  # noqa: F401
     set_solutions,
     set_solutions_src,
     set_current_solution,
+    # The MULTI-SELECT writer. It was defined in .store but never re-exported here, so
+    # server.py's `initiatives.set_selected_solutions(iid, want)` in the /solutions/select-set
+    # endpoint raised AttributeError — swallowed by that endpoint's blanket `except Exception:
+    # return _err(e)`. The PM's solution set therefore NEVER persisted: the checkboxes cleared on
+    # every reload ("the selected solution is gone") and Act only ever saw the single
+    # current_solution_id ("only one solution goes to Act").
+    set_selected_solutions,
     remove_solution,
     dismiss_solution_signal,
     add_solution,

@@ -27,8 +27,34 @@ def _count_recipe(recipe, window):
     if not (integ and values):
         return None
     flt = {"integrations": [integ]}
+    # STREAM SCOPE. The menu the baseline was counted from is scoped per (integration, streams) —
+    # _scope_and_menu carries `streams` precisely so a metric is not computed over "every record the
+    # connector ever wrote". Replaying integration-wide would count a different population than the
+    # baseline, making every delta_from_baseline a scope artefact rather than a real movement.
+    if recipe.get("streams"):
+        flt["streams"] = [str(s) for s in recipe["streams"]]
     if window and window[0] and window[1]:
         flt["time_from"], flt["time_to"] = window[0], window[1]
+
+    # RECORD-VOLUME metrics (metric.py::_volume_fallback_metric) count ROWS, not event values, so they
+    # must replay through evidence_tools.count. Sending them through classify_events below would count
+    # a completely different population — and before this branch existed they failed the
+    # `integ and values` guard outright, so a locked volume metric could never take a single reading.
+    if (recipe.get("method") or "") == "count":
+        cflt = {**flt, "integrations": [str(x) for x in (recipe.get("integrations") or [integ]) if x]}
+        if recipe.get("text"):
+            cflt["text"] = recipe["text"]
+        try:
+            c = et.count(cflt) or {}
+        except Exception as e:                                   # noqa: BLE001
+            print("[measure_recompute] volume count failed:", str(e)[:120])
+            return None
+        n = c.get("value")                                        # count() returns it under "value"
+        if not isinstance(n, int):
+            return None
+        return {"count": n, "dim": "record", "integration": integ, "values": values,
+                "capped": bool((c.get("recipe") or {}).get("capped")),
+                "matched": {(values[0] if values else "record"): n}}
     # FAITHFUL to the derivation (brain/read/metric.py::_count_from_menu): classify_events resolves the
     # REAL field key + counts each value; we sum the stored values. A plain breakdown-by-canonical-dim
     # MISSES the real nested field key (§0h/§0af) — for a status-dim metric (stripe succeeded/failed) it

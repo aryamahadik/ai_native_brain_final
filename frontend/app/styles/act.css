@@ -14,6 +14,10 @@
 
 .actx{ display:flex; flex-direction:column; width:100%; min-height:0; }
 .actx-body{ flex:1; min-height:0; overflow:auto; padding:14px 22px 26px; }
+/* The "a newly-selected solution still needs its plan" review panel. BuildWizard renders null when
+   there is nothing left to draft (hideWhenEmpty), and a wrapper with no child nodes is `:empty` — so
+   the card collapses instead of painting a blank padded box above the board. */
+.actx-review:empty{ display:none; }
 .main.act-fill .tkt{ overflow:auto; padding:10px 22px 44px; }
 
 /* ============================ HEAD ============================ */

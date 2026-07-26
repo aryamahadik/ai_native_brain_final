@@ -15,8 +15,14 @@
 //   DatePicker/PersonCard (later units) each render through this one host.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Icon from './Icon';
 
 const AtmosCtx = createContext(null);
+
+// toast kind → tone modifier + leading glyph (mirrors components/NotifyHost.js so both
+// toast hosts look identical; an unknown kind falls back to the neutral accent tone).
+const _TOAST_TONE = { success: ' toast--success', error: ' toast--error', danger: ' toast--error', warn: ' toast--warn' };
+const _TOAST_ICON = { success: 'check', error: 'alertTriangle', danger: 'alertTriangle', warn: 'alertTriangle' };
 
 export function useAtmos() {
   const ctx = useContext(AtmosCtx);
@@ -133,10 +139,14 @@ export function AtmosProvider({ children, density: densityProp = 1 }) {
             ))}
             {toasts.length > 0 && (
               <div className="toast-wrap" style={{ zoom: density }}>
+                {/* Same toast recipe as the app-level NotifyHost (bottom-right, tinted round
+                    icon instead of the old left tone bar) so the two hosts are visually identical. */}
                 {toasts.map((t) => (
-                  <div key={t.id} className="toast">
-                    <span className={`dot dot--${t.kind}`} />
-                    <span>{t.msg}</span>
+                  <div key={t.id} className={`toast${_TOAST_TONE[t.kind] || ''}`}>
+                    <span className="toast__ico" aria-hidden="true">
+                      <Icon name={_TOAST_ICON[t.kind] || 'info'} size={13} />
+                    </span>
+                    <span className="toast__msg">{t.msg}</span>
                   </div>
                 ))}
               </div>

@@ -273,14 +273,12 @@
    deselected or the panel closes (PageEditor `highlightAnchor` / `clearAnchorHighlight`).
 
    Primary path = the CSS Custom Highlight API (no DOM mutation → never disturbs the contentEditable).
-   These rules are scoped under `.pg-editor-pad` so they OUTRANK the plainer base rule in pages.css
-   regardless of stylesheet order. The flat hex is declared first as the fallback: a browser without
-   `color-mix()` drops the second declaration and still gets a readable yellow. */
-.pg-editor-pad ::highlight(pg-comment-hl) { background-color: #f8e6a8; color: inherit; }
-.pg-editor-pad ::highlight(pg-comment-hl) {
-  background-color: color-mix(in oklab, var(--canvas, var(--bg)), #f5c518 26%);
-  color: inherit;
-}
+
+   ITS `::highlight()` RULES NOW LIVE IN JS — see installCommentHighlightStyles() in PageEditor.js.
+   Turbopack's CSS parser rejects `::highlight()` ("'highlight' is not recognized as a valid
+   pseudo-element"), and a CSS parse error is fatal, so keeping them here 500'd the WHOLE APP on every
+   route and would break `next build` too. They are injected at runtime instead, in the same order and
+   with the same declarations, gated on CSS.highlights being available. */
 
 /* fallback when the quote can't be located in the DOM (or the API is missing): wash the whole block.
    A steady tint, NOT the old timed flash — the highlight has to persist while the comment is open. */

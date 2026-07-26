@@ -27,7 +27,11 @@ function AutoText({ value, onChange, single, ...rest }) {
   );
 }
 
-export default function BuildWizard({ iid, solution, onCreated }) {
+// `hideWhenEmpty` — used by the plan_status==='reviewing' review panel that sits ABOVE an existing
+// board. On the empty-board path an empty draft still wants its "add tasks by hand" surface, but as a
+// banner over a populated board a 0-task wizard is just a stuck, meaningless panel (act_draft returns
+// [] once every selected solution already has committed tasks), so it renders nothing instead.
+export default function BuildWizard({ iid, solution, onCreated, hideWhenEmpty = false }) {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);   // SYNC guard — `busy` state lags a render, so a fast 2nd click double-created the whole task set
@@ -54,19 +58,25 @@ export default function BuildWizard({ iid, solution, onCreated }) {
     if (!clean.length) { toast('Add at least one task.'); return; }
     busyRef.current = true;
     setBusy(true);
-    try {
-      // Codebase is OPTIONAL now (a tech task creates fine without a repo — analysis just won't run).
-      // So this is a soft, non-blocking heads-up, never a hard stop.
-      if (clean.some((r) => r.flow === 'tech')) {
-        try {
-          const ready = await api.codebaseReadiness();
+    // Codebase is OPTIONAL (a tech task creates fine without a repo — code analysis just doesn't run),
+    // so this is an informational heads-up and must NOT sit in FRONT of the create. It used to be a hard
+    // `return` — the first click only raised a toast and opened Settings, creating nothing, which is
+    // exactly why the button needed a second and third press. Now it is fire-and-forget: the create
+    // starts on the very first click and this note arrives whenever it arrives.
+    if (clean.some((r) => r.flow === 'tech')) {
+      api.codebaseReadiness()
+        .then((ready) => {
           if (!ready?.repo) toast('No codebase connected — technical tasks are created without code analysis.', { type: 'warn' });
-        } catch { /* non-blocking */ }
-      }
+        })
+        .catch(() => { /* never block or fail the create */ });
+    }
+    try {
       const r = await api.createTasks(iid, clean);
-      onCreated(r.tasks || []);   // navigates/reloads → this component unmounts, so no busy-reset needed on success
+      // The parent applies this list synchronously, so this component unmounts on the same tick —
+      // there is no window in which a second click could fire.
+      onCreated(r.tasks || []);
     } catch (e) {
-      toast(e.message);
+      toast(e.message || 'Could not create the tasks.');
       busyRef.current = false;
       setBusy(false);
     }
@@ -95,6 +105,8 @@ export default function BuildWizard({ iid, solution, onCreated }) {
       </div>
     );
   }
+
+  if (hideWhenEmpty && rows.length === 0) return null;
 
   const named = rows.filter((r) => (r.title || '').trim());
   const n = named.length;
@@ -163,8 +175,11 @@ export default function BuildWizard({ iid, solution, onCreated }) {
               {techN} technical task{techN === 1 ? '' : 's'} will analyse the approved workspace codebase
             </span>
           )}
-          <Button variant="accent" pill iconRight="arrowR" disabled={busy} onClick={create}>
-            {busy ? 'Creating…' : `Create ${n} task${n === 1 ? '' : 's'}`}
+          <Button variant="accent" pill iconRight={busy ? undefined : 'arrowR'} disabled={busy} onClick={create}
+            aria-busy={busy || undefined}>
+            {busy
+              ? <><Icon name="refresh" size={13} className="spin" /> Creating {n} task{n === 1 ? '' : 's'}…</>
+              : `Create ${n} task${n === 1 ? '' : 's'}`}
           </Button>
         </div>
       </div>

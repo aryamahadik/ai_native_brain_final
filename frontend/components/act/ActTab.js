@@ -1,6 +1,11 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
-import { updateInitiative } from '@/lib/initiativesApi';
+// getInitiative, NOT updateInitiative: the POST route with an empty patch short-circuits to
+// _shape(detail=False) — the LEAN row. That shape has no `is_owner`, so `canEdit` flipped false and the
+// New task / New bug / SHIP IT block unmounted itself; it also drops clusters/hypotheses/solutions/report
+// and tracking_metric.metric_set, blanking Identify/Validate/Decide and stripping Measure's supporting +
+// external metric slots. GET /api/initiatives/{iid} returns the FULL detail shape plus is_owner/is_admin.
+import { getInitiative } from '@/lib/initiativesApi';
 import { Ic } from './icons';
 import api from '@/lib/actApi';
 import BuildWizard from './BuildWizard';
@@ -49,7 +54,7 @@ const ITEM_LABEL = { task: 'Tasks', subtask: 'Sub-tasks', bug: 'Bugs', all: 'Eve
    matches. No non-tech board (a product that dropped that tag) → the most-tickets pick. */
 const isNonTech = (w) => ((w.type || '').toLowerCase() === 'nontech' || (w.tag || '').toLowerCase() === 'nontech');
 
-export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, canEdit = true, search = '' }) {
+export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, onShipped, canEdit = true, search = '' }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
@@ -84,12 +89,52 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   const mounted = useRef(true);
   const openedTaskRef = useRef(null);            // deep-link: open a specific task's drawer once (My tasks → Act)
 
+  /* READ ORDERING. The board polls the cockpit every 8s AND refetches after every write, so a poll
+     that STARTED before a move can resolve AFTER it and setCock() the pre-move state — the card
+     visibly snaps back to its old column and the move looks like it failed. A monotonic ticket makes
+     the newest read the only one allowed to land, and `invalidateReads()` (called at the top of every
+     mutation) retires the reads already in flight. */
+  const loadSeq = useRef(0);
+  const invalidateReads = useCallback(() => { loadSeq.current += 1; }, []);
+  // `load` is a useCallback keyed only on iid, so it must read the CURRENT cockpit through a ref
+  // rather than closing over a stale `cock`.
+  const cockRef = useRef(null);
   const load = useCallback(async () => {
-    try { const c = await api.getCockpit(iid); if (mounted.current) setCock(c); }
-    catch (e) { if (mounted.current) setErr(e.message); }
+    const seq = (loadSeq.current += 1);
+    try {
+      const c = await api.getCockpit(iid);
+      if (!mounted.current || seq !== loadSeq.current) return;
+      // Only a WELL-FORMED cockpit may replace the board. A transient build failure serialises as
+      // null / {ok:false} / an error envelope, and storing that as the cockpit state dropped the whole
+      // tab back to the "Act hasn't started" Launcher (it renders whenever `started` is falsy) —
+      // making a momentary blip look like the board had been wiped.
+      if (!c || c.ok === false || !Object.prototype.hasOwnProperty.call(c, 'started')) {
+        if (!cockRef.current) setErr((c && c.error) || 'Could not load Act');
+        return;                                   // already have a good board → just keep showing it
+      }
+      setErr('');                                  // a good read CLEARS a previous failure
+      setCock(c);
+    } catch (e) {
+      if (!mounted.current || seq !== loadSeq.current) return;
+      // A poll that fails while a good board is on screen must NOT replace it — `err` was never
+      // cleared, so one blip (the dev-server reload race, a dropped request) permanently swapped the
+      // entire Act tab for an error card until a full remount.
+      if (!cockRef.current) setErr(e.message);
+    }
   }, [iid]);
 
-  useEffect(() => { mounted.current = true; load(); return () => { mounted.current = false; }; }, [load]);
+  useEffect(() => {
+    mounted.current = true;
+    // A DIFFERENT initiative is a different board: drop the previous one first. Otherwise cockRef
+    // still holds the old initiative's cockpit, and load()'s "I already have a good board, don't
+    // clobber it" guard would suppress a genuine failure on the NEW one — showing the previous
+    // initiative's tasks as if they belonged to this one.
+    cockRef.current = null;
+    setCock(null);
+    setErr('');
+    load();
+    return () => { mounted.current = false; };
+  }, [load]);   // `load` is keyed on iid, so this re-runs exactly when the initiative changes
   // LIVE: poll the cockpit so a teammate assigning a task or moving it to the next stage shows up
   // (unless a task drawer is open — don't yank it out from under an edit).
   useEffect(() => {
@@ -136,6 +181,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     return () => m && m.classList.remove('act-fill');
   }, [cock?.started, cock?.tasks?.length]);
 
+  cockRef.current = cock;                 // keep `load`'s stale-closure-free view of the board current
   const tasks = cock?.tasks || [];
   useEffect(() => { if (cock) liveIds.current = new Set(tasks.map((t) => t.id)); }, [cock, tasks]);
   // the initiative's governing WORKFLOWS (product's active set, or the built-in flows). The board columns,
@@ -171,6 +217,17 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     const bugs = tasks.filter((t) => isBug(t) && !isTaskClosed(t, wfBy, workflows)).length;
     return { total, done, progress, review, bugs, pct: total ? Math.round((done / total) * 100) : 0 };
   }, [tasks, wfBy, workflows]);
+
+  /* SHIP GATE — must mirror act_launch EXACTLY or the button lies. The KPI counts above are
+     deliberately board-level (top-level tickets only), but the server refuses to ship while ANY task
+     is open — sub-tasks and sub-bugs included. Counting only top-level here is what let the button
+     enable and then fail with "Finish all tasks first", i.e. the reported "Ship it isn't working".
+     isTaskClosed is workflow-aware (a custom Done state) and treats canceled as closed, matching the
+     server's engine._is_closed. */
+  const openAll = useMemo(
+    () => tasks.filter((t) => !isTaskClosed(t, wfBy, workflows)),
+    [tasks, wfBy, workflows],
+  );
 
   // metric predicates (reference ACT_METRICS).
   const metricTest = {
@@ -225,12 +282,26 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   if (!cock.started) return <Launcher iid={iid} cock={cock} onStarted={async () => {
     await load();
-    try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
+    try { const it = await getInitiative(iid); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
   }} canEdit={canEdit} />;
   if (tasks.length === 0) {
     return (
       <div className="card card--pad">
-        <BuildWizard iid={iid} solution={cock.solution} onCreated={() => { setView('plan'); load(); }} />
+        {/* The wizard is rendered ONLY while tasks.length === 0, so it must stop rendering the instant
+            the create succeeds. It used to just call load() and wait for the refetch — leaving the
+            wizard on screen (button stuck on "Creating…") for a whole round-trip, and if that refetch
+            came back stale the wizard stayed indefinitely, so the PM clicked again and created the WHOLE
+            SET a second time. act_create_tasks already returns the authoritative task list, so apply it
+            synchronously: the wizard unmounts on the same tick and a second click is impossible. */}
+        <BuildWizard iid={iid} solution={cock.solution} onCreated={(created) => {
+          if (Array.isArray(created) && created.length && mounted.current) {
+            // plan_status is flipped to 'scheduled' server-side by act_create_tasks; mirror it here so
+            // the board doesn't flash the plan_status==='reviewing' review panel for one round-trip.
+            setCock((c) => (c ? { ...c, tasks: created, meta: { ...(c.meta || {}), plan_status: 'scheduled' } } : c));
+          }
+          setView('plan');
+          load();
+        }} />
       </div>
     );
   }
@@ -241,41 +312,64 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
     setShipping(true);
     try {
       const r = await api.launchAct(iid);
-      if (!r.ok) { toast(`Finish all tasks first (${r.open_tasks} open · ${r.open_bugs} bugs).`); setShipping(false); return; }
-      toast('Shipped — moved to Measure.');
-      // advance the shared initiative (stage → measure) so the phase nav + table update immediately,
-      // then reload the cockpit. onInitiativeUpdated bubbles the fresh stage to the whole shell.
-      try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* */ }
-      load();
+      if (!r.ok) {
+        // The gate mirrors this exactly (see canShip/shipWhy), so this is now a genuine race — someone
+        // re-opened a task while we were shipping. Say what is actually blocking, and re-sync the board.
+        toast(r.open_tasks
+          ? `${r.open_tasks} task${r.open_tasks === 1 ? '' : 's'} still open${r.open_bugs ? ` (incl. ${r.open_bugs} bug${r.open_bugs === 1 ? '' : 's'})` : ''} — finish them to ship.`
+          : (r.error || 'Could not ship this initiative.'));
+        await load();
+        return;
+      }
+      toast('Shipped — now tracking in Measure.', { kind: 'accent' });
+      // Advance the SHARED initiative (stage → measure) so the phase ladder, the portfolio table and the
+      // Measure pane all see it immediately instead of waiting for a navigation round-trip.
+      try { const it = await getInitiative(iid); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
+      await load();
+      onShipped && onShipped();
     } catch (e) { toast(e.message); }
     finally { if (mounted.current) setShipping(false); }
   };
   // `force` = the board asked for a DIRECT move (dropping on Done) — the server skips the legality
   // check but keeps its real guards (open child bug, cancel). No confirmation dialog either way.
   const transition = async (tid, to, force = false) => {
-    // OPTIMISTIC — move the card to the target column INSTANTLY so a drag-drop lands immediately instead
-    // of snapping back and waiting for the refetch (the "drag-drop / stage change is delayed" bug).
+    const prev = tasks.find((x) => x.id === tid);
+    if (!prev || prev.status === to) return;          // nothing to do — don't churn the board
+    invalidateReads();                                 // retire any poll already in flight (see load)
+    // OPTIMISTIC — move the card to the target column on the SAME tick as the drop, so the drag lands
+    // where the user let go instead of snapping back until a refetch returns.
     if (mounted.current) setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === tid ? { ...x, status: to } : x)) } : c));
     try {
       const r = await api.transitionTask(tid, to, force);
+      if (!mounted.current) return;
       if (!r.ok) {
         toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed');
         load();   // rejected → reload the truth (reverts the optimistic move)
-      } else {
-        // reconcile with the server's authoritative task (status + any derived fields)
-        if (r.task && mounted.current) setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === tid ? r.task : x)) } : c));
-        // A final closed task can advance Act → Measure on the server. Refresh the shared initiative
-        // immediately so the header/sidebar/table phase bars do not wait for a navigation round-trip.
-        try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
-        load();
+        return;
       }
+      // reconcile with the server's authoritative task (status, status_cat + any derived fields)
+      if (r.task) setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === tid ? r.task : x)) } : c));
+      load();
+      // A final closed task can advance Act → Measure on the server. Refresh the shared initiative so the
+      // header/sidebar/table phase bars stay live — but do NOT await it: it used to sit in front of
+      // load(), adding a second serial round-trip to every card move.
+      void getInitiative(iid).then((it) => onInitiativeUpdated && onInitiativeUpdated(it)).catch(() => {});
     }
     catch (e) { toast(e.message); load(); }
   };
   // "New task" / "New bug" open the reference CreateTaskModal (Task/Bug picker + full form).
   const newTask = (kind) => setCreate(kind === 'bug' ? 'bug' : 'task');
 
-  const canShip = c.bugs === 0 && c.done === c.total && c.total > 0;
+  const canShip = tasks.length > 0 && openAll.length === 0;
+  // Why the button is disabled, in words — a disabled control fires no onClick, so without this the
+  // user clicks and NOTHING happens anywhere, which reads as broken rather than as "not ready yet".
+  const shipWhy = canShip
+    ? 'Ship this initiative — moves it to Measure'
+    : tasks.length === 0
+      ? 'Add some tasks first'
+      : `${openAll.length} task${openAll.length === 1 ? '' : 's'} still open`
+        + (openAll.some(isBug) ? ` (incl. ${openAll.filter(isBug).length} bug${openAll.filter(isBug).length === 1 ? '' : 's'})` : '')
+        + ' — finish them to ship';
 
   // (The four per-filter dropdown menus — boardMenu/typeMenu/priMenu/metricMenu — were removed
   //  2026-07-22: every filter now lives in the single SectionFilter in the toolbar below.)
@@ -291,13 +385,24 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
       onChanged={(closed, updated) => {
         // REALTIME: patch the changed task into the board straight away (from the update's own response)
         // so a config edit shows without waiting on the refetch — then load() reconciles the full cockpit.
+        // The drawer renders straight from this `task` PROP, so this echo is what actually repaints the
+        // Stage row; without it the new stage only appeared after some LATER refetch happened to land,
+        // which is why editing the Due date seemed to be what "applied" a stage change made earlier.
+        const prev = updated && updated.id ? tasks.find((x) => x.id === updated.id) : null;
+        // Only a STATUS / cancel change can move the initiative's phase (a final task closing advances
+        // Act → Measure). An ordinary config edit (labels, estimate, due, assignee) cannot — firing
+        // refreshing the initiative on those was a third pointless round-trip on every single field edit.
+        const phaseMayChange = !!closed || !updated || !prev
+          || prev.status !== updated.status
+          || (prev.cross_flags || []).join() !== (updated.cross_flags || []).join();
         if (updated && updated.id && mounted.current) {
           setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === updated.id ? updated : x)) } : c));
         }
         if (closed) closeTask();
         load();
-        // Drawer transitions may be the final task too; keep phase state in the initiative shell live.
-        void updateInitiative(iid, {}).then((it) => onInitiativeUpdated && onInitiativeUpdated(it)).catch(() => {});
+        if (phaseMayChange) {
+          void getInitiative(iid).then((it) => onInitiativeUpdated && onInitiativeUpdated(it)).catch(() => {});
+        }
       }} />
   );
 
@@ -406,15 +511,47 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
                 <Button size="sm" variant="ghost" onClick={() => newTask('task')}>
                   <Icon name="plus" size={13} />New task
                 </Button>
-                <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip || shipping} onClick={launch}
-                  title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
-                  <Icon name={shipping ? 'refresh' : 'rocket'} size={13} className={shipping ? 'spin' : undefined} />{shipping ? 'Shipping…' : 'Ship it'}
-                </Button>
+                {/* The title lives on a NON-disabled wrapper. `.btn[disabled]` sets pointer-events:none
+                    (app/styles/atmosphor.css), which takes the button out of hit-testing entirely — so a
+                    title ON the button can never produce a tooltip. The result was a faded control that
+                    ignored every click and never said why, which is precisely how "the Ship it button is
+                    not working" gets reported. The span IS hit-testable, so the reason actually shows. */}
+                <span style={{ display: 'inline-flex' }} title={shipWhy}>
+                  <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip || shipping} onClick={launch}>
+                    <Icon name={shipping ? 'refresh' : 'rocket'} size={13} className={shipping ? 'spin' : undefined} />{shipping ? 'Shipping…' : 'Ship it'}
+                  </Button>
+                </span>
               </>
             )}
           </div>
         </div>
       </div>
+
+      {/* A solution added to an ALREADY-POPULATED board still needs its plan reviewed. act_move_to_act
+          sets plan_status='reviewing' exactly when a selected solution has no committed tasks, and
+          act_draft returns ONLY those pending solutions — so this shows just the NEW solution's plan.
+          Nothing in the frontend read `plan_status === 'reviewing'` before (the wizard's only render
+          site was the tasks.length === 0 early-return), so adding a second solution to a board that
+          already had tasks silently never produced a plan: Decide toasted "Moved to Act — planning 1
+          solution", the tab switched, and the same old board appeared. That is the "it only works the
+          first time" report. It renders ABOVE the board, never instead of it — gating the empty-board
+          early return on plan_status would hide the existing tasks, New task / New bug / Ship it and
+          the drawer, and BuildWizard has no cancel path out. Committing the draft flips plan_status to
+          'scheduled', so the panel clears on the next load.
+          `actx-review` collapses via CSS `:empty` — BuildWizard returns null once there is nothing
+          left to draft (hideWhenEmpty), and without that the wrapper would paint an empty padded
+          card above the board. */}
+      {cock.meta?.plan_status === 'reviewing' && (
+        <div className="card card--pad actx-review" style={{ marginBottom: 12 }}>
+          <BuildWizard iid={iid} solution={cock.solution} hideWhenEmpty onCreated={(created) => {
+            if (Array.isArray(created) && created.length && mounted.current) {
+              setCock((c2) => (c2 ? { ...c2, tasks: created, meta: { ...(c2.meta || {}), plan_status: 'scheduled' } } : c2));
+            }
+            setView('plan');
+            load();
+          }} />
+        </div>
+      )}
 
       <div className="actx-body">
         {view === 'plan'

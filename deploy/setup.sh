@@ -51,9 +51,21 @@ export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 chmod -R a+rX /opt/ms-playwright 2>/dev/null || true
 
 # ── 2. Frontends ─────────────────────────────────────────────────────────────
-echo "▸ Building product app (frontend/)…";      ( cd frontend        && npm install && npm run build )
-echo "▸ Building marketing site (vernais_website/)…"; ( cd vernais_website && npm install && npm run build )
-echo "▸ Building admin portal (admin-portal/)…";  ( cd admin-portal    && npm install && npm run build )
+# PRODUCTION URLs MUST BE SET AT BUILD TIME. Next inlines every NEXT_PUBLIC_* at build (and Vite
+# every VITE_*), so a bare `npm run build` here bakes in the LOCALHOST fallbacks that lib/*.js
+# declare (`process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000'`). The deployed bundle then
+# points every API call — Act, Decide, Measure, chat, everything — at the VISITOR's own machine, so
+# the whole app is dead in production while working perfectly in dev. deploy.sh has always passed
+# these; setup.sh (the FIRST-time build, i.e. the one that produces the very first production
+# bundle) did not. Same defaults as deploy.sh; override by exporting before running.
+APP_URL="${APP_URL:-https://app.vernais.com}"     # the Next product host
+SITE_URL="${SITE_URL:-https://vernais.com}"       # the marketing site host
+echo "▸ Building product app (frontend/)…  NEXT_PUBLIC_API_BASE=$APP_URL"
+( cd frontend        && npm install && NEXT_PUBLIC_API_BASE="$APP_URL" npm run build )
+echo "▸ Building marketing site (vernais_website/)…"
+( cd vernais_website && npm install && VITE_API_BASE="$SITE_URL" VITE_PRODUCT_URL="$APP_URL/" npm run build )
+echo "▸ Building admin portal (admin-portal/)…"
+( cd admin-portal    && npm install && npm run build )
 
 # ── 3. systemd units (rendered for THIS repo path/user) ──────────────────────
 render() {  # $1 template → $2 dest

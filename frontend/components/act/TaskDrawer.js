@@ -647,7 +647,10 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
                 ticket could not be cancelled from its own page. Gate on the real condition instead. */}
             {canceled ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
-                onClick={() => move(ladder[0])}>Reopen</button>
+                /* force=true: a ticket canceled from a LATE stage has no legal arrow back to the first
+                   state, so an unforced Reopen was rejected as illegal and did nothing. Reopening is an
+                   explicit human decision, exactly like dropping a card on Done. */
+                onClick={() => move(ladder[0], true)}>Reopen</button>
             ) : !done ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
                 onClick={() => move('canceled')}>Cancel task</button>

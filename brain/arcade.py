@@ -55,6 +55,23 @@ _TRANSIENT_CONFLICT = re.compile(
 # A 4xx that is NOT in this set (e.g. 400 bad SQL) must still fail loudly and immediately.
 _RETRYABLE_STATUS = frozenset({409, 429, 500, 502, 503, 504})
 
+# PERMANENT failures that ArcadeDB reports as HTTP 500. Retrying these is pure waste: the answer
+# cannot change, and the full backoff ladder (_CONFLICT_RETRIES=6, capped full-jitter) turns an
+# instant, deterministic error into SECONDS of dead time on the request path.
+# MEASURED: a single query against a DB missing the type returned
+#   "HTTP 500 — Error on transaction commit: Type with name 'initiatives' was not found"
+# in ~4ms, then slept 5 times ≈ 6.0s before finally raising — burned on EVERY Act cockpit load.
+# Deliberately narrow (schema-shape + SQL-parse errors only), and _TRANSIENT_CONFLICT is always
+# consulted FIRST, so every existing retry behaviour is preserved bit-for-bit.
+_PERMANENT_ERROR = re.compile(
+    r"was not found"                      # "Type with name 'x' was not found" / property not found
+    r"|not found in the schema"
+    r"|mismatched input"                  # SQL parse (the reserved-word/multi-SET traps)
+    r"|no viable alternative"
+    r"|error parsing query"
+    r"|unknown (?:type|property|function|class)",
+    re.IGNORECASE)
+
 _CONFLICT_RETRIES = int(os.environ.get("ARCADE_CONFLICT_RETRIES", "6"))
 # -1 = unbounded. See the long note in _post() — ArcadeDB silently caps HTTP query results at
 # 20,000 rows unless the request body says otherwise.
@@ -169,7 +186,12 @@ def _post(kind, sql, params=None, language="sql", db=None, row_limit=None):
             # the HTTP status OR the message text (ArcadeDB returns its page-conflict as a 503 whose
             # body literally says "Please retry the operation"). Retrying an ATOMIC sqlscript that
             # failed is safe — nothing was applied, so it can never double-apply.
-            if (r.status_code in _RETRYABLE_STATUS or _TRANSIENT_CONFLICT.search(detail)) \
+            # Transient wins outright (unchanged). Otherwise a retryable STATUS still retries —
+            # unless the body proves the failure is permanent (missing type/property, bad SQL),
+            # where the retry ladder only adds seconds of latency to a certain failure.
+            _transient = bool(_TRANSIENT_CONFLICT.search(detail))
+            _permanent = (not _transient) and bool(_PERMANENT_ERROR.search(detail))
+            if (_transient or (r.status_code in _RETRYABLE_STATUS and not _permanent)) \
                     and attempt < attempts - 1:
                 last_exc = ArcadeError(f"HTTP {r.status_code} — {detail[:200]}")
                 time.sleep(_backoff(attempt))

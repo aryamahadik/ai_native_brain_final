@@ -82,7 +82,27 @@ function targetsApiOrigin(url) {
 //     stream, an AbortController turn, or an auth'd one-off must never be shared.
 //   • The entry is dropped the moment the request settles: this collapses a BURST, it is not a
 //     cache — a later fetch of the same URL still hits the server and sees fresh data.
+//
+// ── READ-AFTER-WRITE CORRECTNESS (the bug this dedupe originally introduced) ────────────────────
+// Sharing an in-flight GET is only sound while nothing has CHANGED on the server. The app's whole
+// mutate-then-refetch idiom is `await api.doThing(); load();` — and if a GET issued BEFORE the
+// mutation is still in flight, the refetch would join it and receive the PRE-MUTATION body. The UI
+// then renders stale data and the write looks like it silently failed.
+// This was not theoretical: GET /api/act/{iid} measured ~5.0s (see act/workflow_resolve.py), and the
+// Act board polls it every 8s — so a poll was in flight ~62% of the time, and a drag-drop / stage
+// change had a ~62% chance of being answered with the state from BEFORE the move. That is exactly
+// the reported "the stage doesn't change", "drag and drop does nothing", and "it only updates when I
+// edit some other field" (a later refetch happened to land in the gap).
+// FIX: a monotonic MUTATION EPOCH, bumped when a non-GET starts AND when it settles, is part of the
+// dedupe key. A GET issued after any mutation therefore can never share an older request. Two GETs
+// with no mutation between them still collapse, which is the whole point of the dedupe.
 const _inflight = new Map();
+let _epoch = 0;
+
+function _isMutation(input, init) {
+  const method = ((init && init.method) || (input instanceof Request ? input.method : 'GET') || 'GET').toUpperCase();
+  return method !== 'GET' && method !== 'HEAD';
+}
 
 function _dedupeKey(input, init) {
   if (init && (init.signal || init.body || init.headers || init.cache)) return null;
@@ -90,7 +110,7 @@ function _dedupeKey(input, init) {
   if (method !== 'GET') return null;
   if (input instanceof Request) return null;           // opaque; don't touch
   const url = urlOf(input);
-  return targetsApiOrigin(url) ? url : null;
+  return targetsApiOrigin(url) ? `${_epoch} ${url}` : null;
 }
 
 if (typeof window !== 'undefined' && !window.__atmosFetchPatched) {
@@ -101,6 +121,17 @@ if (typeof window !== 'undefined' && !window.__atmosFetchPatched) {
     const targetsApi = targetsApiOrigin(url);
     if (targetsApi && (!init || init.credentials === undefined)) {
       init = { ...(init || {}), credentials: 'include' };
+    }
+    // A write invalidates every in-flight read: bump the epoch now (so a GET fired while the write is
+    // still open cannot join a pre-write request) and again when it settles (so the post-write refetch
+    // cannot join a read that started mid-write and missed the commit).
+    if (targetsApi && _isMutation(input, init)) {
+      _epoch += 1;
+      const done = () => { _epoch += 1; };
+      return orig(input, init).then(
+        (r) => { done(); return r; },
+        (e) => { done(); throw e; },
+      );
     }
     const key = _dedupeKey(input, init);
     if (!key) return orig(input, init);

@@ -483,6 +483,10 @@ def new_task_doc(iid, fields, target=None):
         # task group). Lets Act ADD a newly-selected solution's tasks incrementally + REMOVE a deselected
         # solution's tasks, instead of wiping the whole board on any change. "" = a legacy/scaffold task.
         "solution_id": (fields.get("solution_id") or "").strip()[:16],
+        # True when `solution_id` was DEFAULTED/back-filled rather than observed at creation. This doc
+        # is a strict whitelist, so the flag has to be listed here or it is silently dropped and the
+        # task becomes auto-deletable by remove_solution_tasks. See act/api_routes._heal_task_solution_ids.
+        "solution_id_inferred": bool(fields.get("solution_id_inferred")),
         "solution_label": (fields.get("solution_label") or "").strip()[:140],
         # code-analysis context for a TECHNICAL task (Move/Add to Act): grounded issues + located code (file/line).
         # {} for non-tech & scaffold tasks. status ∈ none|analyzing|done|failed. Stored nested via INSERT CONTENT.
@@ -679,6 +683,39 @@ def persist_many(tasks, target=None):
     return out
 
 
+# The ONLY task fields act/scheduler.py computes: it mutates `t["sched"]` (planned/actual starts+ends,
+# lane) and engine.recompute freezes `earliest_start`. Everything else on the document belongs to the
+# user / the engine, and the scheduler must not write it back.
+_SCHED_OWNED = ("sched", "earliest_start")
+
+
+def persist_schedule(iid, tasks, target=None):
+    """Persist ONLY the scheduler-owned fields, merged onto a FRESH read of each task.
+
+    WHY THIS EXISTS. engine.recompute() takes a snapshot (`tasks = list_tasks(iid)`), schedules it, then
+    called persist_many() — a FULL-DOCUMENT DELETE+INSERT of every task, from that snapshot. recompute
+    runs on nearly every task write, so an edit that landed AFTER the snapshot was taken (the ticket
+    drawer's rich-text blur-commit firing as you click a rail control is the ordinary case, and any
+    second person editing the board is the obvious one) was silently rewritten back to its old value.
+    That is the reported "changing one option changes/reverts another".
+    Re-reading is ONE extra query for the whole board (list_tasks), and skipping unchanged documents
+    means a steady-state recompute now writes NOTHING instead of rewriting every task on every edit."""
+    target = ensure_schema(target)
+    fresh = {t["id"]: t for t in list_tasks(iid, target) if t.get("id")}
+    out = []
+    for t in tasks:
+        cur = fresh.get(t.get("id"))
+        if cur is None:                                  # deleted while we were scheduling
+            continue
+        changed = False
+        for k in _SCHED_OWNED:
+            if k in t and cur.get(k) != t[k]:
+                cur[k] = t[k]
+                changed = True
+        out.append(persist_task(cur, target) or cur if changed else cur)
+    return out
+
+
 def create_task(iid, fields, target=None):
     target = ensure_schema(target)
     doc = new_task_doc(iid, fields, target)
@@ -779,7 +816,14 @@ def remove_solution_tasks(iid, sol_ids, target=None):
     if not want:
         return 0
     ids = [t.get("id") for t in list_tasks(iid, target)
-           if t.get("id") and str(t.get("solution_id") or "") in want]
+           # `solution_id_inferred` = the attribution was BACK-FILLED for a task created before the
+           # field existed (act/api_routes._heal_task_solution_ids), not observed at creation. It is
+           # trustworthy enough to stop a solution being re-planned, but not to delete real work: on a
+           # legacy board that spanned two solutions every task was inferred to the primary, so
+           # deselecting it would destroy the other solution's tasks as well. Skip them — worst case a
+           # few stale tasks remain on the board, which the PM can delete deliberately.
+           if t.get("id") and str(t.get("solution_id") or "") in want
+           and not t.get("solution_id_inferred")]
     removed = 0
     for x in ids:
         try:

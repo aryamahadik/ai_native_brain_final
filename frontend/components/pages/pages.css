@@ -545,9 +545,10 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
 .pg-blockbody { position: relative; }
 
 /* item — clicking a comment highlights its anchored passage YELLOW in the editor (CSS Custom Highlight
-   API → no DOM mutation; a whole-block flash is the fallback). */
-::highlight(pg-comment-hl) { background-color: #ffe37a; color: inherit; }
-html[data-theme="dark"] ::highlight(pg-comment-hl), :root[data-theme="dark"] ::highlight(pg-comment-hl) { background-color: #6b5a1e; color: inherit; }
+   API → no DOM mutation; a whole-block flash is the fallback).
+   The `::highlight()` rules are injected at RUNTIME by installCommentHighlightStyles() in
+   PageEditor.js: Turbopack's CSS parser rejects that pseudo-element and a CSS parse error is fatal,
+   which 500'd every route in the app. Same declarations, same order — just not build-time parsed. */
 .pg-anchor-flash { animation: pg-anchor-flash 2.6s var(--ease) both; border-radius: var(--r-sm); }
 @keyframes pg-anchor-flash { 0%, 78% { background-color: color-mix(in oklab, #ffe37a 70%, transparent); } 100% { background-color: transparent; } }
 
