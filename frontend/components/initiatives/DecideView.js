@@ -808,14 +808,16 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
     const ids = cards.filter((s) => pickSet.has(s.id)).map((s) => s.id); // card order → primary first
     if (!ids.length) return;
     const committed = (data?.selected_ids || []);
-    const changed = ids.slice().sort().join(',') !== committed.slice().sort().join(',');
-    if (changed && data?.intro?.has_current) {
+    // ADDING a solution is NON-destructive (its tasks are appended). We ONLY confirm when a solution is
+    // being DESELECTED and Act already has tasks — those specific tasks are removed, the rest stay.
+    const removed = committed.filter((id) => !ids.includes(id));
+    if (removed.length > 0) {
       let actN = 0;
       try { const r = await listTasks(iid); actN = (r?.tasks || []).length; } catch { /* best-effort */ }
       if (actN > 0) {
         const ok = await confirmDialog(
-          `Changing the selected solutions will delete the ${actN} Act task${actN === 1 ? '' : 's'} built from the previous selection and re-plan Act. This can't be undone.`,
-          { title: 'Change the selected solutions?', confirmLabel: 'Change & re-plan Act', cancelLabel: 'Keep current' });
+          `You deselected ${removed.length} solution${removed.length === 1 ? '' : 's'}. Their Act tasks will be removed — the other solutions' tasks stay. Continue?`,
+          { title: 'Remove deselected solutions from Act?', confirmLabel: 'Remove & continue', cancelLabel: 'Keep them' });
         if (!ok) return;
       }
     }
@@ -826,12 +828,13 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
       const res = await moveToAct(iid, { solution_id: ids[0] });
       if (!mounted.current) return;
       if (res && res.ok) {
-        toast(ids.length > 1
-          ? `Moved ${ids.length} solutions to Act — the AI is planning the tasks for each.`
-          : 'Moved to Act — the AI is planning the tasks for your solution.');
+        const n = res.pending_solutions || 0;
+        toast(n > 0
+          ? `Moved to Act — planning ${n} solution${n === 1 ? '' : 's'}${res.removed_tasks ? ` (removed ${res.removed_tasks} old task${res.removed_tasks === 1 ? '' : 's'})` : ''}.`
+          : (res.removed_tasks ? `Act updated — removed ${res.removed_tasks} task${res.removed_tasks === 1 ? '' : 's'}.` : 'Act is up to date for the selected solutions.'));
         onInitiativeUpdated?.(await getInitiative(iid));
         onGoToAct && onGoToAct();
-      } else toast(res?.error === 'not_found' ? 'Could not load this initiative.' : 'Could not move to Act.');
+      } else toast(res?.error ? `Could not move to Act: ${res.error}` : 'Could not move to Act.');
     } catch (e) {
       if (mounted.current) toast(e.message || 'Could not move to Act.');
     } finally {

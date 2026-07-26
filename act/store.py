@@ -479,6 +479,11 @@ def new_task_doc(iid, fields, target=None):
         # the signal/attachment this task was born from (a Decide solution attachment that came in DURING Act) —
         # so a proposed task is never re-proposed once created. "" for the original scaffold tasks.
         "from_signal_id": (fields.get("from_signal_id") or "").strip()[:60],
+        # the DECIDE SOLUTION this task decomposes (multi-select Act: each selected solution is its own
+        # task group). Lets Act ADD a newly-selected solution's tasks incrementally + REMOVE a deselected
+        # solution's tasks, instead of wiping the whole board on any change. "" = a legacy/scaffold task.
+        "solution_id": (fields.get("solution_id") or "").strip()[:16],
+        "solution_label": (fields.get("solution_label") or "").strip()[:140],
         # code-analysis context for a TECHNICAL task (Move/Add to Act): grounded issues + located code (file/line).
         # {} for non-tech & scaffold tasks. status ∈ none|analyzing|done|failed. Stored nested via INSERT CONTENT.
         "code_analysis": fields.get("code_analysis") if isinstance(fields.get("code_analysis"), dict) else {},
@@ -762,6 +767,35 @@ def reset_act(iid, target=None):
     upsert_meta(iid, {"build_step": 0, "plan_status": "draft", "rollup": {},
                       "schedule_status": "on_track", "draft_cache": {}}, target)
     return n
+
+
+def remove_solution_tasks(iid, sol_ids, target=None):
+    """Delete only the committed Act tasks that belong to the DESELECTED solutions (multi-select Act:
+    each solution is its own task group). Keeps every other solution's tasks intact — the incremental
+    counterpart to reset_act (which wipes everything). Also drops those solutions from the draft_cache.
+    Returns the count removed. No-op when sol_ids is empty."""
+    target = ensure_schema(target)
+    want = {str(s) for s in (sol_ids or []) if str(s)}
+    if not want:
+        return 0
+    ids = [t.get("id") for t in list_tasks(iid, target)
+           if t.get("id") and str(t.get("solution_id") or "") in want]
+    removed = 0
+    for x in ids:
+        try:
+            _arcade(f"DELETE FROM {T_TASKS} WHERE id=:id", {"id": x}, target, kind="command")
+            _arcade(f"DELETE FROM {T_COMMENTS} WHERE task_id=:id", {"id": x}, target, kind="command")
+            removed += 1
+        except Exception as e:                                    # noqa: BLE001
+            print("[act] remove_solution_tasks failed:", e)
+    # invalidate the cached draft so the next act_draft re-derives against the new solution set
+    try:
+        meta = get_meta(iid, target) or {}
+        if meta:
+            upsert_meta(iid, {"draft_cache": {}}, target)
+    except Exception:                                             # noqa: BLE001
+        pass
+    return removed
 
 
 # ── comments ─────────────────────────────────────────────────────────────────────

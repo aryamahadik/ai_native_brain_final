@@ -1482,6 +1482,12 @@ def register(app):
         if not sols:
             sol = store.chosen_solution(iid)
             sols = [sol] if isinstance(sol, dict) else []
+        # INCREMENTAL: only draft solutions that DON'T already have committed tasks — so ADDING a solution
+        # shows just the NEW solution's plan to review, and the existing tasks are left untouched. When
+        # every selected solution already has tasks, there's nothing new to draft (the board is complete).
+        _committed_sol_ids = {str(t.get("solution_id") or "") for t in (store.list_tasks(iid) or []) if t.get("solution_id")}
+        if _committed_sol_ids:
+            sols = [s for s in sols if str(s.get("id") or "") not in _committed_sol_ids]   # may be [] → empty draft
         set_sig = "|".join((s or {}).get("id") or "" for s in sols)
         meta = store.get_meta(iid) or {}
         cache = meta.get("draft_cache") if isinstance(meta.get("draft_cache"), dict) else {}
@@ -1640,18 +1646,37 @@ def register(app):
                 one = store.chosen_solution(iid)
                 sols = [one] if isinstance(one, dict) else []
             sol = sols[0] if sols else {}
+            selected_ids = {str(s.get("id") or "") for s in sols if s.get("id")}
+            # INCREMENTAL Act update — never a blanket wipe:
+            #  • a DESELECTED solution (had committed tasks, no longer selected) → remove ONLY its tasks.
+            #  • a newly-selected solution (no committed tasks yet) → the Act draft below adds its tasks.
+            #  • already-Act'd solutions that stay selected → their tasks are KEPT untouched.
+            existing_tasks = store.list_tasks(iid) or []
+            task_sol_ids = {str(t.get("solution_id") or "") for t in existing_tasks if t.get("solution_id")}
+            removed_sol_ids = {s for s in task_sol_ids if s and s not in selected_ids}
+            removed_tasks = 0
+            if removed_sol_ids:
+                removed_tasks = store.remove_solution_tasks(iid, removed_sol_ids)
+            # solutions that still need a plan drafted (no committed tasks) → these are what the review shows
+            pending_sols = [s for s in sols if str(s.get("id") or "") not in task_sol_ids]
             existing = store.get_meta(iid) or {}
             prio = existing.get("priority") or {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium")
             label = existing.get("label") or (it.get("category") or "").replace("_", " ")
+            # a NEW solution to draft → open the review; otherwise (all selected already have tasks) keep
+            # the board as-is (scheduled) so we never bounce an established board back to a review screen.
+            has_committed = bool(existing_tasks) and (len(existing_tasks) - removed_tasks) > 0
+            plan_status = "reviewing" if pending_sols else ("scheduled" if has_committed else "reviewing")
             # `solution` stays the PRIMARY (backward-compatible for the metric / single-solution consumers);
             # `selected_solutions` is the FULL multi-select set the plan is decomposed from.
             store.upsert_meta(iid, {"current_solution_id": sol.get("id") or "", "solution": sol,
                                     "selected_solutions": sols,
-                                    "priority": prio, "label": label, "plan_status": "reviewing"})
+                                    "priority": prio, "label": label, "plan_status": plan_status})
             store.set_initiative_stage(iid, "act")
             _log("act.moved", title=f"Moved to Act: {(sol.get('statement') or it.get('name') or '')[:60]}",
                  target_type="initiative", target_id=iid)
-            return {"ok": True, "ready": True, "solutions": len(sols)}
+            return {"ok": True, "ready": True, "solutions": len(sols),
+                    "pending_solutions": len(pending_sols), "removed_tasks": removed_tasks,
+                    "reviewing": plan_status == "reviewing"}
         except Exception as e:                                        # noqa: BLE001
             print("[act] move_to_act failed:", e)
             return {"ok": False, "error": str(e)[:300]}

@@ -185,7 +185,10 @@ def rank_people(members, task, target=None):
     for m in members:
         mid = _mid(m)
         role_fit = _role_fit(m, flow)                       # 0-1 deterministic prior
-        es = earliest_start(mid, hours, target) if mid else {}
+        # earliest-start / schedule is NO LONGER shown in the picker (it's AI-fit-only now), so skip the
+        # per-member scheduling computation entirely — that N× calendar/schedule walk was the main source
+        # of the "assignee/config dropdown is slow" latency. Left as {} for backward-compatible callers.
+        es = {}
         ai = ai_by_id.get(mid)
         if ai:
             fit, reason, basis = ai[0], ai[1] or "Profile fits this task.", "ai"

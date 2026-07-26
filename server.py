@@ -8116,20 +8116,15 @@ def initiative_select_solution_set_ep(iid: str, req: SolutionSelectSet):
         src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
         valid = {str(s.get("id")) for s in src if isinstance(s, dict) and s.get("id")}
         want = [str(x) for x in (req.ids or []) if str(x) in valid]
-        old_selected = sorted({*(str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in valid),
-                               *([str(it.get("current_solution_id"))] if it.get("current_solution_id") else [])})
-        changed = sorted(set(want)) != old_selected
+        # Persisting the selection is NON-DESTRUCTIVE — it NEVER wipes Act. The incremental Act update
+        # (ADD a newly-selected solution's tasks, REMOVE a deselected one's) happens atomically in
+        # act_move_to_act when the PM actually moves to Act, so a partial failure can't leave a half-
+        # reset board (the old "reset in select-set, then move" split was the source of the bug where
+        # Act neither cleared nor re-drafted).
         initiatives.set_selected_solutions(iid, want)
         if want:
             initiatives.advance_stage(iid, "decide")
         wiped_act = 0
-        # A changed selection invalidates the Act plan built from the previous set → wipe it so Act re-drafts.
-        if changed and old_selected:
-            try:
-                from act import store as _act_store
-                wiped_act = _act_store.reset_act(iid)
-            except Exception as e:                                    # noqa: BLE001
-                print("reset_act on solution-set change failed:", e)
         it2 = initiatives.get_initiative(iid, detail=True) or it
         cards, _f = _current_solution_cards(it2)
         try:
@@ -14036,16 +14031,20 @@ def _ensure_agent_bound():
             handler=_search_integration_registry_handler)
         agentloop.registry.register(
             "platform_lookup",
-            description=("Look up PLATFORM / WORKSPACE state — how many integrations are CONNECTED and each "
-                         "one's last sync, ingested-data volume, when the AI Brain last ran + what it built, "
-                         "when the last web scrape ran, workspace members / plan / name, the user's "
-                         "INITIATIVES (roadmap items + their stage/confidence), and their INBOX (unread + "
-                         "recent items). Use for ANY question ABOUT THE PRODUCT / WORKSPACE itself or the "
-                         "user's initiatives or inbox — this is NOT a slice of their event/record data (use "
-                         "the kg_* / data_lookup tools for that)."),
+            description=("Look up PLATFORM / WORKSPACE state ACROSS EVERY SECTION — WHO IS WORKING ON WHAT "
+                         "(open Act tasks by assignee — use this for 'what is <person> working on', 'what is "
+                         "<person>'s current task', 'who is on X'), the user's INITIATIVES (roadmap + stage/"
+                         "confidence), PRODUCTS, LAUNCHES / tracked metrics, the TEAM + roles, upcoming "
+                         "CALENDAR meetings, PUBLIC pages, recent PUBLIC activity, the INBOX, connected "
+                         "INTEGRATIONS + last sync + ingested-data volume, and AI-Brain / scrape status. Use "
+                         "for ANY question about what's happening in the workspace, a teammate's workload, the "
+                         "roadmap, products, launches, or the product itself. It NEVER exposes private pages, "
+                         "private chats, restricted activity, or the AI chat. This is NOT a slice of their "
+                         "event/record data — use kg_* / data_lookup for that."),
             parameters={"type": "object",
                         "properties": {"query": {"type": "string",
-                            "description": "Optional focus (e.g. 'initiatives', 'inbox', 'mixpanel sync')."}},
+                            "description": "Optional focus — a person's name ('Jay'), a section ('initiatives', "
+                            "'products', 'launches', 'team', 'calendar', 'inbox'), or an integration."}},
                         "required": []},
             handler=_platform_lookup_handler)
         if AGENT_DEEP_INVESTIGATE:                         # register the in-chat deep investigation tool
@@ -14318,11 +14317,120 @@ def _search_integration_registry_handler(args, trace):
     yield ("__result__", f"Integrations ({len(rows)}):\n" + "\n".join(rows))
 
 
+def _platform_sections_context(focus="", per_cap=8):
+    """A compact, PRIVACY-RESPECTING cross-section snapshot of the whole workspace for the agent: WHO is
+    working on WHAT (open Act tasks by assignee — answers 'what is Jay working on'), products, launches
+    (metrics being tracked), the team + roles, upcoming meetings, PUBLIC pages, and recent PUBLIC activity.
+    DELIBERATELY EXCLUDED (privacy — never exposed to the AI): private/restricted pages, restricted
+    activity, the live-chat message bodies, and the AI-chat threads. Every section is bounded + best-effort
+    (a failing section is skipped, never sinks the rest)."""
+    fl = (focus or "").lower()
+    out = []
+    # 1) ACT — who is working on what (OPEN tasks grouped by assignee). If the focus names a person, that
+    #    person is listed first / in full; everyone else is summarized.
+    try:
+        from act import store as _act_store
+        tasks = _act_store.list_workspace_tasks() or []
+        by_person, done_by = {}, {}
+        for t in tasks:
+            if not isinstance(t, dict) or "canceled" in (t.get("cross_flags") or []):
+                continue
+            a = t.get("assignee") if isinstance(t.get("assignee"), dict) else {}
+            name = (a.get("name") or "").strip()
+            if not name:
+                continue
+            if (t.get("status") or "") in ("done",):
+                done_by[name] = done_by.get(name, 0) + 1
+            else:
+                by_person.setdefault(name, []).append(t)
+        if by_person:
+            lines = ["[WHO IS WORKING ON WHAT — open Act tasks by assignee]"]
+            # a named person floats to the top and is shown in full
+            names = sorted(by_person, key=lambda n: (n.lower() not in fl, -len(by_person[n]), n))
+            for name in names:
+                ts = sorted(by_person[name], key=lambda x: {"in_progress": 0, "in_review": 1}.get(x.get("status") or "", 2))
+                lines.append(f"  {name} — {len(ts)} open, {done_by.get(name, 0)} done:")
+                for t in ts[:per_cap]:
+                    ini = (t.get("_initiative") or {}).get("name") or ""
+                    lines.append(f"    · {(t.get('title') or '')[:80]} [{t.get('status') or 'todo'}"
+                                 + (f" · {t.get('priority')}" if t.get('priority') else "") + "]"
+                                 + (f" — {ini[:40]}" if ini else ""))
+            out.append("\n".join(lines))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections act error:", e)
+    # 2) PRODUCTS
+    try:
+        import products as _products
+        prods = (_products.store.list_products() or [])[:12]
+        if prods:
+            out.append("[PRODUCTS] " + "; ".join(
+                f"{(p.get('name') or 'Untitled')}" + (f" ({p.get('initiative_count')} initiatives)" if p.get('initiative_count') else "")
+                for p in prods if isinstance(p, dict)))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections products error:", e)
+    # 3) LAUNCHES — the North-Star metrics being tracked post-ship
+    try:
+        _items = initiatives.list_initiatives() or []
+        _lz = initiatives.build_launches(_items) or {}
+        _mets = (_lz.get("metrics") or [])[:8]
+        if _mets:
+            out.append("[LAUNCHES / TRACKED METRICS] " + "; ".join(
+                f"{(m.get('name') or m.get('metric_name') or 'metric')}: {m.get('value_display') or m.get('value') or '—'}"
+                for m in _mets if isinstance(m, dict)))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections launches error:", e)
+    # 4) TEAM — members + roles
+    try:
+        _team = _team_payload() if "_team_payload" in globals() else None
+        _mem = (_team or {}).get("members") if isinstance(_team, dict) else None
+        if _mem:
+            out.append("[TEAM] " + "; ".join(
+                f"{(x.get('name') or x.get('email') or 'member')} ({x.get('role') or 'member'})"
+                for x in _mem[:20] if isinstance(x, dict)))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections team error:", e)
+    # 5) CALENDAR — upcoming meetings (title + when)
+    try:
+        from calevents import store as _cal
+        from datetime import datetime as _dt
+        evs = _cal.list_events() or []
+        now = _dt.utcnow().isoformat()
+        up = sorted([e for e in evs if isinstance(e, dict) and (e.get("starts_at") or "") >= now[:19]],
+                    key=lambda e: e.get("starts_at") or "")[:6]
+        if up:
+            out.append("[UPCOMING MEETINGS] " + "; ".join(
+                f"{(e.get('title') or 'Meeting')[:50]} @ {(e.get('starts_at') or '')[:16]}" for e in up))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections calendar error:", e)
+    # 6) PAGES — PUBLIC / workspace-visible only (private + restricted pages are NEVER exposed)
+    try:
+        pgs = pages_store.list_pages() or []
+        pub = [p for p in pgs if isinstance(p, dict) and str(p.get("visibility") or "private").lower() in ("public", "workspace")][:12]
+        if pub:
+            out.append("[PAGES (public)] " + "; ".join((p.get("title") or "Untitled")[:50] for p in pub))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections pages error:", e)
+    # 7) ACTIVITY — recent, viewer-scoped so RESTRICTED entries are filtered out by the store
+    try:
+        _uid = (_auth_ctx.active_user() or {}).get("id")
+        acts = activity.store.recent(limit=12, viewer=_uid) if hasattr(activity, "store") else []
+        rows = (acts.get("events") if isinstance(acts, dict) else acts) or []
+        rows = [r for r in rows if isinstance(r, dict) and (r.get("category") or "") not in ("chat",)][:8]
+        if rows:
+            out.append("[RECENT ACTIVITY] " + "; ".join(
+                f"{(r.get('title') or r.get('action') or 'event')[:60]}" for r in rows))
+    except Exception as e:                                     # noqa: BLE001
+        print("platform sections activity error:", e)
+    return "\n\n".join(out)
+
+
 def _platform_lookup_handler(args, trace):
     """Agent tool: the PLATFORM / WORKSPACE data lookup — connected integrations + last sync, ingested-data
-    counts, AI-Brain status, workspace members/plan/name, the user's INITIATIVES, and their INBOX. NOT the
-    user's event/record data (that's kg_* / data_lookup). Reads the live platform state in THIS request's
-    auth context (the contextvar is set), so it's correctly workspace-scoped."""
+    counts, AI-Brain status, workspace members/plan/name, the user's INITIATIVES, INBOX, AND a cross-section
+    snapshot (who's working on what in Act, products, launches, team, calendar, public pages, recent public
+    activity). NOT the user's event/record data (that's kg_* / data_lookup), and NEVER private pages/chats/
+    activity or the AI chat. Reads the live platform state in THIS request's auth context (the contextvar is
+    set), so it's correctly workspace-scoped."""
     focus = (args.get("query") or "").strip()
     yield {"type": "step", "step": {"kind": "graph", "title": "Platform lookup",
                                     "detail": focus or "workspace · integrations · initiatives · inbox"}}
@@ -14337,6 +14445,14 @@ def _platform_lookup_handler(args, trace):
             parts.append(_ic)
     except Exception as e:                                  # noqa: BLE001
         print("platform_lookup initiatives error:", e)
+    # cross-section snapshot: who's working on what (Act), products, launches, team, calendar, public
+    # pages, recent public activity — privacy-respecting (no private pages/chats/activity, no AI chat).
+    try:
+        _sec = _platform_sections_context(focus)
+        if _sec:
+            parts.append(_sec)
+    except Exception as e:                                  # noqa: BLE001
+        print("platform_lookup sections error:", e)
     try:
         _uid = (_auth_ctx.active_user() or {}).get("id")
         if _uid:
