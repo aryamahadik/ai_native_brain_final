@@ -781,23 +781,28 @@
 }
 .auic .aui-scrape-open:hover { background: var(--aui-accent); }
 
-/* ── the config question, DOCKED on the composer ──────────────────────────────
-   Claude Code / Codex put the thing you must answer against the input, not up the
-   transcript where a streaming reply scrolls it out of view. The tool part keeps the
-   COMMITTED record in the thread; only the open question moves here. */
-.auic .aui-scrape-dock { margin-bottom: -8px; }   /* footer gap is 16px → nets a tight 8px */
-.auic .aui-scrape-dock .aui-scrape-card--form {
+/* ── any AI→user question, DOCKED on the composer ─────────────────────────────
+   Claude Code / Codex / GPT put the thing you must answer against the input, not up the
+   transcript where a streaming reply scrolls it out of view. ONE dock (base.tsx
+   <DockedQuestions/>) shows whichever question is open — scrape config, the pre-investigation
+   external-data gate, or the "how do you want to split this into initiatives?" question. The
+   tool part / button keeps the COMMITTED record in the thread; only the open question moves here. */
+.auic .aui-dock-question { margin-bottom: -8px; }   /* footer gap is 16px → nets a tight 8px */
+.auic .aui-dock-question .aui-scrape-card--form,
+.auic .aui-dock-question .aui-split-form {
   margin: 0;
   padding: 13px 14px;
   border-radius: 16px;
   /* the composer's own surface, so the two read as ONE control stacked together */
   background: var(--composer-bg, var(--aui-background));
-  border-color: color-mix(in oklab, var(--aui-foreground) 13%, var(--aui-border));
+  border: 1px solid color-mix(in oklab, var(--aui-foreground) 13%, var(--aui-border));
   box-shadow: 0 6px 22px -12px rgb(0 0 0 / .18), 0 1px 2px rgb(0 0 0 / .04);
 }
-[data-theme="dark"] .auic .aui-scrape-dock .aui-scrape-card--form { box-shadow: none; }
+.auic .aui-dock-question .aui-split-form { color: var(--aui-foreground); font-size: 13px; }
+[data-theme="dark"] .auic .aui-dock-question .aui-scrape-card--form,
+[data-theme="dark"] .auic .aui-dock-question .aui-split-form { box-shadow: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .auic .aui-scrape-dock { animation: aui-scrape-dock-in 150ms ease-out both; }
+  .auic .aui-dock-question { animation: aui-scrape-dock-in 150ms ease-out both; }
 }
 @keyframes aui-scrape-dock-in {
   from { opacity: 0; transform: translateY(6px); }

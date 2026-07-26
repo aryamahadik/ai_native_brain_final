@@ -1429,8 +1429,11 @@ def register(app):
                     "open_tasks": len(open_t), "open_bugs": len(open_bugs)}
         store.set_initiative_stage(iid, "measure")
         store.upsert_meta(iid, {"plan_status": "shipped"})
+        # SHIP → MONITOR: lock the derived metric (if not already) + mark it shipped so the continuous-
+        # monitoring daemon starts reading the North-Star + supporting + external metrics over time.
+        measure_tracking = store.ship_measure(iid)
         _log("act.launched", title="Shipped — moved to Measure", target_type="initiative", target_id=iid)
-        return {"ok": True, "stage": "measure"}
+        return {"ok": True, "stage": "measure", "measure_tracking": measure_tracking}
 
     # ── build sequence ───────────────────────────────────────────────────────────
     @app.post("/api/act/{iid}/draft-tasks")

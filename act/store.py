@@ -265,6 +265,36 @@ def set_initiative_stage(iid, stage, target=None):
         return False
 
 
+def ship_measure(iid, target=None):
+    """SHIP → MONITOR handoff. On the Act 'Ship it' click, ENSURE the initiative's Measure metric is
+    LOCKED (it is auto-locked at investigation/creation, but an OLDER initiative or one whose metric was
+    not yet derivable then may not be). Status stays 'tracking' — shipping to Measure STARTS continuous
+    monitoring (the daemon reads while stage=measure and status∉{paused,rolled_back}); the terminal
+    Done/Rollback decision is the PM's later call in the Measure tab, NOT this handoff. Writes measure
+    directly (same table + auth context as set_initiative_stage, so a user with launch perms but not
+    manage_products isn't blocked by the initiatives-store role gate). Best-effort — never blocks the
+    Ship. Returns True when a lock is in place afterwards (monitoring is now armed)."""
+    target = ensure_schema(target)
+    try:
+        from initiatives import store as _ist
+        it = _ist.get_initiative(iid, target, detail=True)
+        if not it:
+            return False
+        measure = it.get("measure") if isinstance(it.get("measure"), dict) else {}
+        if measure.get("locked"):
+            return True                                    # already locked (auto-lock at creation) → armed
+        tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
+        measure = _ist._build_measure_lock(tm, _now())     # {} when nothing lockable
+        if not measure.get("locked"):
+            return False
+        _arcade(f"UPDATE {_INIT} SET measure=:pm, updated_at=:pu WHERE id=:id",
+                {"pm": measure, "pu": _now(), "id": iid}, target, kind="command")
+        return True
+    except Exception as e:
+        print("[act] ship_measure failed:", e)
+        return False
+
+
 # ── act_meta (one per initiative) ────────────────────────────────────────────────
 def _meta_id(iid):
     return f"actm_{iid}"

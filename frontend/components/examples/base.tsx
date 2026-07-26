@@ -19,7 +19,8 @@ import {
   ToolGroupRoot,
   ToolGroupTrigger,
 } from "@/components/assistant-ui/tool-group";
-import { ScrapeConfigCard, ScrapeConfigDock } from "@/components/assistant-ui/scrape-config-card";
+import { ScrapeConfigCard } from "@/components/assistant-ui/scrape-config-card";
+import { DockedQuestions } from "@/components/aichat/DockedQuestions";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
 import { useIsInitiativeBuilding } from "@/lib/initiativeBuildState";
@@ -436,10 +437,12 @@ const Thread: FC = () => {
           )}
         >
           <ThreadScrollToBottom />
-          {/* An open question docks ON the composer (Claude Code / Codex put the thing you
-              must answer against the input, not up the transcript where a streaming reply
-              scrolls it away). Above <Composer /> so it reads as one control. */}
-          <ScrapeConfigDock />
+          {/* Any open AI→user question docks ON the composer (Claude Code / Codex put the thing
+              you must answer against the input, not up the transcript where a streaming reply
+              scrolls it away): scrape config, the pre-investigation external-data gate, the
+              "how do you want to split this into initiatives?" question — all through ONE dock.
+              Above <Composer /> so it reads as one control. */}
+          <DockedQuestions />
           <Composer />
           <AuiIf condition={isNewChatView}>
             <div className="aui-thread-welcome-suggestions-shell min-h-19">

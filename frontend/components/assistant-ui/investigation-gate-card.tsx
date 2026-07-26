@@ -1,7 +1,7 @@
 "use client";
 
-/* PRE-INVESTIGATION GATE CARD — parked by route.ts `investigationScrapeGateResponse` for the
-   `:command[investigation]` lane. It asks the PM, before the investigation runs, whether to ALSO
+/* PRE-INVESTIGATION GATE — parked by route.ts `investigationScrapeGateResponse` for the
+   `:command[investigation]` lane. Before the investigation runs, it asks the PM whether to ALSO
    pull in external web data (what people are saying online), then orchestrates the whole flow
    client-side:
 
@@ -11,15 +11,18 @@
            terminal AND its data has been ingested into the workspace KG → dispatch
            `:command[investigation-run-ext] <query>` (runs the investigation WITH external data).
 
-   Same parked-tool mechanism as ScrapeConfigCard; self-contained (own Seg + constants) so it
-   never collides with the actively-edited scrape-config-card.tsx. It dispatches the follow-up
-   turn via `aui.thread().append(...)` (the app's send-a-turn primitive). */
+   Like the scrape config + the split question, the interactive form DOCKS above the composer
+   (base.tsx <DockedQuestions/>) so EVERY AI→user question lives on the text bar, not stranded up
+   the transcript where a streaming reply pushes it off screen. The tool part owns the COMMITTED
+   record (what a reloaded thread renders) and hands the live form to the dock while it's open.
+   It dispatches the follow-up turn via `aui.thread().append(...)` (the app's send-a-turn primitive). */
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { useAui } from "@assistant-ui/react";
 import { GlobeIcon, LoaderIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
 import { usePanel } from "@/components/aichat/panel-store";
+import { useDockQuestion } from "@/components/aichat/dock-question-store";
 import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
@@ -78,10 +81,15 @@ function Seg<T extends string | number>({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArgs, GateResult> = ({
-  args, result, status, addResult,
-}) => {
-  const query = (args?.query || "").trim();
+/* THE LIVE FORM — mounted once at the dock (keyed by tool-call id) so it keeps its own draft +
+   async progress state while it runs. Owns all the orchestration; commits via `addResult`. */
+export function InvestigationGateForm({
+  query,
+  addResult,
+}: {
+  query: string;
+  addResult: (r: GateResult) => void;
+}) {
   const aui = useAui();
   const openScrape = usePanel((s) => s.openScrape);
 
@@ -93,16 +101,13 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   const [err, setErr] = useState<string | null>(null);
   const fired = useRef(false);
 
-  // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline)
-  //
-  // NOTE on the duplicate-question bug: this appends a SECOND role:"user" message that
-  // re-states the query so the backend (route.ts `lastUserText` + `parseCommand`) parses
-  // it into the `investigation-run`/`investigation-run-ext` lane — the user already saw
-  // their question once, in the bubble that produced THIS gate card, so this dispatch must
-  // not render as a visible second copy of it. `metadata.custom.hidden` rides through the
-  // AI-SDK message envelope unchanged (role stays "user", so backend parsing + persisted
-  // history are untouched) and is read by the transcript renderer
-  // (components/examples/base.tsx `ThreadPrimitive.Messages`) to skip drawing this bubble.
+  // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline).
+  // NOTE on the duplicate-question bug: this appends a SECOND role:"user" message that re-states the
+  // query so the backend (route.ts `lastUserText` + `parseCommand`) parses it into the
+  // `investigation-run`/`investigation-run-ext` lane — the user already saw their question once, in
+  // the bubble that produced this gate, so this dispatch must not render as a visible second copy of
+  // it. `metadata.custom.hidden` rides through unchanged (role stays "user") and is read by the
+  // transcript renderer (base.tsx `ThreadPrimitive.Messages`) to skip drawing this bubble.
   const runInvestigation = (external: boolean) => {
     const name = external ? "investigation-run-ext" : "investigation-run";
     try {
@@ -196,26 +201,6 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
     }
   };
 
-  // ── committed / frozen (a reloaded thread renders this) ──────────────────────
-  if (result) {
-    const ext = result.external;
-    return (
-      <div className={cn("aui-scrape-card", ext ? "aui-scrape-card--done" : "aui-scrape-card--muted")}>
-        {ext ? <GlobeIcon className="size-4 shrink-0" /> : <SparklesIcon className="size-4 shrink-0" />}
-        <span className="min-w-0 flex-1 truncate">
-          {ext
-            ? <>Investigating <b>{query}</b> with external web data{result.scrape_query ? <> · scraped “{result.scrape_query}”</> : null}</>
-            : (result.note || <>Investigating <b>{query}</b> on your connected data</>)}
-        </span>
-      </div>
-    );
-  }
-
-  // the runtime cancels a pending tool call when the user types a new message — quiet dismissal
-  if (status?.type === "incomplete") {
-    return <div className="aui-scrape-card aui-scrape-card--muted">Investigation setup dismissed.</div>;
-  }
-
   // ── running the scrape → concise progress (the live panel shows the detail) ──
   if (phase !== "idle") {
     const label = phase === "searching" ? "Finding external sources…"
@@ -291,6 +276,63 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/* THE TOOL PART — owns the COMMITTED record (what a reloaded thread renders) and, while the
+   question is still open, hands the live form to the dock above the composer instead of drawing
+   it inline. A one-line marker keeps the transcript honest about what was asked. */
+export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArgs, GateResult> = ({
+  toolCallId, args, result, status, addResult,
+}) => {
+  const query = (args?.query || "").trim();
+  const openAsk = useDockQuestion((s) => s.open);
+  const closeAsk = useDockQuestion((s) => s.close);
+
+  // `addResult` is a fresh closure every render — keep it in a ref and hand the dock a STABLE
+  // wrapper so the form isn't re-registered on every unrelated render.
+  const addResultRef = useRef(addResult);
+  addResultRef.current = addResult;
+  const commit = useCallback((r: GateResult) => addResultRef.current(r), []);
+
+  const pending = !result && status?.type !== "incomplete";
+  useEffect(() => {
+    if (!pending) return;
+    openAsk({
+      id: toolCallId,
+      render: () => <InvestigationGateForm key={toolCallId} query={query} addResult={commit} />,
+    });
+    return () => closeAsk(toolCallId);
+  }, [pending, toolCallId, query, commit, openAsk, closeAsk]);
+
+  // ── committed / frozen (a reloaded thread renders this) ──────────────────────
+  if (result) {
+    const ext = result.external;
+    return (
+      <div className={cn("aui-scrape-card", ext ? "aui-scrape-card--done" : "aui-scrape-card--muted")}>
+        {ext ? <GlobeIcon className="size-4 shrink-0" /> : <SparklesIcon className="size-4 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate">
+          {ext
+            ? <>Investigating <b>{query}</b> with external web data{result.scrape_query ? <> · scraped “{result.scrape_query}”</> : null}</>
+            : (result.note || <>Investigating <b>{query}</b> on your connected data</>)}
+        </span>
+      </div>
+    );
+  }
+
+  // the runtime cancels a pending tool call when the user types a new message — quiet dismissal
+  if (status?.type === "incomplete") {
+    return <div className="aui-scrape-card aui-scrape-card--muted">Investigation setup dismissed.</div>;
+  }
+
+  // Still open — the form is at the dock. A one-line marker keeps the transcript honest.
+  return (
+    <div className="aui-scrape-card aui-scrape-card--muted">
+      <SparklesIcon className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">
+        Investigate · <b>{query || "your question"}</b> — choose below.
+      </span>
     </div>
   );
 };

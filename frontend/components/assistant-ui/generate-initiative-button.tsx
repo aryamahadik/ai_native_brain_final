@@ -35,15 +35,16 @@
    server says is really happening, never a locally-remembered guess. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   unstable_defaultDirectiveFormatter,
   useAuiState,
 } from "@assistant-ui/react";
+import { useDockQuestion } from "@/components/aichat/dock-question-store";
 import {
   AlertTriangleIcon,
   CircleStopIcon,
   ExternalLinkIcon,
+  LayersIcon,
   Loader2Icon,
   RocketIcon,
   XIcon,
@@ -55,6 +56,7 @@ import {
   getInitiativeBuildStatus,
   splitInitiative,
 } from "@/lib/initiativesApi";
+import { listProducts } from "@/lib/productsApi";
 import { setInitiativeBuilding } from "@/lib/initiativeBuildState";
 
 /** How often the button re-checks the server while a build is pending/running. Gentle —
@@ -179,26 +181,47 @@ const SPLIT_MODES: { id: SplitMode; label: string; desc: string }[] = [
   { id: "custom", label: "Custom grouping", desc: "Group the issues yourself — merge the ones that share a root cause" },
 ];
 
-function SplitDialog({
-  hyps, busy, onCancel, onConfirm,
+type Product = { id: string; name: string };
+
+/* THE SPLIT FORM — docked directly ABOVE the composer (via base.tsx <DockedQuestions/>), so the
+   "how do you want to split this into initiatives?" question sits ON the text bar like Claude Code /
+   GPT ask theirs, NOT a centered modal that covers the conversation. Self-contained draft state; the
+   dock mounts it once, keyed by id. */
+function SplitForm({
+  hyps, onCancel, onConfirm,
 }: {
   hyps: Hyp[];
-  busy: boolean;
   onCancel: () => void;
-  onConfirm: (groups: SplitGroup[] | null) => void; // null = merge into ONE initiative (normal create)
+  onConfirm: (groups: SplitGroup[] | null, productId: string | null) => void; // null groups = one initiative
 }) {
+  const multi = hyps.length > 1;
   const [mode, setMode] = useState<SplitMode>("separate");
-  // per-issue group number for custom mode (default: each issue in its own group 1..N)
   const [assign, setAssign] = useState<number[]>(() => hyps.map((_, i) => i + 1));
+  const [products, setProducts] = useState<Product[] | null>(null);
+  const [productId, setProductId] = useState<string>("");   // "" = no product
+
+  useEffect(() => {
+    let alive = true;
+    listProducts()
+      .then((list: unknown) =>
+        alive && setProducts(
+          (Array.isArray(list) ? list : [])
+            .map((p) => ({ id: String((p as Product).id), name: String((p as Product).name || "Untitled") }))
+            .filter((p) => p.id),
+        ),
+      )
+      .catch(() => alive && setProducts([]));
+    return () => { alive = false; };
+  }, []);
 
   const groupCount = useMemo(() => {
-    if (mode === "merge") return 1;
+    if (!multi || mode === "merge") return 1;
     if (mode === "separate") return hyps.length;
     return new Set(assign).size;
-  }, [mode, assign, hyps.length]);
+  }, [multi, mode, assign, hyps.length]);
 
   const buildGroups = useCallback((): SplitGroup[] | null => {
-    if (mode === "merge") return null;
+    if (!multi || mode === "merge") return null;
     if (mode === "separate") return hyps.map((h) => ({ label: shortLabel(h.statement), hyp_ids: [h.id] }));
     const buckets = new Map<number, string[]>();
     hyps.forEach((h, i) => {
@@ -211,73 +234,85 @@ function SplitDialog({
       return { label: first ? shortLabel(first.statement) : undefined, hyp_ids: ids };
     });
     return groups.length <= 1 ? null : groups;
-  }, [mode, assign, hyps]);
+  }, [multi, mode, assign, hyps]);
 
-  const card: React.CSSProperties = {
-    background: "var(--popover, var(--background, #17171a))",
-    color: "var(--popover-foreground, var(--foreground, #e8e8ea))",
-    border: "1px solid var(--border, rgba(255,255,255,.1))",
-    borderRadius: 14, width: "min(560px, 92vw)", maxHeight: "86vh", overflow: "auto",
-    boxShadow: "0 24px 60px rgba(0,0,0,.5)", padding: 20,
-  };
   const muted = "var(--muted-foreground, #9a9aa2)";
+  const border = "var(--border, rgba(255,255,255,.09))";
+  const primary = "var(--primary, #6d6df0)";
+  const commit = () => onConfirm(buildGroups(), productId || null);
 
-  return createPortal(
-    <div
-      className="auic"
-      style={{ position: "fixed", inset: 0, zIndex: 1000, display: "flex", alignItems: "center",
-        justifyContent: "center", background: "rgba(0,0,0,.5)", backdropFilter: "blur(2px)" }}
-      onClick={busy ? undefined : onCancel}
-    >
-      <div style={card} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-          <div>
-            <div style={{ fontWeight: 650, fontSize: 15.5 }}>I found {hyps.length} issues in this investigation</div>
-            <div style={{ color: muted, fontSize: 13, marginTop: 3 }}>
-              How should I create initiatives? Each initiative gets its own evidence, hypothesis and solutions.
+  return (
+    <div className="aui-split-form">
+      {/* header */}
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+        <div style={{ display: "flex", gap: 11, alignItems: "center", minWidth: 0 }}>
+          <span style={{ width: 28, height: 28, borderRadius: 9, display: "grid", placeItems: "center", flexShrink: 0,
+            background: `color-mix(in oklab, ${primary} 16%, transparent)`, color: primary }}>
+            <LayersIcon size={15} />
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 640, fontSize: 14 }}>
+              {multi ? `I found ${hyps.length} issues in this investigation` : "Create an initiative"}
+            </div>
+            <div style={{ color: muted, fontSize: 12, marginTop: 1 }}>
+              {multi
+                ? "How should I create initiatives? Each gets its own evidence, hypothesis & solutions."
+                : "From this investigation's evidence, hypothesis & solutions."}
             </div>
           </div>
-          <button onClick={onCancel} disabled={busy} aria-label="Cancel"
-            style={{ background: "transparent", border: "none", color: muted, cursor: busy ? "default" : "pointer", padding: 2 }}>
-            <XIcon size={18} />
-          </button>
         </div>
+        <button onClick={onCancel} aria-label="Cancel"
+          style={{ background: "transparent", border: "none", color: muted, cursor: "pointer", padding: 2, flexShrink: 0 }}>
+          <XIcon size={17} />
+        </button>
+      </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 16 }}>
-          {SPLIT_MODES.map((m) => {
-            const on = mode === m.id;
-            return (
-              <button key={m.id} onClick={() => setMode(m.id)} disabled={busy}
-                style={{ textAlign: "left", display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px",
-                  borderRadius: 10, cursor: busy ? "default" : "pointer",
-                  border: `1px solid ${on ? "var(--primary, #6d6df0)" : "var(--border, rgba(255,255,255,.1))"}`,
-                  background: on ? "color-mix(in oklab, var(--primary, #6d6df0) 12%, transparent)" : "transparent" }}>
-                <span style={{ marginTop: 2, width: 14, height: 14, borderRadius: 999, flexShrink: 0,
-                  border: `2px solid ${on ? "var(--primary, #6d6df0)" : muted}`,
-                  background: on ? "var(--primary, #6d6df0)" : "transparent" }} />
-                <span>
-                  <span style={{ fontWeight: 600, fontSize: 13.5 }}>
-                    {m.label}{m.id === "separate" ? <span style={{ color: "var(--primary, #6d6df0)", fontWeight: 600 }}> · recommended</span> : null}
+      {/* the scrollable body (mode cards + issues + product) — kept bounded so the dock never
+          overtakes the composer; the header + footer stay pinned. */}
+      <div style={{ maxHeight: "44vh", overflowY: "auto", margin: "0 -2px", padding: "0 2px" }}>
+        {/* mode cards — only when there is more than one issue */}
+        {multi ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+            {SPLIT_MODES.map((m) => {
+              const on = mode === m.id;
+              return (
+                <button key={m.id} onClick={() => setMode(m.id)}
+                  style={{ textAlign: "left", display: "flex", gap: 11, alignItems: "flex-start", padding: "10px 12px",
+                    borderRadius: 12, cursor: "pointer", transition: "background .12s, border-color .12s",
+                    border: `1px solid ${on ? primary : border}`,
+                    background: on ? `color-mix(in oklab, ${primary} 11%, transparent)` : "transparent" }}>
+                  <span style={{ marginTop: 1, width: 15, height: 15, borderRadius: 999, flexShrink: 0, display: "grid", placeItems: "center",
+                    border: `2px solid ${on ? primary : muted}` }}>
+                    {on ? <span style={{ width: 7, height: 7, borderRadius: 999, background: primary }} /> : null}
                   </span>
-                  <div style={{ color: muted, fontSize: 12.5, marginTop: 2 }}>{m.desc}</div>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                  <span>
+                    <span style={{ fontWeight: 600, fontSize: 13 }}>
+                      {m.label}
+                      {m.id === "separate" ? <span style={{ color: primary, fontWeight: 600 }}> · recommended</span> : null}
+                    </span>
+                    <div style={{ color: muted, fontSize: 12, marginTop: 2, lineHeight: 1.4 }}>{m.desc}</div>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
-        <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 6 }}>
+        {/* the issues — accurate to the investigation's hypotheses */}
+        <div style={{ marginTop: multi ? 12 : 2, display: "flex", flexDirection: "column", gap: 6 }}>
           {hyps.map((h, i) => (
-            <div key={h.id} style={{ display: "flex", gap: 10, alignItems: "center",
-              padding: "8px 10px", borderRadius: 8, background: "var(--muted, rgba(255,255,255,.04))" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: muted, minWidth: 20 }}>{i + 1}</span>
-              <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.35 }}>{shortLabel(h.statement, 120)}</span>
-              <span style={{ fontSize: 11, color: muted, whiteSpace: "nowrap" }}>{h.evidence} ev.</span>
-              {mode === "custom" ? (
-                <select value={assign[i]} disabled={busy}
+            <div key={h.id} style={{ display: "flex", gap: 11, alignItems: "center", padding: "8px 11px",
+              borderRadius: 10, background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)" }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: primary, minWidth: 18,
+                width: 18, height: 18, borderRadius: 6, display: "grid", placeItems: "center",
+                background: `color-mix(in oklab, ${primary} 14%, transparent)` }}>{i + 1}</span>
+              <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.4 }}>{shortLabel(h.statement, 130)}</span>
+              <span style={{ fontSize: 10.5, color: muted, whiteSpace: "nowrap", fontWeight: 500 }}>{h.evidence} evidence</span>
+              {multi && mode === "custom" ? (
+                <select value={assign[i]}
                   onChange={(e) => { const v = Number(e.target.value); setAssign((a) => a.map((x, j) => (j === i ? v : x))); }}
-                  style={{ background: "var(--background, #111)", color: "inherit", border: "1px solid var(--border, rgba(255,255,255,.14))",
-                    borderRadius: 6, fontSize: 12, padding: "2px 4px" }}>
+                  style={{ background: "var(--background, #111)", color: "inherit", border: `1px solid ${border}`,
+                    borderRadius: 7, fontSize: 11.5, padding: "3px 5px", cursor: "pointer" }}>
                   {hyps.map((_, g) => <option key={g} value={g + 1}>Group {g + 1}</option>)}
                 </select>
               ) : null}
@@ -285,27 +320,40 @@ function SplitDialog({
           ))}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 18, gap: 12 }}>
-          <div style={{ color: muted, fontSize: 12.5 }}>
-            → <b style={{ color: "var(--foreground, #e8e8ea)" }}>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
+        {/* product link — the created initiative(s) are added to this product by default */}
+        <div style={{ marginTop: 13 }}>
+          <div style={{ fontSize: 10.5, fontWeight: 700, color: muted, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 6 }}>
+            Link to a product
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={onCancel} disabled={busy}
-              style={{ padding: "8px 14px", borderRadius: 8, fontSize: 13, cursor: busy ? "default" : "pointer",
-                background: "transparent", color: "inherit", border: "1px solid var(--border, rgba(255,255,255,.14))" }}>
-              Cancel
-            </button>
-            <button onClick={() => onConfirm(buildGroups())} disabled={busy}
-              style={{ padding: "8px 16px", borderRadius: 8, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
-                cursor: busy ? "default" : "pointer", background: "var(--primary, #6d6df0)", color: "var(--primary-foreground, #fff)", border: "none", opacity: busy ? 0.7 : 1 }}>
-              {busy ? <Loader2Icon size={14} className="animate-spin" /> : <RocketIcon size={14} />}
-              {busy ? "Creating…" : `Create ${groupCount === 1 ? "initiative" : `${groupCount} initiatives`}`}
-            </button>
-          </div>
+          <select value={productId} onChange={(e) => setProductId(e.target.value)}
+            style={{ width: "100%", padding: "9px 11px", borderRadius: 10, fontSize: 13, cursor: "pointer",
+              background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)", color: "inherit", border: `1px solid ${border}` }}>
+            <option value="">No product</option>
+            {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
         </div>
       </div>
-    </div>,
-    document.body,
+
+      {/* footer */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 14, gap: 12 }}>
+        <div style={{ color: muted, fontSize: 12.5 }}>
+          → <b style={{ color: "var(--foreground, #ececef)" }}>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={onCancel}
+            style={{ padding: "9px 15px", borderRadius: 10, fontSize: 13, cursor: "pointer",
+              background: "transparent", color: "inherit", border: `1px solid ${border}` }}>
+            Cancel
+          </button>
+          <button onClick={commit}
+            style={{ padding: "9px 17px", borderRadius: 10, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
+              cursor: "pointer", background: primary, color: "var(--primary-foreground, #fff)", border: "none" }}>
+            <RocketIcon size={14} />
+            Create {groupCount === 1 ? "initiative" : `${groupCount} initiatives`}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -325,8 +373,10 @@ export function GenerateInitiativeButton() {
   const [error, setError] = useState<string | null>(null);
   const [initiative, setInitiative] = useState<{ id: string; name: string } | null>(null);
   const [buildStep, setBuildStep] = useState<string | null>(null);
-  // when the investigation has >1 issue, this holds the result + issues for the "how to split?" dialog
+  // when the investigation has >1 issue, this holds the result + issues for the "how to split?" question
   const [splitData, setSplitData] = useState<{ result: Record<string, unknown>; hyps: Hyp[] } | null>(null);
+  const openDock = useDockQuestion((s) => s.open);
+  const closeDock = useDockQuestion((s) => s.close);
   const abortRef = useRef<AbortController | null>(null);
   // Bumped on every cancel/unmount/new-build so an in-flight poll recognizes it's stale and
   // stops rescheduling itself instead of racing a fresher one.
@@ -459,11 +509,11 @@ export function GenerateInitiativeButton() {
 
   // Create ONE initiative from a result (the merge-all / single-issue path). Handles the idempotent
   // "exists" case + the build poll — unchanged from the original single-initiative flow.
-  const runCreate = useCallback(async (result: Record<string, unknown>) => {
+  const runCreate = useCallback(async (result: Record<string, unknown>, productId: string | null = null) => {
     setStatus("creating");
     setError(null);
     try {
-      const created = await createInitiative({ result, thread_id: remoteId, message_id: messageId });
+      const created = await createInitiative({ result, product_id: productId, thread_id: remoteId, message_id: messageId });
       const createdBs = (created as { build_status?: BuildStatus }).build_status;
       const done = applyServerState(created);
       if (!done) pollBuild(created.id);
@@ -483,11 +533,11 @@ export function GenerateInitiativeButton() {
 
   // Divide the investigation into N initiatives (the split flow) — each group gets its own evidence +
   // hypothesis + solutions. Opens the first initiative on success.
-  const runSplit = useCallback(async (result: Record<string, unknown>, groups: SplitGroup[]) => {
+  const runSplit = useCallback(async (result: Record<string, unknown>, groups: SplitGroup[], productId: string | null = null) => {
     setStatus("creating");
     setError(null);
     try {
-      const inits = await splitInitiative({ result, groups, thread_id: remoteId, message_id: messageId });
+      const inits = await splitInitiative({ result, groups, product_id: productId, thread_id: remoteId, message_id: messageId });
       const first = inits[0] as { id: string; name?: string } | undefined;
       if (first?.id) {
         setInitiative({ id: first.id, name: first.name || "" });
@@ -539,10 +589,11 @@ export function GenerateInitiativeButton() {
       );
       return;
     }
-    // MULTIPLE distinct issues → ASK the user how to create them (separate / merge / custom) so each
-    // initiative gets its OWN evidence + hypothesis + solutions. A single issue → just create it.
+    // Ask before creating (Claude/GPT-style clarify-before-act): the product to link, and — when there
+    // are MULTIPLE distinct issues — how to split them so each initiative gets its OWN evidence +
+    // hypothesis + solutions. Only a result with NO hypotheses at all skips straight to a plain create.
     const hyps = hypsFromResult(result);
-    if (hyps.length > 1) {
+    if (hyps.length >= 1) {
       setStatus("idle");
       setSplitData({ result, hyps });
       return;
@@ -550,20 +601,37 @@ export function GenerateInitiativeButton() {
     await runCreate(result);
   }, [status, initiative, question, messageId, openInitiative, handleCancel, runCreate]);
 
-  // The split dialog committed a choice: null groups = "merge into one" → normal create; N groups = split.
+  // The split question committed a choice: null groups = "merge into one" → normal create; N groups = split.
   const onSplitConfirm = useCallback(
-    async (groups: SplitGroup[] | null) => {
+    (groups: SplitGroup[] | null, productId: string | null) => {
       const data = splitData;
       if (!data) return;
-      try {
-        if (!groups) await runCreate(data.result);
-        else await runSplit(data.result, groups);
-      } finally {
-        setSplitData(null);
-      }
+      setSplitData(null);   // the docked question clears the INSTANT Create is clicked; the build runs on the button.
+      if (!groups) runCreate(data.result, productId);
+      else runSplit(data.result, groups, productId);
     },
     [splitData, runCreate, runSplit],
   );
+
+  // Dock the split question ABOVE the composer (base.tsx <DockedQuestions/>) — the same premium
+  // dock the scrape config + the investigation gate use, so EVERY AI→user question lives on the
+  // text bar, never a centered modal over the conversation. Registered while splitData is set,
+  // cleared on answer/cancel/unmount (the action bar is pinned meanwhile — see the effect above).
+  const splitDockId = messageId ? `split-${messageId}` : "split-question";
+  useEffect(() => {
+    if (!splitData) return;
+    openDock({
+      id: splitDockId,
+      render: () => (
+        <SplitForm
+          hyps={splitData.hyps}
+          onCancel={() => setSplitData(null)}
+          onConfirm={onSplitConfirm}
+        />
+      ),
+    });
+    return () => closeDock(splitDockId);
+  }, [splitData, splitDockId, openDock, closeDock, onSplitConfirm]);
 
   if (!isInvestigation || isRunning) return null;
 
@@ -607,19 +675,7 @@ export function GenerateInitiativeButton() {
     );
   }
 
-  return (
-    <>
-      {btn}
-      {splitData ? (
-        <SplitDialog
-          hyps={splitData.hyps}
-          busy={status === "creating"}
-          onCancel={() => {
-            if (status !== "creating") setSplitData(null);
-          }}
-          onConfirm={onSplitConfirm}
-        />
-      ) : null}
-    </>
-  );
+  // The split question renders at the composer dock (registered by the effect above), not here —
+  // so this component only owns the action-bar button.
+  return btn;
 }

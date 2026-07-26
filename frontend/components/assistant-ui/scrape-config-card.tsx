@@ -16,7 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { GlobeIcon, LoaderIcon, PlayIcon, PanelRightOpenIcon } from "lucide-react";
 import { usePanel } from "@/components/aichat/panel-store";
-import { useScrapeAsk } from "@/components/aichat/scrape-dock-store";
+import { useDockQuestion } from "@/components/aichat/dock-question-store";
 import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
@@ -221,8 +221,8 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
 }) => {
   const query = (args?.query || "").trim();
   const openPanel = usePanel((s) => s.openScrape);
-  const openAsk = useScrapeAsk((s) => s.open);
-  const closeAsk = useScrapeAsk((s) => s.close);
+  const openAsk = useDockQuestion((s) => s.open);
+  const closeAsk = useDockQuestion((s) => s.close);
 
   // `addResult` is a fresh closure every render, so it can't be an effect dependency
   // without re-docking on every keystroke elsewhere in the app. Keep it in a ref and hand
@@ -234,7 +234,10 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
   const pending = !result && status?.type !== "incomplete";
   useEffect(() => {
     if (!pending) return;
-    openAsk({ id: toolCallId, query, addResult: commit });
+    openAsk({
+      id: toolCallId,
+      render: () => <ScrapeConfigForm key={toolCallId} query={query} addResult={commit} />,
+    });
     return () => closeAsk(toolCallId);
   }, [pending, toolCallId, query, commit, openAsk, closeAsk]);
 
@@ -283,8 +286,8 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
     return <div className="aui-scrape-card aui-scrape-card--muted">Scrape setup dismissed.</div>;
   }
 
-  // Still open — the form is at the dock. A one-line marker keeps the transcript honest
-  // about what was asked without duplicating the controls.
+  // Still open — the form is at the dock (base.tsx <DockedQuestions/>, above the composer). A
+  // one-line marker keeps the transcript honest about what was asked without duplicating the controls.
   return (
     <div className="aui-scrape-card aui-scrape-card--muted">
       <GlobeIcon className="size-4 shrink-0" />
@@ -294,16 +297,3 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
     </div>
   );
 };
-
-/* THE DOCK — rendered by the thread footer, directly above the composer. */
-export function ScrapeConfigDock() {
-  const ask = useScrapeAsk((s) => s.ask);
-  if (!ask) return null;
-  return (
-    <div className="aui-scrape-dock">
-      {/* keyed by tool-call id: a second scrape request starts from a clean draft rather
-          than inheriting the previous one's pages/depth */}
-      <ScrapeConfigForm key={ask.id} query={ask.query} addResult={ask.addResult} />
-    </div>
-  );
-}

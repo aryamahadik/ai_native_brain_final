@@ -18,7 +18,7 @@
 */
 
 import { useState, useRef } from 'react';
-import { lockMeasure, unlockMeasure, setMeasureStatus } from '@/lib/initiativesApi';
+import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, EmptyState, Icon } from '@/components/atmos-ui';
 import { DataLink, hasDataFilter } from './dataLink';
@@ -392,6 +392,31 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
   const sm = STATUS_META[status] || STATUS_META.tracking;
   const baseline = main.baseline || {};
 
+  // MONITORING is live once the initiative has SHIPPED to the Measure stage (Act → Ship). Before that the
+  // metric is locked (baseline frozen at investigation time) but the continuous-reading daemon only reads
+  // in the Measure stage — so pre-ship shows "Baseline locked", post-ship shows "Monitoring · live".
+  const shipped = (data && data.stage) === 'measure';
+  const monitoring = locked && shipped && !['paused', 'rolled_back'].includes(status);
+  const lastReadingAt = slots.reduce((acc, s) => {
+    for (const sn of (s.snapshots || [])) { if (sn && sn.at && sn.at > acc) acc = sn.at; }
+    return acc;
+  }, '');
+  const readingCount = slots.reduce((n, s) => n + ((s.snapshots || []).length), 0);
+  const relTime = (iso) => {
+    if (!iso) return '';
+    const secs = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (secs < 90) return 'just now';
+    if (secs < 5400) return `${Math.round(secs / 60)}m ago`;
+    if (secs < 129600) return `${Math.round(secs / 3600)}h ago`;
+    return `${Math.round(secs / 86400)}d ago`;
+  };
+
+  const takeReading = () => run('reading', async () => {
+    const out = await takeMeasureReading(iid, { current: true });
+    if (out && out.ok === false) toast(out.error || 'Reading failed', { type: 'error' });
+    return out;
+  });
+
   /* Unlock is its own button beside Done — a rare, deliberate act, but shown directly rather than
      tucked behind an overflow. It clears the baseline + readings (the derived metric stays). */
   const unlockBaseline = async () => {
@@ -405,7 +430,13 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
       {/* header — POST-SHIP eyebrow + Outcome graphs title + the Shipped action */}
       <div className="block__head">
         <div className="col gap1">
-          <span className="eyebrow">{locked ? 'Post-ship' : `Tracking metrics · derived at investigation${slots.length > 1 ? ` · ${slots.length}` : ''}`}</span>
+          <span className="eyebrow">
+            {!locked
+              ? `Tracking metrics · derived at investigation${slots.length > 1 ? ` · ${slots.length}` : ''}`
+              : monitoring
+                ? `Monitoring · live${readingCount ? ` · ${readingCount} reading${readingCount === 1 ? '' : 's'}` : ''}${lastReadingAt ? ` · last ${relTime(lastReadingAt)}` : ''}`
+                : 'Baseline locked · monitors after ship'}
+          </span>
           <h3>{locked ? 'Outcome graphs' : active.metric_name}</h3>
         </div>
         <span className="grow" />
@@ -413,6 +444,13 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
           ? <span className="chip chip--mono"><Icon name="flask" size={13} /> Candidate</span>
           : canAct ? (
             <div className="row gap2" style={{ alignItems: 'center' }}>
+              {monitoring && (
+                <Button variant="ghost" size="sm" pill icon="refresh" disabled={busy === 'reading'}
+                  title="Recompute the metric set now and append a reading to the growth series"
+                  onClick={takeReading}>
+                  {busy === 'reading' ? 'Reading…' : 'Take a reading'}
+                </Button>
+              )}
               <Button
                 variant={status === 'shipped' ? 'ghost' : 'accent'} size="sm" pill
                 icon={status === 'shipped' ? 'check' : 'rocket'}

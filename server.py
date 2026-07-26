@@ -705,6 +705,12 @@ def _start_meeting_scheduler():
         _act_poller.start()
     except Exception as e:
         print("[act-sentry-poll] start failed:", e)
+    # the Measure continuous-monitoring clock: after Ship (stage=measure) it auto-reads every locked
+    # initiative's North-Star + supporting + external metrics over time so the growth trend fills in.
+    try:
+        _start_measure_poller()
+    except Exception as e:
+        print("[measure-poll] start failed:", e)
     # initiative-build watchdog: recover background builds orphaned by a process restart/crash (daemon
     # threads don't survive one) so an initiative never sits stuck on "building" with empty fields.
     try:
@@ -5614,12 +5620,14 @@ def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.re
     return res
 
 
-@app.post("/api/initiatives/{iid}/measure/reading")
-def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
-    """Recompute the locked metric SET over a window and append a snapshot to each slot's growth
-    series ("update the baseline" = pull fresh data + compare). Internal slots recompute in ONE
-    workspace-scoped subprocess (pure SQL over signal_clean); the external slot recomputes in-process
-    (the server owns the scrape corpus). req.metric = a slot_id to recompute just one; None → ALL."""
+def _take_measure_reading(iid, kg_db, req):
+    """Recompute the locked metric SET over a window and append a snapshot to each slot's growth series
+    ("update the baseline" = pull fresh data + compare). SHARED core of the /measure/reading endpoint AND
+    the continuous-monitoring daemon (_measure_poll_loop). Internal slots recompute in ONE
+    subprocess (pure SQL over signal_clean, BRAIN_DB=kg_db); the external slot recomputes in-process (the
+    server owns the scrape corpus). Reads/writes the ACTIVE workspace DB (the daemon set_active's it before
+    calling; the endpoint runs in request context). req.metric = a slot_id to recompute just one; None →
+    ALL. Returns {ok, initiative?, readings, errors}; never raises into the caller."""
     it = initiatives.get_initiative(iid, detail=True)
     measure = (it or {}).get("measure") or {}
     if not measure.get("locked"):
@@ -5650,7 +5658,7 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
         for s in internal:
             window, source = _measure_reading_window(s["metric"], req)
             batch.append({"id": s["slot_id"], "metric": s["metric"], "window": window, "_source": source})
-        kgdb = _active_kg_db_name()
+        kgdb = kg_db
         try:
             proc = subprocess.run(
                 [BRAIN_PYTHON, "-u", "-m", "brain.read.measure_recompute"],
@@ -5712,6 +5720,126 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
     out = initiatives.get_initiative(iid, detail=True)
     main_reading = next((r for r in readings if r.get("slot_id") == "main"), readings[0])
     return {"ok": True, "initiative": out, "readings": readings, "reading": main_reading, "errors": errors}
+
+
+@app.post("/api/initiatives/{iid}/measure/reading")
+def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
+    """Manual 'take a reading' — recompute + append a snapshot to the locked metric set. The
+    continuous-monitoring daemon (_measure_poll_loop) does this automatically for shipped, in-Measure
+    initiatives; this endpoint is the on-demand supplement (Measure tab / Launches card)."""
+    return _take_measure_reading(iid, _active_kg_db_name(), req)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MEASURE continuous-monitoring daemon — the SHIP → MONITOR half of the metric lifecycle.
+# After the Act phase ships (stage → "measure") an initiative's locked North-Star + supporting +
+# external metrics are read AUTOMATICALLY over time, so the growth trend fills in on its own (no one
+# has to keep clicking "Take a reading"). One daemon thread swept from the startup hook (mirrors
+# _act_poller / _auto_pipeline): per workspace it re-binds the active DBs, lists locked + in-Measure
+# initiatives, and takes a reading via the SAME _take_measure_reading the endpoint uses. Best-effort;
+# add_measure_snapshot is idempotent per (slot_id, hour_bucket) so at most one point lands per hour.
+# ─────────────────────────────────────────────────────────────────────────────
+_MEASURE_POLL_SEC = int(os.environ.get("MEASURE_POLL_SEC", "3600"))                # hourly
+_MEASURE_POLL_ENABLED = os.environ.get("MEASURE_POLL_ENABLED", "1") not in ("0", "false", "False", "")
+_MEASURE_POLL_MIN_AGE_SEC = int(os.environ.get("MEASURE_POLL_MIN_AGE_SEC", "3300"))  # skip if a reading < ~55m old
+_MEASURE_POLL_MAX_PER_WS = int(os.environ.get("MEASURE_POLL_MAX_PER_WS", "500"))
+_measure_poll_started = False
+_measure_poll_lock = threading.Lock()
+
+
+def _measure_snap_epoch(iso):
+    try:
+        s = str(iso or "").strip().replace("Z", "+00:00")
+        if not s:
+            return 0.0
+        dt = datetime.fromisoformat(s[:32])
+        return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _measure_poll_scan(kg_db):
+    """Take an automatic reading for every LOCKED, in-Measure (post-Ship) initiative in the CURRENTLY-BOUND
+    workspace (context set by the caller). Throttled per initiative by the newest snapshot's age. Never raises."""
+    try:
+        rows = arcade_query(f"SELECT id, stage, measure FROM initiatives LIMIT {_MEASURE_POLL_MAX_PER_WS}", None)
+    except Exception as e:
+        print("[measure-poll] list failed:", e)
+        return 0
+    now = time.time()
+    n = 0
+    for r in (rows or []):
+        measure = r.get("measure") if isinstance(r.get("measure"), dict) else {}
+        if not measure.get("locked"):
+            continue
+        if (measure.get("status") or "tracking") in ("paused", "rolled_back"):
+            continue
+        if (r.get("stage") or "") != "measure":        # only AFTER Ship (Act → the Measure stage)
+            continue
+        newest = 0.0
+        for slot in (measure.get("metrics") or []):
+            for snap in ((slot or {}).get("snapshots") or []):
+                newest = max(newest, _measure_snap_epoch((snap or {}).get("at")))
+        for snap in (measure.get("snapshots") or []):   # legacy mirror
+            newest = max(newest, _measure_snap_epoch((snap or {}).get("at")))
+        if newest and (now - newest) < _MEASURE_POLL_MIN_AGE_SEC:
+            continue
+        try:
+            res = _take_measure_reading(r.get("id"), kg_db, MeasureReadingReq(current=True))
+            if res.get("ok"):
+                n += 1
+        except Exception as e:
+            print("[measure-poll] reading", r.get("id"), "failed:", e)
+    return n
+
+
+def _measure_poll_tick():
+    try:
+        rows = _arcade_http("query", AUTH_DB, "SELECT id, db_name, kg_db_name FROM workspaces LIMIT 5000", {})
+    except Exception as e:
+        print("[measure-poll] workspace enum failed (skip tick):", e)
+        return
+    wss = [{"id": r.get("id"), "db": r.get("db_name"), "kg_db": r.get("kg_db_name")}
+           for r in (rows or []) if r.get("db_name") and r.get("kg_db_name")]
+    if not wss:                                         # single-user / auth-off → the global default pair
+        _measure_poll_scan(_active_kg_db_name())
+        return
+    total = 0
+    for ws in wss:
+        try:
+            _auth_ctx.set_active(ws["db"], ws["kg_db"], ws["id"], None)
+            total += _measure_poll_scan(ws["kg_db"])
+        except Exception as e:
+            print("[measure-poll] ws", ws.get("id"), "failed:", e)
+        finally:
+            try:
+                _auth_ctx.reset_active()
+            except Exception:
+                pass
+    if total:
+        print(f"[measure-poll] appended {total} reading(s)")
+
+
+def _measure_poll_loop():
+    time.sleep(60)                                      # let the app + models settle before the first sweep
+    while True:
+        try:
+            _measure_poll_tick()
+        except Exception as e:
+            print("[measure-poll] tick failed:", e)
+        time.sleep(_MEASURE_POLL_SEC)
+
+
+def _start_measure_poller():
+    global _measure_poll_started
+    if not _MEASURE_POLL_ENABLED:
+        return
+    with _measure_poll_lock:
+        if _measure_poll_started:
+            return
+        _measure_poll_started = True
+    threading.Thread(target=_measure_poll_loop, daemon=True).start()
+    print(f"[measure-poll] started (every {_MEASURE_POLL_SEC}s, min-age {_MEASURE_POLL_MIN_AGE_SEC}s)")
 
 
 # ── Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, anchorable ──
@@ -13840,6 +13968,13 @@ def _deep_investigate_handler(args, trace):
                 # sequence as /api/investigate, not stop after its first usable prose.
                 _m = ev.get("metric")
                 if _m:
+                    # Fill the EXTERNAL slot's value from the caller's scraped corpus (the subprocess
+                    # can't see it) — same enrichment the /api/investigate route does, so a chat-driven
+                    # investigation carries the full North-Star + supporting + external metric set.
+                    try:
+                        _enrich_external_metric({"tracking_metric": _m})
+                    except Exception:
+                        pass
                     if isinstance(result, dict):
                         result["tracking_metric"] = _m
                     yield {"type": "metric_derived", "metric": _m}
@@ -13877,6 +14012,10 @@ def _deep_investigate_handler(args, trace):
         yield ("__result__", "[TOOL ERROR] the investigation produced no grounded result; say it "
                              "couldn't complete rather than inventing a cause.")
         return
+    try:                                                   # fill the external metric value on the FINAL result too
+        _enrich_external_metric(result)
+    except Exception:
+        pass
     if tid:                                                # make this the thread's active case file
         try:
             memory.store_case_file(tid, result)

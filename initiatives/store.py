@@ -786,6 +786,7 @@ def create_from_investigation(payload, target=None):
     clusters = payload.get("clusters") if isinstance(payload.get("clusters"), list) else []
     validate = payload.get("validate") if isinstance(payload.get("validate"), dict) else {}
     now = _now()
+    _tm = result.get("tracking_metric") if isinstance(result.get("tracking_metric"), dict) else {}
     doc = {
         "id": f"in_{uuid.uuid4().hex[:12]}",          # internal FK key (unchanged everywhere)
         "human_id": f"IN-{next_seq('initiative', target)}",   # the Jira-style display key (IN-1, IN-2, …)
@@ -842,13 +843,16 @@ def create_from_investigation(payload, target=None):
         # R-Metric: the North-Star tracking metric the investigation DERIVED at query time
         # (full math + the value computed then = the candidate Measure baseline). Schemaless;
         # rides verbatim from result → initiative → the Measure lock. {} when none was derivable.
-        "tracking_metric": result.get("tracking_metric") if isinstance(result.get("tracking_metric"), dict) else {},
+        "tracking_metric": _tm,
         # EXTERNAL WEB SIGNAL — "what people are saying online" from the scraped external sources
         # the investigation folded in (top sources, sentiment, recurring themes, verbatim quotes with
         # links). Schemaless; rides verbatim from result → initiative so the PM sees the whole
         # product picture (internal telemetry + external voice). {} when the run had no external data.
         "external_signals": result.get("external_signals") if isinstance(result.get("external_signals"), dict) else {},
-        "measure": {},   # populated when the PM LOCKS the metric (baseline + snapshot series live here)
+        # AUTO-LOCK: the metric is analysed + LOCKED at investigation time (the value computed then is the
+        # immutable baseline). After the Act phase Ships (stage→measure) the Measure daemon watches it grow.
+        # {} when the run derived no lockable metric — the PM can still lock manually later.
+        "measure": _build_measure_lock(_tm, now),
         "created_at": now,
         "updated_at": now,
     }
@@ -1082,13 +1086,16 @@ def finish_build(iid, fields, target=None):
             "ptc": tc,
             "ptm": fields.get("tracking_metric") if isinstance(fields.get("tracking_metric"), dict) else {},
             "pext": fields.get("external_signals") if isinstance(fields.get("external_signals"), dict) else {},
+            # AUTO-LOCK the derived metric at build finalize (mirrors create_from_investigation) — a build
+            # row is never locked before this, so freezing the investigation-time baseline here is correct.
+            "pms": _build_measure_lock(fields.get("tracking_metric") if isinstance(fields.get("tracking_metric"), dict) else {}, _now()),
             "pbstatus": "ready", "pbstep": "", "pberr": "", "pbfin": _now(),
             "pbin": {},   # drop the stashed investigation result now the build is done (resumability no longer needed)
         }
         sql = (f"UPDATE {_TYPE} SET name=:pname, problem_statement=:pprob, clusters=:pcl, validate=:pval, "
                f"hypotheses_src=:phsrc, primary_hyp_id=:pphid, solutions_src=:pssrc, signals_list=:psl, "
                f"signals_total=:pst, source_mix=:psm, event_signal_ids=:pesi, signals=:psig, tc=:ptc, "
-               f"tracking_metric=:ptm, external_signals=:pext, build_status=:pbstatus, build_step=:pbstep, "
+               f"tracking_metric=:ptm, external_signals=:pext, measure=:pms, build_status=:pbstatus, build_step=:pbstep, "
                f"build_error=:pberr, build_finished_at=:pbfin, build_input=:pbin, updated_at=:pup WHERE id=:id")
         try:
             _arcade(sql, params, target, kind="command")
@@ -1488,6 +1495,41 @@ def _metric_set_slots(tm):
     return [tm]
 
 
+def _metric_is_lockable(tm):
+    """A tracking metric is lockable once the MAIN (north-star) slot has a computed value (or is a
+    count). A null-value supporting/external slot must NOT gate — same rule as lock_measure's guard."""
+    tm = tm if isinstance(tm, dict) else {}
+    return bool(tm) and not (tm.get("value") is None and tm.get("type") != "count")
+
+
+def _build_measure_lock(tm, now=None):
+    """Freeze a tracking_metric (north-star + supporting + external slots) into a Measure lock object.
+    The value computed AT INVESTIGATION TIME becomes each baseline. Returns {} when nothing is lockable.
+    Shared by lock_measure (explicit) AND the AUTO-LOCK at initiative creation, so both paths freeze
+    an IDENTICAL baseline — the investigation-time value the PM later watches grow in Measure."""
+    if not _metric_is_lockable(tm):
+        return {}
+    now = now or _now()
+    metrics = []
+    for m in _metric_set_slots(tm):
+        metrics.append({
+            "slot_id": m.get("slot_id") or "main",
+            "role": m.get("role") or "northstar",
+            "metric": m,                          # the FROZEN definition (formula + per-side recipes)
+            "baseline": _freeze_baseline(m, now),
+            "snapshots": [],
+        })
+    main = next((x for x in metrics if x["slot_id"] == "main"), metrics[0] if metrics else None)
+    return {
+        "locked": True, "locked_at": now, "status": "tracking",
+        "metrics": metrics,                       # the SET (each slot: metric + baseline + snapshots)
+        # ── legacy MIRROR of the main slot (KEEP: launches/MeasureView/measure_recompute read these) ──
+        "metric": (main or {}).get("metric") or tm,
+        "baseline": (main or {}).get("baseline") or _freeze_baseline(tm, now),
+        "snapshots": [],
+    }
+
+
 def lock_measure(iid, target=None):
     """Lock the derived tracking metric(s) as the initiative's Measure baseline. The value computed
     AT INVESTIGATION TIME is each baseline. When a metric_set is present, freezes ALL slots (north-star
@@ -1499,28 +1541,9 @@ def lock_measure(iid, target=None):
     if not it:
         return {"ok": False, "error": "not found"}
     tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
-    # Guard on the MAIN (north-star) metric only — a null-value supporting/external slot must not block.
-    if not tm or (tm.get("value") is None and tm.get("type") != "count"):
+    if not _metric_is_lockable(tm):
         return {"ok": False, "error": "no derivable metric to lock"}
-    now = _now()
-    metrics = []
-    for m in _metric_set_slots(tm):
-        metrics.append({
-            "slot_id": m.get("slot_id") or "main",
-            "role": m.get("role") or "northstar",
-            "metric": m,                          # the FROZEN definition (formula + per-side recipes)
-            "baseline": _freeze_baseline(m, now),
-            "snapshots": [],
-        })
-    main = next((x for x in metrics if x["slot_id"] == "main"), metrics[0] if metrics else None)
-    measure = {
-        "locked": True, "locked_at": now, "status": "tracking",
-        "metrics": metrics,                       # the SET (each slot: metric + baseline + snapshots)
-        # ── legacy MIRROR of the main slot (KEEP: launches/MeasureView/measure_recompute read these) ──
-        "metric": (main or {}).get("metric") or tm,
-        "baseline": (main or {}).get("baseline") or _freeze_baseline(tm, now),
-        "snapshots": [],
-    }
+    measure = _build_measure_lock(tm)
     try:
         return {"ok": True, "initiative": _write_measure(iid, measure, target)}
     except Exception as e:
