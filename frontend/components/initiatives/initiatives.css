@@ -11933,3 +11933,12 @@ a.exs-quote__src:hover{ color:var(--accent); }
 .iv-sol-pick input[type="checkbox"]{ width:16px; height:16px; cursor:pointer; accent-color:var(--accent); margin:0; }
 .iv-sol-pick input[type="checkbox"]:disabled{ cursor:not-allowed; opacity:.5; }
 .iv-dec-selectbar{ backdrop-filter:saturate(1.1) blur(2px); box-shadow:0 1px 8px rgba(0,0,0,.05); }
+
+/* Validate → causal chain as an easy-to-read numbered bullet list (cause → mechanism → effect) */
+.iv-causal-steps{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:0; }
+.iv-causal-step{ position:relative; display:flex; gap:10px; align-items:flex-start; padding:7px 0; }
+.iv-causal-step + .iv-causal-step{ border-top:1px solid var(--border); }
+.iv-causal-step__n{ flex:none; width:20px; height:20px; border-radius:50%; display:inline-flex;
+  align-items:center; justify-content:center; font-size:11px; font-weight:600; margin-top:1px;
+  color:var(--accent); background:color-mix(in oklab, var(--accent) 12%, transparent); }
+.iv-causal-step__t{ font-size:var(--t-sm); line-height:1.5; color:var(--text-1); }

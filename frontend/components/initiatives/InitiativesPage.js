@@ -313,6 +313,16 @@ function hasRealConfidence(it) {
   return !!c && c !== "none";
 }
 
+// The DISPLAYED confidence = the materialized EFFECTIVE value (base + aligned-solution boost +
+// post-evidence adjustment) the detail route computes and persists — so the LIST table shows the SAME
+// number the detail page shows. The detail overwrites `confidence_pct` in-memory with this same
+// effective value; the list only gets the base in `confidence_pct`, so the table must prefer
+// `confidence_pct_effective` (falling back to base when no boost was ever materialized). This is the
+// fix for the table showing an old/lower confidence than the initiative's own detail page.
+function effConf(it) {
+  return it?.confidence_pct_effective != null ? it.confidence_pct_effective : it?.confidence_pct;
+}
+
 // (A legacy inline-SVG icon map `G` lived here — unread since this page moved to <Ic>. Removed.)
 // Legacy glyph-key → real atmos-ui icon name (the file's call sites use k="search"/"plus"/…
 // unchanged; this just routes through the installed Icon set instead of inline <svg>).
@@ -616,13 +626,13 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     // A not-yet-assessed initiative (confidence_pct absent) belongs in NONE of the accuracy
     // bands — it isn't "low", it's unmeasured — so every band excludes it explicitly.
     if (fAccuracy === "high")
-      rows = rows.filter((it) => it.confidence_pct != null && it.confidence_pct >= 70);
+      rows = rows.filter((it) => effConf(it) != null && effConf(it) >= 70);
     else if (fAccuracy === "mid")
       rows = rows.filter(
-        (it) => it.confidence_pct != null && it.confidence_pct >= 50 && it.confidence_pct < 70,
+        (it) => effConf(it) != null && effConf(it) >= 50 && effConf(it) < 70,
       );
     else if (fAccuracy === "low")
-      rows = rows.filter((it) => it.confidence_pct != null && it.confidence_pct < 50);
+      rows = rows.filter((it) => effConf(it) != null && effConf(it) < 50);
     if (hasValidation)
       rows = rows.filter((it) => it.source?.thread_id || hasRealConfidence(it));
     // sidebar-specific filters
@@ -1004,7 +1014,7 @@ function Row({
       </div>
       <div className="iv-td iv-c-sig">{it.signals.toLocaleString()}</div>
       <div className="iv-td iv-c-conf">
-        <ConfBar pct={it.confidence_pct} />
+        <ConfBar pct={effConf(it)} />
       </div>
       <div className="iv-td iv-c-tc">
         <TcSnapshot tc={it.tc} />
@@ -1634,8 +1644,8 @@ function LRow({
   // Not-yet-assessed (manual initiatives, no investigation behind them) must stay DISTINCT
   // from a real 0% — `!= null` (not `||`) is the load-bearing check here.
   const pct =
-    it.confidence_pct != null
-      ? Math.max(0, Math.min(100, it.confidence_pct))
+    effConf(it) != null
+      ? Math.max(0, Math.min(100, effConf(it)))
       : null;
   const confCls =
     pct == null ? "" : pct >= 70 ? " ini-conf__n--ready" : pct < 50 ? " ini-conf__n--low" : "";

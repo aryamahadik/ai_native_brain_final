@@ -698,6 +698,13 @@ def _start_meeting_scheduler():
         print("[meetings] transcript finalize-sweep started")
     except Exception as e:
         print("[transcript-sweep] start failed:", e)
+    # ONE-TIME livechat at-rest backfill: encrypt any LEGACY plaintext message rows (created before the
+    # encryption key existed) so the DB holds NO readable raw chat text. New messages are already encrypted
+    # on write. Runs once, in the background, across every workspace's own lc_messages table.
+    try:
+        threading.Thread(target=_livechat_encrypt_backfill_sweep, name="livechat-encrypt-backfill", daemon=True).start()
+    except Exception as e:
+        print("[livechat] encrypt-backfill start failed:", e)
     # the Act Sentry verifying-gate soak clock: sweeps every workspace's Verifying tech tasks, attributes
     # ingested Sentry errors to the merged change, auto-files regressions, and advances clean windows to Done.
     try:
@@ -1918,10 +1925,20 @@ def meeting_end_ep(eid: str):
     db = _auth_ctx.active_db() or ARCADE_DB
     meetings.livekit.delete_room(_meeting_room(eid))
     meetings.store.set_meeting_state(eid, "ended")
-    # route the transcript now if ANYTHING was captured — regardless of the current recording flag (it may
-    # have been toggled off, or reset on a rejoin, before the meeting ended). Idempotent + empty-safe.
-    if not (ev.get("transcript_ref") or {}).get("target_id") and (
-            ev.get("transcript_recording") or meetings.store.transcript_buffer_count(eid, target=db) > 0):
+    # Decide whether to route from the END-TIME state (captured BEFORE we flip the flag off below).
+    was_recording = bool(ev.get("transcript_recording"))
+    had_captions = meetings.store.transcript_buffer_count(eid, target=db) > 0
+    # ENDING THE MEETING ENDS THE TRANSCRIPT: turn recording OFF so no client keeps capturing captions
+    # after the room is gone and the flag can't linger 'on' into a rejoin. (The caption-ingest endpoint
+    # already drops captions when recording is off, so this is the authoritative stop signal.)
+    try:
+        meetings.store.set_recording(eid, False)
+    except Exception as _re:                                  # noqa: BLE001
+        print("meeting end: set_recording off failed:", _re)
+    # route the transcript now if ANYTHING was captured — using the END-TIME recording state (it may have
+    # been toggled off before the meeting ended). Idempotent + empty-safe. When the record button was OFF
+    # and nothing was captured, no transcript is created — the recording genuinely ended with the meeting.
+    if not (ev.get("transcript_ref") or {}).get("target_id") and (was_recording or had_captions):
         threading.Thread(target=_route_meeting_transcript, args=(eid, db), daemon=True).start()
     return {"ok": True}
 
@@ -3076,6 +3093,32 @@ def _finalize_sweep_loop():
         _t.sleep(max(15, _FINALIZE_SWEEP_SEC))
 
 
+def _livechat_encrypt_backfill_sweep():
+    """Encrypt every workspace's legacy plaintext live-chat messages ONCE at boot (best-effort). Runs on a
+    daemon thread AFTER a short delay (let the app settle), enumerates all workspace DBs, and calls the
+    livechat store's idempotent backfill against each. No-op when no key resolves (encryption unavailable)."""
+    import time as _t
+    _t.sleep(20)
+    try:
+        from livechat import store as _lc_store
+    except Exception as e:                                        # noqa: BLE001
+        print("[livechat] encrypt-backfill import failed:", e)
+        return
+    dbs = []
+    try:
+        dbs = [w.get("db_name") for w in (meetings.store.list_all_workspaces() or []) if w.get("db_name")]
+    except Exception as e:                                        # noqa: BLE001
+        print("[livechat] encrypt-backfill workspace enumeration failed:", e)
+    # include the global chat DB too (pre-isolation history) — dedup preserving order
+    for d in dict.fromkeys([ARCADE_DB] + dbs):
+        if not d:
+            continue
+        try:
+            _lc_store.encrypt_plaintext_backfill(target=d)
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[livechat] encrypt-backfill failed for {d}:", e)
+
+
 @app.post("/api/meetings/transcript")
 async def meeting_transcript_ep(request: Request):
     import hmac
@@ -3236,9 +3279,31 @@ def list_initiatives_ep(product_id: str | None = None):
         # The TABLE shows the SAME confidence the DETAIL page shows: the detail route MATERIALIZES the
         # effective (base + solution boost) confidence onto the row, so here we just read that cheap
         # stored value — no per-row solution-cluster rebuild / embedding on this frequently-hit lean route.
+        # LAZY BACKFILL (bounded): a row whose detail was NEVER opened has no materialized effective
+        # confidence yet, so the table would show its BASE (the "table shows old confidence for all"
+        # bug). Compute + persist the effective for up to N such rows per request — once persisted a row
+        # is skipped forever, so the table converges to the detail's number without opening each one.
+        _cap = int(os.environ.get("INITIATIVE_LIST_MATERIALIZE_CAP", "40"))
+        _done = 0
         for it in items:
+            if it.get("confidence_pct_effective") is None and _done < _cap and (
+                    it.get("hypotheses_src") or it.get("solutions_src") or it.get("hypotheses")):
+                # need the FULL row (list is lean) to run the card math — guarded by the per-initiative
+                # lock so a concurrent list load / detail open doesn't recompute the same row.
+                _lk = _detail_heavy_lock(it["id"])
+                if _lk.acquire(blocking=False):
+                    try:
+                        full = initiatives.get_initiative(it["id"], detail=True)
+                        if full:
+                            _materialize_effective_confidence(full, it["id"])
+                            it["confidence_pct_effective"] = full.get("confidence_pct_effective")
+                    except Exception as _be:          # noqa: BLE001
+                        print("list effective backfill failed:", _be)
+                    finally:
+                        _lk.release()
+                    _done += 1
             eff = it.get("confidence_pct_effective")
-            if eff:
+            if eff is not None:
                 it["confidence_pct"] = eff
         return data
     except Exception as e:
@@ -3307,6 +3372,24 @@ def _serve_graph_filter(it, viewer_id):
     g["total_signals"] = max(0, int(g.get("total_signals") or 0) - dropped)
 
 
+# Per-initiative lock so 2-3 people opening the SAME (freshly-built) initiative at once don't ALL run its
+# one-time heavy detail work (LLM signal-labeling + hypothesis-card build + confidence materialization +
+# their DB persists) concurrently — that contention is what made a new initiative "stick on loading" when
+# several teammates opened it together. The first request computes; the rest read the stored values and
+# return immediately (never block), and the frontend's poll picks up the fresh values a beat later.
+_detail_heavy_locks = {}
+_detail_heavy_locks_guard = threading.Lock()
+
+
+def _detail_heavy_lock(iid):
+    with _detail_heavy_locks_guard:
+        lk = _detail_heavy_locks.get(iid)
+        if lk is None:
+            lk = threading.Lock()
+            _detail_heavy_locks[iid] = lk
+        return lk
+
+
 @app.get("/api/initiatives/{iid}")
 def get_initiative_ep(iid: str):
     """The full initiative incl. the heavy Identify fields (problem_statement / clusters / signals) —
@@ -3330,40 +3413,56 @@ def get_initiative_ep(iid: str):
     except Exception as e:                       # noqa: BLE001
         print("signal_clusters failed:", e)
         it["signal_clusters"] = []
-    try:
-        _maybe_backfill_legacy_signals(iid, it)
-    except Exception:                            # noqa: BLE001
-        pass
-    try:
-        _maybe_label_signals(iid, it)            # one-time Decide dedup+classify so the records "Solution?" column fills in
-    except Exception:                            # noqa: BLE001
-        pass
-    # WHOLE-INITIATIVE confidence rises with aligned solution clusters. Compute it FRESH here (the
-    # labels were just persisted above by _maybe_label_signals) and MATERIALIZE it change-only so the
-    # lean list can show the SAME number cheaply — never re-running this heavy math per row. The persist
-    # does NOT bump updated_at (would reorder the list / un-stale the row).
-    # This detail route uses the full, receipt-carrying hypothesis cards so the
-    # portfolio number can include only grounded post-statement evidence.  Action
-    # proposals are absent from this calculation by construction.
+    # HEAVY one-time work, guarded so concurrent opens of the same initiative don't all run it (see
+    # _detail_heavy_lock). The first request computes + persists; concurrent ones skip and use the stored
+    # values (the frontend poll picks up the fresh numbers on the next read) — never blocks the response.
+    _hlock = _detail_heavy_lock(iid)
+    if _hlock.acquire(blocking=False):
+        try:
+            try:
+                _maybe_backfill_legacy_signals(iid, it)
+            except Exception:                    # noqa: BLE001
+                pass
+            try:
+                _maybe_label_signals(iid, it)    # one-time Decide dedup+classify so the "Solution?" column fills in
+            except Exception:                    # noqa: BLE001
+                pass
+            # WHOLE-INITIATIVE confidence rises with aligned solution clusters — compute FRESH + MATERIALIZE
+            # change-only so the lean list shows the SAME number cheaply (see _materialize_effective_confidence).
+            _materialize_effective_confidence(it, iid)
+        finally:
+            _hlock.release()
+    else:
+        # another request is already materializing this initiative — use whatever it has stored so the
+        # response returns instantly instead of piling onto the contended heavy path.
+        _eff = it.get("confidence_pct_effective")
+        if _eff is not None:
+            it["confidence_pct"] = _eff
+    return {"ok": True, "initiative": it}
+
+
+def _materialize_effective_confidence(it, iid):
+    """Compute the initiative's EFFECTIVE confidence (base + aligned-solution boost + grounded
+    post-statement adjustment) from its full receipt-carrying hypothesis cards, layer it onto `it`
+    (`confidence_pct` = eff, `confidence_pct_effective` = eff), and PERSIST it change-only (never bumps
+    updated_at). Shared by the detail route AND the list's bounded lazy backfill so the table shows the
+    SAME number the detail page shows. Never raises. Returns the effective %."""
     try:
         _ov, _th = _hyp_overall(it)
         _cards, _fresh, _polish = _current_hypothesis_cards(it, _ov, _th)
         _enrich_hypothesis_statement_evidence(_cards, iid)
-    except Exception:
+    except Exception:                                # noqa: BLE001
         _cards = None
     _cbase, _ceff, _cboost, _cpost = _apply_effective_confidence(it, _cards)
     try:
         if (_si(it.get("confidence_pct_effective")) != _ceff
                 or _si(it.get("confidence_post_evidence_adjustment")) != _cpost):
-            # Persist when either the displayed value or its receipt-backed
-            # explanation changes.  This prevents a stale "why" on a coincidentally
-            # unchanged rounded percentage.
             initiatives.set_effective_confidence(it.get("id"), _cbase, _ceff, _cboost,
                                                   post_evidence_adjustment=_cpost)
             it["confidence_pct_effective"] = _ceff
-    except Exception as _me:                     # noqa: BLE001
+    except Exception as _me:                         # noqa: BLE001
         print("materialize effective confidence failed:", _me)
-    return {"ok": True, "initiative": it}
+    return _ceff
 
 
 def _maybe_backfill_legacy_signals(iid, it):
@@ -8008,42 +8107,50 @@ def initiative_select_solution_set_ep(iid: str, req: SolutionSelectSet):
     """MULTI-SELECT: the PM picks a SET of solutions to carry into Act (each becomes its own task
     group). Persists the set + pins the primary current to the first, advances to Decide, and — if the
     chosen SET changed — wipes the Act work built from the previous selection (the frontend confirms
-    first). Returns the fresh solutions envelope."""
+    first). Returns the fresh solutions envelope. Fully wrapped so a helper failure returns the REAL
+    error, never an opaque 500."""
     try:
         it = initiatives.get_initiative(iid, detail=True)
-    except Exception as e:                                            # noqa: BLE001
-        return _err(e)
-    if not it:
-        return {"ok": False, "error": "not found"}
-    src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
-    valid = {str(s.get("id")) for s in src if isinstance(s, dict) and s.get("id")}
-    want = [str(x) for x in (req.ids or []) if str(x) in valid]
-    old_selected = sorted({*(str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in valid),
-                           *([str(it.get("current_solution_id"))] if it.get("current_solution_id") else [])})
-    changed = sorted(set(want)) != old_selected
-    initiatives.set_selected_solutions(iid, want)
-    if want:
-        initiatives.advance_stage(iid, "decide")
-    wiped_act = 0
-    # A changed selection invalidates the Act plan built from the previous set → wipe it so Act re-drafts.
-    if changed and old_selected:
+        if not it:
+            return {"ok": False, "error": "not found"}
+        src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+        valid = {str(s.get("id")) for s in src if isinstance(s, dict) and s.get("id")}
+        want = [str(x) for x in (req.ids or []) if str(x) in valid]
+        old_selected = sorted({*(str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in valid),
+                               *([str(it.get("current_solution_id"))] if it.get("current_solution_id") else [])})
+        changed = sorted(set(want)) != old_selected
+        initiatives.set_selected_solutions(iid, want)
+        if want:
+            initiatives.advance_stage(iid, "decide")
+        wiped_act = 0
+        # A changed selection invalidates the Act plan built from the previous set → wipe it so Act re-drafts.
+        if changed and old_selected:
+            try:
+                from act import store as _act_store
+                wiped_act = _act_store.reset_act(iid)
+            except Exception as e:                                    # noqa: BLE001
+                print("reset_act on solution-set change failed:", e)
+        it2 = initiatives.get_initiative(iid, detail=True) or it
+        cards, _f = _current_solution_cards(it2)
         try:
-            from act import store as _act_store
-            wiped_act = _act_store.reset_act(iid)
-        except Exception as e:                                        # noqa: BLE001
-            print("reset_act on solution-set change failed:", e)
-    it2 = initiatives.get_initiative(iid, detail=True) or it
-    cards, _f = _current_solution_cards(it2)
-    _attach_solution_hyp_fit(cards, it2)
-    _attach_hyp_conf_to_solutions(cards, it2)
-    activity.record("initiative.solutions_selected",
-                    title=f"Selected {len(want)} solution{'' if len(want) == 1 else 's'} for Act",
-                    detail="", target_type="initiative", target_id=iid,
-                    target_label=it.get("name") or "", meta={"solutions": want})
-    env = _sol_envelope(cards, it2)
-    if wiped_act:
-        env["wiped_act"] = wiped_act
-    return env
+            _attach_solution_hyp_fit(cards, it2)
+            _attach_hyp_conf_to_solutions(cards, it2)
+        except Exception as e:                                        # noqa: BLE001 — enrichment is display-only
+            print("select-set solution enrichment failed:", e)
+        try:
+            activity.record("initiative.solutions_selected",
+                            title=f"Selected {len(want)} solution{'' if len(want) == 1 else 's'} for Act",
+                            detail="", target_type="initiative", target_id=iid,
+                            target_label=it.get("name") or "", meta={"solutions": want})
+        except Exception:                                             # noqa: BLE001
+            pass
+        env = _sol_envelope(cards, it2)
+        if wiped_act:
+            env["wiped_act"] = wiped_act
+        return env
+    except Exception as e:                                            # noqa: BLE001
+        print("select-set failed:", e)
+        return _err(e)
 
 
 def _decide_ctx(it):

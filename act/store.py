@@ -185,7 +185,7 @@ def read_initiative(iid, target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT id,name,stage,category,impact,problem_statement,snapshot,"
-                       f"current_solution_id,solutions_src,clusters,confidence_pct,"
+                       f"current_solution_id,selected_solution_ids,solutions_src,clusters,confidence_pct,"
                        f"source_mix,hypotheses_src,tc,signals_total "
                        f"FROM {_INIT} WHERE id=:id LIMIT 1", {"id": iid}, target)
     except Exception as e:
@@ -366,6 +366,8 @@ def upsert_meta(iid, patch, target=None):
             "rollup": existing.get("rollup") if isinstance(existing.get("rollup"), dict) else {},
             "current_solution_id": existing.get("current_solution_id") or "",
             "solution": existing.get("solution") if isinstance(existing.get("solution"), dict) else {},
+            # the MULTI-SELECT set carried into Act (each becomes its own task group); [] for single-select.
+            "selected_solutions": existing.get("selected_solutions") if isinstance(existing.get("selected_solutions"), list) else [],
             # signal_ids the PM dismissed as proposals (so a declined new-signal task isn't re-proposed)
             "dismissed_signals": existing.get("dismissed_signals") if isinstance(existing.get("dismissed_signals"), list) else [],
             # cached AI task plan ({solution_id, tasks, source, note}) so the Move-to-Act draft is NOT recomputed
@@ -376,7 +378,7 @@ def upsert_meta(iid, patch, target=None):
         }
         for k in ("priority", "label", "version", "target_date", "timebox", "plan_status",
                   "build_step", "schedule_status", "rollup", "current_solution_id", "solution",
-                  "dismissed_signals", "draft_cache"):
+                  "selected_solutions", "dismissed_signals", "draft_cache"):
             if k in patch and patch[k] is not None:
                 doc[k] = patch[k]
         try:

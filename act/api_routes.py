@@ -190,6 +190,21 @@ def _require_technical_codebase():
     return repo
 
 
+def _optional_technical_codebase():
+    """Return the approved repo IF one is configured (and the caller may analyze), else None — a
+    technical task is created WITHOUT a codebase and the code-analysis pipeline simply doesn't run.
+    Attaching a codebase is OPTIONAL: the PM can create a tech task now and connect a repo later, or
+    change the task's flow to design/content, without ever being blocked. Never raises."""
+    try:
+        _require_codebase_perm("codebase.analyze")
+    except Exception:                                 # noqa: BLE001 — no analyze perm → just skip analysis
+        return None
+    try:
+        return _selected_codebase()
+    except Exception:                                 # noqa: BLE001
+        return None
+
+
 def _verify_act_initiative(iid):
     """Defense-in-depth: the initiative must exist in the ACTIVE workspace's DB (store reads resolve via
     the active-db contextvar, so a row here proves same-workspace ownership). 404 otherwise."""
@@ -1463,10 +1478,10 @@ def register(app):
             return {"ok": False, "error": "not_found"}
         # MULTI-SELECT: decompose EVERY selected solution into its own task group; a single-select /
         # legacy initiative resolves to exactly one solution (identical behaviour to before).
-        sols = store.selected_solutions(iid) or []
+        sols = [s for s in (store.selected_solutions(iid) or []) if isinstance(s, dict)]
         if not sols:
             sol = store.chosen_solution(iid)
-            sols = [sol] if sol else []
+            sols = [sol] if isinstance(sol, dict) else []
         set_sig = "|".join((s or {}).get("id") or "" for s in sols)
         meta = store.get_meta(iid) or {}
         cache = meta.get("draft_cache") if isinstance(meta.get("draft_cache"), dict) else {}
@@ -1527,10 +1542,11 @@ def register(app):
             "from_signal_id": sid,
             "priority": meta.get("priority"), "label": meta.get("label"), "version": meta.get("version"),
         }
-        # same tech/non-tech branch as solution-task: tech → code-analysis first (async)
+        # same tech/non-tech branch as solution-task: tech → code-analysis first (async). Codebase is
+        # OPTIONAL — a tech task with no repo is created plainly (no analysis), never blocked.
         is_tech = (flow == "tech")
-        codebase = _require_technical_codebase() if is_tech else None
-        if is_tech and agentloop is not None:
+        codebase = _optional_technical_codebase() if is_tech else None
+        if is_tech and agentloop is not None and codebase:
             fields["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [],
                                        "summary": "", "source": "code_agent",
                                        "repository": codebase.get("full_name") or "",
@@ -1580,9 +1596,10 @@ def register(app):
         base = {**draft, "flow": flow, "from_signal_id": sid, "priority": meta.get("priority"),
                 "label": meta.get("label"), "version": meta.get("version")}
         # TECH → run a code-analysis pipeline FIRST (async); NON-TECH → plain synchronous create.
+        # Codebase OPTIONAL: a tech task with no repo is created plainly (no analysis), never blocked.
         is_tech = req.tech_pipeline if req.tech_pipeline is not None else (flow == "tech")
-        codebase = _require_technical_codebase() if is_tech else None
-        if is_tech and agentloop is not None:
+        codebase = _optional_technical_codebase() if is_tech else None
+        if is_tech and agentloop is not None and codebase:
             base["flow"] = "tech"
             base["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [],
                                      "summary": "", "source": "code_agent",
@@ -1614,23 +1631,30 @@ def register(app):
         the solution into the right set of typed tasks from the investigation metadata; the PM edits/approves
         before they're created; tech tasks then analyse the codebase)."""
         _require_act_perm()
-        it = store.read_initiative(iid)
-        if not it:
-            return {"ok": False, "error": "not_found"}
-        sols = store.selected_solutions(iid) or []
-        sol = sols[0] if sols else (store.chosen_solution(iid) or {})
-        existing = store.get_meta(iid) or {}
-        prio = existing.get("priority") or {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium")
-        label = existing.get("label") or (it.get("category") or "").replace("_", " ")
-        # `solution` stays the PRIMARY (backward-compatible for the metric / single-solution consumers);
-        # `selected_solutions` is the FULL multi-select set the plan is decomposed from.
-        store.upsert_meta(iid, {"current_solution_id": sol.get("id") or "", "solution": sol,
-                                "selected_solutions": sols,
-                                "priority": prio, "label": label, "plan_status": "reviewing"})
-        store.set_initiative_stage(iid, "act")
-        _log("act.moved", title=f"Moved to Act: {(sol.get('statement') or it.get('name') or '')[:60]}",
-             target_type="initiative", target_id=iid)
-        return {"ok": True, "ready": True}
+        try:
+            it = store.read_initiative(iid)
+            if not it:
+                return {"ok": False, "error": "not_found"}
+            sols = [s for s in (store.selected_solutions(iid) or []) if isinstance(s, dict)]
+            if not sols:
+                one = store.chosen_solution(iid)
+                sols = [one] if isinstance(one, dict) else []
+            sol = sols[0] if sols else {}
+            existing = store.get_meta(iid) or {}
+            prio = existing.get("priority") or {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium")
+            label = existing.get("label") or (it.get("category") or "").replace("_", " ")
+            # `solution` stays the PRIMARY (backward-compatible for the metric / single-solution consumers);
+            # `selected_solutions` is the FULL multi-select set the plan is decomposed from.
+            store.upsert_meta(iid, {"current_solution_id": sol.get("id") or "", "solution": sol,
+                                    "selected_solutions": sols,
+                                    "priority": prio, "label": label, "plan_status": "reviewing"})
+            store.set_initiative_stage(iid, "act")
+            _log("act.moved", title=f"Moved to Act: {(sol.get('statement') or it.get('name') or '')[:60]}",
+                 target_type="initiative", target_id=iid)
+            return {"ok": True, "ready": True, "solutions": len(sols)}
+        except Exception as e:                                        # noqa: BLE001
+            print("[act] move_to_act failed:", e)
+            return {"ok": False, "error": str(e)[:300]}
 
     @app.get("/api/act/tasks/{tid}")
     def act_get_task(tid: str):
@@ -1655,7 +1679,9 @@ def register(app):
         # The review wizard may contain a mixed plan.  Validate the one approved repository ONCE before
         # persisting anything so a missing selection never leaves a half-created task list behind.
         has_tech = any(isinstance(r, dict) and (r.get("flow") or "tech") == "tech" for r in (req.tasks or []))
-        codebase = _require_technical_codebase() if has_tech else None
+        # Codebase is OPTIONAL — a tech task creates fine WITHOUT a repo (code analysis just doesn't run),
+        # and the PM can change its flow to design/content or attach a repo later. Never block creation.
+        codebase = _optional_technical_codebase() if has_tech else None
         meta = store.get_meta(iid) or store.upsert_meta(iid, {})
         # the REPORTER of a task defaults to the person CREATING it (the signed-in user / tech-lead).
         _c = _me()
@@ -1679,8 +1705,9 @@ def register(app):
                     r["workflow_id"] = gw.get("id")
                     if not (r.get("status") or "").strip():
                         r["status"] = flows.wf_initial(gw)
-            # a TECHNICAL task carries code_analysis=analyzing → the pipeline runs after create (async)
-            if r.get("flow") == "tech" and agentloop is not None:
+            # a TECHNICAL task carries code_analysis=analyzing → the pipeline runs after create (async).
+            # ONLY when a codebase is actually attached; a tech task with no repo is created plainly.
+            if r.get("flow") == "tech" and agentloop is not None and codebase:
                 r["code_analysis"] = {"status": "analyzing", "grounded_issues": [], "located": [], "summary": "",
                                       "source": "code_agent", "repository": (codebase or {}).get("full_name") or "",
                                       "started_at": store._now(), "finished_at": "", "error": ""}
@@ -1795,7 +1822,13 @@ def register(app):
         assignee_changed = patch.get("assignee") is not None and (patch.get("assignee") or {}).get("id") != old_assignee
         window_changed = patch.get("dev_hours") is not None
         store.persist_task(t)
-        engine.recompute(t["initiative_id"])
+        # Only recompute the board SCHEDULE when a schedule-affecting field actually changed. A
+        # title / priority / label / assignee / overview edit doesn't move the timeline, so skipping the
+        # recompute there makes those config edits return fast (the "configuring is slow" complaint).
+        _schedule_touched = any(k in req.model_fields_set for k in
+                                ("dev_hours", "due", "status", "blocked_by", "position", "workflow_id", "flow"))
+        if _schedule_touched:
+            engine.recompute(t["initiative_id"])
         # CALENDAR SYNC: a new assignee / changed window / a task that has an assignee + schedule but
         # was never previously synced → mirror the scheduled window onto the assignee's calendar as a busy
         # block (and clear the old owner's). Best-effort; never fails the update.

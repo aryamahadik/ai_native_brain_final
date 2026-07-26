@@ -158,9 +158,22 @@ function shortLabel(s: string, n = 64): string {
   return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "") + "…";
 }
 
-/** The distinct "issues" (hypotheses) in an investigation result — id + readable statement + evidence count. */
+/** The DISTINCT problems in an investigation result — NOT every competing hypothesis.
+ *
+ * A "why X?" investigation produces several COMPETING explanations of ONE problem (a primary +
+ * alternatives + ruled-out ones). Treating each as its own initiative is what made every
+ * investigation offer "3 initiatives". A hypothesis becomes a distinct issue ONLY when it is a real,
+ * SUPPORTED, non-ruled-out problem, and near-duplicate statements are folded — so the count reflects
+ * the REAL number of distinct problems the investigation found (1 for a single root cause, N for a
+ * genuine "top N issues" query). The primary hypothesis is always kept. */
 function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp[] {
   const raw = (result?.hypotheses as unknown[]) || [];
+  const ruledOut = new Set(
+    (Array.isArray(result?.ruled_out) ? (result?.ruled_out as unknown[]) : []).map((x) => String(x)),
+  );
+  const primaryId = String((result?.primary_hyp_id ?? "") as string).trim();
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const seen = new Set<string>();
   const out: Hyp[] = [];
   for (const h of raw) {
     if (!h || typeof h !== "object") continue;
@@ -170,7 +183,27 @@ function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp
     if (!id || !statement) continue;
     const f = Array.isArray(o.evidence_for) ? o.evidence_for : Array.isArray(o.for) ? o.for : [];
     const a = Array.isArray(o.evidence_against) ? o.evidence_against : Array.isArray(o.against) ? o.against : [];
+    const assessment = String(o.assessment ?? o.status ?? "").toLowerCase();
+    const isPrimary = id === primaryId;
+    const isRuledOut = ruledOut.has(id) || assessment.includes("ruled") || assessment.includes("reject");
+    // keep: the primary always; otherwise only a SUPPORTED, non-ruled-out hypothesis (a real distinct
+    // problem, not a rejected or unsupported alternative)
+    if (!isPrimary && (isRuledOut || f.length === 0)) continue;
+    const key = norm(statement).slice(0, 80);
+    if (key && seen.has(key)) continue;            // fold near-duplicate statements
+    seen.add(key);
     out.push({ id, statement, evidence: f.length + a.length });
+  }
+  // Always surface at least the primary/first real hypothesis so a valid single-problem investigation
+  // still creates ONE initiative (the split UI just won't offer a multi-way split).
+  if (out.length === 0) {
+    const first = (raw.find((h) => h && typeof h === "object" && String((h as Record<string, unknown>).id ?? "").trim()) ||
+      null) as Record<string, unknown> | null;
+    if (first) {
+      const id = String(first.id ?? "").trim();
+      const statement = String(first.statement ?? first.text ?? "").trim();
+      if (id && statement) out.push({ id, statement, evidence: 0 });
+    }
   }
   return out;
 }
@@ -269,16 +302,16 @@ function SplitForm({
 
       {/* the scrollable body (mode cards + issues + product) — kept bounded so the dock never
           overtakes the composer; the header + footer stay pinned. */}
-      <div style={{ maxHeight: "44vh", overflowY: "auto", margin: "0 -2px", padding: "0 2px" }}>
+      <div style={{ maxHeight: "38vh", overflowY: "auto", margin: "0 -2px", padding: "0 2px" }}>
         {/* mode cards — only when there is more than one issue */}
         {multi ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {SPLIT_MODES.map((m) => {
               const on = mode === m.id;
               return (
                 <button key={m.id} onClick={() => setMode(m.id)}
-                  style={{ textAlign: "left", display: "flex", gap: 11, alignItems: "flex-start", padding: "10px 12px",
-                    borderRadius: 12, cursor: "pointer", transition: "background .12s, border-color .12s",
+                  style={{ textAlign: "left", display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 10px",
+                    borderRadius: 9, cursor: "pointer", transition: "background .12s, border-color .12s",
                     border: `1px solid ${on ? primary : border}`,
                     background: on ? `color-mix(in oklab, ${primary} 11%, transparent)` : "transparent" }}>
                   <span style={{ marginTop: 1, width: 15, height: 15, borderRadius: 999, flexShrink: 0, display: "grid", placeItems: "center",
@@ -301,8 +334,8 @@ function SplitForm({
         {/* the issues — accurate to the investigation's hypotheses */}
         <div style={{ marginTop: multi ? 12 : 2, display: "flex", flexDirection: "column", gap: 6 }}>
           {hyps.map((h, i) => (
-            <div key={h.id} style={{ display: "flex", gap: 11, alignItems: "center", padding: "8px 11px",
-              borderRadius: 10, background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)" }}>
+            <div key={h.id} style={{ display: "flex", gap: 9, alignItems: "center", padding: "6px 9px",
+              borderRadius: 8, background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)" }}>
               <span style={{ fontSize: 11, fontWeight: 700, color: primary, minWidth: 18,
                 width: 18, height: 18, borderRadius: 6, display: "grid", placeItems: "center",
                 background: `color-mix(in oklab, ${primary} 14%, transparent)` }}>{i + 1}</span>
@@ -335,18 +368,18 @@ function SplitForm({
       </div>
 
       {/* footer */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 14, gap: 12 }}>
-        <div style={{ color: muted, fontSize: 12.5 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, gap: 12 }}>
+        <div style={{ color: muted, fontSize: 12 }}>
           → <b style={{ color: "var(--foreground, #ececef)" }}>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 7 }}>
           <button onClick={onCancel}
-            style={{ padding: "9px 15px", borderRadius: 10, fontSize: 13, cursor: "pointer",
+            style={{ padding: "7px 13px", borderRadius: 8, fontSize: 12.5, cursor: "pointer",
               background: "transparent", color: "inherit", border: `1px solid ${border}` }}>
             Cancel
           </button>
           <button onClick={commit}
-            style={{ padding: "9px 17px", borderRadius: 10, fontSize: 13, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
+            style={{ padding: "7px 15px", borderRadius: 8, fontSize: 12.5, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
               cursor: "pointer", background: primary, color: "var(--primary-foreground, #fff)", border: "none" }}>
             <RocketIcon size={14} />
             Create {groupCount === 1 ? "initiative" : `${groupCount} initiatives`}

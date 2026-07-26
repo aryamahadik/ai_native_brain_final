@@ -197,6 +197,35 @@ def compile_filters(f):
         # substring (a stray '%' can't turn into "match every row"); the pattern is bound.
         params["_txt"] = "%" + _like_escape(_esc(f["text"]).lower()) + "%"
         where.append("(normalized_text.toLowerCase() LIKE :_txt OR structured_fields.toLowerCase() LIKE :_txt)")
+    # NEGATION — exclude rows matching a key=value (the model can now say "NOT status=resolved").
+    # Same exact-JSON-pair matching as `pairs`, wrapped in NOT (…). Additive; empty → no-op.
+    for k, v in (f.get("not_pairs") or {}).items():
+        vals = v if isinstance(v, list) else [v]
+        ors = []
+        for one in vals:
+            if one is None or str(one) == "":
+                continue
+            ors.append(_pair_like(k, one, params, f"_np{pi}"))
+            pi += 1
+        if ors:
+            where.append("NOT (" + " OR ".join(ors) + ")")
+    # KEY PRESENCE / ABSENCE — "rows that HAVE an `assignee` field" / "rows with NO `error` field".
+    # A JSON key is present as `"<leafkey>":` inside the structured_fields string. Bound param.
+    hk = 0
+    for key in (f.get("has_keys") or []):
+        leaf = _esc(str(key)).split(".")[-1]
+        if not leaf:
+            continue
+        params[f"_hk{hk}"] = f'%"{leaf}":%'
+        where.append(f"structured_fields LIKE :_hk{hk}")
+        hk += 1
+    for key in (f.get("missing_keys") or []):
+        leaf = _esc(str(key)).split(".")[-1]
+        if not leaf:
+            continue
+        params[f"_hk{hk}"] = f'%"{leaf}":%'
+        where.append(f"NOT (structured_fields LIKE :_hk{hk})")
+        hk += 1
     ids = [x for x in (f.get("ids") or []) if x]
     if ids:
         capped = ids[: int(config.EVIDENCE_MAX_IDS_IN)]

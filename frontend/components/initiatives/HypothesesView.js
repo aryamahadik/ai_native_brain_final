@@ -1080,9 +1080,9 @@ function EvidenceBlock({ h, iid }) {
 
 function CausalChainSection({ steps, fallback }) {
   if (!steps?.length && !fallback) return null;
-  // A genuine multi-step chain renders as arrow-linked pills; a single prose
-  // rationale (e.g. "F4 and F6 describe material problems…") reads far better as
-  // flowing text than crammed into one squished mono pill.
+  // A genuine multi-step chain renders as an EASY-TO-READ numbered bullet list (each step on its own
+  // line: cause → mechanism → effect), with a thin connector down the rail so it still reads as a
+  // chain. A single prose rationale reads better as flowing text than a squished one-item list.
   const isMultiStep = (steps?.length || 0) > 1;
   return (
     <div className="block block--box">
@@ -1093,18 +1093,14 @@ function CausalChainSection({ steps, fallback }) {
         From cause, through mechanism, to the conclusion we believe follows.
       </p>
       {isMultiStep ? (
-        <div className="chain">
+        <ol className="iv-causal-steps">
           {steps.map((step, i) => (
-            <span key={i} style={{ display: "contents" }}>
-              {i > 0 && (
-                <span className="chain__arrow" aria-hidden="true">
-                  <Icon name="arrowR" size={13} />
-                </span>
-              )}
-              <span className="chain__node">{step}</span>
-            </span>
+            <li key={i} className="iv-causal-step">
+              <span className="iv-causal-step__n" aria-hidden="true">{i + 1}</span>
+              <span className="iv-causal-step__t">{step}</span>
+            </li>
           ))}
-        </div>
+        </ol>
       ) : (
         <p style={{ fontSize: "var(--t-sm)", margin: 0, lineHeight: 1.55 }}>
           {steps?.length ? steps[0] : fallback}

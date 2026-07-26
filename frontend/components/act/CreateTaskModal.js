@@ -31,6 +31,7 @@ import {
 } from '@/components/atmos-ui';
 import { createTasks } from '@/lib/actApi';
 import FileThumb from '@/components/common/FileThumb';
+import PeoplePicker from './PeoplePicker';
 import LocalFileThumb from '@/components/common/LocalFileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
 
@@ -103,6 +104,7 @@ export default function CreateTaskModal({
 
   const [d, setD] = useState(() => freshDraft(defaultMode, parentId));
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);   // SYNC guard: `busy` state lags a render, so a fast 2nd/3rd click could double-fire before it flips
 
   /* reset the draft each time the modal opens (never during render). */
   useEffect(() => {
@@ -110,6 +112,7 @@ export default function CreateTaskModal({
       const seed = (members[0] && members[0].id) || '';
       setD({ ...freshDraft(defaultMode, parentId), assignee: seed, owner: seed });
       setBusy(false);
+      busyRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -188,7 +191,8 @@ export default function CreateTaskModal({
   const create = async () => {
     const title = (d.title || '').trim();
     if (!title) { toast('Add a title first', { kind: 'warn' }); return; }
-    if (busy) return;
+    if (busy || busyRef.current) return;   // ref is synchronous → the FIRST click latches, later clicks no-op
+    busyRef.current = true;
     setBusy(true);
     // map the draft → our create row
     const isBug = d.mode === 'bug';
@@ -220,6 +224,7 @@ export default function CreateTaskModal({
     } catch (e) {
       toast(e.message || 'Could not create', { kind: 'error' });
       setBusy(false);
+      busyRef.current = false;
     }
   };
 
@@ -286,10 +291,22 @@ export default function CreateTaskModal({
             </div>
           )}
 
-          {/* Assignee */}
-          <div className="ntm-f">
+          {/* Assignee — AI fit-ranked picker (same /10 fit score as the Act board; NO schedule).
+              Before a title exists we can't meaningfully rank, so a plain select is shown until then. */}
+          <div className="ntm-f ntm-f--full">
             <span className="ntm-k">Assignee</span>
-            <Select value={d.assignee} onChange={(v) => patch({ assignee: v })} options={memberOpts} search placeholder="Unassigned" />
+            {(d.title || '').trim() && (members || []).length > 0 ? (
+              <PeoplePicker
+                iid={iid}
+                task={{ id: 'new-task', flow: (d.mode === 'bug' ? 'tech' : d.type),
+                  dev_hours: Math.max(1, Number(d.est) || 1), title: d.title, description: d.desc || d.overview || '' }}
+                members={members}
+                current={d.assignee}
+                onPick={(c) => patch({ assignee: c.id })}
+              />
+            ) : (
+              <Select value={d.assignee} onChange={(v) => patch({ assignee: v })} options={memberOpts} search placeholder="Unassigned" />
+            )}
           </div>
 
           {/* Priority [task] / Under task [bug] */}

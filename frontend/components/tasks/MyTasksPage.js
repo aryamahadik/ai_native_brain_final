@@ -2,7 +2,8 @@
 
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getMyTasks, getWorkflows } from '@/lib/actApi';
+import { getMyTasks, getWorkflows, transitionTask } from '@/lib/actApi';
+import { toast } from '@/lib/notify';
 import { teamApi } from '@/lib/teamApi';
 import {
   FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, PHASE_META, PHASE_OF,
@@ -120,11 +121,27 @@ export default function MyTasksPage({ onOpenTask }) {
     return () => { live = false; };
   }, [iniIds]);
 
-  /* Stage columns for the SELECTED type, straight from the governing workflows (workflow
+  /* distinct CUSTOM workflows present across my tasks' initiatives — surfaced as their own filter
+     options (`wf:<id>`), so a custom workflow appears in the My-Tasks filter exactly like Act. */
+  const wfById = useMemo(() => {
+    const out = {};
+    Object.values(wfsByIni || {}).forEach((list) => (list || []).forEach((w) => { if (w && w.id) out[w.id] = w; }));
+    return out;
+  }, [wfsByIni]);
+  const customWfs = useMemo(
+    () => Object.values(wfById).filter((w) => !['tech', 'design', 'nontech'].includes((w.type || '').toLowerCase())),
+    [wfById]);
+
+  /* Stage columns for the SELECTED type/workflow, straight from the governing workflows (workflow
      settings) of the initiatives present — ordered union across them, so a custom workflow's
      renamed/extra stages render as their own columns. Falls back to the built-in flow when
      workflows haven't loaded. Bugs ride the tech pipeline when no dedicated bug board exists. */
   const stageCols = useMemo(() => {
+    // A specific custom workflow selected (wf:<id>) → its OWN stages are the columns (adaptive, like Act).
+    if (f.type && f.type.startsWith('wf:')) {
+      const w = wfById[f.type.slice(3)];
+      if (w) return wfColumns(w).map((sid) => ({ id: sid, label: wfLabel(w, sid), phase: wfPhaseOf(w, sid) }));
+    }
     // No type selected → the board spans every type, so no single workflow's columns apply.
     // Fall back to the four universal phases each workflow's stages map onto (`wfPhaseOf` /
     // `phaseOf`), which `stageBuckets` already routes unknown statuses to.
@@ -148,7 +165,7 @@ export default function MyTasksPage({ onOpenTask }) {
     const flow = tag === 'bug' ? 'tech' : tag;
     return ((FLOW_META[flow] || FLOW_META.nontech).columns).map((sid) => (
       { id: sid, label: STATUS_LABEL[sid] || sid, phase: PHASE_OF(sid) }));
-  }, [f.type, iniList, wfsByIni]);
+  }, [f.type, iniList, wfsByIni, wfById]);
 
   /* distribute tasks onto the stage columns by exact status; a status the column set doesn't
      know (stale/custom) lands on the column sharing its universal phase, never disappears. */
@@ -175,7 +192,8 @@ export default function MyTasksPage({ onOpenTask }) {
     const ql = q.trim().toLowerCase(); const met = METRICS[f.metric];
     return pool.filter((t) => {
       if (f.ini && t.initiative_id !== f.ini) return false;
-      if (f.type && (isBug(t) ? 'bug' : t.flow) !== f.type) return false;
+      if (f.type && f.type.startsWith('wf:')) { if ((t.workflow_id || '') !== f.type.slice(3)) return false; }
+      else if (f.type && (isBug(t) ? 'bug' : t.flow) !== f.type) return false;
       if (f.pri && t.priority !== f.pri) return false;
       if (met && !met.test(t)) return false;
       if (ql) { const hay = `${t.title || ''} ${t.human_id || ''} ${t.task_ref || ''}`.toLowerCase(); if (hay.indexOf(ql) < 0) return false; }
@@ -189,6 +207,33 @@ export default function MyTasksPage({ onOpenTask }) {
 
   const setFilter = (patch) => setF((s) => ({ ...s, ...patch }));
   const openTask = (t) => onOpenTask && onOpenTask(t.initiative_id, t.id);
+
+  /* ---------- DRAG & DROP — same behaviour as the Act board: drag a card to another stage column
+     to move it (transitionTask). Cross-initiative, so we transition directly on the task's own
+     initiative (the id is globally unique). Enabled on the STAGE board (group === 'phase'). ---------- */
+  const [drag, setDrag] = useState(null);
+  const [overCol, setOverCol] = useState(null);
+  const [moving, setMoving] = useState(false);
+  const PHASE_STATUS = { todo: 'todo', progress: 'in_progress', review: 'in_review', done: 'done' };
+  const dragEnabled = group === 'phase';
+  const doDrop = async (col) => {
+    const t = drag; setDrag(null); setOverCol(null);
+    if (!t || moving) return;
+    // a workflow-stage column id IS a status; a universal-phase column maps to the canonical status.
+    const target = PHASE_STATUS[col.id] || col.id;
+    if (!target || target === t.status) return;
+    setMoving(true);
+    // optimistic — flip the status locally so the card jumps columns instantly
+    setData((d) => (d ? { ...d, tasks: (d.tasks || []).map((x) => (x.id === t.id ? { ...x, status: target } : x)) } : d));
+    try {
+      const r = await transitionTask(t.id, target, true);   // force=true: cross-initiative, skip the legality ceremony
+      if (r && r.ok === false) { toast(r.error || 'Could not move the task', { kind: 'warn' }); load(); }
+      else { toast(`Moved to ${col.label}`); load(); }
+    } catch (e) {
+      toast((e && e.message) || 'Could not move the task', { kind: 'error' });
+      load();
+    } finally { setMoving(false); }
+  };
 
 
   /* ---------- atoms (mirror the Act board so the look is identical) ---------- */
@@ -217,8 +262,13 @@ export default function MyTasksPage({ onOpenTask }) {
   /* premium task card — the reference .kcard shell (hairline, soft hover-lift) + task content. */
   const TaskCard = ({ t }) => {
     const byPhase = group === 'phase';
+    const canDrag = dragEnabled && !moving;
     return (
-      <div className="kcard mt-tcard" role="button" tabIndex={0} onClick={() => openTask(t)}
+      <div className={`kcard mt-tcard${drag && drag.id === t.id ? ' is-drag' : ''}`} role="button" tabIndex={0}
+        draggable={canDrag}
+        onDragStart={(e) => { try { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } catch { /* ignore */ } setDrag(t); }}
+        onDragEnd={() => { setDrag(null); setOverCol(null); }}
+        onClick={() => openTask(t)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
         <div className="mt-tcard__top">
           <span className="mt-tcard__id">{t.human_id || t.task_ref}</span>
@@ -252,11 +302,15 @@ export default function MyTasksPage({ onOpenTask }) {
   const Board = () => {
     if (!visible.length) return <Empty />;
     return (
-      <div className="kanban mt-kanban">
+      <div className={`kanban mt-kanban${drag ? ' is-dragging' : ''}`}>
         {boardCols().map((col) => {
           const items = col.items.slice().sort(cmp);
+          const isOver = dragEnabled && overCol === col.id;
           return (
-            <div className="kcol mt-kcol" key={col.id}>
+            <div className={`kcol mt-kcol${isOver ? ' is-over' : ''}`} key={col.id}
+              onDragOver={dragEnabled ? (e) => { e.preventDefault(); if (drag && overCol !== col.id) setOverCol(col.id); } : undefined}
+              onDragLeave={dragEnabled ? (e) => { if (overCol === col.id && !e.currentTarget.contains(e.relatedTarget)) setOverCol(null); } : undefined}
+              onDrop={dragEnabled ? () => doDrop(col) : undefined}>
               <div className="kcol__head">
                 <ColIco color={col.color} icon={col.icon} />
                 <span className="kcol__name" title={col.label}>{col.label}</span>
@@ -433,7 +487,11 @@ export default function MyTasksPage({ onOpenTask }) {
                     options: [{ value: '', label: 'All types', count: pool.length },
                       ...Object.entries(FLOW_META).map(([k, m]) => ({ value: k, label: m.label,
                         count: pool.filter((t) => !isBug(t) && t.flow === k).length })),
-                      { value: 'bug', label: 'Bug', count: pool.filter(isBug).length }] },
+                      { value: 'bug', label: 'Bug', count: pool.filter(isBug).length },
+                      /* custom workflows present across my initiatives — selecting one shows ITS
+                         adaptive stage columns (same as the Act board's workflow selector). */
+                      ...customWfs.map((w) => ({ value: `wf:${w.id}`, label: w.name || 'Custom workflow',
+                        count: pool.filter((t) => (t.workflow_id || '') === w.id).length }))] },
                   { key: 'pri', label: 'Priority', value: f.pri, allValue: '',
                     onChange: (v) => setFilter({ pri: v }),
                     options: [{ value: '', label: 'All priorities' },

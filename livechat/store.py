@@ -614,6 +614,42 @@ def create_message(data, target=None):
     return _shape_message(doc, {})
 
 
+def encrypt_plaintext_backfill(target=None, cap=200000):
+    """ONE-TIME MIGRATION: encrypt any LEGACY plaintext `lc_messages.content` rows — messages created
+    before at-rest encryption was wired (or before a key existed) that still sit in the DB as readable
+    raw text. Every new message is already encrypted on write (create_message → crypto.encrypt), so this
+    only sweeps the backlog so the DB holds NO readable message text. Skips rows already protected
+    (`lc1:`/`e2e:`), no-ops when no key resolves, is idempotent, and never raises. Returns the count
+    encrypted."""
+    if not crypto._load_key():
+        return 0
+    try:
+        target = ensure_schema(target)
+    except Exception:
+        return 0
+    try:
+        rows = _arcade("SELECT id, content FROM lc_messages LIMIT :cap", {"cap": int(cap)}, target) or []
+    except Exception as e:                                   # noqa: BLE001
+        print("[livechat] encrypt backfill scan failed:", e)
+        return 0
+    n = 0
+    for r in rows:
+        c = r.get("content") or ""
+        if not isinstance(c, str) or not c or c.startswith(crypto._PREFIX) or c.startswith(crypto._E2E_PREFIX):
+            continue
+        try:
+            enc = crypto.encrypt(c)
+            if enc != c:                                    # actually encrypted (not a silent plaintext passthrough)
+                _arcade("UPDATE lc_messages SET content=:p_c WHERE id=:id",
+                        {"p_c": enc, "id": r.get("id")}, target, kind="command")
+                n += 1
+        except Exception as e:                              # noqa: BLE001
+            print("[livechat] encrypt backfill row failed:", e)
+    if n:
+        print(f"[livechat] encrypted {n} legacy plaintext message(s) at rest in {target}")
+    return n
+
+
 def list_messages(scope, parent_id, thread_id="", before=None, since=None,
                   limit=_MSG_CAP, target=None):
     target = ensure_schema(target)
