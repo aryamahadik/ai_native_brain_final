@@ -80,7 +80,24 @@ def _norm_stage(s):
 
 
 CONFIDENCE = ("none", "low", "medium", "high")
-_CONF_PCT = {"high": 85, "medium": 65, "low": 45, "none": 30}
+_CONF_PCT = {"high": 88, "medium": 65, "low": 45, "none": 30}
+# The overview % must MATCH the verdict the AI actually STATED — a "high" verdict can never read as a
+# medium-looking 65%. Each label owns a band; the grounding pass-rate only refines WITHIN that band.
+_CONF_BAND = {"high": (80, 96), "medium": (55, 76), "low": (34, 52), "none": (18, 34)}
+
+
+def _conf_pct_for(conf, pr):
+    """The displayed confidence % — ANCHORED on the AI's stated confidence label (its band), refined
+    within the band by the NLI grounding pass-rate when present. Prevents the old bug where a raw
+    pass-rate (e.g. 0.65) silently overrode a 'high' verdict and rendered it as medium. When the AI
+    stated no label at all (a thin/manual result), fall back to the bare pass-rate, else None."""
+    has_pr = isinstance(pr, (int, float)) and 0 <= pr <= 1
+    if conf is None:
+        return round(pr * 100) if has_pr else None
+    lo, hi = _CONF_BAND.get(conf, (50, 70))
+    if has_pr:
+        return max(lo, min(hi, round(pr * 100)))
+    return _CONF_PCT.get(conf, 60)
 
 # D1: background-build lifecycle for an investigation-shaped 'Generate initiative'. A row is born
 # 'pending'/'running' the instant it's inserted (create_pending) and only its build_status/build_step/
@@ -403,12 +420,9 @@ def _derive(result):
     conf = _clean(result.get("confidence"), CONFIDENCE, None)
     grounding = result.get("grounding") or {}
     pr = grounding.get("pass_rate")
-    if isinstance(pr, (int, float)) and 0 <= pr <= 1:
-        conf_pct = round(pr * 100)
-    elif conf is not None:
-        conf_pct = _CONF_PCT.get(conf, 60)
-    else:
-        conf_pct = None   # genuinely absent, not a default percentage
+    # Anchor on the AI's STATED verdict (its band), refine within by the grounding pass-rate — so the
+    # overview % never contradicts the label the investigation actually concluded (see _conf_pct_for).
+    conf_pct = _conf_pct_for(conf, pr)
 
     events = result.get("events") or {}
     stats = result.get("stats") or {}
@@ -1707,16 +1721,53 @@ def set_solutions_src(iid, src, target=None):
 
 
 def set_current_solution(iid, sid, target=None):
-    """PM picks the starting / current solution; clears the cards cache so is_current re-derives."""
+    """PM picks the starting / current solution; clears the cards cache so is_current re-derives.
+    Keeps the multi-select set in lockstep: selecting a single current IS a one-element selection
+    (so `selected_solution_ids` and `current_solution_id` never disagree); clearing empties both."""
     _require_perm()
     target = ensure_schema(target)
+    sid = (sid or "")[:16]
     try:
-        _arcade(f"UPDATE {_TYPE} SET current_solution_id=:pcs, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
-                {"pcs": (sid or "")[:16], "pe": [], "pz": 0, "pup": _now(), "id": iid}, target, kind="command")
+        _arcade(f"UPDATE {_TYPE} SET current_solution_id=:pcs, selected_solution_ids=:psel, "
+                f"solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                {"pcs": sid, "psel": ([sid] if sid else []), "pe": [], "pz": 0, "pup": _now(), "id": iid},
+                target, kind="command")
     except Exception as e:
         print("[initiatives] set_current_solution failed:", e)
         return None
     return get_initiative(iid, target, detail=True)
+
+
+def set_selected_solutions(iid, sids, target=None):
+    """MULTI-SELECT for Act: the PM picks a SET of solutions to take into Act (each becomes its own
+    task group). Validates every id against solutions_src, dedups + preserves order, and pins the
+    PRIMARY current solution to the first selected (so the metric binding / legacy single-solution
+    consumers stay coherent). Empty set clears the selection AND the current. Clears the cards cache.
+    Returns the fresh detail row (or None on miss)."""
+    _require_perm()
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
+        valid = {str(s.get("id")) for s in src if isinstance(s, dict) and s.get("id")}
+        clean, seen = [], set()
+        for s in (sids or []):
+            s = str(s or "")[:16]
+            if s and s in valid and s not in seen:
+                seen.add(s)
+                clean.append(s)
+        primary = clean[0] if clean else ""
+        try:
+            _arcade(f"UPDATE {_TYPE} SET selected_solution_ids=:psel, current_solution_id=:pcs, "
+                    f"solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",
+                    {"psel": clean, "pcs": primary, "pe": [], "pz": 0, "pup": _now(), "id": iid},
+                    target, kind="command")
+        except Exception as e:
+            print("[initiatives] set_selected_solutions failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
 
 
 def remove_solution(iid, sid, target=None):

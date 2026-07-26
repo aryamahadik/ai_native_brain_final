@@ -1758,20 +1758,28 @@ export default function HypothesesView({ iid, data, canEdit = true, onNavigateDe
     };
   }, []);
 
+  // Blank to a skeleton ONLY when the initiative changes; keep prior data on an in-place reload so
+  // Validate doesn't flash "loading" again and again while the same initiative is open (as new
+  // chat/transcript/page signals stream in). Tracks the last-loaded id to decide.
+  const loadedIid = useRef(null);
   useEffect(() => {
     let live = true;
-    setHypsData(null);
-    setEvidData(null);
+    const firstForId = loadedIid.current !== iid;
+    if (firstForId) {
+      setHypsData(null);
+      setEvidData(null);
+    }
     setErr(null);
     Promise.all([getHypotheses(iid), getEvidence(iid)])
       .then(([h, e]) => {
         if (live) {
+          loadedIid.current = iid;
           setHypsData(h || {});
           setEvidData(e || {});
         }
       })
       .catch((e) => {
-        if (live) setErr(e.message || "Could not load hypotheses");
+        if (live && firstForId) setErr(e.message || "Could not load hypotheses");
       });
     return () => {
       live = false;

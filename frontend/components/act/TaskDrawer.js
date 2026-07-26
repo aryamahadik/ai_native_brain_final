@@ -234,7 +234,8 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
     try {
       const r = await api.updateTask(t.id, patch);
       if (r && r.note) toast(WF_NOTE[r.note] || 'That change could not be applied.', { kind: 'warn' });
-      onChanged();
+      // pass the fresh task up so the board patches it IMMEDIATELY (realtime config edits, no reload)
+      onChanged(false, r && r.task);
     } catch (e) { toast(e.message); }
   }, [t.id, onChanged]);
 
@@ -272,7 +273,7 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
      an AI profile→task fit score (/10 + reason) so the reporter sees who's the best fit before assigning. */
   const person = (c) => (c ? { id: c.id || c.user_id, name: c.name, email: c.email, avatar: c.avatar } : {});
   const pickAssignee = async (c) => {
-    try { await api.updateTask(t.id, { assignee: person(c) }); onChanged(); } catch (e) { toast(e.message); }
+    try { const r = await api.updateTask(t.id, { assignee: person(c) }); onChanged(false, r && r.task); } catch (e) { toast(e.message); }
   };
   const fitBand = (f) => (f >= 8 ? 'hi' : f >= 5 ? 'mid' : 'lo');   // matches .menu__item-score--hi/mid/lo
   const memberItems = (currentId, onPick, withUnassigned) => {

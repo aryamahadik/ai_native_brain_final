@@ -159,12 +159,14 @@ const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children
         }}
         {...props}
       >
+        {/* Logo-only pill: a citation is a small clickable source mark, NOT inline prose —
+            the record's own text (src.rest / children) lives in the title + record panel, so
+            a long evidence slice can never read as a sentence continuation. */}
         {src ? (
           <IntegrationLogo name={src.slug} size={14} className="aui-md-cite-kg-logo" />
         ) : (
           <FileTextIcon className="aui-md-cite-kg-ico size-3" />
         )}
-        <span className="aui-md-cite-kg-label">{src ? src.rest : children}</span>
       </a>
     );
   }

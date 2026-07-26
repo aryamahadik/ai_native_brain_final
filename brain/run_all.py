@@ -52,6 +52,24 @@ def _prewarm_models():
     return th
 
 
+def _prewarm_ann():
+    """PERF (investigation cold-start, the #1 speed fix): build the read-path ANN vector index NOW,
+    at the END of the write path — OFF the interactive investigation path. The agentic investigator's
+    scope_topics otherwise triggers a ~47-117s HNSW build on the FIRST query per workspace (and after
+    any rebuild that changes the node count), a cold stall the user sees as "stuck on Scoping topics".
+    Building it here makes that a ~1-3s mmap at query time. Best-effort — a failure never fails the
+    brain run (the investigator still builds it lazily as a fallback). Uses the run's BRAIN_DB workspace."""
+    t0 = time.time()
+    try:
+        from .read.agentic import kgstore
+        kgstore.get_store().ensure_ann()      # get_store() resolves BRAIN_DB (this run's workspace KG)
+        print(f"[run_all] ANN vector index warmed in {time.time() - t0:.1f}s "
+              f"(investigation scope is now instant)", flush=True)
+    except Exception as e:
+        print(f"[run_all] ANN warm skipped ({type(e).__name__}: {e}) — "
+              f"the investigator will build it lazily on first use", flush=True)
+
+
 def _warm_embed():
     from . import embedder
     embedder.get_model()
@@ -286,6 +304,8 @@ def run_all():
 
     state["current"] = None
     state["running"] = False
+    # PERF: warm the investigation ANN index now, so scope_topics is instant at query time (#1).
+    _prewarm_ann()
     # This durable receipt is the bootstrap boundary used by the automatic path:
     # the very first imported snapshot waits for an explicit full Brain run;
     # subsequent sync deltas may safely drain incrementally.

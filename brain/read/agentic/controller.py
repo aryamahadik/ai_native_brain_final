@@ -99,7 +99,13 @@ DEFAULT_PROVIDER = os.environ.get("READ_AGENTIC_PROVIDER", "fireworks")
 DEFAULT_MODEL = os.environ.get(
     "READ_AGENTIC_MODEL",
     os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash"))
-DEFAULT_EFFORT = os.environ.get("READ_AGENTIC_EFFORT", "high")
+# PERF (#5): the tool-SELECTION loop model (Fireworks deepseek-v4-flash) only DECIDES which of the 11
+# tools to call each round — every accuracy-critical stage runs on SEPARATE models untouched by this
+# (the ministral-3b jury, R8/R9/R10 on the product chain, DeBERTa-NLI). §0av/§0aw measured deepseek's
+# reasoning rungs are near-identical in output, so 'medium' trims ~1-5s/round across ~10-15 rounds
+# (~15-60s/run) at ~no quality change to tool selection. NOT 'low' (that can make the model skip
+# expand_graph/verify_claim → thinner recall). Revert with READ_AGENTIC_EFFORT=high if an arc thins.
+DEFAULT_EFFORT = os.environ.get("READ_AGENTIC_EFFORT", "medium")
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
 # P2 fix — semantic clustering threshold for grouping survivors that confirmed no hypothesis
@@ -192,7 +198,14 @@ FINISH_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_FINISH_STEP_MAX_SEC",
 # A2 — hard wall-clock cap on the post-answer tracking-metric sidecar. The answer is already
 # streamed before it runs, so this is purely how long the ADDITIVE metric derivation may take
 # before it is abandoned and the good answer ships without it (never a lost answer).
-METRIC_SIDECAR_MAX_SEC = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "90"))
+# PERF (#3): the metric sidecar BLOCKS the terminal `em.final` (which is what the server keys run
+# completion off), so this cap is also the worst-case "still finishing" tail the user waits AFTER the
+# answer already streamed. Bounded to 45s (was 90): the graph is pre-warmed during the run and the
+# metric's LLM calls now run at their intended cheap effort (see `_run_metric_sidecar`, which scopes
+# METRIC_REASONING_EFFORT='low' to the metric only), so a normal derivation lands in ~10-25s; 45s only
+# caps a pathological overrun (the metric is ADDITIVE — an overrun ships the answer without it, never
+# a lost answer). Tune via READ_AGENTIC_METRIC_MAX_SEC.
+METRIC_SIDECAR_MAX_SEC = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "45"))
 
 
 class _StepTimeout(Exception):
@@ -983,7 +996,21 @@ def _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts):
 
     def _work():
         try:
-            _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
+            # PERF (#4, targeted): run the metric's LLM calls at their INTENDED cheap effort
+            # (METRIC_REASONING_EFFORT='low' — the grounding lock does the rigor; metric.py already
+            # asks for it, but llm_core._fireworks_effort otherwise raises every product call to MAX).
+            # Scoped to the metric ONLY via the same _reasoning_override the kernel uses, so no other
+            # product call is affected. This runs post-loop on its own thread with NO concurrent LLM
+            # call, and the subprocess is one-shot, so setting the effort here is contention-free. It
+            # keeps the additive metric fast enough to reliably finish inside the (bounded) cap above.
+            _eff = getattr(brain_config, "METRIC_REASONING_EFFORT", "low")
+            try:
+                with agent_tools._reasoning_override(_eff):        # noqa: SLF001 — same override the kernel uses
+                    _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
+            except Exception:
+                # if the config lock is momentarily unavailable, still derive (at the default pin) —
+                # a slower metric is better than none, and the cap still protects the answer.
+                _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
         except Exception as e:                                    # noqa: BLE001 — never crash the run
             print(f"[agentic] tracking-metric sidecar failed (non-fatal): {type(e).__name__}: {e}",
                   flush=True)
@@ -1833,6 +1860,18 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
                      cot="Semantic search will fall back to a bounded scan for this run.")
     except Exception as e:                                        # noqa: BLE001
         print(f"[agentic] ANN warm failed: {type(e).__name__}: {e}", flush=True)
+
+    # WARM THE QUERY EMBEDDER TOO (#2) — ensure_ann warms only the STORED vectors, never the query
+    # model. The first query embed happens INSIDE scope_topics (scope.scope → embedder.embed([query]));
+    # if the resident kg_worker is cold/down, that cold-loads a ~1GB EmbeddingGemma ON the scope card
+    # (or waits out a 45s worker /embed timeout) — the literal "loads on Scoping topics too much" stall.
+    # Warming it here, still under the honest "Connecting to the knowledge graph" stage and OUTSIDE any
+    # per-tool watchdog, moves that one-time cost off the visible scope stall. Best-effort, never blocks.
+    try:
+        from .. import embed_client as _embed_client
+        _embed_client.embed(["warmup"])
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[agentic] embedder warm failed (non-fatal): {type(e).__name__}: {e}", flush=True)
 
     em.stage("load", "Knowledge graph ready", "database", status="done",
              cot=(f"{stats.get('nodes', 0):,} nodes · {stats.get('edges', 0):,} edges available "

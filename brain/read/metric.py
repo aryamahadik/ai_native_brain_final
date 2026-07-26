@@ -342,6 +342,14 @@ def _compute(spec, menu, window):
     return out
 
 
+def _computed_ok(computed):
+    """A computed metric is USABLE (and lockable as a baseline) only when it produced a real numeric
+    value. A rate whose denominator is 0 in the measure window returns a dict with value=None — that
+    is un-lockable (_metric_is_lockable rejects it), so the caller must fall back to a metric that
+    does carry a value rather than surface a permanently-un-lockable 'candidate'."""
+    return bool(computed) and computed.get("value") is not None
+
+
 # ── SCORE: deterministic suitability (no LLM) ─────────────────────────────────────────
 def _suitability(spec, computed, window):
     typ = spec["type"]
@@ -533,7 +541,22 @@ def _derive_one(spec, query, partial, menu, window, integrations, key, kg_sig, *
     except Exception as e:
         print("[metric] compute failed:", str(e)[:120])
         computed = None
-    if not computed:
+    # A picked metric that computes to a NULL value (e.g. a rate whose denominator is 0 in the
+    # measure window) is un-lockable — its baseline can't be frozen, so the whole Measure lock
+    # silently refuses. For the NORTH-STAR (main) slot, fall back to the deterministic grounded
+    # metric (a real count / success-rate on the highest-volume integration) which always carries a
+    # value; a SUPPORTING slot with a null value is simply dropped (never gates the lock).
+    if not _computed_ok(computed) and spec.get("_source") != "deterministic_fallback" \
+            and (role in (None, "northstar") or slot_id in (None, "main")):
+        fb = _fallback_spec(menu)
+        if fb and _valid_spec(fb, menu):
+            try:
+                fb_computed = _compute(fb, menu, window)
+            except Exception:
+                fb_computed = None
+            if _computed_ok(fb_computed):
+                spec, computed = fb, fb_computed
+    if not _computed_ok(computed):
         return None, None
     suit = _suitability(spec, computed, window)
     metric = _assemble(spec, computed, window, integrations, suit, key, kg_sig,
@@ -572,7 +595,9 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
     except Exception as e:
         print("[metric] compute failed:", str(e)[:120])
         computed = None
-    if not computed and spec.get("_source") != "deterministic_fallback":   # retry once via fallback
+    # retry once via the grounded fallback when compute FAILED or produced a null value (an
+    # un-lockable rate — see _computed_ok); the fallback always carries a real value.
+    if not _computed_ok(computed) and spec.get("_source") != "deterministic_fallback":
         fb = _fallback_spec(menu)
         if fb:
             spec = fb
@@ -580,7 +605,7 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
                 computed = _compute(spec, menu, window)
             except Exception:
                 computed = None
-    if not computed:
+    if not _computed_ok(computed):
         return None
 
     suit = _suitability(spec, computed, window)

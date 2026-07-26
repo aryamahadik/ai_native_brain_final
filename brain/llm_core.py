@@ -80,6 +80,13 @@ FIREWORKS_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/in
 FIREWORKS_EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
 # Reasoning level for every NON-CHAT product call (see module docstring). Pinned MAX by product decision.
 FIREWORKS_PRODUCT_EFFORT = os.environ.get("LLMCORE_FIREWORKS_EFFORT", "max")
+# PERF (#8): a stable Fireworks prompt-cache affinity key for the product chain (investigation
+# synthesize/hypothesize/debate/metric, initiatives, reports, …). §0ax measured that WITHOUT it
+# Fireworks round-robins replicas and re-prefills our stable system prefix on EVERY call (cached=0),
+# a ~2.3× first-token cost; the `user` field pins the account's cached prefix to one replica (99.99%
+# reuse) — it sends NO real user id and Fireworks isolates caches per account. Distinct from the chat
+# lane's key ('atmos-chat', §0ax) so the two prompt families don't evict each other. '' disables.
+FIREWORKS_CACHE_KEY = os.environ.get("LLMCORE_FIREWORKS_CACHE_KEY", "atmos-product")
 DEFAULT_TIMEOUT = float(os.environ.get("LLMCORE_TIMEOUT", "90"))
 DEFAULT_RETRIES_PER_MODEL = int(os.environ.get("LLMCORE_RETRIES_PER_MODEL", "2"))   # 429/5xx before falling to next
 RETRY_BASE_SEC = float(os.environ.get("LLMCORE_RETRY_BASE", "1.5"))
@@ -169,6 +176,9 @@ def _build_body(model: str, messages: list, *, max_tokens: int | None,
     # wrong shape is a hard 400 on both sides, so it is never built generically.
     if is_fireworks(model):
         body["reasoning_effort"] = _fireworks_effort(reasoning_effort)
+        # PERF (#8): prompt-cache affinity — setdefault so an explicit spec value always wins.
+        if FIREWORKS_CACHE_KEY:
+            body.setdefault("user", FIREWORKS_CACHE_KEY)
     elif reasoning_effort not in (None, "", "off", "none"):
         body["reasoning"] = {"effort": reasoning_effort}
     if seed is not None:

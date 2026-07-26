@@ -3060,7 +3060,10 @@ def _finalize_pending_transcripts():
                 print("[transcript-sweep]", eid, "failed:", e)
 
 
-_FINALIZE_SWEEP_SEC = int(os.environ.get("MEETING_FINALIZE_SWEEP_SEC", "60"))
+# Fallback sweep that routes a finished meeting's transcript into its Page + linked initiative when the
+# primary end-trigger was missed. Lowered 60→30s so a transcript reaches Pages/the initiative sooner
+# (worst-case fallback latency halved); still env-overridable, floor 15s.
+_FINALIZE_SWEEP_SEC = int(os.environ.get("MEETING_FINALIZE_SWEEP_SEC", "30"))
 
 
 def _finalize_sweep_loop():
@@ -3070,7 +3073,7 @@ def _finalize_sweep_loop():
             _finalize_pending_transcripts()
         except Exception as e:                                    # noqa: BLE001
             print("[transcript-sweep] loop error:", e)
-        _t.sleep(max(20, _FINALIZE_SWEEP_SEC))
+        _t.sleep(max(15, _FINALIZE_SWEEP_SEC))
 
 
 @app.post("/api/meetings/transcript")
@@ -3150,6 +3153,10 @@ class EvidenceMark(BaseModel):
 
 class SolutionSelect(BaseModel):
     select: bool = True             # Decide → Solutions: pick this solution as the current/selected one (or clear)
+
+
+class SolutionSelectSet(BaseModel):
+    ids: list[str] = []             # Decide → Solutions: the SET of solutions to carry into Act (multi-select; first = primary)
 
 
 class SolutionClusterMark(BaseModel):
@@ -6019,23 +6026,56 @@ def _hypothesis_support_refs(h, raw=None, payload=None, catalog=None):
     return refs[:48]
 
 
+# Causal transition phrases — a rationale written as flowing prose still describes a chain
+# (cause → mechanism → effect → impact). Splitting on these connectives turns a one-sentence
+# rationale into a readable, ACCURATE multi-step chain WITHOUT inventing anything: the connective is
+# kept as the lead-in to the next step ("→ which caused …", "→ leading to …") so the causal meaning
+# is preserved, not lost. Ordered longest-first so a multi-word phrase wins over a substring.
+_CAUSAL_CONNECTIVES = [
+    "which in turn", "which then", "which led to", "which caused", "which triggered",
+    "which resulted in", "which produced", "which meant", "as a result", "resulting in",
+    "leading to", "led to", "triggering", "causing", "so that", "which is why",
+    "and therefore", "therefore", "consequently", "because of this", "then",
+]
+_CAUSAL_SPLIT_RE = re.compile(
+    r"\s*(?:→|->|;|\.\s+|\b(?:" + "|".join(re.escape(c) for c in _CAUSAL_CONNECTIVES) + r")\b)\s*",
+    flags=re.I,
+)
+
+
 def _parse_causal_chain(rationale, payload=None):
-    """Split investigation rationale into causal steps for the PM."""
+    """Split an investigation rationale into ORDERED causal steps for the PM — cause → mechanism →
+    effect → impact. Deterministic (no LLM, runs on every GET). First honours explicit chain markers
+    (→, ->, ;); when the rationale is a single prose sentence it is further split on causal connectives
+    (because / leading to / which caused / resulting in / …) so a dense one-liner reads as a real chain
+    instead of one squished blob. Never invents a step — every step is a verbatim slice of the
+    rationale. Steps shorter than a few words are merged forward so the chain stays substantive."""
     text = (rationale or "").strip()
     if not text:
         return []
-    steps = []
-    for part in re.split(r"\s*;\s*", text):
-        part = re.sub(r"^Chain\s+\d+\s+", "", part.strip(), flags=re.I).strip()
-        if len(part) > 12:
-            steps.append(part[:280])
-    if len(steps) <= 1:
-        arrow = [p.strip() for p in re.split(r"\s*(?:→|->)+\s*", text) if p.strip()]
-        if len(arrow) > 1:
-            steps = [p[:280] for p in arrow[:8]]
-    if not steps and text:
-        steps = [text[:280]]
-    return steps[:8]
+    # 1) explicit structure first — an author-delimited chain (arrows / semicolons) is kept verbatim,
+    #    even short nodes ("error spike"), since the author already chose the boundaries.
+    explicit = []
+    for part in re.split(r"\s*(?:;|→|->)\s*", text):
+        part = re.sub(r"^Chain\s+\d+\s+", "", part.strip(" ,;"), flags=re.I).strip(" ,;")
+        if len(part) >= 3:
+            explicit.append(part[:280])
+    if len(explicit) > 1:
+        return explicit[:8]
+    # 2) no explicit structure → derive the chain from causal connectives + sentence breaks. Only a
+    #    TINY fragment (< 12 chars: "it", "so", a stray word) merges forward, so genuine middle steps
+    #    ("cracked prints") survive as their own node.
+    raw_parts = [p.strip(" ,;") for p in _CAUSAL_SPLIT_RE.split(text) if p and p.strip(" ,;")]
+    merged = []
+    for p in raw_parts:
+        if merged and (len(p) < 12 or len(merged[-1]) < 12):
+            merged[-1] = (merged[-1] + " " + p).strip()
+        else:
+            merged.append(p)
+    cand = [p[:280] for p in merged if len(p) > 10]
+    if len(cand) > 1:
+        return cand[:8]
+    return [text[:280]]
 
 
 def _build_evidence_catalog(payload):
@@ -7357,6 +7397,11 @@ def _build_initiative_solutions(it):
     ids = {s.get("id") for s in src if isinstance(s, dict)}
     if current and current not in ids:
         current = ""
+    # multi-select set for Act (each selected solution → its own task group). Falls back to the single
+    # current so an initiative that never used multi-select still reads correctly.
+    selected = {str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in ids}
+    if current:
+        selected.add(current)
     origins = _attachment_origins(src)
     cards = []
     for s in src:
@@ -7368,6 +7413,7 @@ def _build_initiative_solutions(it):
             "origin": s.get("origin") or "default", "from_signal_id": s.get("from_signal_id") or "",
             "from_hyp_id": s.get("from_hyp_id") or "",   # grounded link → Decide alignment (see _attach_solution_hyp_fit)
             "is_current": bool(current) and s.get("id") == current,
+            "is_selected": s.get("id") in selected,   # part of the multi-select Act set
             "support": sum(int(a.get("count") or 1) for a in atts),
             "attachment_count": len(atts),
             "attachments": [{
@@ -7384,7 +7430,7 @@ def _build_initiative_solutions(it):
             } for a in atts],
             "created_at": s.get("created_at") or "",
         })
-    cards.sort(key=lambda c: (not c["is_current"], -c["support"], c["origin"] == "signal", str(c["id"])))
+    cards.sort(key=lambda c: (not c["is_current"], not c["is_selected"], -c["support"], c["origin"] == "signal", str(c["id"])))
     return cards
 
 
@@ -7734,12 +7780,15 @@ def _reconcile_post_creation_decide_artifacts(it, iid, db=None):
 
 def _sol_envelope(cards, it):
     current = (it.get("current_solution_id") or "").strip()
+    selected_ids = [c.get("id") for c in cards if c.get("is_selected")]
     reviews = _post_creation_solution_reviews(cards, it)
     pending_by_sol = reviews.get("by_solution") or {}
     unassigned = reviews.get("unassigned") or []
 
     return {"ok": True, "solutions": cards, "pending": pending_by_sol, "unassigned_reviews": unassigned,
+            "selected_ids": selected_ids,
             "intro": {"count": len(cards), "current_id": current, "has_current": bool(current),
+                      "selected_ids": selected_ids, "selected_count": len(selected_ids),
                       "total_support": sum(int(c.get("support") or 0) for c in cards),
                       "from_signals": sum(1 for c in cards if c.get("origin") == "signal"),
                       "attached": sum(int(c.get("attachment_count") or 0) for c in cards),
@@ -7948,6 +7997,49 @@ def initiative_select_solution_ep(iid: str, sid: str, req: SolutionSelect):
                     title="Selected the current solution" if req.select else "Cleared the current solution",
                     detail=(next((s.get("statement") for s in src if isinstance(s, dict) and s.get("id") == sid), "") or "")[:160],
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "", meta={"solution": sid})
+    env = _sol_envelope(cards, it2)
+    if wiped_act:
+        env["wiped_act"] = wiped_act
+    return env
+
+
+@app.post("/api/initiatives/{iid}/solutions/select-set")
+def initiative_select_solution_set_ep(iid: str, req: SolutionSelectSet):
+    """MULTI-SELECT: the PM picks a SET of solutions to carry into Act (each becomes its own task
+    group). Persists the set + pins the primary current to the first, advances to Decide, and — if the
+    chosen SET changed — wipes the Act work built from the previous selection (the frontend confirms
+    first). Returns the fresh solutions envelope."""
+    try:
+        it = initiatives.get_initiative(iid, detail=True)
+    except Exception as e:                                            # noqa: BLE001
+        return _err(e)
+    if not it:
+        return {"ok": False, "error": "not found"}
+    src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+    valid = {str(s.get("id")) for s in src if isinstance(s, dict) and s.get("id")}
+    want = [str(x) for x in (req.ids or []) if str(x) in valid]
+    old_selected = sorted({*(str(x) for x in (it.get("selected_solution_ids") or []) if str(x) in valid),
+                           *([str(it.get("current_solution_id"))] if it.get("current_solution_id") else [])})
+    changed = sorted(set(want)) != old_selected
+    initiatives.set_selected_solutions(iid, want)
+    if want:
+        initiatives.advance_stage(iid, "decide")
+    wiped_act = 0
+    # A changed selection invalidates the Act plan built from the previous set → wipe it so Act re-drafts.
+    if changed and old_selected:
+        try:
+            from act import store as _act_store
+            wiped_act = _act_store.reset_act(iid)
+        except Exception as e:                                        # noqa: BLE001
+            print("reset_act on solution-set change failed:", e)
+    it2 = initiatives.get_initiative(iid, detail=True) or it
+    cards, _f = _current_solution_cards(it2)
+    _attach_solution_hyp_fit(cards, it2)
+    _attach_hyp_conf_to_solutions(cards, it2)
+    activity.record("initiative.solutions_selected",
+                    title=f"Selected {len(want)} solution{'' if len(want) == 1 else 's'} for Act",
+                    detail="", target_type="initiative", target_id=iid,
+                    target_label=it.get("name") or "", meta={"solutions": want})
     env = _sol_envelope(cards, it2)
     if wiped_act:
         env["wiped_act"] = wiped_act
@@ -9063,7 +9155,7 @@ INITIATIVE_MIN_SIGNAL_WORDS = int(os.environ.get("INITIATIVE_MIN_SIGNAL_WORDS", 
 INITIATIVE_MIN_SIGNAL_CHARS = int(os.environ.get("INITIATIVE_MIN_SIGNAL_CHARS", "4"))
 INITIATIVE_RELATED_FALLBACK_COSINE = float(os.environ.get("INITIATIVE_RELATED_FALLBACK_COSINE", "0.62"))  # AI down → STRICTER cosine floor (0.50 falsely relates cross-topic short text)
 INITIATIVE_RELATED_STRONG_COSINE = float(os.environ.get("INITIATIVE_RELATED_STRONG_COSINE", "0.82"))      # near-verbatim cosine keeps a signal related even if the AI hiccups to unrelated
-_SIGNAL_CLASSIFY_V = 1   # bump to invalidate the unified _classify_signal_v3 (sigclass_*) cache
+_SIGNAL_CLASSIFY_V = 2   # bump to invalidate the unified _classify_signal_v3 (sigclass_*) cache (v2: adaptive difficult-case reasoning)
 _CORR_VERDICT_V = 1      # stamped on every correlation verdict (corr_v); a stored verdict below this (and not pm_marked) is re-scored
 # Decide → 'Hypothesis alignment' fit gate — SEPARATE from INITIATIVE_FIT_COSINE (which gates signal-routing). A
 # solution is FIX/action prose; a hypothesis is CAUSE/diagnosis prose — cross-register cosine lands lower (~0.35-0.55
@@ -9251,6 +9343,19 @@ def _classify_signal_v3(it, text, source="chat"):
            "2) KIND — 'solution' = it PROPOSES a concrete fix / action / change aimed at THIS initiative's "
            "problem (a solution MUST be 'related'). 'statement' = an observation / finding / complaint / status "
            "about this initiative with NO proposed action. 'noise' = same as relation noise.\n"
+           "DIFFICULT / AMBIGUOUS CASES — reason about MEANING and INTENT, not surface keywords, and be adaptive:\n"
+           "   • An IMPLICIT proposal is still a solution: 'we should probably switch the payment gateway', "
+           "'maybe cache the promo lookup', 'why not add a retry?' all PROPOSE an action → solution (if related).\n"
+           "   • A MIXED message (an observation AND a proposed fix) is a SOLUTION when it names a concrete action "
+           "aimed at THIS problem; classify by the dominant SUBSTANTIVE intent, not the first sentence.\n"
+           "   • A QUESTION or ASK with no proposed action ('is checkout still failing?', 'can someone look at "
+           "this?') is a STATEMENT, not a solution.\n"
+           "   • A long / multi-topic message: judge it by its MAIN substantive point about this initiative; ignore "
+           "greetings, side-chatter, and quoted context.\n"
+           "   • Hedged, sarcastic, or informal phrasing does NOT change the underlying meaning — extract what the "
+           "author actually means and classify that.\n"
+           "   • When genuinely on the boundary, prefer the MORE INFORMATIVE label (a real proposed action → "
+           "solution; a real observation → statement) and lower your confidence rather than defaulting to noise.\n"
            "HARD RULES: relation=noise ⇒ kind=noise. relation=unrelated ⇒ kind is 'statement' (or 'noise' if "
            "content-free), NEVER 'solution'. ONLY relation=related may have kind=solution. If kind=solution, "
            "write a crisp one-line normalized statement of what to do; otherwise statement=''.\n"

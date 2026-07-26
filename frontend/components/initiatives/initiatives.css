@@ -11927,3 +11927,9 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .exs-quote__src{ display:inline-flex; align-items:center; gap:5px; align-self:flex-start; font-size:var(--t-2xs); color:var(--text-3); text-decoration:none; }
 a.exs-quote__src:hover{ color:var(--accent); }
 .exs-foot{ font-size:var(--t-2xs); color:var(--text-3); margin:0; }
+
+/* Decide → multi-select solution picker (each ticked solution becomes its own Act task group) */
+.iv-sol-pick{ display:inline-flex; align-items:center; justify-content:center; padding:0 2px 0 6px; cursor:pointer; flex:none; }
+.iv-sol-pick input[type="checkbox"]{ width:16px; height:16px; cursor:pointer; accent-color:var(--accent); margin:0; }
+.iv-sol-pick input[type="checkbox"]:disabled{ cursor:not-allowed; opacity:.5; }
+.iv-dec-selectbar{ backdrop-filter:saturate(1.1) blur(2px); box-shadow:0 1px 8px rgba(0,0,0,.05); }

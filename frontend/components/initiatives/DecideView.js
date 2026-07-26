@@ -2,7 +2,7 @@
 
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSolutions, getHypotheses, getInitiative, selectSolution, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
+import { getSolutions, getHypotheses, getInitiative, selectSolution, selectSolutionSet, removeSolution, removeSolutionSignal } from '@/lib/initiativesApi';
 import { addSolutionTask, moveToAct, listTasks } from '@/lib/actApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, Icon, EmptyState, Skeleton } from '@/components/atmos-ui';
@@ -385,7 +385,7 @@ function chainMath(sol, hyps = []) {
   };
 }
 
-function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true, onHypClick }) {
+function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true, onHypClick, picked = false, onTogglePick }) {
   const effort = deriveEffort(sol);
   // Direct attachments are already accepted evidence.  The review control is
   // intentionally reserved for post-creation solution/task proposals; statements
@@ -397,6 +397,14 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   return (
     <div className="hyprow-wrap">
       <div className="hyprow">
+        {/* multi-select checkbox — pick this solution for Act (each becomes its own task group) */}
+        {onTogglePick && (
+          <label className="iv-sol-pick" onClick={(e) => e.stopPropagation()}
+            title={picked ? 'Selected for Act — click to deselect' : 'Select this solution for Act'}>
+            <input type="checkbox" checked={picked} disabled={!canEdit}
+              onChange={(e) => { e.stopPropagation(); onTogglePick(sol); }} />
+          </label>
+        )}
         <span className="hyprow__rank" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') onOpenDetail(sol); }}>
           {sol.is_current ? <Icon name="star" size={15} /> : index + 1}
@@ -470,14 +478,22 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
   );
 }
 
-function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, canEdit = true }) {
+function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, canEdit = true, picked = false, onTogglePick }) {
   const atts = sol.attachments || [];
   const verdict = deriveVerdict(sol);
   return (
     <div className="hyprow-wrap">
       <div className="hyprow" style={{ background: 'var(--bg-elev)' }}>
+        {/* pick a NEW/proposed solution for Act too — so a freshly-carried solution can be made current */}
+        {onTogglePick && (
+          <label className="iv-sol-pick" onClick={(e) => e.stopPropagation()}
+            title={picked ? 'Selected for Act — click to deselect' : 'Select this solution for Act'}>
+            <input type="checkbox" checked={picked} disabled={!canEdit}
+              onChange={(e) => { e.stopPropagation(); onTogglePick(sol); }} />
+          </label>
+        )}
         <span className="hyprow__rank" onClick={onToggle} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
-          <Icon name="plus" size={14} />
+          {sol.is_current ? <Icon name="star" size={14} /> : <Icon name="plus" size={14} />}
         </span>
         <div className="hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
           <div className="hyprow__t">New solution · {sol.statement}</div>
@@ -732,6 +748,9 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   const [busyId, setBusyId] = useState(null);
   const [addBusyId, setAddBusyId] = useState(null);
   const [moveBusyId, setMoveBusyId] = useState(null);
+  // MULTI-SELECT staging set (which solutions to carry into Act — each becomes its own task group).
+  // null = follow the server's committed selection; a Set = the PM's in-progress pick.
+  const [pickIds, setPickIds] = useState(null);
   // Alignment panel — "which hypothesis does this solution best fit" (beside "N to review").
   const [hyps, setHyps] = useState([]);
   const [openAlign, setOpenAlign] = useState({});
@@ -743,16 +762,21 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   // which would otherwise drop the select's setData on the re-mount).
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  const load = useCallback(() => {
+  // `blank` = show the skeleton (only when the initiative genuinely changes). A manual reload after an
+  // action keeps the PRIOR data on screen and swaps it in when the fresh data arrives — so Decide never
+  // flashes "loading" again and again while the same initiative is open (the repeated-reload complaint).
+  const fetchSolutions = useCallback((blank) => {
     let live = true;
-    setData(null); setErr(null);
+    if (blank) setData(null);
+    setErr(null);
     getSolutions(iid)
       .then((d) => { if (live && mounted.current) setData(d || {}); })
-      .catch((e) => { if (live && mounted.current) setErr(e.message || 'Could not load the solutions'); });
+      .catch((e) => { if (live && mounted.current && blank) setErr(e.message || 'Could not load the solutions'); });
     return () => { live = false; };
   }, [iid]);
+  const load = useCallback(() => fetchSolutions(false), [fetchSolutions]);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => fetchSolutions(true), [iid]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hypotheses for the Alignment panel — a best-effort side fetch (Decide still works if this fails).
   useEffect(() => {
@@ -762,6 +786,58 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
       .catch(() => { /* Alignment button just won't show without hypotheses */ });
     return () => { live = false; };
   }, [iid]);
+
+  // Keep the multi-select staging set in lockstep with the server's committed selection whenever the
+  // data reloads (so a refetch / another tab's change is reflected). Keyed on the committed id list.
+  const committedSel = (data?.selected_ids || []).join(',');
+  useEffect(() => { setPickIds(new Set((data?.selected_ids || []))); /* eslint-disable-next-line */ }, [committedSel, iid]);
+  const pickSet = pickIds || new Set();
+  const togglePick = (sol) => {
+    setPickIds((prev) => {
+      const next = new Set(prev || (data?.selected_ids || []));
+      if (next.has(sol.id)) next.delete(sol.id); else next.add(sol.id);
+      return next;
+    });
+  };
+
+  // Commit the staged selection → move the WHOLE set into Act (each solution becomes its own task
+  // group). Confirms before a destructive re-plan when Act already holds committed tasks.
+  const moveSelectedToAct = async () => {
+    if (moveBusyId) return;
+    const cards = data?.solutions || [];
+    const ids = cards.filter((s) => pickSet.has(s.id)).map((s) => s.id); // card order → primary first
+    if (!ids.length) return;
+    const committed = (data?.selected_ids || []);
+    const changed = ids.slice().sort().join(',') !== committed.slice().sort().join(',');
+    if (changed && data?.intro?.has_current) {
+      let actN = 0;
+      try { const r = await listTasks(iid); actN = (r?.tasks || []).length; } catch { /* best-effort */ }
+      if (actN > 0) {
+        const ok = await confirmDialog(
+          `Changing the selected solutions will delete the ${actN} Act task${actN === 1 ? '' : 's'} built from the previous selection and re-plan Act. This can't be undone.`,
+          { title: 'Change the selected solutions?', confirmLabel: 'Change & re-plan Act', cancelLabel: 'Keep current' });
+        if (!ok) return;
+      }
+    }
+    setMoveBusyId('multi');
+    try {
+      const sel = await selectSolutionSet(iid, ids);
+      if (mounted.current && sel && sel.ok) setData(sel);
+      const res = await moveToAct(iid, { solution_id: ids[0] });
+      if (!mounted.current) return;
+      if (res && res.ok) {
+        toast(ids.length > 1
+          ? `Moved ${ids.length} solutions to Act — the AI is planning the tasks for each.`
+          : 'Moved to Act — the AI is planning the tasks for your solution.');
+        onInitiativeUpdated?.(await getInitiative(iid));
+        onGoToAct && onGoToAct();
+      } else toast(res?.error === 'not_found' ? 'Could not load this initiative.' : 'Could not move to Act.');
+    } catch (e) {
+      if (mounted.current) toast(e.message || 'Could not move to Act.');
+    } finally {
+      if (mounted.current) setMoveBusyId(null);
+    }
+  };
 
   useEffect(() => {
     if (!detailSol) {
@@ -934,10 +1010,29 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
 
   return (
     <div className="fade-in">
-      {sols.length > 0 && !intro.has_current && (
+      {sols.length > 0 && !intro.has_current && pickSet.size === 0 && (
         <p className="faint" style={{ marginBottom: 16, fontSize: 'var(--t-sm)', lineHeight: 1.5 }}>
-          Pick your starting solution. Choose the one you&apos;ll pursue, then select Make current.
+          Select the solution(s) you&apos;ll pursue — tick one or more, then Move to Act. Each selected solution becomes its own Act task group.
         </p>
+      )}
+
+      {/* MULTI-SELECT action bar — appears when the PM has ticked one or more solutions */}
+      {canEdit && pickSet.size > 0 && (
+        <div className="row between iv-dec-selectbar" style={{
+          marginBottom: 16, padding: '10px 14px', borderRadius: 12,
+          border: '1px solid var(--border)', background: 'var(--surface-2, var(--surface))',
+          alignItems: 'center', position: 'sticky', top: 8, zIndex: 3 }}>
+          <div style={{ fontSize: 'var(--t-sm)' }}>
+            <b className="strong">{pickSet.size}</b> solution{pickSet.size === 1 ? '' : 's'} selected
+            {pickSet.size > 1 && <span className="faint"> — Act will get a task group for each</span>}
+          </div>
+          <div className="row gap2" style={{ alignItems: 'center' }}>
+            <Button pill size="sm" onClick={() => setPickIds(new Set())} disabled={moveBusyId === 'multi'}>Clear</Button>
+            <Button variant="accent" pill size="sm" iconRight="arrowR" onClick={moveSelectedToAct} disabled={moveBusyId === 'multi'}>
+              {moveBusyId === 'multi' ? 'Working…' : `Move ${pickSet.size > 1 ? `${pickSet.size} ` : ''}to Act`}
+            </Button>
+          </div>
+        </div>
       )}
 
       {sols.length === 0 ? (
@@ -984,6 +1079,8 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                   onSetAlignFilter={setAlignFilter}
                   anchoredId={anchoredId}
                   canEdit={canEdit}
+                  picked={pickSet.has(s.id)}
+                  onTogglePick={canEdit ? togglePick : undefined}
                   onHypClick={(h) => onGoToValidate?.(h.id)} />
               ))}
             </div>
@@ -1015,6 +1112,8 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                     onReject={(a) => deleteAtt(s, a)}
                     acceptBusySig={addBusyId}
                     attBusy={attBusy}
+                    picked={pickSet.has(s.id)}
+                    onTogglePick={canEdit ? togglePick : undefined}
                     canAccept={!!s.is_current} canEdit={canEdit} />
                 ))}
               </div>

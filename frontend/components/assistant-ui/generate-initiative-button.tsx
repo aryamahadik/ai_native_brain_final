@@ -589,16 +589,13 @@ export function GenerateInitiativeButton() {
       );
       return;
     }
-    // Ask before creating (Claude/GPT-style clarify-before-act): the product to link, and — when there
-    // are MULTIPLE distinct issues — how to split them so each initiative gets its OWN evidence +
-    // hypothesis + solutions. Only a result with NO hypotheses at all skips straight to a plain create.
+    // ALWAYS ask before creating (Claude/GPT-style clarify-before-act): WHICH PRODUCT this initiative
+    // belongs to, and — when there are MULTIPLE distinct issues — how to split them so each initiative
+    // gets its OWN evidence + hypothesis + solutions. The docked form asks the product every time
+    // (even a 0-hypothesis result), so an investigation is never silently filed under no product.
     const hyps = hypsFromResult(result);
-    if (hyps.length >= 1) {
-      setStatus("idle");
-      setSplitData({ result, hyps });
-      return;
-    }
-    await runCreate(result);
+    setStatus("idle");
+    setSplitData({ result, hyps });
   }, [status, initiative, question, messageId, openInitiative, handleCancel, runCreate]);
 
   // The split question committed a choice: null groups = "merge into one" → normal create; N groups = split.

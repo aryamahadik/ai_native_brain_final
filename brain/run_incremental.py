@@ -31,6 +31,7 @@ Run:  python3 -m brain.run_incremental        (system python3 — torch/GLiNER2/
 import argparse
 import json
 import os
+import time
 import traceback
 from datetime import datetime, timezone
 
@@ -256,6 +257,16 @@ def run_incremental(force=False, on_progress=None):
     state["counts"] = _counts()
     _flush(state)
     emit(state)
+    # PERF (#1): streaming ingest changed the node count → the ANN index (node-count keyed) is now
+    # stale. Rebuild it HERE, off the interactive path, so the next investigation's scope_topics is a
+    # fast mmap instead of a ~47-117s cold HNSW build. Best-effort — never fails the drain.
+    try:
+        t0 = time.time()
+        from .read.agentic import kgstore
+        kgstore.get_store().ensure_ann(rebuild=True)   # node count moved → force a refresh
+        print(f"[run_incremental] ANN vector index refreshed in {time.time() - t0:.1f}s", flush=True)
+    except Exception as e:
+        print(f"[run_incremental] ANN refresh skipped ({type(e).__name__}: {e})", flush=True)
     print("[run_incremental] complete:", json.dumps(state["counts"]), flush=True)
     return state
 

@@ -2095,6 +2095,32 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     };
   }, [data?.build_status, id, onInitiativeUpdated]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* IDENTIFY FRESHNESS — a signal tagged from live-chat / a page / a meeting transcript is routed on a
+     backend daemon thread, so it lands a moment AFTER the tag. Validate/Decide fetch their own fresh data
+     each time they open, so they showed the new signal while Identify (which reads `signal_clusters` off
+     the parent `data`, fetched once) lagged behind. This gentle poll refreshes `data` in-place (NEVER
+     blanks to a skeleton — see the non-null setData) while the raw-signal views are open, so a new
+     signal appears in Identify as soon as it's written — the same freshness the other tabs had. Pauses
+     when the tab is hidden; only runs once the build is terminal (the build poll owns the building phase). */
+  useEffect(() => {
+    const bs = data?.build_status;
+    const building = bs === "pending" || bs === "running";
+    if (building || !(tab === "Identify" || tab === "Overview")) return undefined;
+    let live = true;
+    let timer = null;
+    const tick = () => {
+      if (document.hidden) { timer = setTimeout(tick, 6000); return; }
+      getInitiative(id).then((it) => {
+        if (!live || !it) return;
+        setData(it);                 // in-place refresh (no blank) → no "loading again and again" flash
+        onInitiativeUpdated?.(it);
+        if (live) timer = setTimeout(tick, 5000);
+      }).catch(() => { if (live) timer = setTimeout(tick, 6000); });
+    };
+    timer = setTimeout(tick, 4000);
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [tab, id, data?.build_status, onInitiativeUpdated]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);
     const detailBack = nestedNav?.back || (openCluster

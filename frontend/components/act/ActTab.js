@@ -275,7 +275,12 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
       workflow={taskWorkflow(sel, wfBy, workflows)} workflows={workflows} backTo={under || null}
       onClose={closeTask}
       onOpen={openTask}
-      onChanged={(closed) => {
+      onChanged={(closed, updated) => {
+        // REALTIME: patch the changed task into the board straight away (from the update's own response)
+        // so a config edit shows without waiting on the refetch — then load() reconciles the full cockpit.
+        if (updated && updated.id && mounted.current) {
+          setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === updated.id ? updated : x)) } : c));
+        }
         if (closed) closeTask();
         load();
         // Drawer transitions may be the final task too; keep phase state in the initiative shell live.
@@ -288,7 +293,15 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
       <CreateTaskModal iid={iid} open={!!create} kind={create || 'task'} members={members} tasks={tasks}
         canEdit={canEdit} workflow={selectedWf} workflows={workflows}
         onClose={() => setCreate(null)}
-        onCreated={(nt) => { setCreate(null); load(); if (nt && nt.id) openTask(nt.id); }} />
+        onCreated={(nt, r) => {
+          setCreate(null);
+          // REALTIME: the create endpoint returns the authoritative full task list — apply it to the
+          // board IMMEDIATELY so the new task appears without a page refresh (was relying only on a
+          // refetch race). load() still runs for the rest of the cockpit (workflows/meta).
+          if (r && Array.isArray(r.tasks) && mounted.current) setCock((c) => (c ? { ...c, tasks: r.tasks } : c));
+          load();
+          if (nt && nt.id) openTask(nt.id);
+        }} />
       <div className="actx-head">
         <div className="actx-top">
           <div className="actx-views">

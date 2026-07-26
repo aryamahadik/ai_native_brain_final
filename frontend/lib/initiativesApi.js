@@ -130,6 +130,13 @@ export async function selectSolution(iid, sid, select = true) {
     { method: 'POST', body: { select } });
 }
 
+// MULTI-SELECT: pick the SET of solutions to carry into Act (each becomes its own task group).
+// The first id is the primary/current. Returns the fresh solutions envelope.
+export async function selectSolutionSet(iid, ids) {
+  return call(`/api/initiatives/${encodeURIComponent(iid)}/solutions/select-set`,
+    { method: 'POST', body: { ids } });
+}
+
 // Mark a NO-CORRELATION solution-cluster as evidence (or undo) → carries the whole cluster to Decide. Marks
 // every member signal. Returns the fresh evidence envelope (with solution_clusters).
 export async function markSolutionCluster(iid, memberSignalIds, marked = true) {

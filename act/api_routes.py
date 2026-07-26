@@ -512,10 +512,25 @@ def _classify_flow(statement, solution):
 
 
 def _decompose_fallback(sol):
+    """Deterministic plan when the decompose LLM is unreachable. A single "Implement" task collapsed
+    every solution to one line (the "why only one task?" complaint when the model timed out); a real
+    solution almost always needs build + verify + ship, so the grounded fallback is that minimal set."""
     stmt = (sol or {}).get("statement") or "the chosen solution"
-    h, hm = drafting._hours_meta("tech")
-    return [{"title": f"Implement: {stmt[:140]}", "flow": "tech", "description": stmt[:300],
-             "rationale": "Build the chosen solution.", "dev_hours": h, "dev_hours_meta": hm}]
+    detail = (sol or {}).get("detail") or ""
+    ht, hmt = drafting._hours_meta("tech")
+    hn, hmn = drafting._hours_meta("nontech")
+    return [
+        {"title": f"Implement: {stmt[:140]}", "flow": "tech", "description": (detail or stmt)[:300],
+         "rationale": "Build the chosen solution.", "dev_hours": ht, "dev_hours_meta": hmt},
+        {"title": f"Test & verify: {stmt[:120]}", "flow": "nontech",
+         "description": "Verify the change fixes the problem and doesn't regress the affected flow.",
+         "rationale": "A change isn't done until it's verified against the problem it targets.",
+         "dev_hours": hn, "dev_hours_meta": hmn},
+        {"title": f"Roll out & monitor: {stmt[:110]}", "flow": "nontech",
+         "description": "Ship the change, watch the tracked metric, and keep a rollback path ready.",
+         "rationale": "Controlled rollout with a rollback path de-risks the fix.",
+         "dev_hours": hn, "dev_hours_meta": hmn},
+    ]
 
 
 def _decompose_solution(it, sol):
@@ -1446,20 +1461,45 @@ def register(app):
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
-        sol = store.chosen_solution(iid)
-        sid = (sol or {}).get("id") or ""
+        # MULTI-SELECT: decompose EVERY selected solution into its own task group; a single-select /
+        # legacy initiative resolves to exactly one solution (identical behaviour to before).
+        sols = store.selected_solutions(iid) or []
+        if not sols:
+            sol = store.chosen_solution(iid)
+            sols = [sol] if sol else []
+        set_sig = "|".join((s or {}).get("id") or "" for s in sols)
         meta = store.get_meta(iid) or {}
         cache = meta.get("draft_cache") if isinstance(meta.get("draft_cache"), dict) else {}
-        if cache.get("tasks") and cache.get("solution_id") == sid:     # same solution → serve the cached plan
-            return {"ok": True, "tasks": cache["tasks"], "from_solution": sid,
+        # cache keyed on the SET signature (both the new key and the legacy single-id key, so an
+        # existing single-solution cache still hits after this upgrade)
+        cache_hit = cache.get("tasks") and (cache.get("set_sig") == set_sig
+                                            or (len(sols) == 1 and cache.get("solution_id") == set_sig))
+        if cache_hit:
+            return {"ok": True, "tasks": cache["tasks"], "from_solution": (sols[0] or {}).get("id") or "",
+                    "from_solutions": [(s or {}).get("id") or "" for s in sols],
                     "source": cache.get("source") or "cache", "cached": True}
-        tasks, source = _decompose_solution(it, sol)
+        multi = len(sols) > 1
+        all_tasks, source = [], "llm"
+        for sol in sols:
+            tasks, src = _decompose_solution(it, sol)
+            if src != "llm":
+                source = src
+            for t in tasks:
+                # tag each task with the solution it came from so the review UI + Act board can group /
+                # attribute them (harmless extra fields; bulk_create passes them through).
+                t["solution_id"] = (sol or {}).get("id") or ""
+                if multi:
+                    t["solution_label"] = ((sol or {}).get("statement") or "")[:140]
+            all_tasks.extend(tasks)
         if meta:                                                       # cache it (Act is started → meta exists)
             try:
-                store.upsert_meta(iid, {"draft_cache": {"solution_id": sid, "tasks": tasks, "source": source}})
+                store.upsert_meta(iid, {"draft_cache": {"set_sig": set_sig, "solution_id": set_sig,
+                                                        "tasks": all_tasks, "source": source}})
             except Exception as e:
                 print("[act] draft cache write failed:", e)
-        return {"ok": True, "tasks": tasks, "from_solution": sid, "source": source, "cached": False}
+        return {"ok": True, "tasks": all_tasks, "from_solution": (sols[0] or {}).get("id") or "" if sols else "",
+                "from_solutions": [(s or {}).get("id") or "" for s in sols],
+                "source": source, "cached": False}
 
     @app.get("/api/act/{iid}/tasks")
     def act_list_tasks(iid: str):
@@ -1577,11 +1617,15 @@ def register(app):
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
-        sol = store.chosen_solution(iid) or {}
+        sols = store.selected_solutions(iid) or []
+        sol = sols[0] if sols else (store.chosen_solution(iid) or {})
         existing = store.get_meta(iid) or {}
         prio = existing.get("priority") or {"high": "high", "medium": "medium", "low": "low"}.get(it.get("impact"), "medium")
         label = existing.get("label") or (it.get("category") or "").replace("_", " ")
+        # `solution` stays the PRIMARY (backward-compatible for the metric / single-solution consumers);
+        # `selected_solutions` is the FULL multi-select set the plan is decomposed from.
         store.upsert_meta(iid, {"current_solution_id": sol.get("id") or "", "solution": sol,
+                                "selected_solutions": sols,
                                 "priority": prio, "label": label, "plan_status": "reviewing"})
         store.set_initiative_stage(iid, "act")
         _log("act.moved", title=f"Moved to Act: {(sol.get('statement') or it.get('name') or '')[:60]}",

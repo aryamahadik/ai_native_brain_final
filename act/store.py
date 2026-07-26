@@ -205,6 +205,7 @@ def read_initiative(iid, target=None):
         "problem_statement": r.get("problem_statement") if isinstance(r.get("problem_statement"), dict) else {},
         "snapshot": r.get("snapshot") if isinstance(r.get("snapshot"), dict) else {},
         "current_solution_id": r.get("current_solution_id") or "",
+        "selected_solution_ids": r.get("selected_solution_ids") if isinstance(r.get("selected_solution_ids"), list) else [],
         "solutions_src": r.get("solutions_src") if isinstance(r.get("solutions_src"), list) else [],
         "clusters": r.get("clusters") if isinstance(r.get("clusters"), list) else [],
         # aggregated investigation METADATA (never raw rows) for the decompose LLM
@@ -237,6 +238,36 @@ def chosen_solution(iid, target=None):
         "origin": pick.get("origin") or "default",
         "attachments": pick.get("attachments") if isinstance(pick.get("attachments"), list) else [],
     }
+
+
+def selected_solutions(iid, target=None):
+    """The Decide → Act MULTI-SELECT handoff: the FULL list of solutions the PM chose to carry into Act
+    (each will become its own task group). Falls back to [chosen_solution] so a single-select or legacy
+    initiative behaves exactly as before. The PRIMARY (current) solution is always first. Returns a list
+    of {id,statement,detail,origin,attachments}."""
+    it = read_initiative(iid, target)
+    if not it:
+        return []
+    src = it.get("solutions_src") or []
+    by_id = {str(s.get("id")): s for s in src if isinstance(s, dict) and s.get("id")}
+    cur = str(it.get("current_solution_id") or "")
+    ordered_ids = []
+    for sid in [cur, *[str(x) for x in (it.get("selected_solution_ids") or [])]]:
+        if sid and sid in by_id and sid not in ordered_ids:
+            ordered_ids.append(sid)
+    if not ordered_ids:                       # nothing explicitly selected → single chosen fallback
+        one = chosen_solution(iid, target)
+        return [one] if one else []
+    out = []
+    for sid in ordered_ids:
+        pick = by_id[sid]
+        out.append({
+            "id": pick.get("id") or "", "statement": (pick.get("statement") or "").strip(),
+            "detail": (pick.get("detail") or "").strip(),
+            "origin": pick.get("origin") or "default",
+            "attachments": pick.get("attachments") if isinstance(pick.get("attachments"), list) else [],
+        })
+    return out
 
 
 def set_initiative_stage(iid, stage, target=None):
