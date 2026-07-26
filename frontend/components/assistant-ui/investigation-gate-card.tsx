@@ -20,9 +20,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { useAui } from "@assistant-ui/react";
-import { GlobeIcon, LoaderIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import {
+  GlobeIcon, LoaderIcon, PanelRightOpenIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon,
+} from "lucide-react";
 import { usePanel } from "@/components/aichat/panel-store";
 import { useDockQuestion } from "@/components/aichat/dock-question-store";
+import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
@@ -52,7 +55,57 @@ type GateResult = {
   external?: boolean;
   scrape_query?: string;
   note?: string;
+  /** carried so the COMMITTED transcript card can re-open the live panel after the dock is gone */
+  scrape_id?: string | null;
+  seeds?: string[];
 };
+
+/* The row of REAL website logos for the sites a scrape is touching, plus an explicit
+   "open the live panel" affordance. Two jobs in one control:
+     · item 1 — the sources under the message show each site's ACTUAL logo (via the same
+       same-origin /api/favicon relay the rest of the chat uses), not a placeholder tile;
+     · item 2 — closing the side panel used to be one-way. Clicking anywhere on the card
+       re-opens it, so the live scrape is always one click away from the transcript.
+   `openScrape("", null, [])` is enough on its own — ScrapeBody polls the process-global
+   status endpoints and does not read the id — so this still works after a reload when the
+   seeds/id are gone. */
+function ScrapeSourcesRow({
+  seeds, query, scrapeId, label = "Show live progress",
+}: {
+  seeds: string[]; query: string; scrapeId: string | null; label?: string;
+}) {
+  const hosts: string[] = [];
+  for (const u of seeds) {
+    const h = hostOf(u);
+    if (h && !hosts.includes(h)) hosts.push(h);
+  }
+  return (
+    <button
+      type="button"
+      className="aui-inv-gate-sources"
+      onClick={() => usePanel.getState().openScrape(query, scrapeId, seeds)}
+      title="Open the live scrape panel"
+    >
+      {hosts.length > 0 && (
+        <span className="aui-sources-stack">
+          {hosts.slice(0, 6).map((h) => (
+            <span key={h} className="aui-sources-stack-item">
+              <Favicon domain={h} size={16} />
+            </span>
+          ))}
+        </span>
+      )}
+      {hosts.length > 0 && (
+        <span className="aui-sources-count">
+          {hosts.length} source{hosts.length === 1 ? "" : "s"}
+        </span>
+      )}
+      <span className="aui-inv-gate-sources-open">
+        <PanelRightOpenIcon className="size-3.5" /> {label}
+      </span>
+    </button>
+  );
+}
 
 function Seg<T extends string | number>({
   options, value, onChange, disabled,
@@ -99,6 +152,11 @@ export function InvestigationGateForm({
   const [pages, setPages] = useState<Pages>(5);
   const [phase, setPhase] = useState<"idle" | "searching" | "scraping" | "ingesting" | "launching">("idle");
   const [err, setErr] = useState<string | null>(null);
+  // Kept in STATE, not as locals of startExternal: the progress card needs them to re-open the
+  // side panel (item 2), and the committed result carries them so the frozen transcript card can
+  // too, long after this form has unmounted.
+  const [sid, setSid] = useState<string | null>(null);
+  const [seeds, setSeeds] = useState<string[]>([]);
   const fired = useRef(false);
 
   // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline).
@@ -129,7 +187,10 @@ export function InvestigationGateForm({
   };
 
   // YES → wait for the scrape + its KG ingest, then investigate WITH external data.
-  const watchThenInvestigate = async (sid: string | null) => {
+  // `sidLocal`/`seedsLocal` are passed in (not read from state) because the caller has just
+  // computed them — a state setter in the same tick would not be visible here yet.
+  const watchThenInvestigate = async (sidLocal: string | null, seedsLocal: string[]) => {
+    const sid = sidLocal;
     const t0 = Date.now();
     setPhase("scraping");
     // force the KG ingest even if the SCRAPE_TO_KG flag is off (explicit=true) once terminal
@@ -157,9 +218,40 @@ export function InvestigationGateForm({
       if (scrapeTerminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
     }
     setPhase("launching");
-    addResult({ choice: "external", external: true, scrape_query: scrapeQuery });
+    addResult({
+      choice: "external", external: true, scrape_query: scrapeQuery,
+      scrape_id: sidLocal ?? null, seeds: seedsLocal ?? [],
+    });
     runInvestigation(true);
   };
+
+  /* RECOVERY after a reload / thread switch. The gate's tool call is persisted with NO result
+     while it is open, so a reload re-docks a FRESH form at phase "idle" — it would ask again,
+     and pressing "Scrape & investigate" would hit the server's "a scrape is already running"
+     guard and silently degrade to an internal-only investigation while the external scrape it
+     was waiting for is STILL RUNNING. Instead: adopt the live job and resume watching it. */
+  useEffect(() => {
+    if (fired.current) return;
+    let alive = true;
+    (async () => {
+      try {
+        const st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
+        if (!alive || fired.current) return;
+        if (String(st?.status || "") !== "running") return;
+        fired.current = true;
+        const id = (st?.scrape_id as string) || null;
+        setSid(id);
+        if (st?.query) setScrapeQuery(String(st.query));
+        setPhase("scraping");
+        watchThenInvestigate(id, []);
+      } catch {
+        /* no live scrape to adopt — the gate simply asks its question */
+      }
+    })();
+    return () => { alive = false; };
+    // deliberately mount-only: this is a one-shot "is there already a job to adopt?" probe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startExternal = async () => {
     if (fired.current) return;
@@ -191,8 +283,10 @@ export function InvestigationGateForm({
         runInvestigation(false);
         return;
       }
+      setSid(started.scrape_id ?? null);
+      setSeeds(seeds);
       openScrape(q, started.scrape_id ?? null, seeds);
-      await watchThenInvestigate(started.scrape_id ?? null);
+      await watchThenInvestigate(started.scrape_id ?? null, seeds);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Scrape setup failed";
       // never lose the investigation to a scrape error
@@ -216,6 +310,8 @@ export function InvestigationGateForm({
         <div className="aui-inv-gate-wait">
           <LoaderIcon className="size-3.5 animate-spin" /> {label}
         </div>
+        {/* the sites, with their REAL logos — and the way back into the live panel once closed */}
+        <ScrapeSourcesRow seeds={seeds} query={scrapeQuery || query} scrapeId={sid} />
       </div>
     );
   }
@@ -309,14 +405,36 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
   if (result) {
     const ext = result.external;
+    // An EXTERNAL run keeps its way back into the scrape panel (item 2) — the dock form that
+    // owned it is long gone by the time the answer lands, so without this the panel could only
+    // ever be opened once. Rendered as a column so the sources row sits under the summary line.
+    if (!ext) {
+      return (
+        <div className="aui-scrape-card aui-scrape-card--muted">
+          <SparklesIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            {result.note || <>Investigating <b>{query}</b> on your connected data</>}
+          </span>
+        </div>
+      );
+    }
+    // `--extdone` is a BLOCK card (not the flex row `--done` uses) so the sources row can sit
+    // under the summary line rather than being squeezed onto it.
     return (
-      <div className={cn("aui-scrape-card", ext ? "aui-scrape-card--done" : "aui-scrape-card--muted")}>
-        {ext ? <GlobeIcon className="size-4 shrink-0" /> : <SparklesIcon className="size-4 shrink-0" />}
-        <span className="min-w-0 flex-1 truncate">
-          {ext
-            ? <>Investigating <b>{query}</b> with external web data{result.scrape_query ? <> · scraped “{result.scrape_query}”</> : null}</>
-            : (result.note || <>Investigating <b>{query}</b> on your connected data</>)}
-        </span>
+      <div className="aui-scrape-card aui-scrape-card--extdone">
+        <div className="aui-scrape-head">
+          <GlobeIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            Investigating <b>{query}</b> with external web data
+            {result.scrape_query ? <> · scraped “{result.scrape_query}”</> : null}
+          </span>
+        </div>
+        <ScrapeSourcesRow
+          seeds={result.seeds ?? []}
+          query={result.scrape_query || query}
+          scrapeId={result.scrape_id ?? null}
+          label="Open the scrape"
+        />
       </div>
     );
   }

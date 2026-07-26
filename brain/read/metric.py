@@ -1045,7 +1045,7 @@ def _external_slot(query, partial, window, key, kg_sig):
 
 
 def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
-                      measure_window=None, measured_receipts=None):
+                      measure_window=None, measured_receipts=None, deadline_ts=None):
     """Derive the 4-metric SET: north-star MAIN + up-to-N SUPPORTING (internal, menu-locked) + 1
     EXTERNAL (grounded definition; the server fills its value in-process). Returns the north-star
     object with a nested `metric_set` — top-level fields STAY the north-star (backward compatible) —
@@ -1104,10 +1104,20 @@ def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
         print("[metric] supporting derive failed:", str(e)[:120])
 
     # ── deltas: value_after vs value_before, grounded from the incident BEFORE window (one extra
-    # menu enumeration shared across all internal slots) ──
+    # menu enumeration shared across all internal slots).
+    # BUDGET-AWARE (2026-07-26): this second enumeration is the single most expensive OPTIONAL step
+    # in the derivation, and when the sidecar ran out of time here the ENTIRE metric set was
+    # abandoned — so a cosmetic "how it moved" annotation was costing the initiative its whole
+    # Measure baseline. Skip it when the caller's deadline is close; `_apply_delta` simply doesn't
+    # run and every metric value/formula/receipt is unchanged. ──
     try:
         before_pair = (window or {}).get("before") if isinstance(window, dict) else None
-        if before_pair and len(before_pair) == 2 and before_pair[0] and before_pair[1]:
+        _delta_on = getattr(config, "METRIC_DELTA_ENABLE", True)
+        _runway = (deadline_ts - time.time()) if deadline_ts else float("inf")
+        if _delta_on and _runway < float(getattr(config, "METRIC_DELTA_MIN_SEC", 35.0)):
+            print(f"[metric] delta skipped — {_runway:.0f}s left; keeping the metric set instead.")
+            _delta_on = False
+        if _delta_on and before_pair and len(before_pair) == 2 and before_pair[0] and before_pair[1]:
             menu_before = enumerate_menu(integrations, _window_filters({"after": before_pair}))
             _apply_delta(ns_metric, ns_spec, menu_before, window)
             for m, sp in zip(supp_metrics, supp_specs):

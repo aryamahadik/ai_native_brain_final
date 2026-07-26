@@ -282,6 +282,14 @@ class AgentCtx:
         self.emit = emit if callable(emit) else None
         self.kg_signature = self.store.signature()
         self.final_result = None          # set by finish_investigation
+        # Set the moment the locked synthesis kernel starts and cleared when it lands a result
+        # (or gives up). The controller reads it to answer ONE question after the loop ends:
+        # "is a real answer still being written right now?" — because a watchdog can abandon the
+        # generator while the daemon thread behind it keeps running to a successful finish. Without
+        # this the controller cannot tell "the kernel failed" from "the kernel is 3 seconds from
+        # done", and shipping the fallback in the second case throws away the real answer.
+        self.kernel_started_at = None     # float epoch | None
+        self.kernel_attempts = 0
         self._seen_ids = set()            # R5 novelty guard: union of every candidate id seen
         self.onset = None                 # causal.detect_onset(...) receipt, set by `timeline`
         self.ranked_causes = []           # causal.rank_candidate_causes(...) output, set by `hypothesize`
@@ -412,6 +420,45 @@ def _stage(ctx, stage, title, icon, status="done", cot="", detail=None, **extra)
 def _bump(ctx, tool):
     ctx.budget["calls"] += 1
     ctx.budget["history"].append({"tool": tool, "t": time.time()})
+
+
+_DISCOVERY_TOOLS = ("search_kg", "read_records", "count_events", "describe_data", "timeline",
+                    "expand_graph", "scope_topics")
+_DISCOVERY_NUDGE_AT = int(os.environ.get("AGENTIC_DISCOVERY_NUDGE_AT", "12"))
+
+
+def _progress_steer(ctx):
+    """A steer, appended to a discovery tool's own result, when a run is gathering but not gating.
+
+    MEASURED on a live run (2026-07-26): the agent made 34 discovery calls over 318s — 11
+    count_events, 8 search_kg, 8 read_records, 7 describe_data — and never once called
+    judge_evidence, so the kernel's rescue pass had to gate the evidence for it at the very end.
+    Nothing was wrong with any individual call; the run simply never turned candidates into
+    evidence, which is the only step that makes an answer citable.
+
+    Why discovery wins by default: those tools are fast, always return something, and each result
+    suggests an obvious next one. judge_evidence is slow and expensive, so at every single choice
+    point the cheap tool looks better — and the run never converges. The system prompt already
+    states that gating is required, but a rule read once at the start loses to a fresh incentive
+    at every turn. This puts the reminder where the decision is actually made, once the run's own
+    numbers show the pattern (plenty of candidates, no survivors), and phrases it as the next
+    action rather than a prohibition.
+    """
+    try:
+        hist = ctx.budget.get("history") or []
+        disc = sum(1 for h in hist if h.get("tool") in _DISCOVERY_TOOLS)
+        if disc < _DISCOVERY_NUDGE_AT or ctx.survivors:
+            return ""
+        cand = len(ctx.candidates or {})
+        if cand < 5:
+            return ""
+        return (f"\n\nPROGRESS CHECK — {disc} discovery calls so far, {cand} candidate record(s) "
+                f"found, and 0 of them gated as evidence yet. Candidates cannot be cited; only "
+                f"judged survivors can. Pick your strongest 20-40 candidates and run "
+                f"judge_evidence on them against your hypotheses now — then check_coverage will "
+                f"tell you whether anything is still missing, and you can finish.")
+    except Exception:                                             # noqa: BLE001 — never break a tool
+        return ""
 
 
 def _deadline_error():
@@ -901,10 +948,28 @@ def _build_ref_meta(ctx, pack):
 _TOOL_WATCHDOG_SEC = {
     # heavier tools get more room; everything else uses _DEFAULT_TOOL_WATCHDOG_SEC below.
     "judge_evidence": int(os.environ.get("AGENTIC_JUDGE_WATCHDOG_SEC", "240")),
-    "finish_investigation": int(os.environ.get("AGENTIC_FINISH_WATCHDOG_SEC", "360")),
+    # ── MEASURED BUG (2026-07-26): this used to be a flat 360s while `controller.py` grants the
+    # SAME call `KERNEL_RESERVE_SEC` (= config.SYNTH_MIN_RUNWAY_SEC, 480s) of deadline and
+    # `FINISH_STEP_MAX_SEC` (= 600s) of pull budget. So the INNER watchdog fired 240s BEFORE the
+    # outer layer's own cap on the very operation that cap exists to protect. What the user saw:
+    # the kernel got abandoned at 360s, the controller fell through to the
+    # "Evidence gated, synthesis unavailable" fallback — and then the abandoned daemon thread
+    # (see the tradeoff note above `_drive_with_watchdog`) RAN ON, finished successfully, set
+    # `ctx.final_result`, and emitted its own "Investigation complete · medium-confidence answer
+    # from 18 survivor(s)" card. Two contradictory cards, and the real answer thrown away in
+    # favour of a code-composed one.
+    #
+    # A watchdog is for a WEDGED call. It must therefore sit ABOVE every budget the system
+    # legitimately hands the same call, so it is derived from that same constant instead of
+    # being an independent magic number that can silently drift below it.
+    "finish_investigation": int(os.environ.get(
+        "AGENTIC_FINISH_WATCHDOG_SEC", str(int(config.SYNTH_MIN_RUNWAY_SEC) + 180))),
     "investigation_plan": int(os.environ.get("AGENTIC_PLAN_WATCHDOG_SEC", "20")),
 }
 _DEFAULT_TOOL_WATCHDOG_SEC = int(os.environ.get("AGENTIC_TOOL_WATCHDOG_SEC", "150"))
+# describe_data is cheap and feels productive — the two properties that make a tool a good
+# place to get stuck. After this many calls its result carries a steer back to retrieval.
+_DESCRIBE_SOFT_CAP = int(os.environ.get("AGENTIC_DESCRIBE_SOFT_CAP", "3"))
 
 _WATCHDOG_DONE = object()   # sentinel distinguishable from any real yielded value (incl. None)
 
@@ -1365,7 +1430,7 @@ def register_all(ctx):
         result = (f"{len(ids)} candidate(s) found ({mode}, breadth={tier_name or 'normal'}"
                   + (f", {pre_filter_n} before filters" if narrow_notes else "") + f"), showing top {cap}:\n"
                   + ("\n".join(lines) or "(none)"))
-        yield ("__result__", (result + narrow_block + tip + note)[:4500])
+        yield ("__result__", (result + narrow_block + tip + note + _progress_steer(ctx))[:4500])
 
     # ── 4. expand_graph ─────────────────────────────────────────────────────────────────
     def _h_expand_graph(args, trace):
@@ -1470,7 +1535,7 @@ def register_all(ctx):
         yield _stage(ctx, "read_records", "Read records", "database", "done",
                     cot=f"Materialised {'full' if full else 'truncated'} text for "
                         f"{len(capped)} record(s).", detail=detail)
-        yield ("__result__", ("\n\n".join(lines) + over_note)[:8000])
+        yield ("__result__", ("\n\n".join(lines) + over_note + _progress_steer(ctx))[:8000])
 
     # ── 6. judge_evidence ───────────────────────────────────────────────────────────────
     def _h_judge_evidence(args, trace):
@@ -1807,7 +1872,7 @@ def register_all(ctx):
                          else ", row-side residual (time-range filter) — capped scan") + ")")
             detail = {"value": out.get("value"), "server_side": out.get("server_side"), "recipe": recipe}
         yield _stage(ctx, "count_events", "Counted events", "calculator", "done", cot=cot, detail=detail)
-        yield ("__result__", result[:3000])
+        yield ("__result__", (result + _progress_steer(ctx))[:3000])
 
     # ── 9. hypothesize ──────────────────────────────────────────────────────────────────
     _LENS_NOTE = {
@@ -2079,6 +2144,22 @@ def register_all(ctx):
         _bump(ctx, "describe_data")
         integ = str(args.get("integration") or "").strip() or None
         strm = str(args.get("stream") or "").strip() or None
+        # ANTI-FLAIL (MEASURED on the first live run with this tool, 2026-07-26): the model walked
+        # `describe_data` across integrations one at a time — 7 calls in 45s, each with DIFFERENT
+        # args, so neither the identical-repeat guard nor the ABAB cycle detector fired. Schema
+        # discovery is cheap and feels productive, which is exactly what makes it a good place to
+        # get stuck: reading a 19th field list never gets you closer to an answer. The steer lives
+        # in the RESULT rather than in a refusal — a tool that teaches when it has served its
+        # purpose beats one that just says no (and beats another paragraph in the system prompt,
+        # which the model reads once and this reminds it of at the moment it matters).
+        _seen = [h for h in ctx.budget.get("history", []) if h.get("tool") == "describe_data"]
+        _steer = ""
+        if len(_seen) > _DESCRIBE_SOFT_CAP:
+            _steer = (f"\n\nYou have now described {len(_seen)} data sources. That is enough schema "
+                      f"to filter on — more field lists will not move the investigation forward. "
+                      f"Go find the actual records now (scope_topics / search_kg), and come back "
+                      f"to describe_data only when a specific count_events filter needs a key you "
+                      f"do not have.")
         yield {"type": "step", "step": {"kind": "search", "title": "Describing the data",
                                         "detail": (integ or "all integrations")
                                                   + (f"/{strm}" if strm else "")}}
@@ -2119,7 +2200,8 @@ def register_all(ctx):
                                   + body
                                   + "\n\nCall describe_data again with an `integration` (e.g. "
                                     "'stripe') to see that source's real field keys and sample "
-                                    "values — those are what count_events can filter on.")[:6000])
+                                    "values — those are what count_events can filter on."
+                                  + _steer)[:6000])
             return
         yield _stage(ctx, "describe_data", "Describing the data", "database", "running",
                      cot="Reading the real structured-field keys from a live sample of records.")
@@ -2162,7 +2244,7 @@ def register_all(ctx):
                      detail={"streams": len(rows), "truncated": res.get("truncated_streams")})
         yield ("__result__", ("These are the REAL field keys, sampled from live records — use them "
                               "verbatim in count_events(filters.pairs).\n\n"
-                              + "\n\n".join(blocks) + tail)[:6000])
+                              + "\n\n".join(blocks) + tail + _steer)[:6000])
 
     # ── 14. contrast_groups ──────────────────────────────────────────────────────────────
     def _h_contrast_groups(args, trace):
@@ -2226,6 +2308,10 @@ def register_all(ctx):
     # ── 15. finish_investigation ─────────────────────────────────────────────────────────
     def _h_finish_investigation(args, trace):
         _bump(ctx, "finish_investigation")
+        # in-flight marker (see AgentCtx.kernel_started_at) — set before ANY work so a watchdog
+        # abandonment at any point still leaves the controller able to see that a kernel is running
+        ctx.kernel_started_at = time.time()
+        ctx.kernel_attempts += 1
         root_cause_hint = str(args.get("root_cause") or "").strip()
         confidence_reason = str(args.get("confidence_reason") or "").strip()
         citations_raw = [str(c).strip() for c in (args.get("citations") or []) if str(c).strip()]
@@ -2418,6 +2504,32 @@ def register_all(ctx):
                      cot=f"Running the locked synthesis kernel (bound -> investigate -> debate -> "
                          f"synthesize) over {len(ctx.survivors)} survivor(s) — this is the "
                          f"slowest step and can take tens of seconds.")
+        # EXTERNAL WEB SIGNAL — "what people are saying online". Initialised BEFORE the try so the
+        # error paths below can never NameError on it.
+        #
+        # THIS WAS ENTIRELY MISSING FROM THE V3 INVESTIGATOR (fixed 2026-07-26), which is the
+        # shipped default (`server.py INVESTIGATOR_V3=1`). The pre-investigation scrape wizard
+        # crawled the web, the rows were ingested into the workspace KG, the server set
+        # READ_EXTERNAL_DATA=1 — and NOTHING in brain/read/agentic/ ever read any of it. Only the
+        # LEGACY investigate_all.py consumed it, so `investigation-run-ext` and `investigation-run`
+        # produced byte-identical runs and `result["external_signals"]` never existed. The scrape
+        # was real; the investigation just never looked at it.
+        #
+        # DEFAULT-ON, not gated (the product requirement): EVERY investigation also reads the LAST
+        # scrape already sitting in the KG, so previously-collected external evidence keeps paying
+        # off run after run. A run launched WITH a fresh scrape (READ_EXTERNAL_DATA=1) widens to the
+        # whole scraped corpus instead of just the newest crawl.
+        _ext = {}
+        try:
+            from .. import external_signals as _ext_mod
+            _ext_all = os.environ.get("READ_EXTERNAL_DATA") == "1"
+            _sid = None if _ext_all else (_ext_mod.latest_scrape_id() or None)
+            if _ext_all or _sid:
+                _ext = _ext_mod.external_scan(
+                    ctx.query, focus_terms=list(getattr(ctx, "focus_terms", None) or []), scrape_id=_sid)
+        except Exception as _ee:                                  # noqa: BLE001 — additive, never fatal
+            print(f"[agentic] external-signal scan skipped: {type(_ee).__name__}: {_ee}", flush=True)
+
         try:
             _ensure_edge_endpoint_aliases(ctx.kg)   # see docstring — a separate real bug, fixed here
             bnd = bound_mod.bound(ctx.kg, ctx.survivors)
@@ -2430,6 +2542,16 @@ def register_all(ctx):
             # actually run instead of silently falling back to a thin tally/no-review degrade.
             with _reasoning_override(_KERNEL_R8R9_EFFORT):
                 r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)      # I5
+                # Fold the external voice into the SAME evidence pack R10 already renders (
+                # `synthesize.py` reads `pack['external_summary']`), so the cited answer can speak
+                # to what people say online without a single prompt change.
+                if _ext.get("present") and _ext.get("total"):
+                    try:
+                        _sum = _ext_mod.summary_line(_ext)
+                        if _sum:
+                            r8.setdefault("evidence_pack", {})["external_summary"] = _sum
+                    except Exception:                             # noqa: BLE001
+                        pass
                 primary = next((h for h in r8["hypotheses"] if h["id"] == r8["primary"]),
                                r8["hypotheses"][0] if r8["hypotheses"] else {"statement": root_cause_hint})
                 debate_out = debate_mod.debate(ctx.query, primary.get("statement", ""), r8["evidence_pack"])
@@ -2440,11 +2562,13 @@ def register_all(ctx):
             with _config_override(SYNTH_MAX_TOKENS=max(config.SYNTH_MAX_TOKENS, _KERNEL_SYNTH_MIN_TOKENS)):
                 synth = synthesize_mod.synthesize(ctx.kg, ctx.query, r8, debate_out, bound=bnd)  # I5/I6
         except llm_mod.HaltError as e:
+            ctx.kernel_started_at = None      # genuinely done trying — stop the controller waiting
             yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "done",
                          cot=f"[TOOL ERROR] {e}")
             yield ("__result__", f"[TOOL ERROR] {e}")
             return
         except Exception as e:                                    # noqa: BLE001
+            ctx.kernel_started_at = None      # genuinely done trying — stop the controller waiting
             yield _stage(ctx, "finish_investigation", "Finishing investigation", "file-pen", "done",
                          cot=f"finish_investigation kernel failed: {type(e).__name__}: {e}")
             yield ("__result__", f"[TOOL ERROR] finish_investigation kernel failed: "
@@ -2458,6 +2582,10 @@ def register_all(ctx):
             "evidence_chain": synth.get("evidence_chain"), "ruled_out": synth.get("ruled_out"),
             "missing_data": synth.get("missing_data"), "counter_evidence": synth.get("counter_evidence"),
             "hypotheses": r8.get("hypotheses"), "primary": r8.get("primary"),
+            # "what people are saying online" — the scraped external corpus, scanned above. Rides
+            # into the case file + the initiative (ExternalSignals.js renders it); `{}` when the
+            # workspace has no scraped data, which is honest rather than empty-but-present.
+            "external_signals": _ext,
             "timeline": r8["evidence_pack"].get("timeline"),
             # D2 — the COMPLETE, closed-vocabulary F#/E# -> node_id map for this run (built once
             # by `investigate.build_evidence_pack`). `evidence_chain` above only carries the
@@ -2486,6 +2614,31 @@ def register_all(ctx):
             "citations_hint": citations or None,
         }
         ctx.final_result = result
+        # COVERAGE RECEIPT — computed AFTER `ctx.final_result` is published, deliberately.
+        # An earlier draft of this block sat BETWEEN the result being assembled and it being
+        # published, which would have re-created the exact bug this file was just fixed for:
+        # a watchdog firing during a ~8s coverage call would abandon the generator with the
+        # finished answer still unpublished, and the controller would ship the fallback.
+        # Publishing first makes the answer safe no matter how long anything after it takes;
+        # `result` is the same dict object, so the receipt still lands on what ships.
+        #
+        # WHY THE KERNEL COMPUTES IT AT ALL: `check_coverage` exists so a run can answer "did I miss
+        # anything?" with an estimate instead of a shrug — but measured across two live runs, the
+        # model never chose to call it. Discovery tools always look more productive at the moment of
+        # choice, so a capability the agent has to remember to use is one that mostly does not
+        # happen. Computing it here makes the receipt structural. Cheap (~8s, deterministic, no LLM)
+        # and any failure is swallowed — `coverage` is simply absent from the result.
+        try:
+            _cov = probe.coverage(
+                ctx.store, ctx.kg, ctx.query, _query_vec(ctx),
+                list(dict.fromkeys([s["id"] for s in ctx.survivors] + list(ctx.candidates))),
+                anchor_ids=[s["id"] for s in ctx.survivors][:24])
+            result["coverage"] = {k: _cov.get(k) for k in
+                                  ("verdict", "held", "held_relevant", "estimated_relevant_total",
+                                   "estimated_recall", "new_relevant_found", "boundary_relevant",
+                                   "nets", "reasons", "method", "assumption")}
+        except Exception as e:                                    # noqa: BLE001 — additive, never fatal
+            print(f"[agentic] coverage receipt failed (non-fatal): {type(e).__name__}: {e}", flush=True)
         detail = {"confidence": synth.get("confidence"), "causal_status": synth.get("causal_status"),
                   "survivors": len(ctx.survivors)}
         yield _stage(ctx, "finish_investigation", "Investigation complete", "file-pen", "done",

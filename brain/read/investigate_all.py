@@ -92,6 +92,7 @@ class Emitter:
         self.stream = stream
         self.t0 = time.time()
         self._lock = threading.Lock()   # stage CoT streams from worker threads too
+        self._sealed = False            # set by final() — see _send()
 
     def stage(self, stage, title, icon, status="done", cot="", detail=None, **extra):
         ev = {"type": "stage", "stage": stage, "title": title, "icon": icon,
@@ -123,6 +124,19 @@ class Emitter:
 
     def _send(self, ev):
         with self._lock:
+            # SEAL AFTER `final` (2026-07-26). A watchdog can abandon a tool GENERATOR while the
+            # daemon thread behind it keeps running (see agentic/tools.py `_drive_with_watchdog`),
+            # so a stage card can arrive AFTER the run has already shipped its answer. The user hit
+            # exactly that: an "Investigation complete · medium-confidence answer" card landing next
+            # to the fallback that had already been sent, describing a different outcome. Late
+            # timeline/answer events are dropped once the answer is out — the run is over and the
+            # reader must not be shown two contradictory endings. `note`/`progress`/
+            # `metric_derived` are still allowed: the metric sidecar is a legitimate post-answer
+            # event (§0af) and a note can only ever add context, never a second verdict.
+            if self._sealed and ev.get("type") in ("stage", "answer_ready", "final"):
+                return
+            if ev.get("type") == "final":
+                self._sealed = True
             self.events.append(ev)
             if self.stream:
                 sys.stdout.write(json.dumps(ev, default=str) + "\n")

@@ -13,13 +13,13 @@
 .bwz-head__id{ display:flex; flex-direction:column; gap:4px; }
 .bwz-head__t{ letter-spacing:-.02em; color:var(--text-strong); }
 
-/* the chosen solution — quoted against an accent rule so the plan reads as a
-   response TO it, not as another paragraph of chrome */
+/* the chosen solution — a quiet quoted panel. The accent LEFT RULE was removed
+   (2026-07-26): the eyebrow label already says what the box is, and the bare
+   hairline keeps the card edge clean like every other panel on this surface. */
 .bwz-sol{
   display:flex; flex-direction:column; gap:4px;
   padding:10px 14px; border-radius:var(--r);
   background:var(--fill); border:1px solid var(--hairline);
-  border-left:2px solid var(--accent);
 }
 .bwz-sol__l{
   font-family:var(--mono); font-size:var(--t-micro); font-weight:500;

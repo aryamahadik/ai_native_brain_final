@@ -449,9 +449,15 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
             <RichSec eyebrow="OVERVIEW · AI" value={overview} onChange={setOverview}
               onBlur={() => commit('overview', overview, t.overview)}
               placeholder="Generate an AI overview, or write your own…"
+              /* the AI write takes seconds — say so IN the section (animated bar + line), not just
+                 on the button, so it never looks like the click did nothing (item 10). */
+              busy={genBusy}
+              busyLabel={overview ? 'Rewriting the overview…' : 'Writing the overview…'}
               action={
-                <button className="btn btn--sm btn--ghost" onClick={genOverview}>
-                  <Icon name="ai" size={12} />{overview ? 'Regenerate' : 'Generate with AI'}
+                <button className="btn btn--sm btn--ghost" onClick={genOverview} disabled={genBusy}
+                  aria-busy={genBusy ? 'true' : undefined}>
+                  <Icon name={genBusy ? 'refresh' : 'ai'} size={12} className={genBusy ? 'spin' : undefined} />
+                  {genBusy ? 'Generating…' : (overview ? 'Regenerate' : 'Generate with AI')}
                 </button>
               } />
             <RichSec eyebrow="DESCRIPTION" value={desc} onChange={setDesc}
@@ -637,23 +643,21 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
           {showDev && !canceled && <DevPanel t={t} tasks={tasks} onOpen={onOpen} onSkip={() => move('done')}
             onChanged={onChanged} />}
 
-          {/* rail actions — Cancel / Reopen + Delete.
+          {/* rail actions — Reopen + Delete.
               The "Move to <next>" / "Advance…" button that used to sit here is GONE (item 7): it was a
               third way to do what the Details rail's Stage row and the board's own status control
-              already do, directly above and beside it. One control per job — Stage moves the ticket. */}
+              already do, directly above and beside it. One control per job — Stage moves the ticket.
+              "Cancel task" was REMOVED for the same reason (2026-07-26): the Details rail's Stage
+              control and the board both already move a ticket to `canceled`. REOPEN stays — a
+              already-canceled ticket has no other way back, since `canceled` is a cross-flag that
+              `wfNext()` can never list. */}
           <div className="tkt-acts">
-            {/* `canceled` is a CROSS-FLAG, not a workflow state, so `wfNext()` can never list it —
-                gating this button on `legal.includes('canceled')` meant it NEVER rendered and a
-                ticket could not be cancelled from its own page. Gate on the real condition instead. */}
             {canceled ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
                 /* force=true: a ticket canceled from a LATE stage has no legal arrow back to the first
                    state, so an unforced Reopen was rejected as illegal and did nothing. Reopening is an
                    explicit human decision, exactly like dropping a card on Done. */
                 onClick={() => move(ladder[0], true)}>Reopen</button>
-            ) : !done ? (
-              <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}
-                onClick={() => move('canceled')}>Cancel task</button>
             ) : null}
 
             <button className="btn btn--sm btn--danger" style={{ justifyContent: 'center' }}
@@ -717,12 +721,21 @@ function Prop({ icon, label, value }) {
    The plain <textarea> is now a real formatting surface (item 3) — bold · italic · text size ·
    lists · quote · link · TABLE. It still reads and emits MARKDOWN, so the stored value, the board
    card's snippet, the AI regenerate path and the code-analysis append are all unchanged. */
-function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action }) {
+/* `busy` renders the AI-write progress INSIDE the section (an indeterminate bar + a live line)
+   rather than only on the trigger button — a multi-second LLM call with no in-place feedback
+   reads as a dead click. Purely additive: without `busy` this renders exactly as before. */
+function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action, busy = false, busyLabel = 'Generating…' }) {
   return (
     <div className="tkt-sec">
       <div className="row between" style={{ alignItems: 'center' }}>
         <div className="eyebrow">{eyebrow}</div>{action}
       </div>
+      {busy && (
+        <div className="tkt-ai-busy" role="status" aria-live="polite">
+          <span className="tkt-ai-busy__bar" aria-hidden="true"><i /></span>
+          <span className="tkt-ai-busy__l">{busyLabel}</span>
+        </div>
+      )}
       <RichText value={value} onChange={onChange} onBlur={onBlur} placeholder={placeholder} />
     </div>
   );

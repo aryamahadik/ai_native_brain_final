@@ -55,6 +55,12 @@ const cmpBy = (wfBy, workflows) => (a, b) => (
   || ((a.human_id || a.id) > (b.human_id || b.id) ? 1 : -1)
 );
 
+/* "Compute schedule" is HIDDEN in the UI (2026-07-26, product decision) but deliberately kept
+   alive end to end: the handler below, `lib/actApi.schedule`, and the backend
+   `act/api_routes.act_schedule` route are all untouched, so flipping this one constant back to
+   `true` restores the button exactly as it was. Do NOT delete the handler with the button. */
+const SHOW_COMPUTE_SCHEDULE = false;
+
 export default function PlanTable({ iid, view = 'plan', tasks, allTasks, members, workflows, wfBy, onChanged, onComputed, onOpen }) {
   if (view === 'list') return <ActListView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
   if (view === 'table') return <ActTableView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
@@ -255,8 +261,10 @@ function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
   return (
     <div className="col gap3">
       <div className="row between" style={{ alignItems: 'center' }}>
-        <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Plan the work — set hours, dependencies &amp; owners, then compute</span>
-        <Button variant="accent" pill icon="chart" disabled={busy} onClick={compute}>{busy ? 'Computing…' : 'Compute schedule'}</Button>
+        <span className="muted" style={{ fontSize: 'var(--t-sm)' }}>Plan the work — set hours, dependencies &amp; owners</span>
+        {SHOW_COMPUTE_SCHEDULE && (
+          <Button variant="accent" pill icon="chart" disabled={busy} onClick={compute}>{busy ? 'Computing…' : 'Compute schedule'}</Button>
+        )}
       </div>
       <Table>
         <thead><tr><th>Task</th><th>Flow</th><th>Hours</th><th>Blocked by</th><th>Assignee</th></tr></thead>

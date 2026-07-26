@@ -87,9 +87,25 @@ fi
 # ── 3. product app — Next.js (frontend/) ─────────────────────────────────────
 # Builds run in a SUBSHELL ( … ) so the cwd never leaks into later steps (the old `cd back`
 # was fragile — a failed build under `set -e` left the shell in the wrong dir).
+# STAGE → SWAP → CARRY THE OLD CHUNKS FORWARD. `next build` used to write straight over `.next/`
+# while `next start` was STILL SERVING IT, and Next content-hashes every chunk under a fresh random
+# BUILD_ID. So for the whole build window — and for every browser tab already open across a deploy —
+# `/_next/static/...` requests 404'd, lazy import()s threw ChunkLoadError, and (with no error
+# boundary) the user got Next's opaque "Application error: a client-side exception has occurred".
+#   · build into .next-build so the live process keeps serving a COMPLETE tree throughout;
+#   · swap in one mv, then restart;
+#   · copy the PREVIOUS build's static assets alongside the new ones (`cp -rn` — never clobber a
+#     new file). Filenames are content-hashed and BUILD_ID dirs are distinct, so the two sets
+#     coexist and an already-open tab can still fetch the chunk it was compiled against.
 if needs_build '^frontend/' "$REPO/frontend/.next"; then
-  say "Product app (frontend/) → npm install + next build…"
-  run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' npm run build )"
+  say "Product app (frontend/) → npm install + next build (staged)…"
+  run "rm -rf '$REPO/frontend/.next-build'"
+  run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' NEXT_DIST_DIR='.next-build' npm run build )"
+  say "Swapping in the new build (keeping the previous build's chunks for open tabs)…"
+  run "rm -rf '$REPO/frontend/.next-old'"
+  run "[ -d '$REPO/frontend/.next' ] && mv '$REPO/frontend/.next' '$REPO/frontend/.next-old' || true"
+  run "mv '$REPO/frontend/.next-build' '$REPO/frontend/.next'"
+  run "[ -d '$REPO/frontend/.next-old/static' ] && cp -rn '$REPO/frontend/.next-old/static/.' '$REPO/frontend/.next/static/' || true"
   say "Restarting atmos-app…"
   run "systemctl restart atmos-app"
   ok "Product app deployed."

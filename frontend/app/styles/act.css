@@ -223,6 +223,24 @@
 .tkt-sec > .row.between{ margin-bottom:3px; }
 .tkt-sec .eyebrow, .tkt-activity .eyebrow{ position:relative; padding-left:12px; font-size:10.5px; letter-spacing:.11em; color:var(--text-2); }
 .tkt-sec .eyebrow::before, .tkt-activity .eyebrow::before{ content:""; position:absolute; left:0; top:1px; height:10px; width:3px; border-radius:2px; background:var(--accent); opacity:.55; }
+/* AI WRITE IN FLIGHT (item 10) — an indeterminate bar + a live line inside the section, so a
+   multi-second LLM regenerate never reads as a dead click. Tokens only; dark + light. */
+.tkt-ai-busy{ display:flex; flex-direction:column; gap:6px; margin:6px 0 10px; }
+.tkt-ai-busy__bar{
+  position:relative; display:block; height:2px; border-radius:2px; overflow:hidden;
+  background:color-mix(in oklab, var(--accent) 14%, transparent);
+}
+.tkt-ai-busy__bar > i{
+  position:absolute; inset:0 auto 0 0; width:38%; border-radius:2px;
+  background:linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation:tkt-ai-sweep 1.15s var(--ease, ease-in-out) infinite;
+}
+@keyframes tkt-ai-sweep{ 0%{ transform:translateX(-110%); } 100%{ transform:translateX(320%); } }
+.tkt-ai-busy__l{ font-size:var(--t-xs); color:var(--text-3); }
+@media (prefers-reduced-motion: reduce){
+  .tkt-ai-busy__bar > i{ animation:none; width:100%; opacity:.5; }
+}
+
 /* ACTIVITY sits flat on the canvas — no card frame — anchored at the bottom of the thread */
 .tkt-activity{ padding:4px 2px 2px; }
 .tkt-flow{ display:flex; align-items:center; flex-wrap:wrap; gap:0; margin-top:11px; }

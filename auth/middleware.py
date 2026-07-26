@@ -91,6 +91,10 @@ _PUBLIC_EXACT = {
     # (agent-caption is where the whisper agent actually POSTs each utterance; without it the session gate
     # rejects every caption with 401 "Not authenticated" and the transcript never saves.)
     "/api/meetings/transcript", "/api/meetings/agent-caption",
+    # Website-logo relay (server.py `api_favicon`). Returns nothing but a PUBLIC favicon for a
+    # public hostname, and it renders on pre-session surfaces (login/marketing) as well as inside
+    # the app — gating it there would just put the letter-tile placeholder back.
+    "/api/favicon",
 }
 
 # OpenAPI schema + Swagger/ReDoc UI. These enumerate the ENTIRE route/param/schema surface (admin,

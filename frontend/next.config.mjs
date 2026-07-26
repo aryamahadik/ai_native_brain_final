@@ -47,6 +47,10 @@ const nextConfig = {
   reactStrictMode: true,
   // Root tracing at this app dir (a stray lockfile in $HOME otherwise misleads Next)
   outputFileTracingRoot: import.meta.dirname,
+  // Lets deploy/deploy.sh build into a STAGING dir (.next-build) and swap it in atomically, so a
+  // build never rewrites the tree `next start` is serving. Unset → the normal `.next`, so `npm run
+  // build` / `npm run dev` locally are byte-identical to before.
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   async headers() {
     return [
       {

@@ -142,6 +142,10 @@ export default function AppShell() {
 
   // Bootstrap: consume one-time email proofs first, capture an invite token, then load the session.
   useEffect(() => {
+    // The shell mounted → this build's chunks resolve. Clear app/error.js's one-shot reload guard
+    // so a LATER stale-deploy ChunkLoadError is allowed its own single recovery reload (without
+    // this the guard would be a once-per-tab-forever budget).
+    try { sessionStorage.removeItem('__atmos_chunk_reload'); } catch { /* storage blocked */ }
     (async () => {
       try {
         const params = new URLSearchParams(window.location.search);

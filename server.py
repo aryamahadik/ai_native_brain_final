@@ -19250,6 +19250,68 @@ class WebReadToolReq(BaseModel):
     max_chars: int = 6000
 
 
+# ── Website-logo relay (BACKEND MIRROR of frontend/app/api/favicon/route.js) ───────────────
+# WHY THIS EXISTS TWICE: `/api/favicon` is authored as a NEXT route, but prod Caddy sends every
+# `/api/*` to THIS process (only `/api/aichat*` and now `/api/favicon*` are carved out). Before
+# the carve-out existed, FastAPI 404'd the relay and EVERY website logo in the chat — message
+# sources, the live scrape panel's "sources being scraped", citation pills — fell back to the
+# letter-tile placeholder. It worked on localhost (no Caddy), which is exactly why it survived.
+# Keeping a backend copy means a backend-only deploy is also fixed, and the route can never
+# silently 404 again regardless of which side of the proxy answers it.
+_FAVICON_HOST_RX = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+                              r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I)
+_FAVICON_MAX_BYTES = 256 * 1024
+# Ordered best-hit-rate-first; the three genuinely disagree per-domain (measured), and a miss is
+# what renders the placeholder. First real image wins.
+_FAVICON_PROVIDERS = (
+    "https://www.google.com/s2/favicons?domain={d}&sz=64",
+    "https://icons.duckduckgo.com/ip3/{d}.ico",
+    "https://{d}/favicon.ico",
+)
+
+
+def _favicon_safe_domain(value):
+    """Host-only, public-looking domain or None. This is the SSRF guard for the third provider
+    (which fetches the site itself), so IPs / localhost / single-label hosts are rejected."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return None
+    try:
+        from urllib.parse import urlparse
+        raw = urlparse(raw if raw.startswith(("http://", "https://")) else f"https://{raw}").hostname or ""
+    except Exception:                                                 # noqa: BLE001
+        return None
+    host = raw.removeprefix("www.")
+    if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host) or not _FAVICON_HOST_RX.match(host):
+        return None
+    return host
+
+
+@app.get("/api/favicon")
+def api_favicon(domain: str = ""):
+    """Proxy a website's real logo. Public (no session): it returns nothing but a public favicon,
+    and gating it would break the logo marks on the login/marketing surfaces."""
+    from fastapi.responses import Response
+    host = _favicon_safe_domain(domain)
+    if not host:
+        return Response(status_code=400)
+    for tpl in _FAVICON_PROVIDERS:
+        try:
+            r = httpx.get(tpl.format(d=host), timeout=4.0, follow_redirects=True)
+            ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+            # `r.is_success` is load-bearing: DuckDuckGo answers 404 with a GENERIC GLOBE png body,
+            # so a content-type check alone would serve a placeholder as if it were the real logo.
+            if not r.is_success or not ctype.startswith("image/"):
+                continue
+            if not r.content or len(r.content) > _FAVICON_MAX_BYTES:
+                continue
+            return Response(content=r.content, media_type=ctype, headers={
+                "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400"})
+        except Exception:                                             # noqa: BLE001 — try the next provider
+            continue
+    return Response(status_code=404)                                  # body-less → deterministic client fallback
+
+
 @app.post("/api/websearch")
 def api_websearch(req: WebSearchToolReq):
     """Live web search for the aichat `web_search` TOOL — the platform's REAL search pipeline:

@@ -14,7 +14,7 @@
    Each step pops in (aui-step-in keyframe). Grounded end-to-end: rows are EXACTLY the
    backend results (title/url/domain from /api/websearch, text from /api/webread). */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import {
@@ -87,6 +87,10 @@ function friendlyReadError(err?: string): string {
 // grid of identical globes reads as broken, whereas a stable per-domain colour reads as a mark.
 export function Favicon({ domain, size = 18 }: { domain: string; size?: number }) {
   const [failed, setFailed] = useState(false);
+  // The latch MUST reset when the domain changes. Not every call site keys this component by
+  // domain (side-panel.tsx's source-detail header does not), so one failed site would otherwise
+  // stick the letter tile on every site selected after it, even ones with a perfectly good logo.
+  useEffect(() => { setFailed(false); }, [domain]);
   const px = `${size}px`;
   if (!domain || failed) {
     const clean = (domain || "?").replace(/^www\./, "");

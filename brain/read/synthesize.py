@@ -315,13 +315,42 @@ def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence,
     }
 
 
-def _repair_prompt(base_prompt, quality_reasons, contract):
-    """One bounded rewrite request when a final writer returned an under-specified answer."""
+def _repair_prompt(base_prompt, quality_reasons, contract, target=None):
+    """One bounded rewrite request when a final writer returned an under-specified answer.
+
+    `target` is the computed confidence label. Naming it here matters: "missing confidence" is by
+    far the most common miss, and telling the model the exact sentence to write fixes it far more
+    reliably than telling it what was wrong (state what to do, not what not to do — the same
+    principle the system prompt was rewritten around)."""
+    # Name the MISSING PIECE concretely rather than restating the complaint. MEASURED on a live
+    # run, a draft was rejected for "missing confidence; missing falsifier or limitation; too few
+    # citations" — three abstract labels the writer has no obvious way to act on. Each of these
+    # says exactly what sentence to add, which is the difference between a repair that works and
+    # one that returns the same draft (state what to do, not what went wrong).
+    fixes = []
+    joined = " ".join(quality_reasons).lower()
+    if target and "confidence" in joined:
+        fixes.append(f"Include the sentence '{target.title()} confidence' with the evidence reason "
+                     f"for it, in your own words.")
+    if "falsifier" in joined or "limitation" in joined:
+        fixes.append("Add one sentence naming the concrete observation that would show this "
+                     "conclusion is wrong, and one naming what you could not check.")
+    if "citation" in joined:
+        fixes.append(f"Attach a (F#)/(E#) ref to each load-bearing claim until at least "
+                     f"{contract['min_cites']} appear — use only refs you were given.")
+    if "causal account" in joined:
+        fixes.append("Write the chain explicitly: what happened, what it caused, and how you know "
+                     "each link.")
+    if "time/order" in joined:
+        fixes.append("State the order of events with their dates, and whether anything relevant "
+                     "predates the trigger.")
+    fix = (" " + " ".join(fixes)) if fixes else ""
     return (
         base_prompt
         + "\n\nQUALITY REVIEW — your prior draft was not displayable because it was "
         + "; ".join(quality_reasons)
-        + ". Rewrite the COMPLETE investigation now. Do not mention this review or summarize the "
+        + "." + fix
+        + " Rewrite the COMPLETE investigation now. Do not mention this review or summarize the "
           "draft. Preserve all grounding, but provide the causal account, chronology, competing "
           "explanations, and what would change the conclusion. Use at least "
         + str(contract["min_chars"])
@@ -480,22 +509,29 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
                "total, label exactly what it counts. Never present two different totals as if they "
                "were one number. Copy identifiers, build names, and dates exactly as evidenced; do "
                "not re-case, abbreviate, or normalize them.\n\n")
-            + ((f"CONFIDENCE — CALIBRATED CEILING (mandatory).\n"
-                + (f"The framework's structural + causal-cap math places this case at **{_tgt.upper()}** "
-                   f"confidence. Your final label MUST be {_tgt.upper()}"
-                   + (f" — the mechanism-coverage / temporal / missing-artifact caveats are already "
-                      f"baked into this ceiling ({'; '.join(_cap_reasons_pre)}), so DO NOT downgrade "
-                      f"AGAIN for the same reasons. "
-                      if _cap_reasons_pre else
-                      f" — the structural cohort concentration is strong AND the named mechanism covers "
-                      f"the majority of the failure cohort, so a HIGH verdict is warranted. ")
-                   + f"You MAY drop BELOW {_tgt.upper()} only if you identify a NEW, evidence-cited "
-                     f"weakness the framework did not catch (e.g. a source-provenance issue, an "
-                     f"anomalous record you can name, a contradictory measurement). You MUST NOT go "
-                     f"above {_tgt.upper()}. State exactly '{_tgt.title()} confidence' in the answer.\n\n"))
+            # TONE, NOT SUBSTANCE (2026-07-26). This block used to shout — "MUST"/"MUST NOT"/
+            # "DO NOT" in caps — which (a) contradicted the calm register the system prompt now
+            # teaches, and instruction CONFLICT is handled worse by models than either instruction
+            # alone, and (b) is the documented negative-instruction pattern that backfires. The
+            # CONSTRAINT is unchanged and is anyway enforced downstream in code by
+            # `_align_narrative_confidence`, which rewrites every label to this same computed
+            # value. What the block actually needs to buy is that the model's PROSE argues
+            # consistently with that label — stating the target and the reasoning behind it does
+            # that better than ordering compliance.
+            + ((f"CONFIDENCE FOR THIS CASE: {_tgt.lower()}.\n"
+                + (f"That level comes from the evidence structure — {'; '.join(_cap_reasons_pre)}. "
+                   f"Those weaknesses are already counted, so write your reasoning around them "
+                   f"rather than deducting for them a second time. "
+                   if _cap_reasons_pre else
+                   f"The cohort concentration is strong and the named mechanism covers most of the "
+                   f"failure cohort, which is what supports that level. ")
+                + f"Write '{_tgt.title()} confidence' and give the evidence reason for it in your "
+                  f"own words. If you find a weakness this misses — a source-provenance problem, an "
+                  f"anomalous record you can name, a contradictory measurement — go lower and say "
+                  f"which one; that is the only reason to move off it.\n\n")
                if _tgt else
-               ("CONFIDENCE CALIBRATION: rate confidence in the CAUSAL ATTRIBUTION honestly; note "
-                "any inferred secondary details as precision caveats, not as the headline.\n\n"))
+               ("CONFIDENCE: rate your confidence in the causal attribution honestly, and treat any "
+                "inferred secondary detail as a precision caveat rather than the headline.\n\n"))
             +
             f"PRIMARY HYPOTHESIS: {root_cause}\n"
             f"RULE OUT: {', '.join(h['id'] for h in ruled) or 'none'}\n\n"
@@ -562,12 +598,29 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
             # reader never sees it; the contract consumes it.
             cand, candidate_trailer = casefile.parse_trailer(raw_out)
             ok, quality_reasons, contract = _narrative_quality(cand, pack)
+            # SALVAGE A MISSING LABEL RATHER THAN THE WHOLE INVESTIGATION (2026-07-26).
+            # MEASURED on a live run: deepseek streamed empty twice, llm_core fell through to the
+            # next model in the chain, and THAT model wrote a complete, well-cited, correctly
+            # structured investigation which was thrown away for one reason — "missing confidence"
+            # — and replaced by the deterministic template. That is a bad trade: the reader lost a
+            # real analysis over a label the framework had already computed itself.
+            # This is NOT relaxing the gate. It only fires when the confidence sentence is the
+            # SOLE failure, and the label it inserts is `_tgt`/the computed confidence — the same
+            # value `_align_narrative_confidence` would overwrite the model's own label with a few
+            # lines below. Nothing about the evidence, citations or NLI gate changes.
+            if (not ok) and quality_reasons == ["missing confidence"] and cand and _tgt:
+                cand = (f"**{_tgt.title()} confidence.** " + cand.lstrip())
+                ok, quality_reasons, contract = _narrative_quality(cand, pack)
+                if ok:
+                    print(f"[synth] narrative was complete but omitted the confidence label — "
+                          f"inserted the computed '{_tgt}' rather than discarding the answer",
+                          flush=True)
             if ok:
                 narrative, trailer = cand, candidate_trailer
                 synth_status = "ok" if attempt == 0 else "repaired"
                 break
             if attempt < max(0, config.SYNTH_REPAIR_ATTEMPTS):
-                attempt_prompt = _repair_prompt(user, quality_reasons, contract)
+                attempt_prompt = _repair_prompt(user, quality_reasons, contract, target=_tgt)
                 continue
             trailer = None              # never trust packaging from a rejected narrative
             synth_status = "gate_failed:" + "; ".join(quality_reasons)

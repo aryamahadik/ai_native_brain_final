@@ -112,29 +112,75 @@ def _themes(focus_terms, quotes):
     return themes
 
 
-def external_scan(query, focus_terms=None, window=None, max_quotes=12):
+def latest_scrape_id():
+    """The `scrape_id` of the most recently ingested web_scrape signal, or ''.
+
+    This is what makes "every investigation also checks the last scrape" possible without the run
+    having to be launched WITH a scrape: the newest scraped corpus is the one the PM most recently
+    cared about, and scoping to it keeps an old, unrelated crawl from bleeding into the answer.
+    One tiny query; never raises."""
+    try:
+        from .. import arcade
+        rows = arcade.query(
+            "SELECT structured_fields FROM signal_clean WHERE integration='web_scrape' "
+            "ORDER BY created_at DESC LIMIT 1") or []
+        if not rows:
+            return ""
+        sf = rows[0].get("structured_fields")
+        if isinstance(sf, str):
+            import json
+            sf = json.loads(sf or "{}")
+        return str((sf or {}).get("scrape_id") or "")
+    except Exception:
+        return ""
+
+
+def _scope_filter(scrape_id=None):
+    """web_scrape rows, optionally narrowed to ONE scrape run. `pairs` is evidence_tools'
+    exact-JSON-pair matcher, so this stays a bound, server-side filter (no row-side residual)."""
+    if not scrape_id:
+        return dict(_FILTER)
+    return {"integrations": ["web_scrape"], "pairs": {"scrape_id": str(scrape_id)}}
+
+
+def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id=None):
     """Scan the KG's web_scrape signals and return a grounded external-voice summary.
 
+    `scrape_id` narrows the scan to ONE scrape run (see `latest_scrape_id`); None scans the whole
+    scraped corpus (what an investigation launched WITH a fresh scrape wants).
+
     Returns {present, total, top_sources[], sentiment[], net_sentiment, themes[], quotes[],
-             window, _node_ids[]}. `_node_ids` are the real signal ids so the caller can fold
-             them into the evidence pack as NLI-gated facts."""
+             window, scrape_id, _node_ids[]}. `_node_ids` are the real signal ids so the caller
+             can fold them into the evidence pack as NLI-gated facts."""
     empty = {"present": False, "total": 0, "top_sources": [], "sentiment": [],
-             "net_sentiment": None, "themes": [], "quotes": [], "window": window, "_node_ids": []}
+             "net_sentiment": None, "themes": [], "quotes": [], "window": window,
+             "scrape_id": scrape_id or "", "_node_ids": []}
+    scope = _scope_filter(scrape_id)
     try:
-        total = int((et.count(_FILTER) or {}).get("value", 0) or 0)
+        total = int((et.count(scope) or {}).get("value", 0) or 0)
     except Exception:
         return empty
+    if not total and scrape_id:
+        # The newest scrape's rows may not have drained into signal_clean yet (or carry no
+        # scrape_id receipt on an older ingest). Fall back to the whole scraped corpus rather
+        # than reporting "no external data" while the workspace clearly has some.
+        scope = dict(_FILTER)
+        scrape_id = None
+        try:
+            total = int((et.count(scope) or {}).get("value", 0) or 0)
+        except Exception:
+            return empty
     if not total:
         return empty
 
     try:
-        dom_rows = (et.breakdown(_FILTER, by="source_domain", top_n=10) or {}).get("rows", []) or []
+        dom_rows = (et.breakdown(scope, by="source_domain", top_n=10) or {}).get("rows", []) or []
     except Exception:
         dom_rows = []
     try:
         # pull a generous sample so themes + quotes have material; each row carries its
         # flattened structured_fields (source_url / source_domain / sentiment / rating / date).
-        rows = (et.sample(_FILTER, n=max(max_quotes * 3, 40)) or {}).get("rows", []) or []
+        rows = (et.sample(scope, n=max(max_quotes * 3, 40)) or {}).get("rows", []) or []
     except Exception:
         rows = []
 
@@ -178,6 +224,7 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12):
         "themes": themes,
         "quotes": quotes[:max_quotes],
         "window": window,
+        "scrape_id": scrape_id or "",       # which crawl this read (a receipt, like every other number)
         "_node_ids": node_ids,
     }
 

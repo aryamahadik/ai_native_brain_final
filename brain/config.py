@@ -1186,6 +1186,13 @@ METRIC_EXTERNAL_WINDOW_D = float(os.environ.get("READ_METRIC_EXTERNAL_WINDOW_D",
 # exhausting either falls through to a single unfiltered count of the investigation's own frame.
 METRIC_VOLUME_PROBES     = int(os.environ.get("READ_METRIC_VOLUME_PROBES", "3"))                      # max keyword probes
 METRIC_VOLUME_PROBE_SEC  = float(os.environ.get("READ_METRIC_VOLUME_PROBE_SEC", "45"))                # max seconds spent probing
+# The before/after DELTA costs a SECOND full menu enumeration (measured ~16s at 4 integrations, more
+# at the MEASURE_MAX_INTEGRATIONS cap) purely to annotate each metric with how it moved. It is the
+# most expensive OPTIONAL part of a derivation, so it is budget-aware: `derive_metric_set` skips it
+# when the caller's deadline is close, rather than letting a cosmetic delta cost the whole metric set
+# (the failure mode that left initiatives with nothing to lock). `_apply_delta` is a no-op without it.
+METRIC_DELTA_ENABLE      = os.environ.get("READ_METRIC_DELTA_ENABLE", "1") not in ("0", "false", "")
+METRIC_DELTA_MIN_SEC     = float(os.environ.get("READ_METRIC_DELTA_MIN_SEC", "35"))                   # runway the delta needs
 
 # ── Phase 4: legacy event-scan scale guard ──
 EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"

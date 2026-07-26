@@ -628,6 +628,11 @@
   display: flex; align-items: center; gap: 7px; min-width: 0;
   font-size: 11.5px; color: var(--aui-muted-foreground);
 }
+/* pages-scraped-so-far, pushed to the right edge so the site name stays the read */
+.auic .aui-panel-seed-n {
+  margin-left: auto; flex: none; font-size: 10.5px;
+  font-variant-numeric: tabular-nums; color: var(--aui-muted-foreground); opacity: .75;
+}
 
 /* ── sources detail (kind="sources") ─────────────────────────────────────── */
 .auic .aui-src-detail { border: 1px solid var(--aui-border); border-radius: 9px; padding: 11px 12px; }
@@ -982,6 +987,30 @@
 .auic .aui-inv-gate-wait {
   display: flex; align-items: center; gap: 8px; margin-top: 4px;
   font-size: 12px; color: var(--aui-muted-foreground);
+}
+/* the committed EXTERNAL card is a block (not the `--done` flex row) so its sources row can
+   sit under the summary line — see investigation-gate-card.tsx */
+.auic .aui-scrape-card--extdone .aui-scrape-head { margin-bottom: 8px; }
+
+/* THE WAY BACK INTO THE LIVE SCRAPE (item 2) + the real site logos (item 1). Reuses the
+   message-sources stack so a scrape's sources look identical to an answer's sources. */
+.auic .aui-inv-gate-sources {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  margin-top: 9px; padding: 6px 8px;
+  border: 1px solid var(--aui-border); border-radius: 8px;
+  background: transparent; color: var(--aui-muted-foreground);
+  cursor: pointer; text-align: left;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.auic .aui-inv-gate-sources:hover {
+  border-color: color-mix(in oklab, var(--aui-border) 45%, var(--aui-foreground));
+  background: color-mix(in oklab, var(--aui-background) 88%, var(--aui-foreground) 12%);
+  color: var(--aui-foreground);
+}
+.auic .aui-inv-gate-sources .aui-sources-stack-item { padding: 1px; }
+.auic .aui-inv-gate-sources-open {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-left: auto; flex: none; font-size: 11.5px; font-weight: 550;
 }
 
 /* ══ USER MESSAGE — selectable text · copy action · command pills ═════════════ */

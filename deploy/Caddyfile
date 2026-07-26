@@ -43,6 +43,17 @@ app.vernais.com {
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Same trap, second instance (found 2026-07-26): the site-logo relay is ALSO a Next route
+	# (frontend/app/api/favicon/route.js). Without this carve-out it fell through to /api/* below,
+	# FastAPI 404'd it, and EVERY source mark in the chat — message sources, the live scrape
+	# panel, citation pills — rendered the letter-tile placeholder instead of the real website
+	# logo. Worked on localhost (no Caddy) which is why it survived so long.
+	# server.py also serves /api/favicon as a belt-and-braces fallback, so a backend-only deploy
+	# is fixed too; this carve-out keeps the (cached, edge-friendly) Next relay as the real path.
+	handle /api/favicon* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8000
 	}

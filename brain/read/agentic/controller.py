@@ -69,6 +69,7 @@ from agentloop import registry as agentloop_registry
 
 from ... import config as brain_config
 from .. import llm as llm_mod
+from .. import detective as _detective          # shared plain-language helpers
 from .. import investigate_all as _inv_all       # Emitter — reused verbatim, byte-identical NDJSON shape
 from . import prompt as prompt_mod
 from . import tools as agent_tools
@@ -195,17 +196,82 @@ EXPLORE_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_STEP_MAX_SEC", "180"))
 # generously), so it gets its own larger budget instead of EXPLORE_STEP_MAX_SEC.
 FINISH_STEP_MAX_SEC = float(os.environ.get("READ_AGENTIC_FINISH_STEP_MAX_SEC",
                                             str(KERNEL_RESERVE_SEC + 120.0)))
+
+# ── BUDGET-ORDERING INVARIANT (the guard for the 2026-07-26 "synthesis unavailable" bug) ──────
+# Three independent caps govern the SAME finish_investigation call, and they must nest:
+#     tools._TOOL_WATCHDOG_SEC["finish_investigation"]   (Layer 1, abandons the generator)
+#  >= FINISH_STEP_MAX_SEC                                 (Layer 2, abandons the loop pull)
+#  >= KERNEL_RESERVE_SEC                                  (the LLM deadline runway)
+# They drifted out of order once — a flat 360s watchdog under a 600s pull cap — and the result was
+# a kernel killed mid-write while its daemon thread ran on to succeed, so the run shipped a
+# code-composed fallback and then painted a contradictory "Investigation complete" card over it.
+# Nothing in the type system stops that recurring, so it is checked here at import: an operator
+# override that inverts the nesting gets a loud warning rather than a silent, intermittent,
+# hard-to-attribute loss of the real answer.
+def _check_budget_nesting():
+    try:
+        inner = float(agent_tools._TOOL_WATCHDOG_SEC.get("finish_investigation", 0))  # noqa: SLF001
+    except Exception:                                             # noqa: BLE001
+        return
+    if inner and inner < FINISH_STEP_MAX_SEC:
+        print(f"[agentic] WARNING: the finish_investigation watchdog ({inner}s) is SHORTER than the "
+              f"controller's own cap for the same call ({FINISH_STEP_MAX_SEC}s). The kernel will be "
+              f"abandoned before its budget is spent, and a slow synthesis will be replaced by the "
+              f"fallback answer. Raise AGENTIC_FINISH_WATCHDOG_SEC or lower "
+              f"READ_AGENTIC_FINISH_STEP_MAX_SEC.", flush=True)
+
+
+_check_budget_nesting()
+
+# How long to hold for a locked-synthesis kernel that is STILL RUNNING after its generator was
+# abandoned by a watchdog (see `_wait_for_inflight_kernel`). Small on purpose: by the time we get
+# here the kernel has already had its full reserve, so this only covers the last stretch of a call
+# that is about to land. A real answer is worth a few more seconds; it is not worth another minute.
+KERNEL_WAIT_SEC = float(os.environ.get("READ_AGENTIC_KERNEL_WAIT_SEC", "45"))
+
+# The metric sidecar's event scan gets its OWN sub-budget, strictly inside METRIC_SIDECAR_MAX_SEC,
+# so it cannot consume the whole cap and leave nothing for metric.py's own picker (see the long
+# note in `_build_event_scan`). Sized to leave room for that picker's METRIC_LLM_TIMEOUT.
+METRIC_SCAN_MAX_SEC = float(os.environ.get("READ_AGENTIC_METRIC_SCAN_MAX_SEC", "12"))
 # A2 — hard wall-clock cap on the post-answer tracking-metric sidecar. The answer is already
 # streamed before it runs, so this is purely how long the ADDITIVE metric derivation may take
 # before it is abandoned and the good answer ships without it (never a lost answer).
 # PERF (#3): the metric sidecar BLOCKS the terminal `em.final` (which is what the server keys run
 # completion off), so this cap is also the worst-case "still finishing" tail the user waits AFTER the
-# answer already streamed. Bounded to 45s (was 90): the graph is pre-warmed during the run and the
-# metric's LLM calls now run at their intended cheap effort (see `_run_metric_sidecar`, which scopes
-# METRIC_REASONING_EFFORT='low' to the metric only), so a normal derivation lands in ~10-25s; 45s only
-# caps a pathological overrun (the metric is ADDITIVE — an overrun ships the answer without it, never
-# a lost answer). Tune via READ_AGENTIC_METRIC_MAX_SEC.
-METRIC_SIDECAR_MAX_SEC = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "45"))
+# answer already streamed. The metric is ADDITIVE — an overrun ships the answer without it, never a
+# lost answer. Tune via READ_AGENTIC_METRIC_MAX_SEC.
+#
+# ⚠️ 45s WAS TOO SMALL AND SILENTLY KILLED THE WHOLE FEATURE (fixed 2026-07-26). The "~10-25s"
+# figure this cap was sized against predates the metric SET: `derive_metric_set` (METRIC_SET_ENABLE,
+# default ON — this is the north-star PLUS the supporting metrics) enumerates the grounded menu
+# TWICE (once for the window, once for the before-window delta) and makes TWO LLM picks, each with
+# its own METRIC_LLM_TIMEOUT. Measured on the live KG: ~16s per menu enumeration at 4 integrations
+# (~48s at the MEASURE_MAX_INTEGRATIONS=6 cap) + 2×30s of picker timeout + the 12s event scan —
+# structurally ≫ 45s. So the sidecar was abandoned on essentially every run, `tracking_metric` never
+# reached the result, and `_build_measure_lock({})` returned `{}` → NOTHING was ever locked into
+# Measure at initiative creation.
+#
+# This is the SAME defect class as the two nested-budget bugs in §0ba: an inner cap smaller than the
+# work it contains. So the cap is now DERIVED FROM ITS OWN INNER BUDGETS rather than hand-tuned, and
+# `_check_budget_nesting()` asserts the relationship — a future change to METRIC_LLM_TIMEOUT or the
+# scan budget can never silently outgrow it again.
+def _metric_sidecar_floor():
+    """The minimum cap that can actually contain one metric-SET derivation: the event scan, the two
+    LLM picks, and the two grounded menu enumerations + overhead."""
+    try:
+        picks = 2 if getattr(brain_config, "METRIC_SET_ENABLE", True) else 1
+        return METRIC_SCAN_MAX_SEC + picks * float(getattr(brain_config, "METRIC_LLM_TIMEOUT", 30.0)) + 75.0
+    except Exception:                                             # noqa: BLE001
+        return 150.0
+
+
+_METRIC_ENV_CAP = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "180"))
+METRIC_SIDECAR_MAX_SEC = max(_METRIC_ENV_CAP, _metric_sidecar_floor())
+if METRIC_SIDECAR_MAX_SEC > _METRIC_ENV_CAP:
+    print(f"[agentic] metric sidecar cap raised {_METRIC_ENV_CAP:.0f}s → {METRIC_SIDECAR_MAX_SEC:.0f}s: "
+          f"an operator override below the derivation's own inner budgets (scan "
+          f"{METRIC_SCAN_MAX_SEC:.0f}s + LLM picks) would abandon EVERY derivation and silently "
+          f"ship investigations with no tracking metric to lock.", flush=True)
 
 
 class _StepTimeout(Exception):
@@ -854,15 +920,42 @@ def _build_event_scan(events_mod, embed_client, full_kg, ctx, query, survivor_id
     mirroring investigate_all.run's own intelligent_scan/scan branch. Best-effort: returns None
     when there is too little product/transaction telemetry — then no metric is derived (honest,
     exactly the legacy behaviour on a workspace with no business telemetry)."""
-    if getattr(brain_config, "EVENTS_INTELLIGENT", True):
-        try:
-            es = events_mod.intelligent_scan(full_kg, query_text=query, survivor_ids=survivor_ids)
-            if es:
-                return es
-        except llm_mod.HaltError:
-            raise
-        except Exception as e:                                    # noqa: BLE001
-            print(f"[agentic] metric intelligent_scan failed: {type(e).__name__}: {e}", flush=True)
+    # BUDGET NESTING, THE THIRD INSTANCE (measured 2026-07-26 — same defect class as the
+    # finish-watchdog and field-index cases). `intelligent_scan` is TOPIC-FIRST: before it can
+    # return anything it makes READ_EVENT_TOPIC_SAMPLES concurrent LLM calls to pick the query's
+    # event topics (§0k). That does not fit inside METRIC_SIDECAR_MAX_SEC=45s, which ALSO has to
+    # cover metric.py's own picker (METRIC_LLM_TIMEOUT=30s). Measured across three live runs: the
+    # sidecar burned its entire 45s cap every time and shipped NO metric, so every investigation
+    # paid 45 seconds of dead air after the answer was already written, for nothing.
+    #
+    # The scan therefore gets its own sub-budget rather than the whole cap. If it cannot finish in
+    # that, we fall through to the cheap deterministic `scan` below — and if that is empty too, the
+    # metric is skipped in milliseconds instead of minutes. Correctness is untouched: a metric is
+    # additive, and metric.py already returns None on an empty scan (verified: 0.0s).
+    if getattr(brain_config, "EVENTS_INTELLIGENT", True) and METRIC_SCAN_MAX_SEC > 0:
+        box = {}
+
+        def _scan():
+            try:
+                box["es"] = events_mod.intelligent_scan(
+                    full_kg, query_text=query, survivor_ids=survivor_ids)
+            except Exception as e:                                # noqa: BLE001
+                box["err"] = e
+
+        th = threading.Thread(target=_scan, name="agentic-metric-eventscan", daemon=True)
+        th.start()
+        th.join(timeout=METRIC_SCAN_MAX_SEC)
+        if th.is_alive():
+            print(f"[agentic] metric event scan exceeded its {METRIC_SCAN_MAX_SEC:.0f}s sub-budget "
+                  f"— falling back to the cheap scan so the metric does not eat the whole sidecar",
+                  flush=True)
+        elif isinstance(box.get("err"), llm_mod.HaltError):
+            raise box["err"]
+        elif box.get("err") is not None:
+            print(f"[agentic] metric intelligent_scan failed: "
+                  f"{type(box['err']).__name__}: {box['err']}", flush=True)
+        elif box.get("es"):
+            return box["es"]
     try:
         qvec = getattr(ctx, "query_emb", None)
         if qvec is None:
@@ -931,7 +1024,7 @@ def _acquire_full_graph(ctx, graph_mod):
             os.environ["BRAIN_DB"] = prev
 
 
-def _derive_tracking_metric(query, ctx, result, em, is_live):
+def _derive_tracking_metric(query, ctx, result, em, is_live, deadline_ts=None):
     """A2 — the post-answer North-Star tracking-metric derivation, mirroring investigate_all.run's
     own metric block. Derives the grounded metric SET (north-star + supporting + external slot),
     rides it into `result["tracking_metric"]` and emits `metric_derived`. Runs ONLY when the run
@@ -943,7 +1036,12 @@ def _derive_tracking_metric(query, ctx, result, em, is_live):
     can never mutate `result` after `em.final` shipped or emit a stray event."""
     if not getattr(brain_config, "METRIC_DERIVE", False):
         return
+    # Each of these is a legitimate reason NOT to fabricate a metric — but they used to be SILENT,
+    # which is why "the metrics never lock" was undiagnosable from a log. Say which one fired.
     if not (ctx.survivors and result.get("answer") and not result.get("halted")):
+        print(f"[agentic] tracking metric skipped — survivors={len(ctx.survivors or [])} "
+              f"answer={bool(result.get('answer'))} halted={bool(result.get('halted'))}; "
+              f"the initiative will have no metric to lock into Measure.", flush=True)
         return
     try:
         from .. import graph as graph_mod
@@ -962,15 +1060,22 @@ def _derive_tracking_metric(query, ctx, result, em, is_live):
         pass
     full_kg = _acquire_full_graph(ctx, graph_mod)
     if full_kg is None:
-        return                                                   # graph not ready — skip (additive)
+        # graph not ready — skip (additive). Logged: this was another silent path to a
+        # metric-less initiative.
+        print("[agentic] tracking metric skipped — the full graph was still loading.", flush=True)
+        return
     survivor_ids = [s["id"] for s in (ctx.survivors or []) if s.get("id")]
     event_scan = _build_event_scan(events_mod, embed_mod, full_kg, ctx, query, survivor_ids)
     partial = dict(result)
     partial.setdefault("evidence_frame", {"query": query})
-    _derive = (metric_mod.derive_metric_set
-               if getattr(brain_config, "METRIC_SET_ENABLE", True)
-               else metric_mod.derive_tracking_metric)
-    tm = _derive(full_kg, query, partial, event_scan, cache_sig=ctx.kg_signature or "")
+    if getattr(brain_config, "METRIC_SET_ENABLE", True):
+        # `deadline_ts` lets the SET derivation drop its OPTIONAL before/after delta (a second full
+        # menu enumeration) rather than run out of time and lose the whole set.
+        tm = metric_mod.derive_metric_set(full_kg, query, partial, event_scan,
+                                          cache_sig=ctx.kg_signature or "", deadline_ts=deadline_ts)
+    else:
+        tm = metric_mod.derive_tracking_metric(full_kg, query, partial, event_scan,
+                                               cache_sig=ctx.kg_signature or "")
 
     if tm and is_live():
         result["tracking_metric"] = tm            # rides into `final` + persistence
@@ -991,6 +1096,11 @@ def _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts):
     except Exception:                                            # noqa: BLE001
         return
     if cap <= 1.0:
+        # SILENT before (2026-07-26). A long run that spent its whole budget landed here and shipped
+        # with no tracking metric, and nothing in the log said so — the initiative then had nothing
+        # to lock into Measure and it looked like the lock was broken.
+        print(f"[agentic] tracking metric skipped — only {cap:.0f}s left before the hard deadline "
+              f"(the answer already shipped; the initiative will have no metric to lock).", flush=True)
         return
     state = {"live": True}
 
@@ -1004,13 +1114,14 @@ def _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts):
             # call, and the subprocess is one-shot, so setting the effort here is contention-free. It
             # keeps the additive metric fast enough to reliably finish inside the (bounded) cap above.
             _eff = getattr(brain_config, "METRIC_REASONING_EFFORT", "low")
+            _dl = time.time() + cap                                # the sidecar's OWN wall (see `cap`)
             try:
                 with agent_tools._reasoning_override(_eff):        # noqa: SLF001 — same override the kernel uses
-                    _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
+                    _derive_tracking_metric(query, ctx, result, em, lambda: state["live"], deadline_ts=_dl)
             except Exception:
                 # if the config lock is momentarily unavailable, still derive (at the default pin) —
                 # a slower metric is better than none, and the cap still protects the answer.
-                _derive_tracking_metric(query, ctx, result, em, lambda: state["live"])
+                _derive_tracking_metric(query, ctx, result, em, lambda: state["live"], deadline_ts=_dl)
         except Exception as e:                                    # noqa: BLE001 — never crash the run
             print(f"[agentic] tracking-metric sidecar failed (non-fatal): {type(e).__name__}: {e}",
                   flush=True)
@@ -1461,6 +1572,15 @@ def _citations_payload(survivors, cited_ids):
     return out
 
 
+# The readable-identifier helpers live in `..detective` so BOTH deterministic answer paths use
+# one implementation: this module's `_compose_deterministic_answer` and `detective`'s own
+# `build_expanded_narrative` (which is what actually ships whenever the final writer returns
+# empty — and is where the doubled "Paymentdeclinederror paymentdeclinederror:" the user saw
+# came from). Re-exported under the original names so callers here read unchanged.
+_humanize_identifier = _detective.humanize_identifier
+_plain_title = _detective.plain_label
+
+
 def _finding_block(idx, group):
     """Render one ranked finding in plain English (P3): a bold title naming the problem, then
     what the evidence actually says — quoting its own verbatim spans, never an invented cause,
@@ -1476,7 +1596,7 @@ def _finding_block(idx, group):
         if src and src not in sources:
             sources.append(str(src))
     where = _join_and(sources[:4]) if sources else "the connected data"
-    title = str(group.get("label") or "Untitled finding").strip()
+    title = _plain_title(group.get("label") or "Untitled finding")
     lines = [f"**{idx}. {title[:1].upper()}{title[1:]}**",
              f"{n} record{'s' if n != 1 else ''} in {where} point to this."]
     spans, seen_spans = [], set()
@@ -1522,13 +1642,24 @@ def _compose_deterministic_answer(query, ctx, survivors):
 
     lines, cites = [], []
     if head:
-        count_word = str(n_req or headline_n)
         noun = "problem" if headline_n == 1 else "problems"
-        if framing:
-            lede = f"Here's the {count_word} biggest {noun} {framing}, based on what the evidence actually shows:"
+        if n_req:
+            # the user actually asked for a number — answer in those terms
+            count_word = str(n_req)
+            lede = (f"Here's the {count_word} biggest {noun} {framing}, based on what the evidence "
+                    f"actually shows:" if framing else
+                    f"Here's what's going wrong — the {count_word} biggest {noun}, ranked by how "
+                    f"much evidence backs each one:")
         else:
-            lede = (f"Here's what's going wrong — the {count_word} biggest {noun}, ranked by how "
-                     f"much evidence backs each one:")
+            # HONESTY FIX (2026-07-26): this used to announce "the 3 biggest problems" whenever the
+            # question named no count, because `headline_n` silently defaults to 3. A reader who
+            # asked an open "why is X happening?" then sees a top-3 framing they never requested and
+            # reasonably concludes the system has confused their question with an earlier one. Say
+            # what this actually is — the areas the evidence clusters into, however many that is.
+            lede = ("Here's what the evidence points to"
+                    + (f", {framing}" if framing else "")
+                    + (f" — {headline_n} distinct {noun}, strongest evidence first:"
+                       if headline_n > 1 else ":"))
         lines += [lede, ""]
         for i, g in enumerate(head, 1):
             block, c = _finding_block(i, g)
@@ -1549,7 +1680,7 @@ def _compose_deterministic_answer(query, ctx, survivors):
             more = len(g["members"]) - 5
             if more > 0:
                 links.append(f"…and {more} more")
-            title = str(g.get("label") or "Untitled").strip()
+            title = _plain_title(g.get("label") or "Untitled")
             lines.append(f"- **{title[:1].upper()}{title[1:]}** — " + " · ".join(links))
     if not lines:
         lines = ["I have grounded evidence but could not group it into distinct findings."]
@@ -1558,6 +1689,78 @@ def _compose_deterministic_answer(query, ctx, survivors):
         "built directly from the grounded evidence itself — nothing above was invented, and "
         "every citation opens the real record it came from.")
     return narrative, cites
+
+
+def _warm_field_index():
+    """Build the structured-field index on a background thread at the START of a run.
+
+    MEASURED (2026-07-26, and this is a budget-nesting mismatch of exactly the same shape as the
+    watchdog bug): `evidence_tools.field_index()` costs 33.5s warm (127s cold — it samples every
+    (integration, stream) pair). The tracking-metric sidecar calls it, via `classify_events`,
+    BEFORE its first LLM pick — and that pick has its own 30s timeout, inside a sidecar capped at
+    45s. 33.5 + 30 > 45, so on both live runs the metric burned the entire cap and delivered
+    nothing, costing the reader 45s of dead time after the answer was already written.
+
+    The index is a pure function of the corpus and is cached process-wide, so the cheapest fix is
+    to stop paying for it at the worst possible moment. An investigation runs for minutes before
+    the sidecar starts; building it up front means the sidecar finds it cached and only pays for
+    its own reasoning. `describe_data` and `count_events` get the same benefit mid-run.
+
+    Daemon thread, never raises, and correctness is untouched either way — this only moves WHEN a
+    deterministic computation happens.
+    """
+    if os.environ.get("AGENTIC_WARM_FIELD_INDEX", "1") in ("0", "false", ""):
+        return
+
+    def _work():
+        try:
+            t0 = time.time()
+            from .. import evidence_tools
+            idx = evidence_tools.field_index()
+            print(f"[agentic] field index warm: {len(idx or {})} stream(s) in "
+                  f"{time.time() - t0:.1f}s (off the metric sidecar's critical path)", flush=True)
+        except Exception as e:                                    # noqa: BLE001 — purely additive
+            print(f"[agentic] field-index warm failed (non-fatal): {type(e).__name__}: {e}",
+                  flush=True)
+
+    threading.Thread(target=_work, name="agentic-warm-field-index", daemon=True).start()
+
+
+def _wait_for_inflight_kernel(ctx, em, hard_deadline_ts, poll=1.0):
+    """Give a still-running locked-synthesis kernel a bounded chance to land its answer.
+
+    `tools._drive_with_watchdog` abandons a generator on timeout but cannot kill the daemon
+    thread behind it — so "the watchdog fired" and "the kernel failed" are NOT the same thing.
+    This closes that gap: if `ctx.kernel_started_at` says a kernel is in flight and
+    `ctx.final_result` is still unset, poll briefly for it to land.
+
+    Deliberately bounded three ways so this can never itself become a hang: `KERNEL_WAIT_SEC`,
+    the run's hard deadline, and the in-flight marker being cleared (which the kernel's own
+    error paths do when they genuinely give up). Returns True if a result landed.
+    """
+    started = getattr(ctx, "kernel_started_at", None)
+    if ctx.final_result is not None or not started:
+        return ctx.final_result is not None
+    limit = time.time() + max(0.0, KERNEL_WAIT_SEC)
+    if hard_deadline_ts:
+        limit = min(limit, hard_deadline_ts + HARD_DEADLINE_GRACE_SEC)
+    told = False
+    while time.time() < limit:
+        if ctx.final_result is not None:
+            print(f"[agentic] in-flight kernel landed after the watchdog abandoned it "
+                  f"({time.time() - started:.0f}s in) — shipping the REAL answer", flush=True)
+            return True
+        if getattr(ctx, "kernel_started_at", None) is None:
+            return False                       # the kernel reported a genuine failure — stop waiting
+        if not told:
+            told = True
+            try:
+                em.note("The written answer is still being composed — holding for it rather than "
+                        "falling back to a summary.")
+            except Exception:
+                pass
+        time.sleep(poll)
+    return ctx.final_result is not None
 
 
 def _noconclusion_result(query, em, ctx):
@@ -1744,6 +1947,7 @@ def run_investigation(query, context="", emit=None, db=None, budget_sec=None, ca
     # terminal event even if something inside the run defeats `llm.py`'s own deadline entirely
     # (a non-LLM hang, or a call already in flight when the deadline is checked).
     hard_deadline_ts = time.time() + budget_sec + HARD_DEADLINE_GRACE_SEC
+    _warm_field_index()
     try:
         return _run_watchdog(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts)
     except llm_mod.HaltError:
@@ -1914,6 +2118,17 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
                              max_sec=loop_max_sec)
     _drive_loop(em, gen, hard_deadline_ts)
 
+    # ── D6 (MEASURED BUG, 2026-07-26): a kernel that is STILL WRITING is not a kernel that
+    # failed. `tools._drive_with_watchdog` abandons the GENERATOR on a timeout but the daemon
+    # thread behind it keeps running (that tradeoff is documented at its definition) — so a slow
+    # synthesis would be abandoned here, the fallback shipped, and then the abandoned thread would
+    # complete, set `ctx.final_result` and emit its own "Investigation complete" card. The user
+    # saw both: a real medium-confidence answer card sitting next to
+    # "Evidence gated, synthesis unavailable", with the code-composed fallback as the shipped
+    # answer. Waiting a bounded moment for the answer that is already almost written is strictly
+    # better than composing a worse one from the same evidence.
+    _wait_for_inflight_kernel(ctx, em, hard_deadline_ts)
+
     if ctx.final_result is None:
         # I11/I7 — the loop ended without the model concluding (never called
         # finish_investigation, or hit the turn/time cap). Run the SAME locked kernel it would
@@ -1921,6 +2136,8 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
         llm_mod.extend_deadline_to(time.time() + KERNEL_RESERVE_SEC)
         _auto_finish(ctx, "the agent's turn/time budget was reached without an explicit conclusion",
                      hard_deadline_ts)
+        # the auto-finish path can be abandoned by the very same watchdog — wait for it too
+        _wait_for_inflight_kernel(ctx, em, hard_deadline_ts)
 
     if ctx.final_result is None:
         halted = False
@@ -1931,6 +2148,11 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
         except Exception:
             pass
         result = _halted_result(query, em) if halted else _noconclusion_result(query, em, ctx)
+        # LAST-MOMENT RE-CHECK: composing the fallback itself takes a second or two, and the
+        # in-flight kernel may have landed during it. A real answer always wins over a fallback.
+        if ctx.final_result is not None:
+            result = dict(ctx.final_result)
+            result["route"] = "investigation"
     else:
         result = dict(ctx.final_result)
         result["route"] = "investigation"          # normalize for drop-in NDJSON/frontend compatibility

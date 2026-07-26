@@ -50,6 +50,8 @@ type ScrapeResult = {
   page_count?: number;
   item_count?: number;
   query?: string;
+  /** every page fetched so far — server.py `/api/webscrape/result` already returns this */
+  pages?: { url?: string }[];
 };
 
 // The scraper narrates the site it is on; there is no dedicated field for it.
@@ -122,6 +124,23 @@ function ScrapeBody() {
   const running = status?.status === "running";
   const here = currentSource(logs);
 
+  /* The sites being scraped, keyed by DOMAIN so one site paginated 6 deep is one row with its
+     real logo and a page count — not six near-identical URL rows. Seeds give the list the
+     moment the scrape starts (before any page lands); `result.pages` then fills in what has
+     actually been fetched, and surfaces any site the crawl reached that wasn't a seed. */
+  const liveHosts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const u of seeds) {
+      const h = hostOf(u);
+      if (h) m.set(h, m.get(h) ?? 0);
+    }
+    for (const p of result?.pages ?? []) {
+      const h = hostOf(p?.url);
+      if (h) m.set(h, (m.get(h) ?? 0) + 1);
+    }
+    return [...m.entries()];
+  }, [seeds, result?.pages]);
+
   const stop = async () => {
     setStopping(true);
     try {
@@ -181,7 +200,7 @@ function ScrapeBody() {
             <span>items extracted</span>
           </div>
           <div>
-            <b>{seeds.length || "—"}</b>
+            <b>{liveHosts.length || seeds.length || "—"}</b>
             <span>sources</span>
           </div>
         </div>
@@ -215,14 +234,19 @@ function ScrapeBody() {
           )}
         </div>
 
-        {seeds.length > 0 && (
+        {liveHosts.length > 0 && (
           <>
             <div className="aui-panel-sec">Sources being scraped</div>
             <ul className="aui-panel-seeds">
-              {seeds.slice(0, 60).map((u) => (
-                <li key={u}>
-                  <Favicon domain={hostOf(u)} size={14} />
-                  <span className="truncate">{hostOf(u)}</span>
+              {liveHosts.slice(0, 60).map(([h, pages]) => (
+                <li key={h}>
+                  <Favicon domain={h} size={14} />
+                  <span className="truncate">{h}</span>
+                  {pages > 0 && (
+                    <span className="aui-panel-seed-n">
+                      {pages} page{pages === 1 ? "" : "s"}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

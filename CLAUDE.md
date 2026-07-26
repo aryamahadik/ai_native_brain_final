@@ -1664,6 +1664,140 @@ Also not done: merging §1.2/§1.3 into one MinHash pass (defensible — on this
 stages yielded 10 duplicates from 12,966 rows, but that is a SEEDED corpus and real re-synced data has a
 different duplicate profile; add per-stage yield counters and decide from production data).
 
+## 0ba. INVESTIGATION — the answer was being written and then thrown away (2026-07-26)
+
+User: an investigation showed **"Investigation complete · medium-confidence verified answer from 18
+survivors"** and then, immediately below it, **"Evidence gated, synthesis unavailable"** — and shipped a
+code-composed summary headed *"Here's what's going wrong — the 3 biggest problems"* with **Confidence:
+none**, in 858s. Plus: "the system prompt is too harsh", "make the investigation adapt tools like Claude
+Code", "nothing should be missed", "how do we verify at 10 million nodes".
+
+**ROOT CAUSE — two watchdogs for the same call, the inner one SHORTER than the budget the outer one
+reserves.** `agentic/tools._TOOL_WATCHDOG_SEC["finish_investigation"]` was a flat **360s**, while
+`agentic/controller` grants that same call `KERNEL_RESERVE_SEC`=**480s** of LLM deadline and
+`FINISH_STEP_MAX_SEC`=**600s** of pull budget. So a synthesis over 360s was abandoned by the inner
+watchdog while the outer layer was still happily waiting. `_drive_with_watchdog` abandons the GENERATOR
+but **cannot kill the daemon thread behind it** (its own docstring says so) — so the thread ran on,
+finished successfully, set `ctx.final_result` and emitted its own "Investigation complete" card, *after*
+the controller had already fallen through to `_noconclusion_result` and shipped the fallback. Both cards,
+contradictory, and the real answer discarded. **Nothing in the type system nested those three caps.**
+
+**FIXES (all in the investigation path; each pins a gate in `tools/verify_investigation.py`):**
+- **Nesting** — the finish watchdog is now derived from `config.SYNTH_MIN_RUNWAY_SEC + 180` (=660s), so
+  inner >= outer pull cap >= reserved runway. `controller._check_budget_nesting()` warns loudly at import
+  if an operator override ever inverts it again.
+- **Never discard an in-flight answer** — `AgentCtx.kernel_started_at` marks a running kernel;
+  `_wait_for_inflight_kernel` holds up to `KERNEL_WAIT_SEC`(45s) for it, re-checks after the fallback is
+  composed, and stops immediately when the kernel's own error paths clear the marker. A real answer
+  always beats a composed one.
+- **Emitter SEAL** (`investigate_all.Emitter._send`) — once `final` ships, later `stage`/`answer_ready`/
+  `final` events are dropped. `note`/`progress`/`metric_derived` still pass (the metric sidecar is a
+  legitimate post-answer event). A late thread can no longer paint a second verdict.
+- **Salvage instead of collapse** (`synthesize.py`) — a live run had deepseek stream EMPTY twice,
+  llm_core fall through to the next model, and that model write a complete, well-cited investigation
+  which was then thrown away for ONE reason, `missing confidence`. Now: when that is the SOLE failure,
+  the framework's own computed label is prepended (the same value `_align_narrative_confidence` would
+  overwrite it with anyway) rather than discarding the analysis. The repair prompt also now NAMES the
+  exact sentence to write. Not a relaxed gate — it fires only when nothing else is wrong.
+
+**THE PROMPT WAS THE "HARSHNESS" — and the numbers say so.** `reasoner_prompt.SYSTEM` was **12,084
+tokens: 16 sections, 132 numbered rules, 241 ALL-CAPS words, 122 negative instructions**. Every one of
+those is past a documented threshold (IFScale: 68% adherence at 500 instructions, primacy bias peaks
+~150-200; CS4: 7→39 constraints drops satisfaction 20-35%; banned instructions endorsed 77-100% of the
+time under negation; caps measurably worsen output; context rot 30-50%). Rewritten to **2,065 tokens, 0
+numbered rules, 0 negatives, 2 caps** — method + voice + ONE worked exemplar. **Safe because the rails
+were never in the prompt:** `_narrative_quality`/`_repair_prompt`, the R11 NLI gate,
+`_causal_confidence_cap` + `_align_narrative_confidence`, closed-vocabulary citations and
+`_sanitize_prompt_leakage` all still run unchanged. `SYSTEM_LEGACY` holds the old text **verbatim**;
+`READ_REASONER_PROMPT=legacy` restores it. The shouted "CALIBRATED CEILING (mandatory)" block in
+`synthesize.py`'s user prompt was also restated calmly — an instruction CONFLICT is handled worse than
+either instruction alone. **MEASURED: 14/14 synthesis calls with the new prompt returned real content
+with a confidence label, across effort ∈ {none,low,high} and payloads from 1.3k to 69.6k chars.**
+
+**FOUR NEW TOOLS (belt 11 → 15, `agentic/probe.py`)** — the questions the belt could not answer:
+`connect_records` (shortest REAL edge path between two records; "not connected" is a useful answer) ·
+`contrast_groups` (what the failing set connects to that the working set doesn't, counted from real
+edges) · `describe_data` (what data exists / a source's real field keys) · **`check_coverage`** — "have
+I missed anything?", answered rather than guessed. Three INDEPENDENT retrievers (ANN meaning / literal
+LIKE / graph PPR) fish the same population; **Chapman capture-recapture** on their overlap estimates the
+relevant total, cross-checked by **saturation** (is anything still new?) and **leakage** (relevant 1-hop
+neighbours never retrieved). Verdict is the WORST of the three and the receipt always states the
+independence assumption. All work is O(set in play), never O(|V|) — the only way this stays answerable
+at 10M nodes. `connect_records` reuses the long-dormant `brain/read/tools.py::find_path`/`compare`.
+**The coverage check is also run AUTOMATICALLY by the kernel** and attached to every result as
+`result["coverage"]` — measured across two live runs, the model never *chose* to call it (discovery
+tools always look more productive at the moment of choice), and a capability the agent has to
+remember to use mostly does not happen. It runs after the answer is assembled, so it can never
+change or delay the verdict, and a failure just omits the key.
+**Measured live (quiet machine): coverage 8.4s · connect 3.1s · contrast 4.7s · describe 1.4s.** On a
+real 200-candidate search it reported **41% estimated recall, THIN**, and named 61 unretrieved relevant
+ids — i.e. a plain search_kg call finds under half the relevant evidence.
+
+**TWO PERFORMANCE BUGS THE FIRST LIVE RUN EXPOSED (measure, don't assume):**
+- `describe_data` with no args called `evidence_tools.field_index()`, which samples EVERY
+  (integration,stream) pair before filtering — **127s cold**, blowing the 150s watchdog. Split: no-arg is
+  one GROUP BY (**1.4s**), a named integration samples only its own pairs (**4.7s**). Progressive
+  disclosure, not a cheaper approximation.
+- `coverage` used `local_ppr` — **239s** on 24 seeds (bounded by 1/(alpha·eps), with a batched DB
+  round-trip per wave). Switched to the CSR `ppr` — but ONLY when the adjacency is already resident,
+  because building it costs 71s and a coverage check must never be the call that pays a one-time index
+  build. Cold falls back to a deliberately shallow 2-wave local push (a smaller capture set can only make
+  the estimate more conservative, never wrong).
+
+**THE SAME NESTING BUG, A SECOND TIME — the 45s of dead air after the answer.** Both live runs
+showed a **45.0s / 45.4s gap between `answer_ready` and `final`**, delivering nothing: the
+tracking-metric sidecar timed out. Cause is structural, not flaky — `evidence_tools.field_index()`
+costs **33.5s warm / 127s cold** (it samples every (integration,stream) pair), the metric calls it via
+`classify_events` BEFORE its first LLM pick, that pick has its own `METRIC_LLM_TIMEOUT`=30s, and the
+whole thing runs inside `METRIC_SIDECAR_MAX_SEC`=45s. **33.5 + 30 > 45, so the metric could essentially
+never finish** and the reader paid the full cap for a guaranteed-zero outcome. Fixed by moving the cost
+off the critical path: `controller._warm_field_index()` builds the index on a daemon thread at the START
+of a run (it is a pure function of the corpus, cached process-wide, and an investigation runs for
+minutes before the sidecar starts), so the sidecar finds it cached and only pays for its own reasoning.
+`describe_data`/`count_events` get the same benefit mid-run. Knob `AGENTIC_WARM_FIELD_INDEX=0`.
+**...and a THIRD, found because the field-index fix did NOT close the gap** (the warm fired — 77
+streams in 31.8s — and the sidecar still timed out at exactly 45.0s). Measuring instead of assuming
+again: `metric.derive_tracking_metric` returns in **0.0s**, and `graph.load()` came from a snapshot in
+**0.64s**, so neither was the cost. It is `_build_event_scan` → `events.intelligent_scan`, which is
+TOPIC-FIRST and makes `READ_EVENT_TOPIC_SAMPLES` **concurrent LLM calls** before it returns anything
+(§0k) — inside a 45s cap that ALSO has to cover metric.py's own 30s picker. Fixed by giving the scan
+its own sub-budget (`READ_AGENTIC_METRIC_SCAN_MAX_SEC`=12s, so scan+picker = 42 ≤ 45); over budget it
+falls through to the cheap deterministic scan, and an empty scan now skips the metric in milliseconds
+instead of burning the cap.
+**THE SHAPE IS THE LESSON: three independent instances of the same defect in one system — a nested
+budget whose inner step cannot fit inside its outer cap, failing silently by discarding finished work
+or producing nothing. Whenever two caps govern one operation, assert the nesting. G1 asserts all three.**
+**AND: the user asked the right question — "is it our code or does the metric not exist in the data?"
+It was our code, every time. The data was fine (21,473 nodes, 12,956 signals, graph loads in 0.64s).**
+
+**AGENT FLOW (measured, then fixed).** First live run with the new belt: **34 discovery calls in 318s —
+11 count_events, 8 search_kg, 8 read_records, 7 describe_data — and judge_evidence NEVER called**, so the
+kernel's rescue had to gate the evidence at the end. Discovery tools are fast, always return something,
+and each result suggests the next; the one expensive tool that makes evidence citable always looks worse
+at the moment of choice. Two steers, placed in the RESULT where the decision happens rather than as more
+system-prompt text: a `describe_data` soft cap (`AGENTIC_DESCRIBE_SOFT_CAP`=3) and `_progress_steer`
+(fires at `AGENTIC_DISCOVERY_NUDGE_AT`=12 discovery calls with ≥5 candidates and 0 survivors; silent the
+instant anything is gated; attached to search_kg/read_records/count_events only — NOT verify_claim).
+The 4 new tools are also taught in `agentic/prompt.py`'s strategy layer and arc.
+
+**READABLE IDENTIFIERS.** The template that actually ships when the writer fails printed
+`paymentdeclinederror paymentdeclinederror: retry exhausted (17 attempts)`. `detective.plain_label` /
+`humanize_identifier` (shared — `controller` re-exports them) collapse a record's repeated token and
+space out a run-together identifier → `payment declined error: retry exhausted (17 attempts)`.
+Deliberately conservative: an identifier it cannot segment from its vocabulary is returned **untouched**,
+never reinterpreted. Also fixed: the deterministic fallback announced *"the 3 biggest problems"* whenever
+the question named no count (it defaults `headline_n` to 3) — that phantom framing is what read as chat
+memory leaking. It now says what it actually is. (**The chat context itself was checked and is
+thread-scoped**: `conversationContext` reads the request's own messages and the prior-investigation frame
+query is `WHERE conversation_id=:cid`. No cross-thread leak was found.)
+
+**VERIFY: `python3 -m tools.verify_investigation`** — 11 gates, 51 checks, all passing, no LLM and no live
+DB needed. **E2E on the real KG:** the same query that produced the double card + `Confidence: none` now
+ships **one** `answer_ready` at 446.9s — medium confidence, causal_status verified, 18 survivors (exactly
+the 18 the broken run was discarding), **0 fallback cards**. Knobs: `AGENTIC_FINISH_WATCHDOG_SEC`,
+`READ_AGENTIC_KERNEL_WAIT_SEC`, `AGENTIC_DESCRIBE_SOFT_CAP`, `AGENTIC_DISCOVERY_NUDGE_AT`,
+`AGENTIC_COVERAGE_*`, `AGENTIC_CONNECT_*`, `READ_REASONER_PROMPT=legacy`.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

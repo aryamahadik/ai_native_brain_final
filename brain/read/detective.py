@@ -275,11 +275,81 @@ def fmt_chains_block(chains):
     return _fmt_chains_block(chains)
 
 
+# Domain tokens that actually occur in this corpus's squashed error identifiers. Used ONLY to
+# insert spaces into an unreadable run-together identifier — never to translate or reinterpret it.
+ID_TOKENS = (
+    "authentication", "authorization", "calculation", "notification", "configuration",
+    "synchronization", "subscription", "verification", "registration", "provisioning",
+    "connection", "validation", "processing", "permission", "conversion", "aggregation",
+    "background", "bluetooth", "heartrate", "throttled", "duplicate", "timeout", "declined",
+    "unavailable", "malformed", "firmware", "checkout", "delivery", "database", "internal",
+    "invalid", "missing", "network", "payment", "pipeline", "provider", "rejected", "request",
+    "response", "sensor", "session", "shipping", "unknown", "upgrade", "upload", "webhook",
+    "battery", "capture", "charge", "client", "expired", "export", "failed", "import", "limit",
+    "parse", "promo", "quota", "rate", "refund", "reset", "retry", "server", "strain", "stream",
+    "sync", "token", "update", "user", "labs", "data", "auth", "cart", "list", "read", "write",
+    "error", "failure", "exception", "warning", "denied", "abort", "crash", "fault", "results",
+    "result", "value", "field", "state", "status", "device", "mobile", "web", "api", "sdk", "ota",
+)
+ID_TOKENS = tuple(sorted(ID_TOKENS, key=len, reverse=True))   # greedy longest-match
+SQUASHED_RX = re.compile(r"^[a-z][a-z0-9]{11,}$")
+
+
+def humanize_identifier(word):
+    """Insert spaces into a run-together lowercase identifier ('paymentdeclinederror' ->
+    'payment declined error') so a reader can actually read it.
+
+    Deliberately conservative: it ONLY adds spaces between tokens it recognises, and if the whole
+    string cannot be segmented it returns the original untouched. It never renames, translates, or
+    reinterprets an identifier — that would be inventing meaning the record does not carry.
+    """
+    w = str(word or "")
+    if not SQUASHED_RX.match(w):
+        return word
+    parts, i = [], 0
+    while i < len(w):
+        for t in ID_TOKENS:
+            if w.startswith(t, i):
+                parts.append(t)
+                i += len(t)
+                break
+        else:
+            return word                      # unsegmentable — leave it exactly as the record wrote it
+    return " ".join(parts) if len(parts) > 1 else word
+
+
+def plain_label(label):
+    """A readable finding title from a raw node label.
+
+    Two things the raw label does that a reader should never have to parse (both observed live):
+    a token repeated back-to-back because the entity label and the record text start the same way
+    ('Paymentdeclinederror paymentdeclinederror: failed on…'), and a squashed identifier used as a
+    sentence subject. Both are presentation problems, fixed presentationally — the underlying text
+    is unchanged and still quoted verbatim in the evidence spans below the title.
+    """
+    s = re.sub(r"\s+", " ", str(label or "")).strip()
+    if not s:
+        return s
+    # collapse an immediately-repeated word (case-insensitive), e.g. "Foo foo: …" -> "Foo: …"
+    s = re.sub(r"\b(\w+)(\s+\1\b)+", r"\1", s, flags=re.I)
+    out = []
+    for tok in s.split(" "):
+        core = tok.strip(".,:;()[]\"'")
+        human = humanize_identifier(core.lower())
+        out.append(tok.replace(core, human) if human != core.lower() else tok)
+    return " ".join(out)
+
+
 def _fact_body(f):
     """Best readable text for a fact in narrative prose."""
     q = (f.get("quote") or "").strip()
     lbl = (f.get("label") or "").strip()
     text = q if len(q) >= 20 else lbl
+    # Presentation only: collapse a token the record repeats back-to-back and space out a
+    # run-together error identifier, so prose reads "payment declined error: retry exhausted"
+    # rather than "paymentdeclinederror paymentdeclinederror: retry exhausted". Anything the
+    # vocabulary does not recognise is returned untouched — never reinterpreted.
+    text = plain_label(text)
     text = text.rstrip(".")
     if len(text) > 140:
         text = text[:137].rsplit(" ", 1)[0] + "…"
