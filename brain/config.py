@@ -865,6 +865,11 @@ READ_STAGE_DIGEST = os.environ.get("READ_STAGE_DIGEST", "1") not in ("0", "false
 EVIDENCE_PACK_TOP_K = int(os.environ.get("READ_EVIDENCE_TOP_K", "30"))
 EVIDENCE_TIMELINE_LIMIT = int(os.environ.get("READ_EVIDENCE_TIMELINE_LIMIT", "40"))
 SYNTH_MAX_TOKENS = int(os.environ.get("READ_SYNTH_MAX_TOKENS", "16000"))  # gpt-oss: high-effort reasoning + the full narrative
+# R8 (hypothesize) output budget. Was a hardcoded 900, sized for statement + refs + a one-sentence
+# rationale. Each hypothesis now also emits an ordered MECHANISM (the step-by-step causal chain the
+# Validate view renders), so the JSON is materially bigger; too small a budget truncates the array
+# mid-flight and silently degrades the whole run to the tally-derived hypotheses.
+R8_MAX_TOKENS = int(os.environ.get("READ_R8_MAX_TOKENS", "2200"))
 SYNTH_NARRATIVE_MAX_BEATS = int(os.environ.get("READ_SYNTH_NARRATIVE_MAX_BEATS", "10"))
 SYNTH_NARRATIVE_MIN_CHARS = int(os.environ.get("READ_SYNTH_NARRATIVE_MIN_CHARS", "900"))
 SYNTH_DOSSIER_MAX_CHARS = int(os.environ.get("READ_SYNTH_DOSSIER_MAX_CHARS", "90000"))

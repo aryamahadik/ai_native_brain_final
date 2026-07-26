@@ -102,7 +102,17 @@ function ScrapeBody() {
         if (!alive) return;
         setStatus(st);
         setResult(rs);
-        if (st?.status !== "running") return; // terminal → stop scheduling
+        // Only a TERMINAL status ends the poll. `idle` does NOT mean finished — the server answers
+        // `{status:"idle"}` whenever it can't attribute the caller to the scrape's owning workspace
+        // (`_scrape_owned_by_caller` fails CLOSED), and it also resets to idle across a restart
+        // before `_webscrape_restore` re-attaches. Treating that as terminal is what made a live
+        // scrape look permanently dead: one such response and this effect ([] deps) never re-armed.
+        const s = String(st?.status || "");
+        if (s === "done" || s === "stopped" || s === "error") return;
+        if (s !== "running") {
+          timer = setTimeout(tick, 5000);   // lost sight of it → keep watching, just slower
+          return;
+        }
       } catch {
         /* ride over a blip and keep polling */
       }
@@ -200,7 +210,7 @@ function ScrapeBody() {
             <span>items extracted</span>
           </div>
           <div>
-            <b>{liveHosts.length || seeds.length || "—"}</b>
+            <b>{liveHosts.length || seeds.length || 0}</b>
             <span>sources</span>
           </div>
         </div>

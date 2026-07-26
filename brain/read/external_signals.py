@@ -13,18 +13,36 @@ the entered topics). So "green ingest" (rows written) does NOT guarantee the inv
 them. This pass reads them straight from signal_clean by integration, so it works the moment the
 rows land — independent of jury/PPR survival.
 
-Pure composition of `evidence_tools` (one source of truth for KG queries + the field vocab);
-adds ZERO new SQL. Grounded: every number is a real count, every quote is a real scraped row
-with its source URL. Never raises into the investigation — the caller wraps it, but this module
-also degrades to an empty/`present:false` result on any error.
+ONE SCOPED READ, THEN PURE PYTHON (rewritten 2026-07-26). This used to compose
+`evidence_tools.count` + `.breakdown(by="source_domain")` + `.sample()`. That reads well but was
+MEASURED at **177s per scan** on a corpus of 8 rows — because `source_domain` is not a column, so
+the breakdown resolves the dimension through `field_index()`, which samples every
+(integration,stream) pair in the workspace (§0ba: 33.5s warm, 127s cold). The underlying SQL is
+nothing: `SELECT count(*) … WHERE integration='web_scrape'` measures **2.5s**. Paying two minutes
+of field-index work to summarise a few hundred scraped rows was never a good trade, and it became
+untenable once this scan started running on EVERY investigation rather than only the opt-in ones.
+
+So the scan now issues ONE bounded, scoped SELECT and derives the count, the domain breakdown, the
+sentiment split, the themes and the quotes from those rows in Python. That is not a divergence from
+the evidence_tools contract: nothing here uses the shared analytics vocabulary (no outcome
+classification, no LOOKUP_FIELD_PATHS) — it reads one integration's own rows and flattens that
+integration's own JSON, which this module already did for sentiment/rating/url. A scrape corpus is
+small by construction, so the whole thing fits comfortably in memory.
+
+Grounded: every number is a real row count, every quote is a real scraped row with its source URL.
+Never raises into the investigation — the caller wraps it, but this module also degrades to an
+empty/`present:false` result on any error.
 """
 
 from collections import Counter
+import json
+import os
 import re
 
-from . import evidence_tools as et
-
 _FILTER = {"integrations": ["web_scrape"]}
+
+# A scrape produces at most a few hundred usable items; this is a safety bound, not a sample.
+_MAX_ROWS = 4000
 
 # scraped items carry an item-level sentiment from the extractor; normalize the vocab
 _NEG = {"negative", "neg", "bad", "critical", "angry", "frustrated", "1", "2"}
@@ -118,36 +136,124 @@ def latest_scrape_id():
     This is what makes "every investigation also checks the last scrape" possible without the run
     having to be launched WITH a scrape: the newest scraped corpus is the one the PM most recently
     cared about, and scoping to it keeps an old, unrelated crawl from bleeding into the answer.
-    One tiny query; never raises."""
+
+    Reads the SAME cached corpus fetch the scan itself uses (rows come back newest-first), so
+    "which scrape?" costs nothing on top of the one read it was going to do anyway — it was a
+    second unindexed ORDER BY over the whole of signal_clean. Never raises."""
     try:
-        from .. import arcade
-        rows = arcade.query(
-            "SELECT structured_fields FROM signal_clean WHERE integration='web_scrape' "
-            "ORDER BY created_at DESC LIMIT 1") or []
-        if not rows:
-            return ""
-        sf = rows[0].get("structured_fields")
-        if isinstance(sf, str):
-            import json
-            sf = json.loads(sf or "{}")
-        return str((sf or {}).get("scrape_id") or "")
+        rows = _fetch_rows(None)
+        return str((rows[0]["fields"].get("scrape_id") or "")) if rows else ""
     except Exception:
         return ""
 
 
 def _scope_filter(scrape_id=None):
-    """web_scrape rows, optionally narrowed to ONE scrape run. `pairs` is evidence_tools'
-    exact-JSON-pair matcher, so this stays a bound, server-side filter (no row-side residual)."""
+    """The equivalent evidence_tools filter — kept as the RECEIPT for what was read (it is what a
+    reader would run to reproduce these numbers), not as the execution path."""
     if not scrape_id:
         return dict(_FILTER)
     return {"integrations": ["web_scrape"], "pairs": {"scrape_id": str(scrape_id)}}
 
 
-def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id=None):
+_ROWS_CACHE: dict = {}
+
+
+def _fetch_rows(scrape_id=None):
+    """The scraped corpus, once, as `[{signal_id, text, fields}]`.
+
+    ONE bounded SELECT (measured 2.5s) instead of the count+breakdown+sample trio that cost 177s —
+    see the module header. `structured_fields` is a JSON STRING in ArcadeDB (§0h), so it is parsed
+    here; the scrape ingest writes `source_url` / `source_domain` / `sentiment` / `rating` / `date`
+    into it (brain/ingest_scrape.py). Memoised per (db, scrape_id) because a single investigation
+    asks for relevance and then for the scan itself. Never raises."""
+    from .. import arcade
+    db = os.environ.get("BRAIN_DB") or ""
+    key = (db, str(scrape_id or ""))
+    if key in _ROWS_CACHE:
+        return _ROWS_CACHE[key]
+    # A scoped read is a SUBSET of the unscoped one. `latest_scrape_id` always warms the unscoped
+    # corpus first, so when that is already cached AND complete (under the cap, i.e. not truncated)
+    # the scoped set is just a filter over it — no second full scan of signal_clean.
+    whole = _ROWS_CACHE.get((db, ""))
+    if scrape_id and whole is not None and len(whole) < _MAX_ROWS:
+        sub = [r for r in whole if str(r["fields"].get("scrape_id") or "") == str(scrape_id)]
+        _ROWS_CACHE[key] = sub
+        return sub
+    sql = ("SELECT signal_id, normalized_text, structured_fields FROM signal_clean "
+           "WHERE integration='web_scrape'")
+    params = {}
+    if scrape_id:
+        # the same exact-JSON-pair shape evidence_tools uses, bound (never string-escaped)
+        sql += " AND structured_fields LIKE :sid"
+        params["sid"] = f'%"scrape_id": "{scrape_id}"%'
+    sql += f" ORDER BY created_at DESC LIMIT {_MAX_ROWS}"
+    out = []
+    try:
+        for r in (arcade.query(sql, params or None) or []):
+            sf = r.get("structured_fields")
+            if isinstance(sf, str):
+                try:
+                    sf = json.loads(sf or "{}")
+                except Exception:
+                    sf = {}
+            out.append({"signal_id": r.get("signal_id"),
+                        "text": (r.get("normalized_text") or "").strip(),
+                        "fields": sf if isinstance(sf, dict) else {}})
+    except Exception:
+        out = []
+    _ROWS_CACHE[key] = out
+    return out
+
+
+def _relevance_terms(query, focus_terms):
+    """The query's own content words, longest-first — the strongest ones are the most specific."""
+    seen, terms = set(), []
+    for src in [query] + list(focus_terms or []):
+        for w in re.findall(r"[a-z][a-z0-9\-]{4,}", str(src).lower()):
+            if w in _STOP or w in seen:
+                continue
+            seen.add(w)
+            terms.append(w)
+    terms.sort(key=len, reverse=True)
+    return terms[:6]
+
+
+def is_relevant(query, focus_terms=None, scrape_id=None):
+    """Does the scraped corpus actually say anything about THIS question?
+
+    The default-on scan reads whatever the LAST scrape collected — which may have been crawled for
+    a completely different question. Folding wrist-sensor reviews into a checkout investigation
+    would be worse than not reading them at all: `summary_line` goes verbatim into the R10 prompt,
+    so irrelevant chatter becomes something the cited answer can reach for.
+
+    So the corpus has to earn its place: at least one of the query's own content words must appear
+    in a scraped row. Runs over the SAME already-fetched rows the scan uses, so the gate costs
+    nothing beyond the one read. Fails OPEN (returns True) only when there are no usable terms to
+    test with — never on an empty corpus, where there is nothing to be relevant about."""
+    terms = _relevance_terms(query, focus_terms)
+    if not terms:
+        return True
+    rows = _fetch_rows(scrape_id)
+    if not rows:
+        return False
+    for r in rows:
+        hay = (r["text"] + " " + json.dumps(r["fields"], default=str)).lower()
+        if any(t in hay for t in terms):
+            return True
+    return False
+
+
+def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id=None,
+                  require_relevance=False):
     """Scan the KG's web_scrape signals and return a grounded external-voice summary.
 
     `scrape_id` narrows the scan to ONE scrape run (see `latest_scrape_id`); None scans the whole
     scraped corpus (what an investigation launched WITH a fresh scrape wants).
+
+    `require_relevance` gates the whole scan on `is_relevant` — used by the DEFAULT path (every run
+    reads the last scrape), where the corpus was not necessarily collected for this question. A run
+    launched WITH its own fresh scrape passes False: that crawl was commissioned for this very
+    investigation, so it is relevant by construction.
 
     Returns {present, total, top_sources[], sentiment[], net_sentiment, themes[], quotes[],
              window, scrape_id, _node_ids[]}. `_node_ids` are the real signal ids so the caller
@@ -155,34 +261,27 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
     empty = {"present": False, "total": 0, "top_sources": [], "sentiment": [],
              "net_sentiment": None, "themes": [], "quotes": [], "window": window,
              "scrape_id": scrape_id or "", "_node_ids": []}
-    scope = _scope_filter(scrape_id)
-    try:
-        total = int((et.count(scope) or {}).get("value", 0) or 0)
-    except Exception:
-        return empty
-    if not total and scrape_id:
+    if require_relevance and not is_relevant(query, focus_terms, scrape_id):
+        return {**empty, "skipped": "off_topic"}
+    rows = _fetch_rows(scrape_id)
+    if not rows and scrape_id:
         # The newest scrape's rows may not have drained into signal_clean yet (or carry no
         # scrape_id receipt on an older ingest). Fall back to the whole scraped corpus rather
         # than reporting "no external data" while the workspace clearly has some.
-        scope = dict(_FILTER)
         scrape_id = None
-        try:
-            total = int((et.count(scope) or {}).get("value", 0) or 0)
-        except Exception:
-            return empty
-    if not total:
+        rows = _fetch_rows(None)
+    if not rows:
         return empty
+    total = len(rows)
 
-    try:
-        dom_rows = (et.breakdown(scope, by="source_domain", top_n=10) or {}).get("rows", []) or []
-    except Exception:
-        dom_rows = []
-    try:
-        # pull a generous sample so themes + quotes have material; each row carries its
-        # flattened structured_fields (source_url / source_domain / sentiment / rating / date).
-        rows = (et.sample(scope, n=max(max_quotes * 3, 40)) or {}).get("rows", []) or []
-    except Exception:
-        rows = []
+    # the domain breakdown, from the rows themselves — this is what used to cost ~2 minutes by
+    # going through evidence_tools' field-index dimension resolution
+    dom_c = Counter()
+    for r in rows:
+        d = (r["fields"].get("source_domain") or _host(r["fields"].get("source_url") or ""))
+        if d:
+            dom_c[d] += 1
+    dom_rows = dom_c.most_common(10)
 
     quotes, node_ids, sent_c = [], [], Counter()
     for r in rows:
@@ -225,7 +324,10 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
         "quotes": quotes[:max_quotes],
         "window": window,
         "scrape_id": scrape_id or "",       # which crawl this read (a receipt, like every other number)
-        "_node_ids": node_ids,
+        # the evidence_tools filter that reproduces these numbers — the receipt every other
+        # grounded count in this codebase carries
+        "recipe": _scope_filter(scrape_id),
+        "_node_ids": node_ids[: max(max_quotes * 4, 60)],
     }
 
 

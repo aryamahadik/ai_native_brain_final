@@ -195,6 +195,7 @@ export function InvestigationGateForm({
     setPhase("scraping");
     // force the KG ingest even if the SCRAPE_TO_KG flag is off (explicit=true) once terminal
     let forcedIngest = false;
+    let lost = 0;                      // consecutive polls where the server showed us nothing
     while (Date.now() - t0 < MAX_WAIT_MS) {
       await sleep(POLL_MS);
       let st: Record<string, unknown> = {};
@@ -209,7 +210,17 @@ export function InvestigationGateForm({
       const scrapeStatus = String(st.status || "");
       const kg = (st.kg_ingest || {}) as Record<string, unknown>;
       const kgStatus = String(kg.status || "");
-      const scrapeTerminal = scrapeStatus && scrapeStatus !== "running";
+      // `idle` means the server can no longer attribute this scrape to us — the ownership check
+      // FAILS CLOSED (server.py `_scrape_owned_by_caller`) and that branch omits `kg_ingest`
+      // entirely. Waiting on a KG status that will never arrive burned the full 10-minute budget
+      // before investigating. A couple of consecutive idles is enough to stop watching.
+      if (!scrapeStatus || scrapeStatus === "idle") {
+        lost += 1;
+        if (lost >= 3) break;
+        continue;
+      }
+      lost = 0;
+      const scrapeTerminal = scrapeStatus !== "running";
       if (scrapeTerminal && !forcedIngest) {
         forcedIngest = true;
         setPhase("ingesting");
@@ -225,33 +236,29 @@ export function InvestigationGateForm({
     runInvestigation(true);
   };
 
-  /* RECOVERY after a reload / thread switch. The gate's tool call is persisted with NO result
-     while it is open, so a reload re-docks a FRESH form at phase "idle" — it would ask again,
-     and pressing "Scrape & investigate" would hit the server's "a scrape is already running"
-     guard and silently degrade to an internal-only investigation while the external scrape it
-     was waiting for is STILL RUNNING. Instead: adopt the live job and resume watching it. */
-  useEffect(() => {
-    if (fired.current) return;
-    let alive = true;
-    (async () => {
-      try {
-        const st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
-        if (!alive || fired.current) return;
-        if (String(st?.status || "") !== "running") return;
-        fired.current = true;
-        const id = (st?.scrape_id as string) || null;
-        setSid(id);
-        if (st?.query) setScrapeQuery(String(st.query));
-        setPhase("scraping");
-        watchThenInvestigate(id, []);
-      } catch {
-        /* no live scrape to adopt — the gate simply asks its question */
-      }
-    })();
-    return () => { alive = false; };
-    // deliberately mount-only: this is a one-shot "is there already a job to adopt?" probe.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  /* ADOPT AN ALREADY-RUNNING SCRAPE instead of silently dropping the external data.
+     The gate's tool call is persisted with NO result while it is open, so a reload re-docks a
+     FRESH form at "idle" and asks again. Pressing "Scrape & investigate" then hit the server's
+     "a scrape is already running — stop it first" guard, and the old code treated that as a
+     failure and quietly ran an INTERNAL-ONLY investigation — while the external scrape it was
+     waiting for was still going. The user asked for external data and a scrape was in flight;
+     the right move is to wait for THAT one.
+     Deliberately NOT done on mount: a scrape running in a DIFFERENT conversation is none of this
+     gate's business, and adopting it would turn an unasked question into a silent wait. This only
+     fires after the user has explicitly chosen "yes". */
+  const adoptRunning = async (): Promise<boolean> => {
+    try {
+      const st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
+      if (String(st?.status || "") !== "running") return false;
+      const id = (st?.scrape_id as string) || null;
+      setSid(id);
+      if (st?.query) setScrapeQuery(String(st.query));
+      await watchThenInvestigate(id, []);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const startExternal = async () => {
     if (fired.current) return;
@@ -278,7 +285,12 @@ export function InvestigationGateForm({
         body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds }),
       }).then((r) => r.json());
       if (!started?.ok) {
-        // e.g. a scrape already running → investigate without external rather than hang.
+        // A scrape is ALREADY RUNNING (the common case after a reload) → wait for that one rather
+        // than throwing away the external data the user just asked for.
+        openScrape(q, null, seeds);
+        setSeeds(seeds);
+        if (await adoptRunning()) return;
+        // genuinely couldn't start → investigate without external rather than hang.
         addResult({ choice: "internal", external: false, note: started?.error || "Scrape couldn't start — investigating on your connected data." });
         runInvestigation(false);
         return;

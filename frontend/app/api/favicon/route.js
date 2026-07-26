@@ -11,11 +11,17 @@
 // source mark degrades to a letter-tile placeholder. server.py mirrors this route as a
 // fallback for a backend-only deploy.
 //
-// PROVIDER LADDER (2026-07-26): one provider was not enough — measured live, the three
-// disagree PER DOMAIN (Google has no icon for some blogspot/forum hosts that DuckDuckGo
-// serves fine, and vice versa), and a miss is what renders the placeholder the user sees.
-// First image wins; only when ALL of them miss do we 404, which is the contract the
-// client's `onError` fallback depends on.
+// PROVIDER LADDER (2026-07-26): one provider was not enough — measured live, the two disagree
+// PER DOMAIN (Google has no icon for some blogspot/forum hosts that DuckDuckGo serves fine, and
+// vice versa), and a miss is what renders the placeholder the user sees. First image wins; only
+// when BOTH miss do we 404, which is the contract the client's `onError` fallback depends on.
+//
+// ⚠️ DELIBERATELY NOT A THIRD "just fetch https://<host>/favicon.ico" HOP. That would make this
+// route issue a server-side request to an ARBITRARY caller-supplied host — an SSRF pivot that the
+// hostname regex below cannot close (it does not stop DNS rebinding, an internal name that happens
+// to contain a dot, or a redirect into the private range). Measured across 16 real scraped
+// domains: the two fixed providers covered 16/16, so that hop would have bought nothing. Both
+// upstreams here are CONSTANT hosts, which is what keeps this a relay and not a proxy.
 
 export const runtime = 'nodejs';
 export const revalidate = 86400;
@@ -25,12 +31,11 @@ const HOSTNAME = new RegExp(`^(?=.{1,253}$)${LABEL}(?:\\.${LABEL})+$`, 'i');
 const MAX_IMAGE_BYTES = 256 * 1024;
 const PER_PROVIDER_TIMEOUT_MS = 4000;
 
-// Ordered best-hit-rate-first. The third hits the site itself, so `safeDomain` below (which
-// already rejects IPs / localhost / private-looking hosts) is the SSRF guard for that hop.
+// Ordered best-hit-rate-first. BOTH hosts are constants — the caller's input only ever reaches
+// them as a validated hostname inside a query string / path segment (see the SSRF note above).
 const PROVIDERS = [
   (d) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
   (d) => `https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.ico`,
-  (d) => `https://${d}/favicon.ico`,
 ];
 
 function safeDomain(value) {

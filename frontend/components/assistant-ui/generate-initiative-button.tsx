@@ -168,10 +168,29 @@ function shortLabel(s: string, n = 64): string {
  * genuine "top N issues" query). The primary hypothesis is always kept. */
 function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp[] {
   const raw = (result?.hypotheses as unknown[]) || [];
+  // TWO DEAD COMPARISONS, BOTH FIXED 2026-07-26 — this is why the dialog always offered ~3 issues
+  // no matter what the investigation actually found:
+  //
+  //  1. `result.ruled_out` is a list of OBJECTS, not ids (brain/read/casefile.py `derive_ruled_out`
+  //     returns {hypothesis, why, label, id, evidence_against, assessment}). `String({...})` is
+  //     "[object Object]", so `ruledOut.has(id)` was NEVER true and the exclusion never fired.
+  //     ⚠️ Do NOT "fix" this by simply reading `x.id`: derive_ruled_out emits an entry for EVERY
+  //     non-primary hypothesis (labelled "ruled out" OR merely "unsupported by the current
+  //     evidence"), so an id-only parse would collapse the list to exactly 1 every single time.
+  //     Only a genuine `assessment === "ruled_out"` counts.
+  //  2. The result key is `primary` (brain/read/agentic/tools.py + investigate_all.py). Only the
+  //     PERSISTED INITIATIVE column is called `primary_hyp_id` (server.py maps it on the way in).
+  //     Reading `primary_hyp_id` here always yielded "", so `isPrimary` was always false and the
+  //     "the primary is always kept" guarantee below never applied — a winning hypothesis with an
+  //     empty `evidence_for` was silently dropped.
   const ruledOut = new Set(
-    (Array.isArray(result?.ruled_out) ? (result?.ruled_out as unknown[]) : []).map((x) => String(x)),
+    (Array.isArray(result?.ruled_out) ? (result?.ruled_out as unknown[]) : [])
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+      .filter((x) => String(x.assessment ?? "").toLowerCase() === "ruled_out")
+      .map((x) => String(x.id ?? ""))
+      .filter(Boolean),
   );
-  const primaryId = String((result?.primary_hyp_id ?? "") as string).trim();
+  const primaryId = String((result?.primary ?? result?.primary_hyp_id ?? "") as string).trim();
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const seen = new Set<string>();
   const out: Hyp[] = [];
@@ -208,11 +227,55 @@ function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp
   return out;
 }
 
-const SPLIT_MODES: { id: SplitMode; label: string; desc: string; tag?: string }[] = [
-  { id: "separate", label: "Separate", tag: "Recommended", desc: "One initiative per issue — each keeps its own evidence, hypothesis & solutions" },
+const SPLIT_MODES: { id: SplitMode; label: string; desc: string }[] = [
+  { id: "separate", label: "Separate", desc: "One initiative per issue — each keeps its own evidence, hypothesis & solutions" },
   { id: "merge", label: "Merge into one", desc: "Treat every issue as a single combined problem" },
   { id: "custom", label: "Custom grouping", desc: "Group them yourself — merge the ones that share a root cause" },
 ];
+
+/* WHICH MODE IS ACTUALLY RECOMMENDED — derived from THIS investigation's own output, not pinned to
+   one row. "Recommended" used to be hardcoded on `separate`, so it advised splitting even when the
+   investigation had found one root cause described three ways.
+
+   The signal is already in the result: how much the hypothesis STATEMENTS overlap. Competing
+   explanations of a single problem restate the same nouns (checkout, promo, v2.2.1); genuinely
+   distinct problems don't. Deterministic Jaccard over content tokens — same investigation always
+   gets the same advice, and it moves when the content does. */
+const _STOPWORDS = new Set([
+  "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "are", "was", "were", "be",
+  "been", "that", "this", "these", "those", "with", "by", "at", "from", "as", "it", "its", "has",
+  "have", "had", "not", "but", "after", "before", "during", "which", "when", "than", "then", "due",
+  "causing", "caused", "cause", "likely", "may", "might", "some", "more", "most", "into",
+]);
+
+function _tokens(s: string): Set<string> {
+  return new Set(
+    (s || "").toLowerCase().match(/[a-z0-9][a-z0-9._-]{2,}/g)?.filter((w) => !_STOPWORDS.has(w)) ?? [],
+  );
+}
+
+function recommendedMode(hyps: Hyp[]): SplitMode {
+  if (hyps.length <= 1) return "merge";
+  const sets = hyps.map((h) => _tokens(h.statement));
+  const scores: number[] = [];
+  for (let i = 0; i < sets.length; i += 1) {
+    for (let j = i + 1; j < sets.length; j += 1) {
+      const a = sets[i];
+      const b = sets[j];
+      if (!a.size || !b.size) continue;
+      let inter = 0;
+      a.forEach((t) => { if (b.has(t)) inter += 1; });
+      scores.push(inter / (a.size + b.size - inter));      // Jaccard
+    }
+  }
+  if (!scores.length) return "separate";
+  const mean = scores.reduce((x, y) => x + y, 0) / scores.length;
+  // Calibrated on the shape of real R8 output: competing restatements of one root cause share most
+  // of their content words; independent problems share almost none.
+  if (mean >= 0.5) return "merge";                          // near-restatements of one problem
+  if (mean >= 0.22) return "custom";                        // partly overlapping — let the PM group
+  return "separate";                                        // genuinely distinct problems
+}
 
 type Product = { id: string; name: string };
 
@@ -228,10 +291,18 @@ function SplitForm({
   onConfirm: (groups: SplitGroup[] | null, productId: string | null) => void; // null groups = one initiative
 }) {
   const multi = hyps.length > 1;
-  const [mode, setMode] = useState<SplitMode>("separate");
+  // the mode this INVESTIGATION's content recommends — also the pre-selected default, so the
+  // common case stays one click
+  const recommended = useMemo(() => recommendedMode(hyps), [hyps]);
+  const [mode, setMode] = useState<SplitMode>(recommended);
   const [assign, setAssign] = useState<number[]>(() => hyps.map((_, i) => i + 1));
+  // WHICH issues to create at all (the "select just one of many" ask). Everything on by default —
+  // the previous behaviour — but any issue can now be dropped, so a PM who only cares about one of
+  // five gets exactly one initiative instead of five.
+  const [picked, setPicked] = useState<boolean[]>(() => hyps.map(() => true));
   const [products, setProducts] = useState<Product[] | null>(null);
   const [productId, setProductId] = useState<string>("");   // "" = no product
+  const chosen = useMemo(() => hyps.filter((_, i) => picked[i]), [hyps, picked]);
 
   useEffect(() => {
     let alive = true;
@@ -248,16 +319,27 @@ function SplitForm({
   }, []);
 
   const groupCount = useMemo(() => {
+    if (!chosen.length) return 0;
     if (!multi || mode === "merge") return 1;
-    if (mode === "separate") return hyps.length;
-    return new Set(assign).size;
-  }, [multi, mode, assign, hyps.length]);
+    if (mode === "separate") return chosen.length;
+    return new Set(hyps.map((_, i) => (picked[i] ? assign[i] || 1 : null)).filter((g) => g !== null)).size;
+  }, [multi, mode, assign, picked, chosen.length, hyps]);
 
   const buildGroups = useCallback((): SplitGroup[] | null => {
-    if (!multi || mode === "merge") return null;
-    if (mode === "separate") return hyps.map((h) => ({ label: shortLabel(h.statement), hyp_ids: [h.id] }));
+    // `null` = "one initiative from the WHOLE result" (runCreate). That is only correct when the
+    // user genuinely wants everything merged. When they DESELECTED issues, a null would hand the
+    // backend the full unscoped result and quietly re-include what they just removed — so a
+    // narrowed selection always goes down the split path, even at one group.
+    const sel = hyps.map((h, i) => ({ h, i })).filter(({ i }) => picked[i]);
+    if (!sel.length) return null;
+    const narrowed = sel.length < hyps.length;
+    if (!multi || (mode === "merge" && !narrowed)) return null;
+    if (mode === "merge") {
+      return [{ label: shortLabel(sel[0].h.statement), hyp_ids: sel.map(({ h }) => h.id) }];
+    }
+    if (mode === "separate") return sel.map(({ h }) => ({ label: shortLabel(h.statement), hyp_ids: [h.id] }));
     const buckets = new Map<number, string[]>();
-    hyps.forEach((h, i) => {
+    sel.forEach(({ h, i }) => {
       const g = assign[i] || 1;
       if (!buckets.has(g)) buckets.set(g, []);
       buckets.get(g)!.push(h.id);
@@ -266,8 +348,9 @@ function SplitForm({
       const first = hyps.find((h) => h.id === ids[0]);
       return { label: first ? shortLabel(first.statement) : undefined, hyp_ids: ids };
     });
-    return groups.length <= 1 ? null : groups;
-  }, [multi, mode, assign, hyps]);
+    if (!groups.length) return null;
+    return groups.length === 1 && !narrowed ? null : groups;
+  }, [multi, mode, assign, picked, hyps]);
 
   const commit = () => onConfirm(buildGroups(), productId || null);
 
@@ -306,7 +389,9 @@ function SplitForm({
                   <span style={{ minWidth: 0 }}>
                     <span className="aui-sf-mode-l">
                       {m.label}
-                      {m.tag ? <span className="aui-sf-tag">{m.tag}</span> : null}
+                      {/* the tag follows THIS investigation's own content (see recommendedMode) —
+                          it is not pinned to one row any more */}
+                      {m.id === recommended ? <span className="aui-sf-tag">Recommended</span> : null}
                     </span>
                     <span className="aui-sf-mode-d">{m.desc}</span>
                   </span>
@@ -316,14 +401,24 @@ function SplitForm({
           </div>
         ) : null}
 
-        {/* the issues — accurate to the investigation's hypotheses */}
+        {/* the issues — accurate to the investigation's hypotheses. With more than one, each row is
+            SELECTABLE so a PM can create just the one they care about instead of all of them. */}
         <div className={`aui-sf-issues${multi ? " aui-sf-issues--sep" : ""}`}>
           {hyps.map((h, i) => (
-            <div className="aui-sf-issue" key={h.id}>
+            <div className={`aui-sf-issue${multi && !picked[i] ? " is-off" : ""}`} key={h.id}>
+              {multi ? (
+                <input
+                  type="checkbox"
+                  className="aui-sf-pick"
+                  checked={picked[i]}
+                  aria-label={`Create an initiative for issue ${i + 1}`}
+                  onChange={() => setPicked((p) => p.map((v, j) => (j === i ? !v : v)))}
+                />
+              ) : null}
               <span className="aui-sf-n">{i + 1}</span>
               <span className="aui-sf-txt">{shortLabel(h.statement, 130)}</span>
               <span className="aui-sf-ev">{h.evidence} evidence</span>
-              {multi && mode === "custom" ? (
+              {multi && mode === "custom" && picked[i] ? (
                 <span className="aui-sf-selwrap">
                   <select className="aui-sf-sel" value={assign[i]} aria-label={`Group for issue ${i + 1}`}
                     onChange={(e) => { const v = Number(e.target.value); setAssign((a) => a.map((x, j) => (j === i ? v : x))); }}>
@@ -350,12 +445,14 @@ function SplitForm({
 
       <div className="aui-sf-foot">
         <span className="aui-sf-count">
-          Creates <b>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
+          {groupCount === 0
+            ? "Select at least one issue"
+            : <>Creates <b>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}</>}
         </span>
         <span className="aui-sf-acts">
           <button type="button" className="aui-sf-btn" onClick={onCancel}>Cancel</button>
-          <button type="button" className="aui-sf-btn aui-sf-btn--go" onClick={commit}>
-            {groupCount === 1 ? "Create initiative" : `Create ${groupCount} initiatives`}
+          <button type="button" className="aui-sf-btn aui-sf-btn--go" onClick={commit} disabled={groupCount === 0}>
+            {groupCount <= 1 ? "Create initiative" : `Create ${groupCount} initiatives`}
           </button>
         </span>
       </div>
@@ -595,11 +692,26 @@ export function GenerateInitiativeButton() {
       );
       return;
     }
-    // ALWAYS ask before creating (Claude/GPT-style clarify-before-act): WHICH PRODUCT this initiative
-    // belongs to, and — when there are MULTIPLE distinct issues — how to split them so each initiative
-    // gets its OWN evidence + hypothesis + solutions. The docked form asks the product every time
-    // (even a 0-hypothesis result), so an investigation is never silently filed under no product.
+    // ASK ONLY WHEN THERE IS SOMETHING TO ASK (2026-07-26). The dialog exists to decide how to
+    // SPLIT several distinct issues; with one issue (or none) there is no split decision, and the
+    // form was showing purely to ask for a product — a question the PM can answer on the initiative
+    // itself. So a single-issue investigation now creates its ONE initiative straight away, no
+    // popup. A workspace with exactly one product still gets that product linked, because there is
+    // only one right answer; with several, the initiative is created unlinked rather than guessed.
     const hyps = hypsFromResult(result);
+    if (hyps.length <= 1) {
+      let productId: string | null = null;
+      try {
+        const list = (await listProducts()) as unknown;
+        const ps = (Array.isArray(list) ? list : []).map((p) => String((p as Product).id)).filter(Boolean);
+        if (ps.length === 1) [productId] = ps;
+      } catch {
+        /* no product link — never block the create on the product lookup */
+      }
+      if (controller.signal.aborted) return;
+      runCreate(result, productId);
+      return;
+    }
     setStatus("idle");
     setSplitData({ result, hyps });
   }, [status, initiative, question, messageId, openInitiative, handleCancel, runCreate]);

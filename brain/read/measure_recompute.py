@@ -84,6 +84,32 @@ def _count_recipe(recipe, window):
             "matched": {v: counts.get(v, 0) for v in values}}
 
 
+def _empty_scope_error(recipe, side, sides):
+    """An EMPTY SCOPE is not a reading of zero — it is the absence of anything to read.
+
+    MEASURED (2026-07-26) on a real locked metric: the baseline froze at 7/8 = 87.5% from real
+    mixpanel counts, and every later reading came back 0/0 -> value None. Cause: the initiative
+    lives in a workspace whose KG holds 0 signals, while the metric was derived against a KG that
+    held 12,956. `rows_scanned == 0` says the WHERE matched NO ROWS AT ALL — a different fact from
+    "rows exist and none of them were a Purchase", which IS a legitimate reading of zero.
+
+    Silently returning `value: null` for the first case is what made "Take a reading" look broken:
+    the button worked (3s, ok), it just had nothing to count and never said so. Distinguishing the
+    two is the whole fix — a real zero is recorded, an empty scope is reported.
+    """
+    integ = recipe.get("integration")
+    streams = recipe.get("streams")
+    where = f"{integ}" + (f"/{','.join(str(s) for s in streams)}" if streams else "")
+    return {
+        "ok": False, "empty_scope": True, "side": side,
+        "integration": integ, "streams": streams,
+        "error": (f"no records at all for {where} in this workspace's knowledge graph "
+                  f"({sides}), so there is nothing to measure. The metric was locked against a "
+                  f"knowledge graph that had this data. Run the AI Brain in THIS workspace so its "
+                  f"graph carries {integ} records, then take a reading again."),
+    }
+
+
 def recompute(metric, window=None):
     typ = metric.get("type")
     num_r = (metric.get("numerator") or {}).get("recipe") or {}
@@ -95,12 +121,19 @@ def recompute(metric, window=None):
     if typ == "count" or not metric.get("denominator"):
         out["denominator"] = None
         out["value"] = num["count"]
+        # A count metric over a scope that matched no rows at all is an empty scope, not a zero.
+        if num.get("rows_scanned") == 0:
+            return _empty_scope_error(num_r, "numerator", "0 rows scanned")
         return out
     den_r = (metric.get("denominator") or {}).get("recipe") or {}
     den = _count_recipe(den_r, window)
     if not den:
         return {"ok": False, "error": "denominator recipe missing"}
     out["denominator"] = den
+    # The DENOMINATOR is what decides whether a rate is measurable at all: an empty denominator
+    # scope means the population being measured is not present in this graph.
+    if den.get("rows_scanned") == 0 and num.get("rows_scanned") == 0:
+        return _empty_scope_error(den_r, "denominator", "0 rows scanned on both sides")
     out["value"] = round(num["count"] / den["count"], 4) if den["count"] else None
     return out
 

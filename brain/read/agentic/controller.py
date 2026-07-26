@@ -265,7 +265,11 @@ def _metric_sidecar_floor():
         return 150.0
 
 
-_METRIC_ENV_CAP = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "180"))
+# Default sits just above the derived floor rather than well above it: this cap BLOCKS the terminal
+# `final`, so every second of slack is a second the reader waits after the answer already streamed.
+# It is a ceiling on a pathological run, not a cost — a warm derivation (the field index is
+# pre-warmed at run start, §0ba) lands far inside it.
+_METRIC_ENV_CAP = float(os.environ.get("READ_AGENTIC_METRIC_MAX_SEC", "150"))
 METRIC_SIDECAR_MAX_SEC = max(_METRIC_ENV_CAP, _metric_sidecar_floor())
 if METRIC_SIDECAR_MAX_SEC > _METRIC_ENV_CAP:
     print(f"[agentic] metric sidecar cap raised {_METRIC_ENV_CAP:.0f}s → {METRIC_SIDECAR_MAX_SEC:.0f}s: "

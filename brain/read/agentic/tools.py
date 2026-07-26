@@ -2515,18 +2515,28 @@ def register_all(ctx):
         # produced byte-identical runs and `result["external_signals"]` never existed. The scrape
         # was real; the investigation just never looked at it.
         #
-        # DEFAULT-ON, not gated (the product requirement): EVERY investigation also reads the LAST
-        # scrape already sitting in the KG, so previously-collected external evidence keeps paying
-        # off run after run. A run launched WITH a fresh scrape (READ_EXTERNAL_DATA=1) widens to the
-        # whole scraped corpus instead of just the newest crawl.
+        # DEFAULT-ON (the product requirement): EVERY investigation also reads the LAST scrape
+        # already sitting in the KG, so previously-collected external evidence keeps paying off run
+        # after run. A run launched WITH a fresh scrape (READ_EXTERNAL_DATA=1) widens to the whole
+        # scraped corpus instead of just the newest crawl — AND skips the relevance gate, because a
+        # crawl commissioned for this very question is on-topic by construction. The default path is
+        # gated: `summary_line` goes verbatim into the R10 prompt, so an unrelated crawl's chatter
+        # would become something the cited answer can reach for.
         _ext = {}
         try:
             from .. import external_signals as _ext_mod
             _ext_all = os.environ.get("READ_EXTERNAL_DATA") == "1"
             _sid = None if _ext_all else (_ext_mod.latest_scrape_id() or None)
             if _ext_all or _sid:
-                _ext = _ext_mod.external_scan(
-                    ctx.query, focus_terms=list(getattr(ctx, "focus_terms", None) or []), scrape_id=_sid)
+                # focus terms come from the run's OWN hypotheses (`_themes` groups the external
+                # voices under them) — grounded in this investigation, never invented.
+                _focus = [str(h.get("text") or h.get("statement") or "")
+                          for h in (ctx.hypotheses or []) if isinstance(h, dict)]
+                # A run launched WITH its own scrape is relevant by construction. The DEFAULT path
+                # reads whatever the LAST scrape happened to collect, so it must earn its place —
+                # otherwise an unrelated crawl's chatter reaches the cited answer.
+                _ext = _ext_mod.external_scan(ctx.query, focus_terms=[t for t in _focus if t],
+                                              scrape_id=_sid, require_relevance=not _ext_all)
         except Exception as _ee:                                  # noqa: BLE001 — additive, never fatal
             print(f"[agentic] external-signal scan skipped: {type(_ee).__name__}: {_ee}", flush=True)
 
@@ -2536,10 +2546,13 @@ def register_all(ctx):
             reduced_like = {"survivors": ctx.survivors, "hyp_tally": _tally_survivors(ctx.survivors, hyps),
                             "suggest_next": [], "stats": {"survivors": len(ctx.survivors)}}
             # P4 RESILIENCE — see the module-level note above `_KERNEL_SYNTH_MIN_TOKENS`: R8/R9's
-            # own hardcoded max_tokens (900/800) are reliably starved to 0 content by the
-            # product-wide forced-max Fireworks reasoning pin; scoping reasoning OFF for just
+            # own small max_tokens (config.R8_MAX_TOKENS / 800) are reliably starved to 0 content by
+            # the product-wide forced-max Fireworks reasoning pin; scoping reasoning OFF for just
             # these two calls (measured reliable at that same small budget) is what makes them
             # actually run instead of silently falling back to a thin tally/no-review degrade.
+            # (R8's budget was raised 900 → 2200 when hypotheses gained their ordered `mechanism` —
+            # with reasoning off it is ALL content, so it must fit the bigger JSON or the array is
+            # truncated and the run degrades to tally-derived hypotheses.)
             with _reasoning_override(_KERNEL_R8R9_EFFORT):
                 r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)      # I5
                 # Fold the external voice into the SAME evidence pack R10 already renders (

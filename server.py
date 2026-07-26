@@ -3472,6 +3472,17 @@ def list_initiatives_ep(product_id: str | None = None):
         _cap = int(os.environ.get("INITIATIVE_LIST_MATERIALIZE_CAP", "40"))
         _done = 0
         for it in items:
+            # SELF-HEAL A STALE MATERIALIZATION (2026-07-26). `confidence_pct_effective` persisted
+            # before the base was unified was derived from the OTHER formula
+            # (`validate.confidence.overall`), so a row that is never re-opened would keep rendering
+            # that number forever while the detail page shows the band-anchored one. The definition
+            # is `effective = base + boost`, and both parts are stored — so when the persisted
+            # effective doesn't reconcile with the CURRENT base, drop it and let this row fall back
+            # to (or re-materialize from) the authoritative value.
+            _b = _si(it.get("confidence_base_pct"))
+            _cp = _si(it.get("confidence_pct"))
+            if it.get("confidence_pct_effective") is not None and _b and _cp and _b != _cp:
+                it["confidence_pct_effective"] = None
             if it.get("confidence_pct_effective") is None and _done < _cap and (
                     it.get("hypotheses_src") or it.get("solutions_src") or it.get("hypotheses")):
                 # need the FULL row (list is lean) to run the card math — guarded by the per-initiative
@@ -6328,16 +6339,56 @@ _CAUSAL_SPLIT_RE = re.compile(
 )
 
 
-def _parse_causal_chain(rationale, payload=None):
-    """Split an investigation rationale into ORDERED causal steps for the PM — cause → mechanism →
-    effect → impact. Deterministic (no LLM, runs on every GET). First honours explicit chain markers
-    (→, ->, ;); when the rationale is a single prose sentence it is further split on causal connectives
-    (because / leading to / which caused / resulting in / …) so a dense one-liner reads as a real chain
-    instead of one squished blob. Never invents a step — every step is a verbatim slice of the
-    rationale. Steps shorter than a few words are merged forward so the chain stays substantive."""
+def _causal_steps_from_mechanism(raw_hyp):
+    """The hypothesis's OWN ordered causal steps, as the reasoner wrote them.
+
+    WHY THIS EXISTS (2026-07-26): the chain used to be produced ENTIRELY by regex-splitting the
+    hypothesis `rationale` — a single sentence, ~200 chars in practice. Measured on live data, 2 of 4
+    hypotheses split into exactly ONE step (so the Validate view rendered flat prose, no chain at
+    all), and the ones that did split, split GRAMMATICALLY rather than causally — one produced the
+    standalone step "checkout abandonment." No amount of splitting can add depth that was never in
+    the sentence, and the `payload` argument (which carries the real graph chains, timeline and
+    evidence) was accepted and then never read.
+
+    So the depth is now produced where it can be grounded: R8 emits a per-hypothesis `mechanism` —
+    3-8 ordered steps, each naming the concrete version/error/service/count and carrying its own
+    evidence ref (see brain/read/investigate.py `_SYSTEM`). This reads those. The regex splitter
+    below remains the fallback for older stored investigations that have no mechanism."""
+    if not isinstance(raw_hyp, dict):
+        return []
+    mech = raw_hyp.get("mechanism")
+    if isinstance(mech, str):
+        mech = [p for p in re.split(r"\s*(?:→|->|;|\n)\s*", mech) if p.strip()]
+    out, seen = [], set()
+    for s in (mech or []):
+        s = re.sub(r"\s+", " ", str(s)).strip(" .;,-–—")
+        if len(s) < 4:
+            continue
+        k = s.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(s[:280])
+    return out[:8]
+
+
+def _parse_causal_chain(rationale, payload=None, raw_hyp=None):
+    """The hypothesis's ORDERED causal steps for the PM — cause → mechanism → effect → impact.
+
+    Prefers the reasoner's OWN grounded `mechanism` (see `_causal_steps_from_mechanism`). Falls back
+    to splitting the rationale, which is all that older stored investigations carry: honours explicit
+    chain markers (→, ->, ;) first, else splits on causal connectives (because / leading to / which
+    caused / resulting in / …) so a dense one-liner at least reads as a chain instead of one squished
+    blob. Deterministic (no LLM, runs on every GET) and never invents a step — every fallback step is
+    a verbatim slice of the rationale."""
+    mech = _causal_steps_from_mechanism(raw_hyp)
+    if len(mech) > 1:
+        return mech
     text = (rationale or "").strip()
     if not text:
-        return []
+        return mech
+    if mech and len(text) < 12:
+        return mech
     # 1) explicit structure first — an author-delimited chain (arrows / semicolons) is kept verbatim,
     #    even short nodes ("error spike"), since the author already chose the boundaries.
     explicit = []
@@ -6573,7 +6624,10 @@ def _enrich_hypothesis_investigation_evidence(cards, norm, catalog, payload=None
         c["evidence_count"] = len(c["investigation_evidence_for"])
         c["counter_count"] = len(c["investigation_evidence_against"])
         rationale = (h.get("rationale") or raw.get("rationale") or c.get("rationale") or "").strip()
-        c["causal_chain"] = _parse_causal_chain(rationale, payload)
+        # `raw` is the hypothesis exactly as the reasoner wrote it — it carries the ordered
+        # `mechanism`, which is the real chain. `h`/`c` are the normalised card, checked as a
+        # fallback for a stored card that already captured it.
+        c["causal_chain"] = _parse_causal_chain(rationale, payload, raw_hyp=raw or h or c)
         c["investigation_relates"] = rationale[:600]
 
 
@@ -6729,6 +6783,10 @@ def _normalize_raw_hyps(raw, cap=8):
             "statement": stmt[:600],
             "assessment": assess,
             "rationale": (h.get("rationale") or "").strip()[:600],
+            # the reasoner's ORDERED causal steps — this is what the Validate view's CAUSAL CHAIN
+            # renders. Dropping it here (as this normaliser used to) meant every read that went
+            # through `hypotheses_src` fell back to regex-splitting the one-sentence rationale.
+            "mechanism": _causal_steps_from_mechanism(h),
             "evidence_for_n": ef_n,
             "evidence_against_n": ea_n,
             "investigation_evidence_for_n": inv_ef_n,
@@ -7045,11 +7103,40 @@ def _sol_conf_boost(n_clusters, n_signals, max_boost, scale):
     return int(round(max_boost * (1.0 - math.exp(-eff / max(0.5, scale)))))
 
 
+def _initiative_base_conf(it):
+    """The initiative's OWN headline confidence — ONE definition, used by both the list row and the
+    detail page.
+
+    THE BUG THIS FIXES (2026-07-26): there are two different confidence numbers per initiative and
+    each surface was rendering a DIFFERENT one.
+      · `confidence_pct` (stored) is ANCHORED ON THE AI'S STATED BAND — `initiatives/store.py`
+        `_conf_pct_for` clamps the NLI grounding pass-rate into the band of the verdict the AI
+        actually stated, precisely so a "high" verdict can never read as a medium-looking 65%. It is
+        what the DETAIL page's ArcMeter shows, and what `update_from_signal` keeps in lockstep with
+        the `confidence` label.
+      · `validate.confidence.overall` is a completely different WEIGHTED 6-FACTOR score (signal
+        volume / source diversity / grounding / outcome / survivors / connectivity). It is the
+        Validate tab's own decomposition — legitimate, but it is not the initiative's verdict.
+    `_hyp_overall` preferred the FACTOR score, so everything downstream of it — the materialized
+    `confidence_pct_effective` the LIST row renders — showed the factor number while the detail
+    showed the band number. Two formulas, two numbers, guaranteed to disagree.
+
+    The band-anchored value wins: it is the one tied to the stated verdict. The factor score stays
+    exactly as it is for the Validate breakdown (whose per-factor rows sum to it), and is still the
+    fallback for an initiative that has no stored `confidence_pct`."""
+    pct = _si(it.get("confidence_pct"))
+    if pct > 0:
+        return pct
+    vconf = (it.get("validate") or {}).get("confidence") or {}
+    overall = vconf.get("overall")
+    return int(overall) if isinstance(overall, (int, float)) and overall > 0 else 0
+
+
 def _initiative_overall_eff(it):
     """The initiative's EFFECTIVE confidence = the investigation's measured verdict + a bounded corroboration
     boost from the total aligned solution clusters (so the WHOLE initiative's confidence rises as solutions
     accumulate). Returns (base, effective, boost). Pure read; never raises."""
-    base, _threshold = _hyp_overall(it)
+    base = _initiative_base_conf(it)
     try:
         flow = _map_solution_clusters_to_hypotheses(it).get("flow", [])
     except Exception:                                                # noqa: BLE001
@@ -7106,11 +7193,18 @@ def _apply_effective_confidence(it, cards=None):
         post_adjustment = _initiative_post_evidence_adjustment(cards)
         boost = solution_boost + post_adjustment
         eff = max(0, min(INITIATIVE_CONF_CEIL, eff + post_adjustment))
+        # ALWAYS layer the derived number on (2026-07-26). These writes used to be inside
+        # `if boost != 0:`, and with the solution boost now permanently 0 (the cluster→hypothesis
+        # mapping is the retired path) that branch almost never ran — so the DETAIL object kept its
+        # stored value while `_materialize_effective_confidence` persisted `confidence_pct_effective`
+        # UNCONDITIONALLY for the LIST to render. One surface materialized, the other didn't: the
+        # exact asymmetry behind "the row doesn't match the page". With a single base they are now
+        # the same number whether or not anything was added to it.
+        it["confidence_base_pct"] = base
+        it["confidence_solution_boost"] = boost
+        it["confidence_post_evidence_adjustment"] = post_adjustment
+        it["confidence_pct"] = eff
         if boost != 0:
-            it["confidence_base_pct"] = base
-            it["confidence_solution_boost"] = boost
-            it["confidence_post_evidence_adjustment"] = post_adjustment
-            it["confidence_pct"] = eff
             v = it.get("validate") if isinstance(it.get("validate"), dict) else None
             if isinstance(v, dict) and isinstance(v.get("confidence"), dict):
                 v["confidence"]["overall_base"] = v["confidence"].get("overall")
@@ -14956,7 +15050,15 @@ def _agent_tool_names():
               # QUERY the scraped corpus, but it CANNOT INITIATE one. Web scraping is user-triggered via the
               # chat-bar "AI Web scraping" option (the deterministic orchestrator), NEVER auto-started by the
               # agent — so web_scrape_search / web_scrape_start are deliberately NOT exposed here.
-              "web_scrape_status", "web_scrape_stop", "external_scrape_search"]
+              "web_scrape_status", "external_scrape_search"]
+    # `web_scrape_stop` is offered ONLY to the conversation that STARTED the scrape (2026-07-26).
+    # It was unconditional, and `_scrape_state_context` simultaneously told EVERY thread's model
+    # "a scrape is RUNNING … if they say stop, call web_scrape_stop" — reading only the process
+    # global, ignoring its own thread_id. So any turn in any other conversation was one LLM
+    # decision away from killing someone else's scrape. A non-owner thread can still SEE it
+    # (web_scrape_status) and read its data (external_scrape_search); it just can't end it.
+    if str(_WEBSCRAPE.get("thread_id") or "") == str(_AGENT_TURN.get("thread_id") or "") and _WEBSCRAPE.get("thread_id"):
+        names.append("web_scrape_stop")
     # The prompt must never be the authority for source-code access.  When an owner turns off this explicit
     # Max-seat permission, code tools are omitted entirely (including clone_repo), not merely asked nicely
     # to decline.  ``effective_for_ctx`` applies workspace membership and the seat ceiling.
@@ -15115,6 +15217,16 @@ def _scrape_state_context(thread_id=None):
     public_urls = ws.get("public_urls") or []
     paid_sources = ws.get("paid_sources") or []
     if status == "running":
+        # THREAD-SCOPED (2026-07-26). This branch used to ignore its own `thread_id` and tell EVERY
+        # conversation's model "if they say stop, call web_scrape_stop" — so a turn in an unrelated
+        # chat was one LLM decision away from killing a scrape it had nothing to do with. A
+        # non-owner thread gets a READ-ONLY note and is not handed (or told about) the stop tool.
+        _owner_tid = str(ws.get("thread_id") or "")
+        if _owner_tid and _owner_tid != str(thread_id or ""):
+            return ("[WEB SCRAPE STATE] A web scrape is running in ANOTHER conversation for "
+                    f"\"{ws.get('query','')}\". It is not yours to control — never stop it, and do not "
+                    "start another. To answer questions about the data it has collected so far, use "
+                    "external_scrape_search.")
         return ("[WEB SCRAPE STATE] A scrape is RUNNING right now for "
                 f"\"{ws.get('query','')}\". If the user asks how it's going, call web_scrape_status; if they "
                 "say stop, call web_scrape_stop. Do NOT start another scrape. To answer questions about the "
@@ -18661,6 +18773,8 @@ _WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error"
               # SEC-006: the workspace that owns the current scrape state, so workspace A can't read/control
               # workspace B's scrape. None = unscoped (single-user / AUTH_REQUIRED=0) → never gated.
               "workspace": None,
+              # the CHAT THREAD that started it — only that conversation is offered web_scrape_stop
+              "thread_id": None,
               # detached-mode fields (only set when SCRAPE_DETACHED): the OS subprocess + its files
               "pid": None, "log_file": None, "stop_file": None, "done_file": None,
               # independent worker state for the live scrape → incremental-KG bridge
@@ -18685,12 +18799,30 @@ def _scrape_owned_by_caller(request=None) -> bool:
         return False                                                    # V5: owner exists, caller unresolved → FAIL CLOSED
     return str(cur) == str(owner)
 
-# When SCRAPE_DETACHED=1 the scrape runs as a DETACHED OS subprocess (start_new_session) instead of an
-# in-process asyncio task, so it SURVIVES a server restart/deploy — on startup the server reconnects to a
-# still-alive scrape (PID check) and keeps streaming its file-based logs/results. Default OFF keeps the
-# proven in-process path byte-identical. A browser reload never killed the in-process task either; this
-# only adds resilience to the SERVER process restarting.
-SCRAPE_DETACHED = os.environ.get("SCRAPE_DETACHED", "0") == "1"
+# The scrape runs as a DETACHED OS subprocess (start_new_session) rather than an in-process asyncio
+# task, so it survives a server restart/deploy — on startup the server reconnects to a still-alive
+# scrape (PID check) and keeps streaming its file-based logs/results.
+#
+# DEFAULT FLIPPED TO ON (2026-07-26) — this is the fix for "the scrape stops the moment I open a new
+# chat and send a query, and it stops when I leave the scraping chat". The in-process task ran on the
+# API's OWN event loop and shared its GIL with every request. A new chat turn is one of the heaviest
+# bursts this server does (the kg_worker pre-warm alone spawns a ~1GB torch/KG load, plus the sync
+# ArcadeDB endpoints that hold the GIL through their JSON), and the scraper does not tolerate that:
+# `driver.get(..., timeout=20)` and the 6×1s page_source poll time out under starvation →
+# `_reset_driver()` → the next page re-enters `_get_driver()` → `_kill_orphan_driverless_chromes()`
+# runs `pkill -9 -f selenium_driverless_` and relaunches Chrome. Cascading page failures end the run
+# early, which is exactly what "it stopped" looks like. Nothing was ever calling stop.
+#
+# As its own session-detached process the scrape has its own interpreter, its own Chrome, and its own
+# CPU scheduling — a chat turn cannot starve it, a uvicorn dev reload cannot kill it, and a server
+# restart re-attaches via `_webscrape_persist`/`_webscrape_restore`/`_webscrape_reconcile`. Stop still
+# works (stop-sentinel file + SIGTERM). Set SCRAPE_DETACHED=0 to fall back to the in-process task.
+SCRAPE_DETACHED = os.environ.get("SCRAPE_DETACHED", "1") not in ("0", "false", "")
+# Where a detached run's log / stop-sentinel / done-file / args live. Deliberately NOT the repo root
+# (where they used to land): a stray scrape_*.log in the tree is picked up by the dev reloader's file
+# watcher, which would bounce the server — restarting the very process that is supposed to be
+# supervising the scrape.
+_SCRAPE_RUN_DIR = Path(os.path.expanduser("~/.cache/atmos_kg/scrapes/_runs"))
 _WEBSCRAPE_STATE_FILE = Path(os.path.expanduser("~/.cache/atmos_kg")) / "webscrape_state.json"
 
 
@@ -18700,7 +18832,7 @@ def _webscrape_persist():
         _WEBSCRAPE_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         keep = {k: _WEBSCRAPE.get(k) for k in
                 ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
-                 "workspace", "kg_sync")}  # SEC F029: keep the owner so a restored scrape stays scoped to its workspace
+                 "workspace", "thread_id", "kg_sync")}  # SEC F029: keep the owner so a restored scrape stays scoped to its workspace
         _WEBSCRAPE_STATE_FILE.write_text(json.dumps(keep), encoding="utf-8")
     except Exception as e:
         print(f"[scrape] state persist failed: {e}")
@@ -18809,6 +18941,20 @@ def _read_scrape_kg_worker(sync):
         sync["phase"] = "complete"
         sync["updated_at"] = receipt.get("finished_at") or now_iso()
         if receipt["status"] == "done":
+            # "done" from the worker means IT finished, not that the KG is built. Two ways it exits
+            # clean with work still outstanding: `run_incremental` refused to run concurrently with
+            # another pass (`chain_skipped`), or the drain didn't reach the end (`pending_after`).
+            # Reporting those as `complete` is what let the investigation start against scraped rows
+            # that had never become KG nodes — so re-queue instead, and the coordinator re-passes.
+            _st = receipt.get("stats") if isinstance(receipt.get("stats"), dict) else {}
+            _left = int(_st.get("pending_after") or 0)
+            if _st.get("chain_skipped") or _left:
+                sync["status"] = "mapping"
+                sync["phase"] = "draining"
+                sync["queued"] = True
+                sync["scheduled_items"] = 0          # force the next tick to re-pass
+                sync["last_error"] = None
+                return
             sync["status"] = "complete"
             sync["last_error"] = None
         else:
@@ -19016,7 +19162,7 @@ def _webscrape_restore():
     # re-enforces the scrape's ownership — the legitimate owner reconnects, and (paired with the
     # fail-CLOSED _scrape_owned_by_caller) no other workspace can read/control/ingest the restored scrape.
     for k in ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
-              "workspace", "kg_sync"):
+              "workspace", "thread_id", "kg_sync"):
         if k in d:
             _WEBSCRAPE[k] = d[k]
     if d.get("status") == "running":
@@ -19261,18 +19407,25 @@ class WebReadToolReq(BaseModel):
 _FAVICON_HOST_RX = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
                               r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I)
 _FAVICON_MAX_BYTES = 256 * 1024
-# Ordered best-hit-rate-first; the three genuinely disagree per-domain (measured), and a miss is
-# what renders the placeholder. First real image wins.
+# Ordered best-hit-rate-first; the two genuinely disagree per-domain (measured), and a miss is what
+# renders the placeholder. First real image wins.
+#
+# ⚠️ BOTH ENTRIES ARE CONSTANT HOSTS, deliberately. A third "just fetch https://{d}/favicon.ico"
+# hop would turn this PUBLIC, unauthenticated route into a server-side fetch of an arbitrary
+# caller-supplied host — an SSRF pivot that `_favicon_safe_domain` cannot close (it stops IPs and
+# single-label names, but not DNS rebinding, an internal name containing a dot, or a redirect into
+# the private range; the codebase's real guard for that is security.net_guard's validated-IP-pinned
+# transport). Measured across 16 real scraped domains, the two fixed providers covered 16/16 — so
+# that hop would have bought nothing and cost a genuine hole.
 _FAVICON_PROVIDERS = (
     "https://www.google.com/s2/favicons?domain={d}&sz=64",
     "https://icons.duckduckgo.com/ip3/{d}.ico",
-    "https://{d}/favicon.ico",
 )
 
 
 def _favicon_safe_domain(value):
-    """Host-only, public-looking domain or None. This is the SSRF guard for the third provider
-    (which fetches the site itself), so IPs / localhost / single-label hosts are rejected."""
+    """Host-only, public-looking domain or None. Keeps junk out of the upstream query string and
+    stops an IP / localhost / single-label name being echoed at a provider."""
     raw = str(value or "").strip().lower()
     if not raw:
         return None
@@ -19582,22 +19735,34 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         # logs stream to a file, stop is a sentinel file, the final status lands in a done-file.
         import subprocess
         import sys as _sys
-        _base = Path(__file__).parent
+        # OUT OF THE REPO TREE (2026-07-26): these used to be written next to server.py, where the dev
+        # reloader's watcher sees every write and bounces the server — restarting the process that is
+        # supervising the scrape. `_base` is a cache dir; every consumer reads the ABSOLUTE path we
+        # store in `_WEBSCRAPE`, so nothing else needed to change.
+        _base = _SCRAPE_RUN_DIR
+        try:
+            _base.mkdir(parents=True, exist_ok=True)
+        except Exception:                                          # noqa: BLE001
+            _base = Path(__file__).parent                          # never fail a scrape over a mkdir
         log_file = str(_base / f"scrape_{sid}.log")
         stop_file = str(_base / f"scrape_{sid}.stop")
         done_file = str(_base / f"scrape_{sid}.done")
         args_file = str(_base / f"scrape_{sid}_args.json")
         try:
-            # sweep stale scrape_* temp files from prior runs (logs/sentinels/args/output) so the repo dir
+            # sweep stale scrape_* temp files from prior runs (logs/sentinels/args/output) so the dir
             # doesn't accumulate them; keep anything from the run we're about to start.
             import time as _time
             _cut = _time.time() - 6 * 3600
-            for _old in _base.glob("scrape_*"):
-                try:
-                    if not _old.name.startswith(f"scrape_{sid}") and _old.stat().st_mtime < _cut:
-                        _old.unlink()
-                except Exception:
-                    pass
+            # `_base` = the cache run-dir; the repo root is swept too so leftovers written there by
+            # the OLD in-process path (and by detached runs before the dir moved) still get cleaned
+            # up now that detached is the default and the in-process sweep no longer runs.
+            for _dir, _pat in ((_base, "scrape_*"), (Path(__file__).parent, "scrape_ws*")):
+                for _old in _dir.glob(_pat):
+                    try:
+                        if not _old.name.startswith(f"scrape_{sid}") and _old.stat().st_mtime < _cut:
+                            _old.unlink()
+                    except Exception:
+                        pass
             for _p in (stop_file, done_file):
                 if os.path.exists(_p):
                     os.remove(_p)
@@ -19613,15 +19778,20 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                 extra={"SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
                        "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0"})
             _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
+            # The SCRIPT and the cwd stay in the REPO (that is where ai_web_scraper.py and its
+            # sibling imports live) — only the run's log/stop/done/args files moved to `_base`.
+            _repo = Path(__file__).parent
             _proc = subprocess.Popen(
-                [_py, str(_base / "ai_web_scraper.py"), "--args-file", args_file],
-                cwd=str(_base), env=_env, start_new_session=True,
+                [_py, str(_repo / "ai_web_scraper.py"), "--args-file", args_file],
+                cwd=str(_repo), env=_env, start_new_session=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:                                    # noqa: BLE001
             return {"ok": False, "error": "could not start the scrape", "ref": _log_exc(e, "webscrape_start_detached")}
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
                            "done_file": done_file, "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
+                           # the conversation that OWNS this job — only it is offered web_scrape_stop
+                           "thread_id": _AGENT_TURN.get("thread_id"),
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
         _webscrape_persist()
@@ -19644,6 +19814,8 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
                            "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
+                           # the conversation that OWNS this job — only it is offered web_scrape_stop
+                           "thread_id": _AGENT_TURN.get("thread_id"),
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
 

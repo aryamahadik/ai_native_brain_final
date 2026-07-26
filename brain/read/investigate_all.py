@@ -1120,14 +1120,33 @@ def _investigate(query, context, em):
     #    frontier-locked-out, so this reads them straight from signal_clean by integration.
     #    Wrapped like the metric sidecar: an exception here NEVER loses a finished answer.
     external = {}
+    # DEFAULT-ON (2026-07-26): EVERY investigation also reads the LAST scrape already sitting in this
+    # workspace's KG, so external evidence collected once keeps paying off on later runs. Previously
+    # this whole block was gated on READ_EXTERNAL_DATA=1 — set only by a run launched WITH a fresh
+    # scrape — so a plain investigation never looked at scraped data the workspace already had.
+    # READ_EXTERNAL_DATA=1 still means something: it widens the scan from the newest crawl to the
+    # WHOLE scraped corpus (that run's scrape was collected specifically for this question).
     _external_data = os.environ.get("READ_EXTERNAL_DATA") == "1"
-    if _external_data:
+    _ext_sid = None
+    if not _external_data:
+        try:
+            from . import external_signals as _ext_probe
+            _ext_sid = _ext_probe.latest_scrape_id() or None
+        except Exception:                                            # noqa: BLE001
+            _ext_sid = None
+    if _external_data or _ext_sid:
         em.stage("external_signal", "Reading what people say online", "globe", status="running",
-                 cot="Scanning the scraped external web sources ingested for this investigation…")
+                 cot=("Scanning the scraped external web sources ingested for this investigation…"
+                      if _external_data else
+                      "Checking what the last web scrape in your knowledge graph says about this…"))
         try:
             from . import external_signals as _ext_mod
             _ext_win = (r8.get("evidence_pack") or {}).get("measure_window")
-            external = _ext_mod.external_scan(query, focus_terms=(subs or []) + focus, window=_ext_win)
+            external = _ext_mod.external_scan(query, focus_terms=(subs or []) + focus,
+                                              window=_ext_win, scrape_id=_ext_sid,
+                                              # the default path reads a scrape crawled for some
+                                              # OTHER question — it has to be on-topic to be used
+                                              require_relevance=not _external_data)
             if external.get("present") and external.get("total"):
                 _sum = _ext_mod.summary_line(external)
                 if _sum:

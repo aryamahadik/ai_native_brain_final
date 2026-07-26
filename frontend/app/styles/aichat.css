@@ -909,6 +909,11 @@
 }
 .auic .aui-sf-sel:hover { border-color: color-mix(in oklab, var(--aui-foreground) 24%, var(--aui-border)); }
 .auic .aui-sf-issue .aui-sf-selwrap { flex: none; width: 96px; }
+/* per-issue include/exclude — "create just this one of the many" */
+.auic .aui-sf-pick { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--aui-primary); cursor: pointer; }
+.auic .aui-sf-issue.is-off { opacity: .42; }
+.auic .aui-sf-issue.is-off .aui-sf-txt { text-decoration: line-through; }
+.auic .aui-sf-btn:disabled { opacity: .5; cursor: not-allowed; }
 
 .auic .aui-sf-prod { display: flex; align-items: center; gap: 10px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--aui-border); }
 .auic .aui-sf-prod-l { flex: none; font-size: 11.5px; color: var(--aui-muted-foreground); }

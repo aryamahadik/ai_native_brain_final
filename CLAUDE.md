@@ -1798,6 +1798,164 @@ the 18 the broken run was discarding), **0 fallback cards**. Knobs: `AGENTIC_FIN
 `READ_AGENTIC_KERNEL_WAIT_SEC`, `AGENTIC_DESCRIBE_SOFT_CAP`, `AGENTIC_DISCOVERY_NUDGE_AT`,
 `AGENTIC_COVERAGE_*`, `AGENTIC_CONNECT_*`, `READ_REASONER_PROMPT=legacy`.
 
+## 0bb. 11-ITEM FIX BATCH + the scrape→KG→investigation flow made real (2026-07-26)
+
+Verify: **`python3 -m tools.verify_batch_0726`** — 10 gate groups, 99 checks, no LLM/DB needed.
+
+**① SITE LOGOS WERE PLACEHOLDERS BECAUSE THE RELAY 404s IN PROD — the same Caddy trap the file
+already documents, in the other direction.** `Favicon` (`web-search-tool.tsx`) requests
+`/api/favicon`, which is a **NEXT** route (`frontend/app/api/favicon/route.js`). But
+`deploy/Caddyfile` sends **every** `/api/*` on app.vernais.com to FastAPI (only `/api/aichat*` was
+carved out), and server.py had no such route → 404 → `onError` → the letter tile, for EVERY source
+mark everywhere (message sources, the live scrape panel, citation pills). Localhost has no Caddy,
+which is why it survived. FIX: a `handle /api/favicon*` carve-out **plus** a backend mirror in
+server.py (so a backend-only deploy is fixed too, and it can never silently 404 again from either
+side). Also: a **2-provider ladder** (Google → DuckDuckGo — measured, they disagree per-domain), and
+the `failed` latch now **resets on `domain` change** (`side-panel.tsx`'s source-detail header has no
+`key`, so one failed site used to stick the letter tile on every site selected after it).
+⚠️ **NO third "fetch `https://<host>/favicon.ico`" hop**: this route is PUBLIC and unauthenticated, so
+that would be a server-side fetch of arbitrary caller input (the hostname regex stops IPs and
+single-label names but NOT DNS rebinding / an internal name with a dot / a redirect into the private
+range). **Measured 16/16 real scraped domains covered by the two fixed providers**, so it buys
+nothing. Live: reddit/trustpilot/bbb/jiffyshirts/blogspot/t-shirtforums/sitejabber all 200 with real
+bytes; IP/localhost/single-label → 400; unknown domain → body-less 404.
+
+**② THE LIVE SCRAPE PANEL WAS ONE-WAY.** Closing it left no way back. The running card now carries a
+clickable **sources row with the real site logos** → re-opens the panel; so does the committed
+transcript card (the dock form is long gone by then). `openScrape("", null, [])` is enough —
+`ScrapeBody` polls the process-global endpoints and never reads `scrapeId`. The panel's source list
+is now built from `seeds ∪ result.pages` **deduped by DOMAIN** with page counts (`/webscrape/result`
+already returned `pages`; it was typed away and thrown out, and `SCRAPER_MAX_PER_DOMAIN=6` meant one
+site showed as six rows).
+
+**③ "THE SCRAPE STOPS WHEN I OPEN A NEW CHAT" — it was an asyncio.Task inside the API process.**
+Nothing was calling stop. The scrape shared the server's event loop and GIL with every request; a new
+chat turn is one of the heaviest bursts this server does (the kg_worker pre-warm alone spawns a ~1GB
+torch load) and the scraper does not tolerate it — `driver.get(timeout=20)` and the 6×1s page_source
+poll time out → `_reset_driver()` → the next page re-enters `_get_driver()` → **`pkill -9 -f
+selenium_driverless_`** and a Chrome relaunch. Cascading page failures end the run early, which is
+exactly what "it stopped" looks like. FIX: **`SCRAPE_DETACHED` defaults to 1** — the whole detached
+path was already written and wired, just off. As its own `start_new_session` process it has its own
+interpreter, Chrome and CPU scheduling; a uvicorn reload can't kill it and a restart re-attaches via
+persist/restore/reconcile. Run files moved OUT of the repo to `~/.cache/atmos_kg/scrapes/_runs` (a
+stray `scrape_*.log` in the tree trips the dev reloader — restarting the supervisor). **The script
+path + cwd stay the repo** (`ai_web_scraper.py` lives there). Smoke-tested: spawned detached, ran,
+wrote `{"status":"done"}` to its done-file. ALSO: `web_scrape_stop` was an **always-on agent tool**
+while `_scrape_state_context` told EVERY thread's model "if they say stop, call web_scrape_stop"
+(it ignored its own `thread_id`) — one LLM decision from killing another conversation's scrape. The
+job now records its owning `thread_id` (persisted) and only that thread is offered the tool; others
+get a read-only note. Frontend: **one non-`running` poll no longer ends the poll forever** — `idle`
+means "lost sight of it" (the ownership check fails CLOSED), not "finished".
+
+**④ "Application error: a client-side exception has occurred" = THERE WERE NO ERROR BOUNDARIES.**
+That grey string is Next's last-resort fallback; `find frontend/app -name "error.*"` returned zero
+files, so one throw in any of ~200 client components unmounted the whole tree with no digest and
+nothing to retry. Ruled out empirically first: `tsc --noEmit` clean, `next build` succeeds 27/27,
+every `@/` import resolves, every module-scope browser API is guarded. The production trigger is the
+DEPLOY: `deploy.sh` ran `next build` straight over `.next/` **while `next start` was serving it**, and
+Next content-hashes every chunk under a fresh random BUILD_ID → open tabs 404 on `/_next/static/…` →
+ChunkLoadError → uncaught. FIX: `app/error.js` + `app/global-error.js` (inline-styled, since the
+failure can BE a missing CSS chunk; digest surfaced; a stale-chunk error self-heals with ONE
+sessionStorage-guarded reload, cleared by AppShell on a good boot) **and** deploy.sh now builds into
+`.next-build` (`NEXT_DIST_DIR`), swaps it in one `mv`, and `cp -rn`s the PREVIOUS build's static
+assets forward so already-open tabs can still fetch the chunks they were compiled against.
+
+**⑤ THE CREATE-INITIATIVE POPUP: TWO DEAD COMPARISONS, so it always offered ~3.** In
+`generate-initiative-button.tsx` `hypsFromResult`: (a) it read `result.primary_hyp_id`, but the
+result key is **`primary`** (`primary_hyp_id` is only the persisted initiative COLUMN) → `isPrimary`
+was always false and the "always keep the primary" guarantee never fired; (b) `result.ruled_out` is a
+list of **DICTS** (`casefile.derive_ruled_out`), so `String(x)` was `"[object Object]"` and the
+exclusion never fired. ⚠️ Do NOT "fix" (b) by reading `x.id` — derive_ruled_out emits an entry for
+EVERY non-primary hypothesis, so that collapses the list to 1 always; only `assessment ===
+"ruled_out"` counts. Also: **a single issue now skips the popup entirely** (it existed only to ask
+for a product; with one product that is auto-linked, with several the initiative is created unlinked
+rather than guessed), **per-issue checkboxes** let you create just one of many (a narrowed selection
+always goes down the split path — returning `null` groups would hand the backend the full unscoped
+result and quietly re-include what was just deselected), and **"Recommended" is derived** from the
+investigation's own content (`recommendedMode`: Jaccard over the hypothesis statements — near
+restatements of one root cause → merge, partly overlapping → custom, genuinely distinct → separate)
+instead of being pinned to `separate`. NOTE the ceiling is upstream: `investigate.py` asks for "2 to
+4 competing root-cause HYPOTHESES", and they are competing explanations of ONE problem — the answer's
+enumerated findings never reach `result.hypotheses`.
+
+**⑥ THE ROW AND THE PAGE RENDERED TWO DIFFERENT CONFIDENCE FORMULAS.** `confidence_pct` is
+**band-anchored** (`store._conf_pct_for` clamps the NLI pass-rate into the band the AI actually
+stated — the whole point being that a "high" verdict can never read as 65%); `validate.confidence.
+overall` is an unrelated weighted **6-factor** score. `_hyp_overall` preferred the factor score, so
+the materialized `confidence_pct_effective` the LIST renders was the factor number while the DETAIL
+kept the band number. Worse, `_apply_effective_confidence` only wrote `confidence_pct` `if boost != 0`
+— and the solution boost is permanently 0 (the cluster→hypothesis mapping is retired) — while
+`_materialize_effective_confidence` persisted the effective UNCONDITIONALLY. FIX: one
+`_initiative_base_conf` (band-anchored, factor score as fallback), the effective value is ALWAYS
+layered on, and the list drops a stale materialization whose `confidence_base_pct` no longer
+reconciles with the current base.
+
+**⑦ THE METRIC SIDECAR'S CAP COULD NOT CONTAIN ITS OWN WORK — so nothing was ever locked.**
+`METRIC_SIDECAR_MAX_SEC` was a flat **45s**, sized when the sidecar derived ONE metric. It now derives
+the metric **SET** (`METRIC_SET_ENABLE` default ON — the north-star PLUS the supporting metrics),
+which enumerates the grounded menu **twice** and makes **two** LLM picks each with its own
+`METRIC_LLM_TIMEOUT=30`. Structurally ≫ 45s → abandoned nearly every run → `tracking_metric` never
+reached the result → `_build_measure_lock({})` → `{}` → **nothing locked at initiative creation**. The
+lock code was correct all along; it had nothing to lock. **This is the THIRD instance of the §0ba
+nested-budget defect class** (an inner cap smaller than the work it contains), so the cap is now
+DERIVED from its own inner budgets (`_metric_sidecar_floor` = scan + picks + overhead = 147s; env
+default 150, and an override below the floor is raised loudly) rather than hand-tuned. The optional
+before/after **delta** (the second menu enumeration, purely cosmetic) now yields to the deadline
+instead of sinking the whole set. Every silent skip is logged — the `cap <= 1.0` return, the
+still-loading graph, and the survivors/answer/halted guard. **It is a code problem, not a data
+problem**: the menu is enumerated from real events.
+
+**⑧ THE CAUSAL CHAIN WAS A REGEX SPLIT OF ONE SENTENCE.** `_parse_causal_chain` split the ≤600-char
+`rationale`; measured on live data **2 of 4 hypotheses split into exactly ONE step** (so Validate
+rendered flat prose, no chain), and those that split did so GRAMMATICALLY — one produced the step
+`"checkout abandonment."`. Its `payload` argument (carrying graph_chains/timeline/evidence) was
+accepted and **never read**. No splitter can add depth that was never in the sentence, so the depth is
+now produced at the source: R8 emits a per-hypothesis ordered **`mechanism`** (3-8 short steps, each
+naming the concrete version/error/service/count and carrying its own `[F#]`/`[E#]` ref, explicitly
+told not to pad), `R8_MAX_TOKENS` 900 → **2200** (the old budget truncates the bigger JSON and
+silently degrades the run to tally-derived hypotheses), and `_normalize_raw_hyps` now KEEPS
+`mechanism` (it dropped it, so every read through `hypotheses_src` fell back to the splitter). The
+splitter remains the fallback for stored investigations that have none.
+
+**⑨ ACT:** the `.bwz-sol` left accent rule is gone; "Compute schedule" is hidden behind
+`SHOW_COMPUTE_SCHEDULE=false` with the handler + `api.schedule` + `act_schedule` **deliberately
+intact**; the AI regenerate shows a spinner, disables, and renders an in-place animated progress line
+(`.tkt-ai-busy`) — `genBusy` existed but the button never used it; "Cancel task" removed (Stage and
+the board already do it), Reopen kept (a canceled ticket has no other way back).
+
+**⑩ THE SCRAPE→KG→INVESTIGATION FLOW WAS DEAD AT THE LAST HOP.** `server.py` set
+`READ_EXTERNAL_DATA=1` for an `investigation-run-ext`, but **NOTHING in `brain/read/agentic/` ever
+read it** — and `INVESTIGATOR_V3` defaults ON, so the agentic module IS the shipped investigator.
+`investigate_all.py` (legacy) was the only consumer. So `investigation-run-ext` and
+`investigation-run` produced **byte-identical runs**: the scrape ran, the rows landed in the KG, and
+the investigator ignored that any of it had been asked for; `result["external_signals"]` never
+existed. FIX: the agentic finish-kernel now runs the external scan, folds `external_summary` into the
+SAME evidence pack R10 already renders (no prompt change), and ships `external_signals` on the result.
+**DEFAULT-ON**: every investigation also reads the **LAST scrape** already in the KG
+(`latest_scrape_id`), so external evidence collected once keeps paying off; `READ_EXTERNAL_DATA=1`
+still means something — it widens from the newest crawl to the whole scraped corpus.
+⚠️ **GATED ON RELEVANCE**: the default path reads a crawl made for some OTHER question, and
+`summary_line` goes VERBATIM into the R10 prompt — folding wrist-sensor reviews into a checkout
+investigation is worse than reading nothing. `is_relevant` requires one of the query's own content
+words to appear in a scraped row. Verified live: the checkout query → `skipped=off_topic`; the
+wrist-sensor query → the real 8 rows.
+**PERF — external_signals rewritten from evidence_tools composition to ONE direct read: 177.44s →
+2.13s (measured, same data).** It composed `count` + `breakdown(by="source_domain")` + `sample`, and
+`source_domain` is not a column, so the breakdown resolved the dimension through `field_index()`,
+which samples every (integration,stream) pair (§0ba: 33.5s warm / 127s cold). **The underlying SQL is
+2.5s.** Now: one bounded scoped SELECT, memoised per (db, scrape_id), with the scoped set served as a
+Python filter over the already-cached full corpus (verified byte-identical to a direct scoped query);
+count/domains/sentiment/themes/quotes all derived in Python. The result still carries its
+`recipe` (the evidence_tools filter that reproduces it).
+Also closed: `ingest_scrape` skipped the KG chain on a 0-insert pass even when a PREVIOUS pass's rows
+were still un-drained, and reported `done` when `run_incremental` had REFUSED to run concurrently —
+the coordinator mapped that to `complete`, so the investigation could start against scraped rows that
+had never become KG nodes. It now reports `chain_skipped`/`pending_after` and the coordinator
+re-queues.
+
+**Knobs added:** `READ_R8_MAX_TOKENS` (2200) · `READ_METRIC_DELTA_ENABLE`/`READ_METRIC_DELTA_MIN_SEC`
+· `READ_AGENTIC_METRIC_MAX_SEC` (150, floored) · `SCRAPE_DETACHED` (now 1) · `NEXT_DIST_DIR`.
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):

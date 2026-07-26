@@ -254,15 +254,39 @@ def ingest_scrape_file(path, scrape_id=None, query=None, run_chain=True, dry_run
             on_progress({"phase": "ingested", "stats": dict(stats)})
         except Exception:
             pass
-    if run_chain and not dry_run and stats["inserted"] > 0:
+    if run_chain and not dry_run:
         from . import run_incremental
-        def _chain_progress(state):
-            if callable(on_progress):
-                try:
-                    on_progress({"phase": "pipeline", "stats": dict(stats), "chain": state})
-                except Exception:
-                    pass
-        stats["chain"] = run_incremental.run_incremental(on_progress=_chain_progress)
+        # `inserted > 0` alone was the wrong guard. The coordinator re-spawns this worker every time
+        # the scrape file grows, so a pass where every item is ALREADY present inserted nothing —
+        # and skipped the chain even when a PREVIOUS pass's rows were still un-drained. The receipt
+        # then said "done", the coordinator mapped that to "complete", and the investigation ran
+        # against rows that had never become KG nodes. Ask the watermarks instead (cheap counts).
+        _pending = 0
+        if stats["inserted"] <= 0:
+            try:
+                _pending = int(run_incremental.has_pending() or 0)
+            except Exception:                                        # noqa: BLE001
+                _pending = 1                                         # unknown → drain rather than skip
+        if stats["inserted"] > 0 or _pending:
+            def _chain_progress(state):
+                if callable(on_progress):
+                    try:
+                        on_progress({"phase": "pipeline", "stats": dict(stats), "chain": state})
+                    except Exception:
+                        pass
+            chain = run_incremental.run_incremental(on_progress=_chain_progress)
+            stats["chain"] = chain
+            # run_incremental REFUSES to run concurrently with another pass and returns
+            # {"skipped": …}. That is not an error, but it is also NOT "the KG is built" — surface
+            # it so the coordinator re-queues instead of reporting the join complete.
+            if isinstance(chain, dict) and chain.get("skipped"):
+                stats["chain_skipped"] = chain["skipped"]
+        # Whatever happened above, report what is STILL un-drained so the caller can tell the
+        # difference between "finished" and "gave up".
+        try:
+            stats["pending_after"] = int(run_incremental.has_pending() or 0)
+        except Exception:                                            # noqa: BLE001
+            pass
     return stats
 
 
