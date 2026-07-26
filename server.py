@@ -4818,36 +4818,55 @@ def create_initiative_ep(req: InitiativeCreate):
                     "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
                 })
         else:
-            # D1: an investigation-shaped 'Generate initiative' persists a MINIMAL row (deterministic
-            # fields only, no LLM/clustering — initiatives.create_pending) and returns immediately; the
-            # heavy derivation + the report autobuild run in a background worker (_spawn_initiative_build)
-            # that updates the row's build_status/build_step as it goes and lands the finished result
-            # atomically via finish_build(). Same atomic re-check-under-lock as the manual path above.
+            # INVESTIGATION-shaped 'Generate initiative' — SYNCHRONOUS RICH build (restored to the
+            # b1e3775 behavior). The heavy derivation runs INLINE and lands the initiative COMPLETE in
+            # one atomic write, so the returned row already has every section populated (Overview /
+            # Identify clusters / Validate graph+confidence / Decide solutions + hypotheses / the Measure
+            # tracking_metric that rides in from the result) — instead of the EMPTY pending row the
+            # background-build path (create_pending + _spawn_initiative_build) was leaving behind. All
+            # the AI helpers run reasoning-OFF (§0aw), so a full build stays fast.
+            name = _generate_initiative_title(result)
+            # signals + source mix (deterministic; reads the popped scope_records from the per-thread cache)
+            ident = initiatives.derive_identify(result, thread_id=req.thread_id)
+            problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
+            # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
+            # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
+            clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+            # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
+            validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                        "confidence": _build_validate_confidence(result, ident)}
+            # Decide tab: DEFAULT SOLUTIONS from the investigation (root cause + hypotheses); PM picks current later
+            solutions_src = _generate_default_solutions(result, problem_statement, name)
+            # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index
+            # on source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
             with _initiative_create_lock:
                 if tid:
                     existing = initiatives.find_by_thread(tid)
                     if existing:
                         return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
-                it = initiatives.create_pending({
+                it = initiatives.create_from_investigation({
                     "result": result, "product_id": req.product_id,
-                    "thread_id": req.thread_id, "message_id": req.message_id,
+                    "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                    "validate": validate,
+                    # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
+                    "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+                    "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+                    "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
                 })
-            _spawn_initiative_build(it.get("id"), result, req.thread_id, req.message_id)
     except Exception as e:
         print("create_initiative failed:", e)
         return _err(e)
     activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
                     target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
                     meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
-    if manual:
-        # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build
-        # so it's immediately viewable in Reports (cheap for an empty manual row), AI narrative
-        # enrichment in the background (_report_autobuild's own thread).
-        if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
-            activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
-                            target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
-    # else: the investigation-shaped path's report autobuild runs INSIDE _spawn_initiative_build, once
-    # finish_build() has landed the clusters/solutions the report is built from.
+    # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build so
+    # it's immediately viewable in Reports (cheap for an empty manual row, full for an investigation),
+    # AI narrative enrichment in the background (_report_autobuild's own thread). Both create paths are
+    # synchronous now, so the report builds here for both (no background finish_build to wait on).
+    if _report_autobuild(it.get("id"), result, _auth_ctx.active_db(), initiative=it):
+        activity.record("report.generated", title="Generated a report", detail=it.get("name") or "",
+                        target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "")
     return {"ok": True, "initiative": it}
 
 
