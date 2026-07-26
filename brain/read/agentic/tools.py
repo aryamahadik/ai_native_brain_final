@@ -186,14 +186,21 @@ from .. import tools as legacy_tools          # brain/read/tools.py — timeline
 from .. import llm as llm_mod                 # set_deadline / _check_deadline / HaltError
 from .. import embed_client
 from .. import evidence_tools
-from . import kgstore, lazykg, tiers, causal
+from . import kgstore, lazykg, tiers, causal, probe
 
 TOOL_NAMES = (
     "investigation_plan", "scope_topics", "search_kg", "expand_graph", "read_records",
     "judge_evidence", "timeline", "count_events", "hypothesize", "verify_claim",
+    # ── added 2026-07-26 — the four questions the original belt could not answer ──────────
+    # An investigator could FIND and JUDGE, but had no way to ask: how are these two records
+    # connected (connect_records), have I missed a whole corner of the data (check_coverage),
+    # what fields can I actually filter on (describe_data), and what separates the failing
+    # group from the working one (contrast_groups). See `probe.py` for the implementations —
+    # all pure, deterministic, receipt-carrying, and O(set in play) rather than O(graph).
+    "connect_records", "check_coverage", "describe_data", "contrast_groups",
     "finish_investigation",
 )
-assert len(TOOL_NAMES) == 11, "the belt is spec'd at exactly 11 tools (R1)"
+assert len(TOOL_NAMES) == 15, "the belt is 15 tools (11 original + the 4 probe tools)"
 
 _READ_RECORDS_CAP = 25          # token-discipline: max records materialised per read_records call
 _SEARCH_SHOW_CAP = 40           # max candidates rendered in a search_kg/expand_graph result string
@@ -1948,7 +1955,275 @@ def register_all(ctx):
                   f'best_span: "{best_premise[:220]}"\nAll scores:\n' + "\n".join(lines) + cap_note)
         yield ("__result__", result[:3000])
 
-    # ── 11. finish_investigation ─────────────────────────────────────────────────────────
+    # ── 11. connect_records ──────────────────────────────────────────────────────────────
+    def _h_connect_records(args, trace):
+        _bump(ctx, "connect_records")
+        a = str(args.get("from_id") or "").strip()
+        b = str(args.get("to_id") or "").strip()
+        edge_types = [str(e) for e in (args.get("edge_types") or []) if str(e).strip()] or None
+        max_hops = args.get("max_hops")
+        try:
+            max_hops = int(max_hops) if max_hops else None
+        except Exception:                                          # noqa: BLE001
+            max_hops = None
+        yield {"type": "step", "step": {"kind": "graph", "title": "Connecting records",
+                                        "detail": f"{a[:8]}… ↔ {b[:8]}…"}}
+        if not a or not b:
+            yield ("__result__", "[TOOL ERROR] connect_records requires from_id and to_id.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        yield _stage(ctx, "connect_records", "Connecting records", "share-nodes", "running",
+                     cot="Searching the real edges from both ends for the shortest grounded link.")
+        try:
+            res = probe.connect(ctx.store, ctx.kg, a, b, max_hops=max_hops, edge_types=edge_types)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "connect_records", "Connected records", "share-nodes", "done",
+                         cot=f"connect_records failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] connect_records failed: {type(e).__name__}: {e}")
+            return
+        if not res.get("found"):
+            yield _stage(ctx, "connect_records", "No path found", "share-nodes", "done",
+                         cot=res.get("note", ""),
+                         detail={"found": False, "touched": res.get("touched")})
+            yield ("__result__", "NOT CONNECTED. " + res.get("note", ""))
+            return
+        hops = res.get("hops") or []
+        for h in hops:                            # every node on a real path is a real candidate
+            for side in ("from", "to"):
+                nid = h.get(side)
+                if nid:
+                    ctx.candidates.setdefault(nid, {"source": "connect_records", "score": 0.0})
+                    ctx._seen_ids.add(nid)
+        lines = [f"{h.get('from_label','')[:60]}\n  --[{h.get('edge') or '?'}]--> "
+                 f"{h.get('to_label','')[:60]}   ({h.get('to')})"
+                 + (f'\n     evidence: "{str(h.get("evidence_span"))[:160]}"'
+                    if h.get("evidence_span") else "")
+                 for h in hops]
+        edges_used = [h.get("edge") for h in hops if h.get("edge")]
+        yield _stage(ctx, "connect_records", "Connected records", "share-nodes", "done",
+                     cot=f"Found a {res.get('length')}-hop grounded path "
+                         f"({' → '.join(edges_used) or 'edges'}).",
+                     detail={"found": True, "length": res.get("length"),
+                             "edge_types": edges_used, "touched": res.get("touched")})
+        yield ("__result__", (f"CONNECTED in {res.get('length')} hop(s) via real edges:\n"
+                              + "\n".join(lines)
+                              + "\n\nEach --[EDGE]--> is a grounded relationship in the graph, not "
+                                "an inference. A path is not by itself a causal claim.")[:4000])
+
+    # ── 12. check_coverage ───────────────────────────────────────────────────────────────
+    def _h_check_coverage(args, trace):
+        _bump(ctx, "check_coverage")
+        focus = str(args.get("focus") or ctx.query or "").strip()
+        yield {"type": "step", "step": {"kind": "funnel", "title": "Checking coverage",
+                                        "detail": "estimating whether anything relevant is missing"}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        yield _stage(ctx, "check_coverage", "Checking coverage", "compass-expand", "running",
+                     cot="Running three independent retrievers and comparing what each one "
+                         "catches — the overlap is what makes a recall estimate possible.")
+        held = list(dict.fromkeys([s["id"] for s in ctx.survivors] + list(ctx.candidates)))
+        anchors = [s["id"] for s in ctx.survivors][:24] or held[:24]
+        try:
+            qvec = _query_vec(ctx)
+            res = probe.coverage(ctx.store, ctx.kg, focus, qvec, held, anchor_ids=anchors)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "check_coverage", "Checked coverage", "compass-expand", "done",
+                         cot=f"check_coverage failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] check_coverage failed: {type(e).__name__}: {e}")
+            return
+        # anything the probe surfaced that the run does not hold becomes a real candidate, so the
+        # model can act on the recommendation without re-searching for the same ids
+        for nid in (res.get("new_relevant_ids") or []) + (res.get("boundary_relevant_ids") or []):
+            ctx.candidates.setdefault(nid, {"source": "check_coverage", "score": 0.0})
+            ctx._seen_ids.add(nid)
+        verdict = res.get("verdict", "unknown")
+        parts = [f"COVERAGE: {verdict.upper()}",
+                 f"holding {res.get('held', 0)} retrieved record(s); "
+                 f"{res.get('held_relevant', 0)} of them score as relevant "
+                 f"(floor {res.get('floor')})"]
+        if res.get("estimated_relevant_total") is not None:
+            parts.append(f"estimated relevant population ≈ {res['estimated_relevant_total']:.0f} "
+                         f"→ estimated recall ≈ {res.get('estimated_recall')}")
+        if res.get("nets"):
+            parts.append("independent retrievers (relevant hits each): "
+                         + ", ".join(f"{k}={v}" for k, v in res["nets"].items()))
+        if res.get("new_relevant_ids"):
+            parts.append("NOT YET RETRIEVED (relevant, ready to read/judge): "
+                         + ", ".join(res["new_relevant_ids"][:12]))
+        if res.get("boundary_relevant_ids"):
+            parts.append("RELEVANT NEIGHBOURS just outside your evidence (expand_graph reaches "
+                         "them): " + ", ".join(res["boundary_relevant_ids"][:12]))
+        for r in (res.get("reasons") or []):
+            parts.append("· " + r)
+        parts.append(res.get("recommendation", ""))
+        parts.append("METHOD: " + str(res.get("method")) + ". ASSUMPTION: " + str(res.get("assumption")))
+        yield _stage(ctx, "check_coverage", "Checked coverage", "compass-expand", "done",
+                     cot=(f"Coverage {verdict}: "
+                          + ("; ".join(res.get("reasons") or []) or "retrieval looks saturated.")),
+                     detail={"verdict": verdict, "held": res.get("held"),
+                             "held_relevant": res.get("held_relevant"),
+                             "estimated_recall": res.get("estimated_recall"),
+                             "estimated_relevant_total": res.get("estimated_relevant_total"),
+                             "new_relevant": res.get("new_relevant_found"),
+                             "boundary_relevant": res.get("boundary_relevant"),
+                             "nets": res.get("nets")})
+        yield ("__result__", "\n".join(p for p in parts if p)[:4000])
+
+    # ── 13. describe_data ────────────────────────────────────────────────────────────────
+    def _h_describe_data(args, trace):
+        _bump(ctx, "describe_data")
+        integ = str(args.get("integration") or "").strip() or None
+        strm = str(args.get("stream") or "").strip() or None
+        yield {"type": "step", "step": {"kind": "search", "title": "Describing the data",
+                                        "detail": (integ or "all integrations")
+                                                  + (f"/{strm}" if strm else "")}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        # PROGRESSIVE DISCLOSURE (measured): the full per-field sample costs 127s cold across
+        # every stream, but 2s for ONE integration. With no integration named the model is
+        # orienting ("what data is even here?"), which a single GROUP BY answers in
+        # milliseconds — so that is what it gets, plus the pointer to ask again for detail.
+        if not integ:
+            yield _stage(ctx, "describe_data", "Describing the data", "database", "running",
+                         cot="Listing which integrations and streams carry records.")
+            try:
+                ov = probe.data_overview()
+            except Exception as e:                                 # noqa: BLE001
+                yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                             cot=f"describe_data failed: {type(e).__name__}: {e}")
+                yield ("__result__", f"[TOOL ERROR] describe_data failed: {type(e).__name__}: {e}")
+                return
+            if ov.get("error"):
+                yield ("__result__", f"[TOOL ERROR] describe_data: {ov['error']}")
+                return
+            rows = ov.get("integrations") or []
+            body = "\n".join(
+                f"{r['integration']}  ({r['records']} record(s)) — streams: "
+                + ", ".join(f"{s['stream']}:{s['records']}" for s in r["streams"][:8])
+                + (f" (+{len(r['streams']) - 8} more)" if len(r["streams"]) > 8 else "")
+                for r in rows)
+            yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                         cot=f"{ov.get('total_integrations')} integration(s), "
+                             f"{ov.get('total_records')} record(s) in this workspace.",
+                         detail={"integrations": ov.get("total_integrations"),
+                                 "records": ov.get("total_records")})
+            yield ("__result__", (f"WHAT DATA EXISTS — {ov.get('total_integrations')} "
+                                  f"integration(s), {ov.get('total_records')} record(s):\n"
+                                  + body
+                                  + "\n\nCall describe_data again with an `integration` (e.g. "
+                                    "'stripe') to see that source's real field keys and sample "
+                                    "values — those are what count_events can filter on.")[:6000])
+            return
+        yield _stage(ctx, "describe_data", "Describing the data", "database", "running",
+                     cot="Reading the real structured-field keys from a live sample of records.")
+        try:
+            res = probe.field_schema(integration=integ, stream=strm)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                         cot=f"describe_data failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] describe_data failed: {type(e).__name__}: {e}")
+            return
+        if res.get("error"):
+            yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                         cot=f"field index unavailable: {res['error']}")
+            yield ("__result__", f"[TOOL ERROR] describe_data: {res['error']}")
+            return
+        rows = res.get("streams") or []
+        if not rows:
+            yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                         cot="no matching (integration, stream) found.")
+            yield ("__result__", "No records found for that integration/stream. Call "
+                                 "describe_data with no arguments to see everything available.")
+            return
+        blocks = []
+        for r in rows:
+            hdr = f"### {r['integration']}/{r['stream']}  ({r.get('row_count')} record(s), " \
+                  f"{r.get('field_count')} field(s))"
+            dims = []
+            for lbl, key in (("outcome", "outcome_keys"), ("time", "time_keys"),
+                             ("actor", "actor_keys"), ("version", "version_keys")):
+                if r.get(key):
+                    dims.append(f"{lbl}: {', '.join(r[key])}")
+            fields = "\n".join(f"  {f['key']} = " + " | ".join(f["samples"])
+                               for f in (r.get("fields") or []))
+            blocks.append(hdr + (("\n  [" + "; ".join(dims) + "]") if dims else "") + "\n" + fields)
+        tail = (f"\n\n[{res.get('truncated_streams')} more stream(s) not shown — pass "
+                f"`integration` to narrow]" if res.get("truncated_streams") else "")
+        yield _stage(ctx, "describe_data", "Described the data", "database", "done",
+                     cot=f"{len(rows)} stream(s) described with their real field keys and sample "
+                         f"values.",
+                     detail={"streams": len(rows), "truncated": res.get("truncated_streams")})
+        yield ("__result__", ("These are the REAL field keys, sampled from live records — use them "
+                              "verbatim in count_events(filters.pairs).\n\n"
+                              + "\n\n".join(blocks) + tail)[:6000])
+
+    # ── 14. contrast_groups ──────────────────────────────────────────────────────────────
+    def _h_contrast_groups(args, trace):
+        _bump(ctx, "contrast_groups")
+        a_ids = [str(s) for s in (args.get("group_a") or []) if s]
+        b_ids = [str(s) for s in (args.get("group_b") or []) if s]
+        yield {"type": "step", "step": {"kind": "count", "title": "Contrasting groups",
+                                        "detail": f"{len(a_ids)} vs {len(b_ids)} record(s)"}}
+        if not a_ids or not b_ids:
+            yield ("__result__", "[TOOL ERROR] contrast_groups requires two non-empty id groups.")
+            return
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        yield _stage(ctx, "contrast_groups", "Contrasting groups", "scale-balanced", "running",
+                     cot=f"Comparing what {len(a_ids)} and {len(b_ids)} record(s) connect to.")
+        try:
+            res = probe.contrast(ctx.kg, a_ids, b_ids)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "contrast_groups", "Contrasted groups", "scale-balanced", "done",
+                         cot=f"contrast_groups failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] contrast_groups failed: {type(e).__name__}: {e}")
+            return
+        if res.get("error"):
+            yield ("__result__", f"[TOOL ERROR] {res['error']}")
+            return
+
+        def _fmt(rows, label):
+            if not rows:
+                return f"{label}: (none)"
+            return f"{label}:\n" + "\n".join(
+                f"  {r['label'][:56]} [{r.get('entity_type') or r.get('type')}] "
+                f"— in A {r['in_a']}/{res['group_a_size']} ({r['a_rate']}), "
+                f"in B {r['in_b']}/{res['group_b_size']} ({r['b_rate']})  ({r['id']})"
+                for r in rows)
+
+        for grp in ("shared", "only_in_a", "only_in_b"):
+            for r in (res.get(grp) or []):
+                ctx.candidates.setdefault(r["id"], {"source": "contrast_groups", "score": 0.0})
+                ctx._seen_ids.add(r["id"])
+        body = "\n\n".join([
+            _fmt(res.get("only_in_a"), "ONLY group A connects to (what may set A apart)"),
+            _fmt(res.get("only_in_b"), "ONLY group B connects to"),
+            _fmt(res.get("shared"), "SHARED by both (common ground, so it does NOT explain a "
+                                    "difference)"),
+        ])
+        yield _stage(ctx, "contrast_groups", "Contrasted groups", "scale-balanced", "done",
+                     cot=f"{len(res.get('only_in_a') or [])} trait(s) unique to A, "
+                         f"{len(res.get('only_in_b') or [])} unique to B, "
+                         f"{len(res.get('shared') or [])} shared.",
+                     detail={"group_a": res.get("group_a_size"), "group_b": res.get("group_b_size"),
+                             "only_a": len(res.get("only_in_a") or []),
+                             "only_b": len(res.get("only_in_b") or []),
+                             "shared": len(res.get("shared") or [])})
+        yield ("__result__", (body + "\n\nThese are real graph connections (MENTIONS / "
+                              "SHARED_ENTITY / topic edges), counted — not inferred from text. A "
+                              "trait present in A and absent in B is a lead, not a proven cause."
+                              )[:4500])
+
+    # ── 15. finish_investigation ─────────────────────────────────────────────────────────
     def _h_finish_investigation(args, trace):
         _bump(ctx, "finish_investigation")
         root_cause_hint = str(args.get("root_cause") or "").strip()
@@ -2461,6 +2736,80 @@ def register_all(ctx):
                                    "node_ids": {"type": "array", "items": {"type": "string"}}},
                     "required": ["claim", "node_ids"]},
         handler=_watchdogged("verify_claim", _h_verify_claim))
+
+    registry.register(
+        "connect_records",
+        description=("Find the shortest REAL edge path between two records — 'how are these two "
+                     "actually related?'. Bidirectional search over grounded edges only "
+                     "(REFERENCES / SHARED_ENTITY / MENTIONS / topic / REL_*), returning each hop "
+                     "with its edge type and evidence span. Use it to build a causal chain out of "
+                     "real links instead of asserting one, and to test a suspected link before you "
+                     "lean on it. 'Not connected' is a genuine, useful answer — it means the graph "
+                     "does not support the link you were about to draw."),
+        parameters={"type": "object",
+                    "properties": {
+                        "from_id": {"type": "string"},
+                        "to_id": {"type": "string"},
+                        "max_hops": {"type": "integer",
+                                    "description": "search depth (default 5)"},
+                        "edge_types": {"type": "array", "items": {"type": "string"},
+                                      "description": "restrict to these edge types, e.g. "
+                                                     "['REFERENCES','SHARED_ENTITY']"},
+                    },
+                    "required": ["from_id", "to_id"]},
+        handler=_watchdogged("connect_records", _h_connect_records))
+
+    registry.register(
+        "check_coverage",
+        description=("Ask 'have I missed anything?' and get a real answer instead of a guess. "
+                     "Runs three INDEPENDENT retrievers over the graph (meaning / literal text / "
+                     "graph structure), compares what each one catches, and estimates from their "
+                     "overlap how much of the relevant evidence you are actually holding — plus "
+                     "the specific ids you have NOT retrieved yet. Cheap and deterministic (no "
+                     "LLM). Worth calling once before you conclude: if it says coverage is thin it "
+                     "hands you exactly what to go read next; if it says saturated, further "
+                     "searching is unlikely to change your answer."),
+        parameters={"type": "object",
+                    "properties": {"focus": {"type": "string",
+                                            "description": "what to assess coverage FOR — "
+                                                           "defaults to the original question"}},
+                    "required": []},
+        handler=_watchdogged("check_coverage", _h_check_coverage))
+
+    registry.register(
+        "describe_data",
+        description=("Find out what data this workspace actually has. With NO arguments it is "
+                     "instant and lists every integration and stream with its record count — the "
+                     "fastest way to orient before searching. With an `integration` it returns "
+                     "that source's REAL structured-field keys and sample values, which is what "
+                     "count_events(filters.pairs) needs: call it first instead of guessing a "
+                     "field name and getting zero back."),
+        parameters={"type": "object",
+                    "properties": {
+                        "integration": {"type": "string",
+                                       "description": "e.g. 'stripe' — omit to see everything"},
+                        "stream": {"type": "string",
+                                  "description": "e.g. 'charges' — the leaf within an integration"},
+                    },
+                    "required": []},
+        handler=_watchdogged("describe_data", _h_describe_data))
+
+    registry.register(
+        "contrast_groups",
+        description=("Compare two sets of records and report what each group connects to that the "
+                     "other does not — the cheap structural answer to 'what do the failing ones "
+                     "have that the working ones don't?'. Counted from real graph edges, never "
+                     "inferred from text. A trait concentrated in one group is a strong lead worth "
+                     "judging; a trait shared by both cannot explain the difference."),
+        parameters={"type": "object",
+                    "properties": {
+                        "group_a": {"type": "array", "items": {"type": "string"},
+                                   "description": "node ids — e.g. the failing/affected records"},
+                        "group_b": {"type": "array", "items": {"type": "string"},
+                                   "description": "node ids — e.g. the comparable working records"},
+                    },
+                    "required": ["group_a", "group_b"]},
+        handler=_watchdogged("contrast_groups", _h_contrast_groups))
 
     registry.register(
         "finish_investigation",

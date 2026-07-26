@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { storageDownloadUrl, storageOfficePdfUrl } from '@/lib/storageApi';
+import { storageDownloadUrl, storageOfficePdfUrl, officePreviewReady } from '@/lib/storageApi';
+import { isTextFamily, isOffice } from '@/components/common/fileRecord';
 import { Button, IconButton, Icon, Spinner, useAtmos } from '@/components/atmos-ui';
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -20,10 +21,6 @@ import { Button, IconButton, Icon, Spinner, useAtmos } from '@/components/atmos-
    z-index 200 and can never surface under this z-index-500 surface.
    ──────────────────────────────────────────────────────────────────────────── */
 
-// Office formats the backend converts to a real PDF (LibreOffice, /preview endpoint) — the
-// Google-Drive-style path: docx/xlsx/pptx render as a paginated document, not a text dump.
-const OFFICE_EXTS = ['doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods'];
-
 function classify(it) {
   const k = it.file_kind || '';
   const ext = (it.ext || '').toLowerCase();
@@ -37,9 +34,13 @@ function classify(it) {
   if (k === 'video' || mime.startsWith('video/')) return 'video';
   if (k === 'audio' || mime.startsWith('audio/')) return 'audio';
   if (k === 'pdf' || ext === 'pdf' || mime.includes('pdf')) return 'pdf';
-  if (['txt', 'md', 'csv', 'json', 'log', 'yaml', 'yml', 'html', 'xml', 'js', 'py', 'css', 'tsv'].includes(ext)
-      || mime.startsWith('text/') || k === 'code') return 'text';
-  if (OFFICE_EXTS.includes(ext)) return 'office';               // → server-converted PDF preview
+  // ONE text table, shared with FileThumb (components/common/fileRecord). The local 14-extension
+  // list here was the narrowest of six copies, so .sh/.sql/.rb/.go/.toml/.jsonl/.ts/.tsx landed in
+  // 'fallback' ("can't preview in the browser") even though the server serves them as text/plain.
+  if (isTextFamily(ext, mime) || k === 'code') return 'text';
+  // Office formats the backend converts to a real PDF (LibreOffice, /preview endpoint) — the
+  // Google-Drive-style path: docx/xlsx/pptx render as a paginated document, not a text dump.
+  if (isOffice(ext)) return 'office';
   return 'fallback';
 }
 
@@ -247,9 +248,9 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
   const [text, setText] = useState(null);
   const [textErr, setTextErr] = useState(false);
   // office → converted-PDF preview readiness: 'probing' | 'ready' | 'unavailable'.
-  // The HEAD probe triggers the (cached) LibreOffice conversion server-side, so the iframe
-  // that follows loads instantly; a 404 (soffice missing / conversion failed) degrades to
-  // the text-preview fallback instead of an ugly framed error page.
+  // The probe triggers the (disk-cached) LibreOffice conversion server-side, so the iframe that
+  // follows loads instantly; `ready:false` (soffice missing / conversion failed) degrades to the
+  // text-preview fallback instead of an ugly framed error page.
   const [office, setOffice] = useState('probing');
   const kind = classify(item);
   const inlineOk = canOpenInline(item);
@@ -277,10 +278,14 @@ export default function FileViewer({ item, onClose, onOpenInStorage, backLabel =
     if (kind !== 'office') return;
     let alive = true;
     setOffice('probing');
-    // HEAD runs the same handler (Starlette serves HEAD on GET routes) → warms the conversion
-    // cache without downloading the PDF twice; the iframe's GET is then a disk-cache hit.
-    fetch(officeUrl, { method: 'HEAD' })
-      .then((r) => { if (alive) setOffice(r.ok ? 'ready' : 'unavailable'); })
+    // A dedicated JSON status route, NOT a HEAD on /preview. The old probe assumed "Starlette
+    // serves HEAD on GET routes" — true for starlette.routing.Route, FALSE for FastAPI's APIRoute,
+    // which registers only the methods it was given. So the probe got a router 405, `r.ok` was
+    // false, and EVERY docx/xlsx/pptx reported "a rendered preview isn't available" even when the
+    // conversion worked perfectly. The status route runs the same disk-cached conversion (so the
+    // iframe's GET below is a cache hit) and answers in a few bytes.
+    officePreviewReady(item.id)
+      .then((ready) => { if (alive) setOffice(ready ? 'ready' : 'unavailable'); })
       .catch(() => { if (alive) setOffice('unavailable'); });
     return () => { alive = false; };
     /* eslint-disable-next-line */

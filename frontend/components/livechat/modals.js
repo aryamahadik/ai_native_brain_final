@@ -3,7 +3,7 @@
 // only presentation swapped). Buttons → atmos Button; the private toggle → atmos Switch;
 // the recipient chips → atmos Chip; the category picker → atmos Select (never native).
 // The structural modal/scrim/field/memberpick classes are kept (page geometry).
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Avatar } from './util';
 import renderMarkdown from './markdown';
 import { emojiByName } from './emojiData';
@@ -257,19 +257,43 @@ export function NewConversationModal({ roster = [], me, onClose, onOpenDM, onCre
   );
 }
 
+/* FORWARD — a "To:" recipient picker, not a form.
+   People are ORDERED chips added from a live suggestion list: the list shows everyone the moment
+   the dialog opens, narrows as you type, and stays open so you can keep adding. Two or more
+   people forward into one group (the backend reuses an existing group with that exact member set
+   rather than minting a duplicate). Channels keep their own checkable list below. */
 export function ForwardModal({ message, roster = [], channels = [], me, onClose, onForward }) {
-  const [people, setPeople] = useState(new Set());
+  const [picked, setPicked] = useState([]);        // ordered user ids
   const [chans, setChans] = useState(new Set());
   const [q, setQ] = useState('');
-  const tg = (set, setter) => (id) => setter((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const tgP = tg(people, setPeople);
-  const tgC = tg(chans, setChans);
-  const total = people.size + chans.size;
-  const submit = () => { if (!total) return; onForward({ people: Array.from(people), channels: Array.from(chans) }, message); };
+  const [hi, setHi] = useState(0);                 // keyboard cursor into the suggestion list
+  const inputRef = useRef(null);
+  const tgC = (id) => setChans((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const total = picked.length + chans.size;
+  const submit = () => { if (!total) return; onForward({ people: picked, channels: Array.from(chans) }, message); };
+
   const ql = q.trim().toLowerCase();
-  const peopleList = roster.filter((u) => u.id !== me
-    && (!ql || (u.name || '').toLowerCase().includes(ql) || (u.email || '').toLowerCase().includes(ql)));
+  const matches = (u) => !ql || (u.name || '').toLowerCase().includes(ql) || (u.email || '').toLowerCase().includes(ql);
+  const sugg = roster.filter((u) => u.id && u.id !== me && !picked.includes(u.id) && matches(u));
   const chanList = channels.filter((c) => !ql || (c.name || '').toLowerCase().includes(ql));
+  const chosen = picked.map((id) => roster.find((u) => u.id === id)).filter(Boolean);
+
+  const add = (u) => {
+    if (!u) return;
+    setPicked((p) => (p.includes(u.id) ? p : [...p, u.id]));
+    setQ(''); setHi(0);
+    requestAnimationFrame(() => inputRef.current && inputRef.current.focus());
+  };
+  const drop = (id) => setPicked((p) => p.filter((x) => x !== id));
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+    if (e.key === 'Backspace' && !q && picked.length) { drop(picked[picked.length - 1]); return; }
+    if (!sugg.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => (h + 1) % sugg.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => (h - 1 + sugg.length) % sugg.length); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); add(sugg[Math.min(hi, sugg.length - 1)]); }
+  };
+
   return (
     <Scrim onClose={onClose}>
       <div className="modal lc-md" style={{ width: 'min(460px, calc(100vw - 48px))' }} onMouseDown={(e) => e.stopPropagation()}>
@@ -277,16 +301,31 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
           <span className="lc-md__icon"><Icon name="forward" size={16} /></span>
           <div className="lc-md__headmain">
             <h2 className="lc-md__title">Forward message</h2>
-            <p className="lc-md__sub">Pick people or channels. Forwarding to several people lands in your existing
+            <p className="lc-md__sub">Add as many people as you like. Two or more lands in your existing
               group with them — a new group is only created if none exists.</p>
           </div>
           <button type="button" className="lc-md__x" onClick={onClose} aria-label="Close"><Icon name="x" size={15} /></button>
         </div>
 
-        <div className="lc-pop__search lc-md__search">
+        {/* the To: row doubles as the search box — one field, so there is never a chip list and a
+            separate query box competing for the same intent */}
+        <div className="lc-pop__search lc-md__search lc-fw__to">
           <Icon name="search" size={14} />
-          <input autoFocus placeholder="Search people or channels…" value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }} />
+          <div className="lc-fw__field">
+            {chosen.map((u) => (
+              <span key={u.id} className="lc-compose__chip">
+                <Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={18} />
+                <span className="lc-compose__chip-nm">{u.name}</span>
+                <button type="button" className="lc-compose__chip-x" aria-label={`Remove ${u.name}`}
+                  onClick={() => drop(u.id)}><Icon name="x" size={10} /></button>
+              </span>
+            ))}
+            <input ref={inputRef} autoFocus className="lc-fw__in" value={q}
+              placeholder={picked.length ? 'Add more people…' : 'Search people or channels…'}
+              onChange={(e) => { setQ(e.target.value); setHi(0); }}
+              onKeyDown={onKeyDown}
+              aria-label="Add people to forward to" />
+          </div>
           {q ? <button type="button" className="lc-pop__clear" aria-label="Clear" onClick={() => setQ('')}><Icon name="x" size={11} /></button> : null}
         </div>
 
@@ -296,18 +335,25 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
               : message?.sticker ? <span><Icon name="smiley" size={13} /> Sticker</span>
               : renderMarkdown(message?.content || '(no text)', { emojiByName })}
           </div>
-          <div className="eyebrow">People</div>
+          <div className="eyebrow">{picked.length >= 2 ? 'People — forwarding as a group' : 'People'}</div>
           <div className="lc-picklist" style={{ maxHeight: 230 }}>
-            {peopleList.map((u) => (
-              <div className={`lc-pick-row${people.has(u.id) ? ' is-on' : ''}`} key={u.id}
-                role="button" tabIndex={0} onClick={() => tgP(u.id)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgP(u.id); } }}>
+            {sugg.map((u, i) => (
+              <div className={`lc-pick-row${i === hi ? ' is-hi' : ''}`} key={u.id}
+                role="button" tabIndex={0} onMouseEnter={() => setHi(i)} onClick={() => add(u)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add(u); } }}>
                 <Avatar name={u.name} id={u.id} userId={u.id} avatar={u.avatar} seed={u.email || u.name} size={28} />
-                <span className="lc-pick-row__nm">{u.name}</span>
-                {people.has(u.id) ? <span className="lc-pick-row__ck"><Icon name="check" size={14} /></span> : null}
+                <span className="lc-pick-row__nm">
+                  <span className="lc-pick-row__n1">{u.name}</span>
+                  {u.email ? <span className="lc-pick-row__n2">{u.email}</span> : null}
+                </span>
+                <span className="lc-pick-row__go"><Icon name="plus" size={13} /></span>
               </div>
             ))}
-            {!peopleList.length && <div className="lc-pop__empty">{ql ? `No one matches "${q.trim()}".` : 'No other members yet.'}</div>}
+            {!sugg.length && (
+              <div className="lc-pop__empty">
+                {ql ? `No one matches "${q.trim()}".` : (picked.length ? 'Everyone else is already added.' : 'No other members yet.')}
+              </div>
+            )}
           </div>
           {chanList.length > 0 && <div className="eyebrow">Channels</div>}
           <div className="lc-picklist" style={{ maxHeight: 150 }}>
@@ -327,7 +373,7 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
           <span className="grow" />
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="accent" pill disabled={!total} onClick={submit}>
-            Forward{total ? ` (${total})` : ''}{people.size >= 2 ? ' → group' : ''}
+            Forward{total ? ` (${total})` : ''}{picked.length >= 2 ? ' → group' : ''}
           </Button>
         </div>
       </div>

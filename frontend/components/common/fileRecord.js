@@ -66,6 +66,28 @@ export function isTextFamily(ext, mime) {
   return TEXT_EXT.has(String(ext || '').toLowerCase()) || m.startsWith('text/') || TEXT_MIME.has(m);
 }
 
+/* Office formats the BACKEND renders to a real PDF (LibreOffice → PDF → first page): the grid
+   thumbnail rasterizes page 1, the viewer frames the whole converted document. Mirrors
+   storage/extract.py OFFICE_EXTS. Lived as three drifting copies (FileThumb, FileViewer,
+   assistant-ui) — one table so a type can never be previewable in the grid but not in the viewer. */
+export const OFFICE_EXTS = [
+  'doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods',
+];
+const OFFICE_SET = new Set(OFFICE_EXTS);
+
+export function isOffice(ext) {
+  return OFFICE_SET.has(String(ext || '').toLowerCase());
+}
+
+/* An image we can render as ITSELF. svg is excluded everywhere by design (SEC-019 — it can carry
+   inline script, and the backend refuses to serve it inline too); it falls to the text sheet. */
+export function isImageFamily(ext, mime) {
+  const e = String(ext || '').toLowerCase();
+  const m = String(mime || '').split(';')[0].trim().toLowerCase();
+  if (e === 'svg' || m === 'image/svg+xml') return false;
+  return m.startsWith('image/') || KIND_BY_EXT[e] === 'image';
+}
+
 /* raw → the FileThumb shape.
    `has_content` defaults TRUE: a surface that doesn't track it (an Act attachment, a page
    block) still has real bytes behind its id, and a 404 degrades to the glyph via onError —

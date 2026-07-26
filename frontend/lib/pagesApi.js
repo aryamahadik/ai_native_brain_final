@@ -212,4 +212,14 @@ export async function tagPageToInitiatives(pid, iids) {
   return d;
 }
 
-export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage, tagPageToInitiatives };
+/* Link metadata for the BOOKMARK block: {ok, embed:{url,title,description,site,image}|null}.
+   The server fetch is SSRF-guarded + rate-limited; it degrades to embed:null rather than erroring,
+   so the caller should always be able to fall back to a plain `{url, title:url}` card. */
+export async function unfurlUrl(url) {
+  try {
+    const d = await call(`/api/pages/unfurl?url=${encodeURIComponent(url || '')}`);
+    return (d && d.embed) || null;
+  } catch { return null; }
+}
+
+export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage, tagPageToInitiatives, unfurlUrl };

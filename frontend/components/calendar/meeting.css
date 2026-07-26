@@ -351,6 +351,41 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-chat-input::placeholder { color: var(--text-3); }
 .mtg-overlay .mtg-chat-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
 
+/* ── in-call meeting details (right-docked; shares the chat panel's slot) ──── */
+.mtg-overlay .mtg-info {
+  width: 288px; flex: 0 0 288px; display: flex; flex-direction: column; min-height: 0;
+  background: var(--over); border-left: 1px solid var(--hairline); color: var(--text);
+}
+.mtg-overlay .mtg-info-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
+  padding: 0 6px 0 12px; min-height: 40px;
+  border-bottom: 1px solid var(--hairline); background: var(--fill);
+  color: var(--text-strong, var(--text)); font-weight: 620; font-size: var(--t-xs);
+  letter-spacing: .03em; text-transform: uppercase;
+}
+.mtg-overlay .mtg-info-body {
+  flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 16px;
+}
+.mtg-overlay .mtg-info-lbl {
+  font-size: var(--t-2xs); font-weight: 620; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-3); margin-bottom: 6px;
+}
+.mtg-overlay .mtg-info-desc {
+  margin: 0; font-size: var(--t-sm); line-height: 1.55; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.mtg-overlay .mtg-info-empty { margin: 0; font-size: var(--t-xs); color: var(--text-3); line-height: 1.5; }
+.mtg-overlay .mtg-info-files { display: flex; flex-direction: column; gap: 6px; }
+.mtg-overlay .mtg-info-file {
+  display: flex; align-items: center; gap: 7px; min-width: 0; text-decoration: none;
+  padding: 7px 9px; border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: var(--fill); color: var(--text); font-size: var(--t-xs);
+  transition: border-color var(--d1), background var(--d1);
+}
+.mtg-overlay .mtg-info-file:hover { border-color: var(--accent); background: var(--over); }
+.mtg-overlay .mtg-info-file-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-overlay .mtg-info-file-sz { flex: none; color: var(--text-3); font-size: var(--t-2xs); }
+
 /* ── control bar ──────────────────────────────────────────────────────────── */
 .mtg-overlay .mtg-ctlbar {
   flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -453,6 +488,7 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay--min .mtg-share-pill,
 .mtg-overlay--min .mtg-ctlbar,
 .mtg-overlay--min .mtg-chat,
+.mtg-overlay--min .mtg-info,
 .mtg-overlay--min .mtg-captions,
 .mtg-overlay--min .mtg-reactions,
 .mtg-overlay--min .mtg-banner { display: none; }
@@ -677,7 +713,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   .mtg-overlay .mtg-pre-side { width: auto; gap: 12px; overflow: visible; }
   .mtg-overlay .mtg-pre-side > :first-child { margin-top: 0; }
   .mtg-overlay .mtg-pre-side > :last-child { margin-bottom: 0; }
-  .mtg-overlay .mtg-chat { width: 244px; flex-basis: 244px; }
+  .mtg-overlay .mtg-chat,
+  .mtg-overlay .mtg-info { width: 244px; flex-basis: 244px; }
 }
 @container mtgbar (max-width: 560px) {
   .mtg-overlay .mtg-control { width: 42px; min-height: 38px; }
@@ -687,7 +724,8 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   .mtg-overlay:not(.mtg-overlay--min) .mtg-room { inset: 0 !important; left: 0 !important; top: 0 !important;
     width: 100% !important; height: 100% !important; border-radius: 0; border: 0; }
   .mtg-rz { display: none; }
-  .mtg-overlay .mtg-chat { position: absolute; inset: 44px 0 58px; width: auto; flex-basis: auto; z-index: 5; }
+  .mtg-overlay .mtg-chat,
+  .mtg-overlay .mtg-info { position: absolute; inset: 44px 0 58px; width: auto; flex-basis: auto; z-index: 5; }
   /* the green room goes edge-to-edge on a phone, like the call */
   .atmos-ui.mtg-overlay--pre { padding: 0; }
   .mtg-overlay .mtg-pre-shell { width: 100%; height: 100%; border-radius: 0; border: 0; }

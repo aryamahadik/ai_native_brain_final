@@ -35,8 +35,9 @@ export const updateChannel = (cid, fields) =>
 // DESTRUCTIVE, admin-only: removes the channel and every message in it, for everyone.
 export const deleteChannel = (cid) =>
   call(`/api/livechat/channels/${encodeURIComponent(cid)}`, { method: 'DELETE' });
-// "delete on my side" — drops the channel from MY sidebar only. Nothing is destroyed, everyone
-// else keeps it, and a new message in the channel brings it back. Any member may do this.
+// "delete for me" — drops the channel from MY sidebar AND clears MY copy of its messages (the
+// server records a per-user history watermark). Everyone else keeps theirs; a new post brings the
+// channel back for me, but EMPTY — only what was written after the delete. Any member may do this.
 export const hideChannel = (cid) =>
   call(`/api/livechat/channels/${encodeURIComponent(cid)}/hide`, { method: 'POST', body: {} });
 export const unhideChannel = (cid) =>
@@ -58,8 +59,8 @@ export const updateRoom = (rid, fields) =>
   call(`/api/livechat/rooms/${encodeURIComponent(rid)}`, { method: 'POST', body: fields }).then((d) => d.room);
 export const leaveRoom = (rid) =>
   call(`/api/livechat/rooms/${encodeURIComponent(rid)}/leave`, { method: 'POST', body: {} });
-// "delete on my side" — removes the conversation from MY list only. Membership and everyone
-// else's copy are untouched, and a new message brings it back.
+// "delete for me" — removes the conversation from MY list AND clears MY copy of its messages.
+// Membership and the other person's copy are untouched; a new message brings it back EMPTY.
 export const hideRoom = (rid) =>
   call(`/api/livechat/rooms/${encodeURIComponent(rid)}/hide`, { method: 'POST', body: {} });
 export const unhideRoom = (rid) =>

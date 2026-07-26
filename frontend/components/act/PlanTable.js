@@ -4,9 +4,10 @@
 //   • view="plan"  → the original build-plan editor (set hours / blocked-by / assignee, then Compute)
 // List/Table rows click through to the existing TaskDrawer via onOpen(id). The plan editor keeps its
 // live wiring (updateTask / setBlockedBy / schedule) unchanged.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from '@/lib/notify';
-import { Table, Select, Chip, TaskChip, Button, Icon } from '@/components/atmos-ui';
+import { Table, Select, Chip, TaskChip, Button, Icon, useAtmos, positionAnchored } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 import PeoplePicker from './PeoplePicker';
 import {
@@ -165,9 +166,67 @@ function ActTableView({ tasks, wfBy, workflows, onOpen }) {
 }
 
 // ---- PLAN EDITOR — the original build-plan grid (unchanged wiring) ------------------------------
+/* The plan table's assignee popover.
+
+   It used to be a `position:absolute` card inside the `<td>`. That is why it looked broken: the panel
+   is ~260px wide and the ranked list is tall, so inside a scrolling table cell it was CLIPPED by the
+   table's overflow, overlapped the rows underneath, and ran off the bottom of the pane with no way to
+   reach the last teammate. It also had no height cap.
+
+   This is the same contract every other overlay in the app uses (atmos-ui Menu): PORTAL to the
+   unzoomed body host, `position:fixed`, self-zoom to the density, and place it with `positionAnchored`
+   — which flips up/left near a viewport edge and clamps both axes. Portaling to `host` is required,
+   not cosmetic: a fixed+zoomed element rendered inside `.app{zoom:var(--zoom)}` is double-zoomed, so
+   the math would land it density× too far right. Re-anchors on scroll/resize so it stays glued to its
+   trigger while the board scrolls underneath. */
+function AssignPopover({ anchorEl, children }) {
+  const ref = useRef(null);
+  const { density, host } = useAtmos() || {};
+  const z = density || 1;
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !anchorEl) return undefined;
+    let frame = null;
+    const place = () => {
+      const rect = anchorEl.getBoundingClientRect?.();
+      if (!rect) return;
+      const { left, top } = positionAnchored(rect, node, { z, gap: 6 });
+      node.style.left = `${left}px`;
+      node.style.top = `${top}px`;
+    };
+    place();
+    const schedule = () => { if (frame) cancelAnimationFrame(frame); frame = requestAnimationFrame(place); };
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);      // capture → any scrolling ancestor
+    window.visualViewport?.addEventListener('resize', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule, true);
+      window.visualViewport?.removeEventListener('resize', schedule);
+    };
+  }, [anchorEl, z]);
+
+  const tree = (
+    <div ref={ref} className="card act-assign-pop"
+      style={{
+        position: 'fixed', left: -9999, top: -9999, zoom: z,
+        zIndex: 'var(--z-pop, calc(var(--z-modal) + 2))',
+        width: 292, padding: 10,
+        // never taller than the viewport — the list scrolls INSIDE instead of running off the pane
+        maxHeight: `calc((100vh - 24px) / ${z})`, overflowY: 'auto',
+      }}>
+      {children}
+    </div>
+  );
+  return host ? createPortal(tree, host) : tree;
+}
+
 function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
   const [pickFor, setPickFor] = useState(null);
   const [busy, setBusy] = useState(false);
+  const anchorRefs = useRef({});   // task id → its trigger element (the popover anchors to it)
   const top = tasks.filter((t) => !t.parent_id);
 
   // The assignee popover is an in-flow `.card`, not a Menu, so it has no scrim to click away on —
@@ -236,21 +295,30 @@ function PlanEditor({ iid, tasks, members, onChanged, onComputed }) {
                       options={sibs.filter((s) => !(t.blocked_by || []).includes(s.id)).map((s) => ({ value: s.id, label: `${s.task_ref} ${s.title.slice(0, 20)}` }))} />
                   </div>
                 </td>
-                <td style={{ position: 'relative' }}>
-                  <button type="button" className="row gap1 act-assign-btn" style={{ alignItems: 'center', background: 'none', border: 0, font: 'inherit', fontSize: 'var(--t-sm)', cursor: 'pointer', padding: 0 }}
+                <td>
+                  {/* A real control, not a bare <button>. It had no border, no padding and no hover,
+                      so the browser's default focus ring was the ONLY thing that ever outlined it —
+                      which is why it read as a broken input box after clicking. */}
+                  <button type="button" ref={(el) => { anchorRefs.current[t.id] = el; }}
+                    className={`act-assign-btn${pickFor === t.id ? ' is-open' : ''}`}
+                    aria-haspopup="listbox" aria-expanded={pickFor === t.id}
                     onClick={() => setPickFor(pickFor === t.id ? null : t.id)}>
-                    {t.assignee?.id ? <><ActAvatar person={t.assignee} size={20} /> <span>{t.assignee.name}</span></> : <span className="faint">Assign…</span>}
-                    <Icon name="chevDown" size={13} />
+                    {t.assignee?.id
+                      ? <><ActAvatar person={t.assignee} size={20} /><span className="act-assign-btn__n">{t.assignee.name}</span></>
+                      : <><span className="act-assign-btn__ph"><Icon name="user" size={12} /></span><span className="act-assign-btn__n faint">Assign…</span></>}
+                    <Icon name="chevDown" size={12} className="act-assign-btn__c" />
                   </button>
                   {pickFor === t.id && (
-                    <div className="card act-assign-pop" style={{ position: 'absolute', right: 0, top: '100%', marginTop: 6, zIndex: 20, width: 260, padding: 10 }}>
+                    <AssignPopover anchorEl={anchorRefs.current[t.id]}>
                       <PeoplePicker iid={iid} task={t} members={members} current={t.assignee?.id}
                         onPick={(cnd) => { setAssignee(t.id, cnd); setPickFor(null); }} />
-                      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
-                        <button type="button" className="faint" style={{ background: 'none', border: 0, font: 'inherit', fontSize: 'var(--t-xs)', cursor: 'pointer' }}
-                          onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Clear</button>
-                      </div>
-                    </div>
+                      {t.assignee?.id && (
+                        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8, borderTop: '1px solid var(--hairline)', paddingTop: 8 }}>
+                          <button type="button" className="act-assign-clear"
+                            onClick={() => { setAssignee(t.id, null); setPickFor(null); }}>Unassign</button>
+                        </div>
+                      )}
+                    </AssignPopover>
                   )}
                 </td>
               </tr>

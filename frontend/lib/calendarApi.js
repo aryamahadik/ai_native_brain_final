@@ -25,6 +25,23 @@ async function call(path, { method = 'GET', body = null } = {}) {
   return data;
 }
 
+// Upload one file attached while scheduling → the storage RECEIPT that rides on the event
+// ({id,name,mime,size_bytes}). Bytes live in the storage service (one blob store, not two); attendees
+// read them back through the event-scoped download route (see meetingsApi.eventAttachmentUrl).
+export async function uploadAttachment(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/storage/upload`, { method: 'POST', credentials: 'include', body: fd });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok || !data.id) throw new Error((data && (data.error || data.detail)) || `Could not upload “${file.name}”`);
+  return { id: data.id, name: file.name, mime: file.type || '', size_bytes: file.size || 0 };
+}
+
 export async function listEvents() {
   const data = await call('/api/calendar/events');
   return (data && data.events) || [];

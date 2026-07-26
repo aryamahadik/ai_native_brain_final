@@ -38,11 +38,21 @@ function Floating({ anchorEl, onClose, children }) {
       // a detached / not-yet-laid-out anchor reports an all-zero rect → don't pin the menu to (0,0); wait a frame
       if (a.width === 0 && a.height === 0 && a.top === 0 && a.left === 0) return;
       const m = ref.current.getBoundingClientRect();
+      const PAD = 8;
+      // Cap the panel to the ROOMIER side before placing it. Flipping alone is not enough: a menu taller
+      // than the gap it flipped into still ran off the screen edge. Capped, it scrolls inside itself, so
+      // `top` below can always be clamped to a fully-visible position.
+      const room = Math.max(window.innerHeight - a.bottom - PAD - 4, a.top - PAD - 4);
+      const fit = Math.max(160, Math.min(room, window.innerHeight - 2 * PAD));
+      const h = Math.min(m.height, fit);
       let top = a.bottom + 4;
-      if (top + m.height > window.innerHeight - 8) top = Math.max(8, a.top - m.height - 4);
+      if (top + h > window.innerHeight - PAD) top = Math.max(PAD, a.top - h - 4);
       let left = a.left;
-      if (left + m.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - m.width - 8);
-      setStyle({ position: 'fixed', top, left, opacity: 1, zIndex: 1000 });
+      if (left + m.width > window.innerWidth - PAD) left = Math.max(PAD, window.innerWidth - m.width - PAD);
+      // only constrain when it actually overflows — an unconditional overflow:auto would clip a menu's
+      // own absolutely-positioned children (submenus, native option lists) that fit perfectly today
+      const capped = m.height > fit ? { maxHeight: fit, overflowY: 'auto' } : null;
+      setStyle({ position: 'fixed', top, left, opacity: 1, zIndex: 1000, ...capped });
     };
     place();
     const raf = requestAnimationFrame(place);   // re-measure after paint (catches a late layout)
@@ -494,7 +504,8 @@ function ColMenu({ prop, props, onClose, onPatch, onSort, onHide, onInsert, onDu
     <div style={{ padding: '4px 9px 8px' }}>
       {prop.type === 'formula' ? (
         <>
-          <textarea className="input" style={{ width: '100%', fontFamily: 'var(--mono)', fontSize: 'var(--t-xs)' }} placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
+          {/* `pg-ta-sm` — same `.input` 32px-control trap as the AI boxes: rows={2} was rendering as one line */}
+          <textarea className="input pg-ta-sm" style={{ width: '100%', fontFamily: 'var(--mono)', fontSize: 'var(--t-xs)' }} placeholder='e.g.  {Price} * {Qty}   ·   if({Done}, "✓", "")' value={prop.formula || ''} onChange={(e) => onPatch({ formula: e.target.value })} rows={2} />
           <div className="faint" style={{ fontSize: 9, marginTop: 4 }}>Refs: {props.filter((p) => p.id !== prop.id).slice(0, 5).map((p) => `{${p.name}}`).join('  ')} · {FORMULA_FUNCS.slice(0, 6).join(', ')}…</div>
         </>
       ) : OPTION_TYPES.includes(prop.type) ? (
@@ -671,12 +682,10 @@ export default function PageDatabase({ block, onChange, locked = false }) {
   // options by name), and we commit ONCE against CURRENT state (blockRef) so a concurrent edit is never
   // clobbered. Row references are resolved via the ids captured BEFORE the request, so a row edited or
   // removed mid-flight is simply skipped.
-  const runGenerate = async (instruction, rawCount) => {
+  const runGenerate = async (instruction) => {
     if (locked || genBusy) return;
     const inst = String(instruction || '').trim();
     if (!inst) return;
-    // `rawCount` is only the fallback for a request that names no number — the instruction wins.
-    const n = Math.max(1, Math.min(MAX_AI_ROWS, Math.round(Number(rawCount) || 5)));
     setTool(null);        // close the instruction popup — the over-table loading animation takes over now
     setGenBusy(true);
     try {
@@ -699,8 +708,11 @@ export default function PageDatabase({ block, onChange, locked = false }) {
         for (const p of snapProps) { const t = cellText(p, snapProps, r); if (t) o[p.name] = String(t).slice(0, 200); }
         return o;
       });
+      // `count: 0` = the "you decide" sentinel — the server only forces a row count when the caller
+      // names one. How many rows the answer needs is part of the answer (5 or 200, from the research);
+      // an explicit number in the instruction still wins. MAX_AI_ROWS below is the safety ceiling.
       const res = await dbGenerateDiff({
-        instruction: inst, columns: payloadProps, count: n,
+        instruction: inst, columns: payloadProps, count: 0,
         mode: hasData ? 'edit' : 'generate', rows: payloadRows, row_count: filled.length,
       });
       const genRows = res.rows;
@@ -880,7 +892,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
           </div>
           <div style={{ position: 'relative' }}>
             <Button size="sm" variant="ghost" icon="spark" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
-            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu hasData={rows.length > 0} defaultCount={5} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
+            {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu hasData={rows.length > 0} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
           </div>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
         </div>
@@ -950,12 +962,11 @@ function RowModal({ row, props, titleProp, onClose, onSetCell, onAddOption }) {
 // which is this file's centralized outside-click + Escape "rule" every transient popup inherits. The card ALSO
 // carries its own document-mousedown + Escape dismissal (self-contained) — anchor-aware like Floating so
 // clicking the "Fill with AI" trigger toggles cleanly instead of closing-then-reopening. ──
-function GenAiMenu({ hasData = false, defaultCount = 5, onRun, onClose, anchorEl }) {
+function GenAiMenu({ hasData = false, onRun, onClose, anchorEl }) {
   const cardRef = useRef(null);
   const [instruction, setInstruction] = useState('');
-  const [count, setCount] = useState(defaultCount);
   const canRun = instruction.trim().length > 0;
-  const submit = () => { if (canRun) onRun(instruction.trim(), count); };
+  const submit = () => { if (canRun) onRun(instruction.trim()); };
   // outside-click → close + Escape → close, applied to this card directly. Excludes the trigger anchor so a
   // click on "Fill with AI" is a clean toggle (a close-then-reopen flicker otherwise).
   useEffect(() => {
@@ -974,31 +985,27 @@ function GenAiMenu({ hasData = false, defaultCount = 5, onRun, onClose, anchorEl
     ? "Change the table — e.g. “add a column for founding year” or “add 3 more rows”…"
     : "Describe the table — e.g. “top 5 SaaS CRMs with price and rating”…";
   return (
-    <div ref={cardRef} style={{ width: 316, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div ref={cardRef} style={{ width: 352, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="row gap1" style={{ alignItems: 'center' }}>
         <Icon name="spark" size={13} />
         <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{title}</span>
       </div>
-      <textarea className="input" rows={3} autoFocus placeholder={placeholder} value={instruction}
+      {/* `.pg-ai-ta` (pages.css) undoes `.input`'s 32px control height — a rows={3} textarea was
+          rendering as ONE line with no vertical padding. */}
+      <textarea className="input pg-ai-ta" rows={3} autoFocus placeholder={placeholder} value={instruction}
         onChange={(e) => setInstruction(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
-        style={{ width: '100%', resize: 'vertical', fontSize: 'var(--t-sm)', borderRadius: 'var(--r-sm)' }} />
-      <div className="row gap2 between" style={{ alignItems: 'center' }}>
-        <label htmlFor="db-gen-rows" className="faint" style={{ fontSize: 'var(--t-xs)' }}>Rows</label>
-        <input id="db-gen-rows" className="input" type="number" min={1} max={50} value={count}
-          onChange={(e) => setCount(Math.max(1, Math.min(50, Math.round(Number(e.target.value) || 1))))}
-          style={{ width: 66, height: 28, borderRadius: 'var(--r-sm)' }} />
-      </div>
-      {/* the request itself sets the row count ("top 10 …" → 10) — this box only covers a request that
-          names no number, so it must not read like a hard cap. */}
+        style={{ width: '100%' }} />
+      {/* NO row-count control: how many rows the answer needs is part of the ANSWER. A number in the
+          request still wins ("top 10 …" → 10); otherwise the AI decides from what it found. */}
       <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: -2, lineHeight: 1.45 }}>
         {hasData
-          ? 'Used only if your request names no number. Untouched cells are kept.'
-          : 'Used only if your request names no number — “top 10 …” returns 10.'}
+          ? 'The AI decides how many rows to add — say a number (“add 3 rows”) to fix it. Untouched cells are kept.'
+          : 'The AI decides how many rows the answer needs — say a number (“top 10 …”) to fix it.'}
       </div>
       <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button size="sm" variant="primary" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>
+        <Button size="sm" variant="accent" className="pg-ai-cta" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>
       </div>
     </div>
   );

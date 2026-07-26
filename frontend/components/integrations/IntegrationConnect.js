@@ -10,6 +10,8 @@ import {
   connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
 } from '@/lib/integrationsApi';
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
+import { ProductBanner, isProductBannerId } from '@/lib/productBanners';
+import { resolveSlug } from '@/lib/integrationLogos';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 import {
   Button, IconButton, Chip, Select, BrandLogo, StatusPill, Modal,
@@ -19,6 +21,29 @@ import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 
 const fmt = (n) => (n == null ? '' : n.toLocaleString());
 const initials = (name) => (name || '?').slice(0, 2).toUpperCase();
+
+/* ProductMark — a product's identity tile in the Products tab. It used to be a flat colour swatch with
+   two letters ("WH" for Whoop), which reads as a placeholder rather than the product. Now, in order:
+     1. the product's OWN banner art, if the owner picked one (original in-house art, deterministic);
+     2. a bundled brand logo when the product name matches one of the 18 known marks;
+     3. the coloured initials — unchanged last resort, so a product with neither still renders.
+   Note we do NOT ship third-party trademarks that aren't already bundled: a product named after an
+   external brand with no mark in lib/integrationLogos falls through to (1) or (3). */
+function ProductMark({ product, size = 30 }) {
+  const banner = (product && product.banner) || '';
+  const box = { width: size, height: size, borderRadius: 'var(--r-lg)', overflow: 'hidden', flex: 'none' };
+  if (banner && isProductBannerId(banner)) {
+    return <span className="ig-pa__sw" style={{ ...box, background: 'transparent', padding: 0 }} aria-hidden="true">
+      <ProductBanner id={banner} width={size} height={size} />
+    </span>;
+  }
+  if (resolveSlug(product && product.name)) {
+    return <span className="ig-pa__sw" style={{ ...box, background: 'var(--fill)' }} aria-hidden="true">
+      <BrandLogo name={product.name} size={Math.round(size * 0.62)} />
+    </span>;
+  }
+  return <span className="ig-pa__sw" style={{ background: product && product.color }}>{initials(product && product.name)}</span>;
+}
 const titleCase = (s) => (s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 // relative time for "last sync / last test" — small, dependency-free.
@@ -363,10 +388,6 @@ function ProductAccessTab({ slug, integrationName, toast }) {
           <Button variant="accent" size="sm" icon="plus" onClick={() => setModal(true)}>Add product</Button>
         </div>
       </div>
-      <p className="faint" style={{ fontSize: 'var(--t-sm)', maxWidth: 560, lineHeight: 1.6, marginBottom: 14 }}>
-        The products {integrationName} feeds. Enable a product and its investigations pull from {integrationName}; disable to pause it, or remove it from this integration.
-      </p>
-
       {/* Added list — each product: enable/disable toggle + delete ─────────────── */}
       {!products ? (
         <div className="col gap2">{[...Array(2)].map((_, i) => <Skeleton key={i} height={56} />)}</div>
@@ -380,7 +401,7 @@ function ProductAccessTab({ slug, integrationName, toast }) {
             const on = statusOf(p) === 'enabled';
             return (
               <div key={p.id} className={`ig-pa${on ? '' : ' ig-pa--off'}`}>
-                <span className="ig-pa__sw" style={{ background: p.color }}>{initials(p.name)}</span>
+                <ProductMark product={p} />
                 <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
                   <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{p.name}</span>
                   <span className="faint" style={{ fontSize: 'var(--t-micro)' }}>{on ? `${integrationName} feeds this product` : `Disabled — ${integrationName} paused`}</span>
@@ -445,7 +466,7 @@ function AddProductModal({ products, integrationName, isAdded, onAdd, onCreate, 
         return (
           <div key={p.id} className="ig-prow" style={addedAlready ? { opacity: 0.5 } : undefined} role="button" tabIndex={addedAlready ? -1 : 0}
                onClick={() => { if (!addedAlready) onAdd(p); }} onKeyDown={onKey(() => { if (!addedAlready) onAdd(p); })}>
-            <span className="ig-pa__sw" style={{ background: p.color }}>{initials(p.name)}</span>
+            <ProductMark product={p} />
             <div className="col gap1" style={{ flex: 1, minWidth: 0 }}>
               <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{p.name}</span>
               <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>{p.area || 'No area'}</span>
@@ -687,7 +708,8 @@ function Detail({ slug, onBack, toast, connectedCount, initialTab, onTabChange }
             <div className="row gap3" style={{ alignItems: 'center' }}>
               <Logo slug={detail.slug} name={detail.name} lg />
               <span className="dhead__name">{detail.name}</span>
-              <StatusPill tone={connected ? 'ok' : 'off'}><span className={`dot ${connected ? 'dot--success' : ''}`} />{connected ? 'Healthy' : 'Not connected'}</StatusPill>
+              {/* no leading status dot — the pill's own tone carries the state (views.css `.status-pill--ok`) */}
+              <StatusPill tone={connected ? 'ok' : 'off'}>{connected ? 'Healthy' : 'Not connected'}</StatusPill>
             </div>
             <div className="dhead__meta">
               {detail.api_base_url && <span className="mono faint" style={{ fontSize: 'var(--t-xs)' }}>{detail.api_base_url}</span>}

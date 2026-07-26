@@ -1396,11 +1396,28 @@ def register(app):
         """Every Act task assigned to the CURRENT user across ALL initiatives in the workspace —
         powers the top-level "My tasks" queue. Read-only aggregate, workspace-scoped via the active-db
         contextvar (like Triage). Each task is enriched with its initiative {id,name,stage,human_id};
-        the response also carries the distinct initiatives (first-seen order) and the caller identity."""
+        the response also carries the distinct initiatives (first-seen order) and the caller identity.
+
+        Each row also carries its RESOLVED governing workflow (`workflow_id` healed through a tag swap,
+        `workflow_key` = the globally-unique `<iid>::<wid>`, `workflow_bind` = the swap key). Workflow ids
+        are NOT globally unique — products/store makes eng/design/content/bug shared official ids — so a
+        cross-initiative board keyed on the raw id silently collapses two products' `design` boards into
+        one. The board must key on `workflow_key`/`workflow_bind`, never on `workflow_id`."""
         me = _me()
         uid = (me.get("id") or me.get("user_id") or "").strip()
         my_email = (me.get("email") or "").strip().lower()
         ini_cache = {}
+        board_cache = {}
+
+        def _board(iid):
+            """(all_workflows, active_board) for an initiative, memoised per request — resolve_board costs
+            an initiatives read + a product read, and a 20-initiative queue would otherwise pay it 20×."""
+            if iid not in board_cache:
+                try:
+                    board_cache[iid] = workflow_resolve.resolve_board(iid)
+                except Exception:                                  # noqa: BLE001 — never fail the queue
+                    board_cache[iid] = ([], [])
+            return board_cache[iid]
 
         def _ini(iid):
             """The initiative behind a task, or None when it no longer exists (an ORPHANED task —
@@ -1442,18 +1459,36 @@ def register(app):
                 continue   # orphaned task — its initiative is gone; never show it
             row = dict(t)
             row["_initiative"] = info
+            iid = t.get("initiative_id") or ""
+            all_wfs, board = _board(iid)
+            if board:
+                wid = workflow_resolve.task_workflow_id(t, board, all_wfs)
+                w = workflow_resolve.workflow_by_id(board, wid) or {}
+                row["workflow_id"] = wid
+                row["workflow_key"] = "%s::%s" % (iid, wid)
+                row["workflow_bind"] = workflow_resolve._bindkey(w) if w else (t.get("flow") or "tech")
             mine.append(row)
 
         inis, seen = [], set()
+        wf_out, wf_seen = [], set()
         for t in mine:
             iid = t.get("initiative_id") or ""
             if iid and iid not in seen:
                 seen.add(iid)
                 inis.append(_ini(iid))
+                # id-NAMESPACE every workflow so two products' shared official ids can never collide
+                # in the frontend's flat id→workflow map.
+                for w in _board(iid)[1]:
+                    key = "%s::%s" % (iid, w.get("id"))
+                    if key in wf_seen:
+                        continue
+                    wf_seen.add(key)
+                    wf_out.append({**w, "id": key, "real_id": w.get("id"), "initiative_id": iid,
+                                   "bind": workflow_resolve._bindkey(w)})
         return {"ok": True,
                 "me": {"id": uid, "name": me.get("name") or "", "email": me.get("email") or "",
                        "avatar": me.get("avatar") or ""},
-                "tasks": mine, "initiatives": inis}
+                "tasks": mine, "initiatives": inis, "workflows": wf_out}
 
     # ── cockpit + lifecycle ──────────────────────────────────────────────────────
     # ── STATIC /api/act/* ROUTES MUST BE DECLARED BEFORE /api/act/{iid} ──────────────────────────

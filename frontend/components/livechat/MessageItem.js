@@ -261,6 +261,13 @@ export default function MessageItem({
                   : <span style={{ fontSize: 64, lineHeight: 1 }}>{msg.sticker.char || stickerChar(msg.sticker.id)}</span>}
               </div>
             )}
+            {/* LEGACY rows only: stickers sent before the server had a sticker-shaped normalizer
+                were stored with `sticker: null` and an empty body, so they rendered as a blank
+                bubble. The id was never persisted either, so nothing can be recovered — say what
+                the message was instead of showing an empty row. */}
+            {msg.kind === 'sticker' && !msg.sticker && (
+              <div className="faint" style={{ fontSize: 'var(--t-sm)', fontStyle: 'italic' }}>Sticker unavailable</div>
+            )}
 
             {/* attachments */}
             {(msg.attachments || []).length > 0 && (

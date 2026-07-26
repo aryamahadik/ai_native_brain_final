@@ -69,6 +69,10 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
      otherwise upsert a hidden channel straight back into my sidebar. `channel_new` — which the
      server sends on the un-hide/resurrect paths — is the signal to forget the id again. */
   const hiddenChanRef = useRef(new Set());
+  /* Same guard for ROOMS. `room_update` (a group rename from the details rail, an add_member) is
+     broadcast to every member and would otherwise upsert a conversation I just deleted straight
+     back into my sidebar. `room_new` — the server's resurrect/un-hide signal — forgets the id. */
+  const hiddenRoomRef = useRef(new Set());
   const e2eePlainRef = useRef({});                 // local cache of my own outgoing plaintext (mid -> text)
 
   const me = boot?.me?.id;
@@ -212,11 +216,20 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     offs.push(s.on('category_new', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_update', (m) => setBoot((b) => b ? { ...b, categories: upsert(b.categories, m.category) } : b)));
     offs.push(s.on('category_delete', (m) => setBoot((b) => b ? { ...b, categories: (b.categories || []).filter((c) => c.id !== m.id) } : b)));
-    offs.push(s.on('room_new', (m) => setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b)));
-    offs.push(s.on('room_update', (m) => { setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b); syncViewRoom(m.room); }));
+    offs.push(s.on('room_new', (m) => {
+      if (m.room && m.room.id) hiddenRoomRef.current.delete(m.room.id);
+      setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b);
+    }));
+    offs.push(s.on('room_update', (m) => {
+      // a rename / member change is broadcast to everyone — it must not drag a conversation I
+      // deleted back in
+      if (m.room && hiddenRoomRef.current.has(m.room.id)) return;
+      setBoot((b) => b ? { ...b, rooms: upsert(b.rooms, m.room) } : b); syncViewRoom(m.room);
+    }));
     // I deleted this conversation on another device — drop it here too (and its stale unread,
     // which the shell's nav badge sums). room_new (above) is the matching un-hide.
     offs.push(s.on('room_hidden', (m) => {
+      hiddenRoomRef.current.add(m.id);
       setBoot((b) => b ? { ...b, rooms: (b.rooms || []).filter((r) => r.id !== m.id) } : b);
       setUnread((u) => { const n = { ...u }; delete n[`room:${m.id}`]; return n; });
       setPreviews((p) => { const n = { ...p }; delete n[`room:${m.id}`]; return n; });
@@ -530,10 +543,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     setBoot((b) => (b ? { ...b, channels: upsert(b.channels, ch) } : b));
     syncViewChannel(ch);
   }, []);
-  /* "Remove from my sidebar" for a CHANNEL — the per-user hide, not the admin's destructive
-     delete. Mirrors onHideRoom below: drop the row plus its orphaned unread/preview (the effect
-     above SUMS unread into the shell's nav badge, so a stale entry would keep it lit with
-     nothing to click) and step off the view if we were reading it. */
+  /* "Delete for me" on a CHANNEL — the per-user delete, not the admin's destructive one. The
+     server clears MY copy of the history (a per-user watermark) and leaves everyone else's
+     untouched. Mirrors onHideRoom below: drop the row plus its orphaned unread/preview (the
+     effect above SUMS unread into the shell's nav badge, so a stale entry would keep it lit with
+     nothing to click), and step off the view if we were reading it. */
   const onHideChannel = useCallback(async (cid) => {
     try {
       await api.hideChannel(cid);
@@ -543,11 +557,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       setUnread((u) => { const n = { ...u }; delete n[key]; return n; });
       setPreviews((p) => { const n = { ...p }; delete n[key]; return n; });
       if (viewRef.current && viewRef.current.kind === 'channel' && viewRef.current.id === cid) {
+        setMessages([]);   // the thread we were reading is gone for us — never leave it on screen
         const next = (boot?.channels || []).find((c) => c.id !== cid);
         if (next) openChannel(next); else setView(null);
       }
-      toast('Channel removed from your sidebar', { type: 'success' });
-    } catch (e) { toast(e.message || 'Could not remove the channel', { type: 'error' }); }
+      toast('Deleted for you', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not delete the channel', { type: 'error' }); }
   }, [boot, openChannel]);
   const onRoomUpdated = useCallback((room) => {
     if (!room) return;
@@ -563,12 +578,13 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       toast('You left the group', { type: 'success' });
     } catch (e) { toast(e.message || 'Could not leave', { type: 'error' }); }
   }, [boot, openChannel]);
-  /* "Delete conversation" — hides it for ME only (the other side keeps theirs, and a new message
-     brings it back). Deliberately not onLeaveRoom: leaving rewrites the shared member list and
-     destroys the room for everyone once it empties. */
+  /* "Delete for me" on a DM/group — my row AND my copy of the history go; the other side keeps
+     theirs, and a new message reopens it EMPTY. Deliberately not onLeaveRoom: leaving rewrites
+     the shared member list and destroys the room for everyone once it empties. */
   const onHideRoom = useCallback(async (rid) => {
     try {
       await api.hideRoom(rid);
+      hiddenRoomRef.current.add(rid);
       setBoot((b) => (b ? { ...b, rooms: (b.rooms || []).filter((r) => r.id !== rid) } : b));
       // drop the orphaned per-conversation state — the effect above SUMS `unread` into the
       // shell's "Live chat" nav badge, so a stale entry for a row that no longer renders would
@@ -577,11 +593,12 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       setUnread((u) => { const n = { ...u }; delete n[key]; return n; });
       setPreviews((p) => { const n = { ...p }; delete n[key]; return n; });
       if (viewRef.current && viewRef.current.kind === 'room' && viewRef.current.id === rid) {
+        setMessages([]);   // the thread we were reading is gone for us — never leave it on screen
         const first = (boot?.channels || [])[0];
         if (first) openChannel(first); else setView(null);
       }
-      toast('Conversation removed from your list', { type: 'success' });
-    } catch (e) { toast(e.message || 'Could not remove the conversation', { type: 'error' }); }
+      toast('Deleted for you', { type: 'success' });
+    } catch (e) { toast(e.message || 'Could not delete the conversation', { type: 'error' }); }
   }, [boot, openChannel]);
 
   // Click an avatar / author → open that user's profile card (resolves the snapshot from the roster).
@@ -607,6 +624,9 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
   const onForward = useCallback(async ({ people, channels: chans }, message) => {
     setModal(null);
+    // an E2EE message is ciphertext only this DM's devices can read — re-sending it anywhere else
+    // would deliver unreadable text (and the server refuses to seed it into a group)
+    if (message.e2ee) { toast('Encrypted messages can’t be forwarded', { type: 'warning' }); return; }
     const payload = { content: message.content || '', kind: message.kind || 'text', gif: message.gif, sticker: message.sticker, attachments: message.attachments || [] };
     try {
       for (const cid of (chans || [])) { await api.sendMessage({ scope: 'channel', parent_id: cid, ...payload }); }
@@ -615,8 +635,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         await api.sendMessage({ scope: 'room', parent_id: room.id, ...payload });
         setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) }));
       } else if ((people || []).length >= 2) {
+        // createGroup answers 200 with {ok:false, error} on a refusal — an unchecked result meant
+        // a failed group forward still toasted "Forwarded"
         const res = await api.createGroup(people, '', message.id);
-        if (res.room) setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) }));
+        if (!res || !res.ok || !res.room) throw new Error((res && res.error) || 'Could not forward to the group');
+        setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) }));
       }
       toast('Forwarded', { type: 'success' });
       refreshPreviews();
@@ -671,6 +694,10 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
           onDelete={onDelete} onPin={onPin} onForward={(msg) => setModal({ kind: 'forward', msg })}
           onLoadMore={onLoadMore} onOpenImage={setLightbox} onOpenProfile={onOpenProfile}
           onToggleRail={() => setRailOpen((o) => !o)} railOpen={railOpen} onJumpTo={onJumpTo}
+          /* the header ⋯ delete — the SAME per-user handlers the sidebar row menu uses, so the
+             two entry points can never diverge in what they actually do */
+          onDeleteConversation={(v) => (v.kind === 'room' ? onHideRoom(v.id) : onHideChannel(v.id))}
+          onDeleteChannelForEveryone={onDeleteChannel}
           rail={(railOpen || railLeaving) ? (
             <DetailsRail view={view} rosterMap={rosterMap} presence={presence} me={me} isAdmin={isAdmin}
               leaving={railLeaving}

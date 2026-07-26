@@ -57,6 +57,23 @@ export async function getStorageItem(id) {
   return (r && r.ok) ? r.item : null;
 }
 
+// Status-preserving detail read. `getStorageItem` collapses a 401/403/404 into null, which is why a
+// deep-link to a file the caller can't see (or that was deleted) opened nothing at all, silently.
+// {item, ok, status} — the caller can say WHY instead of showing a stale row.
+export async function getStorageItemResult(id) {
+  const r = await jx(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}`);
+  return { ok: !!(r && r.ok && r.item), status: r ? r.status : 0, item: (r && r.item) || null };
+}
+
+// Is the server-side office→PDF conversion available for this item? Resolves true/false, never throws.
+// Deliberately a GET on a tiny JSON route: FastAPI's APIRoute does NOT serve HEAD for a @app.get
+// route (it registers only the declared methods), so the old `fetch(preview, {method:'HEAD'})` probe
+// got a 405 and reported EVERY office document as un-previewable.
+export async function officePreviewReady(id) {
+  const r = await j(`${API_BASE}/api/storage/item/${encodeURIComponent(id)}/preview/status`);
+  return !!(r && r.ready);
+}
+
 // Upload a real file (multipart) — the bytes are stored (capped) so it can be viewed + downloaded.
 export async function uploadFile(file, folderId = '') {
   try {

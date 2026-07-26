@@ -299,6 +299,14 @@
 .stg-inspector__glyph{ display:flex; align-items:center; justify-content:center; padding:10px 0 16px; }
 /* the file inspector hero is a REAL-content thumbnail (FileThumb) in a fixed frame */
 .stg-inspector__glyph--file .fthumb{ width:min(100%,230px); height:150px; border-radius:var(--r); }
+/* CONTAIN for a PHOTO, not the grid tile's cover: the hero is the one place you look to identify the
+   file, and a 230x150 centre-crop of a portrait photo or a tall screenshot shows a meaningless middle
+   band. The letterbox sits on the surface fill, never white, so it reads the same in dark and light.
+   A rendered DOCUMENT page (.fthumb__img--pdf) deliberately keeps cover + top alignment: contained,
+   a whole A4 page at 150px tall is unreadable, whereas its top edge carries the title. */
+.stg-inspector__glyph--file .fthumb__img:not(.fthumb__img--pdf){
+  object-fit:contain; background:var(--fill-2);
+}
 .stg-inspector__name{ margin-bottom:12px; }
 .stg-inspector__name h3{
   margin:0; font-size:var(--t-subtitle); font-weight:500; letter-spacing:-.01em;

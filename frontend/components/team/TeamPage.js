@@ -2,12 +2,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import teamApi from '@/lib/teamApi';
 import workspaceApi from '@/lib/workspaceApi';
-import { confirmDialog } from '@/lib/notify';
+import { confirmDialog, toast } from '@/lib/notify';
 import UserAvatar from '@/components/UserAvatar';
 import StatusDot from '@/components/StatusDot';
 import {
-  Button, IconButton, Chip, Select, Switch, Icon, Field, KPIs, PillFlag, Search,
-  MergedList, EmptyState, Thinking, Tabs, Modal,
+  Button, IconButton, Chip, Select, Switch, Icon, Field, PillFlag,
+  MergedList, EmptyState, Thinking, SegmentedControl, Modal,
 } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import MemberPermissions from '@/components/iam/MemberPermissions';
@@ -21,31 +21,6 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-// Calm seat-budget meter. UNUSED since the plan card was removed (2026-07-21) — kept because it
-// is the only seat-visualisation component and the Settings-embedded Team may want it back.
-function SeatMeter({ used, limit }) {
-  if (limit == null) {
-    return <Chip mono accent><Icon name="bolt" size={12} /> Unlimited seats</Chip>;
-  }
-  const over = Math.max(0, used - limit);
-  if (limit <= 12) {
-    const pips = [];
-    for (let i = 0; i < limit; i++) {
-      pips.push(<span key={i} className="ladder__seg ladder__seg--done" />);
-    }
-    for (let i = 0; i < over; i++) {
-      pips.push(<span key={`o${i}`} className="ladder__seg" style={{ background: 'var(--danger)' }} />);
-    }
-    return <div className="ladder" aria-hidden="true">{pips}</div>;
-  }
-  const pct = Math.min(100, Math.round((used / limit) * 100));
-  return (
-    <div className="bar" aria-hidden="true" style={{ width: 140 }}>
-      <div className="bar__fill" style={{ width: `${pct}%` }} />
-    </div>
-  );
-}
-
 // `can` FAILS CLOSED (mirrors app/page.js: "ONE gate threaded into every section; never fail open").
 // It decides read-only vs manage, so a call site that forgets to pass it must degrade to the safe
 // read-only roster, never to management controls. The owner is unaffected — `isOwner` is server-derived.
@@ -53,13 +28,15 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('members');
   const [permMember, setPermMember] = useState(null);   // { uid, name } for the per-user permission modal
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [busyUser, setBusyUser] = useState(null);
   const [copied, setCopied] = useState(false);
   const [showInvite, setShowInvite] = useState(false); // consolidated invite modal
+  // The invite dialog is ONE panel with two methods, never both at once — the old side-by-side
+  // layout showed two half-forms with two seat pickers and two competing CTAs.
+  const [inviteMode, setInviteMode] = useState('email'); // 'email' | 'code'
   // invite-by-email + seat config
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteSeat, setInviteSeat] = useState('chat');
@@ -68,11 +45,13 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const [inviteErr, setInviteErr] = useState(false);
   const [devInviteLink, setDevInviteLink] = useState('');
   const [seatBusy, setSeatBusy] = useState(null);
-  // invite-LINK (code) saved config: seat for code-joiners (permissions default to basic; the owner
-  // then tailors each person from the Team list)
+  // invite-CODE saved config: seat for code-joiners (permissions default to basic; the owner
+  // then tailors each person from the Team list). One busy flag PER action — they used to share
+  // one, so flipping Super invite made Save read "Saving…" and disabled Regenerate.
   const [codeSeat, setCodeSeat] = useState('chat');
-  const [codeBusy, setCodeBusy] = useState(false);
-  const [codeSaved, setCodeSaved] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [openBusy, setOpenBusy] = useState(false);
   const emailRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -95,10 +74,18 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   // seat budget, invites, the per-row seat / permissions / remove controls) is hidden, not disabled.
   const readOnly = !canManageTeam;
 
-  function focusInvite() {
-    setTab('members');
+  function openInvite() {
+    setInviteMode('email');
     setShowInvite(true);
     requestAnimationFrame(() => { emailRef.current?.focus(); });
+  }
+  // Closing must CLEAR the transient result state — otherwise re-opening the dialog still shows
+  // the previous "Invitation sent to …" line (and its dev link) as if it had just happened.
+  // The code seat rewinds to the SAVED value too, so an unsaved pick can't linger as a phantom.
+  function closeInvite() {
+    setShowInvite(false);
+    setInviteMsg(''); setInviteErr(false); setDevInviteLink(''); setInviteEmail('');
+    setCodeSeat(data?.default_seat || 'chat');
   }
   async function removeMember(userId, name) {
     if (!(await confirmDialog(`${name} will lose access to this workspace until invited again.`, { title: `Remove ${name}?`, confirmLabel: 'Remove', danger: true }))) return;
@@ -108,7 +95,11 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
     finally { setBusyUser(null); }
   }
   function copyInvite() {
-    try { navigator.clipboard.writeText(data.invite_code); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* ignore */ }
+    try {
+      navigator.clipboard.writeText(data.invite_code);
+      setCopied(true); setTimeout(() => setCopied(false), 1600);
+      toast('Invite code copied');
+    } catch { /* ignore */ }
   }
   async function sendInvite(e) {
     e?.preventDefault?.();
@@ -128,26 +119,26 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
     try { setData(await teamApi.revokeInvite(id)); } catch (err) { setError(err.message); }
   }
   async function saveJoinDefaults() {
-    setCodeBusy(true);
+    setSaveBusy(true);
     try {
       setData(await teamApi.setJoinDefault(codeSeat, ''));
-      setCodeSaved(true); setTimeout(() => setCodeSaved(false), 2000);
+      toast('Invite code settings saved');
     } catch (err) { setError(err.message); }
-    finally { setCodeBusy(false); }
+    finally { setSaveBusy(false); }
   }
   async function regenerateCode() {
     if (!data?.workspace?.id) return;
     if (!(await confirmDialog('The current code will stop working for anyone who hasn’t joined yet.', { title: 'Generate a new invite code?', confirmLabel: 'Regenerate', danger: false }))) return;
-    setCodeBusy(true);
-    try { await workspaceApi.regenerateInvite(data.workspace.id); setData(await teamApi.get()); }
+    setRegenBusy(true);
+    try { await workspaceApi.regenerateInvite(data.workspace.id); setData(await teamApi.get()); toast('New invite code generated'); }
     catch (err) { setError(err.message); }
-    finally { setCodeBusy(false); }
+    finally { setRegenBusy(false); }
   }
   async function toggleOpenInvite(on) {
-    setCodeBusy(true);
+    setOpenBusy(true);
     try { setData(await teamApi.setOpenInvite(on)); }
     catch (err) { setError(err.message); }
-    finally { setCodeBusy(false); }
+    finally { setOpenBusy(false); }
   }
   async function changeSeat(userId, seat) {
     setSeatBusy(userId);
@@ -288,7 +279,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
           <Button icon="arrowR" onClick={upgrade}>Upgrade to add seats</Button>
         )}
         {canInvite && !membersLocked && (
-          <Button icon="link" onClick={focusInvite}>Invite member</Button>
+          <Button icon="mail" onClick={openInvite}>Invite member</Button>
         )}
       </div>
     </div>
@@ -349,7 +340,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
             renders nothing at all (and with no head, `.block > .block__head`'s top rule goes too). */}
         {embedded && canInvite && !membersLocked && (
           <div className="block__head row gap2" style={{ alignItems: 'center', justifyContent: 'flex-end' }}>
-            <Button variant="accent" pill size="sm" icon="plus" onClick={() => setShowInvite(true)}>
+            <Button variant="accent" pill size="sm" icon="plus" onClick={openInvite}>
               Invite member
             </Button>
           </div>
@@ -472,7 +463,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         <span className="eyebrow">Pending invitations</span>
         <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{pendingCount}</span>
         {canInvite && !membersLocked && (
-          <Button variant="accent" pill size="sm" icon="plus" onClick={() => setShowInvite(true)} style={{ marginLeft: 'auto' }}>
+          <Button variant="accent" pill size="sm" icon="plus" onClick={openInvite} style={{ marginLeft: 'auto' }}>
             Invite member
           </Button>
         )}
@@ -504,115 +495,163 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   // The members tab shows either the roster or, when the 'Pending invites' filter is picked, the invites view.
   const membersTabBody = filter === 'pending' ? pendingBody : membersBody;
 
-  // ── Consolidated invite modal — email · link · super invite ──
+  // ── Invite dialog — ONE panel, two METHODS, one CTA ──────────────────────────────────────────
+  // It used to be two half-forms side by side (email | code) each with its own seat dropdown and
+  // its own accent button, plus a third section underneath — three competing actions in one
+  // dialog. Now the method is a switch, so only one form, one seat picker and one primary action
+  // are ever on screen, and the code's own settings (default seat, Super invite) live WITH the code.
   const inviteModalNode = (canInvite && !membersLocked) ? (() => {
+    const hasCode = !!data.invite_code;                       // null for non-managers → email only
+    const mode = hasCode ? inviteMode : 'email';
     const dirty = codeSeat !== (data.default_seat || 'chat');
+    // seat_types ships a `desc`; the offline fallback (seatTypes above) doesn't, so restate it here.
+    const seatDesc = (s) => s.desc || (s.key === 'power' ? 'Data & dashboards, no AI chat' : 'Full AI chat + investigations');
+    // Seat as radio CARDS (the app-wide `.choice--radio`), not a dropdown: there are exactly two
+    // options and the thing that separates them IS the description — which a <Select> could only
+    // show one of at a time, so it used to hang detached under the row as an unattributed line.
+    const seatPicker = (name, value, onPick) => (
+      <div className="tm-inv__seats">
+        {seatTypes.map((s) => (
+          <label key={s.key} className="choice choice--radio">
+            <input type="radio" name={name} value={s.key} checked={value === s.key} onChange={() => onPick(s.key)} />
+            <span className="choice__i"><Icon name={s.key === 'power' ? 'layers' : 'spark'} size={16} /></span>
+            <span className="choice__b">
+              <span className="choice__t">{s.label}</span>
+              <span className="choice__d">{seatDesc(s)}</span>
+            </span>
+            <span className="choice__rb" />
+          </label>
+        ))}
+      </div>
+    );
+    const footer = mode === 'code' ? (
+      <>
+        <Button variant="ghost" pill onClick={closeInvite}>Done</Button>
+        <Button variant="accent" pill icon="check" disabled={!dirty || saveBusy} onClick={saveJoinDefaults}>
+          {saveBusy ? 'Saving…' : 'Save changes'}
+        </Button>
+      </>
+    ) : (
+      <>
+        <Button variant="ghost" pill onClick={closeInvite}>Cancel</Button>
+        {/* `form=` keeps this a real submit for the form below even though it renders in
+            `.modal__foot`, so Enter in the email field still sends the invitation. */}
+        <Button type="submit" form="tm-inv-email" variant="accent" pill icon="mail"
+                disabled={inviteBusy || !inviteEmail.trim()}>
+          {inviteBusy ? 'Sending…' : 'Send invite'}
+        </Button>
+      </>
+    );
     return (
       <Modal
         open={showInvite}
-        onClose={() => setShowInvite(false)}
+        onClose={closeInvite}
         eyebrow="TEAM"
         title="Invite members"
-        width={880}
+        className="modal--tm-invite"
+        footer={footer}
       >
-        <div className="tm-invite">
-          {/* Email + invite-link side by side — two ways in, one glance. Super invite spans below. */}
-          <div className="tm-invite__cols">
-          {/* ── Invite by email ── */}
-          <section className="tm-invite__sec">
-            <div className="tm-invite__sec-head">
-              <span className="tm-invite__sec-ico"><Icon name="mail" size={15} /></span>
-              <div className="col gap1">
-                <div className="tm-invite__sec-title">Invite by email</div>
-                <div className="tm-invite__sec-sub">Send a personal invitation straight to someone&rsquo;s inbox.</div>
-              </div>
-            </div>
-            <form className="col gap3" onSubmit={sendInvite}>
+        <div className="tm-inv">
+          <p className="tm-inv__intro">
+            Add people to <b className="strong">{wsName}</b>. Everyone arrives on a seat you choose &mdash;
+            you tailor their exact permissions from the Team list afterwards.
+          </p>
+
+          {hasCode && (
+            <SegmentedControl
+              box
+              className="tm-inv__modes"
+              value={mode}
+              onChange={setInviteMode}
+              aria-label="Invite method"
+              options={[
+                { value: 'email', label: 'By email', icon: 'mail' },
+                { value: 'code', label: 'Invite code', icon: 'link' },
+              ]}
+            />
+          )}
+
+          {mode === 'email' ? (
+            <form id="tm-inv-email" className="tm-inv__form" onSubmit={sendInvite}>
               <Field label="Email address">
                 <input ref={emailRef} className="input" type="email" required placeholder="teammate@company.com"
                        value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
               </Field>
-              <div className="row gap3">
-                <Field label="Seat" className="grow">
-                  <Select value={inviteSeat} onChange={setInviteSeat} aria-label="Seat" options={seatOptions} width="100%" />
-                </Field>
+
+              <div className="tm-inv__group">
+                <div className="tm-inv__t">Seat</div>
+                <div className="tm-inv__d">Their AI ceiling and billing seat &mdash; not their permissions.</div>
+                {seatPicker('tm-inv-seat', inviteSeat, setInviteSeat)}
               </div>
-              <div className="faint" style={{ fontSize: 'var(--t-xs)' }}>
-                {seatTypes.find((s) => s.key === inviteSeat)?.desc || (inviteSeat === 'power' ? 'Data & dashboards, no AI chat.' : 'Full AI chat + investigations.')}
-              </div>
-              <div>
-                <Button type="submit" variant="accent" pill icon="mail" disabled={inviteBusy || !inviteEmail.trim()}>
-                  {inviteBusy ? 'Sending…' : 'Send invite'}
-                </Button>
-              </div>
+
               {inviteMsg && (
-                <div className={inviteErr ? 'card card--danger card--pad' : 'faint'} style={{ fontSize: 'var(--t-xs)' }}>{inviteMsg}</div>
+                <div className={`tm-inv__msg${inviteErr ? ' tm-inv__msg--err' : ' tm-inv__msg--ok'}`}>
+                  <Icon name={inviteErr ? 'alertTriangle' : 'check'} size={14} />
+                  <span>{inviteMsg}</span>
+                </div>
               )}
+
+              {/* No mailer configured (dev) — the server hands back the link so it can be sent by hand. */}
               {devInviteLink && (
-                <div className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>Dev (no email configured): <a href={devInviteLink}>open invite link</a></div>
+                <div className="tm-inv__group">
+                  <div className="tm-inv__d">No mailer is configured, so send this link yourself.</div>
+                  <div className="tm-inv__code tm-inv__code--link">
+                    <code>{devInviteLink}</code>
+                    <IconButton size="sm" variant="ghost" icon="copy" title="Copy invite link"
+                                onClick={() => { try { navigator.clipboard.writeText(devInviteLink); toast('Invite link copied'); } catch { /* ignore */ } }} />
+                  </div>
+                </div>
               )}
             </form>
-          </section>
-
-          {/* ── Share an invite link ── */}
-          {data.invite_code && (
-            <section className="tm-invite__sec">
-              <div className="tm-invite__sec-head">
-                <span className="tm-invite__sec-ico"><Icon name="link" size={15} /></span>
-                <div className="col gap1">
-                  <div className="tm-invite__sec-title">Share an invite link</div>
-                  <div className="tm-invite__sec-sub">Set what new joiners get, then share the code below.</div>
+          ) : (
+            <div className="tm-inv__form">
+              <div className="tm-inv__group">
+                <div className="tm-inv__t">Workspace code</div>
+                {/* Deliberately NOT called a "link": no route redeems a CODE from a URL — it is
+                    pasted during sign-up. Only the emailed invitation carries a real link. */}
+                <div className="tm-inv__d">Teammates paste this when they sign up. It works until you regenerate it.</div>
+                <div className="tm-inv__code">
+                  <code>{data.invite_code}</code>
+                  <IconButton size="sm" variant="ghost" icon={copied ? 'check' : 'copy'}
+                              title="Copy code" aria-label="Copy invite code" onClick={copyInvite} />
+                </div>
+                <div className="tm-inv__codefoot">
+                  <Button variant="ghost" size="sm" icon="refresh" disabled={regenBusy} onClick={regenerateCode}>
+                    {regenBusy ? 'Regenerating…' : 'Regenerate'}
+                  </Button>
+                  <span>Anyone who hasn&rsquo;t joined yet will need the new code.</span>
                 </div>
               </div>
-              <div className="col gap3">
-                <Field label="New members join with this seat">
-                  <div className="row gap2" style={{ alignItems: 'center' }}>
-                    <div className="grow">
-                      <Select value={codeSeat} onChange={setCodeSeat} aria-label="Default seat" options={seatOptions} width="100%" />
-                    </div>
-                    <Button variant="accent" pill size="sm" disabled={!dirty || codeBusy} onClick={saveJoinDefaults}>
-                      {codeBusy ? 'Saving…' : codeSaved ? 'Saved ✓' : 'Save'}
-                    </Button>
+
+              <div className="tm-inv__group">
+                <div className="tm-inv__t">Seat for code joiners</div>
+                <div className="tm-inv__d">Everyone who joins with this code starts here.</div>
+                {seatPicker('tm-inv-codeseat', codeSeat, setCodeSeat)}
+              </div>
+
+              <div className="tm-inv__group">
+                <div className="tm-inv__row">
+                  <div className="col gap1 grow">
+                    <div className="tm-inv__t">Super invite</div>
+                    <div className="tm-inv__d">Let anyone with any email address join with this code.</div>
                   </div>
-                </Field>
-                <div className="tm-invite__code">
-                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Invite code</span>
-                  <code className="mono strong" style={{ fontSize: 'var(--t-sm)' }}>{data.invite_code}</code>
-                  <div className="grow" />
-                  <Button variant="ghost" size="sm" icon={copied ? 'check' : 'copy'} onClick={copyInvite}>
-                    {copied ? 'Copied' : 'Copy'}
-                  </Button>
-                  <Button variant="ghost" size="sm" icon="refresh" disabled={codeBusy} onClick={regenerateCode}>
-                    Regenerate
-                  </Button>
+                  <Switch checked={!!data.open_invite} disabled={openBusy} onChange={toggleOpenInvite} title="Super invite" />
                 </div>
-              </div>
-            </section>
-          )}
-          </div>
-
-          {/* ── Super invite ── */}
-          {data.invite_code && (
-            <section className="tm-invite__sec">
-              <div className="tm-invite__sec-head">
-                <span className="tm-invite__sec-ico"><Icon name="bolt" size={15} /></span>
-                <div className="col gap1 grow">
-                  <div className="tm-invite__sec-title">Super invite</div>
-                  <div className="tm-invite__sec-sub">Let anyone with <b>any email</b> join with this code — overrides the domain / email-only restriction.</div>
-                </div>
-                <Switch checked={!!data.open_invite} disabled={codeBusy} onChange={toggleOpenInvite} title="Super invite" />
-              </div>
-              {!data.open_invite && (
-                <div className="status faint" style={{ fontSize: 'var(--t-xs)' }}>
-                  <Icon name={data.org_domain ? 'flag' : 'help'} size={14} />
+                {/* Speak in BOTH states: ON is the one that REMOVES a restriction, so it is the
+                    state that most needs saying out loud. A null org_domain is a real state —
+                    the server then rejects every code join, so don't imply the code works. */}
+                <div className={`tm-inv__note${data.open_invite ? ' tm-inv__note--warn' : ''}`}>
+                  <Icon name={data.open_invite ? 'globe' : 'lock'} size={14} />
                   <span>
-                    {data.org_domain
-                      ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
-                      : 'This code is restricted — invite teammates by email, or turn on Super invite to let anyone join.'}
+                    {data.open_invite
+                      ? <>Anyone with <b>any email address</b> can join with this code.</>
+                      : data.org_domain
+                        ? <>Only people with an <b>@{data.org_domain}</b> email can join with this code.</>
+                        : 'This code can’t be redeemed right now — invite teammates by email, or turn Super invite on to let anyone join.'}
                   </span>
                 </div>
-              )}
-            </section>
+              </div>
+            </div>
           )}
         </div>
       </Modal>

@@ -56,7 +56,7 @@ export default function InitiativeView({ block, onChange, locked = false }) {
     setItems(null); setQ('');
     let alive = true;
     listInitiatives()
-      .then((r) => { if (alive) setItems((r.items || []).slice(0, 40).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: STAGE_LABEL[i.stage] || i.stage || '', signals: i.signals }))); })
+      .then((r) => { if (alive) setItems((r.items || []).slice(0, 40).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', code: i.human_id || '', sub: STAGE_LABEL[i.stage] || i.stage || '', signals: i.signals }))); })
       .catch(() => { if (alive) setItems([]); });
     return () => { alive = false; };
   }, [pick]);
@@ -92,7 +92,8 @@ export default function InitiativeView({ block, onChange, locked = false }) {
     setPick(null);
   };
 
-  const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
+  // search the CODE too — 'IN-12' is what a PM types
+  const filtered = (items || []).filter((it) => `${it.label} ${it.code || ''}`.toLowerCase().includes(q.toLowerCase()));
   const dropdown = pick ? (
     <Floating anchor={pick} className="menu menu--search pgp-menu" zIndex={260} gap={4} onDismiss={() => setPick(null)}>
       <div className="menu__search">
@@ -106,7 +107,8 @@ export default function InitiativeView({ block, onChange, locked = false }) {
               <button type="button" key={it.id} className="menu__item pgp-item" onClick={() => choose(it)}>
                 <span className="pgp-item-emoji">🎯</span>
                 <span className="pgp-item-t">
-                  <span className="pgp-item-name">{it.label}</span>
+                  {/* code FIRST, then the name — the code is the identifier a PM refers to */}
+                  <span className="pgp-item-name">{it.code ? <span className="pgp-item-code">{it.code}</span> : null}{it.label}</span>
                   <span className="pgp-item-sub">{it.sub || 'initiative'}{it.signals ? ` · ${fmt(it.signals)} signals` : ''}</span>
                 </span>
               </button>

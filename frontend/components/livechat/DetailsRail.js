@@ -99,7 +99,10 @@ function PinsSection({ pins, onJumpTo }) {
         <div key={p.id} className="lc-pin" onClick={() => onJumpTo && onJumpTo(p.id)} title="Jump to message" style={{ cursor: 'pointer' }}>
           <span className="lc-pin__q">"</span>
           <div style={{ minWidth: 0 }}>
-            <div className="lc-pin__t">{p.e2ee ? 'Encrypted message' : (p.content || (p.gif ? 'GIF' : p.sticker ? 'Sticker' : 'Attachment'))}</div>
+            {/* a sticker has no text body, so show its glyph — it is the whole message */}
+            <div className="lc-pin__t">{p.e2ee ? 'Encrypted message'
+              : (p.content || (p.gif ? 'GIF'
+                : p.sticker ? `${p.sticker.char || ''} Sticker`.trim() : 'Attachment'))}</div>
             <div className="lc-file__meta">{p.author_name} · {fmtShort(p.created_at)}</div>
           </div>
         </div>

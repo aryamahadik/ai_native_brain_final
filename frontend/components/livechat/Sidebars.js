@@ -51,29 +51,27 @@ export default function ChatNav({
           <span className="lc-row__last">{previewLine(p, rosterMap, true)}</span>
         </span>
         {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
-        {/* The menu is no longer admin-only. EVERY member gets "Remove from my sidebar" — the
-            per-user hide, matching the DM/group row below — because a non-admin previously had
-            no way at all to clear a channel they don't follow. The admin's destructive
-            "Delete channel" is kept, but below a separator and labelled with what it actually
-            does (removes it for everyone), so the two can't be confused for each other. */}
+        {/* The menu is no longer admin-only. EVERY member gets "Delete for me" — the per-user
+            delete (the row goes AND their copy of the history is cleared), matching the DM/group
+            row below — because a non-admin previously had no way at all to clear a channel they
+            don't follow. The admin's "Delete for everyone" is kept, but below a separator and
+            labelled with what it actually does, so the two can't be confused for each other. */}
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Channel options"
             icon={<Icon name="more" size={14} />}
             onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }} />
           {menuFor === c.id && (
             <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item" role="button" tabIndex={0}
+              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
                 onClick={async () => {
                   setMenuFor(null);
                   const ok = await confirmDialog(
-                    `Remove #${c.name} from your sidebar? It stays for everyone else, and it comes back if someone posts in it.`,
-                    // danger:false — confirmDialog defaults to the DESTRUCTIVE red treatment,
-                    // which would misrepresent a reversible, per-user list tidy-up.
-                    { title: 'Remove from your sidebar', confirmLabel: 'Remove for me', danger: false });
+                    `Delete #${c.name} for you? Your copy of the messages is cleared. Everyone else keeps theirs, and the channel reappears — empty — if someone posts in it again.`,
+                    { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
                   if (ok && onHideChannel) onHideChannel(c.id);
                 }}>
-                <Icon name="x" size={14} />
-                <span className="menu__item-t">Remove from my sidebar</span>
+                <Icon name="trash" size={14} />
+                <span className="menu__item-t">Delete for me</span>
               </div>
               {isAdmin && <div className="menu__sep" />}
               {isAdmin && (
@@ -83,7 +81,7 @@ export default function ChatNav({
                     if (await confirmDialog(`Delete #${c.name} for everyone? All its messages are removed. This cannot be undone.`, { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true })) onDeleteChannel(c.id);
                   }}>
                   <Icon name="trash" size={14} />
-                  <span className="menu__item-t">Delete channel for everyone</span>
+                  <span className="menu__item-t">Delete for everyone</span>
                 </div>
               )}
             </div>
@@ -117,30 +115,28 @@ export default function ChatNav({
           <span className="lc-row__last">{previewLine(p, rosterMap, r.kind === 'group')}</span>
         </span>
         {hasUnread && <Badge accent>{u.unread > 99 ? '99+' : u.unread}</Badge>}
-        {/* Same hover menu as a channel row, but the action is per-USER: it clears the
-            conversation from THIS person's list only. It is not a leave and not a delete for
-            everyone — the other side keeps their copy, and a new message brings it back. */}
+        {/* Same hover menu as a channel row, but the action is per-USER by construction: it
+            deletes THIS person's copy — the row goes and their message history is cleared. It is
+            not a leave and there is no "for everyone" variant for a DM/group: the other side's
+            copy is theirs, not ours to destroy. A new message reopens it, empty. */}
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Conversation options"
             icon={<Icon name="more" size={14} />}
             onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === r.id ? null : r.id); }} />
           {menuFor === r.id && (
             <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item" role="button" tabIndex={0}
+              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
                 onClick={async () => {
                   setMenuFor(null);
                   const ok = await confirmDialog(
                     r.kind === 'group'
-                      ? 'Remove this group from your list? It stays for everyone else, and it comes back if someone sends a new message.'
-                      : 'Remove this conversation from your list? It stays for the other person, and it comes back if they message you again.',
-                    // Nothing is destroyed here (the other side keeps their copy and a new
-                    // message brings it back), so it must NOT wear the destructive red
-                    // treatment — that is reserved for "delete for everyone".
-                    { title: 'Remove from your sidebar', confirmLabel: 'Remove for me', danger: false });
+                      ? 'Delete this group chat for you? Your copy of the messages is cleared. Everyone else keeps theirs, and it reappears — empty — if someone sends a new message.'
+                      : `Delete this chat for you? Your copy of the messages is cleared. ${title} keeps theirs, and it reappears — empty — if they message you again.`,
+                    { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
                   if (ok && onHideRoom) onHideRoom(r.id);
                 }}>
-                <Icon name="x" size={14} />
-                <span className="menu__item-t">Remove from my sidebar</span>
+                <Icon name="trash" size={14} />
+                <span className="menu__item-t">Delete for me</span>
               </div>
             </div>
           )}

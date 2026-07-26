@@ -8,7 +8,7 @@
 import { useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
 import { Button, IconButton, Icon } from '@/components/atmos-ui';
-import { openMeeting } from '@/lib/meetingsApi';
+import { openMeeting, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
@@ -205,6 +205,24 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
             <div className="cal-evpop__row">
               <span className="cal-evpop__row-ic"><Icon name="file" size={15} /></span>
               <div className="cal-evpop__row-main cal-evpop-desc">{occ.description}</div>
+            </div>
+          ) : null}
+          {/* the files added while scheduling — every attendee can open them (the link goes through the
+              event-scoped download route, not the per-user-owner storage one). Degrades to nothing on a
+              plain calendar block with no attachments. */}
+          {Array.isArray(occ.attachments) && occ.attachments.length ? (
+            <div className="cal-evpop__row">
+              <span className="cal-evpop__row-ic"><Icon name="paperclip" size={15} /></span>
+              <div className="cal-evpop__row-main cal-evpop-atts">
+                {occ.attachments.map((a) => (
+                  <a key={a.id} className="cal-evpop-att" href={eventAttachmentUrl(occ.id, a.id)}
+                     target="_blank" rel="noreferrer" download title={`Download ${a.name}`}>
+                    <Icon name="file" size={13} />
+                    <span className="cal-evpop-att-nm">{a.name}</span>
+                    {fmtBytes(a.size_bytes) ? <span className="cal-evpop-att-sz">{fmtBytes(a.size_bytes)}</span> : null}
+                  </a>
+                ))}
+              </div>
             </div>
           ) : null}
           {Array.isArray(occ.notifications) && occ.notifications.length ? (

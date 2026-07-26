@@ -13,6 +13,7 @@ so a slow autosave flush can't clobber a newer edit. All writes are INSERT CONTE
 NEUTRAL param names (avoid ArcadeDB reserved words / the `:name`,`order` SET traps).
 """
 import os
+import re
 import json
 import uuid
 import threading
@@ -293,8 +294,15 @@ def _clean_block(b):
         out["url"] = str(b.get("url") or "")[:2000]
         out["caption"] = str(b.get("caption") or "")[:400]
     elif t == "bookmark":
+        # A REAL link card, not a styled URL string: the unfurled page title/description/site plus the
+        # favicon + preview image (GET /api/pages/unfurl fills them; every field is optional, so a
+        # pre-existing bookmark — which only ever had url+title==url — still renders correctly).
         out["url"] = str(b.get("url") or "")[:2000]
         out["title"] = str(b.get("title") or "")[:300]
+        out["description"] = str(b.get("description") or "")[:600]
+        out["site"] = str(b.get("site") or "")[:200]
+        out["favicon"] = str(b.get("favicon") or "")[:2000]
+        out["image"] = str(b.get("image") or "")[:2000]
     else:   # text-bearing blocks
         out["text"] = str(b.get("text") or "")[:8000]
         if t == "to_do":
@@ -321,6 +329,12 @@ def _clean_block(b):
     _span = b.get("span")
     if isinstance(_span, (int, float)) and not isinstance(_span, bool):
         out["span"] = max(1, min(12, round(float(_span))))
+    # AI-PROVENANCE marker (e.g. "page_summary" / "page_actions"). The editor uses it to find the section
+    # it generated last time so a re-run REPLACES it instead of stacking a second copy — which only works
+    # if it survives a save, and this whitelist would otherwise drop it. A short opaque token, never shown.
+    _ai = b.get("ai")
+    if isinstance(_ai, str) and _ai.strip():
+        out["ai"] = _ai.strip()[:32]
     return out
 
 
@@ -866,12 +880,23 @@ def save_blocks(pid, blocks, rev=None, target=None, system=False):
             print("[pages] save_blocks failed:", e)
             return {"ok": False, "error": "save failed"}   # generic to client; full error logged above
         # ── version history: best-effort snapshot (never fails the save; history is a DERIVED layer) ──
+        _old = None
         try:
             _old = brows[0].get("blocks") if (brows and isinstance(brows[0].get("blocks"), list)) else None
             _maybe_snapshot(pid, clean, new_rev, _old, target)
         except Exception as e:
             print("[pages] snapshot failed:", e)
-        return {"ok": True, "rev": new_rev, "blocks": clean, "updated_at": now}
+        # ── anchored comments whose passage was fully deleted (best-effort, exactly like the snapshot:
+        # a failure here must never fail a save). Gated on the content actually CHANGING so an idempotent
+        # re-save costs nothing. This is the ONE chokepoint every writer funnels through (REST autosave,
+        # the collab room's materialize, restore_revision), which is why it lives here and not in the UI.
+        pruned = []
+        if PRUNE_ORPHAN_COMMENTS and clean != _old:
+            try:
+                pruned = prune_orphan_comments(pid, clean, target)
+            except Exception as e:
+                print("[pages] prune_orphan_comments failed:", e)
+        return {"ok": True, "rev": new_rev, "blocks": clean, "updated_at": now, "pruned_comments": pruned}
 
 
 def _shape_revision(r, with_blocks=False):
@@ -1089,6 +1114,106 @@ def delete_comment(cid, target=None):
     except Exception as e:
         print("[pages] delete_comment failed:", e)
         return False
+
+
+# ── ORPHANED ANCHORED COMMENTS: delete a comment only when 100% of its passage is gone ────────────────
+# An anchored comment stores (block_id, anchor_quote) — a plain-text snippet, no offsets — and the panel
+# re-locates it at render time. When the user deletes the text it was pinned to, the comment used to
+# survive forever, silently pointing at a passage that no longer exists. This prunes it, but ONLY when
+# the whole passage is gone: if ANY contiguous run of it still exists ANYWHERE on the page, the comment
+# is kept (editing a typo, deleting half a sentence, or moving the text to another block must not delete
+# a person's comment). Deliberately generous on the KEEP side — this destroys user data, so every
+# ambiguous case (no anchor, unreadable blocks, a DB hiccup) keeps the comment.
+_MARK_RES = [
+    (r"\[([^\]]+)\]\([^)\s]+\)", r"\1"),   # [label](url) → label
+    (r"\*\*(.+?)\*\*", r"\1"),
+    (r"\*(.+?)\*", r"\1"),
+    (r"`(.+?)`", r"\1"),
+    (r"~~(.+?)~~", r"\1"),
+]
+# The shortest run of the quote that still counts as "part of it survives". A quote SHORTER than this
+# must match in full (see the min() clamp in _anchor_survives).
+COMMENT_MIN_FRAGMENT = int(os.environ.get("PAGES_COMMENT_MIN_FRAGMENT", "12"))
+PRUNE_ORPHAN_COMMENTS = os.environ.get("PAGES_PRUNE_ORPHAN_COMMENTS", "1") != "0"
+
+
+def _strip_marks(s):
+    """Python mirror of frontend inlineText.js stripMarks — SAME patterns, SAME order, so the stored
+    quote (which the editor already stripped) and this haystack normalize identically."""
+    out = str(s or "")
+    for pat, rep in _MARK_RES:
+        out = re.sub(pat, rep, out)
+    return out
+
+
+def _norm_text(s):
+    return re.sub(r"\s+", " ", _strip_marks(s)).strip().casefold()
+
+
+def _page_text(blocks):
+    """Every user-visible string on the page, normalized once. Harvesting EXTRA fields (captions, table
+    cells, db cells…) only makes the keep side more generous, which is the safe direction."""
+    parts = []
+    for b in (blocks or []):
+        if not isinstance(b, dict):
+            continue
+        for key in ("text", "caption", "label", "dbtitle", "latex", "title", "description"):
+            v = b.get(key)
+            if isinstance(v, str) and v:
+                parts.append(v)
+        if b.get("type") == "table":
+            for row in (b.get("rows") or []):
+                if isinstance(row, list):
+                    parts.extend([str(c) for c in row if isinstance(c, str)])
+            parts.extend([str(h) for h in (b.get("header") or []) if isinstance(h, str)])
+        elif b.get("type") == "database":
+            for row in (b.get("rows") or []):
+                cells = row.get("cells") if isinstance(row, dict) else None
+                if isinstance(cells, dict):
+                    for v in cells.values():
+                        if isinstance(v, str) and v:
+                            parts.append(v)
+    return _norm_text("\n".join(parts))
+
+
+def _anchor_survives(quote, hay):
+    """True when ANY part of `quote` is still on the page (→ keep the comment)."""
+    q = _norm_text(quote)
+    if not q:
+        return True                     # an un-anchored / general comment is never content-pruned
+    if q in hay:
+        return True
+    w = min(len(q), COMMENT_MIN_FRAGMENT)
+    if w >= len(q):
+        return False                    # a short quote must survive in full
+    for i in range(len(q) - w + 1):
+        if q[i:i + w] in hay:
+            return True
+    return False
+
+
+def prune_orphan_comments(pid, blocks, target):
+    """Delete the page's anchored comments whose passage is 100% gone. Returns the deleted ids.
+
+    Deliberately does NOT go through delete_comment: its _comment_can_edit gate would refuse to remove
+    another user's comment, but this is a CONTENT-derived prune (the caller already passed save_blocks'
+    _can_see / _can_edit / locked gates), which matches how Google Docs drops a comment whose text was
+    deleted."""
+    rows = _arcade(f"SELECT id, anchor_quote FROM {_COMMENTS} WHERE page_id=:id LIMIT 1000", {"id": pid}, target)
+    if not rows:
+        return []
+    hay = _page_text(blocks)
+    if not hay:
+        # NOTHING readable on the page. Genuine "the user emptied the page" and "the client sent a
+        # partial/blank payload" are indistinguishable here, and one of them destroys every comment on
+        # the page at once — so this case always KEEPS them. The comments come back into scope the
+        # moment real text is saved again.
+        return []
+    gone = [r.get("id") for r in rows
+            if r.get("id") and str(r.get("anchor_quote") or "").strip() and not _anchor_survives(r.get("anchor_quote"), hay)]
+    for cid in gone:
+        _arcade(f"DELETE FROM {_COMMENTS} WHERE id=:id", {"id": cid}, target, kind="command")
+    return gone
 
 
 def list_backlinks(pid, target=None):

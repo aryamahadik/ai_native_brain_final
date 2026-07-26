@@ -203,8 +203,13 @@ _FRAME_DEFAULT = (
     "http://localhost:3007,http://127.0.0.1:3007,http://[::1]:3007,"
     "http://localhost:3011,http://127.0.0.1:3011,http://[::1]:3011"
 )
-_FRAME_ANCESTORS = "'self' " + " ".join(
-    o.strip() for o in os.environ.get("ATMOS_CORS_ORIGINS", _FRAME_DEFAULT).split(",") if o.strip())
+# UNION, not replace: setting ATMOS_CORS_ORIGINS for production used to REPLACE the dev defaults, so the
+# first deploy that set it silently broke every PDF/office iframe on any localhost port ("refused to
+# connect"). Localhost origins are harmless in production (an attacker's page can't be served from the
+# user's own localhost), so keeping both is strictly safer than a config-shaped outage.
+_FRAME_ANCESTORS = "'self' " + " ".join(dict.fromkeys(
+    o.strip() for o in (os.environ.get("ATMOS_CORS_ORIGINS", "") + "," + _FRAME_DEFAULT).split(",")
+    if o.strip()))
 
 
 # SEC-019: hardening headers for any file we serve back to the browser — defeat MIME-sniffing and
@@ -228,9 +233,6 @@ def _download_headers(disp, fname, *, inline):
     return h
 
 
-_TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", ".xml", ".js", ".py", ".css")
-
-
 # ── THUMBNAILS — real-content previews for the Storage grid ───────────────────
 # GET /api/storage/item/{id}/thumbnail renders a small raster of the file's ACTUAL content:
 #   • image/*  → PIL: EXIF-rotated + converted to real sRGB (this is the "washed-out/colorless
@@ -240,9 +242,16 @@ _TEXT_EXT = (".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".html", "
 # re-served — so the SEC-019 posture holds by construction (svg or any other type can never
 # pass through as itself). Video tiles don't need this endpoint: the frontend shows the first
 # frame via <video preload="metadata"> against the existing inline download URL.
-_THUMB_MAX = 640          # px long edge — ~2x the grid tile, retina-sharp
-_THUMB_CACHE_CAP = 256    # bounded in-process cache; upload bytes are immutable once written
-_thumb_cache = {}         # item_id -> (media_type, bytes); ("", b"") caches a negative
+# px long edge. 1024 (was 640) because the tile is not the only consumer: the Storage inspector shows
+# this same raster as a 230x150 hero, which at 2x DPR wants ~460px of real pixels for the WIDE side of
+# a portrait image — 640 left it visibly soft. Still far below any full-size render.
+_THUMB_MAX = 1024
+# Bounded in-process cache; upload bytes are immutable once written. Budgeted in BYTES, not entries:
+# a 256-entry count cap says nothing about memory (a lossless PNG screenshot thumb is ~20x a photo
+# JPEG), and a workspace over 256 files thrashed it — re-paying the decode/LibreOffice cost forever.
+_THUMB_CACHE_BYTES = int(os.environ.get("STORAGE_THUMB_CACHE_BYTES", str(64 * 1024 * 1024)))
+_thumb_cache = {}         # item_id -> (media_type, bytes) — SUCCESS only, never a negative
+_thumb_cache_bytes = 0    # running total of the values above
 # DoS guards on the raster path (a workspace member can upload ≤25MB of attacker-crafted bytes,
 # then GET /thumbnail forces a full decode). A highly-compressible image or a huge PDF page must
 # NOT be able to exhaust the shared uvicorn worker's memory/CPU:
@@ -354,20 +363,25 @@ def _pdf_thumb(pdf_raw):
     return ("image/png", pix.tobytes("png"))
 
 
-def _decode_srgb(raw):
+def _decode_srgb(raw, want_format=False):
     """Image bytes → PIL image in REAL sRGB (RGB/RGBA), EXIF-rotated. THE washed-out-color fix:
     a Display-P3 iPhone photo / Adobe-RGB export / CMYK print JPEG carries an ICC profile; a bare
     mode-convert keeps the wide-gamut pixel VALUES but drops the profile, so the browser reads
     them as sRGB → visibly desaturated. The correct move (and what Drive does) is a colorimetric
-    ImageCms conversion THROUGH the embedded profile into sRGB — then untagged output is exact."""
+    ImageCms conversion THROUGH the embedded profile into sRGB — then untagged output is exact.
+
+    `want_format=True` returns (img, source_format) — the encoder needs to know whether the ORIGINAL
+    was lossless (PNG/GIF/BMP/WEBP) so it doesn't re-encode a crisp screenshot as JPEG."""
     import io
     from PIL import Image, ImageCms, ImageOps
     img = Image.open(io.BytesIO(raw))
+    src_fmt = (img.format or "").upper()
+    _out = (lambda im: (im, src_fmt)) if want_format else (lambda im: im)
     # PRE-DECODE bomb guard: Image.open only reads the header, so img.size is known before
     # the full-frame allocation that exif_transpose/convert/thumbnail force. Refuse here.
     w, h = img.size
     if (w * h) > _THUMB_MAX_PIXELS:
-        return None
+        return (None, src_fmt) if want_format else None
     img = ImageOps.exif_transpose(img)   # honor camera rotation
     # 16-bit integer modes: scale to 8-bit faithfully (a bare convert('L') CLIPS at 255 → a
     # near-black/blown-white thumb)
@@ -389,24 +403,43 @@ def _decode_srgb(raw):
         try:
             src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
             dst = ImageCms.createProfile("sRGB")
-            return ImageCms.profileToProfile(
+            return _out(ImageCms.profileToProfile(
                 img, src, dst,
                 renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
-                outputMode=out_mode)
+                outputMode=out_mode))
         except Exception as e:                                   # noqa: BLE001
             print("[storage] icc→srgb convert failed (plain convert fallback):", e)
-    return img.convert(out_mode)
+    return _out(img.convert(out_mode))
+
+
+# Formats whose origin is LOSSLESS — a screenshot, a diagram, a chart, a UI mock. Re-encoding one
+# as JPEG is what made those thumbnails read soft/washed in the inspector hero, so they stay PNG.
+# Photographs (JPEG/HEIC/TIFF source) keep the JPEG branch — a lossless re-encode of a photo is
+# ~20x the bytes for no visible gain, and the thumbnail cache is byte-budgeted.
+_LOSSLESS_SRC = ("PNG", "GIF", "BMP", "WEBP", "ICO")
 
 
 def _make_thumb(raw, mime, name="", item_id=""):
     """(media_type, bytes) thumbnail of the file's real content, or None when unsupported."""
     m = (mime or "").split(";", 1)[0].strip().lower()
     n = (name or "").lower()
+    head = raw[:1024] if raw else b""
+    # a conforming PDF starts with %PDF, but the spec tolerates leading junk and real-world files
+    # carry it — so sniff the first block rather than byte 0.
+    is_pdf_bytes = b"%PDF" in head
+    # OOXML/ODF/iWork are ZIPs, legacy .doc/.xls/.ppt are OLE2 compound files, .rtf is its own
+    # literal header. Nothing else can be handed to LibreOffice usefully.
+    is_office_bytes = head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"{\\rtf"))
     try:
-        if m == "application/pdf" or n.endswith(".pdf"):
+        # The branch below is chosen from the RESOLVED BYTES, not the filename alone. A row whose
+        # content resolver hands back plain text (an initiative file: its blocks, not the original
+        # upload) is still NAMED foo.pdf/foo.docx — the old name-only gate sent those into PyMuPDF
+        # and, worse, into a full LibreOffice run, which failed and returned a glyph instead of
+        # falling through to the text sheet that WOULD have shown the real content.
+        if (m == "application/pdf" or n.endswith(".pdf")) and is_pdf_bytes:
             return _pdf_thumb(raw)
         # office documents (docx/xlsx/pptx/…): LibreOffice → PDF (disk-cached), first page.
-        if _extract.is_office(name, m):
+        if _extract.is_office(name, m) and is_office_bytes:
             pdf = _extract.office_pdf(item_id, raw, name, m)
             return _pdf_thumb(pdf) if pdf else None
         # accept an image by mime OR by extension (an octet-stream/typeless PNG/JPEG still previews);
@@ -415,17 +448,17 @@ def _make_thumb(raw, mime, name="", item_id=""):
         if is_image and m != "image/svg+xml" and not n.endswith(".svg"):
             import io
             from PIL import Image
-            img = _decode_srgb(raw)
+            img, src_fmt = _decode_srgb(raw, want_format=True)
             if img is None:
                 return None
             img.thumbnail((_THUMB_MAX, _THUMB_MAX), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            if img.mode == "RGBA":
+            if img.mode == "RGBA" or src_fmt in _LOSSLESS_SRC:
                 img.save(buf, "PNG", optimize=True)
                 return ("image/png", buf.getvalue())
-            # quality 90 + no chroma subsampling: at 640px the tile IS the preview — keep color
-            # edges (reds especially) crisp instead of 4:2:0-smearing them.
-            img.save(buf, "JPEG", quality=90, optimize=True, subsampling=0)
+            # quality 92 + no chroma subsampling: this raster IS the preview in the grid AND the
+            # inspector hero — keep color edges (reds especially) crisp instead of 4:2:0-smearing.
+            img.save(buf, "JPEG", quality=92, optimize=True, subsampling=0)
             return ("image/jpeg", buf.getvalue())
         # LAST — a text-family file typesets its own first lines. Deliberately after the image
         # branch so an svg (excluded there by SEC-019) lands here and shows its SOURCE rather
@@ -435,6 +468,66 @@ def _make_thumb(raw, mime, name="", item_id=""):
     except Exception as e:                                       # noqa: BLE001
         print("[storage] thumbnail failed:", e)
     return None
+
+
+def _thumb_cache_put(item_id, made):
+    """Store a rendered thumbnail, evicting FIFO until the cache is back under its BYTE budget."""
+    global _thumb_cache_bytes
+    prev = _thumb_cache.pop(item_id, None)
+    if prev:
+        _thumb_cache_bytes -= len(prev[1])
+    _thumb_cache[item_id] = made
+    _thumb_cache_bytes += len(made[1])
+    while _thumb_cache_bytes > _THUMB_CACHE_BYTES and len(_thumb_cache) > 1:
+        k = next(iter(_thumb_cache))
+        _thumb_cache_bytes -= len(_thumb_cache.pop(k)[1])
+
+
+def _thumb_drop(item_id):
+    global _thumb_cache_bytes
+    prev = _thumb_cache.pop(item_id, None)
+    if prev:
+        _thumb_cache_bytes -= len(prev[1])
+
+
+# A file with no renderable thumbnail (an archive, an audio clip, a row whose bytes live elsewhere)
+# 404s — and that answer is just as stable as a 200. Without a Cache-Control the browser re-asked on
+# every scroll and re-render, so the un-renderable files were the ones hammering the endpoint hardest.
+# 5 min (not 1 day): a row CAN gain bytes/a resolver, and a short TTL lets that appear on its own.
+def _thumb_404():
+    return Response(status_code=404, headers={"Cache-Control": "private, max-age=300"})
+
+
+def _office_preview_gate(request, item_id):
+    """The shared authz + type gate for the office→PDF preview and its status probe. Returns the
+    item's METADATA (no blob) when a converted preview is permissible, else None. Reads metadata
+    only — the conversion is disk-cached, so the common case never needs the bytes at all."""
+    meta = store.get_meta(item_id)
+    if not meta or meta.get("deleted") or not meta.get("has_content"):
+        return None
+    if _forbidden_item(request, meta):                            # SEC-IDOR
+        return None
+    item_ws = meta.get("workspace_id") or ""
+    active_ws = _active_ws_id()
+    if item_ws and active_ws and item_ws != active_ws:            # SEC-036
+        return None
+    if not _extract.is_office(meta.get("name"), meta.get("mime")):
+        return None
+    return meta
+
+
+def _office_pdf_for(item_id, meta):
+    """The converted PDF for a gated item, or None. Tries the disk cache FIRST and only reads the
+    stored blob when a real conversion has to run — the whole point of the metadata-first gate."""
+    hit = _extract.cached_office_pdf(item_id)
+    if hit:
+        return hit
+    c = store.get_content(item_id) or {}
+    try:
+        raw = base64.b64decode(c.get("content_b64") or "")
+    except Exception:
+        raw = b""
+    return _extract.office_pdf(item_id, raw, meta.get("name"), meta.get("mime")) if raw else None
 
 
 def _bg_index_office(iid, data, name, mime, target):
@@ -653,9 +746,10 @@ def register(app):
         if not c or c.get("deleted"):
             return Response(status_code=404)
         # per-USER ownership gate (SEC-IDOR): a non-admin may download only their OWN uploads (plus
-        # shared initiative files) — the same boundary storage_list enforces. get_content carries no
-        # uploader, so resolve it via get_item; 404 to avoid existence leakage.
-        if _forbidden_item(request, store.get_item(item_id)):
+        # shared initiative files) — the same boundary storage_list enforces. `c` already carries
+        # `source` + `created_by_id` for exactly this check (see get_content's docstring), so no
+        # second whole-document read is needed; 404 to avoid existence leakage.
+        if _forbidden_item(request, c):
             return Response(status_code=404)
         # per-item workspace check (defense in depth)
         item_ws = c.get("workspace_id") or ""
@@ -699,42 +793,50 @@ def register(app):
         """A small raster preview of the file's REAL content (image → sRGB downscale, pdf → first
         page). Same authz boundary as download: workspace check (SEC-036) + per-user ownership
         gate (SEC-IDOR), 404 everywhere to avoid existence leakage. Only ever serves an
-        image/jpeg|png WE encoded — the uploaded bytes are never re-served (SEC-019)."""
-        c = store.get_content(item_id)
-        if not c or c.get("deleted"):
-            return Response(status_code=404)
-        if not (c.get("content_b64") or "") and not _CONTENT_RESOLVERS.get(c.get("source") or ""):
-            return Response(status_code=404)          # no bytes and nothing that can produce them
-        if _forbidden_item(request, store.get_item(item_id)):
-            return Response(status_code=404)
-        item_ws = c.get("workspace_id") or ""
+        image/jpeg|png WE encoded — the uploaded bytes are never re-served (SEC-019).
+
+        READ ORDER IS LOAD-BEARING. This used to open with store.get_content() — a whole-document
+        read that drags `content_b64` (up to ~34 MB of base64) off ArcadeDB — and then a SECOND
+        whole-document read via get_item(), BEFORE it ever consulted the raster cache. A 60-tile
+        grid therefore performed 120 full-row reads even when every thumbnail was already cached,
+        which is the dominant reason previews "sometimes fail to load": the responses take seconds,
+        the browser's 6-connections-per-origin limit queues them, requests time out, and the client
+        degrades to a glyph. Now: ONE metadata read → authz → cache → bytes only on a real miss."""
+        meta = store.get_meta(item_id)
+        if not meta or meta.get("deleted"):
+            return _thumb_404()
+        if not meta.get("has_content") and not _CONTENT_RESOLVERS.get(meta.get("source") or ""):
+            return _thumb_404()                       # no bytes and nothing that can produce them
+        if _forbidden_item(request, meta):            # meta carries source + created_by(+_id)
+            return _thumb_404()
+        item_ws = meta.get("workspace_id") or ""
         active_ws = _active_ws_id()
         if item_ws and active_ws and item_ws != active_ws:
-            return Response(status_code=404)
-        hit = _thumb_cache.get(item_id)
-        if hit is None:
-            mime = c.get("mime")
-            try:
-                raw = base64.b64decode(c.get("content_b64") or "")
-            except Exception:
-                raw = b""
+            return _thumb_404()
+        made = _thumb_cache.get(item_id)
+        if made is None:
+            mime = meta.get("mime")
+            raw = b""
+            if meta.get("has_content"):               # only NOW pay for the blob
+                c = store.get_content(item_id) or {}
+                try:
+                    raw = base64.b64decode(c.get("content_b64") or "")
+                except Exception:
+                    raw = b""
             if not raw:                                # metadata-only row → ask the resolver
-                got = _resolve_bytes(c)
+                got = _resolve_bytes(meta)
                 if got:
                     raw, mime = got
-            made = _make_thumb(raw, mime, c.get("name"), item_id=item_id) if raw else None
+            made = _make_thumb(raw, mime, meta.get("name"), item_id=item_id) if raw else None
             # Cache SUCCESS only. A failure here is very often TRANSIENT — LibreOffice not yet warm,
             # a momentary memory/CPU spike, a pdf renderer hiccup — and caching `("", b"")` made that
             # blip PERMANENT for the life of the process: the file showed a glyph forever and no
             # retry could ever fix it. A miss now simply re-tries on the next request.
             if made:
-                if len(_thumb_cache) >= _THUMB_CACHE_CAP:
-                    _thumb_cache.pop(next(iter(_thumb_cache)), None)   # FIFO evict
-                _thumb_cache[item_id] = made
-            hit = made or ("", b"")
-        mt, data = hit
-        if not data:
-            return Response(status_code=404)
+                _thumb_cache_put(item_id, made)
+        if not made or not made[1]:
+            return _thumb_404()
+        mt, data = made
         return Response(content=data, media_type=mt, headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": 'inline; filename="thumbnail"',
@@ -751,28 +853,32 @@ def register(app):
         everywhere); the response is a PDF WE generated — never the uploaded bytes re-served —
         with the same inline hardening headers (nosniff + script-src 'none'), so the SEC-019
         posture holds by construction."""
-        c = store.get_content(item_id)
-        if not c or c.get("deleted") or not (c.get("content_b64") or ""):
+        meta = _office_preview_gate(request, item_id)
+        if meta is None:
             return Response(status_code=404)
-        if _forbidden_item(request, store.get_item(item_id)):
-            return Response(status_code=404)
-        item_ws = c.get("workspace_id") or ""
-        active_ws = _active_ws_id()
-        if item_ws and active_ws and item_ws != active_ws:
-            return Response(status_code=404)
-        if not _extract.is_office(c.get("name"), c.get("mime")):
-            return Response(status_code=404)
-        try:
-            raw = base64.b64decode(c.get("content_b64") or "")
-        except Exception:
-            raw = b""
-        pdf = _extract.office_pdf(item_id, raw, c.get("name"), c.get("mime")) if raw else None
+        pdf = _office_pdf_for(item_id, meta)
         if not pdf:
             return Response(status_code=404)
-        fname = _safe_fname(c.get("name")) + ".pdf"
+        fname = _safe_fname(meta.get("name")) + ".pdf"
         headers = _download_headers("inline", fname, inline=True)
         headers["Cache-Control"] = "private, max-age=86400, immutable"   # conversion is immutable
         return Response(content=pdf, media_type="application/pdf", headers=headers)
+
+    @app.get("/api/storage/item/{item_id}/preview/status")
+    def storage_office_preview_status(request: Request, item_id: str):
+        """Is the converted-PDF preview available for this item? {ok, ready}.
+
+        The viewer used to answer this by sending `HEAD` to /preview, on the belief that Starlette
+        serves HEAD for a GET route. That is true of starlette.routing.Route but NOT of FastAPI's
+        APIRoute, which only registers the methods it was given — so the probe got a router 405,
+        `r.ok` was false, and EVERY office document reported "a rendered preview isn't available"
+        even when LibreOffice converted it perfectly. A tiny JSON status route is the honest fix:
+        it runs the same (disk-cached) conversion the iframe will hit, so the iframe's GET is then
+        a cache hit, and it costs a few bytes instead of downloading the whole PDF twice."""
+        meta = _office_preview_gate(request, item_id)
+        if meta is None:
+            return {"ok": True, "ready": False}       # 200 + ready:false — never a router-level error
+        return {"ok": True, "ready": bool(_office_pdf_for(item_id, meta))}
 
     @app.post("/api/storage/folders")
     def storage_create_folder(request: Request, req: FolderIn):
@@ -830,7 +936,7 @@ def register(app):
         ok = store.delete_item(item_id)
         if ok and it:
             _extract.drop_cached_pdf(item_id)   # forget the converted preview
-            _thumb_cache.pop(item_id, None)
+            _thumb_drop(item_id)
             _log("storage.deleted", title=f"Removed “{it.get('name')}”",
                  target_type="storage_item", target_id=item_id, target_label=it.get("name"))
         return {"ok": ok}

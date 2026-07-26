@@ -8,8 +8,9 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { Select, Button, Icon, Switch } from '@/components/atmos-ui';
 import Avatar from '@/lib/avatars';
-import { confirmDialog } from '@/lib/notify';
-import { openMeeting } from '@/lib/meetingsApi';
+import { confirmDialog, toast } from '@/lib/notify';
+import { openMeeting, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
+import { uploadAttachment } from '@/lib/calendarApi';
 import AvailabilityPanel from './AvailabilityPanel';
 import MeetWith from './MeetWith';
 import {
@@ -127,13 +128,15 @@ function InitiativeField({ initiativeOpts, addedIds, onAddInitiative, onRemoveIn
       <Icon name="star" size={16} className="cal-sched-ico" />
       <div className="cal-initwrap">
         <Select className="cal-grow-dd" value="" search placeholder={addedIds.length ? 'Add another initiative…' : 'Link to initiative…'}
-          onChange={(v) => { if (v) onAddInitiative(v); }} options={options} aria-label="Link an initiative" />
+          onChange={(v) => { if (v) onAddInitiative(v); }}
+          options={options.map((o) => (o.code ? { ...o, label: `${o.code} · ${o.label}` } : o))}
+          aria-label="Link an initiative" />
         {addedIds.map((id) => {
           const opt = (initiativeOpts || []).find((o) => o.value === id); if (!opt) return null;
           const roles = rolePeople(opt);
           return (
             <div key={id} className="cal-initbox">
-              <div className="cal-initbox-hd">{opt.label}<button type="button" className="cal-initbox-x" aria-label="Remove initiative" onClick={() => onRemoveInitiative(id)}>×</button></div>
+              <div className="cal-initbox-hd">{opt.code ? <span className="cal-initbox-code">{opt.code}</span> : null}{opt.label}<button type="button" className="cal-initbox-x" aria-label="Remove initiative" onClick={() => onRemoveInitiative(id)}>×</button></div>
               {roles.length === 0 ? <div className="cal-meet-note">No people are linked to this initiative yet.</div> : roles.map((r) => {
                 // YOU are the host — already on the invite by definition. The row used to compare
                 // only against the GUEST list, which never contains the host, so linking your own
@@ -187,7 +190,10 @@ export default function InlineScheduler({
     return n.map((x) => ({ method: x.method || 'notification', ...minutesToUnit(x.minutes ?? 30) }));
   });
   const [showMore, setShowMore] = useState(false);
-  const [attachments, setAttachments] = useState([]);
+  // seeded from the event so REOPENING one doesn't silently drop its files (and so Save, which rewrites
+  // every column, can't wipe them). Each entry is a storage receipt {id,name,mime,size_bytes}.
+  const [attachments, setAttachments] = useState(() => (Array.isArray(ev.attachments) ? ev.attachments : []));
+  const [uploading, setUploading] = useState(0);
   const attachRef = useRef(null);
   const titleRef = useRef(null);
   useEffect(() => { if (titleRef.current) titleRef.current.focus(); }, []);
@@ -244,7 +250,7 @@ export default function InlineScheduler({
       start: allDay ? dateKey(s) : `${dateKey(s)}T${pad2(s.getHours())}:${pad2(s.getMinutes())}:00`,
       end: allDay ? dateKey(e) : `${dateKey(e)}T${pad2(e.getHours())}:${pad2(e.getMinutes())}:00`,
       all_day: allDay, color, location: location.trim(), description,
-      guests, busy: busy === 'busy', visibility: 'default', recurrence,
+      guests, attachments, busy: busy === 'busy', visibility: 'default', recurrence,
       out_of_office: !!ev.out_of_office,   // carried from the "Out of office" preset — drives auto-decline
       is_meeting: isMeeting,
       // backend stores one linked initiative; keep the first added as the primary (its people are already guests)
@@ -345,6 +351,21 @@ export default function InlineScheduler({
         ) : null}
 
         {ev.description ? <div className="cal-detail-field"><span className="muted faint">Notes</span><span className="cal-detail-desc">{ev.description}</span></div> : null}
+        {/* the invite's files — downloadable by every attendee, not just whoever uploaded them */}
+        {Array.isArray(ev.attachments) && ev.attachments.length ? (
+          <div className="cal-detail-field">
+            <span className="muted faint">Attachments</span>
+            <span className="cal-attach-chips">
+              {ev.attachments.map((f) => (
+                <span key={f.id} className="cal-attach-chip">
+                  <Icon name="file" size={12} />
+                  <a className="cal-attach-nm" href={eventAttachmentUrl(ev.id, f.id)} target="_blank" rel="noreferrer" download>{f.name}</a>
+                  {fmtBytes(f.size_bytes) ? <span className="cal-attach-sz">{fmtBytes(f.size_bytes)}</span> : null}
+                </span>
+              ))}
+            </span>
+          </div>
+        ) : null}
         {!rsvpMode ? <div className="muted faint cal-detail-owner">This is <b>{ownerName}</b>'s event — view only.</div> : null}
       </div>
     );
@@ -451,25 +472,42 @@ export default function InlineScheduler({
             <textarea className="cal-desc" placeholder="Add description" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
 
-          {/* item 8: attachment upload button */}
+          {/* attachments — the picked files are UPLOADED here (this used to keep only the file NAMES
+              and throw the File objects away, so nothing was ever attached). Each chip links to the
+              event-scoped download route, which every attendee can read. */}
           <div className="cal-sched-field cal-field--top">
             <Icon name="paperclip" size={16} className="cal-sched-ico" />
             <div className="cal-sched-field-body">
               {attachments.length > 0 && (
                 <div className="cal-attach-chips">
                   {attachments.map((f, i) => (
-                    <span key={i} className="cal-attach-chip">
-                      <Icon name="file" size={12} /> {f}
+                    <span key={f.id || i} className="cal-attach-chip">
+                      <Icon name="file" size={12} />
+                      {ev.id && f.id
+                        ? <a className="cal-attach-nm" href={eventAttachmentUrl(ev.id, f.id)} target="_blank" rel="noreferrer" download>{f.name}</a>
+                        : <span className="cal-attach-nm">{f.name}</span>}
+                      {fmtBytes(f.size_bytes) ? <span className="cal-attach-sz">{fmtBytes(f.size_bytes)}</span> : null}
                       <button type="button" className="cal-attach-x" onClick={() => setAttachments((a) => a.filter((_, j) => j !== i))} aria-label="Remove">×</button>
                     </span>
                   ))}
                 </div>
               )}
-              <Button size="sm" icon="paperclip" onClick={() => { if (attachRef.current) attachRef.current.click(); }}>Attach file</Button>
-              <input ref={attachRef} type="file" multiple style={{ display: 'none' }} onChange={(e) => {
-                const files = Array.from(e.target.files || []).map((f) => f.name);
-                setAttachments((a) => [...a, ...files]);
+              <Button size="sm" icon="paperclip" disabled={uploading > 0} onClick={() => { if (attachRef.current) attachRef.current.click(); }}>
+                {uploading > 0 ? `Uploading ${uploading} file${uploading > 1 ? 's' : ''}…` : 'Attach file'}
+              </Button>
+              <input ref={attachRef} type="file" multiple style={{ display: 'none' }} onChange={async (e) => {
+                const files = Array.from(e.target.files || []);
                 e.target.value = '';
+                if (!files.length) return;
+                setUploading((n) => n + files.length);
+                for (const f of files) {
+                  try {
+                    const rec = await uploadAttachment(f);
+                    // append per file so a later failure never discards the ones that DID upload
+                    setAttachments((a) => (a.some((x) => x.id === rec.id) ? a : [...a, rec]));
+                  } catch (err) { toast(err.message || `Could not upload “${f.name}”`, { type: 'error' }); }
+                  setUploading((n) => Math.max(0, n - 1));
+                }
               }} />
             </div>
           </div>

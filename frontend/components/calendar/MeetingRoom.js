@@ -20,7 +20,7 @@ import { Room, RoomEvent, Track } from 'livekit-client';
 import { IconButton, Icon } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
-import { setRecording as apiSetRecording, finalizeMeeting } from '@/lib/meetingsApi';
+import { setRecording as apiSetRecording, finalizeMeeting, postCaption, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
@@ -173,6 +173,42 @@ function ChatPanel({ messages, draft, setDraft, onSend, onClose }) {
   );
 }
 
+// The meeting's own brief: the description + files added while it was SCHEDULED. Mirrors ChatPanel's
+// structure (same right-docked aside) so the two panels share every layout/responsive/PiP rule.
+function InfoPanel({ eid, description, files, onClose }) {
+  return (
+    <aside className="mtg-info" aria-label="Meeting details">
+      <header className="mtg-info-hd">
+        <span>Meeting details</span>
+        <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close details" />
+      </header>
+      <div className="mtg-info-body">
+        <div className="mtg-info-sec">
+          <div className="mtg-info-lbl">Description</div>
+          {description
+            ? <p className="mtg-info-desc">{description}</p>
+            : <p className="mtg-info-empty">No description was added when this meeting was scheduled.</p>}
+        </div>
+        <div className="mtg-info-sec">
+          <div className="mtg-info-lbl">Attachments{files.length ? ` (${files.length})` : ''}</div>
+          {files.length ? (
+            <div className="mtg-info-files">
+              {files.map((f) => (
+                <a key={f.id} className="mtg-info-file" href={eventAttachmentUrl(eid, f.id)}
+                   target="_blank" rel="noreferrer" download title={`Download ${f.name}`}>
+                  <Icon name="paperclip" size={14} />
+                  <span className="mtg-info-file-nm">{f.name}</span>
+                  {fmtBytes(f.size_bytes) ? <span className="mtg-info-file-sz">{fmtBytes(f.size_bytes)}</span> : null}
+                </a>
+              ))}
+            </div>
+          ) : <p className="mtg-info-empty">No files were attached to this meeting.</p>}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 // Every call control carries a short visible label.  Icon-only circles made the existing room hard
 // to scan and caused camera/microphone/screen actions to look interchangeable.
 function MeetingControl({ label, title, active = false, off = false, recording = false, badge, disabled, onClick, children }) {
@@ -216,8 +252,17 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const recordedEverRef = useRef(!!join.recording);
   const transcriberRef = useRef(null);
   const canRecord = !!join.can_record;
+  // does THIS client own transcript capture, or does the server-side Deepgram agent? (see the speech
+  // effect below). Older servers don't send the flag — default to true so the fallback still works.
+  const browserCaptions = join.browser_captions !== false;
   const myId = join.identity;
   const myName = join.name || 'You';
+
+  // what was written when the meeting was SCHEDULED — the agenda + any attached files. Surfaced in-call
+  // behind the "Details" control so people don't have to leave the room to find them.
+  const [infoOpen, setInfoOpen] = useState(false);
+  const meetingDesc = (join.description || '').trim();
+  const meetingFiles = Array.isArray(join.attachments) ? join.attachments : [];
 
   // overtime nudge: when the scheduled end passes, show a dismissible "time's up" banner — the meeting
   // keeps going (productivity reminder only, matches the inbox nudge the scheduler sends).
@@ -346,7 +391,15 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       }
     })();
 
-    return () => { alive = false; roomRef.current = null; try { room.disconnect(); } catch { /* ignore */ } };
+    // An unmount that isn't the Leave button (route change, host teardown, React remount) still ends the
+    // meeting for this client — so run the same finalize trigger here. Read the room's occupancy BEFORE
+    // nulling the ref, and go through finalizeRef so this effect never re-runs on a re-render.
+    return () => {
+      alive = false;
+      try { finalizeRef.current(true); } catch { /* ignore */ }
+      roomRef.current = null;
+      try { room.disconnect(); } catch { /* ignore */ }
+    };
   }, [join, rebuild, pushReaction, pushCaption]);
 
   // ── speech capture: transcribe MY OWN speech for live captions and/or the transcript ──
@@ -355,10 +408,16 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   // the VISIBILITY of a caption list that nothing was ever filling. Unless somebody had also started
   // transcript recording, turning captions on showed an empty screen — "the captions are not working".
   //
-  // Captions and recording are now independent: speech recognition runs when EITHER is on. Enabling
-  // captions does NOT start a transcript — the persisted transcript is written by the server-side
-  // agent (meetings/transcribe_agent.py → /api/meetings/agent-caption); what this publishes on the
-  // data channel is peer-to-peer display text only, so captions never silently record the meeting.
+  // Captions and recording are independent: speech recognition runs when EITHER is on. Enabling
+  // captions alone does NOT start a transcript — a finalized line is only PERSISTED while `recording`
+  // is on, so turning captions on can never silently record the meeting.
+  //
+  // The persisted transcript's primary producer is the server-side Deepgram agent
+  // (meetings/transcribe_agent.py → /api/meetings/agent-caption). This browser POST is the FALLBACK: it
+  // is what makes the transcript exist at all when that worker isn't deployed (previously nothing ever
+  // called postCaption, so the buffer stayed empty and "nothing was saved" no matter what the toggle
+  // did). The server tells us which producer owns this meeting via join.browser_captions, so the two
+  // never both write — that would buffer every utterance twice.
   useEffect(() => {
     if (status !== 'connected' || (!recording && !showCaptions)) return undefined;
     if (!speechSupported()) return undefined;
@@ -366,6 +425,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       onFinal: (text) => {
         publish(CAP_TOPIC, { name: myName, text }, false);
         pushCaption(myName, text);
+        if (recording && browserCaptions) postCaption(eid, text);
         setInterimCaption('');
       },
       onInterim: (text) => {
@@ -376,7 +436,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     transcriberRef.current = t;
     t.start();
     return () => { try { t.stop(); } catch { /* ignore */ } transcriberRef.current = null; };
-  }, [status, recording, showCaptions, eid, myName, publish, pushCaption]);
+  }, [status, recording, showCaptions, browserCaptions, eid, myName, publish, pushCaption]);
 
   // ── controls ─────────────────────────────────────────────────────────────────
   const toggleMic = async () => { const r = roomRef.current; if (!r) return; const v = !micOn; setMicOn(v); try { await r.localParticipant.setMicrophoneEnabled(v); } catch { setMicOn(!v); } };
@@ -476,15 +536,25 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     catch (e) { setRecording(!v); publish(REC_TOPIC, { on: !v }, true); toast(e?.message || 'Could not change recording', { type: 'error' }); }
   };
 
-  // finalize the transcript when the LAST person leaves (organizer End-for-all + the LiveKit webhook also
-  // trigger it server-side; this covers "everyone just leaves"). Idempotent server-side.
-  const maybeFinalize = (beacon = false) => {
+  // Finalize the transcript on EVERY leave — this is the path that covers "everyone just left" (the
+  // organizer's End-for-all and the LiveKit webhook are the other two, and neither is guaranteed to run).
+  //
+  // It used to be double-gated on `recordedEverRef` AND "I see no remote participants", which is exactly
+  // how a captured transcript went missing: a participant who joined after recording was toggled off had
+  // recordedEverRef false and never called it, and two people closing at the same moment each still saw
+  // the other so NEITHER did. Both gates are now the server's job — it refuses to route when nothing was
+  // captured, and it re-checks the real room occupancy with LiveKit before closing the meeting. `last` is
+  // only a hint. Idempotent server-side, so the extra calls cost nothing.
+  const maybeFinalize = useCallback((beacon = false) => {
     try {
       const r = roomRef.current;
-      const lastOut = !r || (r.remoteParticipants && r.remoteParticipants.size === 0);
-      if (recordedEverRef.current && lastOut) finalizeMeeting(eid, { beacon });
+      const lastOut = !r || !r.remoteParticipants || r.remoteParticipants.size === 0;
+      finalizeMeeting(eid, { beacon, last: lastOut });
     } catch { /* ignore */ }
-  };
+  }, [eid]);
+  // the connect effect must not re-run when this identity changes, so it reaches it through a ref
+  const finalizeRef = useRef(maybeFinalize);
+  finalizeRef.current = maybeFinalize;
   const leave = () => { stopScreenCapture(); maybeFinalize(false); try { roomRef.current?.disconnect(); } catch { /* ignore */ } onClose && onClose(); };
   const endAll = async () => {
     stopScreenCapture();
@@ -624,8 +694,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             )}
           </div>
 
+          {/* chat and details are both flex children of .mtg-body — only ever one at a time */}
           {chatOpen && status === 'connected' && (
             <ChatPanel messages={messages} draft={draft} setDraft={setDraft} onSend={sendChat} onClose={() => setChatOpen(false)} />
+          )}
+          {infoOpen && !chatOpen && status === 'connected' && (
+            <InfoPanel eid={eid} description={meetingDesc} files={meetingFiles} onClose={() => setInfoOpen(false)} />
           )}
         </div>
 
@@ -677,6 +751,12 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             <MeetingControl label="Hand" title={handUp ? 'Lower your hand' : 'Raise your hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
             <MeetingControl label="Captions" title={showCaptions ? 'Turn captions off' : 'Turn captions on'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
             <MeetingControl label="Chat" badge={unread > 0 ? (unread > 9 ? '9+' : unread) : null} active={chatOpen} onClick={toggleChat} disabled={status !== 'connected'}><Icon name="mail" size={16} /></MeetingControl>
+            {/* the agenda + files from the invite, without leaving the call. Opening it closes chat —
+                both dock into the same slot beside the stage. */}
+            <MeetingControl label="Details" title="What this meeting is about — description and attached files"
+              badge={meetingFiles.length || null} active={infoOpen}
+              onClick={() => setInfoOpen((o) => { if (!o) setChatOpen(false); return !o; })}
+              disabled={status !== 'connected'}><Icon name="info" size={17} /></MeetingControl>
           </div>
 
           <div className="mtg-ctlactions">

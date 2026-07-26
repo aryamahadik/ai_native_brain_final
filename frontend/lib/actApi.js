@@ -207,7 +207,12 @@ export async function getTriage() {
 
 // The signed-in user's tasks ACROSS every initiative (the top-level "My tasks" queue).
 // Returns { ok, me:{id,name,email,avatar}, tasks:[...task + _initiative:{id,name,stage,human_id}],
-// initiatives:[{id,name,stage,human_id}] }. Workspace-scoped via the session cookie.
+// initiatives:[{id,name,stage,human_id}], workflows:[...] }. Workspace-scoped via the session cookie.
+// Each task also carries its RESOLVED governing workflow — `workflow_id` (healed through a tag swap),
+// `workflow_key` = `<initiative>::<workflow>` and `workflow_bind` = the swap key. `workflows[].id` is
+// that same namespaced key: workflow ids are NOT globally unique (eng/design/content/bug are shared
+// official ids), so a cross-initiative board keyed on the raw id collapses two products' boards into
+// one. Key on `workflow_key`/`workflow_bind`, never on `workflow_id`.
 export async function getMyTasks() {
   return call('/api/act/mine');
 }

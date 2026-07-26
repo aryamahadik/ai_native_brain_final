@@ -213,7 +213,12 @@ export default function Composer({
       onSend({ content: '', kind: 'gif', gif: p.gif, reply_to: replyTo ? replyTo.id : '' });
       setPicker(false); if (onCancelReply) onCancelReply();
     } else if (p.kind === 'sticker') {
-      onSend({ content: '', kind: 'sticker', sticker: p.sticker, reply_to: replyTo ? replyTo.id : '' });
+      // send the sticker's IDENTITY only ({id, char, name}) — a built-in sticker is an emoji
+      // glyph, and picker-internal fields (pack membership, render state) have no business on a
+      // stored message
+      const s = p.sticker || {};
+      onSend({ content: '', kind: 'sticker', reply_to: replyTo ? replyTo.id : '',
+               sticker: { id: s.id || '', char: s.char || '', name: s.name || '' } });
       setPicker(false); if (onCancelReply) onCancelReply();
     }
   };

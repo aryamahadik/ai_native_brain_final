@@ -38,6 +38,14 @@ MEETING_OVERTIME_NOTIFY = os.environ.get("MEETING_OVERTIME_NOTIFY", "1") == "1" 
 # for users behind UTC — which used to mark it "ended" before it even started. A margin ≥ the largest UTC
 # offset (UTC-12) guarantees the meeting is genuinely over for any attendee before we close it.
 MEETING_EXPIRE_SAFETY_HOURS = int(os.environ.get("MEETING_EXPIRE_SAFETY_HOURS", "14"))
+# How long after its SCHEDULED end a meeting still marked `live` is treated as abandoned (everyone left
+# without anyone finalizing / the tab crashed) so the transcript safety-net sweep can close it and file
+# what was captured. Deliberately MINUTES, not the 14h expire margin — that margin exists so a
+# never-started meeting isn't closed early, and reusing it here would defeat the recovery entirely. The
+# gate is on `ends_at` (not `starts_at`) and additionally requires captured captions, so a genuinely
+# long-running meeting is never closed by it (it still has live participants writing new captions, and a
+# rejoin flips the state back to live).
+MEETING_STALE_LIVE_MIN = int(os.environ.get("MEETING_STALE_LIVE_MIN", "20"))
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 
 try:
@@ -186,22 +194,34 @@ def append_caption(eid, speaker_id, speaker_name, text, target=None):
         return False
 
 
-def transcript_buffer_count(eid, target=None):
-    """How many caption utterances were captured for a meeting (cheap existence check for finalize)."""
+def transcript_buffer_count(eid, target=None, after_seq=0):
+    """How many caption utterances were captured for a meeting (cheap existence check for finalize).
+    `after_seq` counts only utterances captured AFTER an earlier routing watermark — that is what makes a
+    SECOND recording window in the same meeting visible to finalize instead of being swallowed by the
+    transcript_ref idempotency guard."""
     target = ensure_schema(target)
     try:
-        rows = _arcade(f"SELECT count(*) as c FROM {_BUFFER} WHERE event_id=:e", {"e": eid}, target)
+        if after_seq:
+            rows = _arcade(f"SELECT count(*) as c FROM {_BUFFER} WHERE event_id=:e AND seq>:s",
+                           {"e": eid, "s": int(after_seq)}, target)
+        else:
+            rows = _arcade(f"SELECT count(*) as c FROM {_BUFFER} WHERE event_id=:e", {"e": eid}, target)
         return int(rows[0].get("c")) if rows else 0
     except Exception:
         return 0
 
 
-def transcript_buffer(eid, target=None):
-    """The ordered list of captured utterances for a meeting → [{speaker_id, speaker_name, text, seq}]."""
+def transcript_buffer(eid, target=None, after_seq=0):
+    """The ordered list of captured utterances for a meeting → [{speaker_id, speaker_name, text, seq}].
+    `after_seq` returns only what a previous routing pass did NOT already file (multi-window meetings)."""
     target = ensure_schema(target)
     try:
-        rows = _arcade(f"SELECT FROM {_BUFFER} WHERE event_id=:e ORDER BY seq ASC LIMIT 20000",
-                       {"e": eid}, target)
+        if after_seq:
+            rows = _arcade(f"SELECT FROM {_BUFFER} WHERE event_id=:e AND seq>:s ORDER BY seq ASC LIMIT 20000",
+                           {"e": eid, "s": int(after_seq)}, target)
+        else:
+            rows = _arcade(f"SELECT FROM {_BUFFER} WHERE event_id=:e ORDER BY seq ASC LIMIT 20000",
+                           {"e": eid}, target)
         return [{"speaker_id": r.get("speaker_id") or "", "speaker_name": r.get("speaker_name") or "Speaker",
                  "text": r.get("text") or "", "seq": r.get("seq")} for r in rows if (r.get("text") or "").strip()]
     except Exception as e:
@@ -452,12 +472,15 @@ def delete_inbox(user_id, ids, target=None):
 
 
 # ── transcript routing receipt (the actual content lands in initiatives.files or pages) ──
-def record_transcript(eid, kind, target_id, target=None):
-    """Stamp the meeting with where its transcript went (kind ∈ initiative|page) for the UI + idempotency."""
+def record_transcript(eid, kind, target_id, target=None, routed_seq=0):
+    """Stamp the meeting with where its transcript went (kind ∈ initiative|page) for the UI + idempotency.
+    `routed_seq` is the HIGHEST caption seq this pass filed — a later recording window in the same meeting
+    produces higher seqs, so finalize can tell "already routed" apart from "there is new speech to file"."""
     target = ensure_schema(target)
     try:
         _arcade(f"UPDATE {_EVT} SET transcript_ref=:r, updated_at=:u WHERE id=:id",
-                {"r": {"kind": kind, "target_id": target_id, "at": _now()}, "u": _now(), "id": eid},
+                {"r": {"kind": kind, "target_id": target_id, "at": _now(),
+                       "routed_seq": int(routed_seq or 0)}, "u": _now(), "id": eid},
                 target, kind="command")
     except Exception as e:
         print("[meetings] record_transcript failed:", e)
@@ -500,6 +523,19 @@ def _parse_iso(s):
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         return None
+
+
+def is_stale_live(ev, minutes=None):
+    """True when an event still flagged `live` is past its scheduled end by MEETING_STALE_LIVE_MIN — i.e.
+    everyone left (or crashed out) and nothing ever closed it. The transcript sweep uses this to recover a
+    meeting that ended by attrition, which is the ONLY way a meeting ends when nobody presses End for all."""
+    if (ev.get("meeting_state") or "scheduled") != "live":
+        return False
+    en = _parse_iso(ev.get("ends_at")) or _parse_iso(ev.get("starts_at"))
+    if not en:
+        return False
+    grace = MEETING_STALE_LIVE_MIN if minutes is None else int(minutes)
+    return datetime.now(timezone.utc) > en + timedelta(minutes=grace)
 
 
 def due_meeting_notifications(target):

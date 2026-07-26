@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
 import {
   listInbox, markInboxRead, markInboxUnread, archiveInbox, unarchiveInbox, deleteInbox,
-  openMeeting, openInCalendar, rsvpMeeting,
+  openMeeting, openInCalendar, rsvpMeeting, eventAttachmentUrl, fmtBytes,
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
 import {
@@ -321,6 +321,10 @@ function MeetingEventHero({ n }) {
   const col = MEETING_TONE_COLOR[s.tone] || MEETING_TONE_COLOR.neutral;
   const when = fmtMeetingWhen(mt);
   const attendees = mt.attendees || [];
+  // what the meeting is ABOUT — the description and the files attached when it was scheduled. Both ride
+  // on the enriched meeting context, so the invite notification shows them without opening the calendar.
+  const desc = (mt.description || '').trim();
+  const files = Array.isArray(mt.attachments) ? mt.attachments : [];
 
   // Actions live in the card footer now — this hero is a recessed content panel only.
   return (
@@ -353,6 +357,30 @@ function MeetingEventHero({ n }) {
           {attendees.length > 6 ? (
             <span className="faint mono" style={{ fontSize: 'var(--t-2xs)', marginLeft: 6, alignSelf: 'center' }}>+{attendees.length - 6}</span>
           ) : null}
+        </div>
+      ) : null}
+      {desc ? (
+        <p style={{
+          margin: '13px 0 0', fontSize: 'var(--t-sm)', lineHeight: 1.55, color: 'var(--text-2)',
+          whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+          display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+        }}>{desc}</p>
+      ) : null}
+      {files.length ? (
+        <div className="row gap2" style={{ marginTop: 11, flexWrap: 'wrap' }}>
+          {files.map((f) => (
+            <a key={f.id} href={eventAttachmentUrl(mt.id, f.id)} target="_blank" rel="noreferrer" download
+               title={`Download ${f.name}`}
+               style={{
+                 display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 240, textDecoration: 'none',
+                 padding: '4px 8px', border: '1px solid var(--hairline)', borderRadius: 'var(--r-sm)',
+                 background: 'var(--bg-elev)', color: 'var(--text-2)', fontSize: 'var(--t-xs)',
+               }}>
+              <Icon name="paperclip" size={13} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+              {fmtBytes(f.size_bytes) ? <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{fmtBytes(f.size_bytes)}</span> : null}
+            </a>
+          ))}
         </div>
       ) : null}
     </div>

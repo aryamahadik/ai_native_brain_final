@@ -25,7 +25,7 @@ const kindMeta = (k) => KINDS.find((x) => x.id === k) || { id: k, label: k ? k[0
 
 async function fetchEntities(kind) {
   try {
-    if (kind === 'initiative') return ((await listInitiatives()).items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: i.stage || '' }));
+    if (kind === 'initiative') return ((await listInitiatives()).items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', code: i.human_id || '', sub: i.stage || '' }));
     if (kind === 'product') return (await listProducts()).map((p) => ({ id: p.id, label: p.name || 'Untitled product', sub: '' }));
   } catch { /* ignore */ }
   return [];
@@ -63,13 +63,16 @@ export default function EmbedBlock({ block, onChange, locked = false }) {
 
   const open = () => { if (!locked) setPick(pick ? null : trigRef.current.getBoundingClientRect()); };
   const choose = (it) => {
-    if (onChange && !locked) onChange(block.id, { kind, ref_id: it.id, label: it.label, meta: { sub: it.sub || '' } });
+    // the code rides in meta, NOT baked into `label` — label is persisted on the block and is also
+    // what search/exports read, so prefixing it there would corrupt every stored reference.
+    if (onChange && !locked) onChange(block.id, { kind, ref_id: it.id, label: it.label, meta: { sub: it.sub || '', code: it.code || '' } });
     setPick(null);
   };
 
   const kl = km.label.toLowerCase();
   const article = kl === 'initiative' ? 'an' : 'a';
-  const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
+  // a product has no code, so the chip and this extra search term are both conditional
+  const filtered = (items || []).filter((it) => `${it.label} ${it.code || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   const dropdown = pick ? (
     <Floating anchor={pick} className="menu menu--search pgp-menu" zIndex={260} gap={4} onDismiss={() => setPick(null)}>
@@ -84,7 +87,7 @@ export default function EmbedBlock({ block, onChange, locked = false }) {
               <button type="button" key={it.id} className="menu__item pgp-item" onClick={() => choose(it)}>
                 <span className="pgp-item-emoji">{km.icon}</span>
                 <span className="pgp-item-t">
-                  <span className="pgp-item-name">{it.label}</span>
+                  <span className="pgp-item-name">{it.code ? <span className="pgp-item-code">{it.code}</span> : null}{it.label}</span>
                   {it.sub ? <span className="pgp-item-sub">{it.sub}</span> : null}
                 </span>
               </button>
@@ -108,7 +111,7 @@ export default function EmbedBlock({ block, onChange, locked = false }) {
         >
           <span style={{ fontSize: 18, flex: 'none' }}>{km.icon}</span>
           <span className="col grow" style={{ minWidth: 0 }}>
-            <span className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.label || 'Linked item'}</span>
+            <span className="strong" style={{ fontSize: 'var(--t-sm)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.meta && block.meta.code ? <span className="pgp-item-code">{block.meta.code}</span> : null}{block.label || 'Linked item'}</span>
             <span className="faint" style={{ fontSize: 'var(--t-2xs)' }}>{km.label}{block.meta && block.meta.sub ? ` · ${block.meta.sub}` : ''}</span>
           </span>
           <span className="faint">↗</span>

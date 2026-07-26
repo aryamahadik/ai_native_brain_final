@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  listStorage, listFolders, getStorageUsage, getStorageItem,
+  listStorage, listFolders, getStorageUsage, getStorageItem, getStorageItemResult,
   createFolder, renameFolder, deleteFolder, updateItem, deleteItem, duplicateItem, uploadWithProgress,
   storageDownloadUrl, downloadStorageItem,
 } from '@/lib/storageApi';
@@ -293,7 +293,14 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
   useEffect(() => {
     if (!openFileId) return;
     let alive = true;
-    getStorageItem(openFileId).then((it) => { if (alive && it) setViewing(it); onConsumeOpen && onConsumeOpen(); });
+    // a deep-link can point at a deleted file, or one this member may not see — say so instead of
+    // opening nothing at all (getStorageItem collapses every non-2xx to null)
+    getStorageItemResult(openFileId).then((r) => {
+      if (!alive) return;
+      if (r.ok) setViewing(r.item);
+      else toast(r.status === 0 ? 'Could not reach the server' : 'That file is no longer available');
+      onConsumeOpen && onConsumeOpen();
+    });
     return () => { alive = false; };
     /* eslint-disable-next-line */
   }, [openFileId]);

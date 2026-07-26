@@ -33,6 +33,12 @@
 .pgp-menu .menu__item.pgp-item{ height:auto; align-items:center; padding:7px 9px; }
 .pgp-item-t{ display:flex; flex-direction:column; gap:1px; min-width:0; flex:1; }
 .pgp-item-name{ font-size:var(--t-sm); color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* Initiative CODE (IN-12) shown BEFORE the name — it is the identifier a PM actually refers to.
+   `flex:none` + inline-block so it never truncates when the name ellipsises. Local to the pages
+   pickers on purpose: the equivalent `.iv-key` lives in initiatives.css, which is only imported by
+   the Initiatives section and is therefore NOT loaded on the Pages routes. */
+.pgp-item-code{ display:inline-block; flex:none; margin-right:6px; font-family:var(--mono);
+  font-size:var(--t-2xs); font-weight:500; color:var(--text-3); letter-spacing:.01em; }
 .pgp-item-sub{ font-size:var(--t-xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pgp-item-emoji{ flex:none; width:20px; text-align:center; font-size:15px; line-height:1; }
 .pgp-menu .menu__empty{ text-align:left; white-space:normal; line-height:1.4; }

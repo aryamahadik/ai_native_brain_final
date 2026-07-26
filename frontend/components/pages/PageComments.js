@@ -66,7 +66,7 @@ function sameLayout(a, b) {
   return true;
 }
 
-export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor, getBlockRect, getAnchorRect, onHighlightAnchor }) {
+export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor, refreshKey = 0, getBlockRect, getAnchorRect, onHighlightAnchor }) {
   const [comments, setComments] = useState(null);
   const [backlinks, setBacklinks] = useState([]);
   const [draft, setDraft] = useState('');          // general (un-anchored) compose
@@ -189,12 +189,14 @@ export default function PageComments({ pid, onClose, onCount, onOpenPage, anchor
     setMention(null);
   };
 
+  // `refreshKey` bumps when the editor's save reported pruned comments (their anchored passage was fully
+  // deleted) — re-fetch so the open panel drops those cards immediately instead of on the next mount.
   useEffect(() => {
     let live = true;
     listComments(pid).then((c) => { if (live) setComments(c); }).catch(() => live && setComments([]));
     listBacklinks(pid).then((b) => live && setBacklinks(b)).catch(() => {});
     return () => { live = false; };
-  }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pid, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A new selection arrived from the editor → open the anchored compose IN the sidebar at that row,
   // focus it, and highlight the passage in the editor.

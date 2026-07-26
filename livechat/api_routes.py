@@ -369,12 +369,14 @@ def register(app):
 
     @app.post("/api/livechat/channels/{cid}/hide")
     def lc_hide_channel(cid: str):
-        """Remove this channel from MY sidebar only — the counterpart of /rooms/{rid}/hide.
+        """Delete this channel ON MY SIDE only — the counterpart of /rooms/{rid}/hide.
 
         Deliberately DISTINCT from DELETE /channels/{cid} above: that one is admin-gated and
         destroys the channel and every message in it FOR EVERYONE. This one writes a per-user
-        marker, is available to any member (the guard is view access, not admin), and leaves the
-        channel untouched for everybody else. A new message in it brings it back (see lc_send)."""
+        marker carrying a history watermark (store.hide_conversation), is available to any member
+        (the guard is view access, not admin), and leaves the channel untouched for everybody
+        else. A new message brings the channel back — but EMPTY, showing only what was posted
+        after the delete (see lc_send)."""
         me = _me().get("id")
         if not store.can_view_channel(cid, me, _is_admin()):
             raise HTTPException(403, "You cannot view this channel")
@@ -428,7 +430,12 @@ def register(app):
         seed = None
         if req.forward_message_id:
             src = store.get_message(req.forward_message_id)
-            if src and not src.get("e2ee"):
+            # an E2EE message is ciphertext the server cannot read, so it cannot be re-sent into
+            # another room. Refuse LOUDLY: silently seeding nothing created an empty group while
+            # the client still reported "Forwarded".
+            if src and src.get("e2ee"):
+                raise HTTPException(400, "Encrypted messages can’t be forwarded")
+            if src:
                 # SEC-012: only let the caller forward a message they can actually VIEW — otherwise
                 # forwarding leaks the plaintext of a private channel / DM they aren't a member of.
                 me_id = _me().get("id")
@@ -495,10 +502,11 @@ def register(app):
 
     @app.post("/api/livechat/rooms/{rid}/hide")
     def lc_hide_room(rid: str):
-        """Remove this conversation from MY list only. Membership, history and every other
-        member's copy are untouched — deliberately NOT /leave (which rewrites the shared member
-        list and hard-deletes the room once it empties) and NOT admin-gated (every member hides
-        their own copy, so the guard is room membership)."""
+        """Delete this conversation ON MY SIDE only: it leaves my list AND my copy of the history
+        is cleared (store.hide_conversation writes a per-user watermark every message read path
+        honors). Membership and every other member's copy are untouched — deliberately NOT /leave
+        (which rewrites the shared member list and hard-deletes the room once it empties) and NOT
+        admin-gated (every member deletes their own copy, so the guard is room membership)."""
         me = _me().get("id")
         if not store.is_room_member(rid, me):
             raise HTTPException(403, "Not a member of this conversation")
@@ -532,7 +540,10 @@ def register(app):
                     thread_id: str = Query(""), before: int | None = Query(None),
                     since: int | None = Query(None), limit: int = Query(80)):
         _guard_scope(scope, parent_id)
-        msgs = store.list_messages(scope, parent_id, thread_id, before, since, limit)
+        # user_id applies THIS caller's "delete on my side" watermark — a conversation they
+        # deleted comes back empty (only messages posted after the delete), for them alone.
+        msgs = store.list_messages(scope, parent_id, thread_id, before, since, limit,
+                                   user_id=_me().get("id"))
         return {"messages": msgs}
 
     @app.post("/api/livechat/messages")
@@ -656,23 +667,23 @@ def register(app):
     @app.get("/api/livechat/pins")
     def lc_pins(scope: str = Query("channel"), parent_id: str = Query("")):
         _guard_scope(scope, parent_id)
-        return {"pins": store.list_pins(scope, parent_id)}
+        return {"pins": store.list_pins(scope, parent_id, user_id=_me().get("id"))}
 
     @app.get("/api/livechat/threads")
     def lc_threads(scope: str = Query("channel"), parent_id: str = Query("")):
         _guard_scope(scope, parent_id)
-        return {"threads": store.thread_summary(scope, parent_id)}
+        return {"threads": store.thread_summary(scope, parent_id, user_id=_me().get("id"))}
 
     @app.get("/api/livechat/search")
     def lc_search(scope: str = Query("channel"), parent_id: str = Query(""), q: str = Query("")):
         _guard_scope(scope, parent_id)
-        return {"results": store.search_messages(scope, parent_id, q)}
+        return {"results": store.search_messages(scope, parent_id, q, user_id=_me().get("id"))}
 
     # NOT /files — /api/livechat/files/{aid} already serves the bytes of one attachment
     @app.get("/api/livechat/attachments")
     def lc_attachments(scope: str = Query("channel"), parent_id: str = Query("")):
         _guard_scope(scope, parent_id)
-        return {"files": store.list_conversation_files(scope, parent_id)}
+        return {"files": store.list_conversation_files(scope, parent_id, user_id=_me().get("id"))}
 
     def _recips_for_msg(msg):
         if not msg:

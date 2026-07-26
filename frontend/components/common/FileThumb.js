@@ -20,7 +20,7 @@
    ──────────────────────────────────────────────────────────────────────────── */
 import { useEffect, useState } from 'react';
 import { storageDownloadUrl, storageThumbUrl } from '@/lib/storageApi';
-import { isTextFamily } from './fileRecord';
+import { isTextFamily, isOffice, isImageFamily } from './fileRecord';
 import './filethumb.css';
 
 // file_kind → tint (shared with the glyph's dog-eared sheet)
@@ -55,10 +55,6 @@ export function FileGlyph({ kind, ext, size = 40 }) {
   );
 }
 
-// office formats the backend renders to a first-page raster (LibreOffice→PDF→PNG, cached) —
-// mirrors storage/extract.py OFFICE_EXTS. A failed render degrades text-sheet → glyph.
-const OFFICE_EXTS = ['doc', 'docx', 'rtf', 'odt', 'ppt', 'pptx', 'odp', 'key', 'xls', 'xlsx', 'ods'];
-
 // the paper sheet has to read as a DOCUMENT at 14px and as real prose at 160px — one font size
 // can't do both, so the box picks a tier (see filethumb.css) instead of an inline font hack.
 const sizeTier = (px) => (!px ? '' : px < 26 ? ' fthumb--xs' : px < 46 ? ' fthumb--sm' : '');
@@ -86,10 +82,10 @@ export default function FileThumb({
   // is exactly the outcome the old gate was hard-coding.
   const canRaster = it.has_content || !!it.content_ref;
   // svg never renders as itself (SEC-019 — the backend refuses it too); it falls to the text sheet.
-  const isImg = !err && canRaster && !!tUrl && ext !== 'svg' && mime !== 'image/svg+xml'
-    && (kind === 'image' || mime.startsWith('image/'));
+  const isImg = !err && canRaster && !!tUrl && (isImageFamily(ext, mime) || kind === 'image')
+    && ext !== 'svg' && mime !== 'image/svg+xml';
   const isPdf = !err && canRaster && !!tUrl
-    && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || OFFICE_EXTS.includes(ext));
+    && (kind === 'pdf' || ext === 'pdf' || mime.includes('pdf') || isOffice(ext));
   const isVid = !err && it.has_content && !!mediaUrl(it) && (kind === 'video' || mime.startsWith('video/'));
   const text = (it.preview || '').trim();
   // an extracted preview is free (no request) and always wins; a record that holds BYTES but no
@@ -139,7 +135,10 @@ export default function FileThumb({
     : (radius == null ? style : { borderRadius: radius, ...style });
 
   return (
-    <div className={`fthumb${media ? ' fthumb--media' : ''}${size ? ' fthumb--fixed' : ''}${sizeTier(size)} ${className}`.trim()}
+    // the tier falls back to `glyphSize` when no explicit `size` is given: the three Storage call
+    // sites size their box that way, so the sheet was rendering at the 160px font inside a 24px
+    // list cell — unreadable mush. glyphSize tracks the box closely enough to pick the right tier.
+    <div className={`fthumb${media ? ' fthumb--media' : ''}${size ? ' fthumb--fixed' : ''}${sizeTier(size || glyphSize)} ${className}`.trim()}
          style={box} aria-hidden="true">
       {body}
     </div>

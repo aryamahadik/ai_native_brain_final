@@ -44,6 +44,7 @@ import {
   FileTextSheet,
   fileContentNode,
   getBase64Size,
+  isImageLike,
   isTextLike,
 } from "@/components/assistant-ui/file";
 import { cn } from "@/lib/utils";
@@ -91,6 +92,11 @@ const useAttachmentPreview = () => {
     ),
   );
   const [read, setRead] = useState("");
+  // An image the runtime did NOT classify as `type:"image"` (a heic/typeless pick, or an adapter
+  // that reports "document") still has its bytes right here — render THEM rather than a mime icon.
+  // Object URL, so nothing is uploaded and nothing is extracted.
+  const imgFile = file && !data && isImageLike(mimeType, name) ? file : undefined;
+  const imgSrc = useFileSrc(imgFile);
 
   useEffect(() => {
     setRead("");
@@ -112,6 +118,9 @@ const useAttachmentPreview = () => {
   }, [file, text, data, mimeType, name]);
 
   if (data) return fileContentNode(data, mimeType, name);
+  if (imgSrc) {
+    return <img src={imgSrc} alt="" className="size-full object-cover" />;
+  }
   const t = (text || read)
     .replace(ATTACHMENT_OPEN, "")
     .replace(ATTACHMENT_CLOSE, "")
@@ -158,20 +167,62 @@ type AttachmentPreviewProps = {
   src: string;
 };
 
+/* FULL-QUALITY image preview.
+   `src` is the ORIGINAL bytes (an object URL for a picked file, the message part's own data URL) —
+   never a downscaled raster. Two things keep it honest:
+     • NOTHING in this subtree may apply a colour-altering or compositing effect. A wide-gamut
+       (Display-P3) <img> inside a GPU-composited layer is rasterized clamped to flat sRGB by
+       Chrome, which is exactly the "preview removes all the colour" report — the dialog wrapper
+       below neutralises the transform + enter animation that promoted this layer.
+     • FIT is not full quality. An image shrunk to the dialog is, by definition, resampled, so one
+       click swaps to 1:1 ACTUAL PIXELS and the stage scrolls. Sized in pixels rather than a CSS
+       transform, so the decode → paint path stays native. */
 const AttachmentPreview: FC<AttachmentPreviewProps> = ({ src }) => {
   const [isLoaded, setIsLoaded] = useState(false);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [actual, setActual] = useState(false);
+
+  useEffect(() => {
+    setIsLoaded(false);
+    setNat(null);
+    setActual(false);
+  }, [src]);
+
+  // only offer 1:1 when it would actually show more than the fitted view does
+  const canZoom = !!nat && (nat.w > 640 || nat.h > 480);
+  const zoomed = actual && canZoom;
+
   return (
-    <img
-      src={src}
-      alt="Attachment preview"
+    <div
       className={cn(
-        "block h-auto max-h-[80vh] w-auto max-w-full object-contain",
-        isLoaded
-          ? "aui-attachment-preview-image-loaded"
-          : "aui-attachment-preview-image-loading invisible",
+        "flex size-full items-center justify-center",
+        zoomed ? "overflow-auto" : "overflow-hidden",
       )}
-      onLoad={() => setIsLoaded(true)}
-    />
+    >
+      <img
+        src={src}
+        alt="Attachment preview"
+        decoding="async"
+        onClick={() => canZoom && setActual((v) => !v)}
+        title={canZoom ? (zoomed ? "Fit to window" : "Actual size (100%)") : undefined}
+        style={zoomed && nat ? { width: nat.w, height: nat.h, maxWidth: "none" } : undefined}
+        className={cn(
+          "block object-contain",
+          zoomed ? "shrink-0 cursor-zoom-out" : "h-auto max-h-full w-auto max-w-full",
+          !zoomed && canZoom && "cursor-zoom-in",
+          isLoaded
+            ? "aui-attachment-preview-image-loaded"
+            : "aui-attachment-preview-image-loading invisible",
+        )}
+        onLoad={(e) => {
+          setIsLoaded(true);
+          setNat({
+            w: e.currentTarget.naturalWidth,
+            h: e.currentTarget.naturalHeight,
+          });
+        }}
+      />
+    </div>
   );
 };
 
@@ -190,11 +241,22 @@ const AttachmentPreviewDialog: FC<PropsWithChildren> = ({ children }) => {
       >
         {isValidElement(children) ? children : <button type="button" />}
       </DialogTrigger>
-      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&_svg]:text-background [&>button]:hover:[&_svg]:text-destructive p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!">
+      {/* The shared DialogContent (components/ui/dialog) centres itself with a PERMANENT
+          `translate-x/y-[-50%]` and enters with `zoom-in-95`/`fade-in-0`. Both promote this
+          subtree to a composited layer, and Chrome paints a wide-gamut image in one clamped to
+          flat sRGB — the "preview shows a dull image, it removes all the colour" bug. Neutralised
+          HERE ONLY (ui/dialog.tsx is shared by every chat dialog): `inset-*` replaces the
+          centring offsets so no transform is needed, and the inline style is the belt-and-braces
+          that holds whatever the class merge does. The cap also goes from sm:max-w-lg to nearly
+          the whole viewport — a photo you can only ever see at 512px isn't a preview. */}
+      <DialogContent
+        className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&_svg]:text-background [&>button]:hover:[&_svg]:text-destructive inset-3 flex max-w-none flex-col p-2 sm:inset-8 [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!"
+        style={{ transform: "none", animation: "none" }}
+      >
         <DialogTitle className="aui-sr-only sr-only">
           Image Attachment Preview
         </DialogTitle>
-        <div className="aui-attachment-preview bg-background relative mx-auto flex max-h-[80dvh] w-full items-center justify-center overflow-hidden">
+        <div className="aui-attachment-preview bg-background relative flex min-h-0 w-full flex-1 items-center justify-center">
           <AttachmentPreview src={src} />
         </div>
       </DialogContent>

@@ -1045,6 +1045,10 @@ export default function AppShell() {
         onNavigate={navigateTo}
         onOpenEntity={openEntity}
         onOpenInitiative={(id) => { setDetailId(null); setDetailSub(null); setInitiativeDeepLink({ id }); setActiveSection('initiatives'); }}
+        /* the Escalations / Decision-ready KPI cards open the LIST pre-scoped to exactly the rows
+           they counted (filter = 'escalated' | 'decision_ready'); a falsy filter is the plain
+           navigate the cards did before. */
+        onOpenInitiatives={(filter) => { setDetailId(null); setDetailSub(null); if (filter) setInitiativeDeepLink({ filter }); setActiveSection('initiatives'); }}
         /* the dashboard's "My tasks" rows open the actual task — the SAME deep-link MyTasksPage
            uses below. They used to just navigate to the tasks section with default filters, which
            (because that board hid every non-nontech type) landed the user on a board that provably

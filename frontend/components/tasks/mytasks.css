@@ -35,85 +35,18 @@
 .mt-actx .actx-body { padding: 0 0 26px; }
 
 /* ==========================================================================
-   BORDERLESS KANBAN — mirrors the Initiatives kanban (.kanban / .kcol / .kcard):
-   floating columns with NO lane box, a tinted icon-chip header, and clean
-   premium cards. The whole board area (.actx-body) owns the scroll, so the
-   columns are bare stacks — no borders, no fills, no sticky lane chrome.
-   Scoped under .mt-actx so only My Tasks is affected.
+   BOARD — My tasks now renders THE Act board (components/act/BoardView), so the
+   whole `.mt-kanban / .mt-kcol / .mt-tcard` clone that used to live here is gone:
+   the columns, cards, drop affordances and drag states all come from
+   app/styles/act.css (.act-kanban / .act-kcol / .act-card) + components/act/board.css,
+   which is exactly what "same as Act" has to mean. Only the two rules the LIST and
+   the Act board genuinely need scoping for remain below.
    ========================================================================== */
-.mt-actx .mt-kanban {
-  --mt-kgap: 16px;
-  align-items: flex-start;
-  gap: var(--mt-kgap);
-  padding: 2px 0 10px;
-}
-/* each column is a bare vertical stack — no border, no fill, no box.
-   FIVE columns fit the board width exactly, with EQUAL gaps between them: each column
-   is (100% − 4 gaps) / 5. A 6th+ column overflows into .kanban's horizontal scroll
-   (standard kanban) instead of squeezing the five. min-width keeps columns readable
-   on narrow screens (scroll kicks in earlier there). */
-.mt-actx .mt-kcol {
-  flex: none;
-  width: calc((100% - (4 * var(--mt-kgap))) / 5);
-  min-width: 200px;   /* 5×200 + 4×16 = 1064px — five columns genuinely fit a laptop board */
-  gap: 10px;
-}
-/* header — tinted icon chip + mono uppercase name + count, no border/background */
-.mt-actx .mt-kcol .kcol__head {
-  gap: 9px;
-  padding: 2px 2px 4px;
-}
-.mt-actx .kcol__ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--r-sm);
-  flex: 0 0 auto;
-}
-.mt-actx .kcol__ico svg { display: block; }
-.mt-actx .mt-kcol .kcol__name {
-  max-width: none;      /* columns are fluid (1/5 of the board) — let the name use the space */
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Pills (INI-1 / stage) — the fully-round 99px capsule reads soft; square it toward the
    Activity log's Type tag (26px tall @ 9px radius). Same curvature ratio at 21px tall → 7px. */
 .mt-actx .spill { border-radius: 7px; }
 
-/* the card stack */
-.mt-actx .mt-kcol__body {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-height: 8px;
-}
-.mt-actx .mt-kcol__empty {
-  padding: 10px 2px;
-  font-size: 11px;
-  color: var(--text-3);
-}
-
-/* premium task card — reuse the reference .kcard shell (hairline + soft hover-lift),
-   just lay out the task content inside it. */
-.mt-actx .mt-tcard { gap: 7px; padding: 11px 12px; overflow: hidden; }
-.mt-actx .mt-tcard__top { display: flex; align-items: center; gap: 6px; }
-.mt-actx .mt-tcard__id { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); letter-spacing: .02em; }
-/* clamp the title to 2 lines AND reserve 2 lines of height → every card is the same size (no ballooning) */
-.mt-actx .mt-tcard__t { font-size: 13px; font-weight: 500; line-height: 1.34; color: var(--text-strong); letter-spacing: -.01em;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(1.34em * 2); }
-.mt-actx .mt-tcard__labels { display: flex; flex-wrap: wrap; gap: 4px; }
-.mt-actx .mt-tcard__foot { display: flex; align-items: center; gap: 8px; }
-.mt-actx .mt-tcard__est { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
-.mt-actx .mt-tcard__due { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
-
-/* My Tasks board — drag & drop (mirrors the Act board) */
-.mt-kanban.is-dragging .mt-kcol { transition: background .12s, box-shadow .12s; }
-.mt-kcol.is-over { background: color-mix(in oklab, var(--accent) 8%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 45%, transparent); border-radius: 12px; }
-.mt-tcard[draggable="true"] { cursor: grab; }
-.mt-tcard.is-drag { opacity: .5; cursor: grabbing; }
+/* NOTHING here restyles .act-kanban / .act-kcol / .act-card — the board must look and behave
+   exactly as it does on the Act tab, and act.css already sizes the columns (264px) and gives
+   .act-kcol__body its 220px full-column drop rectangle. */

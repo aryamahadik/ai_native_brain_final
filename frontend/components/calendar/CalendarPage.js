@@ -188,7 +188,10 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   useEffect(() => {
     let live = true;
     listWorkspaceMembers().then((m) => { if (live) setMembers(m || []); }).catch(() => {});
-    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative', owner: it.owner || null, assignee: it.assignee || null }))); }).catch(() => {});
+    // `label` stays the CLEAN name — it is persisted as `initiative_name` on the saved event, so
+    // prefixing the code there would corrupt every stored reference. The code rides alongside in
+    // `code` and the pickers render it BEFORE the name themselves.
+    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative', code: it.human_id || '', owner: it.owner || null, assignee: it.assignee || null }))); }).catch(() => {});
     return () => { live = false; };
   }, []);
   useEffect(() => { const t = setInterval(() => setNowTick(Date.now()), 60000); return () => clearInterval(t); }, []);
@@ -526,7 +529,10 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
       await updateEvent(occ.id, {
         title: occ.title || '', start: ad ? dateKey(newStart) : localISO(newStart), end: ad ? dateKey(newEnd) : localISO(newEnd),
         all_day: ad, color: occ.color, location: occ.location || '', description: occ.description || '',
-        guests: occ.guests || [], busy: occ.busy !== false, visibility: occ.visibility || 'default',
+        // a drag rebuilds the FULL payload and the backend rewrites every column — omitting attachments
+        // here would silently wipe the event's files on every move.
+        guests: occ.guests || [], attachments: occ.attachments || [],
+        busy: occ.busy !== false, visibility: occ.visibility || 'default',
         recurrence: occ.recurrence || 'none', is_meeting: !!occ.is_meeting,
         initiative_id: occ.initiative_id || '', initiative_name: occ.initiative_name || '',
         notifications: occ.notifications || [], meet: !!occ.meet_link,

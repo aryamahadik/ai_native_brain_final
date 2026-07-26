@@ -112,24 +112,33 @@
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 20px; flex-wrap: wrap;
 }
-/* THE ACTION BUTTONS (Sync now · Test sync · Pause · ⋯) — curvy, universal, spaced.
+/* THE ACTION BUTTONS (Sync now · Test sync · Pause · ⋯) — separate, spaced, normal app buttons.
    views.css `.ig-actions{...}` + `.ig-actions .btn{border-radius:0;border:0;border-left:...}`
-   squared them into a joined segmented bar (the "not curvy" report). Undo that box and give
-   each button a full-pill radius + its own hairline border, so they read as clean pills. */
+   squares them into a joined segmented bar; undo that box and give each button its own hairline
+   border. Radius is the app's control radius (--r-sm) — this product has NO round pill buttons
+   (--r-pill is itself only 8px), and a 999px radius here was the one place that broke that. */
 .detail .ig-actions{
   display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
   border: 0; border-radius: 0; overflow: visible;
 }
 .detail .ig-actions .btn{
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   /* full border on all four edges — overrides views.css `.ig-actions .btn{border:0;border-left:1px}`
-     (equal specificity, later source), so no separate `:first-child` rule is needed (one that used
-     var(--border) would tint the accent pill's left edge neutral). */
+     (equal specificity, later source), so no separate `:first-child` rule is needed. */
   border: 1px solid var(--border);
 }
-.detail .ig-actions .btn--accent{ border-color: var(--accent); }
 .detail .ig-actions .btn--ghost{ border-color: transparent; }
-.detail .ig-actions .btn.btn--on{ border-color: var(--accent-line); }
+/* NEUTRAL emphasis instead of a solid accent slab. `Sync now` is the primary action of the row, so
+   it keeps a raised surface + stronger ink; `ig-act--on` is the neutral counterpart of the accent
+   `btn--on` used for the Pause / Live toggles. Both read the same in dark and light (--fill-2 and
+   --frame are defined per theme).
+   The `.btn` compound is load-bearing: `.detail .ig-actions .btn` above is also a 3-class selector
+   and would otherwise win the border-color on source order. `.detail .btn.ig-act--*` matches it and
+   comes later — and it still reaches the Live toggle, which sits OUTSIDE `.ig-actions`. */
+.detail .btn.ig-act--go{ background: var(--fill-2); border-color: var(--frame); color: var(--text-strong); font-weight: 600; }
+.detail .btn.ig-act--on{ background: var(--fill-2); border-color: var(--frame); color: var(--text-strong); }
+.detail .btn.ig-act--go:hover,
+.detail .btn.ig-act--on:hover{ background: var(--fill-2); border-color: var(--text-3); }
 
 /* THE VITALS STRIP — the four facts you open a connection to check, given the full
    width instead of being crushed into the header's right margin. */
@@ -208,58 +217,45 @@
    Uses the app's tokens + rhythm so the tabs read hand-crafted, not bolted-on. */
 .ellipsis{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .detail .ig-dbody .ig-tab{ display:flex; flex-direction:column; gap:26px; }
-.detail .ig-dbody .ig-tab--narrow{ max-width:680px; }
 
-/* aligned data table — CSS grid so every column lines up */
-.ig-tbl{ border:1px solid var(--hairline); border-radius:var(--r); overflow:hidden; }
-.ig-tbl__h,.ig-tbl__r{ display:grid; align-items:center; gap:14px; padding:11px 16px; }
-.ig-tbl__h{ background:var(--fill); border-bottom:1px solid var(--hairline);
-  font-family:var(--mono); font-size:var(--t-2xs); text-transform:uppercase; letter-spacing:.11em; color:var(--text-3); }
-.ig-tbl__r{ border-top:1px solid var(--hairline); font-size:var(--t-sm); cursor:pointer; transition:background var(--d1); }
-.ig-tbl__r:first-of-type{ border-top:0; }
-.ig-tbl__r:hover{ background:var(--hover); }
-.ig-tbl__json{ padding:13px 16px; margin:0; background:var(--fill); border-top:1px solid var(--hairline);
+/* ── ETL TABLES (Events · Sync log · Webhook deliveries) ──────────────────────
+   These three used to be bespoke CSS-grid "tables" of divs — a filled header inside its own
+   bordered box — so they read as a different product from every other table in the app. They
+   are the shared `.tbl .tbl--card` now (identical to the Activity log); the only thing this
+   file still owns is the column behaviour the shared table can't know about. */
+.detail .ig-etl-tbl{
+  /* fixed layout so the <th style={{width}}> values are authoritative and the free column can
+     actually ellipsis — `.tbl` has no table-layout, so a long external id would push the row wide */
+  table-layout: fixed;
+}
+/* a right-aligned number column needs its HEADING right-aligned too — `.tbl thead th{text-align:left}`
+   is a 1-class-2-element selector, so a bare `.ig-runs__num`/`.td-right` on the <th> loses to it. */
+.detail .ig-etl-tbl thead th.ig-runs__num,
+.detail .ig-etl-tbl thead th.td-right{ text-align:right; }
+/* the expandable payload / per-stream breakdown row: chrome-free cell, its child owns the space */
+.detail .ig-etl-tbl td.ig-tbl__x{ padding:0; }
+.ig-tbl__json{ padding:13px 16px; margin:0; background:var(--fill);
   font-family:var(--mono); font-size:var(--t-micro); line-height:1.65; white-space:pre-wrap; word-break:break-word; max-height:360px; overflow:auto; color:var(--text-2); }
-.ig-tbl--evt .ig-tbl__h,.ig-tbl--evt .ig-tbl__r{ grid-template-columns:120px 132px minmax(0,1fr) 100px 18px; }
-.ig-tbl--del .ig-tbl__h,.ig-tbl--del .ig-tbl__r{ grid-template-columns:18px 158px 92px minmax(0,1fr); }
 
-/* ── SYNC LOG — a real multi-column table ─────────────────────────────────────
-   The run row used to be `20px 168px 92px 1fr 16px`, with records + duration + errors all
-   dot-joined inside that single 1fr cell. Nothing aligned between rows, so comparing two runs
-   meant reading both strings. ONE column template now drives the header and every row, so the
-   columns line up by construction; numbers are right-aligned and tabular to compare down. */
-.ig-runs{ --ig-run-cols: 22px minmax(150px, 1.4fr) 96px 96px 92px 74px 18px; }
-.ig-runs__head{
-  display:grid; grid-template-columns:var(--ig-run-cols); align-items:center; gap:12px;
-  padding:0 8px 8px; border-bottom:1px solid var(--hairline);
-  font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.06em; text-transform:uppercase;
-  color:var(--text-3);
-}
+/* ── SYNC LOG row internals ───────────────────────────────────────────────────
+   records + duration + errors used to be dot-joined inside ONE cell, so nothing aligned between
+   rows. Each owns a column now; the numbers are right-aligned + tabular to compare straight down. */
 .ig-runs__num{ text-align:right; font-variant-numeric:tabular-nums; }
-.ig-run{ border-top:1px solid var(--hairline); }
-.ig-run:first-of-type{ border-top:0; }
-.ig-run__h{
-  display:grid; grid-template-columns:var(--ig-run-cols); align-items:center; gap:12px;
-  padding:10px 8px; border-radius:var(--r-sm); transition:background var(--d1);
-}
-.ig-run__h--x{ cursor:pointer; }
-.ig-run__h--x:hover{ background:var(--hover); }
-.ig-run__st{ display:inline-flex; align-items:center; }
+.ig-run__st{ line-height:0; }
 /* the timestamp carries its own relative line, so "when" reads without a second column */
 .ig-run__when{ display:flex; flex-direction:column; gap:1px; min-width:0; }
 .ig-run__date{ font-size:var(--t-sm); color:var(--text-strong); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ig-run__ago{ font-size:var(--t-2xs); color:var(--text-3); }
 .ig-run__err{ color:var(--danger); font-weight:600; }
-.ig-run__chev{ display:inline-flex; justify-content:flex-end; color:var(--text-3); }
-/* per-stream breakdown mirrors the parent's column rhythm */
-.ig-run__body{ padding:2px 8px 12px 42px; display:flex; flex-direction:column; gap:7px; }
+.ig-run__chev{ color:var(--text-3); line-height:0; }
+/* per-stream breakdown mirrors the parent's column rhythm — indented under the status column */
+.ig-run__body{ padding:4px 12px 14px 40px; display:flex; flex-direction:column; gap:7px; }
 .ig-run__s{
   display:grid; grid-template-columns:14px minmax(110px, 1fr) 90px 84px 90px minmax(0, 1.2fr);
   align-items:center; gap:10px; font-size:var(--t-xs);
 }
 .ig-run__serr{ color:var(--danger); }
 @media (max-width:900px){
-  .ig-runs{ --ig-run-cols: 22px minmax(120px,1fr) 84px 78px 74px 60px 18px; }
   .ig-run__s{ grid-template-columns:14px minmax(90px,1fr) 74px 70px; }
   .ig-run__s > :nth-child(n+5){ display:none; }
 }
@@ -321,7 +317,7 @@
   background: var(--bg);
 }
 .detail.ig-detail--fm .ig-fm__head{
-  flex: none; padding: 14px 16px; margin: 0;
+  flex: none; padding: 0 16px; margin: 0;
   border-bottom: 1px solid var(--hairline);
 }
 .detail.ig-detail--fm .ig-fm__streams{
@@ -334,8 +330,16 @@
   display: flex; flex-direction: column;
 }
 .detail.ig-detail--fm .ig-fp__head{
-  flex: none; padding: 13px 20px; margin: 0;
+  flex: none; padding: 0 20px; margin: 0;
   border-bottom: 1px solid var(--hairline); background: var(--bg);
+}
+/* ONE head height across the split, so the STREAMS divider lands on exactly the same line as the
+   field-panel divider. Left to their own content they differ by ~14px — the rail head is a single
+   23px Chip, the field head carries two text lines plus a 32px Search. min-height (not height) so
+   the field head can still grow when its controls wrap on a narrow pane. */
+.detail.ig-detail--fm .ig-fm__head,
+.detail.ig-detail--fm .ig-fp__head{
+  box-sizing: border-box; min-height: 66px; align-items: center;
 }
 .detail.ig-detail--fm .ig-fp__body{
   flex: 1; min-height: 0; max-height: none;   /* drop the 460px cap — the column owns the height */
@@ -395,10 +399,9 @@
 }
 .detail .ig-panel__title{ display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .detail .ig-panel__title .eyebrow{ margin-bottom: 0; }
-/* a panel whose last child is a bordered table needs no extra trailing margin */
-.detail .ig-panel > .ig-tbl:last-child,
-.detail .ig-panel > .ig-runs:last-child{ margin-bottom: 0; }
-/* the action-button row reused inside a panel toolbar gets the SAME curvy pills as the header */
+/* a panel whose last child is a table needs no extra trailing margin */
+.detail .ig-panel > .tbl:last-child{ margin-bottom: 0; }
+/* the action-button row reused inside a panel toolbar gets the SAME buttons as the header */
 .detail .ig-panel .ig-actions{ flex: none; }
 
 /* ══ PERMISSIONS — the CREDENTIALS & ACCESS card, rebuilt clean ════════════════════════════

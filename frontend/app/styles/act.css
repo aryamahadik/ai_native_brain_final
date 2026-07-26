@@ -349,6 +349,38 @@
 .tkt-prop__v{ font-size:12px; color:var(--text); min-width:0; display:flex; align-items:center; }
 
 /* the interactive VALUE — one control, full row width, quiet until pointed at */
+/* ── Plan table · ASSIGNEE picker ──────────────────────────────────────────────────────────────
+   The trigger is a real control now. It used to be a bare <button> with background:none, border:0
+   and padding:0, so nothing outlined it until it was clicked — at which point the browser's DEFAULT
+   focus ring drew a hard rectangle around the text and it read as a broken input. Same shape as
+   .tkt-edit (the ticket rail's inline controls) so the two assignee pickers feel identical. */
+.act-assign-btn{
+  display:inline-flex; align-items:center; gap:7px; width:100%; min-width:0; min-height:30px;
+  padding:4px 8px; border:1px solid transparent; border-radius:var(--r-sm);
+  background:transparent; color:var(--text); font:inherit; font-size:12px; text-align:left; cursor:pointer;
+  transition:background .12s, border-color .12s;
+}
+.act-assign-btn:hover{ background:var(--fill); border-color:var(--hairline); }
+.act-assign-btn.is-open{ background:var(--fill); border-color:var(--hairline); }
+/* :focus-visible only — a MOUSE click must not leave a ring behind (that was the boxed-in look) */
+.act-assign-btn:focus{ outline:none; }
+.act-assign-btn:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.act-assign-btn__n{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.act-assign-btn__c{ margin-left:auto; flex:none; opacity:.55; }
+.act-assign-btn:hover .act-assign-btn__c{ opacity:.9; }
+/* the empty-state avatar slot keeps the row rhythm identical whether or not someone is assigned */
+.act-assign-btn__ph{
+  width:20px; height:20px; border-radius:50%; flex:none; display:inline-flex;
+  align-items:center; justify-content:center; color:var(--text-3);
+  background:var(--fill); border:1px dashed var(--hairline);
+}
+.act-assign-pop{ box-shadow:var(--shadow-pop); }
+.act-assign-clear{
+  background:none; border:0; padding:2px 4px; font:inherit; font-size:var(--t-xs);
+  color:var(--text-3); cursor:pointer; border-radius:var(--r-sm);
+}
+.act-assign-clear:hover{ color:var(--danger); background:var(--fill); }
+
 .tkt-edit{
   display:inline-flex; align-items:center; gap:7px; width:100%; min-width:0; min-height:30px;
   padding:4px 8px; border:1px solid transparent; border-radius:var(--r-sm);

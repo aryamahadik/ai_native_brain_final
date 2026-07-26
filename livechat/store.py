@@ -487,14 +487,30 @@ def remove_room_member(rid, uid, target=None):
     return update_room(rid, {"member_ids": members}, target)
 
 
-# ── per-user conversation hide ("delete on my side") ──────────────────────────
-# One row per (user, conversation). This is a LIST preference, NOT authz — a hidden room still
-# delivers, still accepts sends, and un-hides itself on new activity. Nothing is ever removed for
-# the other person: deleting a DM for both sides would destroy someone else's record of a
-# conversation, which is not ours to do (that is what `remove_room_member` above would do, and
-# why hide is deliberately not implemented as a leave).
+# ── per-user conversation DELETE ("delete on my side") ────────────────────────
+# One row per (user, conversation), carrying TWO things:
+#   · is_hidden   — drop the row from THIS user's conversation list;
+#   · cleared_seq — the conversation head at the moment they deleted it. Every per-user read path
+#                   below filters `seq > cleared_seq`, so their copy of the history is genuinely
+#                   gone, not just tidied out of the sidebar.
+# Nothing is ever removed for the other person: deleting a DM for both sides would destroy someone
+# else's record of a conversation, which is not ours to do (that is what `remove_room_member` above
+# would do, and why this is deliberately not implemented as a leave). A NEW message reopens the
+# conversation (WhatsApp semantics — a delete must never become a silent block) but it comes back
+# EMPTY: clear_hidden only flips is_hidden, it never lowers the watermark.
 def _hide_id(uid, scope, parent_id):
     return f"{uid}:{scope}:{parent_id}"
+
+
+def _conversation_head(scope, parent_id, target):
+    """Highest seq currently in the conversation — the watermark a delete freezes at. Fail-soft
+    to 0 (degrades to a plain hide) so a scan hiccup can never fail the delete itself."""
+    try:
+        rows = _arcade("SELECT max(seq) AS m FROM lc_messages WHERE scope=:s AND parent_id=:p",
+                       {"s": scope, "p": parent_id}, target)
+    except Exception:
+        return 0
+    return int((rows[0].get("m") if rows else 0) or 0)
 
 
 def hide_conversation(scope, parent_id, user_id=None, target=None):
@@ -505,15 +521,22 @@ def hide_conversation(scope, parent_id, user_id=None, target=None):
     hid = _hide_id(uid, scope, parent_id)
     # emulated upsert (DELETE + INSERT CONTENT) — ArcadeDB UPSERT needs a unique index and this
     # project forbids indexes on these tables; same pattern as set_read / register_device.
+    # Re-deleting a resurrected conversation simply RAISES the watermark.
     _arcade("DELETE FROM lc_hidden WHERE id=:id", {"id": hid}, target, kind="command")
-    doc = {"id": hid, "user_id": uid, "scope": scope, "parent_id": parent_id, "hidden_at": _now()}
+    doc = {"id": hid, "user_id": uid, "scope": scope, "parent_id": parent_id,
+           "hidden_at": _now(),
+           # `is_hidden`, never a bare `hidden` — reserved-ish column names misparse in a SET
+           # clause here (same reason the channel column is `is_private`).
+           "is_hidden": True, "cleared_seq": _conversation_head(scope, parent_id, target)}
     _arcade("INSERT INTO lc_hidden CONTENT :doc", {"doc": doc}, target, kind="command")
     return doc
 
 
 def hidden_keys(user_id=None, target=None):
-    """{'room:<id>', …} this user has hidden. Fail-soft (show everything) — this sits on the
-    room-list read path, and a hide-list hiccup must never take the conversation list down."""
+    """{'room:<id>', …} this user currently has deleted from their list. Fail-soft (show
+    everything) — this sits on the room-list read path, and a hiccup must never take the
+    conversation list down. A row whose `is_hidden` is missing is a PRE-WATERMARK row from the
+    old hide-only implementation, so it defaults to True (still hidden)."""
     target = ensure_schema(target)
     uid = user_id or active_user().get("id")
     if not uid:
@@ -522,13 +545,57 @@ def hidden_keys(user_id=None, target=None):
         rows = _arcade("SELECT FROM lc_hidden WHERE user_id=:u LIMIT 5000", {"u": uid}, target)
     except Exception:
         return set()
-    return {f"{r.get('scope')}:{r.get('parent_id')}" for r in rows}
+    return {f"{r.get('scope')}:{r.get('parent_id')}"
+            for r in rows if r.get("is_hidden", True)}
+
+
+def cleared_map(user_id=None, target=None):
+    """{'room:<id>': cleared_seq} for every conversation this user has ever deleted — including
+    ones a later message brought back, because the watermark OUTLIVES the un-hide. Fail-soft {}."""
+    target = ensure_schema(target)
+    uid = user_id or active_user().get("id")
+    if not uid:
+        return {}
+    try:
+        rows = _arcade("SELECT FROM lc_hidden WHERE user_id=:u LIMIT 5000", {"u": uid}, target)
+    except Exception:
+        return {}
+    return {f"{r.get('scope')}:{r.get('parent_id')}": int(r.get("cleared_seq") or 0) for r in rows}
+
+
+def cleared_seq_for(scope, parent_id, user_id=None, target=None):
+    """The one-conversation form of cleared_map — the hot per-request lookup. 0 = nothing cleared."""
+    uid = user_id or active_user().get("id")
+    if not uid or not parent_id:
+        return 0
+    try:
+        rows = _arcade("SELECT FROM lc_hidden WHERE id=:id LIMIT 1",
+                       {"id": _hide_id(uid, scope, parent_id)}, ensure_schema(target))
+    except Exception:
+        return 0
+    return int(((rows[0].get("cleared_seq") if rows else 0) or 0))
+
+
+def _cleared_clause(scope, parent_id, user_id, target, params):
+    """` AND seq>:cs` (binding :cs into `params`) when this user has cleared the conversation,
+    else ''. Every per-user message read path appends it so one person's delete can never leak
+    their own removed history back through pins / threads / search / files."""
+    if not user_id:
+        return ""
+    cs = cleared_seq_for(scope, parent_id, user_id, target)
+    if cs <= 0:
+        return ""
+    params["cs"] = cs
+    return " AND seq>:cs"
 
 
 def clear_hidden(scope, parent_id, user_id=None, target=None):
-    """Un-hide, returning the user ids that were ACTUALLY un-hidden (so the caller can push them a
-    room_new). user_id=None clears it for everyone who hid it — the new-message path: a message
-    RESURRECTS the conversation rather than being silently swallowed."""
+    """Un-hide, returning the user ids that were ACTUALLY re-shown (so the caller can push them a
+    room_new). user_id=None un-hides for everyone who had deleted it — the new-message path: a
+    message RESURRECTS the conversation rather than being silently swallowed.
+
+    It flips `is_hidden` and deliberately does NOT delete the row: `cleared_seq` must survive, or
+    the resurrected conversation would drag the user's deleted history back with it."""
     target = ensure_schema(target)
     try:
         if user_id:
@@ -539,11 +606,15 @@ def clear_hidden(scope, parent_id, user_id=None, target=None):
                            {"s": scope, "p": parent_id}, target)
     except Exception:
         return []      # fail-soft: this runs on every room send — never block a message
+    # only rows that are actually hidden right now count as "re-shown" — a row kept purely for its
+    # watermark must not re-publish a room_new on every single message.
+    rows = [r for r in rows if r.get("is_hidden", True)]
     if not rows:
         return []
     ids = [r.get("id") for r in rows if r.get("id")]
     if ids:
-        _arcade("DELETE FROM lc_hidden WHERE id IN :ids", {"ids": ids}, target, kind="command")
+        _arcade("UPDATE lc_hidden SET is_hidden=:p_h WHERE id IN :ids",
+                {"p_h": False, "ids": ids}, target, kind="command")
     return [r.get("user_id") for r in rows if r.get("user_id")]
 
 
@@ -604,7 +675,7 @@ def create_message(data, target=None):
         "reply_to": data.get("reply_to") or "",
         "attachments": _norm_attachments(data.get("attachments")),
         "gif": _norm_media(data.get("gif")),
-        "sticker": _norm_media(data.get("sticker")),
+        "sticker": _norm_sticker(data.get("sticker")),
         "embeds": data.get("embeds") if isinstance(data.get("embeds"), list) else [],
         "pinned": False, "edited": False, "deleted": False,
         "created_at": _now(), "updated_at": _now(), "seq": _seq(),
@@ -651,11 +722,17 @@ def encrypt_plaintext_backfill(target=None, cap=200000):
 
 
 def list_messages(scope, parent_id, thread_id="", before=None, since=None,
-                  limit=_MSG_CAP, target=None):
+                  limit=_MSG_CAP, target=None, *, user_id=None):
+    """`user_id` applies THAT user's "delete on my side" watermark — everything at or below their
+    cleared_seq is gone for them and them alone. Omit it (the default) for an unscoped read."""
     target = ensure_schema(target)
     limit = max(1, min(int(limit or _MSG_CAP), 200))
     params = {"s": scope, "p": parent_id, "t": thread_id or ""}
     where = "scope=:s AND parent_id=:p AND thread_id=:t"
+    cs = cleared_seq_for(scope, parent_id, user_id, target) if user_id else 0
+    if cs > 0:
+        where += " AND seq>:cs"
+        params["cs"] = cs
     if since is not None:
         params["c"] = int(since)
         rows = _arcade(
@@ -717,34 +794,39 @@ def set_pin(mid, pinned, target=None):
     return get_message(mid, target)
 
 
-def list_pins(scope, parent_id, target=None):
+def list_pins(scope, parent_id, target=None, *, user_id=None):
     target = ensure_schema(target)
+    params = {"s": scope, "p": parent_id}
+    extra = _cleared_clause(scope, parent_id, user_id, target, params)
     rows = _arcade("SELECT FROM lc_messages WHERE scope=:s AND parent_id=:p AND pinned=true "
-                   "AND deleted=false ORDER BY seq DESC LIMIT 200",
-                   {"s": scope, "p": parent_id}, target)
+                   f"AND deleted=false{extra} ORDER BY seq DESC LIMIT 200", params, target)
     reactions = _reactions_for([r.get("id") for r in rows], target)
     return [_shape_message(r, reactions) for r in rows]
 
 
-def thread_summary(scope, parent_id, target=None):
+def thread_summary(scope, parent_id, target=None, *, user_id=None):
     """For each thread root in this channel: reply count + last reply seq."""
     target = ensure_schema(target)
+    params = {"s": scope, "p": parent_id}
+    extra = _cleared_clause(scope, parent_id, user_id, target, params)
     rows = _arcade("SELECT thread_id, count(*) AS c, max(seq) AS last FROM lc_messages "
-                   "WHERE scope=:s AND parent_id=:p AND thread_id<>'' AND deleted=false "
-                   "GROUP BY thread_id LIMIT 1000", {"s": scope, "p": parent_id}, target)
+                   f"WHERE scope=:s AND parent_id=:p AND thread_id<>'' AND deleted=false{extra} "
+                   "GROUP BY thread_id LIMIT 1000", params, target)
     return {r.get("thread_id"): {"count": r.get("c") or 0, "last": r.get("last") or 0}
             for r in rows if r.get("thread_id")}
 
 
-def search_messages(scope, parent_id, query, limit=50, target=None):
+def search_messages(scope, parent_id, query, limit=50, target=None, *, user_id=None):
     """Scan + decrypt + substring match (content is encrypted at rest, so search is app-side).
     E2EE messages are unsearchable by design (the server can't read them)."""
     target = ensure_schema(target)
     q = (query or "").strip().lower()
     if not q:
         return []
-    rows = _arcade("SELECT FROM lc_messages WHERE scope=:s AND parent_id=:p AND deleted=false "
-                   "ORDER BY seq DESC LIMIT 4000", {"s": scope, "p": parent_id}, target)
+    params = {"s": scope, "p": parent_id}
+    extra = _cleared_clause(scope, parent_id, user_id, target, params)
+    rows = _arcade("SELECT FROM lc_messages WHERE scope=:s AND parent_id=:p AND deleted=false"
+                   f"{extra} ORDER BY seq DESC LIMIT 4000", params, target)
     out, ids = [], []
     for r in rows:
         if r.get("e2ee"):
@@ -771,12 +853,17 @@ def last_previews(user_id=None, is_admin=False, target=None):
         visible.add(("room", r.get("id")))
     if not visible:
         return {}
+    # a conversation the user deleted and a new message brought back must preview from the NEW
+    # message only — never from the history their delete cleared
+    cleared = cleared_map(user_id or active_user().get("id"), target)
     rows = _arcade("SELECT FROM lc_messages ORDER BY seq DESC LIMIT 1500", None, target)
     out = {}
     for r in rows:
         pair = (r.get("scope"), r.get("parent_id"))
         key = f"{pair[0]}:{pair[1]}"
         if pair not in visible or key in out or r.get("deleted"):
+            continue
+        if (r.get("seq") or 0) <= cleared.get(key, 0):
             continue
         m = _shape_message(r, {})  # the same decrypt path as list/search — no raw content leaks
         out[key] = {
@@ -791,10 +878,16 @@ def last_previews(user_id=None, is_admin=False, target=None):
     # (bounded: one LIMIT-1 query per still-missing conversation that has ever had a message)
     missing = [p for p in visible if f"{p[0]}:{p[1]}" not in out]
     for scope_, pid in missing:
+        params = {"p_s": scope_, "p_p": pid}
+        cs = cleared.get(f"{scope_}:{pid}", 0)
+        extra = ""
+        if cs > 0:
+            extra = " AND seq>:p_cs"
+            params["p_cs"] = cs
         try:
             rows = _arcade("SELECT FROM lc_messages WHERE scope=:p_s AND parent_id=:p_p "
-                           "AND deleted=false ORDER BY seq DESC LIMIT 1",
-                           {"p_s": scope_, "p_p": pid}, target)
+                           f"AND deleted=false{extra} ORDER BY seq DESC LIMIT 1",
+                           params, target)
         except Exception:
             rows = []
         if not rows:
@@ -815,22 +908,31 @@ def _preview_text(m):
     if m.get("gif") or m.get("kind") == "gif":
         return "GIF"
     if m.get("sticker") or m.get("kind") == "sticker":
-        return "Sticker"
+        # a built-in sticker IS a glyph, so show it — "Sticker" alone is what the sidebar fell
+        # back to for years because the glyph was being dropped before it reached the row
+        char = ((m.get("sticker") or {}).get("char") or "").strip()
+        return f"{char} Sticker" if char else "Sticker"
     if m.get("attachments") and not (m.get("content") or "").strip():
         return (m.get("attachments")[0] or {}).get("filename") or "Attachment"
     return " ".join((m.get("content") or "").split())[:140]
 
 
-def list_conversation_files(scope, parent_id, limit=120, target=None):
+def list_conversation_files(scope, parent_id, limit=120, target=None, *, user_id=None):
     """All attachments ever posted in one conversation, newest first. Attachment metadata lives
     denormalized on the message rows (see create_message), so this is a flatten — no decryption
     needed (content is never touched)."""
     target = ensure_schema(target)
     limit = max(1, min(int(limit or 120), 500))
+    params = {"p_s": scope, "p_p": parent_id}
+    cs = cleared_seq_for(scope, parent_id, user_id, target) if user_id else 0
+    extra = ""
+    if cs > 0:
+        extra = " AND seq>:p_cs"
+        params["p_cs"] = cs
     # attachment-bearing rows only, filtered server-side so the window never misses old files
     rows = _arcade("SELECT FROM lc_messages WHERE scope=:p_s AND parent_id=:p_p AND deleted=false "
                    "AND attachments IS NOT NULL AND attachments.size() > 0 "
-                   "ORDER BY seq DESC LIMIT 1000", {"p_s": scope, "p_p": parent_id}, target)
+                   f"{extra} ORDER BY seq DESC LIMIT 1000", params, target)
     out = []
     for r in rows:
         for a in (r.get("attachments") or []):
@@ -893,6 +995,28 @@ def _norm_media(m):
         "preview": (m.get("preview") or m.get("url") or "")[:2048],
         "width": int(m.get("width") or 0), "height": int(m.get("height") or 0),
         "name": (m.get("name") or "")[:120], "id": (m.get("id") or "")[:120],
+    }
+
+
+def _norm_sticker(s):
+    """A sticker is EITHER a hosted image (`url`) or a BUILT-IN GLYPH (`{id, char}` — see
+    frontend/components/livechat/stickers.js, where every shipped sticker is an emoji character
+    with no url). _norm_media is url-only (it exists for GIFs, where a url-less object is
+    genuinely garbage) so routing stickers through it silently dropped every built-in one and
+    persisted an empty message. Stickers therefore normalize here, keeping `char` — which
+    _norm_media's shape has no room for — and still accepting a future image pack."""
+    if not isinstance(s, dict):
+        return None
+    sid = str(s.get("id") or "")[:120]
+    char = str(s.get("char") or "")[:16]
+    url = str(s.get("url") or "")[:2048]
+    if not (url or char or sid):
+        return None
+    return {
+        "id": sid, "char": char, "name": str(s.get("name") or "")[:120],
+        "pack": str(s.get("pack") or "")[:60],
+        "url": url, "preview": str(s.get("preview") or url)[:2048],
+        "width": int(s.get("width") or 0), "height": int(s.get("height") or 0),
     }
 
 
@@ -1000,11 +1124,14 @@ def unread_counts(user_id=None, channel_ids=None, room_ids=None, target=None):
     target = ensure_schema(target)
     uid = user_id or active_user().get("id")
     read = get_read_map(uid, target)
+    # a conversation this user deleted starts counting again from the clear point, so an old
+    # unread badge can never survive the delete (the shell SUMS these into its nav badge)
+    cleared = cleared_map(uid, target)
     out = {}
 
     def _scan(scope, pid):
         key = f"{scope}:{pid}"
-        last_read = read.get(key, 0)
+        last_read = max(read.get(key, 0), cleared.get(key, 0))
         rows = _arcade("SELECT seq, mentions, mention_everyone, author_id FROM lc_messages "
                        "WHERE scope=:s AND parent_id=:p AND deleted=false AND seq>:c "
                        "ORDER BY seq ASC LIMIT 500",

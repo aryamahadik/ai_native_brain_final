@@ -28,7 +28,6 @@ export default function ComposeView({
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
   const [messages, setMessages] = useState([]);
-  const [drafting, setDrafting] = useState(false);  // typed into the message box → never auto-navigate away
   const inputRef = useRef(null);
   const scrollRef = useRef(null);
 
@@ -57,19 +56,12 @@ export default function ComposeView({
     }) || null;
   }, [picked, rooms, me]);
 
-  /* CONTINUE BY DEFAULT — if the picked person (or exact set of people) already has a
-     conversation, OPEN it instead of sitting on a compose preview. A short grace window
-     (and the q-guard: any in-progress typing re-arms it) keeps group-building possible:
-     type the next name before the timer fires and the compose surface stays. */
-  const openRoomRef = useRef(onOpenRoom);
-  useEffect(() => { openRoomRef.current = onOpenRoom; }, [onOpenRoom]);
-  useEffect(() => {
-    if (!match || q.trim() || drafting) return undefined;
-    const room = match;
-    const t = setTimeout(() => { openRoomRef.current && openRoomRef.current(room); }, 900);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match ? match.id : null, q, drafting]);
+  /* NOTHING AUTO-NAVIGATES OUT OF COMPOSE. There used to be a 900ms timer here that opened
+     `match` as soon as it resolved — and because `add()` clears the query, picking the FIRST
+     person satisfied its guard and yanked you into that person's existing DM, unmounting this
+     view (and its `picked` list) before you could add a second. Compose now stays open until YOU
+     leave it: the "Open →" button on the Continuing strip, or the first message being sent.
+     The existing conversation is still surfaced — read-only, live — right below. */
 
   /* Load (and keep LIVE) the matched conversation. `previews[room:{id}].seq` is bumped by the
      page for EVERY incoming socket message workspace-wide, so keying on it re-fetches the
@@ -119,7 +111,13 @@ export default function ComposeView({
       let room = match;
       if (!room) {
         if (picked.length === 1) room = await api.openDM(picked[0]);
-        else { const res = await api.createGroup(picked); room = res && res.room; }
+        else {
+          // createGroup answers HTTP 200 with {ok:false, error} on a refusal, so the real reason
+          // has to be read off the body — it was being swallowed into the generic message below.
+          const res = await api.createGroup(picked);
+          if (!res || !res.ok || !res.room) throw new Error((res && res.error) || 'Could not start the group');
+          room = res.room;
+        }
       }
       if (!room) throw new Error('Could not start the conversation');
       await api.sendMessage({ ...payload, scope: 'room', parent_id: room.id });
@@ -160,8 +158,32 @@ export default function ComposeView({
     rows.push({ type: 'msg', key: m.id, msg: m });
   });
 
+  /* the conversation header, live. Everything is derived from `picked` + `match`, so it
+     re-resolves on every chip add/remove with no extra plumbing — and it is the ONE summary that
+     survives the body swapping between the hero and the existing-conversation preview. */
+  const kindLabel = match
+    ? `Existing ${match.kind === 'group' ? 'group' : 'conversation'}`
+    : people.length > 1 ? 'New group' : people.length ? 'New direct message' : 'New message';
+
   return (
     <div className="lc__main lc-compose">
+      {/* ── live header: who this is with, right now ─────────────────────────── */}
+      <div className="lc-compose__hdr">
+        {people.length > 0 && (
+          <span className="avatar-stack lc-compose__hdr-faces">
+            {people.slice(0, 5).map((u) => (
+              <span key={u.id}><Avatar name={u.name} id={u.id} avatar={u.avatar} seed={u.email || u.name} size={22} /></span>
+            ))}
+          </span>
+        )}
+        <span className="lc-compose__hdr-t">{match ? roomTitle(match, rosterMap, me) : title}</span>
+        {/* with nobody picked the title already says "New message" — don't echo it in the chip */}
+        {people.length > 0 && <span className="lc-compose__hdr-chip">{kindLabel}</span>}
+        {people.length > 1 && (
+          <span className="lc-compose__hdr-n">{people.length} people</span>
+        )}
+      </div>
+
       {/* ── To: bar ─────────────────────────────────────────────────────────── */}
       <div className="lc-compose__head">
         <span className="lc-compose__lbl">To:</span>
@@ -182,7 +204,8 @@ export default function ComposeView({
             aria-label="Add people to this conversation"
           />
         </div>
-        {picked.length > 1 && <span className="lc-compose__kind"><Icon name="members" size={13} /> Group</span>}
+        {/* the old "Group" pill lived here; the live header above now states the kind (and the
+            count) for every case, so repeating it in the To: bar was noise. */}
         {q.trim() && (
           <div className="lc-compose__sugg">
             {sugg.map((u, i) => (
@@ -256,7 +279,6 @@ export default function ComposeView({
           placeholder={picked.length ? `Message ${title}` : 'Add people first…'}
           disabled={!picked.length}
           onSend={onSend}
-          onTyping={() => setDrafting(true)}
           replyTo={null}
           onCancelReply={noop}
           roster={roster}

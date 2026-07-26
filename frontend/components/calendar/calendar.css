@@ -384,6 +384,11 @@ html[data-theme="dark"] .cal-allday-chip:hover{
 .cal-attach-x{ border:0; background:none; color:var(--ink-3); cursor:pointer;
   font-size:14px; line-height:1; padding:0 0 0 2px; }
 .cal-attach-x:hover{ color:var(--danger); }
+/* the chip's filename links to the event-scoped download once the event exists */
+.cal-attach-nm{ color:inherit; text-decoration:none; max-width:180px; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; }
+a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
+.cal-attach-sz{ color:var(--ink-4); font-size:var(--t-2xs); }
 
 /* icon vertically centered beside busy select box (28px) */
 .cal-sched-field .cal-sched-ico--busy{ align-self:center; margin-top:0; }
@@ -645,8 +650,15 @@ html[data-theme="dark"] .cal-allday-chip:hover{
 .mtg-control:disabled{ opacity:.42; cursor:not-allowed; }
 .mtg-control__icon{ position:relative; display:grid; place-items:center; width:24px; height:24px; border-radius:7px; background:rgba(255,255,255,.08); color:#f5f7ff; }
 .mtg-control__label{ overflow:hidden; text-overflow:ellipsis; }
-.mtg-control--active{ border-color:rgba(86,142,255,.56); background:rgba(46,105,220,.22); color:#dce9ff; }
-.mtg-control--active .mtg-control__icon{ background:rgba(91,148,255,.24); color:#dce9ff; }
+/* on-state of a mic/camera/share control. It was a hardcoded blue (rgba(46,105,220,…)) — the only
+   genuinely blue BUTTON left in the product — while its siblings are already token-driven
+   (.mtg-tile--speaking, .mtg-control .mtg-badge). Now the accent, mixed for the permanently-dark
+   meeting overlay so contrast holds whatever accent the workspace picks. */
+.mtg-control--active{ border-color:color-mix(in srgb, var(--accent) 56%, transparent);
+  background:color-mix(in srgb, var(--accent) 22%, transparent);
+  color:color-mix(in srgb, var(--accent) 26%, #fff); }
+.mtg-control--active .mtg-control__icon{ background:color-mix(in srgb, var(--accent) 24%, transparent);
+  color:color-mix(in srgb, var(--accent) 26%, #fff); }
 .mtg-control--off,.mtg-control--recording{ border-color:rgba(255,104,104,.46); background:rgba(196,53,53,.18); color:#ffd8d8; }
 .mtg-control--off .mtg-control__icon,.mtg-control--recording .mtg-control__icon{ background:rgba(255,92,92,.18); color:#ffcccc; }
 .mtg-control .mtg-rec-dot{ width:9px; height:9px; background:#ff6464; box-shadow:0 0 0 3px rgba(255,100,100,.12); }
@@ -723,6 +735,15 @@ html[data-theme="dark"] .cal-allday-chip:hover{
 .cal-evpop-body .cal-evpop-note { margin-bottom: 0; }
 .cal-evpop-body .cal-evpop-guest:first-of-type { margin-top: 1px; }
 .cal-evpop-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* attachments row in the event card — one downloadable file per line */
+.cal-evpop-atts{ display:flex; flex-direction:column; gap:4px; }
+.cal-evpop-att{ display:flex; align-items:center; gap:6px; min-width:0; text-decoration:none;
+  padding:4px 7px; border:1px solid var(--hairline); border-radius:var(--r-sm);
+  background:var(--fill-2); color:var(--ink-2); font-size:var(--t-xs);
+  transition:border-color var(--d1), color var(--d1); }
+.cal-evpop-att:hover{ border-color:var(--accent); color:var(--accent); }
+.cal-evpop-att-nm{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cal-evpop-att-sz{ flex:none; color:var(--ink-4); font-size:var(--t-2xs); }
 
 /* video-meeting row: icon · label · switch, all on ONE centre line. The old markup nested the
    label inside a block with a bottom margin, so the text sat above the icon's centre. */
@@ -747,12 +768,38 @@ html[data-theme="dark"] .cal-allday-chip:hover{
   padding:8px 10px; margin:2px 0 10px;
 }
 
-/* 6 · the picked-time echo on the grid: a full-width blinking band, height = duration.
-   Starts AFTER the hour-label gutter (bleeding over it read as escaping the canvas), runs to
-   the right edge, sits under the per-column blocks and never takes the pointer. */
+/* 6 · the picked-time echo on the grid: a ROUNDED BOX spanning the columns, height = duration.
+   Starts AFTER the hour-label gutter (bleeding over it read as escaping the canvas) and runs to the
+   right edge. The 2px stroke is a FULL border now, so the band has vertical end-lines that sit ON the
+   person/day column dividers (`.cal-day-col{border-left}`) — shifted 1px out on each side so the two
+   strokes overlap instead of standing side by side. `.cal-timegrid-body` has no overflow:hidden, so
+   the 1px bleed is safe. Sits under the per-column blocks and never takes the pointer (the draggable
+   `.cal-proposed-block` underneath must stay interactive). */
 .cal-schedband{
-  position:absolute; left:var(--cal-gutter, 60px); right:0; z-index:1; pointer-events:none;
+  position:absolute; left:calc(var(--cal-gutter, 60px) - 1px); right:-1px; z-index:1;
+  pointer-events:none; box-sizing:border-box; overflow:hidden;
   background:color-mix(in srgb, var(--accent) 9%, transparent);
-  border-top:2px solid var(--accent); border-bottom:2px solid var(--accent);
-  animation:cal-blink 1.1s ease-in-out infinite;
+  border:2px solid var(--accent);
+  /* capped so the 18px minimum-duration band stays a box, never a pill */
+  border-radius:min(var(--r-md, 10px), 8px);
 }
+/* the "this is live / being picked" cue: a SLOW, smooth left→right sheen instead of the old fast
+   opacity pulse, so the fill stays constant and only the highlight travels. Deliberately its OWN
+   keyframe — `cal-blink` is shared by the proposed-time band and both recording dots. */
+.cal-schedband::after{
+  content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+  background:linear-gradient(100deg, transparent 35%,
+             color-mix(in srgb, var(--accent) 26%, transparent) 50%, transparent 65%);
+  background-size:220% 100%; background-repeat:no-repeat;
+  animation:cal-sweep 3.6s cubic-bezier(.4,0,.2,1) infinite;
+}
+@keyframes cal-sweep{ 0%{ background-position:-140% 0; } 100%{ background-position:240% 0; } }
+@media (prefers-reduced-motion: reduce){
+  .cal-schedband::after{ animation:none; }
+}
+
+/* Initiative CODE (IN-12) shown BEFORE the name on a linked-initiative box. The Select's own trigger
+   only renders `label`, so the code is folded into the label there instead — but `initiative_name`
+   is persisted from the CLEAN label, never the prefixed one. */
+.cal-initbox-code{ margin-right:6px; font-family:var(--mono); font-size:var(--t-2xs); font-weight:500;
+  color:var(--text-3); letter-spacing:.01em; }

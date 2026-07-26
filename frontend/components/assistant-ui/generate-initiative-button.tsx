@@ -208,10 +208,10 @@ function hypsFromResult(result: Record<string, unknown> | null | undefined): Hyp
   return out;
 }
 
-const SPLIT_MODES: { id: SplitMode; label: string; desc: string }[] = [
-  { id: "separate", label: "Separate", desc: "One initiative per issue — each with its own evidence, hypothesis & solutions" },
-  { id: "merge", label: "Merge into one", desc: "Treat all issues as a single initiative (one combined problem)" },
-  { id: "custom", label: "Custom grouping", desc: "Group the issues yourself — merge the ones that share a root cause" },
+const SPLIT_MODES: { id: SplitMode; label: string; desc: string; tag?: string }[] = [
+  { id: "separate", label: "Separate", tag: "Recommended", desc: "One initiative per issue — each keeps its own evidence, hypothesis & solutions" },
+  { id: "merge", label: "Merge into one", desc: "Treat every issue as a single combined problem" },
+  { id: "custom", label: "Custom grouping", desc: "Group them yourself — merge the ones that share a root cause" },
 ];
 
 type Product = { id: string; name: string };
@@ -269,61 +269,46 @@ function SplitForm({
     return groups.length <= 1 ? null : groups;
   }, [multi, mode, assign, hyps]);
 
-  const muted = "var(--muted-foreground, #9a9aa2)";
-  const border = "var(--border, rgba(255,255,255,.09))";
-  const primary = "var(--primary, #6d6df0)";
   const commit = () => onConfirm(buildGroups(), productId || null);
 
+  /* All chrome lives in `.aui-sf-*` (app/styles/aichat.css) — token-driven so it tracks the
+     product's light/dark themes. The workspace ACCENT appears in exactly one place: the
+     selected mode's radio + hairline tint. Numbers and the commit button use the product ink. */
   return (
     <div className="aui-split-form">
-      {/* header */}
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
-        <div style={{ display: "flex", gap: 11, alignItems: "center", minWidth: 0 }}>
-          <span style={{ width: 28, height: 28, borderRadius: 9, display: "grid", placeItems: "center", flexShrink: 0,
-            background: `color-mix(in oklab, ${primary} 16%, transparent)`, color: primary }}>
-            <LayersIcon size={15} />
-          </span>
+      <div className="aui-sf-head">
+        <div className="aui-sf-head-l">
+          <span className="aui-sf-ico"><LayersIcon size={14} /></span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontWeight: 640, fontSize: 14 }}>
-              {multi ? `I found ${hyps.length} issues in this investigation` : "Create an initiative"}
+            <div className="aui-sf-title">
+              {multi ? `${hyps.length} distinct issues in this investigation` : "Create an initiative"}
             </div>
-            <div style={{ color: muted, fontSize: 12, marginTop: 1 }}>
+            <div className="aui-sf-sub">
               {multi
-                ? "How should I create initiatives? Each gets its own evidence, hypothesis & solutions."
-                : "From this investigation's evidence, hypothesis & solutions."}
+                ? "Choose how to turn them into initiatives — each one keeps its own evidence, hypothesis & solutions."
+                : "Built from this investigation's evidence, hypothesis & solutions."}
             </div>
           </div>
         </div>
-        <button onClick={onCancel} aria-label="Cancel"
-          style={{ background: "transparent", border: "none", color: muted, cursor: "pointer", padding: 2, flexShrink: 0 }}>
-          <XIcon size={17} />
-        </button>
+        <button className="aui-sf-x" onClick={onCancel} aria-label="Cancel"><XIcon size={15} /></button>
       </div>
 
-      {/* the scrollable body (mode cards + issues + product) — kept bounded so the dock never
-          overtakes the composer; the header + footer stay pinned. */}
-      <div style={{ maxHeight: "38vh", overflowY: "auto", margin: "0 -2px", padding: "0 2px" }}>
-        {/* mode cards — only when there is more than one issue */}
+      {/* bounded so the dock never overtakes the composer; header + footer stay pinned */}
+      <div className="aui-sf-body">
         {multi ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div className="aui-sf-modes" role="radiogroup" aria-label="How to create initiatives">
             {SPLIT_MODES.map((m) => {
               const on = mode === m.id;
               return (
-                <button key={m.id} onClick={() => setMode(m.id)}
-                  style={{ textAlign: "left", display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 10px",
-                    borderRadius: 9, cursor: "pointer", transition: "background .12s, border-color .12s",
-                    border: `1px solid ${on ? primary : border}`,
-                    background: on ? `color-mix(in oklab, ${primary} 11%, transparent)` : "transparent" }}>
-                  <span style={{ marginTop: 1, width: 15, height: 15, borderRadius: 999, flexShrink: 0, display: "grid", placeItems: "center",
-                    border: `2px solid ${on ? primary : muted}` }}>
-                    {on ? <span style={{ width: 7, height: 7, borderRadius: 999, background: primary }} /> : null}
-                  </span>
-                  <span>
-                    <span style={{ fontWeight: 600, fontSize: 13 }}>
+                <button key={m.id} type="button" role="radio" aria-checked={on}
+                  className={`aui-sf-mode${on ? " is-on" : ""}`} onClick={() => setMode(m.id)}>
+                  <span className="aui-sf-radio">{on ? <i /> : null}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span className="aui-sf-mode-l">
                       {m.label}
-                      {m.id === "separate" ? <span style={{ color: primary, fontWeight: 600 }}> · recommended</span> : null}
+                      {m.tag ? <span className="aui-sf-tag">{m.tag}</span> : null}
                     </span>
-                    <div style={{ color: muted, fontSize: 12, marginTop: 2, lineHeight: 1.4 }}>{m.desc}</div>
+                    <span className="aui-sf-mode-d">{m.desc}</span>
                   </span>
                 </button>
               );
@@ -332,59 +317,47 @@ function SplitForm({
         ) : null}
 
         {/* the issues — accurate to the investigation's hypotheses */}
-        <div style={{ marginTop: multi ? 12 : 2, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className={`aui-sf-issues${multi ? " aui-sf-issues--sep" : ""}`}>
           {hyps.map((h, i) => (
-            <div key={h.id} style={{ display: "flex", gap: 9, alignItems: "center", padding: "6px 9px",
-              borderRadius: 8, background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)" }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: primary, minWidth: 18,
-                width: 18, height: 18, borderRadius: 6, display: "grid", placeItems: "center",
-                background: `color-mix(in oklab, ${primary} 14%, transparent)` }}>{i + 1}</span>
-              <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.4 }}>{shortLabel(h.statement, 130)}</span>
-              <span style={{ fontSize: 10.5, color: muted, whiteSpace: "nowrap", fontWeight: 500 }}>{h.evidence} evidence</span>
+            <div className="aui-sf-issue" key={h.id}>
+              <span className="aui-sf-n">{i + 1}</span>
+              <span className="aui-sf-txt">{shortLabel(h.statement, 130)}</span>
+              <span className="aui-sf-ev">{h.evidence} evidence</span>
               {multi && mode === "custom" ? (
-                <select value={assign[i]}
-                  onChange={(e) => { const v = Number(e.target.value); setAssign((a) => a.map((x, j) => (j === i ? v : x))); }}
-                  style={{ background: "var(--background, #111)", color: "inherit", border: `1px solid ${border}`,
-                    borderRadius: 7, fontSize: 11.5, padding: "3px 5px", cursor: "pointer" }}>
-                  {hyps.map((_, g) => <option key={g} value={g + 1}>Group {g + 1}</option>)}
-                </select>
+                <span className="aui-sf-selwrap">
+                  <select className="aui-sf-sel" value={assign[i]} aria-label={`Group for issue ${i + 1}`}
+                    onChange={(e) => { const v = Number(e.target.value); setAssign((a) => a.map((x, j) => (j === i ? v : x))); }}>
+                    {hyps.map((_, g) => <option key={g} value={g + 1}>Group {g + 1}</option>)}
+                  </select>
+                </span>
               ) : null}
             </div>
           ))}
         </div>
 
         {/* product link — the created initiative(s) are added to this product by default */}
-        <div style={{ marginTop: 13 }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: muted, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 6 }}>
-            Link to a product
-          </div>
-          <select value={productId} onChange={(e) => setProductId(e.target.value)}
-            style={{ width: "100%", padding: "9px 11px", borderRadius: 10, fontSize: 13, cursor: "pointer",
-              background: "color-mix(in oklab, var(--foreground, #fff) 4%, transparent)", color: "inherit", border: `1px solid ${border}` }}>
-            <option value="">No product</option>
-            {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+        <div className="aui-sf-prod">
+          <span className="aui-sf-prod-l">Product</span>
+          <span className="aui-sf-selwrap">
+            <select className="aui-sf-sel" value={productId} aria-label="Link to a product"
+              onChange={(e) => setProductId(e.target.value)}>
+              <option value="">No product</option>
+              {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </span>
         </div>
       </div>
 
-      {/* footer */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, gap: 12 }}>
-        <div style={{ color: muted, fontSize: 12 }}>
-          → <b style={{ color: "var(--foreground, #ececef)" }}>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
-        </div>
-        <div style={{ display: "flex", gap: 7 }}>
-          <button onClick={onCancel}
-            style={{ padding: "7px 13px", borderRadius: 8, fontSize: 12.5, cursor: "pointer",
-              background: "transparent", color: "inherit", border: `1px solid ${border}` }}>
-            Cancel
+      <div className="aui-sf-foot">
+        <span className="aui-sf-count">
+          Creates <b>{groupCount}</b> {groupCount === 1 ? "initiative" : "initiatives"}
+        </span>
+        <span className="aui-sf-acts">
+          <button type="button" className="aui-sf-btn" onClick={onCancel}>Cancel</button>
+          <button type="button" className="aui-sf-btn aui-sf-btn--go" onClick={commit}>
+            {groupCount === 1 ? "Create initiative" : `Create ${groupCount} initiatives`}
           </button>
-          <button onClick={commit}
-            style={{ padding: "7px 15px", borderRadius: 8, fontSize: 12.5, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6,
-              cursor: "pointer", background: primary, color: "var(--primary-foreground, #fff)", border: "none" }}>
-            <RocketIcon size={14} />
-            Create {groupCount === 1 ? "initiative" : `${groupCount} initiatives`}
-          </button>
-        </div>
+        </span>
       </div>
     </div>
   );

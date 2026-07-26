@@ -87,13 +87,32 @@ export async function postCaption(eid, text) {
 
 // End-of-meeting transcript routing trigger. Idempotent server-side. Uses sendBeacon so it survives a tab
 // close (cookie is sent for the same-site API origin); falls back to a normal POST otherwise.
-export function finalizeMeeting(eid, { beacon = false } = {}) {
+// `last` = this client believes nobody else is left. It is a HINT: the server re-checks with LiveKit and
+// only closes/routes when the room is genuinely empty, so sending it on every leave is safe.
+export function finalizeMeeting(eid, { beacon = false, last = true } = {}) {
   if (!eid) return;
-  const url = `${API_BASE}/api/meetings/${encodeURIComponent(eid)}/finalize`;
+  const url = `${API_BASE}/api/meetings/${encodeURIComponent(eid)}/finalize?last=${last ? 1 : 0}`;
   if (beacon && typeof navigator !== 'undefined' && navigator.sendBeacon) {
     try { navigator.sendBeacon(url, new Blob([], { type: 'text/plain' })); return; } catch { /* fall through */ }
   }
   try { fetch(url, { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}); } catch { /* ignore */ }
+}
+
+// Download URL for a file attached to a calendar event / meeting. Routed through the EVENT (not the
+// storage item) on purpose: the storage download gate is per-user-owner, so a guest would 404 there —
+// this route gates on the event's audience instead, which is who was actually invited to the file.
+export function eventAttachmentUrl(eid, itemId) {
+  if (!eid || !itemId) return '';
+  return `${API_BASE}/api/calendar/events/${encodeURIComponent(eid)}/attachment/${encodeURIComponent(itemId)}`;
+}
+
+// Human file size for an attachment chip ('' when the size is unknown).
+export function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v <= 0) return '';
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${Math.round(v / 1024)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(v < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 // Workspace members for the guest picker → [{id,name,email,role,is_me}].
@@ -146,7 +165,7 @@ export function openInCalendar(eid) {
 
 export default {
   meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
-  setRecording, postCaption, finalizeMeeting,
+  setRecording, postCaption, finalizeMeeting, eventAttachmentUrl, fmtBytes,
   listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
   openMeeting, openInCalendar,
 };

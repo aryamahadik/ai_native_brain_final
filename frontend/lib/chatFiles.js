@@ -1,8 +1,9 @@
-// Attachment text-extraction client. Uploads a file to /api/chat/extract, where the server runs
-// Kreuzberg (v4) and returns the extracted plain text the chat model can read. Local + free — no
-// paid cloud parser. Never throws: returns { ok:false, error } on any failure.
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+// File-type identification for attachment chips: `fileKind` (badge label + tint category) and
+// `shortFileName`. Pure client helpers, no requests.
+//
+// This module used to also export `extractFile`, the upload client for POST /api/chat/extract. It
+// had ZERO importers after the assistant-ui chat port and has been removed. The SERVER endpoint is
+// untouched — it is still what the AI-chat document-processing work will call when that resumes.
 
 // Extension → [badge label, category]. Category drives the badge tint (code/doc/sheet/image/
 // archive/text). Anything not listed falls back to its UPPERCASED extension (so EVERY file type is
@@ -65,18 +66,4 @@ export function fileKind(name, mime) {
     if (m.startsWith('text/')) return { label: (ext || 'txt').toUpperCase(), category: 'text' };
   }
   return { label: (name && name.includes('.') && ext) ? ext.toUpperCase() : 'FILE', category: 'default' };
-}
-
-export async function extractFile(file, signal, threadId = null) {
-  const fd = new FormData();
-  fd.append('file', file, file.name);
-  if (threadId) fd.append('thread_id', threadId);   // so a file attached IN an investigation thread updates its initiative
-  try {
-    const r = await fetch(`${API_BASE}/api/chat/extract`, { method: 'POST', credentials: 'include', body: fd, signal });
-    if (!r.ok) return { ok: false, name: file.name, error: `HTTP ${r.status}` };
-    // { ok, name, text, chars, tokens, truncated, mime, engine, initiative_update? } | { ok:false, name, error }
-    return await r.json();
-  } catch (e) {
-    return { ok: false, name: file.name, error: e?.message || 'upload failed' };
-  }
 }

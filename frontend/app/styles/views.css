@@ -1424,7 +1424,7 @@
 .mtg-bar{display:flex;align-items:center;gap:8px;padding:14px 18px;background:#161618;border-top:1px solid rgba(255,255,255,.08);}
 .mtg-ctrl{width:46px;height:46px;border-radius:50%;border:none;background:#2a2a30;color:#fff;display:inline-flex;align-items:center;justify-content:center;position:relative;font-size:18px;}
 .mtg-ctrl.off{background:#d93025;}
-.mtg-ctrl.on{background:#1a73e8;}
+.mtg-ctrl.on{background:var(--accent);}   /* was #1a73e8 — the app has no blue buttons */
 .mtg-ctrl:hover{filter:brightness(1.12);}
 .mtg-bar-div{width:1px;height:28px;background:rgba(255,255,255,.12);margin:0 4px;}
 .mtg-bar-sp{flex:1;}

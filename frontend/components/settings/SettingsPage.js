@@ -1549,7 +1549,9 @@ function AppearancePane({ theme, setTheme, notify }) {
   // Accent color — frontend-only, wired to the same mechanism as theme (a CSS custom
   // property on <html> + localStorage), re-applied on mount so it survives a reload.
   const [accent, setAccentState] = useState(DEFAULT_ACCENT);
-  useEffect(() => { const stored = getStoredAccent(); setAccentState(stored); applyAccent(stored); }, []);
+  // persist:false — re-applying the SAVED accent must never WRITE one. It used to, which is how simply
+  // opening this pane permanently stamped the (then blue) default onto every user. See accent.js.
+  useEffect(() => { const stored = getStoredAccent(); setAccentState(stored); applyAccent(stored, { persist: false }); }, []);
   const pickAccent = (hex) => {
     setAccentState(hex);
     applyAccent(hex);

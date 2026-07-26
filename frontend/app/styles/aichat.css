@@ -810,6 +810,126 @@
   to   { opacity: 1; transform: none; }
 }
 
+/* ── "How should I create initiatives?" — the SPLIT FORM ──────────────────────
+   Rebuilt from inline styles into tokens (2026-07-26). The card is deliberately QUIET:
+   the workspace accent appears in EXACTLY one place — the selected mode's radio + its hairline
+   tint (the toggle). The issue numbers and the commit button use the product's own ink
+   (--aui-primary: near-black in light, near-white in dark), because a card with an accent tile,
+   accent numbers, an accent word AND an accent button read as a demo, not a tool.
+   --aui-toggle is the one accent hook; everything else is greyscale + hairlines. */
+.auic .aui-split-form { --aui-toggle: var(--primary, var(--accent, #6d6df0)); }
+
+.auic .aui-sf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.auic .aui-sf-head-l { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.auic .aui-sf-ico {
+  width: 26px; height: 26px; border-radius: 8px; flex: none;
+  display: grid; place-items: center;
+  color: var(--aui-muted-foreground);
+  background: color-mix(in oklab, var(--aui-foreground) 7%, transparent);
+}
+.auic .aui-sf-title { font-size: 13.5px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; }
+.auic .aui-sf-sub { font-size: 11.5px; line-height: 1.35; margin-top: 2px; color: var(--aui-muted-foreground); }
+.auic .aui-sf-x {
+  flex: none; padding: 3px; border: 0; border-radius: 6px; cursor: pointer;
+  background: none; color: var(--aui-muted-foreground);
+  transition: color .12s ease, background .12s ease;
+}
+.auic .aui-sf-x:hover {
+  color: var(--aui-foreground);
+  background: color-mix(in oklab, var(--aui-foreground) 7%, transparent);
+}
+
+.auic .aui-sf-body { max-height: 38vh; overflow-y: auto; margin: 11px -2px 0; padding: 0 2px; }
+
+/* mode rows — the ONLY accented control in the card */
+.auic .aui-sf-modes { display: flex; flex-direction: column; gap: 3px; }
+.auic .aui-sf-mode {
+  display: flex; gap: 9px; align-items: flex-start; width: 100%; text-align: left;
+  padding: 7px 9px; border-radius: 9px; cursor: pointer;
+  font: inherit; color: inherit; background: none; border: 1px solid transparent;
+  transition: background .12s ease, border-color .12s ease;
+}
+.auic .aui-sf-mode:hover { background: color-mix(in oklab, var(--aui-foreground) 4%, transparent); }
+.auic .aui-sf-mode.is-on {
+  border-color: color-mix(in oklab, var(--aui-toggle) 42%, transparent);
+  background: color-mix(in oklab, var(--aui-toggle) 8%, transparent);
+}
+.auic .aui-sf-radio {
+  margin-top: 2px; width: 14px; height: 14px; border-radius: 999px; flex: none;
+  display: grid; place-items: center;
+  border: 1.5px solid color-mix(in oklab, var(--aui-foreground) 32%, transparent);
+  transition: border-color .12s ease;
+}
+.auic .aui-sf-mode.is-on .aui-sf-radio { border-color: var(--aui-toggle); }
+.auic .aui-sf-radio i { display: block; width: 6px; height: 6px; border-radius: 999px; background: var(--aui-toggle); }
+.auic .aui-sf-mode-l { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; font-weight: 560; }
+.auic .aui-sf-tag {
+  font-size: 9px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  padding: 1.5px 5px; border-radius: 5px;
+  color: var(--aui-muted-foreground); border: 1px solid var(--aui-border);
+}
+.auic .aui-sf-mode-d { font-size: 11.5px; line-height: 1.4; margin-top: 2px; color: var(--aui-muted-foreground); }
+
+/* the issues the investigation actually found */
+.auic .aui-sf-issues { display: flex; flex-direction: column; gap: 1px; }
+.auic .aui-sf-issues--sep { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--aui-border); }
+.auic .aui-sf-issue { display: flex; gap: 9px; align-items: center; padding: 5px 2px; }
+.auic .aui-sf-n {
+  flex: none; width: 17px; height: 17px; border-radius: 5px;
+  display: grid; place-items: center;
+  font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums;
+  color: var(--aui-muted-foreground);
+  background: color-mix(in oklab, var(--aui-foreground) 7%, transparent);
+}
+.auic .aui-sf-txt { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; }
+.auic .aui-sf-ev {
+  flex: none; font-size: 10px; font-weight: 500; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: var(--aui-muted-foreground);
+}
+
+/* selects — native control, product chrome */
+.auic .aui-sf-selwrap { position: relative; display: block; }
+.auic .aui-sf-selwrap::after {
+  content: ""; position: absolute; right: 9px; top: 50%; width: 5px; height: 5px;
+  border-right: 1.5px solid var(--aui-muted-foreground);
+  border-bottom: 1.5px solid var(--aui-muted-foreground);
+  transform: translateY(-70%) rotate(45deg); pointer-events: none;
+}
+.auic .aui-sf-sel {
+  appearance: none; -webkit-appearance: none; width: 100%;
+  font: inherit; font-size: 11.5px; color: inherit; cursor: pointer;
+  padding: 3px 20px 3px 7px; border-radius: 7px;
+  background: var(--aui-background); border: 1px solid var(--aui-border);
+  transition: border-color .12s ease;
+}
+.auic .aui-sf-sel:hover { border-color: color-mix(in oklab, var(--aui-foreground) 24%, var(--aui-border)); }
+.auic .aui-sf-issue .aui-sf-selwrap { flex: none; width: 96px; }
+
+.auic .aui-sf-prod { display: flex; align-items: center; gap: 10px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--aui-border); }
+.auic .aui-sf-prod-l { flex: none; font-size: 11.5px; color: var(--aui-muted-foreground); }
+.auic .aui-sf-prod .aui-sf-selwrap { flex: 1; min-width: 0; }
+.auic .aui-sf-prod .aui-sf-sel { padding: 6px 24px 6px 9px; font-size: 12px; border-radius: 8px; }
+
+.auic .aui-sf-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--aui-border);
+}
+.auic .aui-sf-count { font-size: 11.5px; color: var(--aui-muted-foreground); }
+.auic .aui-sf-count b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--aui-foreground); }
+.auic .aui-sf-acts { display: flex; gap: 7px; }
+.auic .aui-sf-btn {
+  padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 550;
+  background: none; color: var(--aui-foreground); border: 1px solid var(--aui-border);
+  transition: background .12s ease, border-color .12s ease, opacity .12s ease;
+}
+.auic .aui-sf-btn:hover { background: color-mix(in oklab, var(--aui-foreground) 6%, transparent); }
+.auic .aui-sf-btn--go {
+  font-weight: 600; border-color: transparent;
+  background: var(--aui-primary); color: var(--aui-primary-foreground);
+}
+.auic .aui-sf-btn--go:hover { background: var(--aui-primary); border-color: transparent; opacity: .9; }
+
 /* ── composer SEND / STOP — a solid ChatGPT-style circle ──────────────────────
    `rounded-full size-7` gave the SHAPE but no chrome: the ported TooltipIconButton has no
    variant styles (the same trap that made the scroll-to-bottom button an invisible floating

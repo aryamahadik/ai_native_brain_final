@@ -19,8 +19,10 @@ WHAT THE FEATURE HAS TO DO (and what the old single-shot prompt could not):
      Existing rows are addressed by the 1-based `#` index we hand the model in the context, which the
      frontend maps back to concrete row ids, so the change lands as a DIFF: untouched cells are never
      rewritten and rows the model didn't mention are never touched.
-  3. ROW COUNT FROM THE QUERY — `count` is only the fallback for when the instruction implies no
-     number. "top 10 competitors" returns 10 rows even when the popover's Rows spinner says 5.
+  3. ROW COUNT FROM THE QUERY — the number the USER named wins ("top 10 competitors" → 10 rows),
+     parsed deterministically from the instruction. There is no Rows spinner any more: with no
+     number anywhere, `count=0` means the MODEL decides how many rows its research actually
+     supports, rather than being pushed toward a UI default.
 
 NOTHING MALFORMED IS EVER RETURNED. `parse_response` validates every column (name/type/options), every
 cell (normalized to its column's native JSON type), and every row reference (an int inside the context
@@ -29,6 +31,7 @@ report a clean failure instead of writing junk into the user's page.
 """
 
 import json
+import re
 
 # The database property types the AI is allowed to create. Mirrors `_PAGE_DB_TYPES` in server.py and
 # `AI_COL_TYPES` in components/pages/PageDatabase.js — all three must agree.
@@ -146,14 +149,45 @@ def _col_line(col):
     return f'- "{col["name"]}" ({col["type"]}): {shape}'
 
 
-def build_messages(*, columns=None, rows=None, instruction="", count=5, mode="auto",
-                   row_count=0, propose_columns=True):
+# A number the USER named in the instruction — resolved deterministically instead of trusting the
+# prompt alone, because "the number in my query wins" must not depend on the model reading a rule.
+# Both shapes people actually type: a leading quantifier ("top 10 …", "add 3 more") and a trailing
+# noun ("10 rows", "5 records"). Written as words ("three") is deliberately NOT parsed — an
+# unrecognised phrasing falls through to "you decide", which is the safe default, not a wrong number.
+_COUNT_LEAD_RX = re.compile(
+    r"\b(?:top|first|best|latest|newest|add|append|give me|list|show me|generate|create|return|another)\s+"
+    r"(\d{1,3})\b", re.I)
+_COUNT_TRAIL_RX = re.compile(r"\b(\d{1,3})\s+(?:more\s+)?(?:rows?|records?|entries|items|results|lines)\b", re.I)
+
+
+def _explicit_row_count(instruction):
+    """The row count the instruction explicitly asks for, else 0 (= the AI decides)."""
+    text = str(instruction or "")
+    for rx in (_COUNT_TRAIL_RX, _COUNT_LEAD_RX):     # the trailing "N rows" form is the least ambiguous
+        m = rx.search(text)
+        if m:
+            try:
+                n = int(m.group(1))
+            except (TypeError, ValueError):
+                continue
+            if n > 0:
+                return min(MAX_ROWS, n)
+    return 0
+
+
+def build_messages(*, columns=None, rows=None, instruction="", count=0, mode="auto",
+                   row_count=0, propose_columns=True, extra_context=""):
     """Build the chat messages + the parse context. Returns `(messages, ctx)`; hand `ctx` to
-    `parse_response` so the reply is validated against the exact schema the model was shown."""
+    `parse_response` so the reply is validated against the exact schema the model was shown.
+
+    `count=0` (the default) means "the AI decides how many rows the answer needs" — there is no
+    spinner in the UI any more. A number the USER named in the instruction still wins: it is parsed
+    deterministically by `_explicit_row_count` rather than left to the prompt alone."""
     cols = _clean_columns(columns)
     ctx_rows = _clean_context_rows(rows)
     inst = str(instruction or "").strip()[:800]
-    count = max(1, min(MAX_ROWS, int(count or 5)))
+    # explicit user number > explicit caller number > 0 (= AI decides)
+    count = _explicit_row_count(inst) or (max(1, min(MAX_ROWS, int(count))) if count else 0)
     have_rows = max(int(row_count or 0), len(ctx_rows))
     mode = (mode or "auto").strip().lower()
     if mode not in ("generate", "edit"):
@@ -162,10 +196,16 @@ def build_messages(*, columns=None, rows=None, instruction="", count=5, mode="au
     propose = bool(propose_columns) and (mode == "generate" or room > 0)
 
     existing = "\n".join(_col_line(c) for c in cols) or "(none yet)"
-    # `count` is the FALLBACK only — the instruction wins, which is what makes "top 10 …" return 10.
+    # ROW COUNT: with no number anywhere, the MODEL decides from what it actually knows about the
+    # subject — a padded/truncated round number is worse than the real answer. A number the user
+    # named is resolved into `count` above and becomes a hard requirement.
     row_rule = (
-        f'ROW COUNT: return EXACTLY as many rows as the instruction asks for (e.g. "top 10 …" → 10 rows). '
-        f'If it names no number, return about {count} rows. Never more than {MAX_ROWS}.'
+        (f'ROW COUNT: return EXACTLY {count} rows — the instruction asks for that many. '
+         f'Never more than {MAX_ROWS}.') if count else
+        ('ROW COUNT: YOU decide how many rows the answer needs, from your own research on the subject. '
+         'If the instruction names a number ("top 10 …", "add 3 rows"), return EXACTLY that many. '
+         'Otherwise return every row the subject genuinely has — no padding, no truncating to a round '
+         f'number. Never more than {MAX_ROWS}.')
     )
 
     if mode == "generate":
@@ -213,6 +253,11 @@ def build_messages(*, columns=None, rows=None, instruction="", count=5, mode="au
             + 'DELETE_ROWS: only when the instruction asks to remove rows; otherwise [].\n'
             'Return ONE JSON object.'
         )
+
+    # OPTIONAL extra context (e.g. the raw initiative this page is about) rides AFTER the task so it
+    # can never displace the instruction. The caller frames it; we only carry it.
+    if extra_context:
+        usr = f"{usr}{extra_context}"
 
     ctx = {"cols": cols, "mode": mode, "count": count, "room": room,
            "propose": propose, "n_context_rows": len(ctx_rows)}

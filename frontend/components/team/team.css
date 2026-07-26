@@ -53,95 +53,8 @@
   opacity: .85;
 }
 
-/* ---- Main column header ---- */
-
-/* ---- Stat tiles ---- */
-.tm-page .tm-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-@media (max-width: 640px) {
-  .tm-page .tm-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-.tm-page .tm-tile {
-  border: 1px solid var(--hairline);
-  /* --r-lg to match .card everywhere else (dashboard tiles, panels). --r-sm read visibly
-     sharper than every neighbouring surface. */
-  border-radius: var(--r-lg);
-  background: var(--over);
-  padding: 14px 16px;
-}
-.tm-page .tm-tile__label {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: var(--t-2xs, 10px);
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  color: var(--text-3);
-  margin-bottom: 8px;
-}
-.tm-page .tm-tile__value {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1;
-}
-.tm-page .tm-tile--accent .tm-tile__value { color: var(--accent); }
-
-/* ---- Plan card ---- */
-.tm-page .tm-plan {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-lg);
-  background: var(--over);
-  padding: 16px 18px;
-  margin-bottom: 22px;
-  flex-wrap: wrap;
-}
-.tm-page .tm-plan__name {
-  font-size: var(--t-subtitle, 17px);
-  font-weight: 600;
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tm-page .tm-plan__desc {
-  font-size: var(--t-xs);
-  color: var(--text-3);
-  margin-top: 3px;
-}
-.tm-page .tm-plan__right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  min-width: 200px;
-}
-.tm-page .tm-plan__usage {
-  font-size: var(--t-sm);
-  font-family: var(--mono, ui-monospace, monospace);
-  color: var(--text-2);
-}
-.tm-page .tm-plan__usage b { color: var(--text); }
-/* segmented seat-usage bar */
-.tm-page .tm-segbar {
-  display: flex;
-  gap: 4px;
-}
-.tm-page .tm-seg {
-  width: 16px;
-  height: 8px;
-  border-radius: 2px;
-  background: var(--fill-2, var(--fill));
-  border: 1px solid var(--hairline);
-}
-.tm-page .tm-seg.is-used { background: var(--accent); border-color: var(--accent); }
-.tm-page .tm-seg.is-over { background: var(--danger); border-color: var(--danger); }
+/* (The stat-tile grid, the plan card and the segmented seat-usage bar were removed with
+   their markup — 2026-07-21/22. Their CSS is gone too; nothing referenced it.) */
 
 /* ---- Search (bottom accent line, no box) ---- */
 .tm-page .tm-search {
@@ -294,89 +207,155 @@
   font-size: var(--t-sm);
 }
 
-/* ---- Consolidated invite modal ---- */
-.tm-invite {
+/* ══════════════════════════════════════════════════════════════════════════════
+   INVITE DIALOG (2026-07-26 redesign)
+   NOT scoped under .tm-page: <Modal> portals to #atmos-overlay-root on <body>,
+   which has no .tm-page ancestor. The panel was two half-forms side by side, each
+   with its own seat dropdown and its own accent button, plus a third section
+   underneath — three competing actions in one dialog. It is now one column with a
+   method switch, one seat picker on screen, and the primary action in .modal__foot.
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* `.modal.` (not a bare `.modal--tm-invite`) so this outranks the plain `.modal`
+   base wherever it loads. The base forces min-height:400px and sets NO max-height /
+   body overflow, so a tall form ran off-screen with nothing to scroll — the same
+   patch .modal--act-create and .modal--seats already carry. */
+.modal.modal--tm-invite {
+  width: min(600px, calc(100vw - 48px));
+  min-height: 0;
+  max-height: calc(100dvh - 56px);
+}
+.modal.modal--tm-invite .modal__head,
+.modal.modal--tm-invite .modal__foot { flex: none; }
+.modal.modal--tm-invite .modal__body { overflow: auto; min-height: 0; }
+
+.tm-inv {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
-.tm-invite__sec {
+.tm-inv__intro {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* method switch — full width, so the two ways in read as equals rather than as a
+   toolbar control tucked into a corner */
+.tm-inv__modes.seg { display: flex; width: 100%; }
+.tm-inv__modes .seg__item { flex: 1; justify-content: center; }
+/* `.seg--box`'s active tile is `--over` on a `--fill` track — in DARK those two are 3 shades
+   apart (#1f1d1a vs #1c1a17) and the selected method was all but invisible. An inset hairline
+   gives the tile an edge in both themes without adding a second accent fill next to the CTA. */
+.tm-inv__modes .seg__item--active {
+  color: var(--text-strong);
+  box-shadow: inset 0 0 0 1px var(--frame), var(--shadow-sm);
+}
+
+.tm-inv__form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding-bottom: 22px;
-  border-bottom: 1px solid var(--hairline);
+  gap: 18px;
 }
-.tm-invite__sec:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
-}
-.tm-invite__sec-head {
+.tm-inv__group {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  flex-direction: column;
+  gap: 8px;
 }
-.tm-invite__sec-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
-  border-radius: var(--r-sm, 6px);
-  background: var(--accent-weak);
-  border: 1px solid var(--accent-line);
-  color: var(--accent);
-  margin-top: 1px;
-}
-.tm-invite__sec-title {
+/* Sentence-length copy must NOT go through `.label` (10.5px ALL-CAPS at .14em) — that
+   voice is for 2-3 word instrument labels, and it shouted "NEW MEMBERS JOIN WITH THIS
+   SEAT" at the reader. Title + description is the same pair `.choice` uses. */
+.tm-inv__t {
   font-size: var(--t-sm);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-strong);
 }
-.tm-invite__sec-sub {
+.tm-inv__d {
   font-size: var(--t-xs);
+  line-height: 1.45;
   color: var(--text-3);
-  max-width: 46ch;
-  line-height: 1.4;
+  margin-top: -4px;      /* pull the description up under its title, then gap to the control */
 }
-.tm-invite__code {
+
+.tm-inv__seats { display: flex; flex-direction: column; gap: 8px; }
+/* the shared `.choice` card is sized for the full-page onboarding flow — tighten it for a dialog */
+.tm-inv__seats .choice { padding: 10px 12px; gap: 11px; }
+.tm-inv__seats .choice__i { width: 30px; height: 30px; border-radius: var(--r-sm); }
+.tm-inv__seats .choice__t { font-size: var(--t-sm); }
+
+/* The code is the point of that view, so it gets size + tracking to be readable and
+   transcribable. (`.mono` buys nothing here: tokens.css aliases --mono to --sans.) */
+.tm-inv__code { display: flex; align-items: center; gap: 8px; }
+.tm-inv__code code {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--text-strong);
+  font-size: var(--t-lg);
+  font-weight: 600;
+  letter-spacing: .09em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a URL is read, not spelled out — no tracking, no weight */
+.tm-inv__code--link code {
+  font-size: var(--t-xs);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+.tm-inv__codefoot {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-sm, 6px);
-  background: var(--fill);
+  font-size: var(--t-xs);
+  color: var(--text-3);
 }
 
-/* ── Email + invite-link SIDE BY SIDE (2026-07-22) ──
-   The two invite routes are peers, so they sit in one row split by a vertical
-   hairline; Super invite spans full width beneath. Collapses back to a stack
-   on narrow viewports, where the hairline rotates back to horizontal. */
-.tm-invite__cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 26px;
-  padding-bottom: 22px;
-  border-bottom: 1px solid var(--hairline);
+.tm-inv__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
-.tm-invite__cols .tm-invite__sec { border-bottom: 0; padding-bottom: 0; }
-.tm-invite__cols .tm-invite__sec + .tm-invite__sec {
-  border-left: 1px solid var(--hairline);
-  padding-left: 26px;
+
+/* Result + explainer lines — a tinted status row, never a `.card card--danger` inside a
+   section (that draws a box inside the dialog's box). Colour rides on the ICON so the
+   sentence keeps body contrast in both themes. Deliberately NOT `.status`: that class has
+   the same specificity as these, so which one won would depend on stylesheet order. */
+.tm-inv__msg,
+.tm-inv__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: var(--t-xs);
+  line-height: 1.45;
 }
-/* no invite code → the email section stands alone at full width */
-.tm-invite__cols > .tm-invite__sec:only-child { grid-column: 1 / -1; }
-@media (max-width: 720px) {
-  .tm-invite__cols { grid-template-columns: 1fr; gap: 22px; }
-  .tm-invite__cols .tm-invite__sec + .tm-invite__sec {
-    border-left: 0;
-    padding-left: 0;
-    border-top: 1px solid var(--hairline);
-    padding-top: 22px;
-  }
+.tm-inv__msg svg,
+.tm-inv__note svg { flex: none; margin-top: 1px; color: var(--text-3); }
+.tm-inv__msg b,
+.tm-inv__note b { color: var(--text); font-weight: 600; }
+/* The SURFACE stays neutral in every state and only the glyph takes the semantic colour —
+   the app-wide 2026-07-19 sweep removed tinted colour boxes from every status surface, and a
+   new one here would just be the next thing that sweep has to strip. */
+.tm-inv__msg--ok svg { color: var(--success); }
+.tm-inv__msg--err svg { color: var(--danger); }
+/* Super invite ON is the state that REMOVES a restriction, so it gets the warn glyph. */
+.tm-inv__note--warn svg { color: var(--warn); }
+
+@media (max-width: 560px) {
+  .modal.modal--tm-invite { width: calc(100vw - 24px); }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
@@ -395,11 +374,6 @@
    that IS inside .tm-page and only exists in the standalone (panelled) layout. */
 .split[data-team] .tm-table { border: 0; border-radius: 0; background: transparent; overflow: visible; }
 .split[data-team] .tm-thead { background: transparent; }
-
-/* Stat tiles + the plan card step DOWN to the fill tint instead of sitting
-   white-on-white, matching how nested .card surfaces behave in the panel. */
-.split[data-team] .tm-tile,
-.split[data-team] .tm-plan { background: var(--fill); border-color: transparent; }
 
 /* No section rule between the stat tiles and what follows. `.block > .block__head`'s border-top
    is the app-wide between-sections separator, but Team has only two or three short sections and

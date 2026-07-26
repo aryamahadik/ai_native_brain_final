@@ -217,6 +217,10 @@ def call_llm(model: str, messages: list, *,
                        top_p=top_p, stream=False, extra=extra)
     _timeout = httpx.Timeout(connect=10.0, read=float(timeout or DEFAULT_TIMEOUT),
                              write=10.0, pool=10.0)
+    # Was reasoning actually REQUESTED on the wire? Derive it from the BODY, not the caller's
+    # argument: `_fireworks_effort` raises a caller's level to the product pin, and `None` means
+    # "reason at the pin" on Fireworks but "no reasoning field" on OpenRouter.
+    reasoning_on = bool(body.get("reasoning")) or str(body.get("reasoning_effort") or "none").lower() != "none"
     last_err: str = ""
     with httpx.Client(timeout=_timeout) as c:
         for attempt in range(max(1, DEFAULT_RETRIES_PER_MODEL + 1)):
@@ -231,10 +235,25 @@ def call_llm(model: str, messages: list, *,
             if r.status_code == 200:
                 try:
                     d = r.json()
-                    content = (((d.get("choices") or [{}])[0].get("message") or {})
-                               .get("content") or "").strip()
+                    choice = (d.get("choices") or [{}])[0] or {}
+                    msg = choice.get("message") or {}
+                    content = (msg.get("content") or "").strip()
+                    # Fireworks names it reasoning_content, OpenRouter reasoning (see module docstring).
+                    reasoned = bool(msg.get("reasoning_content") or msg.get("reasoning"))
+                    finish = choice.get("finish_reason")
                 except Exception as e:
                     raise LLMCoreError(f"{model} parse: {type(e).__name__}") from e
+                # TRUNCATED MID-REASONING (measured on Fireworks/DeepSeek, 2026-07-26): when max_tokens
+                # runs out BEFORE the model closes its chain-of-thought, the provider emits NO reasoning
+                # field at all and returns the RAW partial CoT in `content` — indistinguishable from an
+                # answer to every caller downstream, which is how "We are given a document…" ended up
+                # written into Pages blocks. Reject it so the chain falls to the next model instead.
+                # Deliberately NARROW: a completion that CLOSED its reasoning carries the reasoning field
+                # (a `length` cut there is a genuine partial ANSWER → kept), and a reasoning-off call
+                # never has one (→ kept).
+                if finish == "length" and reasoning_on and not reasoned and content:
+                    raise LLMCoreError(f"{model}: truncated during reasoning "
+                                       f"(max_tokens={body.get('max_tokens')}) — content is chain-of-thought")
                 return content
             if _is_retryable(r.status_code) and attempt < DEFAULT_RETRIES_PER_MODEL:
                 last_err = f"HTTP {r.status_code}"

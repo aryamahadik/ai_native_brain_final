@@ -37,7 +37,7 @@ function relTime(iso) {
 
 const RANGES = [['7d', '7d'], ['30d', '30d'], ['qtd', 'QTD']];
 
-export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOpenEntity, onOpenTask }) {
+export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOpenInitiatives, onOpenEntity, onOpenTask }) {
   const [range, setRange] = useState('7d');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -74,6 +74,10 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOp
   }, [load]);
 
   const nav = (s) => onNavigate && onNavigate(s);
+  // Open Initiatives, optionally pre-scoped to the KPI the user clicked ('escalated' |
+  // 'decision_ready'). Falls back to a plain navigate so the mock-data mount in
+  // app/atmos-lab/dashboard still works without the shell's deep-link prop.
+  const goInitiatives = (filter) => (onOpenInitiatives ? onOpenInitiatives(filter) : nav('initiatives'));
 
   // greeting + date (client-side → correct timezone)
   const hr = new Date().getHours();
@@ -161,20 +165,22 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOp
               danger={(k.escalations?.value ?? 0) > 0}
               value={String(k.escalations?.value ?? 0)}
               foot={(k.escalations?.value ?? 0) > 0 ? 'need your attention' : 'all clear — nothing blocked'}
-              onClick={() => nav('initiatives')}
+              onClick={() => goInitiatives('escalated')}
             />
             <StatCard
               icon="check" label="Decision-ready" loading={loading}
               value={pad2(k.decision_ready?.value)}
               foot={`of ${k.decision_ready?.total ?? 0} initiative${(k.decision_ready?.total ?? 0) === 1 ? '' : 's'} cleared the bar`}
-              onClick={() => nav('initiatives')}
+              onClick={() => goInitiatives('decision_ready')}
             />
           </div>
 
           {/* ── My tasks + Inbox ── (auto-fit so it collapses to one column on a narrow content area;
               an inline fixed 2-col grid would override the responsive media query) */}
           {/* ── Initiative timeline — a wide premium chart of when initiatives were created ── */}
-          <InitiativeTimeline series={data?.initiatives_series} total={data?.initiatives_total_active} createdTotal={data?.initiatives_created_total} loading={loading} onAll={() => nav('initiatives')} />
+          {/* The timeline's buckets carry no ISO range, so there is nothing to scope by — its
+              "View all" stays a plain, unfiltered navigation. */}
+          <InitiativeTimeline series={data?.initiatives_series} total={data?.initiatives_total_active} createdTotal={data?.initiatives_created_total} loading={loading} onAll={() => goInitiatives(null)} />
 
           <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
             <MyTasksCard data={data?.tasks} loading={loading} onAll={() => nav('tasks')}
@@ -184,9 +190,9 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOp
 
           {/* ── Decision-ready · Sources · Where time goes ── (auto-fit → 3/2/1 cols by container width) */}
           <div className="dash-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(258px, 1fr))' }}>
-            <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => nav('initiatives')} />
+            <DecisionReady items={data?.decision_ready_list} loading={loading} onOpen={onOpenInitiative} onAll={() => goInitiatives('decision_ready')} />
             <Sources items={data?.sources} loading={loading} onAll={() => nav('integrations')} />
-            <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => nav('initiatives')} />
+            <TimeGoes items={data?.time_allocation} loading={loading} onAll={() => goInitiatives(null)} />
           </div>
         </>
       )}
@@ -405,6 +411,11 @@ function DecisionReady({ items, loading, onOpen, onAll }) {
               </span>
             </button>
           ))}
+          {/* onAll was accepted but never rendered — the card shows only the top 4, so the way out
+              to the FULL decision-ready set was missing. Same footer anatomy as My tasks. */}
+          <button className="row gap1" onClick={onAll} style={{ fontSize: 'var(--t-xs)', color: 'var(--text-2)', padding: '8px 2px 0', cursor: 'pointer', background: 'none', border: 'none' }}>
+            View all decision-ready<Icon name="arrowR" size={13} />
+          </button>
         </div>
       ) : (
         <p className="faint" style={{ fontSize: 'var(--t-xs)', padding: '12px 2px' }}>No decision-ready initiatives yet.</p>

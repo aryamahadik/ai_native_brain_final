@@ -63,7 +63,13 @@ const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 // column header icon per universal phase (mirrors the My Tasks / Initiatives kanban icon chips).
 const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
 
-export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, canEdit = true, onOpen, onTransition }) {
+/* `scopeOf`/`boardKey` make the board's SCOPE injectable so a cross-initiative board (My tasks) can
+   reuse this component verbatim. Act passes neither, and the defaults reproduce its own rule exactly
+   — scope by the task's resolved workflow id, board key = the selected workflow's id. */
+export default function BoardView({
+  tasks, allTasks, workflow, wfBy, workflows, canEdit = true, onOpen, onTransition,
+  scopeOf = null, boardKey = null,
+}) {
   const [drag, setDrag] = useState(null);
   const [overCol, setOverCol] = useState(null);    // column being drag-hovered → drop affordance
   const openMenu = useMenu();                       // card "move to…" menu (portaled, zoom-correct)
@@ -82,9 +88,11 @@ export default function BoardView({ tasks, allTasks, workflow, wfBy, workflows, 
     const p = t.parent_id ? tree.find((x) => x.id === t.parent_id) : null;
     return taskWorkflow(p || t, wfBy, workflows);
   };
+  const scopeKey = boardKey != null ? boardKey : (wf && wf.id);
+  const scope = scopeOf || ((t) => (boardWf(t) || {}).id);
   const inType = useMemo(
-    () => tasks.filter((t) => wf && (boardWf(t) || {}).id === wf.id),
-    [tasks, tree, wf, wfBy, workflows],   // eslint-disable-line react-hooks/exhaustive-deps
+    () => tasks.filter((t) => scopeKey != null && scope(t) === scopeKey),
+    [tasks, tree, wf, wfBy, workflows, scopeKey, scopeOf],   // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const cmp = (a, b) => (

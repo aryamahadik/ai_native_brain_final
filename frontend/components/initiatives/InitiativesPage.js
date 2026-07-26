@@ -323,6 +323,21 @@ function effConf(it) {
   return it?.confidence_pct_effective != null ? it.confidence_pct_effective : it?.confidence_pct;
 }
 
+// ── Dashboard "Focus" predicates — MUST mirror server.py `dashboard_overview` exactly, because the
+//    dashboard KPI cards deep-link into this list and the row count the PM lands on has to equal the
+//    number they just clicked. Two deliberate parity choices:
+//      • the BASE `confidence_pct`, NOT effConf() — the backend never sees the effective (boosted)
+//        value, so preferring it here would silently inflate the filtered list past the KPI;
+//      • the two sets are NOT disjoint — the backend escalates on staleness alone, so a stale but
+//        decision-ready initiative legitimately appears in both. Don't "fix" that by excluding it.
+const isDecisionReady = (it) =>
+  ["decide", "act", "measure"].includes(normStage(it?.stage)) ||
+  (it?.confidence_pct ?? 0) >= 70 ||
+  it?.confidence === "high";
+const isEscalated = (it) =>
+  (["high", "critical"].includes(String(it?.impact || "").toLowerCase()) && !isDecisionReady(it)) ||
+  isInitiativeStale(it);
+
 // (A legacy inline-SVG icon map `G` lived here — unread since this page moved to <Ic>. Removed.)
 // Legacy glyph-key → real atmos-ui icon name (the file's call sites use k="search"/"plus"/…
 // unchanged; this just routes through the installed Icon set instead of inline <svg>).
@@ -479,6 +494,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
   const [fCategory, setFCategory] = useState(null);
   const [fImpact, setFImpact] = useState(null);
   const [fAccuracy, setFAccuracy] = useState("any");
+  // 'all' | 'escalated' | 'decision_ready' — the dashboard KPI cards deep-link straight into this one.
+  const [fFocus, setFFocus] = useState("all");
   const [hasValidation, setHasValidation] = useState(false);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false); // viewing the archived bin
@@ -525,8 +542,22 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     } else if (deepLink?.create) {
       setModal('manual');
       onDeepLinkConsumed?.();
+    } else if (deepLink?.filter) {
+      // Filter-only payload (a dashboard KPI card). Comes AFTER the .id branch so a payload that
+      // carries both still opens the detail. The point of the deep link is that the row count MUST
+      // equal the number the user just clicked, so every OTHER filter is cleared first — the page
+      // stays mounted across section switches, so a leftover Stage/Owner/search from an earlier
+      // visit would silently narrow the list below the KPI. showArchived in particular: the
+      // dashboard counts non-archived items only.
+      setOpenId(null);
+      setShowArchived(false);
+      setSearch(""); setFType("all"); setFProduct("all"); setFStage("all"); setFOwner("all");
+      setFCategory(null); setFImpact(null); setFAccuracy("any");
+      setHasValidation(false); setSidebarNeedsVal(false); setSidebarStale(false);
+      setFFocus(["escalated", "decision_ready"].includes(deepLink.filter) ? deepLink.filter : "all");
+      onDeepLinkConsumed?.();
     }
-  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.solutionId, deepLink?.hypId, deepLink?.create, onDeepLinkConsumed]);
+  }, [deepLink?.id, deepLink?.tab, deepLink?.taskId, deepLink?.solutionId, deepLink?.hypId, deepLink?.create, deepLink?.filter, onDeepLinkConsumed]);
 
   // Report the open initiative detail up to the shell so it can keep the URL (/initiative/:id) in
   // sync. onOpenChange is passed as a stable setter, so this fires only when openId actually changes.
@@ -623,6 +654,8 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
       rows = rows.filter((it) => (it.owner?.id || it.owner?.name) === fOwner);
     if (fCategory) rows = rows.filter((it) => it.category === fCategory);
     if (fImpact) rows = rows.filter((it) => it.impact === fImpact);
+    if (fFocus === "escalated") rows = rows.filter(isEscalated);
+    else if (fFocus === "decision_ready") rows = rows.filter(isDecisionReady);
     // A not-yet-assessed initiative (confidence_pct absent) belongs in NONE of the accuracy
     // bands — it isn't "low", it's unmeasured — so every band excludes it explicitly.
     if (fAccuracy === "high")
@@ -650,6 +683,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
     fCategory,
     fImpact,
     fAccuracy,
+    fFocus,
     hasValidation,
     showArchived,
     sidebarNeedsVal,
@@ -792,6 +826,7 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
                 needsVal={sidebarNeedsVal} setNeedsVal={setSidebarNeedsVal}
                 stale={sidebarStale} setStale={setSidebarStale}
                 showArchived={showArchived} setShowArchived={setShowArchived}
+                fFocus={fFocus} setFFocus={setFFocus}
               />
               <Button icon="plus" onClick={() => setModal('manual')}>
                 New initiative
@@ -800,16 +835,27 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
           </div>
 
           {/* The filter row is gone — every filter now lives in the Filter dropdown above. Only the
-              ARCHIVED scope chip remains, because it is a mode the list is IN, not a filter you set. */}
-          {showArchived && (
-            <div className="iv-panel__scope">
-              <Chip
-                accent
-                mono
-                onClose={() => setShowArchived(false)}
-              >
-                ARCHIVED ({counts.archived})
-              </Chip>
+              ARCHIVED scope chip remains, because it is a mode the list is IN, not a filter you set.
+              The FOCUS chip joins it for the same reason: it usually arrives from a dashboard KPI
+              click, so the user needs to SEE the scope they landed in and be able to drop it.
+              Inline flex because .iv-panel__scope was authored for the single ARCHIVED chip and
+              has no gap of its own; two chips can now share the row. */}
+          {(showArchived || fFocus !== "all") && (
+            <div className="iv-panel__scope" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {showArchived && (
+                <Chip
+                  accent
+                  mono
+                  onClose={() => setShowArchived(false)}
+                >
+                  ARCHIVED ({counts.archived})
+                </Chip>
+              )}
+              {fFocus !== "all" && (
+                <Chip accent mono onClose={() => setFFocus("all")}>
+                  {fFocus === "escalated" ? "ESCALATED" : "DECISION-READY"} ({filtered.length})
+                </Chip>
+              )}
             </div>
           )}
 
@@ -1334,6 +1380,7 @@ function FilterMenu({
   fProduct, setFProduct, fStage, setFStage, fOwner, setFOwner,
   fType, setFType, hasValidation, setHasValidation,
   needsVal, setNeedsVal, stale, setStale, showArchived, setShowArchived,
+  fFocus, setFFocus,
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0 });
@@ -1348,7 +1395,7 @@ function FilterMenu({
   const active =
     (fProduct !== "all" ? 1 : 0) + (fStage !== "all" ? 1 : 0) +
     (fOwner !== "all" ? 1 : 0) + (fType !== "all" ? 1 : 0) + (hasValidation ? 1 : 0) +
-    (needsVal ? 1 : 0) + (stale ? 1 : 0) + (showArchived ? 1 : 0);
+    (needsVal ? 1 : 0) + (stale ? 1 : 0) + (showArchived ? 1 : 0) + (fFocus !== "all" ? 1 : 0);
 
   const place = () => {
     const r = btnRef.current?.getBoundingClientRect();
@@ -1421,7 +1468,7 @@ function FilterMenu({
   };
 
   const clearAll = () => {
-    setFProduct("all"); setFStage("all"); setFOwner("all"); setFType("all");
+    setFProduct("all"); setFStage("all"); setFOwner("all"); setFType("all"); setFFocus("all");
     setHasValidation(false); setNeedsVal(false); setStale(false); setShowArchived(false);
   };
 
@@ -1448,6 +1495,9 @@ function FilterMenu({
           const stageLabel = fStage === "all" ? "All stages" : (STAGE_META[fStage]?.label || "All stages");
           const ownerLabel = fOwner === "all" ? "All owners" : (owners.find((o) => o.value === fOwner)?.label || "All owners");
           const typeLabel  = fType  === "all" ? "All types"  : (TYPE_META[fType]?.label || "All types");
+          const focusLabel = fFocus === "escalated" ? "Escalated"
+            : fFocus === "decision_ready" ? "Decision-ready"
+            : "Everything";
           const showLabel = hasValidation ? "Has validation"
             : needsVal ? "Needs validation"
             : stale ? "Stale"
@@ -1458,6 +1508,7 @@ function FilterMenu({
             ["stage",   "Stage",   stageLabel,   fStage !== "all"],
             ["owner",   "Owner",   ownerLabel,   fOwner !== "all"],
             ["type",    "Type",    typeLabel,    fType !== "all"],
+            ["focus",   "Focus",   focusLabel,   fFocus !== "all"],
             ["show",    "Show",    showLabel,    showLabel !== "Everything"],
           ];
           return rows.map(([k, label, value, on]) => (
@@ -1536,6 +1587,23 @@ function FilterMenu({
               onClick={() => commit(setFType)(o.value)}>
               <span>{o.label}</span>
               {fType === o.value && <Ic k="check" size={13} />}
+            </button>
+          ));
+        }
+        if (sub === "focus") {
+          // The two dashboard KPI scopes, expressed as a normal filter row so the scope the user
+          // arrived in is visible AND clearable (the deep link sets this same state).
+          const opts = [
+            { value: "all", label: "Everything" },
+            { value: "escalated", label: "Escalated" },
+            { value: "decision_ready", label: "Decision-ready" },
+          ];
+          return opts.map((o) => (
+            <button key={o.value} type="button"
+              className={`iv-filterpop__opt${fFocus === o.value ? " is-sel" : ""}`}
+              onClick={() => commit(setFFocus)(o.value)}>
+              <span>{o.label}</span>
+              {fFocus === o.value && <Ic k="check" size={13} />}
             </button>
           ));
         }

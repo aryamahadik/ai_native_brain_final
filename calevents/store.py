@@ -195,6 +195,29 @@ def _norm_guests(raw):
     return out
 
 
+def _norm_attachments(raw):
+    """Files attached while scheduling. Only the storage RECEIPT is kept here ({id,name,mime,size_bytes});
+    the bytes live in the storage service (one blob store, not two). `id` is a storage_item id — the
+    event-scoped download route resolves it and gates on the event's audience, so every attendee (not just
+    the uploader) can open it."""
+    out = []
+    if isinstance(raw, list):
+        for a in raw[:20]:
+            if not isinstance(a, dict):
+                continue
+            aid = str(a.get("id") or "").strip()[:80]
+            name = (a.get("name") or "").strip()[:200]
+            if not aid or not name:
+                continue
+            try:
+                size = max(0, int(a.get("size_bytes") or 0))
+            except Exception:
+                size = 0
+            out.append({"id": aid, "name": name, "mime": (a.get("mime") or "").strip()[:120],
+                        "size_bytes": size, "source": "storage"})
+    return out
+
+
 def _norm_notifications(raw):
     out = []
     if isinstance(raw, list):
@@ -221,6 +244,8 @@ def _shape(r):
         "location": r.get("location") or "",
         "description": r.get("description") or "",
         "guests": r.get("guests") if isinstance(r.get("guests"), list) else [],
+        # legacy rows predate attachments (schemaless doc type → no migration); default to []
+        "attachments": r.get("attachments") if isinstance(r.get("attachments"), list) else [],
         "notifications": r.get("notifications") if isinstance(r.get("notifications"), list) else [],
         "busy": r.get("busy") if isinstance(r.get("busy"), bool) else True,
         "out_of_office": bool(r.get("out_of_office")),
@@ -286,6 +311,7 @@ def _payload(data, want_meet):
         "location": (data.get("location") or "").strip()[:400],
         "description": (data.get("description") or "").strip()[:6000],
         "guests": _norm_guests(data.get("guests")),
+        "attachments": _norm_attachments(data.get("attachments")),
         "notifications": _norm_notifications(data.get("notifications")),
         "busy": data.get("busy") if isinstance(data.get("busy"), bool) else True,
         "out_of_office": bool(data.get("out_of_office")),
@@ -334,13 +360,20 @@ def update_event(eid, data, target=None):
     want_meet = bool(data.get("meet")) or bool(existing.get("meet_link"))
     if data.get("meet") is False:
         want_meet = False
-    p = _payload({**data, "meet_link": data.get("meet_link", existing.get("meet_link"))}, want_meet)
+    # _payload rewrites EVERY column, so a caller that sends a partial payload (drag-reschedule, the Act
+    # task→calendar mirror, proposal-accept …) would silently WIPE attachments. Carry the stored list
+    # forward whenever the caller didn't speak about attachments at all; an explicit [] still clears them.
+    data = {**data, "meet_link": data.get("meet_link", existing.get("meet_link"))}
+    if "attachments" not in data:
+        data["attachments"] = existing.get("attachments") or []
+    p = _payload(data, want_meet)
     if not p["title"]:
         p["title"] = existing.get("title") or "(no title)"
     params = {
         "p_title": p["title"], "p_start": p["starts_at"], "p_end": p["ends_at"],
         "p_allday": p["all_day"], "p_color": p["color"], "p_loc": p["location"],
         "p_descr": p["description"], "p_guests": p["guests"], "p_notif": p["notifications"],
+        "p_atts": p["attachments"],
         "p_busy": p["busy"], "p_vis": p["visibility"], "p_recur": p["recurrence"],
         "p_meet": p["meet_link"] if want_meet else "", "p_ismtg": p["is_meeting"],
         "p_ooo": p["out_of_office"],
@@ -358,6 +391,7 @@ def update_event(eid, data, target=None):
         _arcade(
             f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "
             f"color=:p_color, location=:p_loc, description=:p_descr, guests=:p_guests, "
+            f"attachments=:p_atts, "
             f"notifications=:p_notif, busy=:p_busy, out_of_office=:p_ooo, visibility=:p_vis, recurrence=:p_recur, "
             f"meet_link=:p_meet, is_meeting=:p_ismtg, initiative_id=:p_initid, initiative_name=:p_initnm, "
             f"updated_at=:p_up{set_renotify} WHERE id=:id",

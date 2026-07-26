@@ -80,6 +80,15 @@ export default function ReadonlyBlocks({ blocks, diffStatus }) {
     else if (t === 'callout') node = <div key={i} className="row gap2" style={{ background: 'var(--bg-elev)', padding: 10, borderRadius: 6, fontSize: 'var(--t-sm)' }}><span>{b.icon || '💡'}</span><span>{inline(b.text)}</span></div>;
     else if (t === 'image') node = b.url ? <figure key={i} style={{ margin: '10px 0' }}><img src={b.url} alt={b.caption || ''} style={{ maxWidth: '100%', borderRadius: 6 }} />{b.caption ? <figcaption className="faint" style={{ fontSize: 'var(--t-xs)' }}>{b.caption}</figcaption> : null}</figure> : null;
     else if (t === 'equation') node = <pre key={i} className="mono" style={{ fontSize: 'var(--t-sm)' }}>{b.latex}</pre>;
+    // a bookmark used to fall through to the default <p>{b.text}</p> — and a bookmark has no `text`, so
+    // it rendered as an EMPTY paragraph in version history and in the initiatives read-only renderer
+    else if (t === 'bookmark') node = b.url ? (
+      <a key={i} className="row gap2 between" href={/^https?:\/\//i.test(b.url) ? b.url : undefined} target="_blank" rel="noreferrer"
+        style={{ margin: '6px 0', padding: '10px 12px', border: '1px solid var(--hairline)', borderRadius: 6, textDecoration: 'none', color: 'var(--text)' }}>
+        <span style={{ fontSize: 'var(--t-sm)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.title || b.url}</span>
+        <span className="faint mono" style={{ fontSize: 'var(--t-xs)' }}>{b.site || ''}</span>
+      </a>
+    ) : null;
     // an attached storage file — read-only, but it still shows the FILE (this block type used
     // to render nothing at all here, so a page with an attachment looked empty in history)
     else if (t === 'storage_file') node = b.file_id ? (

@@ -363,6 +363,48 @@ def _shape_item(r):
     }
 
 
+# The METADATA columns — everything get_content returns EXCEPT `content_b64`. Projected explicitly
+# (the initiatives/files.py _LIST_COLS pattern) because `SELECT FROM` pulls the WHOLE document, and
+# `content_b64` is up to ~34 MB of base64 per row (STORAGE_BLOB_CAP × 4/3). A thumbnail request that
+# hits the in-process raster cache needs NONE of those bytes, so reading them first turned a 60-tile
+# grid into ~2 GB of pointless traffic. `created_by` is included because _forbidden_item reads the
+# nested id for legacy rows that predate the flat `created_by_id`.
+# `content_b64.length()` (not the column) is deliberate: `has_content` alone would be wrong for any
+# row written before that flag existed, and _shape_item has always derived it as
+# `has_content OR content_b64`. The length is computed server-side, so we learn "are there bytes"
+# without shipping a single one of them.
+_META_COLS = ("id, name, mime, ext, file_kind, source, content_ref, preview, "
+              "workspace_id, created_by_id, created_by, deleted, has_content, "
+              "content_b64.length() as content_len")
+
+
+def get_meta(item_id, target=None):
+    """Fetch one item's METADATA only — the same shape as get_content but WITHOUT `content_b64`
+    (plus `has_content`, so a caller can tell "row carries bytes" from "must ask a resolver").
+    Returns None when the row doesn't exist."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade(f"SELECT {_META_COLS} FROM {_ITEMS} WHERE id = :id LIMIT 1", {"id": item_id}, target)
+        if not rows:
+            return None
+        r = rows[0]
+        cb = r.get("created_by")
+        owner_id = r.get("created_by_id") or ((cb or {}).get("id") if isinstance(cb, dict) else "") or ""
+        return {
+            "id": r.get("id"), "name": r.get("name") or "file", "mime": r.get("mime") or "",
+            "ext": r.get("ext") or "", "file_kind": r.get("file_kind") or "file",
+            "source": r.get("source") or "", "content_ref": r.get("content_ref") or "",
+            "preview": r.get("preview") or "",
+            "workspace_id": r.get("workspace_id") or "",
+            "created_by": cb if isinstance(cb, dict) else {},
+            "created_by_id": str(owner_id or ""),
+            "has_content": bool(r.get("has_content") or int(r.get("content_len") or 0) > 0),
+            "deleted": bool(r.get("deleted")),
+        }
+    except Exception:
+        return None
+
+
 def get_content(item_id, target=None):
     """Fetch one item WITH its stored bytes (for view/download). Returns {name,mime,ext,file_kind,source,
     content_ref,preview,content_b64,workspace_id,created_by_id,deleted} or None. Kept separate from

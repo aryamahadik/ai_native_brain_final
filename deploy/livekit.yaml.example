@@ -13,5 +13,14 @@ keys:
   # APIkey: secret  — REPLACE both with the generate-keys output; must match ../.env
   APIvernais: CHANGE_ME_LIVEKIT_SECRET
 
+# REQUIRED for end-of-meeting transcript routing: self-hosted LiveKit emits webhooks only when they are
+# configured here. `room_finished` is what marks a meeting ended + files its transcript server-side when
+# no client callback survives. `api_key` must be one of the keys above; point `urls` at THIS deployment's
+# backend origin (the backend verifies the signature — see meetings/livekit.py::verify_webhook).
+webhook:
+  api_key: APIvernais
+  urls:
+    - https://<your-app-host>/api/meetings/webhook
+
 logging:
   level: info

@@ -12,9 +12,10 @@ Two jobs, both fed by the ORIGINAL uploaded bytes (never mutated, never re-serve
     the cache never invalidates). This is what makes docx/xlsx/pptx preview like Google Drive:
     the viewer shows the converted PDF in the same iframe the native-PDF path uses, and the
     grid thumbnail rasterizes its first page. Conversion runs on demand (first preview), is
-    serialized by a lock (LibreOffice cold-starts ~2-4s; parallel invocations only fight for
-    CPU) and uses a throwaway UserInstallation profile so it can never collide with a running
-    desktop LibreOffice or another conversion's profile lock.
+    bounded to STORAGE_OFFICE_CONCURRENCY parallel `soffice` processes (LibreOffice cold-starts
+    ~2-4s; unbounded parallelism only fights for CPU, but a strict serial gate made a folder of
+    office files take N × that) and uses a throwaway UserInstallation profile so it can never
+    collide with a running desktop LibreOffice or another conversion's profile lock.
 
 Everything is best-effort: any failure returns ''/None and the caller degrades (glyph tile,
 text-preview fallback) — never an exception into a request.
@@ -31,7 +32,10 @@ from io import BytesIO
 from pathlib import Path
 
 SEARCH_TEXT_CAP = int(os.environ.get("STORAGE_SEARCH_TEXT_CAP", "20000"))
-OFFICE_TIMEOUT = int(os.environ.get("STORAGE_OFFICE_TIMEOUT", "90"))
+# 30s, not 90: this runs on a request thread out of anyio's 40-slot pool, and a 90s ceiling meant a
+# handful of pathological documents could park most of that pool while every other sync route in the
+# app queued behind them. A document LibreOffice can't convert in 30s isn't going to preview usefully.
+OFFICE_TIMEOUT = int(os.environ.get("STORAGE_OFFICE_TIMEOUT", "30"))
 _CACHE_DIR = Path(os.environ.get("STORAGE_PREVIEW_CACHE",
                                  str(Path.home() / ".cache" / "atmos_storage" / "office_pdf")))
 
@@ -42,7 +46,12 @@ _OFFICE_MIME_HINTS = ("officedocument", "msword", "ms-excel", "ms-powerpoint", "
 _TEXT_EXTS = {"txt", "md", "csv", "tsv", "json", "log", "yaml", "yml", "xml", "js", "py",
               "css", "ini", "conf", "sql", "sh", "html", "htm"}
 
-_soffice_lock = threading.Lock()
+# A BOUNDED semaphore, not a single lock: LibreOffice cold-starts ~2-4s and parallel invocations do
+# fight for CPU, but a strict serial gate meant a folder of N office files converted N-at-a-time —
+# the browser gave up long before the queue drained, which is exactly the "preview fails to load"
+# report. 2 concurrent conversions overlap the cold starts without thrashing; each still gets its own
+# throwaway UserInstallation profile, so they cannot collide.
+_soffice_slots = threading.BoundedSemaphore(max(1, int(os.environ.get("STORAGE_OFFICE_CONCURRENCY", "2"))))
 
 
 def _ext_of(name):
@@ -180,7 +189,7 @@ def cached_office_pdf(item_id):
 def office_pdf(item_id, raw, name="", mime=""):
     """Convert office bytes → PDF via LibreOffice headless. Disk-cached by item id (bytes are
     immutable). Returns PDF bytes or None. Safe to call from a request thread — bounded by
-    OFFICE_TIMEOUT and serialized (one soffice at a time)."""
+    OFFICE_TIMEOUT and by STORAGE_OFFICE_CONCURRENCY concurrent soffice processes."""
     hit = cached_office_pdf(item_id)
     if hit:
         return hit
@@ -191,8 +200,8 @@ def office_pdf(item_id, raw, name="", mime=""):
         return None
     ext = _ext_of(name) or "docx"
     try:
-        with _soffice_lock:
-            # re-check the cache under the lock (a concurrent request may have converted it)
+        with _soffice_slots:
+            # re-check the cache inside the gate (a concurrent request may have converted it)
             hit = cached_office_pdf(item_id)
             if hit:
                 return hit

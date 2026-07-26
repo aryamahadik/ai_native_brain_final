@@ -1,9 +1,9 @@
 'use client';
 // ETL detail tabs — Events · Logs · Webhooks · Permissions · Settings.
 // Airbyte/n8n-grade, grounded in real backend data. Built on the app's OWN design language
-// (.block/.block__head/.eyebrow/.kpis/.tk-prop/.detail-grid/.drail + the .ig-tbl grid tables in
-// integrations.css) so the tabs read hand-crafted and align with Overview / Field-mapping.
-import { useState, useEffect, useCallback, useRef } from 'react';
+// (.block/.block__head/.eyebrow/.kpis/.tk-prop/.detail-grid/.drail + the shared `.tbl .tbl--card`
+// table, the same one the Activity log uses) so the tabs align with Overview / Field-mapping.
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { Button, Chip, Icon, Spinner, Skeleton, Select, Switch, Input, StatusPill, EmptyState } from '@/components/atmos-ui';
 import UserAvatar from '@/components/UserAvatar';
 import {
@@ -46,15 +46,18 @@ function Head({ label, children }) {
   return <div className="block__head" style={{ justifyContent: 'space-between' }}><div className="eyebrow">{label}</div>{children}</div>;
 }
 
-// The three connection actions (Sync now · Test sync · Pause) as curvy universal pills — rendered
-// as a fragment so the enclosing `.ig-actions` provides the shared pill styling. Used in the Overview
-// header AND every ETL tab's upper toolbar so the actions look and behave identically everywhere.
+// The three connection actions (Sync now · Test sync · Pause) — rendered as a fragment so the
+// enclosing `.ig-actions` provides the shared toolbar styling. Used in the Overview header AND every
+// ETL tab's upper toolbar so the actions look and behave identically everywhere.
+// They are deliberately NOT accent-filled: a solid accent surface here read as a loud coloured slab
+// in the middle of a data toolbar. `ig-act--go` gives Sync-now a neutral raised weight instead, and
+// `ig-act--on` is the neutral counterpart of `btn--on` for the toggles (see integrations.css).
 export function IgActions({ syncing, onSync, testing, onTest, hasCreds, paused, onTogglePause }) {
   return (
     <>
-      <Button variant="accent" size="sm" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={onSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
+      <Button size="sm" className="ig-act--go" icon={syncing ? <Spinner size={14} /> : 'play'} onClick={onSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync now'}</Button>
       <Button size="sm" icon="activity" onClick={onTest} disabled={testing || !hasCreds}>{testing ? 'Testing…' : 'Test sync'}</Button>
-      <Button size="sm" className={paused ? 'btn--on' : undefined} icon="clock" onClick={onTogglePause}>{paused ? 'Resume' : 'Pause'}</Button>
+      <Button size="sm" className={paused ? 'ig-act--on' : undefined} icon="clock" onClick={onTogglePause}>{paused ? 'Resume' : 'Pause'}</Button>
     </>
   );
 }
@@ -104,7 +107,7 @@ export function EventsTab({ slug, actions }) {
             onChange={(e) => { const v = e.target.value; if (searchT.current) clearTimeout(searchT.current); searchT.current = setTimeout(() => { setSearch(v); setPage(1); }, 300); }} />
           <Select sm width={158} value={stream} onChange={(v) => { setStream(v); setPage(1); }}
             options={[{ value: '', label: 'All streams' }, ...streams.map((s) => ({ value: s.stream, label: `${titleCase(s.stream)} · ${s.count}` }))]} />
-          <Button size="sm" className={auto ? 'btn--on' : undefined} icon="bolt" onClick={() => setAuto((a) => !a)} title="Auto-refresh 5s">Live</Button>
+          <Button size="sm" className={auto ? 'ig-act--on' : undefined} icon="bolt" onClick={() => setAuto((a) => !a)} title="Auto-refresh 5s">Live</Button>
           <Button size="sm" icon={loading ? <Spinner size={13} /> : 'refresh'} onClick={load} disabled={loading} />
         </div>
 
@@ -115,21 +118,43 @@ export function EventsTab({ slug, actions }) {
             <p className="faint" style={{ maxWidth: 380, margin: '6px auto 0', fontSize: 'var(--t-sm)' }}>Nothing ingested for this filter. Sync the integration or send a webhook and events land here.</p>
           </EmptyState>
         ) : (
-          <div className="ig-tbl ig-tbl--evt">
-            <div className="ig-tbl__h"><span>When</span><span>Stream</span><span>External&nbsp;ID</span><span>Status</span><span /></div>
-            {events.map((e) => (
-              <div key={e.raw_id}>
-                <div className="ig-tbl__r" role="button" tabIndex={0} onClick={() => setOpen(open === e.raw_id ? null : e.raw_id)}>
-                  <span className="faint mono" title={dt(e.fetched_at)}>{ago(e.fetched_at)}</span>
-                  <span><Chip mono>{e.stream || '—'}</Chip></span>
-                  <span className="mono ellipsis">{e.external_id || '—'}</span>
-                  <span><StatusPill tone={e.pipeline_status === 'duplicate' ? 'default' : 'ok'} style={{ fontSize: 'var(--t-2xs)' }}>{e.pipeline_status || 'raw'}</StatusPill></span>
-                  <span style={{ textAlign: 'right' }}><Icon name={open === e.raw_id ? 'chevDown' : 'chevRight'} size={13} className="faint" /></span>
-                </div>
-                {open === e.raw_id && <pre className="ig-tbl__json">{JSON.stringify(e.payload, null, 2)}</pre>}
-              </div>
-            ))}
-          </div>
+          /* The app's shared table (`.tbl .tbl--card`, same as the Activity log) — flat, hairline
+             row dividers, mono uppercase heads. It used to be a bespoke CSS-grid of divs with a
+             filled header inside its own box, so the two ETL tabs looked like a different product
+             from every other table in the app. */
+          <table className="tbl tbl--card ig-etl-tbl" aria-label="Ingested records">
+            <thead>
+              <tr>
+                {/* widths include the cell's 12px gutters (`*{box-sizing:border-box}`), so an
+                    icon-only column needs ~40px, not ~16px */}
+                <th style={{ width: 122 }}>When</th>
+                <th style={{ width: 136 }}>Stream</th>
+                <th>External ID</th>
+                <th style={{ width: 118 }}>Status</th>
+                <th style={{ width: 40 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((e) => (
+                <Fragment key={e.raw_id}>
+                  <tr style={{ cursor: 'pointer' }} tabIndex={0}
+                    onClick={() => setOpen(open === e.raw_id ? null : e.raw_id)}
+                    onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setOpen(open === e.raw_id ? null : e.raw_id); } }}>
+                    <td className="faint mono" title={dt(e.fetched_at)}>{ago(e.fetched_at)}</td>
+                    <td><Chip mono>{e.stream || '—'}</Chip></td>
+                    <td className="mono ellipsis">{e.external_id || '—'}</td>
+                    <td><StatusPill tone={e.pipeline_status === 'duplicate' ? 'default' : 'ok'} style={{ fontSize: 'var(--t-2xs)' }}>{e.pipeline_status || 'raw'}</StatusPill></td>
+                    <td className="td-right"><Icon name={open === e.raw_id ? 'chevDown' : 'chevRight'} size={13} className="faint" /></td>
+                  </tr>
+                  {open === e.raw_id && (
+                    /* the payload must be a sibling <tr> — a <pre> as a direct <tbody> child is
+                       hoisted out of the table by the browser */
+                    <tr><td className="ig-tbl__x" colSpan={5}><pre className="ig-tbl__json">{JSON.stringify(e.payload, null, 2)}</pre></td></tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
         )}
 
         {totalPages > 1 && (
@@ -181,65 +206,73 @@ export function LogsTab({ runs, actions }) {
           </div>
         </div>
         {!list.length ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No sync runs yet — hit “Sync now”.</p> : (
-          /* A real table. Every run used to cram "records · duration · errors" into ONE cell as a
-             dot-joined string, so nothing lined up between rows and comparing two runs meant
-             reading both lines. Each fact now owns a column, with a header naming it and the
-             numbers right-aligned + tabular so they compare straight down the column. */
-          <div className="ig-runs" role="table" aria-label="Sync runs">
-            <div className="ig-runs__head" role="row">
-              <span role="columnheader" />
-              <span role="columnheader">Started</span>
-              <span role="columnheader">Source</span>
-              <span role="columnheader" className="ig-runs__num">Records</span>
-              <span role="columnheader" className="ig-runs__num">Duration</span>
-              <span role="columnheader" className="ig-runs__num">Errors</span>
-              <span role="columnheader" />
-            </div>
-            {list.map((r) => {
-              const errs = r.error_count || 0;
-              const results = Array.isArray(r.stream_results) ? r.stream_results : [];
-              const expandable = results.length > 0;
-              return (
-                <div key={r.id} className="ig-run">
-                  <div className={`ig-run__h${expandable ? ' ig-run__h--x' : ''}`} role="row"
-                    tabIndex={expandable ? 0 : undefined}
-                    onClick={() => expandable && setOpen(open === r.id ? null : r.id)}
-                    onKeyDown={(e) => { if (expandable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(open === r.id ? null : r.id); } }}>
-                    <span className="ig-run__st">
-                      {r.status === 'running' ? <Spinner size={13} />
-                        : errs ? <Icon name="x" size={14} style={{ color: 'var(--warning)' }} />
-                          : <Icon name="check" size={14} style={{ color: 'var(--success)' }} />}
-                    </span>
-                    <span className="ig-run__when">
-                      <span className="ig-run__date">{dt(r.started_at)}</span>
-                      <span className="ig-run__ago">{ago(r.started_at)}</span>
-                    </span>
-                    <span><Chip mono>{r.dry_run ? 'dry-run' : (r.run_source || 'live')}</Chip></span>
-                    <span className="ig-runs__num mono">{fmt(r.records_total)}</span>
-                    <span className="ig-runs__num mono faint">{dur(r.started_at, r.finished_at)}</span>
-                    <span className={`ig-runs__num mono${errs ? ' ig-run__err' : ' faint'}`}>{errs || '—'}</span>
-                    <span className="ig-run__chev">
-                      {expandable && <Icon name={open === r.id ? 'chevDown' : 'chevRight'} size={13} />}
-                    </span>
-                  </div>
-                  {open === r.id && expandable && (
-                    <div className="ig-run__body">
-                      {results.map((sr, i) => (
-                        <div key={i} className="ig-run__s">
-                          <Icon name={sr.error ? 'x' : 'check'} size={12} style={{ color: sr.error ? 'var(--danger)' : 'var(--success)' }} />
-                          <span className="strong">{titleCase(sr.stream)}</span>
-                          <span className="ig-runs__num mono">{fmt(sr.records)}</span>
-                          <span className="faint mono">{sr.source || '—'}</span>
-                          <span className="faint mono">{sr.selected_fields != null ? (sr.selected_fields === 'all' ? 'all fields' : `${sr.selected_fields} fields`) : '—'}</span>
-                          <span className="ig-run__serr faint ellipsis">{sr.error ? String(sr.error).slice(0, 90) : ''}</span>
+          /* The app's shared table (`.tbl .tbl--card`, same as the Activity log). Each run fact owns
+             a column — records · duration · errors used to be dot-joined inside one cell, so nothing
+             lined up between rows; the numbers are right-aligned + tabular to compare down. */
+          <table className="tbl tbl--card ig-etl-tbl" aria-label="Sync runs">
+            <thead>
+              <tr>
+                {/* widths include the cell's 12px gutters (`*{box-sizing:border-box}`) */}
+                <th style={{ width: 40 }} />
+                <th>Started</th>
+                <th style={{ width: 112 }}>Source</th>
+                <th className="ig-runs__num" style={{ width: 100 }}>Records</th>
+                <th className="ig-runs__num" style={{ width: 104 }}>Duration</th>
+                <th className="ig-runs__num" style={{ width: 86 }}>Errors</th>
+                <th style={{ width: 40 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r) => {
+                const errs = r.error_count || 0;
+                const results = Array.isArray(r.stream_results) ? r.stream_results : [];
+                const expandable = results.length > 0;
+                return (
+                  <Fragment key={r.id}>
+                    <tr style={expandable ? { cursor: 'pointer' } : undefined}
+                      tabIndex={expandable ? 0 : undefined}
+                      onClick={() => expandable && setOpen(open === r.id ? null : r.id)}
+                      onKeyDown={(e) => { if (expandable && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(open === r.id ? null : r.id); } }}>
+                      <td className="ig-run__st">
+                        {r.status === 'running' ? <Spinner size={13} />
+                          : errs ? <Icon name="x" size={14} style={{ color: 'var(--warning)' }} />
+                            : <Icon name="check" size={14} style={{ color: 'var(--success)' }} />}
+                      </td>
+                      <td>
+                        <span className="ig-run__when">
+                          <span className="ig-run__date">{dt(r.started_at)}</span>
+                          <span className="ig-run__ago">{ago(r.started_at)}</span>
+                        </span>
+                      </td>
+                      <td><Chip mono>{r.dry_run ? 'dry-run' : (r.run_source || 'live')}</Chip></td>
+                      <td className="ig-runs__num mono">{fmt(r.records_total)}</td>
+                      <td className="ig-runs__num mono faint">{dur(r.started_at, r.finished_at)}</td>
+                      <td className={`ig-runs__num mono${errs ? ' ig-run__err' : ' faint'}`}>{errs || '—'}</td>
+                      <td className="td-right ig-run__chev">
+                        {expandable && <Icon name={open === r.id ? 'chevDown' : 'chevRight'} size={13} />}
+                      </td>
+                    </tr>
+                    {open === r.id && expandable && (
+                      <tr><td className="ig-tbl__x" colSpan={7}>
+                        <div className="ig-run__body">
+                          {results.map((sr, i) => (
+                            <div key={i} className="ig-run__s">
+                              <Icon name={sr.error ? 'x' : 'check'} size={12} style={{ color: sr.error ? 'var(--danger)' : 'var(--success)' }} />
+                              <span className="strong">{titleCase(sr.stream)}</span>
+                              <span className="ig-runs__num mono">{fmt(sr.records)}</span>
+                              <span className="faint mono">{sr.source || '—'}</span>
+                              <span className="faint mono">{sr.selected_fields != null ? (sr.selected_fields === 'all' ? 'all fields' : `${sr.selected_fields} fields`) : '—'}</span>
+                              <span className="ig-run__serr faint ellipsis">{sr.error ? String(sr.error).slice(0, 90) : ''}</span>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                      </td></tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
     </div></div>
@@ -279,9 +312,12 @@ export function WebhooksTab({ slug, connected, toast }) {
   return (
     <div className="dbody ig-dbody"><div className="ig-tab">
       {!wh?.enabled ? (
-        <div className="ig-tab--narrow ig-panel">
+        /* full-width like ENDPOINT / RECENT DELIVERIES — it was the one panel on the tab capped
+           to 680px, so it read as a floating box beside empty space. The prose keeps its own
+           measure (the pattern used for the Overview description). */
+        <div className="ig-panel">
           <Head label="INBOUND WEBHOOK" />
-          <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 16 }}>
+          <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 16, maxWidth: 640 }}>
             Push events into Vernais in real time instead of waiting for the next sync. Enable a webhook to get a
             unique, token-gated URL + a signing secret — point any source (or your own service) at it and every
             POST lands in this integration’s event stream, then flows through the AI Brain.</p>
@@ -320,17 +356,22 @@ export function WebhooksTab({ slug, connected, toast }) {
           <div className="ig-panel">
             <Head label="RECENT DELIVERIES" />
             {!deliveries.length ? <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No deliveries yet — click “Send test event” to try it.</p> : (
-              <div className="ig-tbl ig-tbl--del">
-                <div className="ig-tbl__h"><span /><span>When</span><span>Status</span><span>Detail</span></div>
-                {deliveries.map((d, i) => (
-                  <div key={i} className="ig-tbl__r" style={{ cursor: 'default' }}>
-                    <span><Icon name={d.status === 'delivered' ? 'check' : 'x'} size={13} style={{ color: d.status === 'delivered' ? 'var(--success)' : 'var(--danger)' }} /></span>
-                    <span className="strong">{dt(d.received_at)}</span>
-                    <span><StatusPill tone={statusTone(d.status)} style={{ fontSize: 'var(--t-2xs)' }}>{d.status}</StatusPill></span>
-                    <span className="faint mono ellipsis" style={{ fontSize: 'var(--t-xs)' }}>{fmt(d.records)} events · {fmt(d.bytes)} bytes{d.error ? ` · ${d.error}` : ''}</span>
-                  </div>
-                ))}
-              </div>
+              /* same shared `.tbl` treatment as Events / Sync log */
+              <table className="tbl tbl--card ig-etl-tbl" aria-label="Webhook deliveries">
+                <thead>
+                  <tr><th style={{ width: 40 }} /><th style={{ width: 172 }}>When</th><th style={{ width: 118 }}>Status</th><th>Detail</th></tr>
+                </thead>
+                <tbody>
+                  {deliveries.map((d, i) => (
+                    <tr key={i}>
+                      <td><Icon name={d.status === 'delivered' ? 'check' : 'x'} size={13} style={{ color: d.status === 'delivered' ? 'var(--success)' : 'var(--danger)' }} /></td>
+                      <td className="strong">{dt(d.received_at)}</td>
+                      <td><StatusPill tone={statusTone(d.status)} style={{ fontSize: 'var(--t-2xs)' }}>{d.status}</StatusPill></td>
+                      <td className="faint mono ellipsis" style={{ fontSize: 'var(--t-xs)' }}>{fmt(d.records)} events · {fmt(d.bytes)} bytes{d.error ? ` · ${d.error}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
         </>
@@ -364,7 +405,7 @@ export function PermissionsTab({ slug, onTest, testing }) {
             <div className="tk-props">
               <Fact k="Auth method" v={titleCase(p?.auth_type) || '—'} />
               <Fact k="Status">{p?.has_credentials
-                ? <StatusPill tone="ok" style={{ fontSize: 'var(--t-2xs)' }}><span className="dot dot--success" />Installed</StatusPill>
+                ? <StatusPill tone="ok" style={{ fontSize: 'var(--t-2xs)' }}>Installed</StatusPill>
                 : <StatusPill tone="off" style={{ fontSize: 'var(--t-2xs)' }}>Not connected</StatusPill>}</Fact>
               <Fact k="Last test">
                 <span className="row gap2" style={{ alignItems: 'center' }}>

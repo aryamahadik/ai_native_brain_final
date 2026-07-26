@@ -245,7 +245,9 @@ body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.
 
 /* bookmark */
 .pgx-bookmark{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:8px 0;padding:11px 14px;border:1px solid var(--x-border);border-radius:8px;text-decoration:none;color:var(--x-text);page-break-inside:avoid}
+.pgx-bookmark-m{display:flex;flex-direction:column;gap:2px;min-width:0}
 .pgx-bookmark-t{font-size:12.5px;color:var(--x-text)}
+.pgx-bookmark-d{font-size:11.5px;color:var(--x-t3);line-height:1.45}
 .pgx-bookmark-h{font-family:var(--x-mono);font-size:11.5px;color:var(--x-t3);white-space:nowrap}
 
 /* reference cards (subpage · storage file · embed · initiative dashboard) */
@@ -364,8 +366,10 @@ function imageHtml(b) {
 function bookmarkHtml(b) {
   const url = b.url || '';
   if (!url) return '';
-  let host = url; try { host = new URL(url).hostname.replace('www.', ''); } catch { /* keep */ }
-  return `<a class="pgx-bookmark" href="${esc(url)}" target="_blank" rel="noreferrer"><span class="pgx-bookmark-t">${esc(b.title || url)}</span><span class="pgx-bookmark-h">${esc(host)}</span></a>`;
+  let host = b.site || url; try { if (!b.site) host = new URL(url).hostname.replace('www.', ''); } catch { /* keep */ }
+  // the unfurled description rides along when the block has one (a pre-metadata bookmark has none)
+  const desc = b.description ? `<span class="pgx-bookmark-d">${esc(b.description)}</span>` : '';
+  return `<a class="pgx-bookmark" href="${esc(url)}" target="_blank" rel="noreferrer"><span class="pgx-bookmark-m"><span class="pgx-bookmark-t">${esc(b.title || url)}</span>${desc}</span><span class="pgx-bookmark-h">${esc(host)}</span></a>`;
 }
 function refCard(ico, title, sub, cta) {
   return `<div class="pgx-ref"><span class="pgx-ref-ico">${ico}</span><span class="pgx-ref-main"><span class="pgx-ref-t">${esc(title)}</span>${sub ? `<span class="pgx-ref-s">${esc(sub)}</span>` : ''}</span>${cta ? `<span class="pgx-ref-cta">${cta}</span>` : ''}</div>`;

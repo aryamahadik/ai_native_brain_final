@@ -30,11 +30,12 @@ function InitRailPicker({ onPick, busyId }) {
   useEffect(() => {
     let alive = true;
     listInitiatives()
-      .then((r) => { if (alive) setItems((r.items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', sub: i.stage || '', signals: i.signals }))); })
+      .then((r) => { if (alive) setItems((r.items || []).map((i) => ({ id: i.id, label: i.name || 'Untitled initiative', code: i.human_id || '', sub: i.stage || '', signals: i.signals }))); })
       .catch(() => { if (alive) setItems([]); });
     return () => { alive = false; };
   }, []);
-  const filtered = (items || []).filter((it) => it.label.toLowerCase().includes(q.toLowerCase()));
+  // search the CODE too — 'IN-12' is what a PM types
+  const filtered = (items || []).filter((it) => `${it.label} ${it.code}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="menu menu--search">
       <div className="menu__search">
@@ -49,7 +50,11 @@ function InitRailPicker({ onPick, busyId }) {
                 onClick={() => !busyId && onPick(it)}>
                 <Icon name="target" size={14} />
                 <span className="menu__item-t">
-                  <span>{it.label}</span>
+                  {/* code FIRST, then the name — the code is the identifier a PM refers to */}
+                  <span className="pg-initrow">
+                    {it.code ? <span className="pg-initrow__code">{it.code}</span> : null}
+                    <span className="pg-initrow__nm">{it.label}</span>
+                  </span>
                   <span className="menu__item-sub" style={{ display: 'block' }}>{it.sub || 'initiative'}{it.signals ? ` · ${(it.signals).toLocaleString()} signals` : ''}</span>
                 </span>
                 {busyId === it.id ? <Spinner size={13} /> : null}
