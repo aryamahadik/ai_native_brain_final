@@ -1078,16 +1078,13 @@ function investigationResponse(
         writer.write({ type: "text-delta", id: tid, delta: "Stopped." });
         writer.write({ type: "text-end", id: tid });
       }
-      writer.write({ type: "finish-step" });
-      writer.write({ type: "finish" });
-
-      // ── FAST "Generate initiative": stash this run's FULL structured result server-side (keyed by
-      // this assistant message id AND the query) so the initiative button MAPS it directly instead of
-      // RE-RUNNING the whole investigation (the ~15-min "circle loading" before the build). This runs
-      // AFTER the terminal `finish` frame — the answer already streamed, so it can neither delay nor
-      // drop anything the browser sees. AWAITED (capped at 4s, error-swallowed) rather than fire-and-
-      // forget so the write is GUARANTEED to land before the turn ends — otherwise a dropped background
-      // request would silently send the button back to the slow re-run. Cached only on a real result.
+      // ── Stash this run's FULL structured result server-side (keyed by this assistant message id AND
+      // the query) so the "Generate initiative" button MAPS it directly. The button no longer re-runs the
+      // investigation, so this write is what makes a fresh chat run generatable. Done BEFORE the terminal
+      // `finish` frame — previously it sat AFTER `finish`, where the stream had already completed and this
+      // continuation was silently dropped (0 rows ever landed → every Generate re-ran). Local POST
+      // <200ms, 4s-capped + error-swallowed so it can't hang the turn. (The backend ALSO stashes this in
+      // _persist_turn — this is the belt-and-suspenders second write path.)
       if (res && typeof res.answer === "string" && res.answer.trim()) {
         try {
           await Promise.race([
@@ -1100,9 +1097,12 @@ function investigationResponse(
             new Promise((resolve) => setTimeout(resolve, 4000)),
           ]);
         } catch {
-          /* best-effort — the button falls back to a re-run on a cache miss */
+          /* best-effort */
         }
       }
+
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish" });
     },
   });
   return createUIMessageStreamResponse({ stream });

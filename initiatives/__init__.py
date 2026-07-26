@@ -13,6 +13,8 @@ from .store import (  # noqa: F401
     mark_build_cancelled,
     fail_build,
     finish_build,
+    list_stale_builds,
+    bump_build_attempt,
     derive_identify,
     list_initiatives,
     list_with_counts,

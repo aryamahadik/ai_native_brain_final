@@ -3742,6 +3742,14 @@ def _short_title(s, maxlen=80):
     return (s[:maxlen].rsplit(" ", 1)[0] or s[:maxlen]).strip()
 
 
+# Cap each create-time build LLM call so a stalled provider can't turn "Generate initiative" into a
+# multi-minute hang: llm_core's fallback chain is up to 3 models × a 90s read timeout × retries, and the
+# synchronous build makes ~5 of these serially. Reasoning is OFF and the token budgets are small, so a
+# normal response is a few seconds — a generous cap trims only genuine stalls (dropping to the next model
+# / the deterministic fallback fast) without cutting a healthy call. Knob: INITIATIVE_BUILD_LLM_TIMEOUT.
+_INIT_BUILD_LLM_TIMEOUT = int(os.environ.get("INITIATIVE_BUILD_LLM_TIMEOUT", "45"))
+
+
 def _generate_initiative_title(result, use_llm=True):
     """Initiative title from the investigation findings. `use_llm=False` (the FAST build default) skips the
     LLM entirely and takes the title straight from the investigation's own root cause / primary hypothesis —
@@ -3774,7 +3782,7 @@ def _generate_initiative_title(result, use_llm=True):
         # the content → _clean_ai_title returned None → the noisy raw root_cause/query fallback below.
         # Off = clean content every time, no leak to strip, and ~1.7s faster per build.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=120, reasoning_effort="none", seed=7)
+                               max_tokens=120, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
         title = _clean_ai_title(out)
         if title:
             return title
@@ -3895,7 +3903,7 @@ def _generate_problem_statement(result, use_llm=True):
         # MAX reasoning and burn seconds of hidden thinking on a mapping the answer already did. The
         # deterministic `fb` still covers any miss, so accuracy degrades gracefully, not sharply.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=600, reasoning_effort="none", seed=7)
+                               max_tokens=600, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
         d = _parse_json_obj(out)
         if d:
             return {k: (str(d.get(k)).strip()[:300] or fb[k]) for k in ("who", "what", "when", "impact")}
@@ -3960,7 +3968,7 @@ def _cluster_signals(signals_list, use_llm=True):
         # reasoning OFF: grouping labeled signals into named issue clusters is a mapping task; the
         # deterministic by-integration fallback below covers any miss.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
-                               max_tokens=900, reasoning_effort="none", seed=7)
+                               max_tokens=900, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
         data = _parse_json_obj(out)
         clusters, used, res = (data or {}).get("clusters") or [], set(), []
         for c in clusters:
@@ -4033,7 +4041,7 @@ def _name_clusters_ai(groups, use_llm=True):
     try:
         # reasoning OFF: naming clusters from their own member labels is a labeling task, not a reasoning one.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
-                               max_tokens=400, reasoning_effort="none", seed=7)
+                               max_tokens=400, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
         d = _parse_json_obj(out)
         names = (d or {}).get("names") or {}
         if isinstance(names, dict) and names:
@@ -4698,6 +4706,51 @@ def _ensure_aichat_inv_cache():
         raise
     except Exception:
         pass
+
+
+def _store_inv_result(message_id, query, result):
+    """Write/replace an investigation's FULL structured result into aichat_inv_cache so the chat
+    'Generate initiative' button can MAP it directly — instead of RE-RUNNING the entire investigation
+    (the multi-minute stall). Keyed by BOTH the assistant message_id (exact fast-path) AND the
+    normalized query (the durable key the button's GET falls back to — the assistant message id is
+    re-keyed by the chat runtime after persistence, so query_norm is the reliable match). Idempotent
+    replace, workspace-scoped (arcade_command → active_db), TTL-pruned; best-effort, never raises into
+    the caller except an auth 401. Returns True on a real write.
+
+    THIS is what makes the fast path authoritative: the chat lane runs the investigation EPHEMERALLY
+    (persists no case file), so without a server-side stash here the result exists only transiently and
+    the button is forced to re-run. Writing it at investigation time makes the button's read always hit,
+    independent of the fragile browser round-trip route.ts otherwise depended on."""
+    if not isinstance(result, dict) or not result or not (result.get("answer") or "").strip():
+        return False
+    mid = (message_id or "").strip()[:120]
+    qn = _norm_inv_query(query)
+    if not mid and not qn:
+        return False
+    _ensure_aichat_inv_cache()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        # DELETE-then-INSERT (no unique index on this type → the project's UPSERT-emulation) on
+        # whichever keys are present, so a re-investigation of the same query replaces the old row.
+        if mid:
+            arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE message_id=:m", {"m": mid})
+        if qn:
+            arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE query_norm=:q", {"q": qn})
+        arcade_command(f"INSERT INTO {_AICHAT_INV_CACHE_TYPE} CONTENT :doc",
+                       {"doc": {"message_id": mid or ("q:" + qn[:110]), "query_norm": qn,
+                                "result": result, "created_at": now}})
+        ttl_days = int(os.environ.get("AICHAT_INV_CACHE_TTL_DAYS", "14"))
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=ttl_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        try:
+            arcade_command(f"DELETE FROM {_AICHAT_INV_CACHE_TYPE} WHERE created_at < :c", {"c": cutoff})
+        except Exception:
+            pass
+        return True
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("inv-result store failed:", e)
+        return False
 
 
 @app.post("/api/aichat/investigation-result")
@@ -6913,7 +6966,7 @@ def _generate_default_solutions(result, problem_statement, name):
         # 4k-token generation = the single slowest build step). The grounded `_template_solutions` fallback
         # keeps Decide populated on any miss, so this is speed with a graceful, not sharp, accuracy tradeoff.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": user}],
-                               max_tokens=1800, reasoning_effort="none", seed=11)
+                               max_tokens=1800, reasoning_effort="none", seed=11, timeout=_INIT_BUILD_LLM_TIMEOUT)
         sols = _normalize_solutions((_parse_json_obj(out) or {}).get("solutions"))
         return _stamp_grounded(sols) if sols else _template_solutions()
     except Exception as e:                                            # noqa: BLE001
@@ -17196,9 +17249,20 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             """Persist the assistant turn — callable from `finally` so a client disconnect
             mid-stream can no longer lose a finished answer (Phase 4). answer_ready is the
             fallback when `final` never arrived (e.g. killed during the viz stage)."""
-            if req.ephemeral:
-                return   # the aichat lane persists its own turns
             res = final_result if final_result is not None else answer_ready_result
+            if req.ephemeral:
+                # The chat (aichat) lane runs the investigation EPHEMERALLY — it persists its own chat
+                # turn but otherwise DROPS the structured result, which the 'Generate initiative' button
+                # needs. Stash it server-side (keyed by the normalized query) so the button reads it back
+                # instead of RE-RUNNING this whole investigation (the multi-minute stall). Best-effort;
+                # guarded by _saved so the multiple _persist_turn call sites don't re-write.
+                if res is not None and not _saved["done"]:
+                    try:
+                        _store_inv_result(None, req.query, res)
+                    except Exception as e:
+                        print("ephemeral inv-result stash failed:", e)
+                    _saved["done"] = True
+                return   # the aichat lane persists its own chat turns
             if res is None or _saved["done"]:
                 return
             answer = res.get("answer") or ""

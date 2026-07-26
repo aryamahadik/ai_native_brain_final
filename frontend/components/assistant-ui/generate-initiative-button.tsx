@@ -70,94 +70,17 @@ function isBuildDone(bs: unknown): bs is undefined | "ready" {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
-type InvestigateEvent = {
-  type?: string;
-  result?: Record<string, unknown>;
-  message?: string;
-};
+// NOTE: the old `runInvestigationForResult` (which re-issued a full `/api/investigate` run to recover
+// the structured result) has been REMOVED. The chat investigation now saves its full result
+// server-side (server.py `_store_inv_result`, called from `_persist_turn` even for ephemeral chat
+// runs), and `fetchCachedInvResult` below reads it back — so the button NEVER re-runs the multi-minute
+// investigation. See `handleClick`: a cache miss surfaces a "re-run in chat" message, not a silent rebuild.
 
-/** Reads the `/api/investigate` NDJSON-over-SSE stream (same wire format route.ts's
- *  `investigationResponse` already parses) and resolves the complete result payload. */
-async function runInvestigationForResult(
-  query: string,
-  threadId: string | undefined,
-  signal: AbortSignal,
-): Promise<Record<string, unknown> | null> {
-  const resp = await fetch(`${API_BASE}/api/investigate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query,
-      ephemeral: true, // never touch chat persistence — this call only needs the result
-      ...(threadId ? { thread_id: threadId } : {}),
-    }),
-    signal,
-  });
-  if (!resp.ok || !resp.body) {
-    let msg = `The investigation could not start (${resp.status}).`;
-    try {
-      const j = (await resp.json()) as { detail?: string; message?: string };
-      msg = j?.detail || j?.message || msg;
-    } catch {
-      /* body wasn't JSON — keep the status message */
-    }
-    throw new Error(msg);
-  }
-
-  const reader = resp.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  let result: Record<string, unknown> | null = null;
-  let errMsg = "";
-
-  outer: while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buf.indexOf("\n\n")) !== -1) {
-      const frame = buf.slice(0, idx);
-      buf = buf.slice(idx + 2);
-      for (const line of frame.split("\n")) {
-        if (!line.startsWith("data:")) continue;
-        let ev: InvestigateEvent;
-        try {
-          ev = JSON.parse(line.slice(5));
-        } catch {
-          continue;
-        }
-        if (ev.type === "answer_ready" || ev.type === "final") {
-          result = ev.result ?? result;
-          if (ev.type === "final") {
-            try {
-              await reader.cancel();
-            } catch {
-              /* ignore */
-            }
-            break outer;
-          }
-        } else if (ev.type === "error") {
-          errMsg = ev.message || "The investigation failed.";
-          try {
-            await reader.cancel();
-          } catch {
-            /* ignore */
-          }
-          break outer;
-        }
-      }
-    }
-  }
-
-  if (!result && errMsg) throw new Error(errMsg);
-  return result;
-}
-
-/** FAST PATH: the chat lane (route.ts) fire-and-forgets this investigation's full structured result to
- *  the backend, keyed by the assistant message id. Read it back so the button can MAP the already-
- *  computed investigation into an initiative instead of re-running the whole thing. Returns the result
- *  on a hit, or null on a miss (older thread from before this shipped, or the cache expired) — the
- *  caller then falls back to a re-run. Never throws. */
+/** Read back the investigation's full structured result that the chat run saved server-side (keyed by
+ *  the assistant message id, with a normalized-query fallback — server.py aichat_inv_cache). This is the
+ *  ONLY way the button gets its result now; it maps that directly into an initiative instead of
+ *  re-running the whole investigation. Returns the result on a hit, or null on a miss (an older message
+ *  from before results were saved, or an expired entry). Never throws. */
 async function fetchCachedInvResult(
   messageId: string | undefined,
   question: string,
@@ -378,13 +301,20 @@ export function GenerateInitiativeButton() {
     setStatus("invoking");
     setError(null);
     try {
-      // FAST PATH: the chat lane already cached this investigation's full result server-side (keyed by
-      // this assistant message id) — map it directly, no re-run. Fall back to re-running ONLY on a
-      // cache miss (an older pre-cache thread, or an expired entry), so behaviour never regresses.
-      const result =
-        (await fetchCachedInvResult(messageId, question, controller.signal)) ??
-        (await runInvestigationForResult(question, remoteId, controller.signal));
-      if (!result) throw new Error("The investigation didn't return a usable result.");
+      // The chat investigation already ran and SAVED its full result server-side (keyed by the
+      // question). Read that and map it directly — we NEVER re-run the investigation (the cold
+      // ~10-min agentic re-run this button used to do is gone). On a miss (an OLDER message from
+      // before results were saved), tell the user to re-run the investigation in chat instead of
+      // silently launching a multi-minute rebuild.
+      const result = await fetchCachedInvResult(messageId, question, controller.signal);
+      if (!result) {
+        setStatus("error");
+        setError(
+          "This investigation's data wasn't saved (it's an older run). Re-run the investigation in " +
+            "chat, then click Generate again — new runs are saved instantly, so Generate is immediate.",
+        );
+        return;
+      }
       if (controller.signal.aborted) return;
       setStatus("creating");
       const created = await createInitiative({ result, thread_id: remoteId, message_id: messageId });
@@ -419,7 +349,7 @@ export function GenerateInitiativeButton() {
   if (status === "invoking" || status === "creating") {
     return (
       <TooltipIconButton
-        tooltip="Generating the initiative — re-running this investigation for fresh data, this can take a minute…"
+        tooltip="Generating the initiative from this investigation's saved data…"
         disabled
       >
         <Loader2Icon className="animate-spin" />
