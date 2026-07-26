@@ -30,6 +30,7 @@ function AutoText({ value, onChange, single, ...rest }) {
 export default function BuildWizard({ iid, solution, onCreated }) {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);   // SYNC guard — `busy` state lags a render, so a fast 2nd click double-created the whole task set
   const [err, setErr] = useState('');
 
   useEffect(() => {
@@ -46,25 +47,29 @@ export default function BuildWizard({ iid, solution, onCreated }) {
   const add = () => setRows((rs) => [...rs, { _k: `n${Date.now()}`, title: '', flow: 'tech', dev_hours: 8, rationale: '', description: '' }]);
 
   const create = async () => {
+    // SYNC guard FIRST — the FIRST click latches; any 2nd/3rd click before React re-renders is a no-op.
+    // This is what stops the whole task set being created TWICE (the T1-T6 duplicate).
+    if (busy || busyRef.current) return;
     const clean = (rows || []).filter((r) => (r.title || '').trim());
     if (!clean.length) { toast('Add at least one task.'); return; }
-    const hasTech = clean.some((r) => r.flow === 'tech');
-    if (hasTech) {
-      try {
-        const ready = await api.codebaseReadiness();
-        if (!ready?.repo) {
-          toast('Choose the GitHub repository in Settings → Codebase before creating technical tasks.', { type: 'error' });
-          window.dispatchEvent(new CustomEvent('atmos-open-settings', { detail: { category: 'codebase' } }));
-          return;
-        }
-      } catch (e) {
-        toast(e.message || 'You do not have access to the workspace codebase.', { type: 'error' });
-        return;
-      }
-    }
+    busyRef.current = true;
     setBusy(true);
-    try { const r = await api.createTasks(iid, clean); onCreated(r.tasks || []); }
-    catch (e) { toast(e.message); } finally { setBusy(false); }
+    try {
+      // Codebase is OPTIONAL now (a tech task creates fine without a repo — analysis just won't run).
+      // So this is a soft, non-blocking heads-up, never a hard stop.
+      if (clean.some((r) => r.flow === 'tech')) {
+        try {
+          const ready = await api.codebaseReadiness();
+          if (!ready?.repo) toast('No codebase connected — technical tasks are created without code analysis.', { type: 'warn' });
+        } catch { /* non-blocking */ }
+      }
+      const r = await api.createTasks(iid, clean);
+      onCreated(r.tasks || []);   // navigates/reloads → this component unmounts, so no busy-reset needed on success
+    } catch (e) {
+      toast(e.message);
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
 
   if (err) return (

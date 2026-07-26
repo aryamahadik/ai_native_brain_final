@@ -265,7 +265,10 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
         }
         toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'That move isn’t allowed.');
       }
-      onChanged();
+      // pass the FRESH task up so the board + this drawer reflect the new stage INSTANTLY (the stage was
+      // persisted on the backend but only showed after the next full refetch — the "stage doesn't change
+      // until I edit the due date" bug). On a rejected move r.task is the unchanged task, which is correct.
+      onChanged(false, r && r.task);
     } catch (e) { toast(e.message); }
   };
 

@@ -792,12 +792,22 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
   const committedSel = (data?.selected_ids || []).join(',');
   useEffect(() => { setPickIds(new Set((data?.selected_ids || []))); /* eslint-disable-next-line */ }, [committedSel, iid]);
   const pickSet = pickIds || new Set();
-  const togglePick = (sol) => {
-    setPickIds((prev) => {
-      const next = new Set(prev || (data?.selected_ids || []));
-      if (next.has(sol.id)) next.delete(sol.id); else next.add(sol.id);
-      return next;
-    });
+  // PERSIST ON TOGGLE — the selection is committed to the server the moment a box is ticked (select-set
+  // is non-destructive, so this never wipes Act). This is what makes the selection DURABLE: it survives a
+  // reload / navigating away to Act and back (fixes "the selected solution is gone"), and it means the
+  // WHOLE selected set is what moves to Act (fixes "only one solution goes / one task"). Optimistic first.
+  const togglePick = async (sol) => {
+    const cards = data?.solutions || [];
+    const next = new Set(pickSet);
+    if (next.has(sol.id)) next.delete(sol.id); else next.add(sol.id);
+    const ids = cards.filter((s) => next.has(s.id)).map((s) => s.id);   // card order → primary first
+    setPickIds(new Set(ids));   // optimistic — the checkbox flips instantly
+    try {
+      const res = await selectSolutionSet(iid, ids);
+      // adopt the server envelope so data.selected_ids matches (the sync effect then stays a no-op),
+      // and onInitiativeUpdated bubbles the fresh current-solution to the shell (Overview/table).
+      if (mounted.current && res && res.ok) { setData(res); onInitiativeUpdated?.(await getInitiative(iid)); }
+    } catch { /* keep the optimistic pick; a later reload reconciles */ }
   };
 
   // Commit the staged selection → move the WHOLE set into Act (each solution becomes its own task

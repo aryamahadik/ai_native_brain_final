@@ -80,6 +80,7 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
   // Report the open task UP so the shell keeps /initiative/:id/act/:taskId in the URL (inbound = selectedTaskId).
   useEffect(() => { onOpenTaskChange?.(open); }, [open, onOpenTaskChange]);
   const [create, setCreate] = useState(null);    // null | 'task' | 'bug' — the CreateTaskModal
+  const [shipping, setShipping] = useState(false);   // Ship it → 'Shipping…' busy state
   const mounted = useRef(true);
   const openedTaskRef = useRef(null);            // deep-link: open a specific task's drawer once (My tasks → Act)
 
@@ -236,28 +237,40 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   // ── handlers ────────────────────────────────────────────────────────────────
   const launch = async () => {
+    if (shipping) return;
+    setShipping(true);
     try {
       const r = await api.launchAct(iid);
-      if (!r.ok) { toast(`Finish all tasks first (${r.open_tasks} open · ${r.open_bugs} bugs).`); return; }
+      if (!r.ok) { toast(`Finish all tasks first (${r.open_tasks} open · ${r.open_bugs} bugs).`); setShipping(false); return; }
       toast('Shipped — moved to Measure.');
+      // advance the shared initiative (stage → measure) so the phase nav + table update immediately,
+      // then reload the cockpit. onInitiativeUpdated bubbles the fresh stage to the whole shell.
       try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* */ }
       load();
     } catch (e) { toast(e.message); }
+    finally { if (mounted.current) setShipping(false); }
   };
   // `force` = the board asked for a DIRECT move (dropping on Done) — the server skips the legality
   // check but keeps its real guards (open child bug, cancel). No confirmation dialog either way.
   const transition = async (tid, to, force = false) => {
+    // OPTIMISTIC — move the card to the target column INSTANTLY so a drag-drop lands immediately instead
+    // of snapping back and waiting for the refetch (the "drag-drop / stage change is delayed" bug).
+    if (mounted.current) setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === tid ? { ...x, status: to } : x)) } : c));
     try {
       const r = await api.transitionTask(tid, to, force);
-      if (!r.ok) toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed');
-      else {
+      if (!r.ok) {
+        toast((r.events || []).map((e) => e.reason).filter(Boolean)[0] || 'Move not allowed');
+        load();   // rejected → reload the truth (reverts the optimistic move)
+      } else {
+        // reconcile with the server's authoritative task (status + any derived fields)
+        if (r.task && mounted.current) setCock((c) => (c ? { ...c, tasks: (c.tasks || []).map((x) => (x.id === tid ? r.task : x)) } : c));
         // A final closed task can advance Act → Measure on the server. Refresh the shared initiative
         // immediately so the header/sidebar/table phase bars do not wait for a navigation round-trip.
         try { const it = await updateInitiative(iid, {}); onInitiativeUpdated && onInitiativeUpdated(it); } catch { /* best effort */ }
+        load();
       }
-      load();
     }
-    catch (e) { toast(e.message); }
+    catch (e) { toast(e.message); load(); }
   };
   // "New task" / "New bug" open the reference CreateTaskModal (Task/Bug picker + full form).
   const newTask = (kind) => setCreate(kind === 'bug' ? 'bug' : 'task');
@@ -393,9 +406,9 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
                 <Button size="sm" variant="ghost" onClick={() => newTask('task')}>
                   <Icon name="plus" size={13} />New task
                 </Button>
-                <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip} onClick={launch}
+                <Button size="sm" variant={canShip ? 'accent' : 'primary'} disabled={!canShip || shipping} onClick={launch}
                   title={canShip ? 'Ship this initiative' : 'Finish all tasks first'}>
-                  <Icon name="rocket" size={13} />Ship it
+                  <Icon name={shipping ? 'refresh' : 'rocket'} size={13} className={shipping ? 'spin' : undefined} />{shipping ? 'Shipping…' : 'Ship it'}
                 </Button>
               </>
             )}

@@ -565,6 +565,59 @@ def _derive_one(spec, query, partial, menu, window, integrations, key, kg_sig, *
 
 
 # ── entry point (single metric — UNCHANGED behavior/contract) ─────────────────────────
+def _volume_fallback_metric(query, partial, event_scan, measure_window, key, kg_sig):
+    """GROUNDED last-resort North-Star when there is NO business-event funnel (a ticket/complaint/document
+    problem, e.g. 'membership backlash'): a COUNT of the records the problem is about (lower is better —
+    fewer complaints/incidents = improving). Uses evidence_tools.count over the investigation's frame
+    (integrations + a problem keyword), so it's a real receipt-backed number, and it's ALWAYS available so
+    the PM gets a trackable metric even without conversion telemetry. Honest — labeled a VOLUME proxy, never
+    presented as a conversion rate. Returns a metric object (via _assemble) or None."""
+    frame = (partial or {}).get("evidence_frame") or {}
+    integs = [x for x in (frame.get("integrations") or []) if x][:6]
+    if not integs:
+        bio = (event_scan or {}).get("by_integration_outcome") or []
+        integs = [m.get("integration") for m in bio if isinstance(m, dict) and m.get("integration")][:6]
+    if not integs:
+        return None
+    window = measure_window or frame.get("window") or {}
+    kw = _theme_keywords(query, partial, cap=1)
+    filters = {"integrations": integs}
+    filters.update(_window_filters(window) or {})
+    if kw:
+        filters["text"] = kw[0]
+    try:
+        c = et.count(filters) or {}
+    except Exception as e:                                     # noqa: BLE001
+        print("[metric] volume fallback count failed:", str(e)[:120])
+        return None
+    n = c.get("count")
+    if not isinstance(n, int) or n <= 0:
+        return None
+    lead = integs[0]
+    ev_label = (kw[0] if kw else "record")
+    name = (f"{kw[0].title()} record volume" if kw else "Related-record volume")
+    spec = {
+        "metric_name": name, "type": "count", "direction": "lower_better",
+        "definition": (f"Count of records tied to this problem across {', '.join(integs)}"
+                       + (f" matching '{kw[0]}'" if kw else "") + ". Lower is better — the goal is to reduce them."),
+        "derivation_reasoning": ("No business-event funnel was available (this problem is evidenced by "
+                                 "records/tickets, not conversion telemetry), so the North-Star tracks the "
+                                 "VOLUME of related records — a grounded proxy the PM watches shrink."),
+        "numerator": {"integration": lead, "events": [ev_label]}, "denominator": None,
+        "_source": "volume_fallback",
+    }
+    computed = {
+        "numerator": {"integration": lead, "dim": "record", "count": n, "events": [ev_label],
+                      "rows": [], "capped": bool(c.get("capped")),
+                      "recipe": c.get("recipe") or {"integrations": integs, "method": "count",
+                                                    "text": (kw[0] if kw else None)}},
+        "denominator": None, "value": n,
+    }
+    suit = _suitability(spec, computed, window)
+    return _assemble(spec, computed, window, [{"integration": i} for i in integs], suit, key, kg_sig,
+                     role="northstar", slot_id="main")
+
+
 def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
                            measure_window=None, measured_receipts=None):
     """Derive ONE grounded North-Star tracking metric for the diagnosed problem, computed at
@@ -576,7 +629,11 @@ def derive_tracking_metric(kg, query, partial, event_scan, *, cache_sig="",
     # metric created before the contract existed could be replayed for the same query.
     integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
     if not menu:
-        return None
+        # NO business-event funnel → fall back to a grounded VOLUME-of-related-records metric so the PM
+        # always gets a trackable North-Star (a ticket/complaint problem is still measurable by count).
+        _rc = (partial or {}).get("root_cause") or ""
+        return _volume_fallback_metric(query, partial, event_scan, measure_window,
+                                       _cache_key(query, cache_sig, _rc), cache_sig)
     root_cause = (partial or {}).get("root_cause") or ""
     key = _cache_key(query, cache_sig, root_cause)
     if getattr(config, "METRIC_CACHE", True):
@@ -866,7 +923,12 @@ def derive_metric_set(kg, query, partial, event_scan, *, cache_sig="",
     # Same cache-safety invariant as the single-metric path.
     integrations, window, menu = _scope_and_menu(query, partial, event_scan, measure_window)
     if not menu:
-        return None
+        # NO business-event funnel → the grounded VOLUME-of-related-records fallback (lower is better), so
+        # a ticket/complaint problem still gets a trackable North-Star. Returned as a bare north-star (no
+        # supporting/external slots — those need the event menu the volume fallback doesn't have).
+        _rc0 = (partial or {}).get("root_cause") or ""
+        return _volume_fallback_metric(query, partial, event_scan, measure_window,
+                                       _cache_key(query, cache_sig, _rc0), cache_sig)
     root_cause = (partial or {}).get("root_cause") or ""
     n_supp = int(getattr(config, "METRIC_SUPPORTING_COUNT", 2))
     ext_src = str(getattr(config, "METRIC_EXTERNAL_SOURCE", "scrape"))
