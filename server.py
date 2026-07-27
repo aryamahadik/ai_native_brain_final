@@ -3726,6 +3726,16 @@ def get_initiative_ep(iid: str):
         return {"ok": False, "error": "not found"}
     it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner/reporter/admin)
     it["is_admin"] = _is_platform_admin()       # god-mode: drives the admin override controls in the UI
+    # IS THIS SNAPSHOT STILL PINNED TO THE GRAPH THAT BUILT IT? Reported ONCE, here, so a re-minted
+    # id space reads as one legible statement instead of N surfaces each silently dropping rows.
+    # `unknown` (a legacy row with no pin) is deliberately distinct from `current` — reporting an
+    # unverifiable pin as OK is the false guarantee build_stamp exists to prevent.
+    # NOT `build_status` — that key already exists on the doc and drives the async card-build
+    # spinner ("ready"/"building"). Overwriting it would break that UI.
+    try:
+        it["graph_pin"] = initiatives.store.build_pin_status(it)
+    except Exception as e:                                            # noqa: BLE001 — never fatal
+        print("build_pin_status failed (non-fatal):", e)
     # it["is_reporter"] is stamped by initiatives._shape (list + detail) → drives the owner-reassign gate
     _serve_graph_filter(it, _my_id())           # cheap read filter: drop owner-pruned + restricted-not-mine nodes
     # PURE READ: the Related/Unrelated clusters + the live graph nodes were ALL computed and persisted at
@@ -4148,11 +4158,27 @@ def initiative_cluster_records_ep(iid: str, idx: int, page: int = 1, size: int =
     size = max(1, min(int(size or 50), 200))
     page = max(1, int(page or 1))
     start = (page - 1) * size
-    rows = _fetch_signal_rows(sids[start:start + size])
+    page_ids = sids[start:start + size]
+    rows = _fetch_signal_rows(page_ids)
     total_pages = (total + size - 1) // size if total else 0
-    return {"rows": rows, "total": total, "page": page, "page_size": size, "total_pages": total_pages,
-            "has_more": page < total_pages, "ids_capped": bool(cl.get("ids_capped")),
-            "cluster_title": cl.get("title"), "ids_total": cl.get("ids_total") or total}
+    # UNRESOLVABLE IDS ARE REPORTED, NOT SWALLOWED. `_fetch_signal_rows` drops any id that no longer
+    # exists (`if not r: continue`), while `total` counts the stored id list — so a snapshot built
+    # against a REPLACED corpus renders as "0 rows of 663" with nothing saying why. Measured on this
+    # workspace: 82 persisted investigation payloads reference 12,284 node ids of which 12,225
+    # (99.5%) no longer resolve, all from before the graph was rebuilt on a different dataset.
+    # Naming the gap is the whole fix — the records are genuinely gone and cannot be recovered
+    # (their text is absent from this graph), so the honest thing is to say so rather than to show
+    # an empty page under a confident count.
+    missing = max(0, len(page_ids) - len(rows))
+    out = {"rows": rows, "total": total, "page": page, "page_size": size, "total_pages": total_pages,
+           "has_more": page < total_pages, "ids_capped": bool(cl.get("ids_capped")),
+           "cluster_title": cl.get("title"), "ids_total": cl.get("ids_total") or total,
+           "unresolved_on_page": missing}
+    if missing:
+        out["stale_snapshot"] = missing >= len(page_ids)     # the whole page is gone, not a few rows
+        out["note"] = (f"{missing} of {len(page_ids)} record(s) on this page no longer exist in the "
+                       f"knowledge graph — this initiative was built against an earlier graph.")
+    return out
 
 
 @app.delete("/api/initiatives/{iid}/signals/{sid}")

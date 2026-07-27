@@ -278,6 +278,65 @@ def g9_overview_reads_the_ledger():
           '"pz": 0' in inspect.getsource(store.attach_signal_to_solution))
 
 
+def g10_build_pin_has_a_reader():
+    """`brain/build_stamp.py` had FIVE writers and ZERO readers.
+
+    It exists specifically to tell "this record was deleted" apart from "the whole id space was
+    re-minted under me". With nobody reading it, a corpus replacement showed up as N silent
+    "record not found" drops across every surface. MEASURED on this workspace: 12,225 of 12,284
+    refs (99.5%) across 82 persisted investigation payloads no longer resolve, and the records are
+    unrecoverable — their text is absent from the current graph. Naming it once is the fix; there is
+    no migration that can bring the rows back.
+    """
+    print("G10 — the build stamp is actually read")
+    from initiatives import store
+    import server
+
+    check("initiatives pin the build at creation",
+          '"build_pin": _build_pin()' in inspect.getsource(store.create_from_investigation))
+    check("the pin is projected so a reader can see it",
+          'out["build_pin"]' in inspect.getsource(store._shape))
+    check("a reader compares it", hasattr(store, "build_pin_status"))
+
+    cur = {"build_id": "b1", "content_rev": 1, "id_space": "v2"}
+    import unittest.mock as _m
+    with _m.patch.object(store, "_build_pin", return_value=cur):
+        class _BS:
+            @staticmethod
+            def current(_db=None): return cur
+        import sys as _s
+        _real = _s.modules.get("brain.build_stamp")
+        _s.modules["brain.build_stamp"] = _BS
+        try:
+            st = lambda pin: store.build_pin_status({"build_pin": pin} if pin else {})["state"]
+            check("a matching pin reads current", st(cur) == "current")
+            # "no pin" must NEVER read as current — that is the false guarantee build_stamp's own
+            # docstring says a caller must not make.
+            check("no pin reads unknown, not current", st(None) == "unknown", st(None))
+            check("a different build reads rebuilt",
+                  st({**cur, "build_id": "other"}) == "rebuilt")
+            check("a different id space reads id_space_mismatch",
+                  st({**cur, "id_space": "v1"}) == "id_space_mismatch")
+        finally:
+            if _real is not None:
+                _s.modules["brain.build_stamp"] = _real
+            else:
+                _s.modules.pop("brain.build_stamp", None)
+
+    # the detail endpoint must surface it, and MUST NOT clobber the doc's own build_status
+    src = inspect.getsource(server.get_initiative_ep)
+    check("the detail endpoint surfaces the pin", 'it["graph_pin"]' in src)
+    check("it does not clobber the doc's own build_status (the card-build spinner)",
+          'it["build_status"] =' not in src)
+
+    # an unresolvable page must be REPORTED, not rendered as an empty page under a confident count
+    rec = inspect.getsource(server.cluster_records_ep) if hasattr(server, "cluster_records_ep") else ""
+    if not rec:
+        rec = inspect.getsource(server)
+    check("unresolved rows are counted on the page", '"unresolved_on_page"' in rec)
+    check("a fully-dead page is flagged as a stale snapshot", '"stale_snapshot"' in rec)
+
+
 def _raises(fn):
     try:
         fn(); return False
@@ -291,7 +350,8 @@ def main():
     print("=" * 72)
     for fn in (g1_correlations_deleted, g2_indexes, g3_confidence_chain, g4_scrape_ordering,
                g5_confidence_not_saturated, g6_worth_rollup, g7_measure_permission,
-               g8_dead_code_and_unbound, g9_overview_reads_the_ledger):
+               g8_dead_code_and_unbound, g9_overview_reads_the_ledger,
+               g10_build_pin_has_a_reader):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001

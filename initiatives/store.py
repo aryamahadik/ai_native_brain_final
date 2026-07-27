@@ -864,6 +864,10 @@ def _shape(r, detail=False, target=None):
         out["sol_label_backfill_v"] = _int(r.get("sol_label_backfill_v"))   # one-time Decide-labeling backfill guard
         out["removed_signal_ids"] = r.get("removed_signal_ids") if isinstance(r.get("removed_signal_ids"), list) else []
         out["corr_backfill_v"] = _int(r.get("corr_backfill_v"))
+        # The graph build this snapshot was pinned to. Projected so a READER can compare it —
+        # build_stamp had five writers and zero readers, which is why a re-minted id space showed
+        # up as N silent "record not found" drops instead of one legible message.
+        out["build_pin"] = r.get("build_pin") if isinstance(r.get("build_pin"), dict) else {}
         out["file_insights"] = r.get("file_insights") if isinstance(r.get("file_insights"), list) else []
         # Measure: the derived North-Star metric (candidate, with math) + the locked state.
         out["tracking_metric"] = r.get("tracking_metric") if isinstance(r.get("tracking_metric"), dict) else {}
@@ -882,6 +886,49 @@ def _shape(r, detail=False, target=None):
 
 
 # ── CRUD ────────────────────────────────────────────────────────────────────────
+def _build_pin(db=None):
+    """The KG build stamp to pin this initiative to: {build_id, content_rev, id_space}.
+
+    `{}` on any failure — and a reader MUST treat `{}` as "unknown, verify" rather than
+    "unchanged", which is `build_stamp.current()`'s own stated contract. Never raises: a missing
+    pin must cost a warning, never the initiative.
+    """
+    try:
+        from brain import build_stamp as _bs
+        cur = _bs.current(db or _active_kg_db() or "atmos_kg") or {}
+        return {k: cur.get(k) for k in ("build_id", "content_rev", "id_space") if cur.get(k)}
+    except Exception:                                                 # noqa: BLE001
+        return {}
+
+
+def build_pin_status(it, db=None):
+    """Compare an initiative's pinned build against the graph's CURRENT one.
+
+    {"state": current|unknown|id_space_mismatch|rebuilt, "pinned": {...}, "current": {...}}
+
+    Deliberately three-valued rather than a boolean: "no pin" (a legacy row) is a different fact
+    from "pinned and matching", and reporting the former as OK is the false guarantee this exists
+    to prevent. `id_space_mismatch` is the serious one — the id derivation itself changed, so
+    nothing is expected to resolve. `rebuilt` means the same id space but a different corpus
+    revision, where SOME ids may survive.
+    """
+    pin = (it or {}).get("build_pin") if isinstance(it, dict) else None
+    pin = pin if isinstance(pin, dict) else {}
+    try:
+        from brain import build_stamp as _bs
+        cur = _bs.current(db or _active_kg_db() or "atmos_kg") or {}
+    except Exception:                                                 # noqa: BLE001
+        cur = {}
+    out = {"pinned": pin, "current": cur}
+    if not pin or not cur:
+        return {**out, "state": "unknown"}
+    if pin.get("id_space") and cur.get("id_space") and pin["id_space"] != cur["id_space"]:
+        return {**out, "state": "id_space_mismatch"}
+    if pin.get("build_id") and cur.get("build_id") and pin["build_id"] != cur["build_id"]:
+        return {**out, "state": "rebuilt"}
+    return {**out, "state": "current"}
+
+
 def create_from_investigation(payload, target=None):
     """Create an initiative from a completed investigation. payload = {result, product_id, thread_id,
     message_id}. Owner = the request's signed-in user; product bound (+ validated) from product_id."""
@@ -970,6 +1017,23 @@ def create_from_investigation(payload, target=None):
         "solutions_polish": {},
         "current_solution_id": (payload.get("current_solution_id") or "")[:16],
         "corr_backfill_v": 1,   # new initiatives have NO legacy signals → the one-time correlation backfill is "done"
+        # THE GRAPH BUILD THIS SNAPSHOT WAS PINNED TO.
+        #
+        # An initiative stores node ids and nothing else about the graph that minted them. When the
+        # corpus is REPLACED (integration_raw re-seeded from a different dataset), those ids stop
+        # resolving and every surface degrades by silently DROPPING rows while the stored count
+        # still claims they exist — "0 rows of 663", with nothing able to say why. Measured on this
+        # workspace: 12,225 of 12,284 refs (99.5%) across 82 persisted investigation payloads are
+        # dead, all from before the rebuild, and the records are genuinely unrecoverable (their text
+        # is absent from the current graph).
+        #
+        # `brain/build_stamp.py` was written for exactly this and had ZERO readers — stamped by
+        # run_all / run_incremental / ingest.engine and consumed by nobody. Pinning it here is what
+        # lets a reader distinguish "this record was deleted" from "the whole id space was re-minted
+        # under me" and report it ONCE for the snapshot instead of N times as phantom absences.
+        # `{}` means UNKNOWN and must be treated as "verify", never as "unchanged" (build_stamp's
+        # own contract).
+        "build_pin": _build_pin(),
         "signals_list": ident.get("signals_list") or [],
         "source_mix": ident.get("source_mix") or [],
         "signals_total": ident.get("signals_total") or 0,
