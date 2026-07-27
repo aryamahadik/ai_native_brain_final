@@ -9,6 +9,7 @@ range/derived predicates fall back to a CAPPED Python residual whose row count i
 in the receipt (no silent truncation).
 """
 import json
+import os
 import re
 from collections import Counter
 from datetime import datetime, timezone
@@ -100,11 +101,122 @@ def _corpus_sig():
     return "|".join(f"{r['integration']}:{r['c']}" for r in sorted(rows, key=lambda r: str(r["integration"])))
 
 
+# ── FieldIndex persistence ───────────────────────────────────────────────────────────
+# WHY: building the index costs one unindexed `WHERE integration=:i AND stream=:s` scan PER
+# (integration, stream) pair — MEASURED 84-233s over 77 pairs on the live atmos_kg, of which
+# ~96% is those per-pair sampling queries (signal_clean has no index on integration/stream,
+# and by project rule §0h it must not get one). It was memoised ONLY in `_index_cache`, a
+# module global, so every FRESH PROCESS paid the whole thing again — and the investigation
+# runs in a subprocess, so it paid it on every single run. It blocks describe_data,
+# count_events/breakdown, classify_events and therefore the tracking metric.
+#
+# The fix is the pattern this codebase already uses twice: persist the built artifact to
+# ~/.cache/atmos_kg/, keyed by a signature that changes when the inputs change, and reload it.
+#   · brain/read/agentic/kgstore.py  — HNSW index + meta.json under ann/<db>/, keyed by sig
+#   · brain/embed_cache.py           — model outputs in SQLite, keyed by (model, prompt, dim, text)
+#
+# THE KEY IS THE WHOLE CORRECTNESS ARGUMENT:
+#   · <db>   — the directory is named for the RESOLVED database, read at call time exactly as
+#              arcade._post does (`db or config.ARCADE_DB`). evidence_tools uses the bare
+#              `arcade.query`, i.e. the process-global BRAIN_DB, and per-workspace isolation
+#              (§0x) is carried ENTIRELY by that db name. Two workspaces must never share a
+#              file. The db is ALSO stored inside the doc and re-checked on load, so even a
+#              hand-moved/symlinked file cannot cross tenants.
+#   · sig    — `_corpus_sig()`, the same per-integration row-count fingerprint the in-memory
+#              cache already keys on, so NEW DATA INVALIDATES the file (identical staleness
+#              semantics to today's behaviour, just durable).
+#   · sample_n / flatten_depth — both change what the index CONTAINS, so a knob change must
+#              MISS rather than silently return an index built under different settings (the
+#              lesson embed_cache spells out for model/prompt/dim).
+#   · schema — bump _FI_SCHEMA to invalidate every file at once (mirrors kgstore.ANN_SCHEMA).
+#
+# On-disk format: JSON with the index's tuple keys (integration, stream) encoded EXPLICITLY as
+# a list of {integration, stream, value} entries — a JSON object cannot hold a tuple key, and
+# str()-ing it would be a lossy, ambiguous round-trip. List order preserves the dict's
+# insertion order, so the reloaded index compares equal key-for-key, value-for-value.
+_FI_SCHEMA = 1
+
+
+def _fi_cache_dir():
+    """~/.cache/atmos_kg/fieldindex/<db>/ — same sanitisation as kgstore._cache_dir."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(config.ARCADE_DB or "atmos_kg"))[:80]
+    p = os.path.join(os.path.expanduser(config.EVIDENCE_INDEX_CACHE_DIR), safe)
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+def _fi_cache_key(sig):
+    """Everything that changes the index's CONTENT. A mismatch rebuilds; it never returns stale."""
+    return "|".join((f"v{_FI_SCHEMA}", f"n{int(config.EVIDENCE_INDEX_SAMPLE_N)}",
+                     f"d{int(_FLATTEN_MAX_DEPTH)}", "sig:" + str(sig)))
+
+
+def _fi_load(sig):
+    """Reload the persisted index, or None. Absent/corrupt/stale/foreign → None (rebuild)."""
+    if not getattr(config, "EVIDENCE_INDEX_CACHE", True):
+        return None
+    try:
+        path = os.path.join(_fi_cache_dir(), "index.json")
+        if not os.path.exists(path):
+            return None
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        # Both guards must hold: the content key AND the database this file was built from.
+        if doc.get("key") != _fi_cache_key(sig) or doc.get("db") != str(config.ARCADE_DB):
+            return None
+        out = {}
+        for e in doc.get("entries") or []:
+            out[(e["integration"], e["stream"])] = e["value"]
+        return out or None          # empty → rebuild, matching the in-memory truthiness check
+    except Exception as e:
+        print(f"[evidence_tools] field-index cache unreadable ({type(e).__name__}: {e}) — rebuilding",
+              flush=True)
+        return None
+
+
+def _fi_save(sig, idx):
+    """Persist the built index. Best-effort — a cache write must never break a caller."""
+    if not getattr(config, "EVIDENCE_INDEX_CACHE", True) or not idx:
+        return
+    tmp = None
+    try:
+        path = os.path.join(_fi_cache_dir(), "index.json")
+        doc = {"key": _fi_cache_key(sig), "db": str(config.ARCADE_DB), "sig": sig,
+               "schema": _FI_SCHEMA, "sample_n": int(config.EVIDENCE_INDEX_SAMPLE_N),
+               "flatten_depth": int(_FLATTEN_MAX_DEPTH), "pairs": len(idx),
+               "built_at": datetime.now(timezone.utc).isoformat(),
+               "entries": [{"integration": i, "stream": s, "value": v} for (i, s), v in idx.items()]}
+        # Atomic: a concurrent reader (kg_worker + investigation subprocess run side by side)
+        # must never observe a half-written file. No `default=` on the dump — a value that is
+        # not JSON-native must FAIL the write, not be silently coerced into a lossy round-trip.
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"[evidence_tools] field-index cache write failed ({type(e).__name__}: {e})", flush=True)
+        try:
+            if tmp:
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
 def field_index(force=False):
-    """{(integration, stream): {dim: [keys...], 'keys': {key: [sample values]}}} — cached."""
+    """{(integration, stream): {dim: [keys...], 'keys': {key: [sample values]}}} — cached.
+
+    Three tiers, cheapest first: the in-process memo, the on-disk cache for this database
+    (see the note above), then the full DB build. `force=True` bypasses both caches and
+    refreshes them.
+    """
     sig = _corpus_sig()
     if not force and _index_cache["sig"] == sig and _index_cache["idx"]:
         return _index_cache["idx"]
+    if not force:
+        disk = _fi_load(sig)
+        if disk:
+            _index_cache.update(sig=sig, idx=disk)
+            return disk
     idx = {}
     pairs = arcade.query("SELECT integration, stream, count(*) as c FROM signal_clean GROUP BY integration, stream")
     for p in sorted(pairs, key=lambda r: (str(r["integration"]), str(r["stream"]))):
@@ -128,6 +240,7 @@ def field_index(force=False):
         dims["time"] = [k for k in keys if _TS_KEY.search(k) and any(_to_ts(v) for v in keys[k])]
         idx[(integ, stream)] = {**dims, "keys": keys, "row_count": p.get("c")}
     _index_cache.update(sig=sig, idx=idx)
+    _fi_save(sig, idx)
     return idx
 
 

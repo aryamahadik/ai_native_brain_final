@@ -25,6 +25,12 @@ const STALE_RX =
   /ChunkLoadError|Loading chunk|Loading CSS chunk|Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
 
 const RELOAD_GUARD = '__atmos_chunk_reload';
+// A reload is only allowed to help if the LAST one was long enough ago to have loaded a new build.
+// The guard is a TIMESTAMP, not a flag: AppShell clears the flag on every successful boot, so a
+// chunk error thrown by a LAZY import (which happens well after the shell mounts — the exact case
+// this recovery exists for) would find a cleared flag every time and reload forever. Storing when
+// we last reloaded makes the loop impossible regardless of what clears it.
+const RELOAD_COOLDOWN_MS = 60_000;
 
 export default function AppError({ error, reset }) {
   useEffect(() => {
@@ -33,8 +39,9 @@ export default function AppError({ error, reset }) {
     const stale = STALE_RX.test(`${error?.name || ''} ${error?.message || ''}`);
     if (!stale) return;
     try {
-      if (sessionStorage.getItem(RELOAD_GUARD)) return;   // already tried — don't loop
-      sessionStorage.setItem(RELOAD_GUARD, '1');
+      const last = Number(sessionStorage.getItem(RELOAD_GUARD) || 0);
+      if (Date.now() - last < RELOAD_COOLDOWN_MS) return;   // already tried recently — don't loop
+      sessionStorage.setItem(RELOAD_GUARD, String(Date.now()));
       location.reload();
     } catch {
       /* storage blocked (private mode / cookie policy) → fall through to the manual button */

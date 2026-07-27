@@ -46,7 +46,6 @@ import {
 import SectionFilter from "@/components/common/SectionFilter";
 import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
-import ExternalSignals from "./ExternalSignals";
 import { confirmDialog, toast } from "@/lib/notify";
 import { clearShellNav, setShellNav } from "@/lib/shellNav";
 import ForceGraph2D from "@/lib/forceGraphDynamic";
@@ -3450,10 +3449,12 @@ function OverviewTab({ data, onGoToTab }) {
       {/* ── Metric SET strip: north-star + supporting + external (derived during investigation) ── */}
       <MetricStrip metrics={initiativeMetrics(data)} />
 
-      {/* ── External web signal — "what people are saying online" (renders only when the
-             investigation folded in scraped external data). Full-width, above the grid, so the
-             PM sees the whole product picture: internal telemetry + external voice. ── */}
-      <ExternalSignals data={data.external_signals} />
+      {/* The separate "What people are saying online" panel was REMOVED here (2026-07-26).
+          Scraped web pages are ordinary `signal_clean` rows in the same KG as every other signal,
+          so a parallel panel showed the same substrate twice — and that copy was never clustered,
+          never counted in the source mix, and never validated. Those signals now join the unified
+          set in Identify → Signal clusters (initiatives/store.py `_identify_fields`), where they
+          cluster and get validated alongside Slack/GitHub/Sentry/… like anything else. */}
 
       {/* ── Main grid ── */}
       <div className="iv-ov-grid">

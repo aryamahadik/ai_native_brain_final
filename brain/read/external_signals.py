@@ -44,6 +44,11 @@ _FILTER = {"integrations": ["web_scrape"]}
 # A scrape produces at most a few hundred usable items; this is a safety bound, not a sample.
 _MAX_ROWS = 4000
 
+# How much of the scraped corpus must actually mention the question before it counts as being ABOUT
+# it. A share, not a single hit — see `is_relevant`.
+_REL_MIN_SHARE = float(os.environ.get("READ_EXTERNAL_MIN_SHARE", "0.15"))
+_REL_MIN_ROWS = int(os.environ.get("READ_EXTERNAL_MIN_ROWS", "3"))
+
 # scraped items carry an item-level sentiment from the extractor; normalize the vocab
 _NEG = {"negative", "neg", "bad", "critical", "angry", "frustrated", "1", "2"}
 _POS = {"positive", "pos", "good", "happy", "praise", "5", "4"}
@@ -206,16 +211,41 @@ def _fetch_rows(scrape_id=None):
 
 
 def _relevance_terms(query, focus_terms):
-    """The query's own content words, longest-first — the strongest ones are the most specific."""
+    """The terms that decide whether a scraped corpus is about this question.
+
+    THE QUERY'S OWN WORDS COME FIRST and are never crowded out. An earlier version pooled the query
+    with the hypothesis STATEMENTS and kept the 6 longest words overall — so a hypothesis full of
+    long jargon ("PromoValidationError", "checkout-service") pushed the actual subject ("checkout",
+    "refund") out of the list entirely, and the gate then tested for words the PM never said.
+    Hypothesis terms are still used, but only to FILL the remaining slots."""
+    def _words(src):
+        return [w for w in re.findall(r"[a-z][a-z0-9\-]{4,}", str(src).lower()) if w not in _STOP]
+
     seen, terms = set(), []
-    for src in [query] + list(focus_terms or []):
-        for w in re.findall(r"[a-z][a-z0-9\-]{4,}", str(src).lower()):
-            if w in _STOP or w in seen:
-                continue
+    for w in _words(query):                       # the question itself — in its own order
+        if w not in seen:
             seen.add(w)
             terms.append(w)
-    terms.sort(key=len, reverse=True)
-    return terms[:6]
+    extra = []
+    for src in (focus_terms or []):               # hypotheses fill what's left, longest-first
+        for w in _words(src):
+            if w not in seen:
+                seen.add(w)
+                extra.append(w)
+    extra.sort(key=len, reverse=True)
+    # Match on a crude STEM, not the literal token: the PM types "why are CHECKOUTS dropping" while
+    # the scraped text says "checkout". Substring containment is directional — "checkout" is found
+    # inside "checkouts" but not the reverse — so without this a correctly-scoped corpus was judged
+    # off-topic on nothing but a plural. Trailing "s"/"es" only; nothing here needs real stemming.
+    out = []
+    for t in (terms + extra)[:8]:
+        if len(t) > 5 and t.endswith("es"):
+            out.append(t[:-2])
+        elif len(t) > 4 and t.endswith("s"):
+            out.append(t[:-1])
+        else:
+            out.append(t)
+    return out
 
 
 def is_relevant(query, focus_terms=None, scrape_id=None):
@@ -226,21 +256,35 @@ def is_relevant(query, focus_terms=None, scrape_id=None):
     would be worse than not reading them at all: `summary_line` goes verbatim into the R10 prompt,
     so irrelevant chatter becomes something the cited answer can reach for.
 
-    So the corpus has to earn its place: at least one of the query's own content words must appear
-    in a scraped row. Runs over the SAME already-fetched rows the scan uses, so the gate costs
-    nothing beyond the one read. Fails OPEN (returns True) only when there are no usable terms to
-    test with — never on an empty corpus, where there is nothing to be relevant about."""
+    Kept as the yes/no form of `relevant_rows` — see there for the rule and why it is a ROW filter
+    rather than a corpus-level pass/fail."""
+    return bool(relevant_rows(_fetch_rows(scrape_id), query, focus_terms))
+
+
+def relevant_rows(rows, query, focus_terms=None):
+    """The subset of a scraped corpus that is actually ABOUT this question.
+
+    ROW-LEVEL, not corpus-level, and that distinction is the whole fix. A crawl of Shopify
+    marketing pages contains "checkout", "conversion" and "customers", so ANY corpus-level rule
+    that admits the corpus then admits ALL of it — which is how **434 mentions of e-commerce
+    marketing copy** ended up presented as external evidence for a payments investigation. Filtering
+    rows means a mixed crawl contributes exactly the rows that mention the subject and nothing else:
+    the counts, sources, themes and quotes are all drawn from those rows, so the number the PM reads
+    is the number of genuinely relevant mentions.
+
+    A handful of matches is required (`_REL_MIN_ROWS`) so one incidental word can't make a whole
+    unrelated crawl "external evidence". No usable query terms → everything passes (there is nothing
+    to filter ON, and silently dropping the corpus would be worse than including it)."""
+    rows = rows or []
     terms = _relevance_terms(query, focus_terms)
     if not terms:
-        return True
-    rows = _fetch_rows(scrape_id)
-    if not rows:
-        return False
+        return list(rows)
+    hits = []
     for r in rows:
         hay = (r["text"] + " " + json.dumps(r["fields"], default=str)).lower()
         if any(t in hay for t in terms):
-            return True
-    return False
+            hits.append(r)
+    return hits if len(hits) >= min(_REL_MIN_ROWS, len(rows)) else []
 
 
 def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id=None,
@@ -261,17 +305,22 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
     empty = {"present": False, "total": 0, "top_sources": [], "sentiment": [],
              "net_sentiment": None, "themes": [], "quotes": [], "window": window,
              "scrape_id": scrape_id or "", "_node_ids": []}
-    if require_relevance and not is_relevant(query, focus_terms, scrape_id):
-        return {**empty, "skipped": "off_topic"}
     rows = _fetch_rows(scrape_id)
     if not rows and scrape_id:
         # The newest scrape's rows may not have drained into signal_clean yet (or carry no
         # scrape_id receipt on an older ingest). Fall back to the whole scraped corpus rather
-        # than reporting "no external data" while the workspace clearly has some.
+        # than reporting "no external data" while the workspace clearly has some. This runs BEFORE
+        # the relevance filter, so an un-drained scrape is never mislabelled "off topic".
         scrape_id = None
         rows = _fetch_rows(None)
     if not rows:
         return empty
+    if require_relevance:
+        # Narrow to the rows that actually mention this question BEFORE anything is counted, so the
+        # totals/sources/themes/quotes all describe the relevant slice rather than the whole crawl.
+        rows = relevant_rows(rows, query, focus_terms)
+        if not rows:
+            return {**empty, "skipped": "off_topic"}
     total = len(rows)
 
     # the domain breakdown, from the rows themselves — this is what used to cost ~2 minutes by

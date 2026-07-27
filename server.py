@@ -15051,13 +15051,22 @@ def _agent_tool_names():
               # chat-bar "AI Web scraping" option (the deterministic orchestrator), NEVER auto-started by the
               # agent — so web_scrape_search / web_scrape_start are deliberately NOT exposed here.
               "web_scrape_status", "external_scrape_search"]
-    # `web_scrape_stop` is offered ONLY to the conversation that STARTED the scrape (2026-07-26).
-    # It was unconditional, and `_scrape_state_context` simultaneously told EVERY thread's model
-    # "a scrape is RUNNING … if they say stop, call web_scrape_stop" — reading only the process
-    # global, ignoring its own thread_id. So any turn in any other conversation was one LLM
-    # decision away from killing someone else's scrape. A non-owner thread can still SEE it
-    # (web_scrape_status) and read its data (external_scrape_search); it just can't end it.
-    if str(_WEBSCRAPE.get("thread_id") or "") == str(_AGENT_TURN.get("thread_id") or "") and _WEBSCRAPE.get("thread_id"):
+    # `web_scrape_stop` is withheld from a conversation that DEMONSTRABLY does not own the scrape
+    # (2026-07-26). It was unconditional, and `_scrape_state_context` simultaneously told EVERY
+    # thread's model "a scrape is RUNNING … if they say stop, call web_scrape_stop" — reading only
+    # the process global and ignoring its own thread_id — so any turn in any other conversation was
+    # one LLM decision away from killing someone else's job.
+    #
+    # ⚠️ FAIL OPEN, NOT CLOSED. The owner is stamped from `_AGENT_TURN`, whose `get()` falls back to
+    # a PROCESS-GLOBAL snapshot of the last agent turn — and the scrape is usually started by the
+    # BROWSER (the gate card / Sources page), which is not an agent turn at all. So the recorded
+    # owner is routinely empty or stale. Requiring a positive match there meant the tool was never
+    # offered and the user could no longer stop their own scrape from chat. Restrict only when a
+    # DIFFERENT owner is positively known; unknown ownership keeps the control available. Cross-
+    # tenant access is already blocked by `_scrape_owned_by_caller`'s workspace check, which is the
+    # load-bearing guard — this one is about not hijacking a sibling conversation's job.
+    _own_tid = str(_WEBSCRAPE.get("thread_id") or "")
+    if not _own_tid or _own_tid == str(_AGENT_TURN.get("thread_id") or ""):
         names.append("web_scrape_stop")
     # The prompt must never be the authority for source-code access.  When an owner turns off this explicit
     # Max-seat permission, code tools are omitted entirely (including clone_repo), not merely asked nicely
@@ -18843,6 +18852,10 @@ def _webscrape_persist():
 # second manual "Run AI Brain" action to become evidence in the graph.
 SCRAPE_TO_KG = os.environ.get("SCRAPE_TO_KG", "1") not in ("0", "false", "")
 SCRAPE_KG_POLL_SEC = max(0.5, float(os.environ.get("SCRAPE_KG_POLL_SEC", "2")))
+# Max extra ingest passes when a worker exits clean but the KG still has un-drained rows. Bounded
+# because `has_pending()` is workspace-WIDE: without a cap, any unrelated pending work would
+# re-spawn the ingest worker on every poll tick forever. See `_read_scrape_kg_worker`.
+SCRAPE_KG_MAX_DRAINS = int(os.environ.get("SCRAPE_KG_MAX_DRAINS", "3"))
 _SCRAPE_KG_STATUS_DIR = Path(os.path.expanduser("~/.cache/atmos_kg/scrape_kg"))
 
 
@@ -18946,15 +18959,29 @@ def _read_scrape_kg_worker(sync):
             # another pass (`chain_skipped`), or the drain didn't reach the end (`pending_after`).
             # Reporting those as `complete` is what let the investigation start against scraped rows
             # that had never become KG nodes — so re-queue instead, and the coordinator re-passes.
+            #
+            # ⚠️ BOUNDED, and this bound is load-bearing. `run_incremental.has_pending()` counts
+            # un-drained rows WORKSPACE-WIDE, not just this scrape's — so a concurrent manual
+            # brain run (or any stuck row) keeps `pending_after` non-zero forever. Unbounded, that
+            # re-queue spawns one `brain.ingest_scrape` subprocess PER POLL TICK (every 2s) for as
+            # long as the workspace has any pending work at all. Give up after a few attempts and
+            # report complete: the rows are written either way, and the next scrape (or a manual
+            # `POST /api/webscrape/ingest`) drains them.
             _st = receipt.get("stats") if isinstance(receipt.get("stats"), dict) else {}
             _left = int(_st.get("pending_after") or 0)
-            if _st.get("chain_skipped") or _left:
+            _tries = int(sync.get("drain_attempts") or 0)
+            if (_st.get("chain_skipped") or _left) and _tries < SCRAPE_KG_MAX_DRAINS:
+                sync["drain_attempts"] = _tries + 1
                 sync["status"] = "mapping"
                 sync["phase"] = "draining"
                 sync["queued"] = True
                 sync["scheduled_items"] = 0          # force the next tick to re-pass
                 sync["last_error"] = None
                 return
+            if _st.get("chain_skipped") or _left:
+                print(f"[scrape] KG drain still has {_left} pending row(s) after "
+                      f"{_tries} re-pass(es) — reporting complete; the next ingest will finish it.",
+                      flush=True)
             sync["status"] = "complete"
             sync["last_error"] = None
         else:
@@ -19440,28 +19467,56 @@ def _favicon_safe_domain(value):
     return host
 
 
+# Small in-process cache so a page full of source marks (and every re-render) costs ONE upstream
+# fetch per domain per process, not one per request. Bounded; entries are a few hundred bytes.
+_FAVICON_CACHE: dict = {}
+_FAVICON_CACHE_MAX = int(os.environ.get("FAVICON_CACHE_MAX", "512"))
+
+
 @app.get("/api/favicon")
-def api_favicon(domain: str = ""):
-    """Proxy a website's real logo. Public (no session): it returns nothing but a public favicon,
-    and gating it would break the logo marks on the login/marketing surfaces."""
+async def api_favicon(domain: str = ""):
+    """Proxy a website's real logo. Public (no session): it returns nothing but a public favicon for
+    a public hostname, and gating it would break the logo marks on the login/marketing surfaces.
+
+    ⚠️ `async def` DELIBERATELY. This is the only PUBLIC, unauthenticated endpoint in the app that
+    makes an outbound fetch, so it is the cheapest thing to flood. A sync `def` runs in FastAPI's
+    BOUNDED threadpool, and each call can block for up to two 4s upstream timeouts — a few hundred
+    concurrent requests would occupy every worker thread and stall the whole app (every sync route
+    in this file shares that pool). As a coroutine with `httpx.AsyncClient` the waits are just
+    suspended tasks. Also rate-limited and cached, for the same reason."""
     from fastapi.responses import Response
     host = _favicon_safe_domain(domain)
     if not host:
         return Response(status_code=400)
-    for tpl in _FAVICON_PROVIDERS:
-        try:
-            r = httpx.get(tpl.format(d=host), timeout=4.0, follow_redirects=True)
-            ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
-            # `r.is_success` is load-bearing: DuckDuckGo answers 404 with a GENERIC GLOBE png body,
-            # so a content-type check alone would serve a placeholder as if it were the real logo.
-            if not r.is_success or not ctype.startswith("image/"):
+    hit = _FAVICON_CACHE.get(host)
+    if hit is not None:
+        body, ctype = hit
+        return Response(content=body, media_type=ctype, status_code=200 if body else 404, headers={
+            "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400"})
+    _ratelimit_heavy("favicon", limit=int(os.environ.get("RL_FAVICON_LIMIT", "600")), window=60)
+
+    def _remember(body, ctype):
+        if len(_FAVICON_CACHE) >= _FAVICON_CACHE_MAX:
+            _FAVICON_CACHE.clear()                                    # simplest bounded eviction
+        _FAVICON_CACHE[host] = (body, ctype)
+
+    async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
+        for tpl in _FAVICON_PROVIDERS:
+            try:
+                r = await client.get(tpl.format(d=host))
+                ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+                # `r.is_success` is load-bearing: DuckDuckGo answers 404 with a GENERIC GLOBE png
+                # body, so a content-type check alone would serve a placeholder as the real logo.
+                if not r.is_success or not ctype.startswith("image/"):
+                    continue
+                if not r.content or len(r.content) > _FAVICON_MAX_BYTES:
+                    continue
+                _remember(r.content, ctype)
+                return Response(content=r.content, media_type=ctype, headers={
+                    "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400"})
+            except Exception:                                         # noqa: BLE001 — try the next provider
                 continue
-            if not r.content or len(r.content) > _FAVICON_MAX_BYTES:
-                continue
-            return Response(content=r.content, media_type=ctype, headers={
-                "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400"})
-        except Exception:                                             # noqa: BLE001 — try the next provider
-            continue
+    _remember(b"", "")                                                # remember the MISS too
     return Response(status_code=404)                                  # body-less → deterministic client fallback
 
 

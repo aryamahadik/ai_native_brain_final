@@ -71,6 +71,20 @@ def _count_recipe(recipe, window):
             return {"count": total, "dim": dim, "integration": integ, "values": values,
                     "capped": bool(oc.get("scan_capped") or oc.get("truncated")),
                     "matched": {v: by_value.get(v, 0) for v in values}}
+        # VOCABULARY MISMATCH — the scope has records, but NOT ONE of the metric's event values
+        # appears among them. MEASURED on the real locked metric: it counts "Purchase" and
+        # "Add to Cart", while this graph's mixpanel events are "Checkout Completed",
+        # "Band Added to Cart", "Sync Completed" — the graph was rebuilt from a different dataset
+        # after the metric was locked. Summing to 0 here is arithmetically right and completely
+        # misleading: it renders as "your conversion collapsed to zero" when the truth is "this
+        # metric is measuring something this graph no longer contains". Carry the mismatch so the
+        # caller can say which it is, and show what IS there.
+        if by_value:
+            return {"count": 0, "dim": dim, "integration": integ, "values": values,
+                    "capped": bool(oc.get("scan_capped") or oc.get("truncated")),
+                    "matched": {v: 0 for v in values}, "rows_scanned": None,
+                    "vocabulary_mismatch": True,
+                    "available_values": sorted(by_value, key=lambda k: -by_value[k])[:12]}
     except Exception as e:
         print("[measure_recompute] classify failed, falling back to breakdown:", str(e)[:120])
     # fallback: breakdown by the stored canonical dim (legacy path)
@@ -110,6 +124,29 @@ def _empty_scope_error(recipe, side, sides):
     }
 
 
+def _vocabulary_error(metric, num, den):
+    """The scope has records but the metric's event names are not among them.
+
+    Distinct from an empty scope, and it must NOT be reported as a reading of zero: a rate that
+    silently drops from a locked 87.5% baseline to 0% reads as a catastrophic regression, when the
+    real story is that the graph was rebuilt from different data and this metric now measures
+    something that is not in it. Naming the values that ARE present is what makes the message
+    actionable — the reader can see immediately that "Purchase" became "Checkout Completed".
+    """
+    integ = num.get("integration") or den.get("integration")
+    want = sorted(set((num.get("values") or []) + (den.get("values") or [])))
+    have = (num.get("available_values") or den.get("available_values") or [])[:8]
+    return {
+        "ok": False, "vocabulary_mismatch": True, "integration": integ,
+        "wanted_values": want, "available_values": have,
+        "error": (f"this metric counts {', '.join(repr(w) for w in want)} in {integ}, but none of "
+                  f"those appear in the knowledge graph any more. What {integ} actually records "
+                  f"now: {', '.join(repr(h) for h in have)}. The graph was rebuilt from different "
+                  f"data after this metric was locked, so it is measuring something that is no "
+                  f"longer there — unlock and re-derive the metric rather than reading it as 0."),
+    }
+
+
 def recompute(metric, window=None):
     typ = metric.get("type")
     num_r = (metric.get("numerator") or {}).get("recipe") or {}
@@ -134,6 +171,8 @@ def recompute(metric, window=None):
     # scope means the population being measured is not present in this graph.
     if den.get("rows_scanned") == 0 and num.get("rows_scanned") == 0:
         return _empty_scope_error(den_r, "denominator", "0 rows scanned on both sides")
+    if num.get("vocabulary_mismatch") and den.get("vocabulary_mismatch"):
+        return _vocabulary_error(metric, num, den)
     out["value"] = round(num["count"] / den["count"], 4) if den["count"] else None
     return out
 

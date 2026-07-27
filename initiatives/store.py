@@ -536,13 +536,16 @@ def _kg_signal_meta(ids):
 def derive_identify(result, thread_id=None):
     """Deterministic Identify substrate from a real investigation result: a compact per-signal list
     (capped) + the integration SOURCE MIX. (The AI problem-statement + cluster grouping are computed
-    in the server endpoint and merged onto the doc — they need an LLM.) There are NO web/scraped
-    sources in an investigation result — every source is one of the internal integration slugs.
+    in the server endpoint and merged onto the doc — they need an LLM.)
 
     Reads BOTH investigation result shapes: the LEGACY pipeline's `subgraph.nodes` (which carry
     integration/stream/label inline) AND the AGENTIC investigator's `evidence_chain` + `ref_to_id`
     (which ship only survivor node IDS — enriched from the KG here), so an agentic run's Identify
-    substrate + clusters are populated instead of silently empty."""
+    substrate + clusters are populated instead of silently empty.
+
+    Sources are the internal integration slugs PLUS `web_scrape` (2026-07-26): scraped pages are
+    ordinary `signal_clean` rows, so they belong in this same substrate rather than in the separate
+    Overview panel they used to get — see the external-signals block below."""
     result = result or {}
     events = result.get("events") or {}
     # UNION every real signal source so the full set shows (and the count matches), deduped by id:
@@ -615,6 +618,25 @@ def derive_identify(result, thread_id=None):
             if isinstance(r, dict):
                 _add(r.get("id"), r.get("name") or r.get("label"), r.get("integration"),
                      r.get("stream"), r.get("outcome"), r.get("time"))
+    # SCRAPED WEB SIGNALS ARE JUST MORE KG SIGNALS (2026-07-26). They used to bypass all of this and
+    # render as their OWN "What people are saying online" panel on Overview — a second, parallel
+    # presentation of data that lives in the same `signal_clean` table as everything else here. The PM
+    # then saw two disconnected pictures, and the scraped set was never clustered, never counted in
+    # the source mix, and never validated. Now their node ids join the SAME unified set: they resolve
+    # through `_kg_signal_meta` like every other id (which is also what PROVES they are real signals),
+    # arrive with integration='web_scrape', and flow into `_cluster_signals` + `source_mix` untouched.
+    # `_add` dedupes, so a scraped row the investigation ALREADY surfaced as evidence is not doubled.
+    _ext_ids = []
+    _ext = result.get("external_signals")
+    if isinstance(_ext, dict):
+        _ext_ids = [str(x) for x in (_ext.get("_node_ids") or []) if x]
+    if _ext_ids:
+        _ext_meta = _kg_signal_meta(_ext_ids[:2000])
+        for nid in _ext_ids[:2000]:
+            m = _ext_meta.get(nid)
+            if not m:                          # never became a KG signal (quarantined / not drained)
+                continue
+            _add(nid, m.get("label"), m.get("integration"), m.get("stream"), "", "")
     signals_total = len(signals)
     # cluster over the FULL scoped set (capped at CLUSTER_MAX, the cache cap) — not the 120 display cap,
     # so clusters reflect the real population; full per-signal detail is fetched on demand by id later.

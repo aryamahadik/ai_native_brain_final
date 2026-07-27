@@ -365,10 +365,68 @@ def g10_confidence_salvage():
     check("G10 and stays silent when confidence was not the miss", "Medium confidence" not in rp2)
 
 
+# ── G11 ──────────────────────────────────────────────────────────────────────────────────
+def g11_take_reading():
+    """"Take a reading" must return a real number when it can, and say WHY when it cannot.
+
+    Measured on the real locked metric: it read 0/0 -> null every time and looked broken. Two
+    distinct causes hid behind that silent zero — an empty workspace graph, and a metric whose
+    event names no longer exist in a rebuilt graph. A rate silently falling from a locked 87.5%
+    baseline to 0% reads as a catastrophic regression; it was neither.
+    """
+    from brain.read import measure_recompute as MR
+
+    def _m(vals_num, vals_den, integ="mixpanel"):
+        return {"type": "rate",
+                "numerator": {"recipe": {"integration": integ, "dim": "event_name",
+                                         "method": "breakdown_sum", "values": vals_num}},
+                "denominator": {"recipe": {"integration": integ, "dim": "event_name",
+                                           "method": "breakdown_sum", "values": vals_den}}}
+
+    # (a) empty scope — nothing was scanned at all
+    err = MR._empty_scope_error({"integration": "mixpanel"}, "denominator", "0 rows scanned")
+    check("G11 an empty scope is an error, not a reading of zero",
+          err["ok"] is False and err["empty_scope"] is True)
+    check("G11 the empty-scope message names the integration and the fix",
+          "mixpanel" in err["error"] and "AI Brain" in err["error"])
+
+    # (b) vocabulary mismatch — records exist, the metric's values do not
+    verr = MR._vocabulary_error(
+        _m(["Purchase"], ["Add to Cart"]),
+        {"integration": "mixpanel", "values": ["Purchase"],
+         "available_values": ["Checkout Completed", "Sync Completed"]},
+        {"integration": "mixpanel", "values": ["Add to Cart"],
+         "available_values": ["Checkout Completed", "Sync Completed"]})
+    check("G11 a vocabulary mismatch is an error, not a reading of zero",
+          verr["ok"] is False and verr["vocabulary_mismatch"] is True)
+    check("G11 it names what the metric wants AND what the graph actually has",
+          "Purchase" in verr["error"] and "Checkout Completed" in verr["error"],
+          verr["error"][:70])
+    check("G11 it tells the reader to re-derive rather than trust the 0",
+          "re-derive" in verr["error"])
+
+    # (c) the two failure modes must stay DISTINCT — they need different remedies
+    check("G11 empty scope and vocabulary mismatch are distinguishable",
+          err.get("empty_scope") and not err.get("vocabulary_mismatch")
+          and verr.get("vocabulary_mismatch") and not verr.get("empty_scope"))
+
+    # (d) a VALID metric still reads — the whole point. Live, against the real KG.
+    if os.environ.get("BRAIN_DB") == "atmos_kg":
+        try:
+            out = MR.recompute(_m(["Sync Completed"], ["Sync Completed", "Sync Failed"]))
+            check("G11 a metric whose values exist takes a REAL reading",
+                  out.get("ok") and isinstance(out.get("value"), float) and out["value"] > 0,
+                  f"value={out.get('value')} num={(out.get('numerator') or {}).get('count')} "
+                  f"den={(out.get('denominator') or {}).get('count')}")
+        except Exception as e:                                     # noqa: BLE001
+            check("G11 a metric whose values exist takes a REAL reading", False,
+                  f"{type(e).__name__}: {e}")
+
+
 def main():
     for fn in (g1_budget_nesting, g2_emitter_seal, g3_inflight_kernel, g4_honest_framing,
                g5_readable_identifiers, g6_coverage_estimator, g7_tool_belt, g8_prompt_contract,
-               g9_progress_steer, g10_confidence_salvage):
+               g9_progress_steer, g10_confidence_salvage, g11_take_reading):
         print(f"\n── {fn.__name__} " + "─" * (64 - len(fn.__name__)))
         try:
             fn()

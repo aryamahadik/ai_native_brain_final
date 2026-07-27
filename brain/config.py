@@ -1154,6 +1154,16 @@ EVIDENCE_CLASSIFY_TOP = int(os.environ.get("READ_EVIDENCE_CLASSIFY_TOP", "500"))
 EVIDENCE_INDEX_SAMPLE_N = int(os.environ.get("READ_EVIDENCE_INDEX_SAMPLE_N", "8"))  # FieldIndex rows per (integ, stream)
 EVIDENCE_MAX_IDS_IN = int(os.environ.get("READ_EVIDENCE_MAX_IDS_IN", "800"))        # signal_id IN [...] bound
 
+# FieldIndex DISK cache — the build is one unindexed `WHERE integration=:i AND stream=:s`
+# scan PER (integration, stream) pair (77 pairs here), MEASURED at 84-233s cold, and it was
+# memoised only in a module global — so every fresh process (the investigation subprocess,
+# the kg_worker, every CLI tool) paid the full cost again. Persisted to disk keyed by the
+# resolved database name + the corpus signature, exactly like kgstore's ANN index and
+# brain/embed_cache. Same computation, same values — only WHEN and WHERE it is stored.
+EVIDENCE_INDEX_CACHE = os.environ.get("READ_EVIDENCE_INDEX_CACHE", "1") not in ("0", "false", "")
+EVIDENCE_INDEX_CACHE_DIR = os.environ.get(
+    "READ_EVIDENCE_INDEX_CACHE_DIR", os.path.expanduser("~/.cache/atmos_kg/fieldindex"))
+
 # ── Phase 2: measure-then-write + agent belt (flag-gated) ──
 EVIDENCE_AGENT = os.environ.get("READ_EVIDENCE_AGENT", "1") == "1"      # post-R8 measured M-lines
 MEASURE_WINDOW_PAD_H = float(os.environ.get("READ_MEASURE_WINDOW_PAD_H", "24"))

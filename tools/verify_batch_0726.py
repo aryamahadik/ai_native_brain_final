@@ -83,7 +83,7 @@ check("G1 the failure latch resets when the domain changes",
       re.search(r"useEffect\(\(\)\s*=>\s*\{\s*setFailed\(false\);\s*\}\,\s*\[domain\]\)", wst) is not None)
 
 # the backend's domain guard + provider list are pure — exercise them directly
-_ns: dict = {"re": re}
+_ns: dict = {"re": re, "os": __import__("os")}
 _src = read("server.py")
 _tree = ast.parse(_src)
 for _n in _tree.body:                                    # the regex/limit constants it closes over
@@ -163,8 +163,13 @@ check("G4 global-error renders its own <html>/<body> (Next replaces the document
       "<html" in gerr and "<body" in gerr)
 check("G4 a stale-deploy chunk error self-heals with ONE reload", "ChunkLoadError" in err and "location.reload()" in err)
 check("G4 …guarded so a genuinely broken build can't reload-loop", "sessionStorage" in err)
-check("G4 …and the guard is cleared once a boot succeeds",
-      "__atmos_chunk_reload" in read("frontend/app/AppShell.js"))
+# The guard is a TIMESTAMP with a cooldown, NOT a flag cleared on boot. A flag was the obvious
+# design and it reload-LOOPED: the errors this recovers from come from LAZY imports that fire long
+# after the shell mounts, so a boot-time clear reset the "one reload" budget on every pass.
+check("G4 …the reload guard is time-based, so it can't be reset into a loop",
+      "RELOAD_COOLDOWN_MS" in err and "Date.now()" in err)
+check("G4 …and nothing clears it on a successful boot",
+      "sessionStorage.removeItem('__atmos_chunk_reload')" not in read("frontend/app/AppShell.js"))
 check("G4 the digest is surfaced so the real error is greppable", "digest" in err and "digest" in gerr)
 
 dep = read("deploy/deploy.sh")
@@ -350,6 +355,47 @@ check("G10 READ_EXTERNAL_DATA still means something: widen to the whole corpus",
       'READ_EXTERNAL_DATA") == "1"' in tools_py and 'READ_EXTERNAL_DATA") == "1"' in read("brain/read/investigate_all.py"))
 check("G10 the default scan must be ON-TOPIC (a crawl made for another question is skipped)",
       "def is_relevant" in ext and "require_relevance" in ext)
+check("G10 …filtered per ROW, so a mixed crawl contributes only its relevant rows",
+      "def relevant_rows" in ext and "rows = relevant_rows(rows, query, focus_terms)" in ext)
+check("G10 …the query's own words are never crowded out by hypothesis jargon",
+      "extra.sort(key=len, reverse=True)" in ext and "the question itself" in ext)
+check("G10 …and a plural in the query still matches the singular in the text",
+      'endswith("es")' in ext and 'endswith("s")' in ext)
+check("G10 an un-drained scrape falls back BEFORE the relevance filter (never 'off topic' by accident)",
+      ext.index("rows = _fetch_rows(None)") < ext.index("rows = relevant_rows(rows, query, focus_terms)"))
+
+# The relevance filter is pure — run it on the EXACT corpus shape the user reported.
+_ens: dict = {"re": re, "json": __import__("json"), "os": __import__("os")}
+_etree2 = ast.parse(ext)
+for _n in _etree2.body:
+    if isinstance(_n, ast.Assign):
+        for _t in _n.targets:
+            if isinstance(_t, ast.Name) and _t.id in ("_STOP", "_REL_MIN_ROWS", "_REL_MIN_SHARE"):
+                exec(ast.get_source_segment(ext, _n), _ens)
+    if isinstance(_n, ast.FunctionDef) and _n.name in ("_relevance_terms", "relevant_rows"):
+        exec(ast.get_source_segment(ext, _n), _ens)
+_shop = [{"signal_id": f"s{i}", "text": t, "fields": {"source_domain": "www.shopify.com"}}
+         for i, t in enumerate([
+             "Shopify gets your products in AI channels automatically, track sales and drive conversion.",
+             "standardizes and enriches your product data, driving 2x more conversion.",
+             "can sync their products to Shopify Catalog and sell across AI channels.",
+             "with tips to attract customers, improve conversion, and drive repeat sales.",
+             "Customers can purchase directly in chat and pay with Shop Pay.",
+         ] * 4)]
+_on = [{"signal_id": f"o{i}", "text": t, "fields": {"source_domain": "reddit.com"}}
+       for i, t in enumerate([
+           "my checkout keeps failing with a promo code error since the update",
+           "promo validation broken at checkout, cannot complete payment",
+           "checkout throws PaymentDeclinedError on retry every time",
+           "anyone else seeing checkout failures with discount codes?",
+       ])]
+_q, _f = "why are checkouts dropping", ["PromoValidationError in checkout-service"]
+_rr = _ens["relevant_rows"]
+check("G10 REPORTED BUG: a Shopify-marketing crawl contributes NOTHING to a payments investigation",
+      len(_rr(_shop, _q, _f)) == 0, f"kept {len(_rr(_shop, _q, _f))} of {len(_shop)}")
+check("G10 a genuinely on-topic crawl is kept in full", len(_rr(_on, _q, _f)) == len(_on))
+check("G10 a MIXED crawl contributes exactly its on-topic rows",
+      len(_rr(_shop + _on, _q, _f)) == len(_on), f"kept {len(_rr(_shop + _on, _q, _f))} of {len(_shop) + len(_on)}")
 check("G10 …gated only on the DEFAULT path — an opt-in scrape is relevant by construction",
       "require_relevance=not _ext_all" in tools_py
       and "require_relevance=not _external_data" in read("brain/read/investigate_all.py"))
@@ -374,6 +420,20 @@ check("G10 a refused concurrent chain is surfaced, not reported as done", "chain
 check("G10 the receipt reports what is still un-drained", "pending_after" in ing)
 check("G10 the coordinator re-queues instead of claiming 'complete'",
       'sync["phase"] = "draining"' in srv)
+check("G10 …but the re-queue is BOUNDED (has_pending is workspace-WIDE — unbounded it would spawn "
+      "one ingest subprocess per 2s poll tick forever)",
+      "SCRAPE_KG_MAX_DRAINS" in srv and "drain_attempts" in srv)
+
+# ── the scraped corpus is UNIFIED into the normal signal clusters, not a separate panel ──
+_ipage = read("frontend/components/initiatives/InitiativesPage.js")
+check("G11 the separate 'What people are saying online' Overview panel is GONE",
+      "<ExternalSignals" not in _ipage and "import ExternalSignals" not in _ipage)
+check("G11 scraped signals join the SAME unified set the Identify clusters are built from",
+      '_ext.get("_node_ids")' in store and "_kg_signal_meta(_ext_ids" in store)
+check("G11 …resolved through the same metadata resolver (which also proves they are real signals)",
+      re.search(r"_ext_meta = _kg_signal_meta\(_ext_ids\[:2000\]\)", store) is not None)
+check("G11 …and deduped against evidence the investigation already surfaced",
+      "`_add` dedupes" in store or "_add` dedupes" in store)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -142,10 +142,11 @@ export default function AppShell() {
 
   // Bootstrap: consume one-time email proofs first, capture an invite token, then load the session.
   useEffect(() => {
-    // The shell mounted → this build's chunks resolve. Clear app/error.js's one-shot reload guard
-    // so a LATER stale-deploy ChunkLoadError is allowed its own single recovery reload (without
-    // this the guard would be a once-per-tab-forever budget).
-    try { sessionStorage.removeItem('__atmos_chunk_reload'); } catch { /* storage blocked */ }
+    // NOTE: app/error.js's reload guard is a TIMESTAMP with its own cooldown and is deliberately
+    // NOT cleared here. Clearing it on every successful boot looked right, but the errors it
+    // recovers from come from LAZY imports that fire long AFTER the shell mounts — so the flag was
+    // always clean by then and the "one reload" budget reset on every pass, i.e. an infinite
+    // reload loop for a genuinely missing chunk. The cooldown handles expiry on its own.
     (async () => {
       try {
         const params = new URLSearchParams(window.location.search);
