@@ -1953,8 +1953,124 @@ the coordinator mapped that to `complete`, so the investigation could start agai
 had never become KG nodes. It now reports `chain_skipped`/`pending_after` and the coordinator
 re-queues.
 
+**⑪ SCRAPED DATA IS NOT A SEPARATE PRODUCT SURFACE — it is more KG signal.** The user, seeing "434
+external mentions" of **Shopify marketing copy** on a payments initiative's Overview (from a crawl
+they never ran for it): *"if that data comes from kg it should be unified in identify and run that
+clusters … it's the same data from KG … remove that from overview."* Correct on both counts, and the
+architecture point is the important half — scraped pages are ordinary `signal_clean` rows, so a
+parallel "What people are saying online" panel showed the same substrate twice, and that copy was
+never clustered, never counted in `source_mix`, and never validated. The panel is REMOVED; the
+scraped node ids now join the SAME unified set in `initiatives/store.derive_identify` (resolved
+through `_kg_signal_meta` like every other id — which is also what PROVES they are signals — and
+deduped by `_add` against evidence the investigation already surfaced), so they flow into
+`_cluster_signals` + `source_mix` and appear in Identify → Signal clusters alongside Slack/GitHub/
+Sentry. **Verified on the live KG:** 8 scraped Reddit comments → `signals_total 8`,
+`source_mix [{'integration': 'web_scrape', 'total': 8}]`, real labels.
+And the Shopify noise itself was MY regression, fixed at the right altitude: the relevance check was
+CORPUS-level (a Shopify crawl mentions "checkout"/"conversion", so admitting the corpus admitted all
+434 rows) — it is now a **ROW filter**, so a mixed crawl contributes exactly its on-topic rows
+(measured: Shopify-only **0 of 20** · on-topic 4 of 4 · mixed **4 of 24**). Two more bugs in the term
+selection: hypothesis jargon (`PromoValidationError`) crowded the PM's own words out of the top-6, and
+`"checkouts"` could not substring-match `"checkout"` — a plural alone made a correctly-scoped corpus
+look off-topic.
+
+**ADVERSARIAL REVIEW (6 dimensions × independent verification): 36 claimed → 7 CONFIRMED, 29 refuted.**
+All 7 fixed. The ones worth remembering because they were MINE and structural:
+· **Unbounded re-queue (the worst).** `pending_after` re-queued with no cap, and
+`run_incremental.has_pending()` counts un-drained rows WORKSPACE-WIDE — so any unrelated pending work
+re-spawned `brain.ingest_scrape` on every 2s poll tick forever. Capped (`SCRAPE_KG_MAX_DRAINS`). Also:
+`run_incremental` returns `{"skipped": …}` for THREE reasons and only two are refusals — `no_pending`
+is the HEALTHY exit, so treating it as unfinished re-queued a pass that had succeeded.
+· **Fail-CLOSED ownership locked out the legitimate user.** `web_scrape_stop` was gated on
+`_AGENT_TURN`, whose `get()` falls back to a PROCESS-GLOBAL snapshot of the last agent turn — and the
+scrape is normally started by the BROWSER, which is not an agent turn. The stamp is routinely empty or
+stale, so requiring a positive match meant the tool was never offered and the user could not stop
+their own scrape. Now restricts only when a DIFFERENT owner is positively known (the workspace check
+is the load-bearing guard).
+· **The reload guard could loop.** Clearing it on a successful boot looked right, but the errors it
+recovers from come from LAZY imports that fire long AFTER the shell mounts — so the budget reset every
+pass. It is now a TIMESTAMP with a cooldown, cleared by nobody.
+· **A public sync endpoint is the cheapest thing to flood.** `/api/favicon` is unauthenticated and
+made outbound fetches from FastAPI's BOUNDED threadpool (shared with every sync route) → `async` +
+rate-limited + cached.
+· **A bounded read must not report its cap as a total.** `total = len(rows)` understated a >4000-row
+corpus in a number `summary_line` injects verbatim into the R10 prompt; now a real COUNT plus explicit
+`capped`/`analyzed` — the no-silent-truncation contract every evidence_tools receipt carries.
+· **Staging the build discarded Next's cache** → every production build cold. `.next/cache` is now
+carried into the staging dir.
+· **The Cancel-task removal cost more than my comment claimed.** `canceled` is a CROSS-FLAG, so
+`wfNext()` can never list it: for a workflow-governed ticket that button was the ONLY cancel path
+(the Stage control and the board do NOT offer it; only the built-in fallback ladder does). Removed as
+requested, but the comment now says so plainly and the handler + backend transition are intact.
+
 **Knobs added:** `READ_R8_MAX_TOKENS` (2200) · `READ_METRIC_DELTA_ENABLE`/`READ_METRIC_DELTA_MIN_SEC`
-· `READ_AGENTIC_METRIC_MAX_SEC` (150, floored) · `SCRAPE_DETACHED` (now 1) · `NEXT_DIST_DIR`.
+· `READ_AGENTIC_METRIC_MAX_SEC` (150, floored) · `SCRAPE_DETACHED` (now 1) · `NEXT_DIST_DIR` ·
+`SCRAPE_KG_MAX_DRAINS` · `READ_EXTERNAL_MIN_ROWS` · `RL_FAVICON_LIMIT`/`FAVICON_CACHE_MAX`.
+
+## 0bc. "TAKE A READING" + the 219s schema scan — why Measure showed nothing (2026-07-26)
+
+User: "take reading is not working — it should read the locked metric's telemetry from the KG."
+**The button was never broken. It was silently returning zeros, and three different causes all
+rendered identically.** Everything below is measured on the live KG, against the REAL locked metric.
+
+**① THE READ ITSELF WAS FINE.** Spawning `brain.read.measure_recompute` exactly as the server does
+returned `ok:true` in 3s. It reported `numerator 0 / denominator 0 -> value null`. So the failure was
+never the button, the subprocess, or the endpoint.
+
+**② CAUSE A — the workspace graph is EMPTY.** The initiative lives in `ws_atmosphor_kg`: **0 signals**.
+The data (12,956 signals, 1,500 mixpanel) is in the global `atmos_kg`. `rows_scanned == 0` means the
+WHERE matched NO ROWS AT ALL — a categorically different fact from "rows exist and none matched",
+which IS a legitimate reading of zero. `measure_recompute._empty_scope_error` now separates them and
+names the remedy (run the AI Brain in THIS workspace).
+
+**③ CAUSE B — VOCABULARY DRIFT, the one that actually bit.** The locked metric counts `Purchase` /
+`Add to Cart` in mixpanel. This graph now records `Checkout Completed`, `Band Added to Cart`,
+`Sync Completed`, `Strain Viewed` — it was rebuilt from the WHOOP dataset AFTER the metric was locked.
+Summing to 0 is arithmetically correct and completely misleading: a rate falling from a locked
+**87.5% baseline (7/8)** to 0% reads as a catastrophic regression when the truth is "this metric
+measures something the graph no longer contains". `_vocabulary_error` now reports what the metric
+WANTS and what the graph ACTUALLY HAS side by side, and says to re-derive rather than trust the zero.
+**The metric records no source database**, which is why nothing could detect the drift until now.
+
+**④ PROOF THE READING WORKS.** A metric whose values exist in the graph reads real telemetry:
+`Sync Completed 75 / (75 + Sync Failed 36) = 111` -> **0.6757 (67.6%)**, in 6s.
+
+**⑤ THE 219s SCHEMA SCAN — and why every subprocess paid it.** `evidence_tools.field_index()` cost
+**219-233s cold** and was cached only in a MODULE GLOBAL, so every subprocess (take-reading, the metric
+sidecar, investigations) rebuilt it from scratch. Profiled: **96% of wall time is 77 per-pair
+`WHERE integration=:i AND stream=:s LIMIT 8` queries** — `signal_clean` has 28 indexes but **none on
+integration/stream**, so each is an unindexed scan that does not short-circuit at LIMIT 8 (0.017s with
+no WHERE -> 0.666s with it, a 39x penalty, and LIMIT 1 vs 100 costs the same). It is NOT bytes
+(248 KB total) and NOT round-trips (77 trivial calls = 0.145s): ONE query returning 7.2 MB takes 1.577s
+while the same data via 77 filtered queries takes 129s — **82x slower for 29x fewer bytes.** Fixed with
+the pattern this codebase already uses twice (`kgstore`'s ANN index, `embed_cache`): build once, PERSIST
+to `~/.cache/atmos_kg/fieldindex/<db>/index.json` keyed by corpus signature + sample-N + depth, reload
+instantly. **MEASURED: cold 35.1s, fresh process 0.58s — ~380x.** Take-reading: cold 33s, warm **6s**
+(against a 240s subprocess timeout it used to flirt with). Cache dir is keyed by the resolved DB name —
+workspace isolation is load-bearing here, a shared schema cache would be a tenant leak.
+
+**⑥ `intelligent_scan` RETURNED None ON EVERY RUN — a token/clock mismatch.** `events.py` asked the
+topic-selector for `max_tokens=400`, sized when that call ran on a non-reasoning model. On
+Fireworks/DeepSeek max_tokens bounds the WHOLE completion, **reasoning included** (§0aw), so the model
+spent all 400 thinking, emitted no JSON, and `llm_core` rejected it as "truncated during reasoning";
+the fallback then returned raw chain-of-thought that would not parse. All 3 concurrent samples failed,
+**32 event topics were found and 0 selected**, and the failure was invisible because the except only
+prints. `llm.py` already floors exactly this for its gpt-oss and OpenRouter bodies
+(`GPTOSS_MIN_OUTPUT_TOKENS`, "so a small answer size isn't starved by the thinking") — this call reaches
+Fireworks through `llm_core`, which does not. Floored to `EVENT_TOPIC_SELECT_MAX_TOKENS`=4000 — and the
+`READ_EVENT_TOPIC_SELECT_TIMEOUT` was raised 25s -> 60s in the same edit, because a budget that lets the
+model think and a clock that cuts it off mid-thought cannot both be right: with 6000 tokens and a 25s
+clock every call timed out and fell through the whole model chain, costing **192.4s for one scan**.
+With both consistent: **0.3s, total_events=1270** (the §0k topic cache carries subsequent runs).
+
+**THE SHAPE, FIVE TIMES IN ONE SYSTEM:** a nested budget whose inner step cannot fit inside its outer
+cap — finish-watchdog 360s under a 600s pull cap · field_index 33.5s + a 30s picker inside 45s ·
+`intelligent_scan`'s concurrent LLM calls inside the same 45s · a 400-token budget for a model that
+must think · a 25s clock over a 4000-token budget. Every one failed SILENTLY, by discarding finished
+work or producing a plausible zero. **Whenever two limits govern one operation, assert the nesting.**
+Verify: `python3 tools/verify_investigation.py` (11 gates, 71 checks). Knobs:
+`EVIDENCE_INDEX_CACHE`/`_CACHE_DIR`, `READ_EVENT_TOPIC_SELECT_MAX_TOKENS`/`_TIMEOUT`,
+`READ_AGENTIC_METRIC_SCAN_MAX_SEC`.
 
 ## 0. Where we are (current state)
 

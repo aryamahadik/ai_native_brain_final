@@ -59,12 +59,32 @@ export function FileGlyph({ kind, ext, size = 40 }) {
 // can't do both, so the box picks a tier (see filethumb.css) instead of an inline font hack.
 const sizeTier = (px) => (!px ? '' : px < 26 ? ' fthumb--xs' : px < 46 ? ' fthumb--sm' : '');
 
+/* THE ORIGINAL IMAGE, NOT OUR RASTER, ONCE THE BOX IS BIG ENOUGH (2026-07-26).
+   `/thumbnail` is a raster WE encode: capped long edge, re-compressed, and — for a wide-gamut
+   source — converted into sRGB. That conversion CLIPS: measured on a real Display-P3 profile,
+   (230,20,60) lands on (251,0,51), i.e. channels pinned at the gamut rail, which is the "dull,
+   colour stripped" image being reported. It is not fixable by choosing a better rendering intent:
+   P3 and AdobeRGB are matrix-shaper profiles with no perceptual table, so littlecms falls back to
+   colorimetric clipping whatever intent is asked for.
+
+   The fix is to stop re-encoding at all where it matters. For an IMAGE in a reasonably large box
+   we now point at the ORIGINAL bytes (`/download?inline=1`, served untouched with its embedded
+   profile) and let the BROWSER colour-manage and downscale it — no clipping, no re-compression,
+   full resolution. Small boxes (grid tiles, list rows, chips) keep the cheap cached raster, where
+   the difference is invisible and a multi-MB original per row would not be.
+
+   `_ORIGINAL_MIN_PX` is the crossover. Anything at or above it is a surface the user reads AS the
+   image (the Storage inspector hero, a page file block, an attachment card). */
+const _ORIGINAL_MIN_PX = 120;
+
 const defaultThumbUrl = (it) => (it.id ? storageThumbUrl(it.id) : '');
 const defaultMediaUrl = (it) => (it.id ? storageDownloadUrl(it.id, true) : '');
 
 export default function FileThumb({
   it, className = '', glyphSize = 44, size = 0, radius,
   thumbUrl = defaultThumbUrl, mediaUrl = defaultMediaUrl, style,
+  /** force the original (true) or the raster (false); default = decide from `size` */
+  original,
 }) {
   const [err, setErr] = useState(false);
   const mime = (it.mime || '').toLowerCase();
@@ -95,12 +115,19 @@ export default function FileThumb({
     && it.has_content && !!tUrl && isTextFamily(ext, mime);
   const media = isImg || isPdf || isVid || isDoc || isRasterDoc;
 
+  // An IMAGE in a big box shows the ORIGINAL (full colour + full resolution); everything else,
+  // and every small box, keeps the cached raster. `onError` still degrades to the glyph, and a
+  // record with no bytes of its own (a report, resolved server-side) can only use the raster.
+  const wantOriginal = isImg && it.has_content
+    && (original === undefined ? (size || glyphSize) >= _ORIGINAL_MIN_PX : !!original);
+  const imgSrc = wantOriginal ? (mediaUrl(it) || tUrl) : tUrl;
+
   let body;
   if (isImg || isPdf || isRasterDoc) {
     body = (
       <img
         className={`fthumb__img${isImg ? '' : ' fthumb__img--pdf'}`}
-        src={tUrl}
+        src={imgSrc}
         alt=""
         loading="lazy"
         draggable={false}

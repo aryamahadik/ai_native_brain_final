@@ -400,23 +400,31 @@ kbd:where(:not(.auic, .auic *)), samp:where(:not(.auic, .auic *)),
   background: var(--fill-2);
 }
 
-/* ── Popup / dropdown / modal / drawer CTAs are NEUTRAL, never accent-colored ──────────────────────
-   The accent is user-selectable (Settings → Appearance, 34 colors incl. blue), so an accent-filled
-   button inside a popup reads as a "blue/colorful" button. Per the user, popup buttons must be plain.
-   Scoped to popup CONTAINERS only, so page-level primary CTAs keep the accent. Destructive (.btn--danger)
-   stays red. */
-.menu .btn--accent, .menu .btn--primary,
-.modal .btn--accent, .modal .btn--primary,
-.drawer .btn--accent, .drawer .btn--primary,
-.pg-seltb .btn--accent, .pg-block-menu .btn--accent, .pg-aigen .btn--accent,
-.piv-railpick .btn--accent, .pg-tag-dd .btn--accent, .pgp-menu .btn--accent {
+/* ── FILLED CTAs ARE NEUTRAL, EVERYWHERE (2026-07-26) ──────────────────────────────────────────────
+   "Wherever we have a blue button make it a normal button."
+
+   THERE IS NO HARDCODED BLUE. Parsing every CSS rule whose selector matches btn|button|cta|submit
+   and hue-testing every colour in its body returns ZERO blue button rules. The blue is the ACCENT:
+   `components/settings/accent.js` ships a 34-colour picker that includes Blue #2f74e0, Indigo, Sky,
+   Cyan and Navy, and `.btn--primary`/`.btn--accent` are `background: var(--accent)`. Pick Blue and
+   every filled button in the product turns blue — which is exactly the report, and why chasing hex
+   literals would have found nothing.
+
+   A previous pass neutralised these inside POPUP containers for this same reason. This lifts that
+   treatment out of the popup scope, per the request, so a filled CTA is neutral product-wide.
+
+   NOT TOUCHED, deliberately:
+     · toggles / switches / checkboxes / radios — the request excluded them, and the accent is what
+       makes an ON state readable;
+     · `.btn--danger` — destructive stays red;
+     · accent TEXT, rules, dots, charts, focus rings, active-nav marks — those are not buttons, and
+       stripping them would erase the workspace's colour identity entirely.
+   To go back to accent-filled CTAs, delete this block — nothing else changed. */
+.btn--accent, .btn--primary {
   background: var(--over); color: var(--text); border-color: var(--border);
 }
-.menu .btn--accent:hover, .menu .btn--primary:hover,
-.modal .btn--accent:hover, .modal .btn--primary:hover,
-.drawer .btn--accent:hover, .drawer .btn--primary:hover,
-.pg-seltb .btn--accent:hover, .pg-block-menu .btn--accent:hover, .pg-aigen .btn--accent:hover,
-.piv-railpick .btn--accent:hover, .pg-tag-dd .btn--accent:hover, .pgp-menu .btn--accent:hover {
+.btn--accent:hover, .btn--primary:hover {
   background: var(--fill); color: var(--text-strong); border-color: var(--border); filter: none;
 }
+.btn--accent:disabled, .btn--primary:disabled { background: var(--over); color: var(--text-3); }
 

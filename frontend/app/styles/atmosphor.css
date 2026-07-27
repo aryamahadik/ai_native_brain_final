@@ -332,6 +332,34 @@ input,select,textarea{font-family:inherit;}
 .tbl tbody tr:last-child td{border-bottom:0;}
 .tbl .num,.tbl .mono{color:var(--text-2);}
 .td-right{text-align:right;} .td-num{font-family:var(--mono); font-feature-settings:"tnum" 1;}
+
+/* ── UNIVERSAL ROW-HOVER RADIUS ────────────────────────────────────────────────────────────────
+   Every table row hover in the product painted a hard-cornered rectangle. This softens ALL of
+   them in one place — `.tbl`, `.atbl`, `.ini-tbl`, `.iv-tbl`, `.iv-itbl` and anything added later.
+
+   WHY IT TARGETS THE CELLS, NOT THE ROW: `border-radius` on a `<tr>` does NOTHING under
+   `border-collapse: collapse` (which every table here uses) — the row box isn't painted, the CELLS
+   are. So the corners have to go on the first and last `<td>` of the hovered row. Written as a
+   descendant of `.app` (the shell root, AppShell.js) so it reaches every table in the product
+   without naming one, and so it can never leak into the chat's own `.auic` token world or the
+   separately-themed admin portal.
+
+   `:hover > td` only — no background, no radius, so a table whose rows have no hover treatment is
+   completely unaffected. Logical properties keep it correct under RTL. */
+.app{ --row-hover-r:7px; }
+.app tbody tr:hover > td:first-child{
+  border-start-start-radius:var(--row-hover-r); border-end-start-radius:var(--row-hover-r);
+}
+.app tbody tr:hover > td:last-child{
+  border-start-end-radius:var(--row-hover-r); border-end-end-radius:var(--row-hover-r);
+}
+/* The same softening for the DIV-based "rows" that read as tables (list views, pickers, pop rows).
+   These are real elements, so the radius goes straight on them. Grouped here rather than edited
+   into ~28 separate rules so there is ONE place to add a new row class. */
+.app :is(.lst-row, .lc-row, .meet-row, .launch-row, .ig-prow, .fl-row, .hyprow, .att-row,
+         .cal-mw-row, .cal-initrow, .cal-sugg-row, .cal-daypop-row):hover{
+  border-radius:var(--row-hover-r);
+}
 /* edge-to-edge table (rows span full width, content padded to match the page) */
 .tbl--flush thead th:first-child, .tbl--flush tbody td:first-child{ padding-left:30px; }
 .tbl--flush thead th:last-child, .tbl--flush tbody td:last-child{ padding-right:30px; }

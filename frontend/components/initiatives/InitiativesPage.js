@@ -1739,6 +1739,52 @@ function LRow({
     openMenu(e.currentTarget, items, { search: false });
   };
 
+  /* INLINE PRODUCT / IMPACT PICKERS (2026-07-26). Both cells were presentational only — the tag
+     told you the value and gave you no way to change it, so re-filing an initiative meant opening
+     it. `products` was ALREADY being passed into this row and never read; this is its consumer.
+
+     · `e.stopPropagation()` is load-bearing — the whole <tr> has onClick={onOpen}, so without it
+       every picker click would navigate away instead of opening the menu (same guard the actions
+       cell already uses).
+     · The Menu primitive auto-enables its search box at ≥6 items, so a long product list gets one
+       for free and the 3 impacts don't.
+     · `product_id: ""` (NOT null) is how the backend unbinds — `update_initiative_ep` filters out
+       every None before it reaches the store, so null would be a silent no-op.
+     · `product_name` rides along purely for the OPTIMISTIC local patch; the server re-derives it. */
+  const openProductMenu = (e) => {
+    e.stopPropagation();
+    const items = products.map(([pid, pname]) => ({
+      label: pname,
+      dot: colorFor(pid || pname),
+      selected: String(it.product_id || "") === String(pid),
+      onClick: () => onUpdate(it.id, { product_id: pid, product_name: pname }),
+    }));
+    if (it.product_id) {
+      items.push({ sep: true });
+      items.push({
+        label: "Remove from product",
+        icon: "x",
+        onClick: () => onUpdate(it.id, { product_id: "", product_name: "" }),
+      });
+    }
+    if (!items.length) return;
+    openMenu(e.currentTarget, items);
+  };
+
+  const openImpactMenu = (e) => {
+    e.stopPropagation();
+    openMenu(
+      e.currentTarget,
+      IMPACTS.map((k) => ({
+        label: IMPACT_META[k].label,
+        dot: IMPACT_META[k].color,
+        selected: (it.impact || "medium") === k,
+        onClick: () => onUpdate(it.id, { impact: k }),
+      })),
+      { search: false },
+    );
+  };
+
   return (
     <tr
       style={dimmed ? { opacity: 0.75 } : undefined}
@@ -1785,8 +1831,9 @@ function LRow({
 
       {/* Impact — tonal wash + saturated icon; label pulled back to strong ink by the CSS.
           Wash inline for the same stale-chunk immunity. */}
-      <td data-label="Impact" className="iv-c-impact">
-        <span className="iv-celltag iv-impacttag" title={`${im.label} impact`}
+      <td data-label="Impact" className="iv-c-impact" onClick={openImpactMenu}>
+        <button type="button" className="iv-celltag iv-impacttag iv-celltag--pick"
+          title="Change impact"
           style={{
             color: im.color,
             background: 'color-mix(in srgb, currentColor 13%, transparent)',
@@ -1794,25 +1841,29 @@ function LRow({
           }}>
           <Ic k="priority" size={13} />
           <span className="iv-celltag__t">{im.label}</span>
-        </span>
+        </button>
       </td>
 
       {/* Product — the tinted product mark (same idiom the older grid table uses in
-          .iv-product-mark), replacing the anonymous colour square. */}
-      <td data-label="Product" className="iv-c-prod">
-        {it.product_name ? (
-          <span className="iv-celltag" title={it.product_name}>
-            <span
-              className="iv-product-mark"
-              style={{ color: colorFor(it.product_id || it.product_name) }}
-            >
-              <Ic k="grid" size={12} />
-            </span>
-            <span className="iv-celltag__t">{it.product_name}</span>
-          </span>
-        ) : (
-          <span className="faint">Unknown product</span>
-        )}
+          .iv-product-mark), replacing the anonymous colour square. Clicking it re-files the
+          initiative (see openProductMenu). */}
+      <td data-label="Product" className="iv-c-prod" onClick={openProductMenu}>
+        <button type="button" className="iv-celltag iv-celltag--pick"
+          title={it.product_name ? `${it.product_name} — click to change` : 'Assign a product'}>
+          {it.product_name ? (
+            <>
+              <span
+                className="iv-product-mark"
+                style={{ color: colorFor(it.product_id || it.product_name) }}
+              >
+                <Ic k="grid" size={12} />
+              </span>
+              <span className="iv-celltag__t">{it.product_name}</span>
+            </>
+          ) : (
+            <span className="iv-celltag__t faint">Unknown product</span>
+          )}
+        </button>
       </td>
 
       {/* Phase — stage NAME only. The ladder bars used to sit above the label; per the reference
@@ -2224,6 +2275,36 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     return () => clearShellNav('initiatives');
   }, [data?.name, tab, onBack, openCluster, nestedNav]);
 
+  /* PRODUCT / IMPACT from inside the initiative (the header crumb + chip). Same shape as
+     `reassignOwner` below: write, then re-fetch the full detail so every derived field and flag
+     stays consistent. `product_name` is only for the local echo — the server re-derives it — and
+     an empty-string `product_id` is how an initiative is UNBOUND (a null is filtered out before it
+     reaches the store, so it would be a silent no-op). */
+  const [detailProducts, setDetailProducts] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    listProducts()
+      .then((list) => {
+        if (!alive) return;
+        setDetailProducts(
+          (Array.isArray(list) ? list : [])
+            .map((p) => [String(p.id), String(p.name || "Untitled")])
+            .filter(([pid]) => pid),
+        );
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  const updateMeta = useCallback(async (_iid, patch) => {
+    try {
+      await updateInitiative(id, patch);
+      publishInitiative(await getInitiative(id));
+    } catch (e) {
+      toast(e.message || "Could not update the initiative.", { type: "error" });
+    }
+  }, [id, publishInitiative]);
+
   // Change the owner from INSIDE the initiative (the header Owner chip). Allowed for the owner / reporter /
   // admin; the server enforces the real gate (403). Re-fetch the full detail so all fields + flags stay fresh.
   const reassignOwner = async (owner) => {
@@ -2270,7 +2351,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
               <BuildStatusBanner it={data} canEdit={canEdit} onUpdated={publishInitiative} />
               {tab === "Overview" && (
                 <div className="iv-dhcard">
-                  <DetailHeader it={data} />
+                  <DetailHeader it={data} products={detailProducts} onUpdate={canEdit ? updateMeta : undefined} />
                 </div>
               )}
               <ClusterRecordsView
@@ -2310,7 +2391,7 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
               <BuildStatusBanner it={data} canEdit={canEdit} onUpdated={publishInitiative} />
               {tab === "Overview" && (
                 <div className="iv-dhcard">
-                  <DetailHeader it={data} />
+                  <DetailHeader it={data} products={detailProducts} onUpdate={canEdit ? updateMeta : undefined} />
                 </div>
               )}
               <div className="iv-detail-body">
@@ -2540,29 +2621,83 @@ function BuildStatusBanner({ it, canEdit, onUpdated }) {
    (menu → identity-confirm modal). Removing the Owner/Reporter chips removed that entry
    point with them, so the reassignment UI + its confirm modal are gone too — the backend
    route is untouched and a control can be re-added anywhere it's wanted. */
-function DetailHeader({ it }) {
+function DetailHeader({ it, products = [], onUpdate }) {
+  const openMenu = useMenu();
   const tm = TYPE_META[it.type] || TYPE_META.problem;
+  const im = IMPACT_META[it.impact] || IMPACT_META.medium;
   const iniCode =
     it.human_id || "INI-" + String(it.id || "").replace(/\D/g, "");
+  const canEditMeta = typeof onUpdate === "function";
+
+  /* Same inline pickers as the list row (2026-07-26) — the product crumb and the impact chip open
+     a menu instead of being read-only text. Kept in the EYEBROW rather than reviving the old
+     `type · product · impact` meta strip: that strip was removed on purpose because those facts
+     live elsewhere, and re-adding it would undo that. This adds only the two the user asked to be
+     changeable, on the crumb that was already showing product. */
+  const openProductMenu = (e) => {
+    if (!canEditMeta || !products.length) return;
+    const items = products.map(([pid, pname]) => ({
+      label: pname,
+      dot: colorFor(pid || pname),
+      selected: String(it.product_id || "") === String(pid),
+      onClick: () => onUpdate(it.id, { product_id: pid, product_name: pname }),
+    }));
+    if (it.product_id) {
+      items.push({ sep: true });
+      items.push({
+        label: "Remove from product",
+        icon: "x",
+        onClick: () => onUpdate(it.id, { product_id: "", product_name: "" }),
+      });
+    }
+    openMenu(e.currentTarget, items);
+  };
+  const openImpactMenu = (e) => {
+    if (!canEditMeta) return;
+    openMenu(
+      e.currentTarget,
+      IMPACTS.map((k) => ({
+        label: IMPACT_META[k].label,
+        dot: IMPACT_META[k].color,
+        selected: (it.impact || "medium") === k,
+        onClick: () => onUpdate(it.id, { impact: k }),
+      })),
+      { search: false },
+    );
+  };
+
   return (
     <>
     <header className="iv-dh">
-      {/* ── IDENTITY, and nothing else. The eyebrow carries PRODUCT → code → type, then the
-          name. The meta strip (type · product · impact), the Owner/Reporter chips and the
+      {/* ── IDENTITY, and nothing else. The eyebrow carries PRODUCT → code → type → impact, then
+          the name. The meta strip (type · product · impact), the Owner/Reporter chips and the
           four vitals cards (Signals · Confidence · Phase · Mode) were removed — every one of
           those facts is already on the phase tabs, the Overview rail or the list row. ── */}
       <div className="iv-dh-top">
         <div className="iv-dh-title-col">
           <div className="eyebrow iv-dh-eyebrow">
-            {it.product_name ? (
+            {it.product_name || canEditMeta ? (
               <>
-                <span className="iv-dh-prod">{it.product_name}</span>
+                <button type="button" className="iv-dh-prod iv-dh-pick" onClick={openProductMenu}
+                  disabled={!canEditMeta || !products.length}
+                  title={it.product_name ? `${it.product_name} — click to change` : "Assign a product"}>
+                  {it.product_name || "Add product"}
+                </button>
                 <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
               </>
             ) : null}
             <span className="iv-dh-code">{iniCode}</span>
             <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
             {tm.label} initiative
+            {canEditMeta ? (
+              <>
+                <span className="iv-dh-eyebrow-sep" aria-hidden="true" />
+                <button type="button" className="iv-dh-pick iv-dh-impact" onClick={openImpactMenu}
+                  style={{ color: im.color }} title="Change impact">
+                  {im.label} impact
+                </button>
+              </>
+            ) : null}
           </div>
           <div className="iv-dh-name">{it.name}</div>
         </div>

@@ -8,7 +8,9 @@
 import { useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
 import { Button, IconButton, Icon } from '@/components/atmos-ui';
-import { openMeeting, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
+import FileThumb from '@/components/common/FileThumb';
+import { toFileItem } from '@/components/common/fileRecord';
+import { openMeeting, eventAttachmentUrl, eventAttachmentThumbUrl, fmtBytes } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
 import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
 
@@ -217,7 +219,10 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                 {occ.attachments.map((a) => (
                   <a key={a.id} className="cal-evpop-att" href={eventAttachmentUrl(occ.id, a.id)}
                      target="_blank" rel="noreferrer" download title={`Download ${a.name}`}>
-                    <Icon name="file" size={13} />
+                    {/* the file's REAL content, not a generic glyph — same renderer as Storage */}
+                    <FileThumb it={toFileItem(a)} size={18}
+                      thumbUrl={() => eventAttachmentThumbUrl(occ.id, a.id)}
+                      mediaUrl={() => eventAttachmentUrl(occ.id, a.id)} />
                     <span className="cal-evpop-att-nm">{a.name}</span>
                     {fmtBytes(a.size_bytes) ? <span className="cal-evpop-att-sz">{fmtBytes(a.size_bytes)}</span> : null}
                   </a>

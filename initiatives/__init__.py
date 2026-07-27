@@ -61,6 +61,7 @@ from .store import (  # noqa: F401
     set_measure_status,
     add_measure_snapshot,
 )
+from . import context  # noqa: F401 — the initiative's own record as an optional LLM context block
 from . import files  # noqa: F401 — per-initiative attached files stored as Notion-like pages
 from . import launches  # noqa: F401 — DELIVERY → Launches aggregation (post-ship outcome metrics)
 from .launches import build_launches  # noqa: F401

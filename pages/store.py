@@ -1183,9 +1183,16 @@ def _anchor_survives(quote, hay):
         return True                     # an un-anchored / general comment is never content-pruned
     if q in hay:
         return True
-    w = min(len(q), COMMENT_MIN_FRAGMENT)
-    if w >= len(q):
-        return False                    # a short quote must survive in full
+    # How long a surviving run still counts as "part of it is there". For a quote SHORTER than the
+    # floor there is no 12-char run to look for, and the old code answered that by demanding the
+    # quote survive in FULL — so editing one character of a five-word highlight DELETED someone's
+    # comment. The rule is "keep it while any of the text remains", so scale the window down for a
+    # short quote instead of hard-failing.
+    #
+    # This only ever WIDENS the keep side (`min(12, …) <= min(len(q), 12)`), which is the safe
+    # direction for an irreversible operation: nothing that is kept today can start being pruned.
+    # A quote whose text is entirely gone still finds no run at any position → still pruned.
+    w = min(COMMENT_MIN_FRAGMENT, max(1, (len(q) + 1) // 2))
     for i in range(len(q) - w + 1):
         if q[i:i + w] in hay:
             return True

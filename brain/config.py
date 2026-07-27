@@ -1214,7 +1214,17 @@ EVENTS_LEGACY = os.environ.get("READ_EVENTS_LEGACY", "1") == "1"
 EVENTS_INTELLIGENT = os.environ.get("READ_EVENTS_INTELLIGENT", "1") == "1"   # graph-grounded event retrieval (primary)
 READ_EVENT_TOPIC_MIN = int(os.environ.get("READ_EVENT_TOPIC_MIN", "3"))            # min events for a topic to be selectable
 READ_EVENT_AGG_MAX = int(os.environ.get("READ_EVENT_AGG_MAX", "20000"))    # in-memory aggregation bound (scale guard); above this the DB measure pass carries exact numbers
-READ_EVENT_TOPIC_SELECT_TIMEOUT = int(os.environ.get("READ_EVENT_TOPIC_SELECT_TIMEOUT", "25"))  # LLM topic-pick timeout
+# LLM topic-pick timeout. MUST fit the token budget the same call is given
+# (EVENT_TOPIC_SELECT_MAX_TOKENS below): 25s was sized when the pick ran on a non-reasoning model
+# with max_tokens=400. On Fireworks/DeepSeek the model spends most of its budget THINKING, so a
+# 25s clock cut every call mid-thought — each then fell through the whole model chain and one
+# scan cost 192s. The two numbers must agree or the call cannot succeed at any price. The K
+# samples run CONCURRENTLY, so this is wall-clock once, not K times.
+READ_EVENT_TOPIC_SELECT_TIMEOUT = int(os.environ.get("READ_EVENT_TOPIC_SELECT_TIMEOUT", "60"))
+# Token budget for that same pick. Floors the old hardcoded 400 (which truncated the model
+# mid-reasoning on Fireworks, so it never emitted the JSON — see brain/read/events.py). The
+# ANSWER is a few tokens of JSON; this only buys room to think.
+EVENT_TOPIC_SELECT_MAX_TOKENS = int(os.environ.get("READ_EVENT_TOPIC_SELECT_MAX_TOKENS", "4000"))
 READ_EVENT_TOPIC_SAMPLES = int(os.environ.get("READ_EVENT_TOPIC_SAMPLES", "3"))  # K-sample union of the funnel-topic pick (consistency: hosted gpt-oss is non-deterministic; the union is stable + complete so the scope doesn't swing run-to-run)
 READ_EVENT_TOPIC_CACHE = os.environ.get("READ_EVENT_TOPIC_CACHE", "1") not in ("0", "false", "")  # cache the topic union on (query, KG) so the SAME question returns the IDENTICAL event scope every run
 READ_EVENT_ENTITY_HUB_MAX = int(os.environ.get("READ_EVENT_ENTITY_HUB_MAX", "400"))  # skip hub entities in event traversal                       # bulk R5.5 scan on/off

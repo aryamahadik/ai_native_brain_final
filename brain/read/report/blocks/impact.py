@@ -92,7 +92,12 @@ def _version_cohort(result, events):
         if fail and (worst is None or key > worst[:2]):
             worst = (key[0], key[1], vlabel)
 
-    if not series:
+    # A chart of ONE data point is not a comparison — a grouped bar with a single release, a
+    # donut that is one 100%% ring, a bar chart with one bar. It carries no information the
+    # surrounding prose doesn't already state, and in a shipped report it reads as broken. The
+    # rest of this pipeline already refuses at <2 (`_sec_source_mix`, the measure trend,
+    # `charts_svg._line`, the timeline, the causal chain); these three were the exceptions.
+    if len(series) < 2:
         return None
 
     bad_version = worst[2] if worst else None
@@ -160,7 +165,12 @@ def _outcome_donut(result, events):
             continue
         series.append([str(key), count])
 
-    if not series:
+    # A chart of ONE data point is not a comparison — a grouped bar with a single release, a
+    # donut that is one 100%% ring, a bar chart with one bar. It carries no information the
+    # surrounding prose doesn't already state, and in a shipped report it reads as broken. The
+    # rest of this pipeline already refuses at <2 (`_sec_source_mix`, the measure trend,
+    # `charts_svg._line`, the timeline, the causal chain); these three were the exceptions.
+    if len(series) < 2:
         return None
 
     primary, alts = pick_viz(
@@ -206,7 +216,12 @@ def _top_events(result, events):
             continue
         cleaned.append((count, [str(key), count]))
 
-    if not cleaned:
+    # A chart of ONE data point is not a comparison — a grouped bar with a single release, a
+    # donut that is one 100%% ring, a bar chart with one bar. It carries no information the
+    # surrounding prose doesn't already state, and in a shipped report it reads as broken. The
+    # rest of this pipeline already refuses at <2 (`_sec_source_mix`, the measure trend,
+    # `charts_svg._line`, the timeline, the causal chain); these three were the exceptions.
+    if len(cleaned) < 2:
         return None
 
     # Descending by count; Python's sort is stable so equal counts keep source order.

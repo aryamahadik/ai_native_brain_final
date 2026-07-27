@@ -279,13 +279,28 @@ def _meet_code():
 
 
 # ── CRUD ────────────────────────────────────────────────────────────────────────
+# Act mirrors an ASSIGNED task's scheduled window onto the assignee's calendar as a busy block
+# (`act/calendar_sync.mirror_task_event`, marked `from_task`). Those blocks are HIDDEN from the
+# calendar by default (2026-07-26, on request: a task's schedule is Act's business, not the
+# calendar's). This is a READ filter, not a delete — the rows and the `from_task` link stay intact,
+# so flipping `CALENDAR_SHOW_TASK_EVENTS=1` brings them straight back with nothing lost.
+#
+# SAFE because the availability/overlap engine does NOT read them: `calendar_sync.
+# _person_calendar_intervals` explicitly SKIPS `from_task` events and surfaces the same commitments
+# from the TASK model instead ("never doubled"). So who-is-double-booked keeps working unchanged.
+CALENDAR_SHOW_TASK_EVENTS = os.environ.get("CALENDAR_SHOW_TASK_EVENTS", "0") not in ("0", "false", "")
+
+
 def list_events(target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY starts_at ASC LIMIT {_CAP}", None, target)
         # SECURITY: drop PRIVATE events the caller doesn't organize / isn't invited to (per-user layer on
         # top of the per-workspace DB isolation). Shape first so guests/organizer are normalized for _can_see.
-        return [ev for ev in (_shape(r) for r in rows) if _can_see(ev)]
+        out = [ev for ev in (_shape(r) for r in rows) if _can_see(ev)]
+        if not CALENDAR_SHOW_TASK_EVENTS:
+            out = [ev for ev in out if not (ev.get("from_task") or "").strip()]
+        return out
     except Exception as e:
         print("[calevents] list failed:", e)
         return []

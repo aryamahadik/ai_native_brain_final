@@ -274,9 +274,15 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
 
   const ql = q.trim().toLowerCase();
   const matches = (u) => !ql || (u.name || '').toLowerCase().includes(ql) || (u.email || '').toLowerCase().includes(ql);
-  const sugg = roster.filter((u) => u.id && u.id !== me && !picked.includes(u.id) && matches(u));
-  const chanList = channels.filter((c) => !ql || (c.name || '').toLowerCase().includes(ql));
+  // SUGGESTIONS ONLY WHILE TYPING (2026-07-26). The dialog used to open with the whole roster and
+  // every channel already listed, which buried the message being forwarded under two long lists.
+  // Now the default view is the MESSAGE; the picklists appear as you type and filter down, and
+  // they stay capped so the dialog can't grow taller than the scrim.
+  const open = !!ql;
+  const sugg = roster.filter((u) => u.id && u.id !== me && !picked.includes(u.id) && matches(u)).slice(0, 8);
+  const chanList = channels.filter((c) => !ql || (c.name || '').toLowerCase().includes(ql)).slice(0, 6);
   const chosen = picked.map((id) => roster.find((u) => u.id === id)).filter(Boolean);
+  const chosenChans = Array.from(chans).map((id) => channels.find((c) => c.id === id)).filter(Boolean);
 
   const add = (u) => {
     if (!u) return;
@@ -288,7 +294,14 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
   const onKeyDown = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
     if (e.key === 'Backspace' && !q && picked.length) { drop(picked[picked.length - 1]); return; }
-    if (!sugg.length) return;
+    if (e.key === 'Backspace' && !q && !picked.length && chans.size) {
+      tgC(Array.from(chans)[chans.size - 1]); return;            // symmetric with the people chips
+    }
+    // With the lists hidden, Enter on a filled To: row must FORWARD — otherwise the primary key
+    // silently does nothing. And the highlighted-row Enter below must not fire against an
+    // invisible list.
+    if (e.key === 'Enter' && !open && total) { e.preventDefault(); submit(); return; }
+    if (!open || !sugg.length) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => (h + 1) % sugg.length); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => (h - 1 + sugg.length) % sugg.length); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); add(sugg[Math.min(hi, sugg.length - 1)]); }
@@ -320,6 +333,17 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
                   onClick={() => drop(u.id)}><Icon name="x" size={10} /></button>
               </span>
             ))}
+            {/* CHANNELS chip here too. They used to be represented ONLY by rows highlighted in the
+                (always-visible) channel list; now that the list is hidden until you type, a ticked
+                channel would otherwise be invisible except as a number in the footer. */}
+            {chosenChans.map((c) => (
+              <span key={c.id} className="lc-compose__chip">
+                <Icon name={c.is_private ? 'lock' : 'hash'} size={13} />
+                <span className="lc-compose__chip-nm">{c.name}</span>
+                <button type="button" className="lc-compose__chip-x" aria-label={`Remove ${c.name}`}
+                  onClick={() => tgC(c.id)}><Icon name="x" size={10} /></button>
+              </span>
+            ))}
             <input ref={inputRef} autoFocus className="lc-fw__in" value={q}
               placeholder={picked.length ? 'Add more people…' : 'Search people or channels…'}
               onChange={(e) => { setQ(e.target.value); setHi(0); }}
@@ -335,6 +359,7 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
               : message?.sticker ? <span><Icon name="smiley" size={13} /> Sticker</span>
               : renderMarkdown(message?.content || '(no text)', { emojiByName })}
           </div>
+          {open && (<>
           <div className="eyebrow">{picked.length >= 2 ? 'People — forwarding as a group' : 'People'}</div>
           <div className="lc-picklist" style={{ maxHeight: 230 }}>
             {sugg.map((u, i) => (
@@ -350,9 +375,7 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
               </div>
             ))}
             {!sugg.length && (
-              <div className="lc-pop__empty">
-                {ql ? `No one matches "${q.trim()}".` : (picked.length ? 'Everyone else is already added.' : 'No other members yet.')}
-              </div>
+              <div className="lc-pop__empty">{`No one matches "${q.trim()}".`}</div>
             )}
           </div>
           {chanList.length > 0 && <div className="eyebrow">Channels</div>}
@@ -367,6 +390,7 @@ export function ForwardModal({ message, roster = [], channels = [], me, onClose,
               </div>
             ))}
           </div>
+          </>)}
         </div>
         <div className="lc-md__foot">
           <span className="lc-md__preview">{total ? `${total} selected` : ''}</span>

@@ -647,10 +647,15 @@ export default function TaskDrawer({ iid, task, tasks, members, workflow, workfl
               The "Move to <next>" / "Advance…" button that used to sit here is GONE (item 7): it was a
               third way to do what the Details rail's Stage row and the board's own status control
               already do, directly above and beside it. One control per job — Stage moves the ticket.
-              "Cancel task" was REMOVED for the same reason (2026-07-26): the Details rail's Stage
-              control and the board both already move a ticket to `canceled`. REOPEN stays — a
-              already-canceled ticket has no other way back, since `canceled` is a cross-flag that
-              `wfNext()` can never list. */}
+
+              "Cancel task" was REMOVED on request (2026-07-26). ⚠️ BE HONEST ABOUT WHAT THAT COSTS:
+              this was the ONLY cancel affordance for a ticket governed by a real workflow. `canceled`
+              is a CROSS-FLAG, not a workflow state, so `wfNext()` can never list it and the Stage
+              control does not offer it; the board has no canceled column either. Only the built-in
+              fallback ladder (`LEGAL`, used when no workflow resolves) still exposes it. So on the
+              normal path a ticket can now be Deleted but not Cancelled — `move('canceled')` and the
+              backend transition remain intact, so restoring the button is a one-line revert.
+              REOPEN stays: an already-canceled ticket has no other way back. */}
           <div className="tkt-acts">
             {canceled ? (
               <button className="btn btn--sm btn--ghost" style={{ justifyContent: 'center' }}

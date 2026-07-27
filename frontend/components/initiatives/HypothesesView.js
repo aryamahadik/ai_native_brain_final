@@ -444,7 +444,14 @@ function FactorBar({ label, score, max, filter }) {
    them out and this renders nothing rather than firing a request that 404s. */
 export function useKgNode(id) {
   const [detail, setDetail] = useState(null);
-  const [state, setState] = useState("idle");   // idle | loading | ready | empty | error
+  // idle | loading | ready | empty | missing | error
+  //  · empty   = no KG id was even requested (a captured `if_…` signal) → render NOTHING, correct.
+  //  · missing = a REAL id was requested and the graph returned no node.
+  // Those two were collapsed into "empty", so a stale evidence pointer — a record from an earlier
+  // knowledge-graph build that no longer exists — rendered as complete silence: the row looked
+  // clickable, you clicked it, and the side section stayed blank with no explanation. That is the
+  // reported bug. They are now distinct so the UI can say which one happened.
+  const [state, setState] = useState("idle");
   useEffect(() => {
     const nid = kgSignalIds([id])[0];
     if (!nid) { setState("empty"); setDetail(null); return undefined; }
@@ -453,7 +460,7 @@ export function useKgNode(id) {
     getGraphNode(nid)
       .then((d) => {
         if (!alive) return;
-        if (d && d.node) { setDetail(d); setState("ready"); } else { setDetail(null); setState("empty"); }
+        if (d && d.node) { setDetail(d); setState("ready"); } else { setDetail(null); setState("missing"); }
       })
       .catch(() => { if (alive) setState("error"); });
     return () => { alive = false; };
@@ -467,6 +474,8 @@ function KgNodeMeta({ id, detail: detailProp, state: stateProp }) {
   const detail = detailProp === undefined ? own.detail : detailProp;
   const state = stateProp === undefined ? own.state : stateProp;
 
+  // "missing"/"error" now fall THROUGH to the shell below and explain themselves; only a genuinely
+  // un-requested record renders nothing.
   if (state === "empty" || state === "idle") return null;
   return (
     <div className="iv-kgmeta">
@@ -479,7 +488,14 @@ function KgNodeMeta({ id, detail: detailProp, state: stateProp }) {
           </button>
         )}
       </div>
-      {state === "error" ? (
+      {state === "missing" ? (
+        <p className="faint" style={xs}>
+          This record isn’t in the knowledge graph any more — it was cited by an earlier
+          investigation, and the graph has been rebuilt since. The claim and its reference below are
+          still exactly what that investigation recorded; re-run the investigation to restore the
+          underlying record.
+        </p>
+      ) : state === "error" ? (
         <p className="faint" style={xs}>Could not load this record’s details.</p>
       ) : (
         <NodeDetailBody
@@ -670,7 +686,21 @@ function InvEvidenceDetail({ item, onClose, inDrawer = false }) {
         </div>
       )}
       <p style={{ fontSize: "var(--t-sm)", lineHeight: 1.5 }}>{item.claim}</p>
+      {/* THE VERBATIM SPAN. `_resolve_evidence_items` (server.py) already ships `quote` — the exact
+          text the investigation cited — and it was never rendered, so a row whose KG record had
+          since been rebuilt away showed a claim and nothing else. This is the actual evidence, and
+          unlike the record lookup it can never go stale: it was frozen into the case file. */}
+      {item.quote ? (
+        <blockquote className="iv-evq">{item.quote}</blockquote>
+      ) : null}
       <div className="att-state" style={{ marginTop: 10 }}>
+        {/* the reference always shows — it is what the answer cited, record or no record */}
+        {item.ref && (
+          <div className="att-state__row">
+            <span className="att-state__k">Reference</span>
+            <span className="mono">[{item.ref}]</span>
+          </div>
+        )}
         {/* Source / Observed / Type are DERIVED from the thin evidence row. When the real KG record
             loads below it owns those facts authoritatively, so these stand down rather than
             printing a second, sparser copy of the same thing. */}

@@ -475,15 +475,18 @@ def add_room_members(rid, new_ids, target=None):
 
 
 def remove_room_member(rid, uid, target=None):
+    """Remove one member from a GROUP. Leaving is a membership change, never a destructive one.
+
+    ⚠️ It used to HARD-DELETE the room and EVERY message the moment the last member left. That
+    reads fine until you picture the actual case: a 2-person group whose other member already left,
+    where "Leave" then wipes your own entire history of it — data loss dressed up as garbage
+    collection, and unrecoverable. An empty room is now simply left empty; it is invisible to
+    everyone (nobody is a member), it costs a row, and the history survives for an admin/export.
+    Deleting a conversation FOR YOURSELF is `hide_conversation`, which is per-user and reversible."""
     r = get_room(rid, target)
     if not r:
         return None
     members = [m for m in (r.get("member_ids") or []) if m != uid]
-    if not members:
-        _arcade("DELETE FROM lc_messages WHERE scope='room' AND parent_id=:id", {"id": rid},
-                target, kind="command")
-        _arcade("DELETE FROM lc_rooms WHERE id=:id", {"id": rid}, target, kind="command")
-        return {"deleted": True}
     return update_room(rid, {"member_ids": members}, target)
 
 
@@ -495,9 +498,17 @@ def remove_room_member(rid, uid, target=None):
 #                   gone, not just tidied out of the sidebar.
 # Nothing is ever removed for the other person: deleting a DM for both sides would destroy someone
 # else's record of a conversation, which is not ours to do (that is what `remove_room_member` above
-# would do, and why this is deliberately not implemented as a leave). A NEW message reopens the
-# conversation (WhatsApp semantics — a delete must never become a silent block) but it comes back
-# EMPTY: clear_hidden only flips is_hidden, it never lowers the watermark.
+# would do, and why this is deliberately not implemented as a leave).
+#
+# WHAT A NEW MESSAGE DOES — and this is the fix for "I delete it and it comes right back"
+# (2026-07-26). The rule used to be "any new message reopens it", for rooms AND channels. In a
+# CHANNEL with any traffic that undid the delete within seconds, which made the feature useless and
+# is exactly what kept getting reported. The two cases are genuinely different:
+#   · DM / group  → a new message REOPENS it (WhatsApp semantics). A person writing to you directly
+#                   must never be silently swallowed; the conversation returns EMPTY (the watermark
+#                   is never lowered), so it reads as a fresh thread, not an undelete.
+#   · CHANNEL     → STAYS DELETED. Nobody wrote to you personally; a channel is a room you chose to
+#                   leave, and it is rejoined deliberately, from the browser.
 def _hide_id(uid, scope, parent_id):
     return f"{uid}:{scope}:{parent_id}"
 
@@ -595,7 +606,11 @@ def clear_hidden(scope, parent_id, user_id=None, target=None):
     message RESURRECTS the conversation rather than being silently swallowed.
 
     It flips `is_hidden` and deliberately does NOT delete the row: `cleared_seq` must survive, or
-    the resurrected conversation would drag the user's deleted history back with it."""
+    the resurrected conversation would drag the user's deleted history back with it.
+
+    ⚠️ The message path calls this for ROOMS ONLY (see the block comment above `_hide_id`): a
+    deleted CHANNEL must not be resurrected by other people's traffic. An explicit
+    `clear_hidden(..., user_id=me)` — the Restore action — still works for both scopes."""
     target = ensure_schema(target)
     try:
         if user_id:

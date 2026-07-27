@@ -11172,6 +11172,35 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-list-root .ini-tbl .iv-pdot {
     width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block;
 }
+/* The DETAIL header's product crumb + impact chip are pickers too (DetailHeader). Same idea as the
+   list cells: they must read as the plain eyebrow text they replaced, with the affordance only on
+   hover. `font:inherit` is what stops the UA button styling from breaking the eyebrow's type. */
+.iv-dh-pick {
+    font: inherit; color: inherit; background: none; border: 0; padding: 1px 5px; margin: -1px -5px;
+    border-radius: var(--r-sm); cursor: pointer; letter-spacing: inherit; text-transform: inherit;
+    transition: background var(--d1);
+}
+.iv-dh-pick:hover:not(:disabled) { background: var(--fill); }
+.iv-dh-pick:disabled { cursor: default; }
+.iv-dh-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.iv-dh-impact { font-weight: 500; }
+
+/* Impact + Product are now BUTTONS that open a picker (InitiativesPage `openImpactMenu` /
+   `openProductMenu`). They must still read as the quiet tags they were — the affordance only
+   appears on hover, so the table's density is unchanged. `font:inherit` + the resets are what stop
+   the UA button styles (border, background, 13px Arial, centre-align) from landing in the cell. */
+.iv-list-root .ini-tbl .iv-celltag--pick {
+    font: inherit; color: inherit; background: none; border: 1px solid transparent;
+    padding: 2px 6px; margin: -2px -6px; border-radius: var(--r-sm);
+    cursor: pointer; text-align: left; max-width: 100%;
+    transition: background var(--d1), border-color var(--d1);
+}
+.iv-list-root .ini-tbl .iv-celltag--pick:hover { background: var(--fill); border-color: var(--hairline); }
+.iv-list-root .ini-tbl .iv-celltag--pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* the impact tag carries its own tinted wash inline, so its hover must not overwrite it */
+.iv-list-root .ini-tbl .iv-impacttag.iv-celltag--pick:hover {
+    border-color: color-mix(in srgb, currentColor 38%, transparent);
+}
 /* the label text truncates with an ellipsis inside its fixed column (rather than a hard mid-word clip)
    when a value is unusually long — the dot/icon/bars stay put, only the text ellipsizes. */
 .iv-list-root .ini-tbl .iv-celltag { min-width: 0; }
@@ -11942,3 +11971,12 @@ a.exs-quote__src:hover{ color:var(--accent); }
   align-items:center; justify-content:center; font-size:11px; font-weight:600; margin-top:1px;
   color:var(--accent); background:color-mix(in oklab, var(--accent) 12%, transparent); }
 .iv-causal-step__t{ font-size:var(--t-sm); line-height:1.5; color:var(--text-1); }
+
+/* the verbatim evidence span on an investigation-evidence row (HypothesesView InvEvidenceDetail).
+   It is a QUOTE from a real record, so it reads as one — indented off an accent rule, not as more
+   body copy competing with the claim above it. */
+.iv-evq {
+    margin: 8px 0 0; padding: 6px 0 6px 11px;
+    border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
+    font-size: var(--t-sm); line-height: 1.5; color: var(--text-2);
+}

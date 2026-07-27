@@ -2354,9 +2354,21 @@ def register(app):
         title = (t.get("title") or "").strip()
         if not title:
             return {"ok": False, "error": "title_empty"}
+        # THE INITIATIVE THIS TASK BELONGS TO rides along (item 8). Writing a task overview from the
+        # TITLE ALONE is guesswork — the model had no idea what problem the work is for, what the
+        # investigation found, or which solution was chosen. Strictly optional and clearly marked as
+        # data, so a task on a bare initiative degrades to exactly the old behaviour.
+        _ctx = ""
+        try:
+            from initiatives import context as _init_ctx, get_initiative as _get_init
+            _iid = (t.get("initiative_id") or "").strip()
+            if _iid:
+                _ctx = _init_ctx.block(_get_init(_iid, detail=True) or {})
+        except Exception as _e:                                # noqa: BLE001 — never fail a regenerate
+            print("[act] initiative context unavailable:", _e)
         try:
             out = _llm([{"role": "system", "content": _REGENERATE_SYS},
-                        {"role": "user", "content": f"Write an overview for this task: {title}"}],
+                        {"role": "user", "content": f"Write an overview for this task: {title}" + _ctx}],
                        max_tokens=500, reasoning=None)
             overview = out.strip()[:3000]
         except Exception:

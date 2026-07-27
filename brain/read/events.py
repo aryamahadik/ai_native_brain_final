@@ -755,9 +755,24 @@ def _select_event_topics(query_text, topics, survivor_topic_ids):
                    "Indices of the topics whose events are relevant to this question:")
             timeout = getattr(config, "READ_EVENT_TOPIC_SELECT_TIMEOUT", 25)
 
+            # MEASURED BUG (2026-07-26): `max_tokens=400` was sized for a non-reasoning model, but
+            # the read path now runs on Fireworks/DeepSeek where max_tokens bounds the WHOLE
+            # completion — reasoning INCLUDED (§0aw). The model spent all 400 tokens thinking and
+            # never emitted the JSON, so llm_core rejected it as "truncated during reasoning" and
+            # the fallback returned raw chain-of-thought that would not parse. Result: all 3
+            # concurrent samples failed, 32 event topics were found and 0 selected, and
+            # `intelligent_scan` returned None on every run — silently, because the except below
+            # only prints. `llm.py` already floors this for the gpt-oss and OpenRouter bodies
+            # (GPTOSS_MIN_OUTPUT_TOKENS, "so a small answer size isn't starved by the thinking");
+            # this call reaches Fireworks through `llm_core`, which does not, so it floors here.
+            # The ANSWER is a few tokens of JSON either way — this only buys room to think.
+            _sel_tokens = int(getattr(config, "EVENT_TOPIC_SELECT_MAX_TOKENS", 0)
+                              or getattr(config, "GPTOSS_MIN_OUTPUT_TOKENS", 6000))
+
             def _one(_):
                 out = llm.complete(usr, model=config.GPTOSS_MODEL, system=sys_p, json_mode=True,
-                                   max_tokens=400, temperature=0, reasoning_effort="low", timeout=timeout)
+                                   max_tokens=_sel_tokens, temperature=0, reasoning_effort="low",
+                                   timeout=timeout)
                 if isinstance(out, str):
                     out = _json.loads(out)
                 idxs = out.get("topics", []) if isinstance(out, dict) else (out if isinstance(out, list) else [])

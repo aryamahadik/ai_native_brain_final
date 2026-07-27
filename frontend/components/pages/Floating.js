@@ -37,7 +37,15 @@ export default function Floating({ anchor, className = '', role, zIndex = 250, g
       el.style.maxHeight = `${fit}px`;
       setCap(fit);
 
-      const h = el.offsetHeight, w = el.offsetWidth;
+      // MEASURE THE CHILD WHEN THE WRAPPER COLLAPSES. `.menu` is `position:fixed` (atmosphor.css),
+      // so a child that is itself a positioned surface takes ITSELF out of this wrapper's flow and
+      // `offsetHeight`/`offsetWidth` read 0. With h=0 the "does it fit below?" test on the next
+      // line is true for EVERY anchor, so the flip never fires and the popover paints straight off
+      // the bottom of the screen — the invisible emoji picker on the pinned Transcripts/Initiatives
+      // rows. Falling back to the child's own box restores the flip AND both clamps.
+      const kid = el.firstElementChild;
+      const h = el.offsetHeight || (kid ? kid.offsetHeight : 0);
+      const w = el.offsetWidth || (kid ? kid.offsetWidth : 0);
       let top;
       if (anchor.bottom + gap + h <= vh - pad) top = anchor.bottom + gap;        // below (preferred)
       else if (anchor.top - gap - h >= pad) top = anchor.top - gap - h;          // flip above the anchor
@@ -80,7 +88,10 @@ export default function Floating({ anchor, className = '', role, zIndex = 250, g
     <div className="atmos-ui" style={{ position: 'fixed', inset: 0, zIndex, pointerEvents: 'none' }}>
       <div
         ref={ref}
-        className={className}
+        /* `pg-float` is the hook that puts a positioned CHILD back in flow (pages.css) so this
+           wrapper measures its real size. The height fallback above covers the placement math;
+           this makes the maxHeight cap + internal scroll work too. */
+        className={`pg-float${className ? ` ${className}` : ''}`}
         role={role}
         {...rest}
         style={{

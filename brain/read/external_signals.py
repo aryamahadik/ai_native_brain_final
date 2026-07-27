@@ -315,6 +315,11 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
         rows = _fetch_rows(None)
     if not rows:
         return empty
+    # `_fetch_rows` is BOUNDED at _MAX_ROWS. When the fetch came back full, the row count is a floor,
+    # not the corpus size — and `summary_line` puts this number verbatim into the R10 prompt as a
+    # grounded total, so it must not silently understate. A plain COUNT is cheap (measured 2.5s; it
+    # is NOT the field-index path that cost 177s), so ask the DB for the real number in that case.
+    capped = len(rows) >= _MAX_ROWS
     if require_relevance:
         # Narrow to the rows that actually mention this question BEFORE anything is counted, so the
         # totals/sources/themes/quotes all describe the relevant slice rather than the whole crawl.
@@ -322,6 +327,17 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
         if not rows:
             return {**empty, "skipped": "off_topic"}
     total = len(rows)
+    if capped and not require_relevance:
+        try:
+            from .. import arcade
+            _sql = "SELECT count(*) as c FROM signal_clean WHERE integration='web_scrape'"
+            _p = {}
+            if scrape_id:
+                _sql += " AND structured_fields LIKE :sid"
+                _p["sid"] = f'%"scrape_id": "{scrape_id}"%'
+            total = max(total, int((arcade.query(_sql, _p or None) or [{}])[0].get("c") or 0))
+        except Exception:
+            pass                                     # keep the row count rather than fail the scan
 
     # the domain breakdown, from the rows themselves — this is what used to cost ~2 minutes by
     # going through evidence_tools' field-index dimension resolution
@@ -373,6 +389,10 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
         "quotes": quotes[:max_quotes],
         "window": window,
         "scrape_id": scrape_id or "",       # which crawl this read (a receipt, like every other number)
+        # `total` is the corpus size; the splits below are computed over the rows actually read.
+        # `capped` says when those differ — no silent truncation, same contract as evidence_tools.
+        "analyzed": len(rows),
+        "capped": bool(capped),
         # the evidence_tools filter that reproduces these numbers — the receipt every other
         # grounded count in this codebase carries
         "recipe": _scope_filter(scrape_id),

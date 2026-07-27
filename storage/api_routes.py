@@ -245,7 +245,12 @@ def _download_headers(disp, fname, *, inline):
 # px long edge. 1024 (was 640) because the tile is not the only consumer: the Storage inspector shows
 # this same raster as a 230x150 hero, which at 2x DPR wants ~460px of real pixels for the WIDE side of
 # a portrait image — 640 left it visibly soft. Still far below any full-size render.
-_THUMB_MAX = 1024
+# 1600 (was 1024, 2026-07-26): this raster is what EVERY surface except the full-screen viewer
+# shows, and several of them are far bigger than a grid tile (the Storage inspector hero, a page
+# file block, an initiative attachment card). At 2x DPR a 1024px long edge is already soft on a
+# ~700px-wide block, which is the "low-res / not HD" half of the report. Knob so it can be tuned
+# without a code change; the 40 MP decode ceiling below is the real DoS guard and is unchanged.
+_THUMB_MAX = int(os.environ.get("STORAGE_THUMB_MAX", "1600"))
 # Bounded in-process cache; upload bytes are immutable once written. Budgeted in BYTES, not entries:
 # a 256-entry count cap says nothing about memory (a lossless PNG screenshot thumb is ~20x a photo
 # JPEG), and a workspace over 256 files thrashed it — re-paying the decode/LibreOffice cost forever.
@@ -403,12 +408,41 @@ def _decode_srgb(raw, want_format=False):
         try:
             src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
             dst = ImageCms.createProfile("sRGB")
+            # PERCEPTUAL + BLACKPOINTCOMPENSATION rather than RELATIVE_COLORIMETRIC. Perceptual
+            # COMPRESSES an out-of-gamut colour instead of pinning it to the sRGB boundary, and BPC
+            # stops shadows crushing to black in the same pass.
+            #
+            # ⚠️ HONEST LIMIT, MEASURED: this changes NOTHING for Display-P3 or AdobeRGB. Those are
+            # matrix-shaper profiles with no perceptual table, so littlecms silently falls back to
+            # colorimetric clipping whatever intent is requested — verified against the real
+            # /System/Library/ColorSync/Profiles/Display P3.icc, where (230,20,60) still lands on
+            # (251,0,51). It only helps profiles that CARRY a perceptual LUT (CMYK/output profiles,
+            # many scanner profiles). The actual fix for a washed-out PREVIEW is not to re-encode
+            # at all: `FileThumb` now points large image surfaces at the ORIGINAL bytes and lets the
+            # browser colour-manage them. This raster remains what small tiles use.
             return _out(ImageCms.profileToProfile(
                 img, src, dst,
-                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
-                outputMode=out_mode))
+                renderingIntent=ImageCms.Intent.PERCEPTUAL,
+                outputMode=out_mode,
+                flags=getattr(ImageCms, "FLAGS", {}).get("BLACKPOINTCOMPENSATION", 0)
+                if isinstance(getattr(ImageCms, "FLAGS", None), dict) else 0))
         except Exception as e:                                   # noqa: BLE001
-            print("[storage] icc→srgb convert failed (plain convert fallback):", e)
+            print("[storage] icc→srgb convert failed (keeping the source profile):", e)
+            # ⚠️ DO NOT silently drop the profile here. `img.convert()` keeps the wide-gamut pixel
+            # VALUES and throws the profile away, so the browser reads P3/AdobeRGB numbers as sRGB
+            # — which is precisely the washed-out image this whole function exists to prevent.
+            # Any profile lcms rejects (ICC v4 variants, a truncated profile, an RGB profile left
+            # on a mode-L image) used to land here. Carrying the ORIGINAL profile through means the
+            # browser can still do the conversion itself; only if that also fails do we convert.
+            try:
+                out = _out(img.convert(out_mode))
+                if isinstance(out, tuple):
+                    out[0].info["icc_profile"] = icc
+                else:
+                    out.info["icc_profile"] = icc
+                return out
+            except Exception:                                    # noqa: BLE001
+                pass
     return _out(img.convert(out_mode))
 
 
@@ -451,14 +485,23 @@ def _make_thumb(raw, mime, name="", item_id=""):
             img, src_fmt = _decode_srgb(raw, want_format=True)
             if img is None:
                 return None
+            # UPSCALE-SAFE: `thumbnail()` only ever shrinks, so a small source is untouched.
             img.thumbnail((_THUMB_MAX, _THUMB_MAX), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
+            _icc = img.info.get("icc_profile")
             if img.mode == "RGBA" or src_fmt in _LOSSLESS_SRC:
+                # A screenshot/diagram/chart stays LOSSLESS. PNG carries the profile via im.info.
                 img.save(buf, "PNG", optimize=True)
                 return ("image/png", buf.getvalue())
             # quality 92 + no chroma subsampling: this raster IS the preview in the grid AND the
             # inspector hero — keep color edges (reds especially) crisp instead of 4:2:0-smearing.
-            img.save(buf, "JPEG", quality=92, optimize=True, subsampling=0)
+            # `icc_profile=` is REQUIRED here: Pillow's PNG plugin falls back to `im.info`, but the
+            # JPEG plugin reads ONLY `encoderinfo` — so without this the JPEG branch shipped an
+            # UNTAGGED raster while the PNG branch shipped a tagged one. An untagged wide-gamut
+            # raster is rendered as sRGB by the browser, i.e. visibly flat: the same washed-out
+            # result the colour management above exists to prevent, reintroduced at the last step.
+            img.save(buf, "JPEG", quality=92, optimize=True, subsampling=0,
+                     **({"icc_profile": _icc} if _icc else {}))
             return ("image/jpeg", buf.getvalue())
         # LAST — a text-family file typesets its own first lines. Deliberately after the image
         # branch so an svg (excluded there by SEC-019) lands here and shows its SOURCE rather

@@ -62,6 +62,9 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
 
   const sockRef = useRef(null);
   const viewRef = useRef(null);
+  // `boot` mirrored into a ref so a callback can read the CURRENT channel/room lists without
+  // taking `boot` as a dependency (which would re-create every handler on each realtime patch).
+  const bootRef = useRef(null);
   const unreadRef = useRef({});
   const peerKeysRef = useRef({});                  // roomId -> [pubJwk]
   /* Channels I hid this session. The server already filters them out of bootstrap/list, but a
@@ -628,23 +631,43 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     // would deliver unreadable text (and the server refuses to seed it into a group)
     if (message.e2ee) { toast('Encrypted messages can’t be forwarded', { type: 'warning' }); return; }
     const payload = { content: message.content || '', kind: message.kind || 'text', gif: message.gif, sticker: message.sticker, attachments: message.attachments || [] };
+    // Where to LAND afterwards. Forwarding is an act of sending someone a message, so the useful
+    // next screen is that conversation — not the one you forwarded FROM, which is where this used
+    // to leave you. A person always wins over a channel (that is the more deliberate destination);
+    // with only channels ticked we open the first one.
+    let dest = null;
     try {
-      for (const cid of (chans || [])) { await api.sendMessage({ scope: 'channel', parent_id: cid, ...payload }); }
+      for (const cid of (chans || [])) {
+        await api.sendMessage({ scope: 'channel', parent_id: cid, ...payload });
+        if (!dest) dest = { kind: 'channel', id: cid };
+      }
       if ((people || []).length === 1) {
         const room = await api.openDM(people[0]);
         await api.sendMessage({ scope: 'room', parent_id: room.id, ...payload });
         setBoot((b) => ({ ...b, rooms: upsert(b.rooms, room) }));
+        dest = { kind: 'room', room };
       } else if ((people || []).length >= 2) {
         // createGroup answers 200 with {ok:false, error} on a refusal — an unchecked result meant
         // a failed group forward still toasted "Forwarded"
         const res = await api.createGroup(people, '', message.id);
         if (!res || !res.ok || !res.room) throw new Error((res && res.error) || 'Could not forward to the group');
         setBoot((b) => ({ ...b, rooms: upsert(b.rooms, res.room) }));
+        dest = { kind: 'room', room: res.room };
       }
       toast('Forwarded', { type: 'success' });
       refreshPreviews();
+      // open it — best-effort, and never allowed to turn a successful forward into an error toast
+      try {
+        if (dest?.kind === 'room' && dest.room) await openRoom(dest.room);
+        else if (dest?.kind === 'channel') {
+          const c = (bootRef.current?.channels || []).find((x) => x.id === dest.id);
+          if (c) await openChannel(c);
+        }
+      } catch { /* stay put */ }
     } catch (e) { toast(e.message || 'Forward failed', { type: 'error' }); }
-  }, [refreshPreviews]);
+  }, [refreshPreviews, openRoom, openChannel]);
+
+  useEffect(() => { bootRef.current = boot; }, [boot]);
 
   // ── derived ──
   const channels = useMemo(() => (boot?.channels || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0)), [boot]);

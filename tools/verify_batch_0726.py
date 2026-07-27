@@ -412,6 +412,25 @@ check("G10 the scan no longer routes through evidence_tools' field-index dimensi
       not _imports_et and not _calls_et and "_fetch_rows" in ext)
 check("G10 …one bounded read, memoised, with a row cap", "_MAX_ROWS" in ext and "_ROWS_CACHE" in ext)
 check("G10 the result still carries its reproducible filter recipe", '"recipe": _scope_filter' in ext)
+# The bounded read must not silently understate the corpus: `summary_line` puts `total` verbatim
+# into the R10 prompt as a grounded number, so a capped fetch has to fall back to a real COUNT and
+# say so — the same no-silent-truncation contract every evidence_tools receipt carries.
+check("G10 a CAPPED fetch reports the real corpus size, not the row count",
+      "capped = len(rows) >= _MAX_ROWS" in ext and "count(*) as c FROM signal_clean" in ext)
+check("G10 …and declares the cap + how many rows the splits were computed over",
+      '"capped": bool(capped)' in ext and '"analyzed": len(rows)' in ext)
+check("G10 only a CONCURRENCY refusal counts as unfinished — `no_pending` is the healthy exit",
+      '_sk in ("full_rebuild_running", "incremental_run_running")' in read("brain/ingest_scrape.py"))
+
+_dep = read("deploy/deploy.sh")
+check("G4 the staged build keeps the previous build CACHE (else every prod build is cold)",
+      ".next-build/cache" in _dep)
+check("G2 the panel's idle retry is BOUNDED (each poll re-runs a 5000-row scan)",
+      "IDLE_RETRIES" in sp and "idles > IDLE_RETRIES" in sp)
+# The removal was requested; the JUSTIFICATION must not be false. `canceled` is a cross-flag, so a
+# workflow-governed ticket has NO other cancel path — the comment has to say that plainly.
+check("G9-11 the Cancel-task removal documents what it actually costs",
+      "ONLY cancel affordance" in td and "cross-flag" in td.lower())
 check("G10 the legacy investigator got the same default-on treatment",
       "latest_scrape_id()" in read("brain/read/investigate_all.py"))
 ing = read("brain/ingest_scrape.py")

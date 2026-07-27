@@ -100,6 +100,10 @@ fi
 if needs_build '^frontend/' "$REPO/frontend/.next"; then
   say "Product app (frontend/) → npm install + next build (staged)…"
   run "rm -rf '$REPO/frontend/.next-build'"
+  # Carry the previous build's CACHE into the staging dir. Without this, building into a freshly
+  # removed directory means Next finds no `cache/` and every production build is a COLD build —
+  # a big, avoidable regression in deploy time that the staging change would otherwise introduce.
+  run "mkdir -p '$REPO/frontend/.next-build' && [ -d '$REPO/frontend/.next/cache' ] && cp -a '$REPO/frontend/.next/cache' '$REPO/frontend/.next-build/cache' || true"
   run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' NEXT_DIST_DIR='.next-build' npm run build )"
   say "Swapping in the new build (keeping the previous build's chunks for open tabs)…"
   run "rm -rf '$REPO/frontend/.next-old'"

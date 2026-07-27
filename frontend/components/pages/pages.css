@@ -698,3 +698,13 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
 .pg-initrow__code{ flex:none; font-family:var(--mono); font-size:var(--t-2xs); font-weight:500;
   color:var(--text-3); letter-spacing:.01em; }
 .pg-initrow__nm{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ── <Floating> wrapper: a positioned CHILD must rejoin the flow ─────────────────────────────
+   Inside a `<Floating>` the CHILD is the surface, so it has to be measurable by the wrapper.
+   `.menu` is `position:fixed` (atmosphor.css), which takes it out of flow and collapses the
+   wrapper to 0px — defeating Floating's flip/clamp math and its maxHeight cap, which is why the
+   emoji picker painted below the viewport bottom and was invisible. `.pg-float > .menu` (0,2,0)
+   outranks `.menu` (0,1,0), so no !important is needed. Losing `.menu`'s own z-index is fine:
+   the stacking comes from the portal root's `zIndex` prop. Call sites that put `.menu` ON the
+   wrapper (rather than inside it) are unaffected — this only matches a CHILD. */
+.pg-float > .menu { position: static; max-height: inherit; }

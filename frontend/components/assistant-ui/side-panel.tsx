@@ -88,6 +88,8 @@ function ScrapeBody() {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
+    let idles = 0;                       // consecutive polls that showed nothing running
+    const IDLE_RETRIES = 12;             // ≈1 min of slow retries before giving up
     const tick = async () => {
       if (!alive) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
@@ -107,12 +109,19 @@ function ScrapeBody() {
         // (`_scrape_owned_by_caller` fails CLOSED), and it also resets to idle across a restart
         // before `_webscrape_restore` re-attaches. Treating that as terminal is what made a live
         // scrape look permanently dead: one such response and this effect ([] deps) never re-armed.
+        //
+        // But `idle` is ALSO the honest answer for "nothing is running", so retrying can't be
+        // unlimited: `/webscrape/result` falls through to `_persisted_workspace_scrapes`, a 5000-row
+        // KG scan, on every call. Give it a bounded number of slow retries, then stop.
         const s = String(st?.status || "");
         if (s === "done" || s === "stopped" || s === "error") return;
         if (s !== "running") {
-          timer = setTimeout(tick, 5000);   // lost sight of it → keep watching, just slower
+          idles += 1;
+          if (idles > IDLE_RETRIES) return;   // genuinely nothing to watch → stop scanning
+          timer = setTimeout(tick, 5000);     // lost sight of it → keep watching, just slower
           return;
         }
+        idles = 0;
       } catch {
         /* ride over a blip and keep polling */
       }

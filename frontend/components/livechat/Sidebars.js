@@ -22,13 +22,37 @@ export default function ChatNav({
   onHideRoom, onHideChannel,
 }) {
   const [q, setQ] = useState('');
+  /* `menuFor` is now {id, x, y} — the popup is `position:fixed` (livechat.css) because an
+     absolutely-positioned one was CLIPPED by the `.lc-inbox__body` scroller for rows low in the
+     rail, which is a large part of why the delete "wasn't there". Coordinates come from the
+     trigger's own rect, flipped up when the menu wouldn't fit below the fold. */
   const [menuFor, setMenuFor] = useState(null);
   useEffect(() => {
     if (menuFor == null) return;
     const away = () => setMenuFor(null);
     document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
+    window.addEventListener('resize', away);
+    window.addEventListener('scroll', away, true);   // capture → any scrolling ancestor
+    return () => {
+      document.removeEventListener('mousedown', away);
+      window.removeEventListener('resize', away);
+      window.removeEventListener('scroll', away, true);
+    };
   }, [menuFor]);
+
+  const MENU_H = 96;   // ~2 items + padding; only used to decide flip-up vs drop-down
+  const openRowMenu = (e, id) => {
+    e.stopPropagation();
+    if (menuFor?.id === id) { setMenuFor(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    setMenuFor({
+      id,
+      x: Math.max(8, Math.min(r.right - 168, window.innerWidth - 176)),
+      y: below >= MENU_H ? r.bottom + 4 : Math.max(8, r.top - MENU_H - 4),
+    });
+  };
+  const menuStyle = () => ({ left: menuFor?.x ?? 0, top: menuFor?.y ?? 0, right: 'auto' });
 
   const ChannelRow = (c) => {
     const key = `channel:${c.id}`;
@@ -59,14 +83,14 @@ export default function ChatNav({
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Channel options"
             icon={<Icon name="more" size={14} />}
-            onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === c.id ? null : c.id); }} />
-          {menuFor === c.id && (
-            <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+            onClick={(e) => openRowMenu(e, c.id)} />
+          {menuFor?.id === c.id && (
+            <div className="menu lc-chan-menu__pop" style={menuStyle()} onMouseDown={(e) => e.stopPropagation()}>
               <div className="menu__item menu__item--danger" role="button" tabIndex={0}
                 onClick={async () => {
                   setMenuFor(null);
                   const ok = await confirmDialog(
-                    `Delete #${c.name} for you? Your copy of the messages is cleared. Everyone else keeps theirs, and the channel reappears — empty — if someone posts in it again.`,
+                    `Delete #${c.name} for you? Your copy of the messages is cleared and the channel leaves your list for good. Everyone else keeps theirs — new posts won't bring it back.`,
                     { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
                   if (ok && onHideChannel) onHideChannel(c.id);
                 }}>
@@ -122,9 +146,9 @@ export default function ChatNav({
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Conversation options"
             icon={<Icon name="more" size={14} />}
-            onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === r.id ? null : r.id); }} />
-          {menuFor === r.id && (
-            <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
+            onClick={(e) => openRowMenu(e, r.id)} />
+          {menuFor?.id === r.id && (
+            <div className="menu lc-chan-menu__pop" style={menuStyle()} onMouseDown={(e) => e.stopPropagation()}>
               <div className="menu__item menu__item--danger" role="button" tabIndex={0}
                 onClick={async () => {
                   setMenuFor(null);

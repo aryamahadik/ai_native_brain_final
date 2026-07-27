@@ -276,11 +276,12 @@ def ingest_scrape_file(path, scrape_id=None, query=None, run_chain=True, dry_run
                         pass
             chain = run_incremental.run_incremental(on_progress=_chain_progress)
             stats["chain"] = chain
-            # run_incremental REFUSES to run concurrently with another pass and returns
-            # {"skipped": …}. That is not an error, but it is also NOT "the KG is built" — surface
-            # it so the coordinator re-queues instead of reporting the join complete.
-            if isinstance(chain, dict) and chain.get("skipped"):
-                stats["chain_skipped"] = chain["skipped"]
+            # run_incremental returns {"skipped": …} for THREE reasons, and only two of them mean
+            # work was left undone. `no_pending` is the HEALTHY "nothing to drain" exit — treating
+            # it as unfinished made the coordinator re-queue a pass that had genuinely succeeded.
+            _sk = chain.get("skipped") if isinstance(chain, dict) else None
+            if _sk in ("full_rebuild_running", "incremental_run_running"):
+                stats["chain_skipped"] = _sk
         # Whatever happened above, report what is STILL un-drained so the caller can tell the
         # difference between "finished" and "gave up".
         try:

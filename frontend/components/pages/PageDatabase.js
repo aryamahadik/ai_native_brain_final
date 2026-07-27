@@ -996,13 +996,11 @@ function GenAiMenu({ hasData = false, onRun, onClose, anchorEl }) {
         onChange={(e) => setInstruction(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
         style={{ width: '100%' }} />
-      {/* NO row-count control: how many rows the answer needs is part of the ANSWER. A number in the
-          request still wins ("top 10 …" → 10); otherwise the AI decides from what it found. */}
-      <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: -2, lineHeight: 1.45 }}>
-        {hasData
-          ? 'The AI decides how many rows to add — say a number (“add 3 rows”) to fix it. Untouched cells are kept.'
-          : 'The AI decides how many rows the answer needs — say a number (“top 10 …”) to fix it.'}
-      </div>
+      {/* Explanatory hint REMOVED on request (2026-07-26). The behaviour is unchanged and still
+          works exactly as it did: there is no row-count control because how many rows the answer
+          needs is part of the ANSWER, a number in the request still wins ("add 3 rows" / "top 10 …"),
+          and untouched cells are kept. The copy just didn't need to be on screen to say so.
+          (Both states of this line went — it is one element; the user only ever sees one of them.) */}
       <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button size="sm" variant="accent" className="pg-ai-cta" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>

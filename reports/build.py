@@ -162,7 +162,9 @@ def _sec_solutions(it):
         body = detail or stmt
         atts = s.get("attachments")
         if isinstance(atts, list) and atts:
-            body = body + f"\n\n**{len(atts)} supporting signal(s) attached.**"
+            # a shipped report says "1 supporting signal", never "1 signal(s)" — the rest of
+            # this pipeline already pluralises properly (see report/coverage.py)
+            body = body + f"\n\n**{len(atts)} supporting signal{'' if len(atts) == 1 else 's'} attached.**"
         blocks.append(C.block(f"solution-{i}", "prose", title=head, text=body, layer=1))
     if len(blocks) < 2:
         return None
@@ -263,7 +265,8 @@ def _sec_clusters(it):
              or len(c.get("signal_ids") or []) or len(c.get("members") or []))
         related = c.get("related")
         tag = " · related" if related is True else (" · unrelated" if related is False else "")
-        lines.append(f"- **{title}** — {int(_num(n))} signal(s){tag}")
+        _n = int(_num(n))
+        lines.append(f"- **{title}** — {_n} signal{'' if _n == 1 else 's'}{tag}")
     if not lines:
         return None
     blk = C.block("clusters-list", "prose", text="\n".join(lines), layer=1)

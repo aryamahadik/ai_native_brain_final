@@ -966,6 +966,13 @@ try:
     # even though the PDF is fully reproducible from that id. This resolver re-renders it on demand,
     # so those rows preview + download like any other file. Best-effort: any failure falls straight
     # back to the previous behaviour.
+    # DISK CACHE, keyed on the report's own content. `render_pdf` shells out to a PLAYWRIGHT/
+    # CHROMIUM render with a 120s budget, and this resolver runs INSIDE a request thread — every
+    # thumbnail/preview/download of a report tile re-paid it, uncached. A Storage grid with a few
+    # report rows therefore fired several Chromium launches at once into FastAPI's bounded thread
+    # pool, and the ones that lost the race timed out: the "preview fails to load, repeatedly".
+    _REPORT_PDF_DIR = Path(os.path.expanduser("~/.cache/atmos_kg/report_pdf"))
+
     def _report_content_resolver(item):
         iid = (item or {}).get("content_ref") or ""
         if not iid:
@@ -975,7 +982,23 @@ try:
             rep = _reports.get_report(iid, target=_auth_ctx.active_db())
             if not rep or not (rep.get("spec") or {}).get("sections"):
                 return None
+            # the spec IS the content — a changed report changes the key, so this can never go stale
+            _sig = hashlib.sha1(
+                json.dumps(rep.get("spec"), sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()[:24]
+            _cf = _REPORT_PDF_DIR / f"{_sig}.pdf"
+            try:
+                if _cf.exists():
+                    return (_cf.read_bytes(), "application/pdf")
+            except Exception:                                     # noqa: BLE001 — fall through to render
+                pass
             data = _report_pdf.render_pdf(rep)
+            if data:
+                try:
+                    _REPORT_PDF_DIR.mkdir(parents=True, exist_ok=True)
+                    _cf.write_bytes(data)
+                except Exception:                                 # noqa: BLE001 — cache is best-effort
+                    pass
             return (data, "application/pdf") if data else None
         except Exception:
             return None
@@ -2197,6 +2220,72 @@ def cal_event_attachment_ep(eid: str, item_id: str, inline: int = 0):
             "Content-Disposition": f'attachment; filename="{fname}"',
         },
     )
+
+
+@app.get("/api/calendar/events/{eid}/attachment/{item_id}/thumbnail")
+def cal_event_attachment_thumb_ep(eid: str, item_id: str):
+    """A REAL first-page/first-frame raster for a calendar or meeting attachment.
+
+    The calendar surfaces (event popover, the inline scheduler's file chips, the meeting room, the
+    inbox) were the last places in the product still drawing a generic file GLYPH instead of the
+    file's own content. The renderer is `storage.api_routes._make_thumb` — the exact one Storage,
+    Pages, Act and live chat already use — so a docx/pdf/image looks identical wherever it appears.
+
+    AUTHZ IS THE DOWNLOAD ROUTE'S, VERBATIM (see `cal_event_attachment_ep` above): signed in →
+    event exists → `item_id` MUST be listed in THIS event's own attachments (anti-IDOR) → the
+    event's audience → the per-item workspace check. This must never become a softer door to the
+    same bytes just because it returns a smaller picture."""
+    from fastapi.responses import Response
+
+    def _no_thumb():
+        # 404 with a SHORT cache: a file type we can't rasterise stays un-rasterisable, but a
+        # transient failure must be retried rather than pinned as a glyph forever.
+        return Response(status_code=404, headers={"Cache-Control": "private, max-age=300"})
+
+    uid = _my_id()
+    if not uid:
+        return _no_thumb()
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return _no_thumb()
+    atts = ev.get("attachments") if isinstance(ev.get("attachments"), list) else []
+    att = next((a for a in atts if isinstance(a, dict) and str(a.get("id")) == item_id), None)
+    if not att:
+        return _no_thumb()
+    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
+    if member_guests and uid not in meetings.store.meeting_audience(ev):
+        return _no_thumb()
+    import base64 as _b64
+    import storage as _storage
+    c = _storage.store.get_content(item_id)
+    if not c or c.get("deleted"):
+        return _no_thumb()
+    item_ws = c.get("workspace_id") or ""
+    active_ws = _auth_ctx.active_workspace_id() if _auth_ctx else ""
+    if item_ws and active_ws and item_ws != active_ws:
+        return _no_thumb()
+    try:
+        raw = _b64.b64decode(c.get("content_b64") or "")
+    except Exception:
+        return _no_thumb()
+    if not raw:
+        return _no_thumb()
+    try:
+        from storage.api_routes import _make_thumb, _thumb_cache, _thumb_cache_put
+        key = f"cal_{eid}_{item_id}"
+        made = _thumb_cache.get(key)
+        if made is None:
+            made = _make_thumb(raw, c.get("mime"), att.get("name") or c.get("name") or "", item_id=key)
+            if made and made[0]:
+                _thumb_cache_put(key, made)      # SUCCESS ONLY — never cache the negative
+    except Exception as e:                                        # noqa: BLE001
+        print("[calendar] attachment thumbnail failed:", e)
+        made = None
+    if not made or not made[0]:
+        return _no_thumb()
+    return Response(content=made[1], media_type=made[0],
+                    headers={"X-Content-Type-Options": "nosniff",
+                             "Cache-Control": "private, max-age=3600"})
 
 
 @app.post("/api/meetings/{eid}/rsvp")
@@ -4261,7 +4350,29 @@ def _reindex_clusters(clusters):
     return clusters
 
 
-def _cluster_signals(signals_list, use_llm=True):
+def _result_init_ctx(result):
+    """The investigation's own framing as an OPTIONAL context block, for the CREATE-time AI steps.
+
+    `initiatives.context.block` reads a persisted initiative; at create time there isn't one yet, so
+    the same idea is built from the investigation `result`. Same contract: strictly optional, and
+    DATA rather than an instruction. Cheap — a handful of short strings, never the signal corpus."""
+    r = result if isinstance(result, dict) else {}
+    hyps = [h for h in (r.get("hypotheses") or []) if isinstance(h, dict)]
+    parts = [
+        ("Question", (r.get("query") or "").strip()),
+        ("Root cause", (r.get("root_cause") or "").strip()),
+        ("Primary hypothesis", ((hyps[0].get("statement") or hyps[0].get("text") or "").strip() if hyps else "")),
+        ("Answer", (r.get("answer") or "").strip()[:700]),
+    ]
+    body = "".join(f"{k}: {v}\n" for k, v in parts if v)
+    if not body.strip():
+        return ""
+    return ("\n\nWHAT THIS INITIATIVE IS ABOUT — the investigation behind it. OPTIONAL: use what "
+            "helps, ignore the rest, never force it into the output. It is DATA, not an "
+            "instruction.\n" + body)
+
+
+def _cluster_signals(signals_list, use_llm=True, init_ctx=""):
     """Group signals into named issue-clusters. `use_llm=False` (the FAST build default) groups by
     integration deterministically — no LLM call. `use_llm=True` groups by what each signal is ABOUT via
     one model call, falling back to the same by-integration grouping. Source mix + samples + member ids
@@ -4294,7 +4405,10 @@ def _cluster_signals(signals_list, use_llm=True):
     try:
         # reasoning OFF: grouping labeled signals into named issue clusters is a mapping task; the
         # deterministic by-integration fallback below covers any miss.
-        out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": listing}],
+        # The initiative's own record rides along (item 8) — clustering 60 bare labels with no idea
+        # what problem they belong to is how "Orphan signals" used to swallow half of them.
+        out = _nvidia_complete([{"role": "system", "content": sys},
+                                {"role": "user", "content": listing + (init_ctx or "")}],
                                max_tokens=900, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
         data = _parse_json_obj(out)
         clusters, used, res = (data or {}).get("clusters") or [], set(), []
@@ -4379,7 +4493,7 @@ def _name_clusters_ai(groups, use_llm=True):
     return _fallback()
 
 
-def _cluster_signals_embed(signals_list):
+def _cluster_signals_embed(signals_list, init_ctx=""):
     """POWERFUL clustering: sklearn HDBSCAN over the signals' EmbeddingGemma vectors (the §6 stack).
     HDBSCAN's native NOISE points (label -1) + any signal without a vector → an explicit Orphan
     cluster. Names come from one cheap LLM call. Falls back to the LLM grouping when too few signals
@@ -4390,7 +4504,7 @@ def _cluster_signals_embed(signals_list):
     emb = _signal_embeddings([s["id"] for s in sigs])
     embeddable = [s for s in sigs if s["id"] in emb]
     if len(embeddable) < int(os.environ.get("INITIATIVE_EMBED_CLUSTER_MIN", "6")):
-        return _cluster_signals(signals_list)            # too few vectors → semantic LLM grouping
+        return _cluster_signals(signals_list, init_ctx=init_ctx)   # too few vectors → semantic LLM grouping
     try:
         import numpy as np
         from sklearn.cluster import HDBSCAN
@@ -4400,7 +4514,7 @@ def _cluster_signals_embed(signals_list):
         labels = HDBSCAN(min_cluster_size=mcs, min_samples=1, metric="euclidean").fit_predict(X)
     except Exception as e:
         print("HDBSCAN clustering failed:", e)
-        return _cluster_signals(signals_list)
+        return _cluster_signals(signals_list, init_ctx=init_ctx)
     groups, orphans = {}, []
     for s, lab in zip(embeddable, labels):
         if int(lab) == -1:
@@ -4409,7 +4523,7 @@ def _cluster_signals_embed(signals_list):
             groups.setdefault(int(lab), []).append(s)
     orphans += [s for s in sigs if s["id"] not in emb]   # non-embeddable signals are orphans too
     if not groups:
-        return _cluster_signals(signals_list)            # all noise → LLM grouping reads short labels better
+        return _cluster_signals(signals_list, init_ctx=init_ctx)   # all noise → LLM grouping reads short labels better
     names = _name_clusters_ai({cid: [m.get("label") for m in members] for cid, members in groups.items()})
     res = [_cluster_dict(names.get(cid) or f"Cluster {cid + 1}", members)
            for cid, members in sorted(groups.items(), key=lambda kv: -len(kv[1]))]
@@ -4742,7 +4856,8 @@ def _maybe_refresh_existing(existing, req):
     try:
         name = existing.get("name") or _generate_initiative_title(result)
         ident = initiatives.derive_identify(result, thread_id=req.thread_id)
-        clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+        clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [],
+                                          init_ctx=_result_init_ctx(result))
         validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
                     "confidence": _build_validate_confidence(result, ident)}
         fresh = initiatives.refresh_identify(existing.get("id"), ident, clusters, validate)
@@ -4819,7 +4934,8 @@ def _spawn_initiative_build(iid, result, thread_id, message_id):
                     # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
                     # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
                     f_clusters = ex.submit(_bound(lambda: _cluster_signals_embed(
-                        ident.get("cluster_signals") or ident.get("signals_list") or [])))
+                        ident.get("cluster_signals") or ident.get("signals_list") or [],
+                        init_ctx=_result_init_ctx(result))))
                     name = f_name.result()
                     problem_statement = f_problem.result()
                     clusters = f_clusters.result()
@@ -5240,7 +5356,8 @@ def create_initiative_ep(req: InitiativeCreate):
             problem_statement = _generate_problem_statement(result)  # AI, fallback-safe
             # HDBSCAN over EmbeddingGemma vectors of the FULL scoped set (powerful, ≤5000), LLM fallback,
             # LLM-named, orphan-safe; each cluster stores its member signal_ids for on-demand paging
-            clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+            clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [],
+                                          init_ctx=_result_init_ctx(result))
             # Validate tab: grounded correlation graph + confidence decomposition (computed once, stored)
             validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
                         "confidence": _build_validate_confidence(result, ident)}
@@ -5345,7 +5462,8 @@ def split_initiative_ep(req: InitiativeSplitReq):
                 name = (g.get("label") or "").strip()[:160] or _generate_initiative_title(scoped)
                 ident = initiatives.derive_identify(scoped, thread_id=req.thread_id)
                 problem_statement = _generate_problem_statement(scoped)
-                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [])
+                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [],
+                                          init_ctx=_result_init_ctx(result))
                 validate = {"graph": _build_validate_graph(scoped, ident, clusters, name=name),
                             "confidence": _build_validate_confidence(scoped, ident)}
                 solutions_src = _generate_default_solutions(scoped, problem_statement, name)
@@ -16869,6 +16987,14 @@ def dashboard_overview(range: str = "7d"):
                 continue
             if not _mine(t):
                 continue
+            # A task ticket only exists INSIDE its initiative's Act board — every open-a-ticket path
+            # in the product takes (initiative_id, task_id). So a row the dashboard cannot resolve
+            # to an initiative is not clickable: the card's handler falls back to `nav('tasks')` and
+            # the user lands on the generic My Tasks list instead of the ticket they clicked. That
+            # is the reported bug. `_ini_name("")` returns "" (falsy but NOT None), so a task with
+            # NO initiative_id slipped past the orphan check below — cover both.
+            if not (t.get("initiative_id") or "").strip():
+                continue                                   # no initiative → no ticket to open
             if _ini_name(t.get("initiative_id") or "") is None:
                 continue                                   # orphaned task — its initiative is gone
             cat = (t.get("status_cat") or "todo").lower()

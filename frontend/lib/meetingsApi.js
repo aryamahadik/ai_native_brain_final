@@ -106,6 +106,15 @@ export function eventAttachmentUrl(eid, itemId) {
   return `${API_BASE}/api/calendar/events/${encodeURIComponent(eid)}/attachment/${encodeURIComponent(itemId)}`;
 }
 
+// The file's own CONTENT as a thumbnail (first page / first frame / the image itself), rendered by
+// the same backend renderer Storage and live chat use — so a calendar attachment looks identical to
+// the same file anywhere else in the product instead of a generic glyph. Same event-audience gate as
+// the download above.
+export function eventAttachmentThumbUrl(eid, itemId) {
+  if (!eid || !itemId) return '';
+  return `${API_BASE}/api/calendar/events/${encodeURIComponent(eid)}/attachment/${encodeURIComponent(itemId)}/thumbnail`;
+}
+
 // Human file size for an attachment chip ('' when the size is unknown).
 export function fmtBytes(n) {
   const v = Number(n) || 0;
@@ -165,7 +174,7 @@ export function openInCalendar(eid) {
 
 export default {
   meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
-  setRecording, postCaption, finalizeMeeting, eventAttachmentUrl, fmtBytes,
+  setRecording, postCaption, finalizeMeeting, eventAttachmentUrl, eventAttachmentThumbUrl, fmtBytes,
   listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
   openMeeting, openInCalendar,
 };

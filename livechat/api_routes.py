@@ -494,7 +494,20 @@ def register(app):
 
     @app.post("/api/livechat/rooms/{rid}/leave")
     def lc_leave_room(rid: str):
+        """Leave a GROUP. Two guards, both load-bearing and both previously missing:
+
+        · MEMBERSHIP — every sibling route checks it; this one didn't, so any authenticated user
+          could rewrite another conversation's member list.
+        · NOT A DM — leaving a DM permanently BRICKS it. `_dm_id(a,b)` is deterministic, so
+          `get_or_create_dm` finds the existing row and never repairs `member_ids`; the leaver is
+          then rejected by `_guard_scope` on every read AND send, forever, with no recovery path
+          anywhere in the product. A DM is deleted per-user via /hide, which is reversible."""
         me = _me().get("id")
+        if not store.is_room_member(rid, me):
+            raise HTTPException(403, "Not a member of this conversation")
+        room = store.get_room(rid) or {}
+        if str(room.get("kind") or "") == "dm":
+            raise HTTPException(400, "A direct message can't be left — delete it on your side instead")
         res = store.remove_room_member(rid, me)
         if res and not res.get("deleted"):
             _publish(res.get("member_ids"), {"type": "room_update", "room": res})
@@ -573,9 +586,10 @@ def register(app):
             # hid it, so "delete on my side" stays a list-tidying preference and never becomes a
             # silent mute. channel_new goes FIRST so the client has the channel before the
             # message lands (one FIFO queue per socket, so call order is delivery order).
-            if _ch:
-                for _uid in store.clear_hidden("channel", req.parent_id):
-                    _publish([_uid], {"type": "channel_new", "channel": _ch})
+            # NOTE: a CHANNEL is deliberately NOT resurrected — see `store.clear_hidden`. Deleting a
+            # busy channel used to undo itself within seconds, which is the "I deleted it and it came
+            # straight back" report. The channel stays in `lc_channels`, so it is rejoined from the
+            # browser, not by someone else typing in it.
         _publish(recips, {"type": "message", "message": msg, "nonce": nonce})
         # @mention inbox notifications (one row per mentioned user, deduped per message).
         try:
@@ -823,9 +837,16 @@ def register(app):
             except Exception as e:  # noqa: BLE001 — a failed render is a negative, never a 500
                 print("[livechat] thumbnail failed:", e)
                 hit = ("", b"")
-            if len(_lc_thumb_cache) >= 256:
-                _lc_thumb_cache.pop(next(iter(_lc_thumb_cache)), None)   # FIFO evict
-            _lc_thumb_cache[aid] = hit
+            # CACHE SUCCESS ONLY (2026-07-26) — mirrors storage/api_routes, which already got this
+            # right. Caching the NEGATIVE meant one transient failure (LibreOffice busy, a cold
+            # PyMuPDF import, a momentary read error) pinned the placeholder glyph on that file for
+            # the life of the process: the thumbnail could never come back, however many times the
+            # user reloaded. The 404 below is still returned on a miss — it just isn't remembered,
+            # so the next request re-renders.
+            if hit[0]:
+                if len(_lc_thumb_cache) >= 256:
+                    _lc_thumb_cache.pop(next(iter(_lc_thumb_cache)), None)   # FIFO evict
+                _lc_thumb_cache[aid] = hit
         if not hit[0]:
             raise HTTPException(404, "No preview for this file type")
         from fastapi.responses import Response
