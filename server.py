@@ -7016,29 +7016,48 @@ def _enrich_hypothesis_statement_evidence(cards, iid):
         if not hid:
             continue
         stored = s.get("post_evidence") if isinstance(s.get("post_evidence"), dict) else {}
-        if (s.get("solution_kind") == "solution"
-                and stored.get("role") == "solution_proposal"
-                and stored.get("status") in ("linked_solution_proposal", "new_provisional_action_hypothesis")):
+        if s.get("solution_kind") == "solution":
+            # A SOLUTION that routed to a hypothesis is shown against it, labelled as a proposed
+            # intervention rather than as support/counter — it says what to TRY, not whether the
+            # cause is true, so it must never move causal confidence.
+            #
+            # The status whitelist here used to be narrow enough that a routed solution whose
+            # receipt carried any other status silently disappeared from Validate. `target_hid` is
+            # already the proof that it routed, so that is the condition; the receipt is passed
+            # through for display instead of being used as a second gate.
+            s = {**s, "post_kind": "solution"}
             proposals_by_hid.setdefault(hid, []).append(s)
         elif s.get("solution_kind") == "statement":
-            by_hid.setdefault(hid, []).append(s)
+            by_hid.setdefault(hid, []).append({**s, "post_kind": "statement"})
     for c in cards or []:
         if not isinstance(c, dict):
             continue
         items = by_hid.get(c.get("id")) or []
-        support, counter = [], []
+        support, counter, neutral = [], [], []
         for s in items:
             text = s.get("summary") or s.get("why") or s.get("label") or ""
             stored = s.get("post_evidence") if isinstance(s.get("post_evidence"), dict) else {}
-            stance = stored.get("direction") if stored.get("status") == "linked" else _classify_statement_stance(text, c.get("statement") or "")
-            if stance == "counter":
+            # PREFER THE STORED RECEIPT. Re-classifying here ran the stance LLM again on every
+            # read, over `summary`/`why` — the AI's RELATEDNESS PROSE, not the signal's own text —
+            # so a row could be displayed as "supporting" while the ledger had recorded something
+            # else entirely. The receipt was written at attach time from the real text; use it.
+            stance = stored.get("direction") if stored.get("status") == "linked" else None
+            if stance is None:
+                stance = _classify_statement_stance(text, c.get("statement") or "")
+            if stance == "counter" or stance == "against":
                 counter.append(s)
-            elif stance == "support":
+            elif stance == "support" or stance == "for":
                 support.append(s)
+            else:
+                # Neutral evidence is REAL and must be visible — it is context the PM tagged
+                # deliberately. It simply carries no causal weight.
+                neutral.append(s)
         c["post_evidence_for"] = support
         c["post_evidence_against"] = counter
+        c["post_evidence_neutral"] = neutral
         c["post_evidence_for_n"] = len(support)
         c["post_evidence_against_n"] = len(counter)
+        c["post_evidence_neutral_n"] = len(neutral)
         c["post_solution_proposals"] = proposals_by_hid.get(c.get("id")) or []
         c["post_solution_proposals_n"] = len(c["post_solution_proposals"])
 
@@ -10679,6 +10698,9 @@ def _apply_correlation_to_hypotheses(iid, verdict, fid="", db=None, forced=False
 
 
 POST_STATEMENT_EVIDENCE_V = 2
+# RETIRED as a gate (2026-07-27): it required a related statement to ALSO clear a 0.72 model-
+# confidence bar before it could create a hypothesis, which silently dropped on-topic evidence
+# that had already passed the relatedness gate. The provisional flag is the safeguard now.
 POST_STATEMENT_NEW_HYP_CONFIDENCE = float(os.environ.get("POST_STATEMENT_NEW_HYP_CONFIDENCE", "0.72"))
 
 
@@ -10723,31 +10745,20 @@ def _route_post_solution_proposal(it, iid, fid, proposal, source, verdict, db=No
         })
         return verdict["hypothesis_impact"]
 
-    # The user can still inspect and route an unmatched action from Hypotheses.
-    # It gets an explicit, low-confidence *routing* hypothesis rather than an
-    # invented causal claim or a silently duplicated solution.
-    route_statement = f"Investigate whether this proposed intervention addresses the current problem: {proposal}"
-    _row, new_hid = initiatives.add_signal_hypothesis(iid, {
-        "statement": route_statement, "assessment": "possible",
-        "rationale": ("Post-initiative action proposal has no safe match to an existing intervention; "
-                      "human review is required before it becomes work."),
-        "evidence_for_n": 0, "from_signal_id": fid, "origin": "post_action",
-        "provisional": True, "source": source,
-    }, target=db)
-    if new_hid:
-        verdict.update({
-            "fits_hypothesis": new_hid,
-            "target_hid": new_hid,
-            "target_label": route_statement[:600],
-            "hypothesis_impact": f"new provisional routing hypothesis {new_hid}",
-            "causal_ledger_excluded": True,
-            "post_evidence": {
-                "status": "new_provisional_action_hypothesis", "role": "solution_proposal",
-                "hypothesis_id": new_hid, "solution_id": "", "source": source,
-                "alignment": alignment,
-            },
-        })
-        return verdict["hypothesis_impact"]
+    # AN UNMATCHED SOLUTION DOES NOT CREATE A HYPOTHESIS.
+    #
+    # This used to mint a provisional "post_action" ROUTING hypothesis reading "Investigate whether
+    # this proposed intervention addresses the current problem: ...". That existed only because a
+    # post-initiative solution had nowhere else to go — Decide was closed to it — so the hypothesis
+    # ledger was used as a parking space to keep it visible.
+    #
+    # Decide is open now (`_route_solution_cluster_to_decide` creates a real solution, aligned or
+    # new), so the parking space is not just unnecessary, it is WRONG: a proposal is not a causal
+    # claim, and the rule is explicit — a statement may create a hypothesis, a solution may not.
+    # Minting one also polluted Validate with pseudo-hypotheses nobody wrote.
+    #
+    # The proposal stays fully visible: it lands in Decide, and the receipt below records that it
+    # matched no existing intervention.
     verdict["post_evidence"] = {
         "status": "unmatched_solution_proposal", "role": "solution_proposal", "source": source,
         "alignment": alignment,
@@ -10779,8 +10790,25 @@ def _apply_post_statement_evidence(it, iid, fid, text, source, verdict, solution
     if hid and hid in by_id:
         stance = _classify_statement_stance(text, by_id[hid].get("statement") or "")
         if stance not in ("support", "counter"):
-            verdict["post_evidence"] = {"status": "neutral", "role": "context", "hypothesis_id": hid}
-            return ""
+            # NEUTRAL still LINKS. It used to return without setting `target_hid`, and
+            # `_enrich_hypothesis_statement_evidence` skips any signal with no target_hid — so a
+            # statement that genuinely matched a hypothesis but read "neutral" to the stance
+            # classifier VANISHED from Validate entirely. The user had tagged something relevant
+            # and saw nothing.
+            #
+            # The stance decides whether CONFIDENCE moves, not whether the evidence EXISTS. So it
+            # is attached and displayed against the hypothesis, marked neutral, and deliberately
+            # NOT passed to record_post_hypothesis_evidence — it changes no number.
+            verdict.update({
+                "fits_hypothesis": hid, "target_hid": hid,
+                "target_label": (by_id[hid].get("statement") or "")[:600],
+                "evidence_direction": "neutral",
+                "hypothesis_impact": f"context for {hid}",
+                "causal_ledger_excluded": True,        # visible, but never moves confidence
+                "post_evidence": {"status": "linked", "role": "statement_evidence",
+                                  "hypothesis_id": hid, "direction": "neutral", "source": source},
+            })
+            return verdict["hypothesis_impact"]
         direction = "against" if stance == "counter" else "for"
         initiatives.record_post_hypothesis_evidence(iid, hid, fid, direction=direction, source=source, target=db)
         verdict.update({
@@ -10798,12 +10826,24 @@ def _apply_post_statement_evidence(it, iid, fid, text, source, verdict, solution
     # a model-authored causal candidate with a strong confidence receipt.  This is
     # what prevents a generic comment or an unmatched action from fabricating H+1.
     candidate = verdict.get("new_hypothesis") if isinstance(verdict.get("new_hypothesis"), dict) else {}
-    try:
-        classified_confidence = float(verdict.get("confidence") or 0.0)
-    except (TypeError, ValueError):
-        classified_confidence = 0.0
-    if (candidate.get("statement") and verdict.get("decided_by") == "ai"
-            and classified_confidence >= POST_STATEMENT_NEW_HYP_CONFIDENCE):
+    # A RELATED statement that fits no existing hypothesis MUST become one — that is the specified
+    # behaviour ("if it is aligned to none of the hypothesis which exist, we will create a
+    # hypothesis for that"), and it is the only way the ticket grows a new branch.
+    #
+    # The old gate required BOTH `decided_by == "ai"` AND model confidence >= 0.72, so a related
+    # statement below that bar was dropped silently: no hypothesis, no target_hid, nothing in
+    # Validate. Since the signal has ALREADY passed the relatedness gate to get here, the extra
+    # confidence bar was rejecting evidence we had already decided was on-topic.
+    #
+    # The new hypothesis is still born PROVISIONAL (below), so it carries no causal weight until a
+    # human anchors it — which is the real safeguard against a stray comment fabricating a cause.
+    # `_fallback_hyp_statement` gives a grounded one-liner when the model authored none, so a
+    # missing candidate no longer means a lost signal.
+    if not candidate.get("statement"):
+        _seed = (verdict.get("why") or text or "").strip()
+        if _seed:
+            candidate = {"statement": _short_title(_seed, 160) or _seed[:160]}
+    if candidate.get("statement"):
         _row, new_hid = initiatives.add_signal_hypothesis(iid, {
             "statement": candidate.get("statement"), "assessment": "possible",
             "rationale": verdict.get("why") or "", "evidence_for_n": 1,

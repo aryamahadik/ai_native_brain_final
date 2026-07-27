@@ -52,6 +52,9 @@ def ensure_schema(target=None):
 
 # ── Markdown / plain text → Notion-like blocks ───────────────────────────────────────────────────────
 _MAX_BLOCKS = 4000
+# How many signals a cluster's compact DISPLAY list carries. Only `sample` is capped; `signals`
+# ships the full set because server-side consumers route evidence from it (see _signal_cluster).
+_SAMPLE_CAP = int(os.environ.get("INITIATIVE_CLUSTER_SAMPLE_CAP", "40"))
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 _NUMBERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")
@@ -359,7 +362,14 @@ def _signal_cluster(title, sigs, related):
         "statement_count": sum(1 for s in sigs if s.get("solution_kind") == "statement"),
         "noise_count": sum(1 for s in sigs if s.get("solution_kind") == "yapping"),
         "avg_score": round(sum(scored) / len(scored), 1) if scored else None,
-        "source_mix": [], "sample": sigs[:40], "signals": sigs[:40],
+        # `sample` stays capped — it is what a compact UI list renders.
+        # `signals` is now the FULL set, because it is not a display list: the server-side
+        # consumers read it to route evidence (_enrich_hypothesis_statement_evidence projects
+        # post-initiative evidence onto hypothesis cards, and the Decide review queue reads it
+        # too). Capping it at 40 meant that past the 40th signal, evidence silently stopped
+        # reaching Validate and Decide while the COUNTS above — computed from the full list —
+        # kept saying it was there. The counts and the rows disagreed, which is the worst of both.
+        "source_mix": [], "sample": sigs[:_SAMPLE_CAP], "signals": sigs,
     }
 
 
