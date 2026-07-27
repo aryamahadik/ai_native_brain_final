@@ -237,6 +237,42 @@ def cookie_secure_for_request(request=None):
     return bool(COOKIE_SECURE and not _loopback_http_request(request))
 
 
+def _request_host(request=None):
+    """Bare hostname of the request (no port, no brackets). '' if unknown."""
+    if request is None:
+        return ""
+    try:
+        raw = (request.headers.get("host") or "").strip().lower()
+        if raw.startswith("["):  # [::1]:8000
+            return raw[1:].split("]", 1)[0]
+        return raw.split(":", 1)[0]
+    except Exception:
+        return ""
+
+
+def cookie_domain_for_request(request=None):
+    """Resolve the cookie Domain for THIS request's host.
+
+    A static AUTH_COOKIE_DOMAIN (e.g. '.vernais.com') can only be attached when the request host
+    actually falls under it. A browser SILENTLY REJECTS a Set-Cookie whose Domain the request host is
+    not under — which is exactly what broke admin sign-in on **atmosphor.com** (the admin portal is
+    served there, but the session cookie was hard-coded to Domain=.vernais.com, so it was dropped and
+    every subsequent /api/* call came back unauthenticated → "Not authenticated"). When the host is
+    NOT under COOKIE_DOMAIN we fall back to a host-only cookie (Domain omitted), which always works for
+    a same-origin app — and each app self-authenticates on its own domain anyway (see deploy/Caddyfile).
+    The .vernais.com sharing is preserved for vernais.com / app.vernais.com, which ARE under it.
+    """
+    if not COOKIE_DOMAIN:
+        return None
+    host = _request_host(request)
+    if not host:
+        return None  # can't verify the host → safest is a host-only cookie
+    base = COOKIE_DOMAIN.lstrip(".")
+    if host == base or host.endswith("." + base):
+        return COOKIE_DOMAIN
+    return None      # e.g. atmosphor.com under a .vernais.com policy → host-only, never dropped
+
+
 def set_session_cookie(response, token, request=None):
     response.set_cookie(
         key=SESSION_COOKIE,
@@ -246,14 +282,15 @@ def set_session_cookie(response, token, request=None):
         secure=cookie_secure_for_request(request),
         samesite=COOKIE_SAMESITE,
         path="/",
-        domain=COOKIE_DOMAIN,   # shared across *.vernais.com in prod (None on localhost)
+        domain=cookie_domain_for_request(request),   # request-aware: never a domain the host isn't under
     )
 
 
 def clear_session_cookie(response, request=None):
     # Attributes must MATCH set_session_cookie or the browser won't delete the right cookie.
     response.delete_cookie(key=SESSION_COOKIE, path="/", samesite=COOKIE_SAMESITE,
-                           secure=cookie_secure_for_request(request), httponly=True, domain=COOKIE_DOMAIN)
+                           secure=cookie_secure_for_request(request), httponly=True,
+                           domain=cookie_domain_for_request(request))
 
 
 # ── tiny in-process rate limiter ─────────────────────────────────────────────
