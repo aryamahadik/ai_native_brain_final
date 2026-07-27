@@ -3161,7 +3161,7 @@ function SignalEvidenceCluster({ cluster, onOpen }) {
           )}
           {pT > 0 && (
             <div className="iv-idcl-mc">
-              <span className="iv-idcl-mlbl">Pages</span>
+              <span className="iv-idcl-mlbl">Codex</span>
               <span className="iv-idcl-mval">{pT}</span>
             </div>
           )}
@@ -3769,12 +3769,25 @@ function ComingSoon({ label }) {
 function SolutionCell({ r }) {
   if (!r || !r.solution_done)
     return <span className="iv-rc-sol-pend">scoring…</span>;
-  const n = Math.max(1, Number(r.dupe_count) || 1);
+  // TWO DIFFERENT COUNTS, and the row must show the larger, meaningful one:
+  //   dupe_count            — the SAME record captured twice from the SAME surface (source-scoped
+  //                           by design; cross-source folding once HID a signal, so it stays scoped)
+  //   solution_member_count — DISTINCT signals proposing the SAME intervention, across surfaces.
+  // The second is what a PM means by "we heard this twice": one from live chat, one from a page.
+  // Identify only ever had the first, so two identical proposals from two surfaces both showed ×1.
+  const dupes = Math.max(1, Number(r.dupe_count) || 1);
+  const group = Math.max(1, Number(r.solution_member_count) || 1);
+  const n = Math.max(dupes, group);
   const dup =
     n > 1 ? (
       <span
         className="iv-rc-sol-dupe"
-        title={`${n} identical signals folded in`}
+        title={
+          group > 1
+            ? `${group} signals across sources propose the same thing` +
+              (dupes > 1 ? ` · ${dupes} identical copies folded in` : "")
+            : `${dupes} identical signals folded in`
+        }
       >
         ×{n}
       </span>

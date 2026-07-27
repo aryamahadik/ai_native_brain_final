@@ -640,7 +640,7 @@ function ReadingPane({
   if (cat === 'task' && initId) push(<Button key="task" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act')}>Open ticket</Button>);
   if (cat === 'launch' && initId) push(<Button key="l" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Measure')}>Open in Measure</Button>);
   if (cat === 'integration') push(<Button key="int" variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>);
-  if (isMention) push(<Button key="lc" variant="ghost" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Live chat</Button>);
+  if (isMention) push(<Button key="lc" variant="ghost" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Wire</Button>);
   if (n.joinable && !isMeetingEvent && !isMeetingSummary) push(<Button key="jn" variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>);
 
   const hasFooter = isMention || actions.length > 0;

@@ -56,7 +56,7 @@ const RELATION = {
 };
 /* icon names, not emoji — see components/initiatives/signalIcons.js */
 const SRC = {
-  chat:       { icon: 'inbox', label: 'Live chat' },
+  chat:       { icon: 'inbox', label: 'Wire' },
   transcript: { icon: 'mic',   label: 'Meeting' },
   meeting:    { icon: 'mic',   label: 'Meeting' },
   file:       { icon: 'file',  label: 'File' },

@@ -36,9 +36,9 @@ export const NAV_GROUPS = [
     { id: 'products',     label: 'Products',          icon: 'grid' },
     { id: 'initiatives',  label: 'Initiatives',       icon: 'star' },
     { id: 'launches',     label: 'Launches',          icon: 'rocket' },
-    { id: 'livechat',     label: 'Live chat',         icon: 'users', badge: true },
-    { id: 'pages',        label: 'Pages',             icon: 'file' },
-    { id: 'calendar',     label: 'Calendar',          icon: 'calendar' },
+    { id: 'livechat',     label: 'Wire',              icon: 'users', badge: true },
+    { id: 'pages',        label: 'Codex',             icon: 'file' },
+    { id: 'calendar',     label: 'Beam',              icon: 'calendar' },
   ] },
   { title: 'Knowledge', items: [
     { id: 'data',         label: 'Data',              icon: 'db' },

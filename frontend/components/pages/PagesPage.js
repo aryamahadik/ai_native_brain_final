@@ -473,7 +473,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
         <div className="subnav__head">
           <div className="subnav__title">
             <span className="subnav__sub">WORKSPACE</span>
-            <span className="subnav__t">Pages</span>
+            <span className="subnav__t">Codex</span>
           </div>
           <div style={{ position: 'relative' }} ref={newMenuRef}>
             <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating}

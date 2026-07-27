@@ -41,8 +41,8 @@ const CATS = {
   team:          { label: 'Team',           icon: 'users' },
   account:       { label: 'Account',        icon: 'team' },
   storage:       { label: 'Storage',        icon: 'archive' },
-  livechat:      { label: 'Live chat',      icon: 'inbox' },
-  page:          { label: 'Pages',          icon: 'file' },
+  livechat:      { label: 'Wire',           icon: 'inbox' },
+  page:          { label: 'Codex',          icon: 'file' },
   product:       { label: 'Products',       icon: 'grid' },
   other:         { label: 'Other',          icon: 'help' },
 };

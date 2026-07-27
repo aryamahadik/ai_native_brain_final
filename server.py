@@ -2953,7 +2953,7 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                          else ("related." if freshness["relevant"] else "filed as unrelated."))
                 activity.record_for(db, "initiative.chat_signal",
                                     title=f"Chat signal added — {it.get('name') or ''}",
-                                    detail=f"{who} tagged this initiative in live chat ({state})",
+                                    detail=f"{who} tagged this initiative in Wire ({state})",
                                     category="initiative", actor=(author or None),
                                     target_type="initiative", target_id=iid,
                                     target_label=it.get("name") or "", workspace_id=workspace_id,
@@ -3743,6 +3743,19 @@ def get_initiative_ep(iid: str):
     # predate the feature (kicked in the background, never re-runs, never blocks this response).
     try:
         it["signal_clusters"] = initiatives.files.signal_clusters(iid, viewer_id=_my_id())
+        # CROSS-SOURCE GROUPING — the same intervention arriving from Chat AND from a Page is ONE
+        # proposal, and Identify was the only surface that did not say so.
+        #
+        # It is NOT a missing feature: `_group_solution_signals` already merges same-meaning signals
+        # ACROSS sources (no source filter), Validate/Correlations already projects it onto its rows,
+        # and the Identify table already renders `×N`. Only this projection was absent, so `×N` could
+        # never exceed 1 here and two identical proposals rendered as two unrelated rows.
+        #
+        # Deliberately NOT done by widening the `dupe_of` fold: that fold is source-scoped because
+        # cross-source FOLDING once HID an uploaded file and lost its hypothesis mapping (2026-07-13).
+        # Grouping annotates instead of hiding — every signal keeps its row, its source and its
+        # mapping, and simply learns that it belongs to a group of N.
+        _attach_signal_group_counts(it, iid)
     except Exception as e:                       # noqa: BLE001
         print("signal_clusters failed:", e)
         it["signal_clusters"] = []
@@ -8032,7 +8045,13 @@ def _decide_contradiction(premise, hyp):
         return False
     try:
         from brain import verifier
-        out = verifier.get_pipe()(f"{premise[:512]}</s>{hyp[:512]}")
+        # PAIR INPUT, NOT A CONCATENATION. `</s>` is NOT a DeBERTa-v3 special token — it tokenizes
+        # to ['▁<','/','s','>'], giving the wrong segment boundary, a single trailing [SEP] and NO
+        # token_type_ids, so the model sees out-of-distribution input and its contradiction score is
+        # unreliable. Every other caller was moved to `_pair_input` when this was measured
+        # (CLAUDE.md §0az: AUC 0.9342 -> 0.9657); this call site was the last one still concatenating,
+        # and it is the gate that stops "raise the temp" merging with "lower the temp".
+        out = verifier.get_pipe()(verifier._pair_input(premise[:512], hyp[:512]))
         rows = out[0] if (out and isinstance(out[0], list)) else out
         scores = {str(d.get("label", "")).lower(): float(d.get("score", 0.0)) for d in rows}
         return scores.get("contradiction", 0.0) >= DECIDE_CONTRADICT_NLI
@@ -10212,6 +10231,50 @@ def _group_solution_signals(pool):
     return out
 
 
+def _attach_signal_group_counts(it, iid, db=None):
+    """Annotate Identify's signal rows with their CROSS-SOURCE group size. Never raises.
+
+    Reuses `_build_solution_clusters` -> `_group_solution_signals`, which already merges signals
+    proposing the same intervention regardless of which surface they arrived from, and applies the
+    SAME projection `GET /evidence` uses. Writes three keys per signal:
+
+        solution_count         duplicates folded into this group (same-source repeats)
+        solution_member_count  DISTINCT same-meaning signals merged  <- the "x2" the PM sees
+        solution_anchor        True on the one row that represents the group
+
+    Annotating rather than hiding is the whole point: a member row keeps its own source, score and
+    hypothesis mapping, so nothing can vanish the way it did when cross-source folding was tried.
+    Additive — a row that belongs to no group is left exactly as it was.
+    """
+    try:
+        clusters = it.get("signal_clusters") or []
+        if not clusters:
+            return
+        sol = _build_solution_clusters(it, db=db) or {}
+        count, members, anchor = {}, {}, {}
+        for grp in (sol.get("correlated", []), sol.get("no_correlation", [])):
+            for c in (grp or []):
+                aid = c.get("anchor_signal_id")
+                for sid in (c.get("member_signal_ids") or []):
+                    count[sid] = int(c.get("count") or 1)
+                    members[sid] = int(c.get("member_count") or 1)
+                    anchor[sid] = (sid == aid)
+        if not count:
+            return
+        for clu in clusters:
+            if not isinstance(clu, dict):
+                continue
+            for key in ("signals", "sample"):
+                for s in (clu.get(key) or []):
+                    sid = s.get("id")
+                    if sid in count:
+                        s["solution_count"] = count[sid]
+                        s["solution_member_count"] = members[sid]
+                        s["solution_anchor"] = anchor[sid]
+    except Exception as e:                                            # noqa: BLE001 — display only
+        print("signal group counts failed (non-fatal):", e)
+
+
 def _build_solution_clusters(it, db=None):
     """The two solution-cluster groups for Identify + Validate→Correlations (pure read + cached NLI; never raises).
     A solution = a CLUSTER of signals. Built straight from the solution-classified SIGNALS (each anchors a cluster;
@@ -10224,6 +10287,13 @@ def _build_solution_clusters(it, db=None):
         files = initiatives.files.list_files(iid, target=db)
     except Exception:                                                # noqa: BLE001
         files = []
+    # DETERMINISTIC ANCHOR. `_group_solution_signals` anchors on POOL POSITION, and `list_files`
+    # orders by `created_at DESC` with no id tiebreak while `_now()` is only SECOND-precision — so
+    # two signals tagged within the same second could swap places between requests and flip which
+    # row represents the group, making the visible "x2" row jump around run-to-run. Sorted on
+    # (created_at, id) exactly as `_rededup_solution_signals` already does, so the earliest signal
+    # is the stable anchor and a repeat request renders identically.
+    files = sorted(files, key=lambda f: (f.get("created_at") or "", f.get("id") or ""))
     corr_pool, none_pool = [], []
     for f in files:
         if (f.get("kind") or "") not in ("chat", "transcript", "file", "page"):
@@ -18591,7 +18661,7 @@ def global_search(q: str = "", limit: int = 6):
         evs = calevents.list_events() or []
         hits = [e for e in evs if _match(e.get("title")) or _match(e.get("location"))][:lim]
         if hits:
-            groups.append({"entity": "event", "label": "Calendar", "section": "calendar",
+            groups.append({"entity": "event", "label": "Beam", "section": "calendar",
                            "items": [{"id": e.get("id"), "title": e.get("title") or "Untitled event",
                                       "subtitle": "Event" + (f" · {e.get('start') or e.get('starts_at') or ''}" if (e.get('start') or e.get('starts_at')) else ""),
                                       "deep_link": {"eid": e.get("id")}} for e in hits]})
@@ -18603,7 +18673,7 @@ def global_search(q: str = "", limit: int = 6):
         pgs = pages_store.list_pages() or []
         hits = [p for p in pgs if _match(p.get("title"))][:lim]
         if hits:
-            groups.append({"entity": "page", "label": "Pages", "section": "pages",
+            groups.append({"entity": "page", "label": "Codex", "section": "pages",
                            "items": [{"id": p.get("id"), "title": p.get("title") or "Untitled",
                                       "subtitle": "Folder" if p.get("is_folder") else "Page",
                                       "deep_link": {"id": p.get("id")}} for p in hits]})
