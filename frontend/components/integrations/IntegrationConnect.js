@@ -169,9 +169,15 @@ function TemplateDialog({ onClose, onDone, toast }) {
             Imports a fully-built knowledge graph ({fmt(tpl.total_rows)} rows) so you can try AI investigation
             immediately — the write-path pipeline is already run, nothing to compute.
           </p>
+          {/* The old copy promised an APPEND, which could never work: the bundle carries its own
+              keys and integration_raw.raw_id is uniquely indexed, so importing on top of existing
+              rows failed with a duplicate-key error. It now REPLACES the pipeline, so the warning
+              says what actually happens — and is honest that it is destructive. */}
           {hasData && !running && !done && (
-            <div className="ig-tpl-warn">⚠️ This workspace already has knowledge-graph data. Importing the sample
-              will add to it — use a fresh workspace for a clean demo.</div>
+            <div className="ig-tpl-warn">⚠️ This workspace already has knowledge-graph data.
+              Importing will <strong>replace</strong> it — the sample dataset takes over the
+              knowledge graph. Your chat, initiatives, pages, calendar and connections are not
+              touched.</div>
           )}
           {(running || done) && (
             <div>

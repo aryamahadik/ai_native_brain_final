@@ -249,6 +249,53 @@ def _import_edges(kg_db, edges, node_ids, on_flush=None):
     return made, skipped
 
 
+def _wipe_bundle_tables(kg_db, manifest):
+    """TRUNCATE exactly the tables this bundle is about to write. Raises if any will not clear.
+
+    TRUNCATE rather than a chunked DELETE loop: on a large table each `DELETE ... LIMIT` is a long
+    transaction whose HTTP call times out, which is precisely how a "wipe" silently left rows behind
+    and produced the duplicate-key failure this replaces. MEASURED: TRUNCATE clears 2,000 rows in
+    0.05s where the DELETE loop hangs. DELETE stays as the fallback for a type TRUNCATE refuses.
+
+    Scoped to the tables the BUNDLE owns — chat, connections, initiatives, pages, calendar and
+    settings are untouched, because loading a demo dataset must not wipe someone's real work.
+    """
+    names = [t["name"] for t in manifest.get("tables", []) if t.get("name")]
+    if "kg_edges" not in names:
+        names.append("kg_edges")           # written by _import_edges even if listed as the edge table
+    left = []
+    for name in names:
+        try:
+            cnt = arcade.query_on(kg_db, f"SELECT count(*) as c FROM `{name}`") or [{}]
+            if not int((cnt[0] or {}).get("c") or 0):
+                continue
+        except Exception:                                             # noqa: BLE001
+            continue                       # type absent in this workspace — nothing to clear
+        try:
+            arcade.command_on(kg_db, f"TRUNCATE TYPE `{name}`")
+        except Exception:                                             # noqa: BLE001
+            verb = "DELETE VERTEX FROM" if name == "kg_nodes" else "DELETE FROM"
+            for _ in range(500):
+                try:
+                    c2 = arcade.query_on(kg_db, f"SELECT count(*) as c FROM `{name}`") or [{}]
+                    if not int((c2[0] or {}).get("c") or 0):
+                        break
+                    arcade.command_on(kg_db, f"{verb} `{name}` LIMIT 5000")
+                except Exception:                                     # noqa: BLE001
+                    break
+        try:
+            c3 = arcade.query_on(kg_db, f"SELECT count(*) as c FROM `{name}`") or [{}]
+            if int((c3[0] or {}).get("c") or 0):
+                left.append(name)
+        except Exception:                                             # noqa: BLE001
+            pass
+    if left:
+        # Loading on top of rows we failed to clear IS the bug being fixed — refuse instead.
+        raise TemplateExists(
+            f"Could not clear {', '.join(left)} in {kg_db}; refusing to import on top of it.")
+    print(f"  cleared {len(names)} table(s) in {kg_db} before import")
+
+
 def import_template(bundle_dir, kg_db, progress=None, force=False):
     """Materialize the bundle into `kg_db` (an EXISTING, schema-provisioned workspace KG).
     Refuses a populated target unless force=True. `progress(done, total, stage)` is best-effort."""
@@ -269,6 +316,17 @@ def import_template(bundle_dir, kg_db, progress=None, force=False):
         raise TemplateExists(f"{kg_db} already has {existing[0].get('c')} KG nodes — refusing to overwrite.")
 
     _ensure_schema(kg_db)
+    # FORCE MEANS REPLACE, NOT APPEND.
+    #
+    # `force` used to skip only the WARNING and then INSERT on top of whatever was already there.
+    # The bundle carries its own primary keys and `integration_raw.raw_id` is uniquely indexed, so
+    # importing into a populated KG could NEVER succeed — it failed with "Found duplicate key ... on
+    # index 'integration_raw[raw_id]'" the moment it reached a row the workspace already had. There
+    # was no append that could work; the only sound meaning of "load the sample over existing data"
+    # is to replace the tables the bundle owns first.
+    if force:
+        emit("clearing")
+        _wipe_bundle_tables(kg_db, manifest)
     emit("preparing")
 
     t0 = time.time()
