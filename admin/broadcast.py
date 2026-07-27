@@ -28,10 +28,13 @@ request open for the whole fan-out.
 """
 from __future__ import annotations
 
+import os
 import threading
 
 # The inbox kind. `announcement` has its own template + hero in the inbox UI.
 KIND = "announcement"
+# The name every user sees on a platform announcement. Deliberately the product, not a person.
+PLATFORM_SENDER = os.environ.get("PLATFORM_SENDER_NAME", "Vernais · Atmosphor")
 # Bounds — a runaway fan-out is the one way this could hurt a live platform.
 MAX_WORKSPACES = 2000
 MAX_MEMBERS_PER_WS = 2000
@@ -63,7 +66,14 @@ def deliver(announcement_id, *, title, body, level="info", actor=None):
     lvl = str(level or "info").strip().lower()
     if lvl not in ("info", "warn", "critical"):
         lvl = "info"
-    who = {"id": (actor or {}).get("id") or "", "name": (actor or {}).get("name") or "Vernais"}
+    # THE SENDER IS THE PLATFORM, NOT THE ADMIN WHO TYPED IT.
+    #
+    # Passing the acting admin through made every user's inbox read "Platform Admin" — the operator's
+    # own display name, shown to every tenant on the platform. That is wrong twice: a platform
+    # announcement speaks for Vernais, not for an individual; and it leaks which staff member sent
+    # it to every customer, which is an operator-identity disclosure nobody asked for. WHO acted is
+    # already recorded where it belongs — the admin audit log (`platform.announcement`).
+    who = {"id": "", "name": PLATFORM_SENDER, "platform": True}
 
     ws, sent = 0, 0
     for wid, dbname, wname in _rows():
