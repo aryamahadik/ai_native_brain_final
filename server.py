@@ -5404,29 +5404,35 @@ def create_initiative_ep(req: InitiativeCreate):
                     result = {**result, "tracking_metric": _new_tm}
             except Exception as e:                                    # noqa: BLE001
                 print("metric allocation failed (metric degrades, create proceeds):", e)
-            # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index
-            # on source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
+            _payload = {
+                "result": result, "product_id": req.product_id,
+                "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
+                "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                "validate": validate,
+                "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+                "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
+                "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
+                "evidence_catalog": evidence_catalog,
+            }
+            # Build the Validate + Decide CARDS so opening either tab is a pure read. They used to
+            # be stored empty with a `_v: 0` "first view builds" marker, which meant the first open
+            # paid an LLM polish call and an EmbeddingGemma alignment pass — and, since neither was
+            # persisted, so did every open after it.
+            #
+            # DELIBERATELY OUTSIDE THE LOCK BELOW. `_initiative_create_lock` is a process-wide
+            # mutex whose only job is to close the check-then-insert race on `source.thread_id`
+            # (there is no DB unique index, per the no-index rule). Holding it across an LLM call
+            # and an embedding pass would serialize EVERY initiative creation in the process behind
+            # one model round-trip — for an invariant that only needs the re-check and the INSERT
+            # to be atomic. Doing this work first costs nothing on the losing side of a race: that
+            # request was going to be rejected either way.
+            _payload.update(_build_initiative_cards(_payload, result))
+            # ATOMIC re-check + insert — the narrow critical section.
             with _initiative_create_lock:
                 if tid:
                     existing = initiatives.find_by_thread(tid)
                     if existing:
                         return _exists_resp(existing)   # D3: never silently refresh — see _exists_resp
-                _payload = {
-                    "result": result, "product_id": req.product_id,
-                    "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
-                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
-                    "validate": validate,
-                    "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
-                    "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
-                    "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
-                    "evidence_catalog": evidence_catalog,
-                }
-                # Build the Validate + Decide CARDS here, so opening either tab is a pure read.
-                # They used to be stored empty with a `_v: 0` "first view builds" marker, which
-                # meant the first open of every initiative paid an LLM polish call and an
-                # EmbeddingGemma alignment pass — and, because neither was persisted afterwards,
-                # so did every open after it.
-                _payload.update(_build_initiative_cards(_payload, result))
                 it = initiatives.create_from_investigation(_payload)
     except Exception as e:
         print("create_initiative failed:", e)
@@ -7400,6 +7406,12 @@ def _map_solution_clusters_to_hypotheses(it, db=None):
             hid = (s.get("from_hyp_id") or best_by_id.get(s.get("id")) or "").strip()
             if not hid:
                 continue                    # unaligned solutions corroborate nothing — correctly
+            if str(s.get("relatedness") or "related").lower() == "unrelated":
+                # An UNRELATED solution is a real proposal and belongs in Decide — but it is about
+                # a DIFFERENT problem, so it corroborates nothing about THIS initiative's causal
+                # ledger. Letting it raise confidence would mean an off-topic idea made us more
+                # certain of a diagnosis it has nothing to do with.
+                continue
             atts = [a for a in (s.get("attachments") or []) if isinstance(a, dict)]
             if not atts:
                 continue                    # a solution with no evidence is a proposal, not support

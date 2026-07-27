@@ -226,6 +226,42 @@ def g8_metric_allocation():
     check("value-less candidates are filtered out",
           ma._usable({"candidates": [nullc]}) == [])
 
+    # ── MEASUREMENT IDENTITY. A rate and its complement are ONE number seen twice; a third event
+    # over the same base is a genuinely different metric. Keying identity on the denominator alone
+    # conflated them and silently dropped legitimate supporting metrics; keying exclusivity on
+    # candidate_id let a mirror pair pose as two distinct north-stars across a split.
+    def _rate(cid, num, den, terms, rank):
+        return {"candidate_id": cid,
+                "spec": {"numerator": {"integration": "mixpanel", "events": num},
+                         "denominator": {"integration": "mixpanel", "events": den},
+                         "type": "rate"},
+                "metric": {"metric_name": cid, "value": 0.5, "value_display": "50%", "type": "rate"},
+                "suitability": {"level": "suitable"},
+                "facets": {"integration": "mixpanel", "outcome": "failure_rate",
+                           "terms": terms, "pool_rank": rank}}
+    D = ["Purchase", "Checkout Failed"]
+    succ = _rate("succ", ["Purchase"], D, ["checkout", "purchase"], 0)
+    fail = _rate("fail", ["Checkout Failed"], D, ["checkout", "failed"], 1)
+    cart = _rate("cart", ["Add to Cart"], D, ["cart", "checkout"], 2)
+    check("a rate and its complement are recognised as one measurement", ma._is_mirror(succ, fail))
+    check("a different event over the same base is NOT a mirror", not ma._is_mirror(succ, cart))
+    check("identity distinguishes different numerators", ma._ident(succ) != ma._ident(cart))
+    one = ma.allocate({"pool_key": "p", "candidates": [succ, fail, cart], "external_candidates": []},
+                      [{"label": "A", "hyp_ids": ["H1"]}],
+                      {"hypotheses": [{"id": "H1", "statement": "checkout failing badly"}]})
+    ids = [s.get("candidate_id") for s in one[0]["tracking_metric"]["metric_set"]["slots"]
+           if s.get("candidate_id")]
+    check("a mirror pair is never both selected for one initiative",
+          not ({"succ", "fail"} <= set(ids)), str(ids))
+    check("a genuinely different metric over the same base survives", "cart" in ids, str(ids))
+    two = ma.allocate({"pool_key": "p", "candidates": [succ, fail], "external_candidates": []},
+                      [{"label": "A", "hyp_ids": ["H1"]}, {"label": "B", "hyp_ids": ["H2"]}],
+                      {"hypotheses": [{"id": "H1", "statement": "checkout failing"},
+                                      {"id": "H2", "statement": "checkout purchases"}]})
+    check("a mirror pair cannot pose as two distinct north-stars across a split",
+          any(a["tracking_metric"]["metric_set"]["slots"][0].get("degraded") == "pool_exhausted"
+              for a in two))
+
 
 def main():
     print("=" * 72)

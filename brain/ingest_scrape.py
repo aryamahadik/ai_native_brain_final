@@ -42,6 +42,10 @@ from . import arcade, config, schema
 # drift apart silently, which is the whole failure this import prevents.
 from .stage1_semantic import _SIGNAL_NS
 
+# Namespace for deriving a scraped row's raw_id from its content key. A fixed constant: changing it
+# re-mints every scraped id, which is precisely the drift this exists to prevent.
+_RAW_NS = uuid.UUID("6f1d0b1e-8a3c-4f9e-9c2a-000000000002")
+
 INTEGRATION = "web_scrape"
 _QUERY_DOMAIN = re.compile(
     r"(?<![\w.-])(?:https?://)?(?:www\.)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24})(?![\w.-])",
@@ -217,13 +221,20 @@ def ingest_signals(signals, dry_run=False):
             stats["already_present"] += 1
             continue
         seen_batch.add(ext)
-        raw_id = str(uuid.uuid4())
-        # STABLE signal id — uuid5 over the raw_id, byte-identical to what stage1_semantic mints
-        # (brain/stage1_semantic.py:127). It used to be uuid4() here, which meant every scraped
-        # signal got a RANDOM id: an initiative that pinned a scraped signal lost the reference the
-        # moment the row was re-minted, and §3's SHARED_ENTITY fanout truncation re-cut a different
-        # subset each run (the same class of drift §0az fixed for the main path). Using the SAME
-        # derivation makes a re-mint reproduce the identical value, so no migration is needed.
+        # STABLE ids, derived from the CONTENT — not from a fresh random value.
+        #
+        # `external_id` is `_content_hash(canonical_url, body)`, so the same scraped page always
+        # produces the same key. Deriving `raw_id` from it (rather than `uuid.uuid4()`) is what
+        # actually makes the signal id reproducible: re-ingesting the same page yields byte-
+        # identical ids, so an initiative that pinned a scraped signal keeps its reference.
+        #
+        # ⚠️ The first version of this fix changed only `signal_id` to
+        # `uuid5(_SIGNAL_NS, raw_id)` while `raw_id` stayed `uuid4()` — which is INERT: a uuid5
+        # over a freshly-random input is exactly as random as a uuid4. The derivation rule was
+        # right and the input was wrong, and the comment claimed a stability the code did not
+        # deliver. The signal_id rule below is unchanged from stage1_semantic on purpose; only its
+        # INPUT is now stable.
+        raw_id = str(uuid.uuid5(_RAW_NS, f"{INTEGRATION}|{ext}"))
         signal_id = str(uuid.uuid5(_SIGNAL_NS, raw_id))
         sf = sig["structured_fields"]
         payload = {**{k: v for k, v in sig.items() if k != "structured_fields"}, **sf}

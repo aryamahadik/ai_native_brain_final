@@ -227,12 +227,19 @@ def allocate(pool, groups, result):
             pairs.append((score(c, bag, integs), gi, c))
     pairs.sort(key=lambda p: (-p[0], (p[2].get("facets") or {}).get("pool_rank", 99),
                               str(p[2].get("candidate_id")), p[1]))
-    taken_g, taken_c, north = set(), set(), {}
+    taken_g, taken_c, north = set(), [], {}
     for sc, gi, c in pairs:
-        if gi in taken_g or c["candidate_id"] in taken_c:
+        if gi in taken_g:
+            continue
+        # EXCLUSIVITY IS ON THE MEASUREMENT, not the candidate id. Two candidates can carry
+        # different ids and still be the same number — a funnel's success rate and its failure
+        # rate. Keying on the id alone would hand initiative A "checkout success rate" and
+        # initiative B "checkout failure rate" and call them distinct north-stars, when they are
+        # one measurement and its complement.
+        if any(_ident(c) == _ident(t) or _is_mirror(c, t) for t in taken_c):
             continue
         taken_g.add(gi)
-        taken_c.add(c["candidate_id"])
+        taken_c.append(c)
         north[gi] = (c, sc, {})
         if len(taken_g) == len(groups):
             break
@@ -272,15 +279,20 @@ def allocate(pool, groups, result):
                       key=lambda c: (-score(c, bag, integs),
                                      (c.get("facets") or {}).get("pool_rank", 99),
                                      str(c.get("candidate_id"))))
-        ns_ident = _ident(north[gi][0]) if gi in north else None
+        ns = north[gi][0] if gi in north else None
         n = 0
+        picked = [ns] if ns else []
         for c in rest:
             if n >= 2:
                 break
-            # Skip a metric that is the same measurement as the north-star wearing a different
-            # name (its success/failure mirror) — two views of one number is not corroboration.
-            if ns_ident and _ident(c) == ns_ident:
+            # Skip the north-star ITSELF, its exact complement, or the complement of a supporting
+            # metric already picked — two views of one number is not corroboration, and that is
+            # equally true between two SUPPORTING slots (success-rate + failure-rate of the same
+            # funnel filling both is one metric shown twice). Anything else measuring the same
+            # funnel differently (a third event over the same base) is legitimate and must survive.
+            if any(_ident(c) == _ident(p) or _is_mirror(c, p) for p in picked):
                 continue
+            picked.append(c)
             n += 1
             slots.append(_slot(c, f"supporting_{n}", "supporting",
                                {"fit_score": score(c, bag, integs)}))
@@ -306,11 +318,41 @@ def allocate(pool, groups, result):
 
 
 def _ident(cand):
-    """Identity of the underlying MEASUREMENT (integration + event set), ignoring direction — so a
-    success rate and its failure mirror collapse to one identity."""
+    """Identity of the exact measurement: integration + numerator + denominator + type.
+
+    ⚠️ This deliberately does NOT key on the denominator alone. That earlier form collapsed EVERY
+    rate sharing a denominator into one identity — so on a funnel with `Purchase`, `Add to Cart`
+    and `Checkout Failed` over the same base, the "Add to Cart rate" was treated as the same
+    measurement as the "Purchase rate" and silently dropped from the supporting slots. The thing
+    that genuinely IS one measurement twice — a rate and its complement — is a PAIRWISE relation
+    between two candidates, not a property of either one, so it is `_is_mirror` below.
+    """
     spec = cand.get("spec") or {}
     num = spec.get("numerator") or {}
     den = spec.get("denominator") or {}
     return (num.get("integration"),
-            tuple(sorted(str(e) for e in (den.get("events") or num.get("events") or []))),
+            tuple(sorted(str(e) for e in (num.get("events") or []))),
+            tuple(sorted(str(e) for e in (den.get("events") or []))),
             spec.get("type"))
+
+
+def _is_mirror(a, b):
+    """Are these two candidates the SAME measurement seen from opposite sides?
+
+    True when they share an integration and denominator and their numerators PARTITION it — e.g.
+    success-rate vs failure-rate of one funnel. Showing both as "supporting" is not corroboration;
+    it is one number and its complement, and the second tells the reader nothing new.
+    """
+    sa, sb = (a.get("spec") or {}), (b.get("spec") or {})
+    na, nb = (sa.get("numerator") or {}), (sb.get("numerator") or {})
+    da, db = (sa.get("denominator") or {}), (sb.get("denominator") or {})
+    if not da or not db:
+        return False                       # counts have no complement
+    if na.get("integration") != nb.get("integration"):
+        return False
+    dset_a = {str(e) for e in (da.get("events") or [])}
+    if dset_a != {str(e) for e in (db.get("events") or [])}:
+        return False
+    A = {str(e) for e in (na.get("events") or [])}
+    B = {str(e) for e in (nb.get("events") or [])}
+    return bool(A) and bool(B) and not (A & B) and (A | B) == dset_a
