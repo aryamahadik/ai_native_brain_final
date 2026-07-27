@@ -1706,14 +1706,13 @@ function HypDetail({
     }
   };
 
-  // mechanism chain (from h.mechanism field if set, else try to derive from statement)
-  const mechanismSteps = h.mechanism
-    ? h.mechanism
-        .split(/\s*(?:→|\->|>)+\s*/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : null;
-
+  // NOTE: there is deliberately no `h.mechanism` rendering here. R8's ordered mechanism reaches
+  // this page as `h.causal_chain` — `_parse_causal_chain` returns the reasoner's mechanism VERBATIM
+  // whenever it has more than one step — and `CausalChainSection` below renders it. A second block
+  // reading `h.mechanism` existed here and had never rendered once (no backend card path sets that
+  // key); it also split the value as a STRING while R8 emits an ARRAY of step objects, so the day
+  // anyone "helpfully" added `mechanism` to the card projection it would have thrown TypeError and
+  // taken the whole hypothesis view down. Render the chain once, from one field.
   return (
     <div className="fade-in">
       <div className="detail-grid">
@@ -1736,28 +1735,7 @@ function HypDetail({
           </div>
 
           <div className="block-card">
-            {/* PROPOSED MECHANISM — shown when h.mechanism is available */}
-            {mechanismSteps && mechanismSteps.length > 1 && (
-              <div className="block block--box">
-                <div className="block__head">
-                  <span className="eyebrow">PROPOSED MECHANISM</span>
-                </div>
-                <div className="chain">
-                  {mechanismSteps.map((step, i) => (
-                    <span key={i} style={{ display: "contents" }}>
-                      {i > 0 && (
-                        <span className="chain__arrow" aria-hidden="true">
-                          <Icon name="arrowR" size={13} />
-                        </span>
-                      )}
-                      <span className="chain__node">{step}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* CAUSAL CHAIN — investigation reasoning */}
+            {/* CAUSAL CHAIN — the investigation's ordered mechanism (see the note above) */}
             <CausalChainSection
               steps={h.causal_chain}
               fallback={h.rationale || h.investigation_relates}

@@ -6127,7 +6127,7 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val):
 
 
 @app.post("/api/initiatives/{iid}/measure/lock")
-def measure_lock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_reading"))):
+def measure_lock_ep(iid: str, ctx=Depends(_iam_authz.require_any("launch.take_reading", "initiative.measure_act"))):
     try:
         res = initiatives.lock_measure(iid)
     except Exception as e:
@@ -6142,7 +6142,7 @@ def measure_lock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_readin
 
 
 @app.post("/api/initiatives/{iid}/measure/unlock")
-def measure_unlock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_reading"))):
+def measure_unlock_ep(iid: str, ctx=Depends(_iam_authz.require_any("launch.take_reading", "initiative.measure_act"))):
     try:
         return initiatives.unlock_measure(iid)
     except Exception as e:
@@ -6151,7 +6151,7 @@ def measure_unlock_ep(iid: str, ctx=Depends(_iam_authz.require("launch.take_read
 
 
 @app.post("/api/initiatives/{iid}/measure/status")
-def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
+def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.require_any("launch.take_reading", "initiative.measure_act"))):
     try:
         res = initiatives.set_measure_status(iid, (req.status or "tracking").strip())
     except Exception as e:
@@ -6169,7 +6169,7 @@ class MeasureIntervalReq(BaseModel):
 
 @app.post("/api/initiatives/{iid}/measure/interval")
 def measure_interval_ep(iid: str, req: MeasureIntervalReq,
-                        ctx=Depends(_iam_authz.require("launch.take_reading"))):
+                        ctx=Depends(_iam_authz.require_any("launch.take_reading", "initiative.measure_act"))):
     """Set how often the locked metrics are automatically re-read.
 
     `manual` is a real choice, not the absence of one — some metrics only mean anything after a
@@ -6296,7 +6296,7 @@ def _take_measure_reading(iid, kg_db, req):
 
 
 @app.post("/api/initiatives/{iid}/measure/reading")
-def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.require("launch.take_reading"))):
+def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.require_any("launch.take_reading", "initiative.measure_act"))):
     """Manual 'take a reading' — recompute + append a snapshot to the locked metric set. The
     continuous-monitoring daemon (_measure_poll_loop) does this automatically for shipped, in-Measure
     initiatives; this endpoint is the on-demand supplement (Measure tab / Launches card)."""
@@ -7398,9 +7398,16 @@ def _build_initiative_cards(payload, result):
     """
     out = {"hypotheses": [], "hypotheses_v": 0, "hyp_polish": {},
            "solutions": [], "solutions_v": 0}
+    # BOUND OUTSIDE BOTH try BLOCKS. This literal used to live inside the hypothesis `try`, while
+    # the solution `try` below also reads it — so any exception raised while building it left `it`
+    # unbound, and the solution block died on UnboundLocalError into its own swallowing handler.
+    # The visible result would be an initiative created with NO solution cards and only a printed
+    # line to say why, which is the kind of silent partial the rest of this file exists to avoid.
+    #
+    # A doc-shaped view of what is about to be inserted, so the existing builders — which all take
+    # an initiative row — work unchanged against a row that does not exist yet.
+    it = {}
     try:
-        # A doc-shaped view of what is about to be inserted, so the existing builders — which all
-        # take an initiative row — work unchanged against a row that does not exist yet.
         it = {
             "name": payload.get("name") or "",
             "source": {"query": (result or {}).get("query") or ""},
@@ -7886,7 +7893,7 @@ def initiative_remove_hypothesis_ep(iid: str, hid: str):
 # the starting one. New signals are classified (cheap LLM: solution vs statement/yapping) + deduped (count),
 # and a SOLUTION signal that's correlated (or PM-marked) attaches to a solution: aligns→current, contradicts
 # →another/new, neither→current — each with a 4-level worth verdict (ML cosine + AI 'how it helps' prose).
-_DEC_BUILD_VERSION = 4   # bump → rebuild solution cards (v4 carries each attachment's integration/stream/ref)
+_DEC_BUILD_VERSION = 5   # bump → rebuild solution cards (v5 carries the card-level worth roll-up)
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")   # returns valid JSON with the existing call format
@@ -8138,6 +8145,31 @@ def _worth_band(score):
     return "red"
 
 
+_WORTH_RANK = {"green": 4, "yellow": 3, "grey": 2, "red": 1}
+
+
+def _solution_worth_rollup(atts):
+    """{worth, worth_score} — the BEST band across a solution's attachments, or unset when none.
+
+    Mirrors `DecideView.deriveVerdict`'s ranking exactly (green > yellow > grey > red) so the
+    server-side band and the client-side label can never disagree. Returns an EMPTY dict when the
+    solution has no attachments, so the card carries no band at all rather than a fabricated one —
+    "no evidence yet" is a different statement from "judged and found not worth it".
+    """
+    if not atts:
+        return {}
+    best, best_r, best_score = "grey", 0, None
+    for a in atts:
+        band = a.get("worth") or "grey"
+        r = _WORTH_RANK.get(band, 2)
+        if r > best_r:
+            best, best_r, best_score = band, r, a.get("worth_score")
+    out = {"worth": best}
+    if best_score is not None:
+        out["worth_score"] = best_score
+    return out
+
+
 def _normalize_solutions(raw, cap=6):
     """Shape an LLM `solutions` list → clean, capped solutions_src entries (ids S1..). Never raises."""
     out = []
@@ -8339,6 +8371,20 @@ def _build_initiative_solutions(it):
             "is_selected": s.get("id") in selected,   # part of the multi-select Act set
             "support": sum(int(a.get("count") or 1) for a in atts),
             "attachment_count": len(atts),
+            # CARD-LEVEL WORTH — the best band across this solution's attachments.
+            #
+            # Decide renders the verdict LABEL ("worth it" / "maybe" / "not worth it" / "review")
+            # by rolling the attachment bands up in the browser (`deriveVerdict`), but it colours
+            # the dot beside that label from `sol.worth` — which no backend path ever set. So the
+            # label and its own dot read two different sources, and the dot silently fell back to
+            # neutral grey on EVERY card, including ones the roll-up called "worth it".
+            #
+            # Rolling it up here (same ranking, one source of truth) makes them agree and gives
+            # every other consumer — Overview, the report, the PDF — the same band instead of each
+            # re-deriving it. No attachments means no evidence yet, which is "review", NOT "not
+            # worth it": an un-evidenced proposal has not been judged, and colouring it red would
+            # editorialise absence of evidence into a negative verdict.
+            **_solution_worth_rollup(atts),
             "attachments": [{
                 "signal_id": a.get("signal_id"), "relation": a.get("relation") or "neither",
                 "worth": a.get("worth") or "grey", "worth_score": a.get("worth_score"),

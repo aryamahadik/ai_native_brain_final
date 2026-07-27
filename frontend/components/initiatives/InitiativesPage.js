@@ -2439,7 +2439,16 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
                 )}
                 {tab === "Measure" && (
                   <MeasureView iid={id} data={data} onInitiativeUpdated={publishInitiative} can={can}
-                    canAct={canEdit || can("initiative.measure_act") || can("launch.take_reading")} />
+                    // MEASURE MUTATIONS ARE ELEVATED — mirror the backend EXACTLY.
+                    // Every measure endpoint (lock/unlock/status/interval/reading) is gated by
+                    // `require_any("launch.take_reading", "initiative.measure_act")`, neither of
+                    // which is in DEFAULT_MEMBER_PERMS. `canEdit` is TRUE for the initiative's own
+                    // reporter, so including it here rendered Lock / cadence / Take-a-reading /
+                    // Done / Unlock to a plain member and every one of them 403'd — violating the
+                    // invariant stated at `canEdit`'s own definition above ("Members without it
+                    // should not SEE those mutating buttons"). Owning the ticket is not the same
+                    // authority as writing its baseline.
+                    canAct={can("launch.take_reading") || can("initiative.measure_act")} />
                 )}
                 {tab === "Files" && (
                   <FilesView iid={id} onInitiativeUpdated={publishInitiative} onReload={reload} onNavigateDetail={setNestedNav} search={search} />
@@ -3532,7 +3541,16 @@ function OverviewTab({ data, onGoToTab }) {
   const problemLead = ps.what || [ps.who, ps.when, ps.impact].filter(Boolean).join(" · ");
 
   // current solution
-  const solutions = data.solutions || [];
+  // `data.solutions` is a CACHE of built cards, and every solution-ledger mutation deliberately
+  // empties it (store.attach_signal_to_solution and 7 siblings set solutions=[], solutions_v=0) so
+  // a stale card set can never outlive the ledger. Decide reads the rebuilding ENDPOINT and is
+  // fine; Overview reads this projection, so the moment a post-initiative signal attached to a
+  // solution, Overview said "Solutions 0" while Decide showed 5. Fall back to `solutions_src` —
+  // the ledger itself, which is never cleared and already carries id/human_id/statement, the only
+  // fields read here (the count, and the `id` match for the current pick).
+  const solutions = (data.solutions && data.solutions.length)
+    ? data.solutions
+    : (data.solutions_src || []);
   // the selected-solution flag on the row is `is_current` — `current` was never a field, so this
   // fallback silently found nothing whenever `current_solution_id` wasn't set.
   const currentSol = solutions.find((s) => s.id === data.current_solution_id)

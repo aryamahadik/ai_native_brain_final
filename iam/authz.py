@@ -222,6 +222,43 @@ def effective_for_ctx(ctx):
     return effective_for_member(ctx.get("user_id"), wid)
 
 
+def require_any(*perms):
+    """`require()` for a set of ALTERNATIVES: the caller needs any ONE of `perms`.
+
+    Exists because a capability can legitimately be reachable by more than one grant. Measure
+    actions are the case that forced it: the catalog defines `initiative.measure_act` ("Take
+    Measure actions on any initiative") and the Engineer preset GRANTS it, but every measure
+    endpoint checked only `launch.take_reading` — so the key was checked by zero endpoints and the
+    preset promised an ability the backend refused. Same semantics as `require` otherwise: platform
+    super-admins and the workspace owner pass, and the dev fail-open is unchanged.
+    """
+    from fastapi import Request, HTTPException
+
+    if not perms:
+        raise ValueError("require_any needs at least one permission")
+
+    def _dep(request: Request):
+        from auth import deps as _deps
+        from iam import core as _core
+        ctx = _deps.require_user(request)
+        if _core.is_platform_admin(ctx.get("user")):
+            return ctx
+        wid = ctx.get("workspace_id")
+        if not wid:
+            if _prod():
+                raise HTTPException(status_code=403,
+                                    detail=f"forbidden: {perms[0]} (no workspace)")
+            return ctx
+        if not any(can_member(ctx.get("user_id"), wid, p) for p in perms):
+            # Name every acceptable grant — a 403 that lists one of several alternatives sends the
+            # operator off to grant the wrong permission.
+            raise HTTPException(status_code=403,
+                                detail=f"forbidden: {' or '.join(perms)}")
+        return ctx
+
+    return _dep
+
+
 def require(perm):
     """FastAPI dependency: 401 if unauthenticated, 403 unless the caller holds `perm`. Platform
     super-admins + the workspace owner pass. Fail-closed in production when there's no workspace;

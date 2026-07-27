@@ -7,9 +7,12 @@ ArcadeDB is unreachable).
 """
 from __future__ import annotations
 
+import ast
 import inspect
 import os
+import re
 import sys
+import textwrap
 
 os.environ.setdefault("AUTH_REQUIRED", "0")
 
@@ -157,12 +160,138 @@ def g4_scrape_ordering():
           "Proceeding without the full scrape" in src)
 
 
+def g6_worth_rollup():
+    """Decide's worth verdict must have ONE source of truth.
+
+    The card rendered its verdict LABEL from a browser-side roll-up of the attachments
+    (`deriveVerdict`) but coloured the dot beside that label from `sol.worth`, which no backend
+    path set — so the dot fell back to neutral on every card, including ones the roll-up called
+    "worth it". A label and its own dot disagreeing is worse than either being absent.
+    """
+    print("G6 — solution worth roll-up")
+    import server
+    roll = server._solution_worth_rollup
+
+    check("no attachments => NO band (absence of evidence is not a negative verdict)",
+          roll([]) == {}, str(roll([])))
+    check("single band is carried with its score",
+          roll([{"worth": "yellow", "worth_score": 0.6}]) == {"worth": "yellow", "worth_score": 0.6})
+    check("best band wins (green over yellow over grey over red)",
+          roll([{"worth": "red"}, {"worth": "green"}, {"worth": "yellow"}])["worth"] == "green")
+    check("red only wins when it is alone", roll([{"worth": "red"}])["worth"] == "red")
+    check("the score follows the WINNING band, not the last one",
+          roll([{"worth": "red", "worth_score": 0.1},
+                {"worth": "green", "worth_score": 0.9}])["worth_score"] == 0.9)
+    check("an unknown band is treated as grey, not dropped",
+          roll([{"worth": "chartreuse"}])["worth"] == "chartreuse")
+
+    # The ranking MUST match the browser's, or the dot and the label diverge again.
+    dv = open("frontend/components/initiatives/DecideView.js").read()
+    m = re.search(r"const rank = \{([^}]*)\}", dv)
+    ui_rank = dict((k.strip().strip("'\""), int(v)) for k, v in
+                   (p.split(":") for p in m.group(1).split(",") if ":" in p))
+    check("server ranking == DecideView ranking", server._WORTH_RANK == ui_rank,
+          f"{server._WORTH_RANK} vs {ui_rank}")
+
+    # Adding a field to the card builder is invisible until the build version is bumped — every
+    # existing initiative keeps serving the cached cards it already has.
+    check("the Decide build version was bumped for the new card field",
+          server._DEC_BUILD_VERSION >= 5, str(server._DEC_BUILD_VERSION))
+    check("the card builder emits the roll-up",
+          "_solution_worth_rollup(atts)" in inspect.getsource(server._build_initiative_solutions))
+
+
+def g7_measure_permission():
+    """`initiative.measure_act` was in the catalog AND granted by the Engineer preset, while every
+    measure endpoint checked only `launch.take_reading` — a permission checked by zero endpoints,
+    and a preset that promised an ability the backend refused."""
+    print("G7 — measure permission is honoured, not merely catalogued")
+    from iam import authz
+    import server
+
+    check("require_any exists", hasattr(authz, "require_any"))
+    check("require_any rejects an empty permission list",
+          _raises(lambda: authz.require_any()))
+
+    src = inspect.getsource(server)
+    check("no measure endpoint checks take_reading alone",
+          'require("launch.take_reading")' not in src)
+    check("all five measure endpoints accept either grant",
+          src.count('require_any("launch.take_reading", "initiative.measure_act")') == 5,
+          str(src.count('require_any("launch.take_reading", "initiative.measure_act")')))
+
+    # The key is no longer dead: the shipped Engineer preset must satisfy the gate.
+    pe = open("frontend/components/iam/PermissionEditor.js").read()
+    eng = re.search(r"engineer:\s*\[([^\]]*)\]", pe).group(1)
+    check("the Engineer preset grants measure_act", "initiative.measure_act" in eng)
+
+    # UI must not offer a button the backend will refuse (the invariant canEdit's own comment states)
+    ip = open("frontend/components/initiatives/InitiativesPage.js").read()
+    m = re.search(r"canAct=\{([^}]*)\}", ip)
+    check("canAct no longer includes canEdit (ticket ownership != baseline authority)",
+          "canEdit" not in m.group(1), m.group(1).strip())
+    check("canAct mirrors the backend's two grants",
+          "launch.take_reading" in m.group(1) and "initiative.measure_act" in m.group(1))
+
+
+def g8_dead_code_and_unbound():
+    print("G8 — dead renderers and the unbound-local trap")
+    import server
+    hv = open("frontend/components/initiatives/HypothesesView.js").read()
+    # It read h.mechanism (never set by any card path) AND split it as a STRING while R8 emits an
+    # ARRAY — so "fixing" the projection would have crashed the view instead of rendering anything.
+    check("the dead PROPOSED MECHANISM block is gone", "PROPOSED MECHANISM" not in hv)
+    # Assert the dangerous CODE, not the identifier — the explanatory comment that replaced the
+    # block necessarily names `h.mechanism`, and a substring test would fail on the documentation
+    # of the very bug it guards. (Strip comments first, then look for a real reference.)
+    code = re.sub(r"/\*.*?\*/", "", hv, flags=re.S)
+    code = "\n".join(re.sub(r"//.*$", "", ln) for ln in code.split("\n"))
+    check("no live code reads h.mechanism", "h.mechanism" not in code)
+    check("the mechanismSteps const is gone", "mechanismSteps" not in code)
+    check("the causal chain is still rendered", "CausalChainSection" in hv)
+
+    # `it` must be bound before BOTH try blocks, else the solution builder dies on UnboundLocalError
+    # into its own swallowing handler and the initiative is created with no solution cards.
+    fn = inspect.getsource(server._build_initiative_cards)
+    tree = ast.parse(textwrap.dedent(fn)).body[0]
+    first_try = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Try))
+    pre = [i for i, n in enumerate(tree.body)
+           if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "it" for t in n.targets)]
+    check("`it` is bound before the first try block", bool(pre) and pre[0] < first_try,
+          f"binding at {pre[:1]}, first try at {first_try}")
+
+
+def g9_overview_reads_the_ledger():
+    """Overview rendered its solution count off `data.solutions` — a cache that EVERY solution
+    mutation deliberately empties — so attaching one post-initiative signal made Overview say
+    "Solutions 0" while Decide showed 5."""
+    print("G9 — Overview does not count off an invalidatable cache")
+    ip = open("frontend/components/initiatives/InitiativesPage.js").read()
+    check("Overview falls back to solutions_src",
+          "data.solutions_src" in ip and "data.solutions && data.solutions.length" in ip)
+    from initiatives import store
+    check("solutions_src is on the detail projection",
+          '"solutions_src"' in inspect.getsource(store._shape)
+          or "solutions_src" in inspect.getsource(store._shape))
+    # and the invalidation itself must stay — a stale card set outliving the ledger is the worse bug
+    check("the ledger mutators still clear the card cache",
+          '"pz": 0' in inspect.getsource(store.attach_signal_to_solution))
+
+
+def _raises(fn):
+    try:
+        fn(); return False
+    except Exception:                                                 # noqa: BLE001
+        return True
+
+
 def main():
     print("=" * 72)
     print("Phase 7/8 verification — cleanup, access paths, confidence, scrape ordering")
     print("=" * 72)
     for fn in (g1_correlations_deleted, g2_indexes, g3_confidence_chain, g4_scrape_ordering,
-               g5_confidence_not_saturated):
+               g5_confidence_not_saturated, g6_worth_rollup, g7_measure_permission,
+               g8_dead_code_and_unbound, g9_overview_reads_the_ledger):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001
