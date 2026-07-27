@@ -204,6 +204,61 @@ def g10_build_stamp():
     check("sync bumps content_rev", "bump_content_rev" in inspect.getsource(engine))
 
 
+def g11_real_shapes():
+    """FUNCTIONAL checks against the REAL row/return shapes. Every failure below shipped once and
+    was invisible: nothing raised, the feature just produced nothing."""
+    print("G11 — real shapes (functional)")
+    import types
+    from brain.read.agentic import probe, metrics_kernel as mk
+    from brain.read import metric as M
+
+    # (a) _scope_and_menu returns (integrations, WINDOW, MENU) — unpacking it as (scope, menu,
+    #     window) binds the menu to `window`, so `if not menu:` tests the wrong value and the pool
+    #     is empty on every run.
+    src = inspect.getsource(mk.derive_pool)
+    check("derive_pool unpacks _scope_and_menu in the right order",
+          "scope, window, menu = metric_mod._scope_and_menu" in src)
+
+    # (b) _compute returns each side as a DICT; int() on one raises inside a per-candidate
+    #     try/except and silently empties the whole pool.
+    menu = _fake_menu()
+    spec = mk.enumerate_pool_candidates(menu)[0]
+    comp = M._compute(spec, menu, None)
+    check("_side_count reads the dict, not int()", isinstance(mk._side_count(comp, "denominator"), int))
+    check("_side_count returns the real count", mk._side_count(comp, "denominator") > 0,
+          str(mk._side_count(comp, "denominator")))
+
+    # (c) _assemble reads spec["metric_name"]; a spec carrying only `name` makes every formula say
+    #     the literal "Tracking metric".
+    check("specs carry metric_name for _assemble", bool(spec.get("metric_name")))
+    asm = M._assemble(spec, comp, None, list(menu), M._suitability(spec, comp, None), "k", "s")
+    check("the formula uses the real metric name, not the placeholder",
+          "Tracking metric =" not in str(asm.get("formula")), str(asm.get("formula"))[:80])
+
+    # (d) probe.web_signals must read a REAL kg.signals row (normalized_text / structured_fields),
+    #     not label/text/fields/embedding — those are all absent and yield blank results.
+    kg = types.SimpleNamespace(nodes={}, signals={
+        "s1": {"signal_id": "s1", "integration": "web_scrape",
+               "normalized_text": "checkout promo code rejected",
+               "structured_fields": {"source_domain": "reddit.com"}},
+        "s2": {"signal_id": "s2", "integration": "jira", "normalized_text": "internal"},
+    })
+    w = probe.web_signals(None, kg, "checkout promo")
+    check("web_signals sees only web_scrape rows", w["total"] == 1, str(w["total"]))
+    check("web_signals returns real text", bool((w["signals"] or [{}])[0].get("text")))
+    check("web_signals returns a real domain",
+          (w["signals"] or [{}])[0].get("domain") == "reddit.com")
+
+    # (e) an empty pool must not yield a LOCKABLE metric — assigning that over a real one is how a
+    #     working metric becomes unlockable.
+    from brain.read import metric_alloc as ma
+    from initiatives import store
+    empty = ma.allocate({"candidates": [], "external_candidates": []},
+                        [{"label": "A", "hyp_ids": []}], {})
+    check("an empty pool's placeholder is NOT lockable",
+          not store._metric_is_lockable(empty[0]["tracking_metric"]))
+
+
 def _fake_menu():
     return {
         "stripe": {"success_events": [{"value": "succeeded", "count": 53, "dim": "status"}],
@@ -226,7 +281,7 @@ def main():
     print("=" * 72)
     for fn in (g1_belt, g2_watchdog_nesting, g3_spec_shape, g4_determinism, g5_compute_chain,
                g6_result_contract, g7_external_cap, g8_scrape_id_stability,
-               g9_index_repair_preserves_unique, g10_build_stamp):
+               g9_index_repair_preserves_unique, g10_build_stamp, g11_real_shapes):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001

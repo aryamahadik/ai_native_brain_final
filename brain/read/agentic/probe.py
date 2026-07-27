@@ -472,6 +472,15 @@ def data_overview(max_rows=None):
             "total_integrations": len(out)}
 
 
+def _host(url):
+    """Bare hostname from a URL, '' when there isn't one. Used only for display grouping."""
+    try:
+        from urllib.parse import urlparse
+        return (urlparse(str(url or "")).hostname or "").lower()
+    except Exception:                                                 # noqa: BLE001
+        return ""
+
+
 def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
     """What the OUTSIDE WORLD said about this query — scraped pages, as ordinary KG signals.
 
@@ -511,6 +520,21 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
         return {**out, "note": "no web_scrape signals in this workspace"}
     out["present"] = True
 
+    # FIELD NAMES MATTER: a `kg.signals` row is
+    # {signal_id, normalized_text, embed_text, structured_fields, integration, stream, route,
+    #  external_id} (graph._load_signals). It carries NO `label`, NO `text`, NO `fields` and NO
+    # `embedding`. Reading those names returns None for every row, so ranking is inert and every
+    # result renders blank — with nothing raising to say so. The vector lives on the NODE
+    # (`kg.nodes[signal_id]["emb"]`), which is a different dict.
+    def _text(n):
+        return str(n.get("normalized_text") or n.get("embed_text") or "")
+
+    def _sf(n):
+        sf = n.get("structured_fields")
+        return sf if isinstance(sf, dict) else {}
+
+    nodes = getattr(kg, "nodes", None) or {}
+
     scored = []
     if query_vec is not None:
         try:
@@ -518,7 +542,7 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
             qv = _np.asarray(query_vec, dtype="float32")
             qn = float(_np.linalg.norm(qv)) or 1.0
             for nid, n in rows:
-                v = n.get("embedding")
+                v = (nodes.get(nid) or {}).get("emb")
                 if v is None:
                     continue
                 v = _np.asarray(v, dtype="float32")
@@ -533,7 +557,7 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
     if not scored:
         # Literal fallback — term overlap over the normalized text. Deterministic and free.
         for nid, n in rows:
-            t = str(n.get("label") or n.get("text") or "").lower()
+            t = _text(n).lower()
             hit = sum(1 for w in terms if w in t)
             scored.append((float(hit), nid, n))
         out["ranked_by"] = "terms" if terms else "unranked"
@@ -543,15 +567,16 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
     from collections import Counter as _C
     dom = _C()
     for sc, nid, n in scored[:top_k]:
-        f = n.get("fields") if isinstance(n.get("fields"), dict) else {}
-        d = str(f.get("source_domain") or "")
+        f = _sf(n)
+        d = str(f.get("source_domain") or _host(f.get("source_url") or ""))
         if d:
             dom[d] += 1
         out["signals"].append({
             "node_id": nid,
             "score": round(float(sc), 4),
             "domain": d,
-            "text": str(n.get("label") or n.get("text") or "")[:240],
+            "title": str(f.get("source_item_title") or "")[:120],
+            "text": _text(n)[:240],
         })
     out["returned"] = len(out["signals"])
     out["domains"] = [{"host": h, "count": c} for h, c in dom.most_common(10)]

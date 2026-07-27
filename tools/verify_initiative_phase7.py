@@ -92,8 +92,24 @@ def g3_confidence_chain():
     out = server._map_solution_clusters_to_hypotheses(it)
     check("only the evidenced+aligned solution counts", [f["solution_id"] for f in out["flow"]] == ["S1"],
           str(out["flow"]))
-    check("by_hyp maps to the right hypothesis", out["by_hyp"] == {"H1": ["S1"]}, str(out["by_hyp"]))
+    check("by_hyp maps to the right hypothesis", list(out["by_hyp"]) == ["H1"], str(list(out["by_hyp"])))
+    # by_hyp must carry the ENTRY DICTS, not bare ids: its consumer `_attach_solution_flow` does
+    # `sum(int(b.get("count") or 1) for b in backing)`, and a bare string there is an
+    # AttributeError that 500s the hypotheses endpoint. The old stub returned {}, so the mismatch
+    # stayed latent until the function was un-stubbed.
+    check("by_hyp entries are dicts with a count (the consumer calls .get)",
+          all(isinstance(b, dict) and "count" in b for b in out["by_hyp"]["H1"]),
+          str(out["by_hyp"]["H1"]))
     check("no longer flagged review_only", out.get("review_only") is False)
+
+    # The real consumer must survive the shape end to end — the crash this fix prevents.
+    import server as _s
+    cards = [{"id": "H1", "confidence_pct": 40, "statement": "x"}]
+    _flow, _eff, _boost, _post = _s._attach_solution_flow(
+        {**it, "validate": {"confidence": {}}, "confidence_pct": 40}, cards)
+    check("_attach_solution_flow does not raise on the real shape", isinstance(_flow, list))
+    check("an aligned+evidenced solution raises the hypothesis confidence",
+          cards[0]["confidence_pct"] > 40, str(cards[0].get("confidence_pct")))
 
 
 def g4_scrape_ordering():

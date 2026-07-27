@@ -146,7 +146,12 @@ def g6_split_allocates():
     import server
     src = inspect.getsource(server.split_initiative_ep)
     check("split allocates per group", "_malloc.allocate" in src)
-    check("split assigns the group's metric", 'scoped["tracking_metric"] = _alloc_by_group[idx]' in src)
+    check("split assigns the group's metric", 'scoped["tracking_metric"] = _gtm' in src)
+    # `allocate` always returns four slots (the external one ships even when empty), so an empty
+    # pool yields a TRUTHY but unlockable placeholder. Assigning that over a real metric is how a
+    # working metric becomes unlockable and Measure ends up with nothing.
+    check("split will not overwrite a real metric with an unlockable placeholder",
+          "_metric_is_lockable(_gtm)" in src)
     check("split freezes a per-group catalog", "_freeze_evidence_catalog(scoped)" in src)
     check("split builds cards per group", "_build_initiative_cards(_p, scoped)" in src)
 

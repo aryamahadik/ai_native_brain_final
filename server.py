@@ -5390,8 +5390,18 @@ def create_initiative_ep(req: InitiativeCreate):
                 _one = [{"label": name, "hyp_ids": [h.get("id") for h in (result.get("hypotheses") or [])
                                                     if isinstance(h, dict) and h.get("id")]}]
                 _alloc = _malloc.allocate(result.get("metric_pool") or {}, _one, result)
-                if _alloc and _alloc[0].get("tracking_metric"):
-                    result = {**result, "tracking_metric": _alloc[0]["tracking_metric"]}
+                _new_tm = (_alloc[0].get("tracking_metric") if _alloc else None) or {}
+                # ONLY overwrite when the allocation actually produced something LOCKABLE.
+                # `allocate` always returns four slots — the external one is deliberately emitted
+                # even when empty — so an empty pool yields a TRUTHY placeholder with value=None.
+                # Assigning that over a real metric (e.g. one the sidecar fallback derived) is how
+                # a working metric becomes an unlockable one and Measure ends up with nothing.
+                if initiatives.store._metric_is_lockable(_new_tm):
+                    result = {**result, "tracking_metric": _new_tm}
+                elif not result.get("tracking_metric"):
+                    # Nothing lockable either way — keep the honest empty-slot shape so the UI can
+                    # say WHY rather than rendering a missing key.
+                    result = {**result, "tracking_metric": _new_tm}
             except Exception as e:                                    # noqa: BLE001
                 print("metric allocation failed (metric degrades, create proceeds):", e)
             # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index
@@ -5513,8 +5523,13 @@ def split_initiative_ep(req: InitiativeSplitReq):
             for idx, g in enumerate(groups):
                 scoped = _scoped_result(result, g.get("hyp_ids"))
                 # Give this group ITS metric before anything downstream reads `tracking_metric`.
-                if idx in _alloc_by_group:
-                    scoped["tracking_metric"] = _alloc_by_group[idx]
+                # Same guard as the single-create path: `allocate` always returns four slots, so an
+                # empty pool yields a truthy-but-unlockable placeholder that must not overwrite a
+                # real metric carried on the scoped result.
+                _gtm = _alloc_by_group.get(idx) or {}
+                if _gtm and (initiatives.store._metric_is_lockable(_gtm)
+                             or not scoped.get("tracking_metric")):
+                    scoped["tracking_metric"] = _gtm
                 name = (g.get("label") or "").strip()[:160] or _generate_initiative_title(scoped)
                 ident = initiatives.derive_identify(scoped, thread_id=req.thread_id)
                 problem_statement = _generate_problem_statement(scoped)
@@ -7391,10 +7406,16 @@ def _map_solution_clusters_to_hypotheses(it, db=None):
             # Volume is capped per solution: ten people repeating one idea is one idea. Breadth
             # (distinct solutions) is what `_sol_conf_boost` rewards.
             count = sum(max(1, int(a.get("count") or 1)) for a in atts)
-            flow.append({"solution_id": s.get("id"), "fit_hid": hid, "count": min(count, 20),
-                         "attachments": len(atts),
-                         "relatedness": s.get("relatedness") or "related"})
-            by_hyp.setdefault(hid, []).append(s.get("id"))
+            entry = {"solution_id": s.get("id"), "id": s.get("id"), "fit_hid": hid,
+                     "count": min(count, 20), "attachments": len(atts),
+                     "statement": (s.get("statement") or "")[:200],
+                     "relatedness": s.get("relatedness") or "related"}
+            flow.append(entry)
+            # `by_hyp` maps to the ENTRY DICTS, not to bare id strings. Its consumer
+            # (`_attach_solution_flow`) does `sum(int(b.get("count") or 1) for b in backing)` —
+            # a bare string there is an AttributeError that 500s the hypotheses endpoint. The old
+            # stub returned an empty dict, so that mismatch was latent until this was un-stubbed.
+            by_hyp.setdefault(hid, []).append(entry)
         return {"flow": flow, "by_hyp": by_hyp, "review_only": False}
     except Exception as e:                                           # noqa: BLE001
         print("map solution clusters to hypotheses failed:", e)
@@ -8706,6 +8727,14 @@ def initiative_solutions_ep(iid: str):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:                                            # noqa: BLE001
         print("decide post-creation reconciliation failed:", e)
+    # ONE-TIME backfill for proposals attached BEFORE routing existed. Stamped on the row, so it
+    # runs at most once per initiative — a GET may trigger a migration, but it must never be a
+    # write path that repeats.
+    try:
+        if _backfill_post_solution_routing(it, iid, _auth_ctx.active_db()):
+            it = initiatives.get_initiative(iid, detail=True) or it
+    except Exception as e:                                            # noqa: BLE001
+        print("post-solution routing backfill failed:", e)
     cards, fresh = _current_solution_cards(it)
     if not fresh and cards:
         try:
@@ -9771,6 +9800,32 @@ def _match_solution(it, statement):
     return best
 
 
+# Bump to re-run the one-time backfill below (e.g. after a routing-logic change).
+_POST_ROUTE_V = 1
+
+
+def _backfill_post_solution_routing(it, iid, db=None):
+    """ONE-TIME backfill: route solution proposals that were attached BEFORE routing existed.
+
+    New signals are routed at attach time (`_persist_signal_correlation`), so this exists only for
+    the backlog. It is stamped on the initiative and therefore runs AT MOST ONCE per row — the
+    distinction that matters, because the thing it calls WRITES, and an unstamped version of this
+    on a read path is precisely the bug that made every page load re-attach proposals.
+    """
+    try:
+        if _si(it.get("post_routed_v")) >= _POST_ROUTE_V:
+            return 0
+        n = _integrate_solution_clusters_into_decide(it, iid, db=db)
+        # Stamp REGARDLESS of how many routed — including zero. The point of the stamp is "this row
+        # has been considered", not "this row produced something"; stamping only on success would
+        # re-run the whole scan forever on any initiative that legitimately had nothing to route.
+        initiatives.set_post_routed_version(iid, _POST_ROUTE_V, target=db)
+        return n
+    except Exception as e:                                           # noqa: BLE001
+        print("post-solution routing backfill failed:", e)
+        return 0
+
+
 def _integrate_solution_clusters_into_decide(it, iid, db=None):
     """Route every post-initiative SOLUTION cluster into Decide. Returns how many were routed.
 
@@ -9955,10 +10010,14 @@ def initiative_evidence_ep(iid: str):
     except Exception as e:                                        # noqa: BLE001
         print("build solution clusters failed:", e)
         sol_clusters = {"correlated": [], "no_correlation": [], "inter": {}}
-    # Compatibility receipt only — each correlated solution-cluster is reviewable,
-    # not automatically promoted to a Decide solution.
-    for _c in sol_clusters.get("correlated", []):
-        _route_solution_cluster_to_decide(iid, _c, "correlated")
+    # ⚠️ NO ROUTING FROM A GET. This loop used to call `_route_solution_cluster_to_decide` for every
+    # correlated cluster. That was harmless while the function was a no-op — un-retiring it turned
+    # this read endpoint into one that WRITES to the solution ledger on every page load, with the
+    # freshly-read `it` shadowing whatever the last write did, so repeated opens could attach the
+    # same proposal more than once and resurrect signals the PM had dismissed.
+    #
+    # Routing happens exactly once, at ATTACH time, in `_persist_signal_correlation`. A read must
+    # only ever project what is already there.
     # Inline the solution-cluster COUNT (duped + same-meaning) + anchor onto each signal row, so the EXISTING
     # correlated/no-correlation cards just show "×N" — no separate block. count = the cluster's total fold count.
     _sol_count, _sol_anchor, _sol_members = {}, {}, {}
@@ -10079,7 +10138,24 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
         except Exception as e:                                    # noqa: BLE001
             print("solution-cluster member mark failed:", e)
     if req.marked and ids:
-        _route_solution_cluster_to_decide(iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids}, "marked")
+        # A DELIBERATE user action, so routing here is correct (unlike the GET, which must only
+        # project). The cluster needs its STATEMENT: the router refuses a cluster without one, so
+        # passing only ids made this a silent no-op — the PM marked a cluster and nothing happened.
+        _anchor_meta = {}
+        try:
+            _f = initiatives.files.get_file(iid, ids[0], target=_auth_ctx.active_db()) or {}
+            _anchor_meta = _f.get("solution_meta") if isinstance(_f.get("solution_meta"), dict) else {}
+        except Exception as e:                                        # noqa: BLE001
+            print("mark-cluster: anchor lookup failed:", e)
+        _stmt = (_anchor_meta.get("statement") or "").strip()
+        if _stmt:
+            _route_solution_cluster_to_decide(
+                iid, {"anchor_signal_id": ids[0], "member_signal_ids": ids, "statement": _stmt,
+                      "count": len(ids),
+                      # A PM marking a cluster as evidence is asserting it IS about this
+                      # initiative, whatever the classifier scored it.
+                      "relatedness": "related"},
+                "marked")
     activity.record("initiative.solution_cluster_marked" if req.marked else "initiative.solution_cluster_unmarked",
                     title=("Marked a solution-cluster as evidence" if req.marked else "Unmarked a solution-cluster"),
                     detail=f"{len(ids)} signal(s)", target_type="initiative", target_id=iid,
@@ -19814,7 +19890,12 @@ def _webscrape_kg_tick(final=False, explicit=False):
         sync["updated_at"] = now_iso()
         return _scrape_kg_public_status()
     if not needs_pass:
-        if sync.get("status") not in ("error", "complete"):
+        # `partial` is TERMINAL and must be preserved here. The worker sets it when the drain gave
+        # up with rows still pending; this branch fires on the very next tick ("no new items to
+        # schedule") and, without `partial` in this list, promoted it straight back to `complete` —
+        # so `ready` went True for a scrape that never finished draining and the ordering gate let
+        # the investigation start against a graph missing the very evidence it was run to collect.
+        if sync.get("status") not in ("error", "complete", "partial"):
             sync["status"] = "complete"
         sync["queued"] = False
         sync["updated_at"] = now_iso()

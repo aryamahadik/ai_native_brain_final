@@ -23,6 +23,7 @@ from .store import (  # noqa: F401
     find_by_thread,
     find_all_by_thread,
     update_initiative,
+    set_post_routed_version,
     advance_stage,
     set_effective_confidence,
     refresh_identify,

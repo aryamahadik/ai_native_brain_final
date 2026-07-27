@@ -68,7 +68,12 @@ def _mk(integ, name, typ, direction, num, den, outcome):
     entire pool to one candidate per (type, direction) — a whole integration silently vanished.
     Caught by a unit test, not by review: nothing raised, the pool was just wrong.
     """
-    spec = {"name": name, "type": typ, "direction": direction, "outcome": outcome,
+    # BOTH `name` and `metric_name`: metric.py's `_assemble` reads `spec["metric_name"]` and falls
+    # back to the literal string "Tracking metric" — so a spec carrying only `name` produced a
+    # formula reading "Tracking metric = (Purchase) / (…)" for every single candidate, with no
+    # error anywhere. `name` is kept because this module's own `_terms` and the naming prompt use it.
+    spec = {"name": name, "metric_name": name,
+            "type": typ, "direction": direction, "outcome": outcome,
             "integration": integ,
             "numerator": {"integration": integ, "events": list(num)}}
     if den:
@@ -115,6 +120,25 @@ def enumerate_pool_candidates(menu):
 
 _OUTCOME_PRIORITY = {"failure_rate": 3, "success_rate": 3, "event_rate": 2,
                      "event_count": 1, "volume": 0}
+
+
+def _side_count(computed, side):
+    """The grounded row count for one side of a computed metric.
+
+    `_compute` returns `{"numerator": {...,"count": N}, "denominator": {...} | None, "value": v}` —
+    each side is a DICT. Reading it as a number is a TypeError, and doing that inside a per-
+    candidate loop wrapped in `except: continue` silently empties the entire pool.
+    """
+    s = (computed or {}).get(side)
+    if isinstance(s, dict):
+        try:
+            return int(s.get("count") or 0)
+        except (TypeError, ValueError):
+            return 0
+    try:
+        return int(s or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _sample_size(c, menu):
@@ -287,7 +311,11 @@ def derive_pool(ctx):
                "evidence_frame": {"query": ctx.query}}
     scope, menu, window = None, {}, None
     try:
-        scope, menu, window = metric_mod._scope_and_menu(ctx.query, partial, event_scan, None)
+        # ORDER MATTERS: `_scope_and_menu` returns (integrations, WINDOW, MENU) — not
+        # (scope, menu, window). Getting it backwards binds the menu to `window` and the window to
+        # `menu`, so `if not menu:` tests the wrong value and the pool comes back empty on every
+        # run. Nothing raises; the feature simply never produces anything.
+        scope, window, menu = metric_mod._scope_and_menu(ctx.query, partial, event_scan, None)
     except Exception as e:                                            # noqa: BLE001
         print(f"[metrics_kernel] menu enumeration failed: {type(e).__name__}: {e}", flush=True)
     if not menu:
@@ -333,8 +361,10 @@ def derive_pool(ctx):
                 # Terms are what allocation scores a group's language against. Built from the
                 # event values + integration + name, all of which are grounded strings.
                 "terms": _terms(spec),
-                "sample_size": int((computed or {}).get("denominator")
-                                   or (computed or {}).get("numerator") or 0),
+                # `_compute` returns numerator/denominator as DICTS ({integration, dim, count, …}),
+                # not numbers — `int()` on one raises TypeError and kills EVERY candidate, so the
+                # pool comes back empty with only a swallowed log line to show for it.
+                "sample_size": _side_count(computed, "denominator") or _side_count(computed, "numerator"),
                 "pool_rank": rank,
             },
         })

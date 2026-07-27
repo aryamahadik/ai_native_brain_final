@@ -1388,6 +1388,24 @@ def find_all_by_thread(thread_id, target=None, detail=False):
     return out
 
 
+def set_post_routed_version(iid, version, target=None):
+    """Stamp the one-time post-solution routing backfill as done for this initiative.
+
+    A separate writer rather than a new key on `update_initiative`, which is deliberately a
+    WHITELIST of editable meta (name/type/category/impact/stage/archived/owner) — passing an
+    unlisted key there is silently dropped, and a backfill stamp that silently fails to persist
+    re-runs the backfill on every read, which is exactly the write-on-read bug it exists to avoid.
+    """
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET post_routed_v=:pv, updated_at=:pu WHERE id=:id",
+                {"pv": int(version or 0), "pu": _now(), "id": iid}, target, kind="command")
+        return True
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] set_post_routed_version failed:", e)
+        return False
+
+
 def update_initiative(iid, patch, target=None, override=False):
     """Update editable meta only (name/type/category/impact/stage/archived) + owner reassign. Returns the fresh
     row. `override` (platform super-admin god-mode, OR the single-user/AUTH-off fail-open passed by the route)

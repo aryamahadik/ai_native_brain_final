@@ -534,7 +534,14 @@ def _sync_connection(slug, dry_run=True, limit_per_stream=None, connection_id=No
                     # best-effort, so a stamping failure can never fail a sync.
                     try:
                         from brain import build_stamp
-                        build_stamp.bump_content_rev(target_kg_db)
+                        # RESOLVE THE WORKSPACE KG EXPLICITLY. `target_kg_db` is None on the normal
+                        # request path (it exists only for the trusted auto-sync worker), and
+                        # build_stamp falls back to BRAIN_DB when handed None — which is the GLOBAL
+                        # atmos_kg. Passing it through unresolved would write one workspace's stamp
+                        # into the shared graph: a cross-tenant write, and the stamp would be wrong
+                        # for every workspace including this one. `db._kg_db()` is the same resolver
+                        # the rest of the ingest layer uses (auth contextvar → ws_<slug>_kg).
+                        build_stamp.bump_content_rev(target_kg_db or db._kg_db())
                     except Exception as _e:                           # noqa: BLE001
                         print("[ingest] content_rev bump skipped:", _e)
                 db.cmd(
