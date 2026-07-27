@@ -1130,25 +1130,26 @@ def register(app, q, cmd):
 
     @app.post("/api/integrations/template/load")
     def template_load(request: Request, body: TemplateLoadBody):
-        """Kick off (background) an import of bundle `body.name` into the active workspace's KG."""
-        ctx = _require_manage_integrations(request)
+        """Kick off (background) an import of bundle `body.name` into the active workspace's KG.
+
+        ANY signed-in member of the workspace may load the sample into THEIR OWN workspace. It was
+        gated on `integrations.manage`, which is elevated and in none of the shipped presets — so an
+        invited teammate could not try the product at all. The action is scoped to the caller's own
+        active workspace (the KG db comes from the request context, never from the request body),
+        and it writes only the demo bundle, so the blast radius is the demo data itself.
+        """
+        from auth.deps import require_user
+        ctx = require_user(request)
         _rl(ctx, "template_load")
         kg_db = db._kg_db()                                  # resolve NOW (request is scoped)
         m = _template_manifest(body.name)
         if not m:
             raise HTTPException(status_code=404, detail=f"No template dataset named '{body.name}'.")
-        # Refuse to clobber a populated KG unless force (protects a real workspace's data).
-        if not body.force:
-            try:
-                existing = db.kg_q("SELECT count(*) as c FROM kg_nodes")
-                if existing and int((existing[0] or {}).get("c", 0)) > 0:
-                    raise HTTPException(status_code=409,
-                                        detail="This workspace already has knowledge-graph data. "
-                                               "Loading the sample dataset would mix with it — pass force to proceed.")
-            except HTTPException:
-                raise
-            except Exception:
-                pass
+        # ALWAYS A REPLACE. There is no useful "append" here: the bundle carries its own primary
+        # keys and integration_raw.raw_id is uniquely indexed, so importing on top of existing rows
+        # could only ever fail with a duplicate-key error. Making the caller pass `force` to reach
+        # that failure was a flag whose only outcomes were "refuse" and "crash". The importer now
+        # clears the tables the bundle owns first, so pressing the button twice just works.
         with _TEMPLATE_LOCK:
             cur = _TEMPLATE_JOBS.get(kg_db)
             if cur and cur.get("state") == "running":

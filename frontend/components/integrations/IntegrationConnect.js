@@ -121,16 +121,18 @@ function TemplateDialog({ onClose, onDone, toast }) {
     }, 1200);
   }
 
-  async function doImport(force) {
+  // ONE PATH. The import always REPLACES the sample tables server-side, so there is no
+  // "already has data" branch for the user to resolve and no force flag to re-try with — the
+  // previous two-step (fail with 409, then press again to force) only ever led to the same place.
+  async function doImport() {
     setErr(null); setBusy(true);
     try {
-      const r = await loadTemplate(tpl?.name || 'whoop_demo', force);
+      const r = await loadTemplate(tpl?.name || 'whoop_demo', true);
       if (r.started || r.already_running) { setJob({ state: 'running', done: 0, total: r.total || tpl?.total_rows || 0, stage: 'starting' }); startPoll(); }
       else { setBusy(false); }
     } catch (e) {
       setBusy(false);
-      if (e.status === 409) { setErr(e.message); }          // already has data → offer force
-      else { setErr(e.message || 'Import failed'); toast(e.message || 'Import failed', 'err'); }
+      setErr(e.message || 'Import failed'); toast(e.message || 'Import failed', 'err');
     }
   }
 
@@ -146,7 +148,7 @@ function TemplateDialog({ onClose, onDone, toast }) {
           <Button variant="ghost" pill onClick={onClose} disabled={running}>Cancel</Button>
           <Button variant="accent" pill disabled={running || !tpl}
             icon={running ? <Spinner size={14} /> : "db"}
-            onClick={() => doImport(!!hasData || !!err)}>
+            onClick={() => doImport()}>
             {running ? 'Importing…' : (hasData || err ? 'Import anyway' : 'Import dataset')}
           </Button>
         </>
@@ -175,9 +177,8 @@ function TemplateDialog({ onClose, onDone, toast }) {
               says what actually happens — and is honest that it is destructive. */}
           {hasData && !running && !done && (
             <div className="ig-tpl-warn">⚠️ This workspace already has knowledge-graph data.
-              Importing will <strong>replace</strong> it — the sample dataset takes over the
-              knowledge graph. Your chat, initiatives, pages, calendar and connections are not
-              touched.</div>
+              Importing <strong>replaces</strong> it with the sample. Your chat, initiatives,
+              pages, calendar and connections are not touched. Takes a couple of minutes.</div>
           )}
           {(running || done) && (
             <div>
