@@ -4,7 +4,8 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { toast } from '@/lib/notify';
 import {
   listInbox, markInboxRead, markInboxUnread, archiveInbox, unarchiveInbox, deleteInbox,
-  openMeeting, openInCalendar, rsvpMeeting, eventAttachmentUrl, fmtBytes,
+  openMeeting, openInCalendar, rsvpMeeting, acceptProposal, declineProposal,
+  eventAttachmentUrl, fmtBytes,
 } from '@/lib/meetingsApi';
 import * as livechatApi from '@/lib/livechatApi';
 import {
@@ -49,6 +50,10 @@ const VIEW_FILTERS = [
   { id: 'unread', label: 'Unread', icon: 'spark', accent: true },
   { id: 'archived', label: 'Archived', icon: 'archive' },
 ];
+
+// RSVP is only a real action on a meeting you have not answered yet. A finished, running or
+// already-declined event is not something to say "maybe" to.
+const RSVPABLE = new Set(['invite', 'meeting_invite', 'rsvp', 'time_changed', 'proposal']);
 
 const CAT_FILTERS = [
   { id: 'meeting', label: 'Meetings', icon: 'calendar' },
@@ -526,16 +531,25 @@ function IntegrationHero({ n }) {
   );
 }
 
-function DigestHero({ n }) {
+function DigestHero({ n, onNavigate, onOpenInitiative }) {
   const stats = (n.meta || {}).stats || [];
   return (
     <div className="card card--pad nhero">
       <div className="row between" style={{ marginBottom: 6 }}>
         <span className="eyebrow">SINCE YOU WERE AWAY</span>
       </div>
+      {/* `window.location.hash = ...` navigated NOWHERE: this app routes by `activeSection`, not by
+          hash, so every digest row was a dead link. These route through the same navigators every
+          other card uses — a section id via onNavigate, an initiative target via onOpenInitiative
+          (note `act` is a TAB on an initiative, not a section). */}
       <div className="nlist">
         {stats.map((s, i) => (
-          <a key={i} className="nrow nrow--link" href={s.route || '#'} onClick={(e) => { if (s.route) { e.preventDefault(); window.location.hash = s.route; } }}>
+          <a key={i} className="nrow nrow--link" href="#" onClick={(e) => {
+            e.preventDefault();
+            if (s.initiative_id && onOpenInitiative) onOpenInitiative(s.initiative_id, s.tab || undefined);
+            else if (s.section && onNavigate) onNavigate(s.section);
+            else if (s.route && onNavigate) onNavigate(String(s.route).replace(/^#?\/?/, ''));
+          }}>
             <span className={`metric__value ${s.accent ? 'metric__value--accent' : ''}`} style={{ fontSize: 22, minWidth: 34, textAlign: 'right' }}>{s.n}</span>
             <span className="nrow__t">{s.label}</span>
             <Icon name="arrowR" size={13} />
@@ -562,7 +576,7 @@ function RoutedRow({ initiativeId, initiativeName, onOpen }) {
 
 function ReadingPane({
   n, reply, onReplyChange, onReplySend, replyBusy,
-  onOpenInitiative, onOpenCalendar, onOpenLiveChat, onNavigate, onJoin,
+  onOpenInitiative, onOpenCalendar, onOpenLiveChat, onOpenIntegration, onNavigate, onJoin,
   onMarkUnread, onArchive, onUnarchive, onDelete, archivedView = false,
 }) {
   // RSVP local state — MUST be ABOVE the early return below (rules of hooks). A click reflects instantly.
@@ -588,7 +602,14 @@ function ReadingPane({
   const isMeetingSummary = cat === 'meeting' && (n.kind === 'meeting' || m.action_items);
   const isMeetingEvent = !isMeetingSummary && !!n.meeting;
   const mt = n.meeting || {};
-  const transcriptPageId = mt.transcript_ref && mt.transcript_ref.target_id;
+  // TRANSCRIPT TARGET. `target_id` is the ROUTING target and is an INITIATIVE id whenever the
+  // meeting is linked to one — feeding that to the page opener opened nothing, which is why
+  // "See transcript" appeared to do nothing. `page_id` is the transcript page itself. Old rows
+  // have no `page_id`, so they fall back only when the ref really was a page; an old
+  // initiative-kind ref now renders NO button rather than a broken one.
+  const transcriptPageId = mt.transcript_ref
+    && (mt.transcript_ref.page_id
+        || (mt.transcript_ref.kind === 'page' ? mt.transcript_ref.target_id : null));
 
   // Open a Pages page (the meeting transcript) — the app deep-links a page via this event,
   // mirroring atmos-open-calendar-event / atmos-open-initiative (AppShell → setPageDeepLink).
@@ -596,13 +617,48 @@ function ReadingPane({
     if (!pageId) return;
     try { window.dispatchEvent(new CustomEvent('atmos-open-page', { detail: { id: pageId } })); } catch { /* noop */ }
   };
-  const doRsvp = (e, status) => {
+  const doRsvp = async (e, status) => {
     e.stopPropagation();
     if (!n.meeting_id) return;
-    setRsvp(status);                 // reflect the choice immediately
-    rsvpMeeting(n.meeting_id, status);
+    const prev = rsvp;
+    setRsvp(status);                 // optimistic — reflect the choice immediately
     const label = status === 'accepted' ? 'Going' : status === 'declined' ? 'Not going' : 'Maybe';
-    toast(`RSVP sent · ${label}`, { kind: 'success' });
+    try {
+      // AWAITED. This was fire-and-forget with an unconditional success toast, so a failed RSVP
+      // still told the user it was sent and left the wrong answer on screen.
+      await rsvpMeeting(n.meeting_id, status);
+      toast(`RSVP sent · ${label}`, { type: 'success' });
+    } catch (err) {
+      setRsvp(prev);                 // put the truth back
+      toast(err?.message || 'Could not send your RSVP', { type: 'error' });
+    }
+  };
+
+  // A REAL link to whatever this notification is about, so "Copy link" means something.
+  const copyDeepLink = () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    let path = '/inbox';
+    if (initId) path = `/initiatives/${initId}`;
+    else if (transcriptPageId || m.page_id) path = `/pages/${transcriptPageId || m.page_id}`;
+    else if (n.meeting_id) path = `/calendar?event=${encodeURIComponent(n.meeting_id)}`;
+    const url = `${origin}${path}`;
+    try {
+      navigator.clipboard?.writeText(url);
+      toast(path === '/inbox' ? 'Inbox link copied' : 'Link copied', { type: 'success' });
+    } catch {
+      toast('Could not copy the link', { type: 'error' });
+    }
+  };
+
+  const doProposal = async (e, accept) => {
+    e.stopPropagation();
+    if (!n.meeting_id || !m.proposal_id) return;
+    try {
+      await (accept ? acceptProposal : declineProposal)(n.meeting_id, m.proposal_id);
+      toast(accept ? 'Time accepted — the meeting was moved' : 'Proposed time declined', { type: 'success' });
+    } catch (err) {
+      toast(err?.message || 'Could not answer the proposal', { type: 'error' });
+    }
   };
 
   // BODY hero — a recessed content panel; it never renders its own actions (those dock in the footer).
@@ -614,7 +670,7 @@ function ReadingPane({
   else if (cat === 'task') hero = <TaskHero n={n} />;
   else if (cat === 'launch') hero = <LaunchHero n={n} />;
   else if (cat === 'integration') hero = <IntegrationHero n={n} />;
-  else if (cat === 'digest') hero = <DigestHero n={n} />;
+  else if (cat === 'digest') hero = <DigestHero n={n} onNavigate={onNavigate} onOpenInitiative={onOpenInitiative} />;
   else if (isMeetingEvent) hero = <MeetingEventHero n={n} />;
 
   // FOOTER actions — exactly ONE accent primary + ghost secondaries, all in one place.
@@ -627,19 +683,38 @@ function ReadingPane({
   }
   if (isMeetingEvent) {
     if (n.joinable) push(<Button key="join" variant="accent" pill icon="video" onClick={onJoin}>Join now</Button>);
-    // RSVP — neutral by default; green(Yes)/red(No)/yellow(Maybe) only on HOVER or when SELECTED.
-    push(<Button key="rsvp-y" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--yes${rsvp === 'accepted' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
-    push(<Button key="rsvp-n" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--no${rsvp === 'declined' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
-    push(<Button key="rsvp-m" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--maybe${rsvp === 'maybe' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
+    // RSVP ONLY WHERE IT MEANS SOMETHING. These three rendered on every meeting-event card,
+    // including one that is already over (`meeting_overtime`), already running (`meeting_live`) or
+    // whose proposal was already declined — where answering yes/no/maybe is not a real action.
+    if (RSVPABLE.has(n.kind)) {
+      push(<Button key="rsvp-y" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--yes${rsvp === 'accepted' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
+      push(<Button key="rsvp-n" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--no${rsvp === 'declined' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
+      push(<Button key="rsvp-m" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--maybe${rsvp === 'maybe' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
+    }
+    // ACCEPT / DECLINE A PROPOSED TIME. Both clients already existed in lib/meetingsApi and the
+    // endpoints are live; the notification simply never offered them, so a time proposal was a
+    // dead end in the inbox.
+    if (n.kind === 'proposal' && m.proposal_id) {
+      push(<Button key="pa" variant="accent" pill icon="check" onClick={(e) => doProposal(e, true)}>Accept time</Button>);
+      push(<Button key="pd" variant="ghost" pill icon="x" onClick={(e) => doProposal(e, false)}>Decline</Button>);
+    }
     if (transcriptPageId) {
       push(<Button key="mtr" variant="ghost" pill icon="file" onClick={(e) => { e.stopPropagation(); openPage(transcriptPageId); }}>Transcript</Button>);
     }
+    // OPEN IN CALENDAR — `onOpenCalendar` was plumbed all the way from AppShell and never called,
+    // so an invite had no way to reach its own event.
+    if (n.meeting_id && onOpenCalendar) {
+      push(<Button key="cal" variant="ghost" pill icon="calendar" onClick={(e) => { e.stopPropagation(); onOpenCalendar(n.meeting_id); }}>Open in Beam</Button>);
+    }
   }
-  if (cat === 'decision' && initId) push(<Button key="dec" variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide')}>Approve &amp; plan</Button>);
+  // Carry the SPECIFIC solution/task through — InitiativesPage already reads deepLink.solutionId
+  // and deepLink.taskId, so landing on the tab and making the user hunt for the row was avoidable.
+  if (cat === 'decision' && initId) push(<Button key="dec" variant="accent" pill icon="check" onClick={() => onOpenInitiative(initId, 'Decide', m.solution_id ? { solutionId: m.solution_id } : undefined)}>Approve &amp; plan</Button>);
   if (cat === 'signal' && initId) push(<Button key="sig" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Validate')}>Review evidence</Button>);
-  if (cat === 'task' && initId) push(<Button key="task" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act')}>Open ticket</Button>);
+  if (cat === 'task' && initId) push(<Button key="task" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Act', m.task_id ? { taskId: m.task_id } : undefined)}>Open ticket</Button>);
   if (cat === 'launch' && initId) push(<Button key="l" variant="accent" pill iconRight="arrowR" onClick={() => onOpenInitiative(initId, 'Measure')}>Open in Measure</Button>);
-  if (cat === 'integration') push(<Button key="int" variant="accent" pill icon="plug" onClick={() => onNavigate && onNavigate('integrations')}>Reconnect</Button>);
+  // Reconnect lands on the SPECIFIC integration when the producer named one.
+  if (cat === 'integration') push(<Button key="int" variant="accent" pill icon="plug" onClick={() => (m.slug && onOpenIntegration ? onOpenIntegration(m.slug) : onNavigate && onNavigate('integrations'))}>Reconnect</Button>);
   if (isMention) push(<Button key="lc" variant="ghost" pill iconRight="arrowR" onClick={() => onOpenLiveChat({ scope: m.scope, parent_id: m.parent_id })}>Open in Wire</Button>);
   if (n.joinable && !isMeetingEvent && !isMeetingSummary) push(<Button key="jn" variant="accent" pill icon="video" onClick={onJoin}>Join meeting</Button>);
 
@@ -659,9 +734,19 @@ function ReadingPane({
               <span className="nxr__crumb-label">{t.label}</span>
             </span>
             <div className="nxr__tools">
-              <IconButton variant="ghost" size="sm" title="Copy link" onClick={() => { navigator.clipboard?.writeText(n.title || ''); toast('Link copied', { kind: 'success' }); }}>
+              {/* COPY LINK — it copied the TITLE and then claimed "Link copied". A control that
+                  lies about what it did is worse than one that is absent, so it now copies a real
+                  deep link to the notification's own target and says which. */}
+              <IconButton variant="ghost" size="sm" title="Copy link" onClick={() => copyDeepLink()}>
                 <Icon name="copy" size={14} />
               </IconButton>
+              {/* MARK UNREAD — `onMarkUnread`, `markInboxUnread` and POST /api/inbox/unread all
+                  existed and were plumbed all the way down here, and nothing ever called it. */}
+              {!archivedView && onMarkUnread && (
+                <IconButton variant="ghost" size="sm" title="Mark unread" onClick={onMarkUnread}>
+                  <Icon name="inbox" size={14} />
+                </IconButton>
+              )}
               {archivedView ? (
                 <IconButton variant="ghost" size="sm" title="Restore to inbox" onClick={onUnarchive}><Icon name="refresh" size={14} /></IconButton>
               ) : (
@@ -776,6 +861,7 @@ export default function InboxPage({
   onOpenInitiative,
   onOpenCalendar,
   onOpenLiveChat,
+  onOpenIntegration,
   onNavigate,
 }) {
   const [items, setItems] = useState(null);            // active (non-archived) items
@@ -1090,6 +1176,7 @@ export default function InboxPage({
             onOpenInitiative={onOpenInitiative || (() => {})}
             onOpenCalendar={openCal}
             onOpenLiveChat={onOpenLiveChat || (() => {})}
+            onOpenIntegration={onOpenIntegration}
             onNavigate={onNavigate}
             onJoin={() => selected?.meeting_id && openMeeting(selected.meeting_id)}
             onMarkUnread={handleMarkUnread}

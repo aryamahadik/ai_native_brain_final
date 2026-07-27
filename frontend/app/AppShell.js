@@ -1119,9 +1119,14 @@ export default function AppShell() {
     else if (activeSection === 'inbox') content = (
       <InboxPage
         key={activeWorkspaceId}
-        onOpenInitiative={(id, tab) => { setInitiativeDeepLink({ id, tab }); setActiveSection('initiatives'); }}
+        // `extra` carries a SPECIFIC target (solutionId / taskId) — InitiativesPage already reads
+        // both off the deep link, so a notification can land on the exact row rather than the tab.
+        onOpenInitiative={(id, tab, extra) => { setInitiativeDeepLink({ id, tab, ...(extra || {}) }); setActiveSection('initiatives'); }}
         onOpenCalendar={(eid) => { setPendingCalEvent(eid); setActiveSection('calendar'); }}
         onOpenLiveChat={(target) => { setPendingLiveChat(target); setActiveSection('livechat'); }}
+        // Reconnect lands on the named integration. The state and its consumer already existed;
+        // nothing was setting it from the inbox.
+        onOpenIntegration={(slug) => { setIntegrationsDeepLink({ slug }); setActiveSection('integrations'); }}
         onNavigate={navigateTo}
       />
     );

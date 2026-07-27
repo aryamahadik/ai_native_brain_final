@@ -472,15 +472,20 @@ def delete_inbox(user_id, ids, target=None):
 
 
 # ── transcript routing receipt (the actual content lands in initiatives.files or pages) ──
-def record_transcript(eid, kind, target_id, target=None, routed_seq=0):
+def record_transcript(eid, kind, target_id, target=None, routed_seq=0, page_id=""):
     """Stamp the meeting with where its transcript went (kind ∈ initiative|page) for the UI + idempotency.
     `routed_seq` is the HIGHEST caption seq this pass filed — a later recording window in the same meeting
-    produces higher seqs, so finalize can tell "already routed" apart from "there is new speech to file"."""
+    produces higher seqs, so finalize can tell "already routed" apart from "there is new speech to file".
+
+    `page_id` is the TRANSCRIPT PAGE, always, regardless of `kind`. The transcript is written to a page
+    even when the meeting is linked to an initiative — but `target_id` then holds the INITIATIVE id, and
+    the inbox's "Transcript" button fed that straight to the page opener, which opened nothing. Carrying
+    the page id separately is what makes that button land on the actual transcript."""
     target = ensure_schema(target)
     try:
         _arcade(f"UPDATE {_EVT} SET transcript_ref=:r, updated_at=:u WHERE id=:id",
-                {"r": {"kind": kind, "target_id": target_id, "at": _now(),
-                       "routed_seq": int(routed_seq or 0)}, "u": _now(), "id": eid},
+                {"r": {"kind": kind, "target_id": target_id, "page_id": str(page_id or ""),
+                       "at": _now(), "routed_seq": int(routed_seq or 0)}, "u": _now(), "id": eid},
                 target, kind="command")
     except Exception as e:
         print("[meetings] record_transcript failed:", e)

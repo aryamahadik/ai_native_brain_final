@@ -918,6 +918,31 @@ def _merge_code_analysis_into_description(description, analysis):
     return f"{text}\n\n{block}".strip()
 
 
+def _notify_task_created(iid, it, task):
+    """Inbox: a proposal became WORK. The `task` template renders assignee/status/due and had no
+    producer, so a newly-created ticket never reached anyone's inbox. Never raises."""
+    try:
+        import server as _srv
+        who = (task.get("assignee") or {}) if isinstance(task.get("assignee"), dict) else {}
+        targets = [who.get("id")] if who.get("id") else _srv._initiative_watchers(it)
+        for uid in targets:
+            _srv._inbox_notify(
+                uid, "task",
+                title=f"New task · {task.get('task_ref') or ''} {str(task.get('title') or '')[:80]}".strip(),
+                body=str(task.get("overview") or task.get("description") or "")[:280],
+                dedup_key=f"task:{task.get('id')}",
+                meta={"assignee": who.get("name") or "Unassigned",
+                      "assignee_avatar": who.get("avatar") or "",
+                      "status": task.get("status") or "todo",
+                      "due": task.get("due") or "",
+                      "atrisk": False, "blocker": "",
+                      "initiative_id": iid,
+                      "initiative_name": (it or {}).get("name") or "",
+                      "task_id": task.get("id")})
+    except Exception as e:                                            # noqa: BLE001 — never fatal
+        print(f"[act] task inbox notify failed (non-fatal): {type(e).__name__}: {e}")
+
+
 def _spawn_task_body(iid, tid, solution, initiative, statement, detail=""):
     """Write a REAL task body off-request, reusing the Move-to-Act generator.
 
@@ -1828,6 +1853,7 @@ def register(app):
         if task:
             _mark_post_creation_review_accepted(iid, sid, task)
             _spawn_task_body(iid, task["id"], sol, it, statement, req.detail)
+            _notify_task_created(iid, it, task)
         _log("act.solution_task_added", title=f"Added solution as an Act task: {statement[:60]}",
              target_type="initiative", target_id=iid)
         return {"ok": bool(task), "task": task}

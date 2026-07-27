@@ -686,6 +686,21 @@ def register(app, q, cmd):
         if conn:
             cmd("UPDATE connections SET last_test_at = :t, last_test_status = :st WHERE id = :id",
                 {"t": _now(), "st": ("live" if res.get("live") else "failed"), "id": conn["id"]})
+            # INBOX: a connection that stopped authenticating is exactly what the `integration`
+            # template renders (tool + status + a Reconnect button) — and nothing produced it, so a
+            # broken integration was silent until someone opened the Integrations page. Only on
+            # FAILURE, and deduped per slug+status so a repeated test does not spam.
+            if not res.get("live"):
+                try:
+                    import server as _srv
+                    _srv._inbox_notify(
+                        ctx.get("user_id") if isinstance(ctx, dict) else None, "integration",
+                        title=f"{cat[0].get('name') or slug} needs reconnecting",
+                        body=str(res.get("message") or "The connection did not authenticate.")[:280],
+                        dedup_key=f"integration:{slug}:failed",
+                        meta={"tool": cat[0].get("name") or slug, "status": "failed", "slug": slug})
+                except Exception as _e:                               # noqa: BLE001 — never fatal
+                    print(f"[ingest] integration inbox notify failed: {type(_e).__name__}: {_e}")
         return {"ok": True, **res}
 
     # ── disconnect: tear the connection down (data is purged separately) ────────────────

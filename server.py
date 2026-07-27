@@ -3241,7 +3241,8 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
             ref_id = iid if iid else (pid or "")
             # carry the watermark forward so a LATER recording window in this meeting is still routable
             _seq = max([int(u.get("seq") or 0) for u in buf] or [_after])
-            meetings.store.record_transcript(eid, ref_kind, ref_id, target=db, routed_seq=_seq)
+            meetings.store.record_transcript(eid, ref_kind, ref_id, target=db, routed_seq=_seq,
+                                             page_id=(pid or ''))
             # Inbox: notify attendees that the meeting was captured (action items + transcript ready).
             try:
                 action_items = []
@@ -3648,6 +3649,34 @@ def launches_ep():
                 "counts": {"all": 0, "improving": 0, "regressing": 0, "awaiting": 0, "candidates": 0},
                 "by_owner": [], "by_impact": [], "by_product": [], "initiative_count": 0,
                 "error": "internal error", "ref": _log_exc(e, "launches")}
+
+
+def _inbox_notify(user_id, kind, *, title, body="", meta=None, dedup_key=None, actor=None):
+    """Fire one inbox notification. Never raises into the caller.
+
+    FIVE inbox templates rendered heroes and action buttons for kinds that NOTHING in the codebase
+    ever produced — `signal`, `decision`, `task`, `launch`, `integration`. They only ever appeared
+    from seeded rows, so in a real workspace those cards could not exist. This is the missing
+    producer side; each call site below emits exactly the `meta` keys its hero reads, which is why
+    the keys are spelled out at each one rather than passed through opaquely.
+    """
+    try:
+        if not user_id:
+            return
+        meetings.store.notify(str(user_id), kind, title=title, body=body,
+                              meta=meta or {}, dedup_key=dedup_key, actor=actor)
+    except Exception as e:                                            # noqa: BLE001 — never fatal
+        print(f"[inbox] notify {kind} failed (non-fatal): {type(e).__name__}: {e}")
+
+
+def _initiative_watchers(it):
+    """Who should hear about this initiative: its owner and its assignee, deduped, minus nobody."""
+    out = []
+    for who in ((it or {}).get("owner"), (it or {}).get("assignee")):
+        wid = (who or {}).get("id") if isinstance(who, dict) else None
+        if wid and wid not in out:
+            out.append(wid)
+    return out
 
 
 def _is_initiative_owner(it):
@@ -10068,6 +10097,20 @@ def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
                 "review_origin": "post_initiative_solution",
                 "review_status": "pending",
             }, target=db)
+            # INBOX: a proposal is now WAITING ON A HUMAN. The `decision` template renders exactly
+            # this and had no producer, so a pending review was invisible unless the PM happened to
+            # open Decide. Deduped per (initiative, solution) so a repeat attach does not re-notify.
+            for _w in _initiative_watchers(it):
+                _inbox_notify(_w, "decision",
+                              title=f"A proposed fix needs your review · {it.get('human_id') or ''}".strip(),
+                              body=(stmt or "")[:280],
+                              dedup_key=f"decision:{iid}:{match['id']}",
+                              meta={"solution": (match.get("statement") or "")[:200],
+                                    "conf": int(round((match.get("score") or 0) * 100)),
+                                    "options": 1,
+                                    "initiative_id": iid,
+                                    "initiative_name": it.get("name") or "",
+                                    "solution_id": match["id"]})
             return {"routed": True, "action": "aligned", "solution_id": match["id"],
                     "score": match.get("score"), "count": group_count,
                     "relatedness": relatedness, "source": source}
