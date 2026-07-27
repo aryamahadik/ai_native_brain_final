@@ -8,6 +8,7 @@ import {
   getCatalog, getIntegrationDetail, getStreamFields,
   saveStreamSelection, syncIntegration, getSyncStatus,
   connectIntegration, testConnection, disconnectIntegration, purgeIntegrationData,
+  getTemplateCatalog, loadTemplate, getTemplateStatus,
 } from '@/lib/integrationsApi';
 import { listProducts, createProduct, setProductIntegration } from '@/lib/productsApi';
 import { ProductBanner, isProductBannerId } from '@/lib/productBanners';
@@ -85,6 +86,109 @@ function ConfirmDialog({ title, body, confirmLabel, danger, busy, onConfirm, onC
   );
 }
 
+// ── Sample-dataset import: load a fully-built demo KG into THIS workspace (no AI-Brain re-run) ──
+function TemplateDialog({ onClose, onDone, toast }) {
+  const [info, setInfo] = useState(null);   // {templates, workspace_has_data, job}
+  const [job, setJob] = useState(null);     // {state, done, total, stage, error}
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const poll = useRef(null);
+
+  const tpl = info?.templates?.[0] || null;
+  const running = job?.state === 'running' || busy;
+  const pct = job?.total ? Math.min(100, Math.round(100 * (job.done || 0) / job.total)) : 0;
+
+  useEffect(() => {
+    let live = true;
+    getTemplateCatalog().then((d) => { if (live) { setInfo(d); if (d.job) { setJob(d.job); if (d.job.state === 'running') startPoll(); } } })
+      .catch((e) => live && setErr(e.message || 'Could not load templates'));
+    return () => { live = false; if (poll.current) clearInterval(poll.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function startPoll() {
+    if (poll.current) clearInterval(poll.current);
+    poll.current = setInterval(async () => {
+      try {
+        const s = await getTemplateStatus();
+        setJob(s.job);
+        if (!s.job || s.job.state === 'done' || s.job.state === 'error') {
+          clearInterval(poll.current); poll.current = null; setBusy(false);
+          if (s.job?.state === 'done') { toast(`Sample dataset loaded · ${fmt(s.job.result?.nodes || s.job.total || 0)} nodes`, 'ok'); onDone?.(); }
+          if (s.job?.state === 'error') { setErr(s.job.error || 'Import failed'); }
+        }
+      } catch { /* keep polling through a transient hiccup */ }
+    }, 1200);
+  }
+
+  async function doImport(force) {
+    setErr(null); setBusy(true);
+    try {
+      const r = await loadTemplate(tpl?.name || 'whoop_demo', force);
+      if (r.started || r.already_running) { setJob({ state: 'running', done: 0, total: r.total || tpl?.total_rows || 0, stage: 'starting' }); startPoll(); }
+      else { setBusy(false); }
+    } catch (e) {
+      setBusy(false);
+      if (e.status === 409) { setErr(e.message); }          // already has data → offer force
+      else { setErr(e.message || 'Import failed'); toast(e.message || 'Import failed', 'err'); }
+    }
+  }
+
+  const done = job?.state === 'done';
+  const hasData = info?.workspace_has_data;
+
+  return (
+    <Modal open onClose={running ? undefined : onClose} eyebrow="SAMPLE DATA" title="Add a template dataset"
+      footer={done ? (
+        <Button variant="accent" pill onClick={onClose}>Done</Button>
+      ) : (
+        <>
+          <Button variant="ghost" pill onClick={onClose} disabled={running}>Cancel</Button>
+          <Button variant="accent" pill disabled={running || !tpl}
+            icon={running ? <Spinner size={14} /> : "db"}
+            onClick={() => doImport(!!hasData || !!err)}>
+            {running ? 'Importing…' : (hasData || err ? 'Import anyway' : 'Import dataset')}
+          </Button>
+        </>
+      )}
+    >
+      {!info ? <Skeleton height={120} /> : !tpl ? (
+        <p className="faint" style={{ fontSize: 'var(--t-sm)' }}>No template datasets are available on this server.</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div>
+            <div className="strong" style={{ fontSize: 'var(--t-md)', marginBottom: 4 }}>{tpl.label}</div>
+            <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.6, margin: 0 }}>{tpl.description}</p>
+          </div>
+          <div className="row gap1" style={{ flexWrap: 'wrap' }}>
+            {(tpl.tables || []).map((t) => (
+              <Chip key={t.name} mono>{t.name.replace(/_/g, ' ')} · {fmt(t.count)}</Chip>
+            ))}
+          </div>
+          <p className="faint" style={{ fontSize: 'var(--t-xs)', margin: 0 }}>
+            Imports a fully-built knowledge graph ({fmt(tpl.total_rows)} rows) so you can try AI investigation
+            immediately — the write-path pipeline is already run, nothing to compute.
+          </p>
+          {hasData && !running && !done && (
+            <div className="ig-tpl-warn">⚠️ This workspace already has knowledge-graph data. Importing the sample
+              will add to it — use a fresh workspace for a clean demo.</div>
+          )}
+          {(running || done) && (
+            <div>
+              <div className="ig-tpl-bar"><div className="ig-tpl-fill" style={{ width: `${done ? 100 : pct}%` }} /></div>
+              <div className="faint" style={{ fontSize: 'var(--t-xs)', marginTop: 6 }}>
+                {done ? `Loaded ${fmt(job?.result?.nodes || 0)} nodes · ${fmt(job?.result?.edges || 0)} edges`
+                      : `${pct}% · ${(job?.stage || 'starting').replace(/_/g, ' ')}`}
+              </div>
+            </div>
+          )}
+          {err && !running && <div className="ig-tpl-err">{err}</div>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 // curated category order (premium connector pages group, not just list); unknowns fall to the end alpha.
 const CAT_ORDER = ['Analytics', 'Dev', 'Issue Tracking', 'Observability', 'Payments',
   'Support', 'Communication', 'Docs & Knowledge', 'Design'];
@@ -141,7 +245,7 @@ function scopeItems(items, cat) {
 
 // ── landing: ALL integrations (connecting is the primary flow), grouped by
 //    category, scoped by the subnav's category filter — with an "Add" button ──
-function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRunBrain, cats = [], onCat, q, onQ }) {
+function Catalog({ items, cat, onOpen, onAdd, onAddDataset, stats, onSyncAll, syncingAll, onRunBrain, cats = [], onCat, q, onQ }) {
   const connected = items.filter(isConnected);
   const needle = (q || '').trim().toLowerCase();
   const visible = scopeItems(items, cat).filter((it) => !needle
@@ -174,6 +278,12 @@ function Catalog({ items, cat, onOpen, onAdd, stats, onSyncAll, syncingAll, onRu
           )}
           {onRunBrain && (
             <Button icon="bolt" onClick={onRunBrain} title="Run the write-path pipeline">Run AI Brain</Button>
+          )}
+          {onAddDataset && (
+            <Button icon="db" onClick={onAddDataset}
+                    title="Load a fully-built sample knowledge graph — try AI investigation instantly">
+              Add dataset
+            </Button>
           )}
           <SectionFilter
             ariaLabel="Filter integrations"
@@ -930,6 +1040,7 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
   const [cat, setCat] = useState('all');           // header Filter dropdown category
   const [igQ, setIgQ] = useState('');              // breadcrumb-bar search over the catalog
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);   // "Add dataset" (sample-KG import) dialog
   // shared atmos-ui toast — keeps the existing call sites' `(msg, 'ok'|'err'|'warn')` shape
   const atmosToast = useToast();
   const toast = useCallback((m, kind = 'ok') => atmosToast(m, { kind: TOAST_KIND[kind] || 'accent' }), [atmosToast]);
@@ -985,7 +1096,7 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
           {/* The catalog's "SETUP · Categories" rail was removed (2026-07-21) — every row was a
               category FILTER, so it is now the header Filter dropdown, like Initiatives. The
               DETAIL views keep their rail: that one is tab navigation, not filters. */}
-          <Catalog items={catalog.integrations} cat={cat} cats={cats} onCat={setCat} q={igQ} onQ={setIgQ} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} stats={stats}
+          <Catalog items={catalog.integrations} cat={cat} cats={cats} onCat={setCat} q={igQ} onQ={setIgQ} onOpen={(s) => { setPendingTab(null); setOpenSlug(s); }} onAdd={() => setPickerOpen(true)} onAddDataset={() => setTplOpen(true)} stats={stats}
                    onSyncAll={onSyncAll} syncingAll={syncingAll} onRunBrain={onRunBrain} />
         </div>
       )}
@@ -994,6 +1105,13 @@ export default function IntegrationConnect({ onRunBrain, deepLink, onConsumeDeep
           items={catalog.integrations}
           onPick={(slug) => { setPickerOpen(false); setPendingTab(null); setOpenSlug(slug); }}
           onClose={() => setPickerOpen(false)}
+        />
+      )}
+      {tplOpen && (
+        <TemplateDialog
+          toast={toast}
+          onClose={() => setTplOpen(false)}
+          onDone={() => { getCatalog().then(setCatalog).catch(() => {}); }}
         />
       )}
     </div>

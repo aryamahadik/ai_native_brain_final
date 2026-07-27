@@ -1,0 +1,52 @@
+{
+  "name": "whoop_demo",
+  "label": "WHOOP sample dataset",
+  "description": "A fully-built knowledge graph so you can try AI investigation instantly.",
+  "source_db": "atmos_kg",
+  "created_at": "2026-07-27T05:15:43.012507+00:00",
+  "schema_version": 1,
+  "tables": [
+    {
+      "name": "integration_raw",
+      "kind": "document",
+      "count": 12966,
+      "file": "integration_raw.ndjson.gz",
+      "size_mb": 1.93
+    },
+    {
+      "name": "signal_clean",
+      "kind": "document",
+      "count": 12956,
+      "file": "signal_clean.ndjson.gz",
+      "size_mb": 2.14
+    },
+    {
+      "name": "kg_node_facts",
+      "kind": "document",
+      "count": 37085,
+      "file": "kg_node_facts.ndjson.gz",
+      "size_mb": 2.13
+    },
+    {
+      "name": "entity_resolution_map",
+      "kind": "document",
+      "count": 40643,
+      "file": "entity_resolution_map.ndjson.gz",
+      "size_mb": 2.32
+    },
+    {
+      "name": "kg_nodes",
+      "kind": "vertex",
+      "count": 21473,
+      "file": "kg_nodes.ndjson.gz",
+      "size_mb": 34.03
+    },
+    {
+      "name": "kg_edges",
+      "kind": "edge",
+      "count": 66078,
+      "file": "kg_edges.ndjson.gz",
+      "size_mb": 5.05
+    }
+  ]
+}

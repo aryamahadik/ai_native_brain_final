@@ -25,6 +25,16 @@ from .db import RAW_TABLE   # KG_DB deliberately not imported: webhook ingest ne
 from brain import arcade as _arcade   # explicit-DB targeting (auth-DB governance + webhook workspace writes)
 
 _AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+
+# ── demo TEMPLATE dataset (a pre-built KG imported into a blank workspace — no AI-Brain re-run) ──
+# Bundles live in <repo>/templates/<name>/ (manifest.json + *.ndjson.gz), shipped in git.
+import threading as _threading
+_TEMPLATES_DIR = os.environ.get(
+    "TEMPLATES_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates"))
+_TEMPLATE_JOBS = {}                 # kg_db -> {state,done,total,stage,error,result}
+_TEMPLATE_LOCK = _threading.Lock()  # guards _TEMPLATE_JOBS + the "one import per KG" decision
+
 _WEBHOOK_MAX_BODY = int(os.environ.get("INGEST_WEBHOOK_MAX_BODY", str(1_000_000)))   # 1 MB inbound cap
 _WEBHOOK_MAX_EVENTS = int(os.environ.get("INGEST_WEBHOOK_MAX_EVENTS", "500"))         # events per delivery
 _WEBHOOK_RL_LIMIT = int(os.environ.get("INGEST_WEBHOOK_RL_LIMIT", "120"))             # inbound deliveries per window
@@ -209,6 +219,67 @@ class WebhookBody(BaseModel):
 
 class VisibilityBody(BaseModel):
     private: bool                                    # True = restrict to my account only
+
+
+class TemplateLoadBody(BaseModel):
+    name: str = "whoop_demo"                          # which bundle under <repo>/templates/
+    force: bool = False                               # import even if the KG already has data
+
+
+# ── demo TEMPLATE helpers (module-level: an import targets an EXPLICIT kg_db, no request ctx) ──
+def _template_manifest(name):
+    """Read a bundle's manifest, or None. `name` is sanitised to a single path segment."""
+    safe = os.path.basename((name or "").strip()) or "whoop_demo"
+    path = os.path.join(_TEMPLATES_DIR, safe, "manifest.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            m = json.load(fh)
+        m["_dir"] = os.path.join(_TEMPLATES_DIR, safe)
+        m.setdefault("name", safe)
+        m["total_rows"] = sum(int(t.get("count", 0)) for t in m.get("tables", []))
+        return m
+    except Exception:
+        return None
+
+
+def _list_templates():
+    """Every shippable bundle under _TEMPLATES_DIR (a subdir with a readable manifest.json)."""
+    out = []
+    try:
+        for entry in sorted(os.listdir(_TEMPLATES_DIR)):
+            m = _template_manifest(entry)
+            if m:
+                out.append({"name": m["name"], "label": m.get("label", m["name"]),
+                            "description": m.get("description", ""),
+                            "total_rows": m["total_rows"],
+                            "tables": [{"name": t["name"], "count": t.get("count", 0)} for t in m.get("tables", [])]})
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def _template_worker(kg_db, bundle_dir, name):
+    """Background import: stream the bundle into kg_db, publishing progress to _TEMPLATE_JOBS."""
+    from brain import template_data as _td
+
+    def prog(done, total, stage):
+        with _TEMPLATE_LOCK:
+            j = _TEMPLATE_JOBS.get(kg_db)
+            if j:
+                j.update(done=done, total=total, stage=stage)
+
+    try:
+        res = _td.import_template(bundle_dir, kg_db, progress=prog, force=True)  # guard already checked
+        with _TEMPLATE_LOCK:
+            _TEMPLATE_JOBS[kg_db] = {"state": "done", "name": name, "done": res.get("rows", 0),
+                                     "total": res.get("rows", 0), "stage": "done", "result": res, "error": None}
+    except Exception as e:  # pragma: no cover
+        with _TEMPLATE_LOCK:
+            _TEMPLATE_JOBS[kg_db] = {"state": "error", "name": name, "stage": "error",
+                                     "error": str(e)[:300], "done": 0, "total": 0}
+        print(f"[template] import into {kg_db} failed: {e}")
 
 
 def register(app, q, cmd):
@@ -1024,5 +1095,68 @@ def register(app, q, cmd):
         events = payload if isinstance(payload, list) else [payload]
         n = _ingest_webhook_events(slug, conn, wh, events, nbytes=len(raw))
         return {"ok": True, "ingested": n}
+
+    # ── DEMO TEMPLATE DATASET — one-click import of a pre-built KG into THIS workspace ──────────
+    # A blank workspace can load a fully-built knowledge graph (all 17 write-path stages already
+    # run) so a new user can try AI investigation immediately — NO AI-Brain re-run, no models.
+    @app.get("/api/integrations/template/catalog")
+    def template_catalog(request: Request):
+        """Available demo bundles + whether THIS workspace's KG is already populated (import guard)."""
+        _require_manage_integrations(request)
+        try:
+            existing = db.kg_q("SELECT count(*) as c FROM kg_nodes")
+            has_data = int((existing[0] or {}).get("c", 0)) > 0 if existing else False
+        except Exception:
+            has_data = False
+        with _TEMPLATE_LOCK:
+            j = _TEMPLATE_JOBS.get(db._kg_db())
+            job = dict(j) if j else None      # result is a tiny summary dict — safe to return
+        return {"templates": _list_templates(), "workspace_has_data": has_data, "job": job}
+
+    @app.post("/api/integrations/template/load")
+    def template_load(request: Request, body: TemplateLoadBody):
+        """Kick off (background) an import of bundle `body.name` into the active workspace's KG."""
+        ctx = _require_manage_integrations(request)
+        _rl(ctx, "template_load")
+        kg_db = db._kg_db()                                  # resolve NOW (request is scoped)
+        m = _template_manifest(body.name)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"No template dataset named '{body.name}'.")
+        # Refuse to clobber a populated KG unless force (protects a real workspace's data).
+        if not body.force:
+            try:
+                existing = db.kg_q("SELECT count(*) as c FROM kg_nodes")
+                if existing and int((existing[0] or {}).get("c", 0)) > 0:
+                    raise HTTPException(status_code=409,
+                                        detail="This workspace already has knowledge-graph data. "
+                                               "Loading the sample dataset would mix with it — pass force to proceed.")
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+        with _TEMPLATE_LOCK:
+            cur = _TEMPLATE_JOBS.get(kg_db)
+            if cur and cur.get("state") == "running":
+                return {"started": False, "already_running": True, "job": dict(cur)}
+            _TEMPLATE_JOBS[kg_db] = {"state": "running", "name": body.name, "done": 0,
+                                     "total": m["total_rows"], "stage": "starting", "error": None}
+        t = _threading.Thread(target=_template_worker, args=(kg_db, m["_dir"], body.name), daemon=True)
+        t.start()
+        _act("template_loaded", title=m.get("label", body.name),
+             detail=f"Loading the {m.get('label', body.name)} ({m['total_rows']} rows)",
+             category="integration", meta={"template": body.name, "rows": m["total_rows"]})
+        return {"started": True, "total": m["total_rows"], "name": body.name}
+
+    @app.get("/api/integrations/template/status")
+    def template_status(request: Request):
+        """Progress of the current workspace's template import (in-process, single-worker)."""
+        _require_manage_integrations(request)
+        with _TEMPLATE_LOCK:
+            j = _TEMPLATE_JOBS.get(db._kg_db())
+            job = dict(j) if j else None
+        pct = 0
+        if job and job.get("total"):
+            pct = min(100, round(100 * (job.get("done", 0) / job["total"])))
+        return {"job": job, "pct": pct}
 
     return app
