@@ -58,6 +58,7 @@ import {
 } from "@/lib/initiativesApi";
 import { listProducts } from "@/lib/productsApi";
 import { setInitiativeBuilding } from "@/lib/initiativeBuildState";
+import { onInitiativesChanged } from "@/lib/initiativesApi";
 
 /** How often the button re-checks the server while a build is pending/running. Gentle —
  *  this is a background job that can run for a while, not a value worth hammering. */
@@ -481,6 +482,31 @@ export function GenerateInitiativeButton() {
   const openDock = useDockQuestion((s) => s.open);
   const closeDock = useDockQuestion((s) => s.close);
   const abortRef = useRef<AbortController | null>(null);
+
+  /* REGENERATE AFTER DELETE.
+   *
+   * The backend never blocked this: its guard is a LIVE query (`initiatives.find_by_thread`) and
+   * deleting the row clears it, so a re-POST would have succeeded all along. The blocker was THIS
+   * component's own state — once a build succeeded, `status` stayed "done" with `initiative` set,
+   * and `handleClick` short-circuits that case into "open the initiative". The action bar for the
+   * last message never unmounts, so the stale pair survived until the user switched threads and
+   * back — which is exactly the workaround they had to discover.
+   *
+   * Reset on the same signal every tag-picker listens to. A deleted initiative should leave the
+   * button offering to generate again, not pointing at a row that no longer exists.
+   */
+  useEffect(() => onInitiativesChanged((d: { reason?: string }) => {
+    // ONLY on delete. The same channel fires on 'created' — and THIS button is what creates —
+    // so reacting to every reason would wipe the just-built initiative the instant it appeared.
+    if (d?.reason !== "deleted") return;
+    setInitiative((prev) => {
+      if (!prev) return prev;
+      setStatus("idle");
+      setError(null);
+      setBuildStep(null);
+      return null;
+    });
+  }), []);
   // Bumped on every cancel/unmount/new-build so an in-flight poll recognizes it's stale and
   // stops rescheduling itself instead of racing a fresher one.
   const pollGenRef = useRef(0);

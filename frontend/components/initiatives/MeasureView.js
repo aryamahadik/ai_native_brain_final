@@ -279,7 +279,10 @@ function OutcomeGraphCard({ active, baseline, measure }) {
   );
 }
 
-const ROLE_EYE = { northstar: 'North star', supporting: 'Supporting', external: 'External' };
+// `external_web` is the role metric_alloc v3 emits; without it the external slot's eyebrow falls
+// through to a generic 'Metric'.
+const ROLE_EYE = { northstar: 'North star', supporting: 'Supporting', external: 'External',
+                   external_web: 'External' };
 
 // The metric SET as uniform slots: locked → measure.metrics (frozen def + baseline + snapshots);
 // candidate → tracking_metric.metric_set (northstar + supporting + external); legacy → the lone metric.
@@ -297,9 +300,15 @@ function metricSetSlots(tm, measure) {
       baseline: measure.baseline || {}, snapshots: measure.snapshots || [] }];
   }
   const mset = tm && tm.metric_set && typeof tm.metric_set === 'object' ? tm.metric_set : null;
-  const defs = mset
-    ? [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])]
-    : (tm && tm.metric_name ? [{ ...tm, role: 'northstar', slot_id: 'main' }] : []);
+  // Same v2/v3 shape split as Overview: v3 ships an ordered `slots` ARRAY, v2 named keys. Reading
+  // only the named keys yielded [undefined] AND made the bare-metric fallback unreachable (mset is
+  // truthy), so an UNLOCKED initiative showed no candidate metrics at all. Unreached while locked,
+  // which is why it stayed hidden.
+  const defs = (mset && Array.isArray(mset.slots) && mset.slots.length)
+    ? mset.slots
+    : (mset && (mset.northstar || mset.supporting || mset.external)
+        ? [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])]
+        : (tm && tm.metric_name ? [{ ...tm, role: 'northstar', slot_id: 'main' }] : []));
   return defs.filter((m) => m && m.metric_name)
     .map((m) => ({ slot_id: m.slot_id || 'main', role: m.role || 'northstar', metric: m, baseline: {}, snapshots: [] }));
 }

@@ -3451,18 +3451,33 @@ function initiativeMetrics(data) {
       baseline: measure.baseline || {}, snapshots: measure.snapshots || [] };
   }
   let defs;
-  if (mset) defs = [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])];
-  else if (tm.metric_name) defs = [{ ...tm, role: "northstar", slot_id: "main" }];
+  // METRIC_SET HAS TWO SHAPES AND THIS ONLY UNDERSTOOD THE OLD ONE.
+  //
+  // v2 (brain/read/metric.py) emits NAMED KEYS: {version:2, northstar, supporting:[], external}.
+  // v3 (brain/read/metric_alloc.py — what the allocator actually ships today) emits an ordered
+  // ARRAY: {version:3, slots:[{role:'northstar'|'supporting'|'external_web', ...}]}.
+  // On a v3 payload every named key is undefined, so `defs` became [undefined] and filtered to []
+  // — AND because `mset` is truthy the `tm.metric_name` fallback below was UNREACHABLE, so even
+  // the north-star mirror that Decide renders correctly was dropped. Overview showed one "—".
+  // That is why the metric appeared in Decide but nowhere on Overview, external slot included.
+  if (mset && Array.isArray(mset.slots) && mset.slots.length) defs = mset.slots;
+  else if (mset && (mset.northstar || mset.supporting || mset.external)) {
+    defs = [mset.northstar, ...(mset.supporting || []), ...(mset.external ? [mset.external] : [])];
+  } else if (tm.metric_name) defs = [{ ...tm, role: "northstar", slot_id: "main" }];
   else defs = [];
   return defs
     .filter((m) => m && m.metric_name)
     .map((m) => {
+      // v3 names the external slot `external_web`; every check below (and the EYE label map)
+      // knows only `external`, so an un-normalised slot would render as a generic "Metric",
+      // lose its accent class and lose the awaiting-data state. Normalise once, here.
+      const role = m.role === "external_web" ? "external" : (m.role || "northstar");
       const isPct = m.type === "rate" || m.type === "percentage";
       const lower = m.direction === "lower_better";
       const slot = lockedById[m.slot_id || "main"];
       const snaps = (slot && slot.snapshots) || [];
       const last = snaps[snaps.length - 1];
-      let value = m.value_display, delta = m.delta_display, dir = m.delta_direction, ctx = m.role === "external" ? "this week" : "vs prior";
+      let value = m.value_display, delta = m.delta_display, dir = m.delta_direction, ctx = role === "external" ? "this week" : "vs prior";
       if (last && last.value_display) {
         value = last.value_display;
         if (typeof last.delta_from_baseline === "number") {
@@ -3477,9 +3492,9 @@ function initiativeMetrics(data) {
       const baseV = slot && slot.baseline ? Number(slot.baseline.value) : NaN;
       if (Number.isFinite(baseV)) spark.push(baseV);
       snaps.forEach((s) => { const v = Number(s && s.value); if (Number.isFinite(v)) spark.push(v); });
-      const pending = m.role === "external" && m.value == null && !(last && last.value_display);
-      return { role: m.role || "northstar", slot_id: m.slot_id, name: m.metric_name,
-        value: pending ? "—" : (value || "—"), delta, dir, ctx, external: m.role === "external", pending,
+      const pending = role === "external" && m.value == null && !(last && last.value_display);
+      return { role, slot_id: m.slot_id, name: m.metric_name,
+        value: pending ? "—" : (value || "—"), delta, dir, ctx, external: role === "external", pending,
         definition: m.definition || "", spark, locked: !!slot, readings: snaps.length,
         lowerBetter: lower };
     });

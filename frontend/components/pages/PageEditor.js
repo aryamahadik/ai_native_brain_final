@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import Floating from './Floating';
 import AiDotField from './AiDotField';
 import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives, pageAssetUrl, unfurlUrl } from '@/lib/pagesApi';
-import { listInitiatives } from '@/lib/initiativesApi';
+import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
@@ -1768,11 +1768,11 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [tagBusy, setTagBusy] = useState(false);
   const openTagPicker = useCallback((anchor) => {
     setTagAnchor(anchor || null); setTagOpen(true); setTagSel([]); setTagQ('');
-    if (tagInits === null) {
-      listInitiatives().then((r) => setTagInits((r.items || []).filter((i) => !i.archived)))
-        .catch(() => setTagInits([]));
-    }
-  }, [tagInits]);
+    // ALWAYS refetch on open. The old `if (tagInits === null)` guard cached the list for the
+    // lifetime of the editor, so a deleted initiative stayed selectable after the first open.
+    listInitiatives().then((r) => setTagInits((r.items || []).filter((i) => !i.archived)))
+      .catch(() => setTagInits((prev) => prev || []));
+  }, []);
   openTagRef.current = openTagPicker;   // keep the slash-command bridge pointing at the latest opener
   const sendPageToInitiatives = useCallback(async () => {
     if (tagBusy || !tagSel.length) return;

@@ -21,7 +21,7 @@ import * as e2ee from '@/lib/e2ee';
 import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/lib/presence';
 import { notify } from '@/lib/notifications';
 import { openUserProfile } from '@/lib/userProfile';
-import { listInitiatives } from '@/lib/initiativesApi';
+import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
 import { Button, Spinner, EmptyState } from '@/components/atmos-ui';
 import { clearShellNav, setShellNav } from '@/lib/shellNav';
 
@@ -131,11 +131,18 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     return () => clearShellNav('livechat');
   }, [view]);
 
-  // initiatives for the composer tag-picker (best-effort; the picker just shows "no initiatives" if empty)
+  // Initiatives for the composer tag-picker. Fetched on mount AND refreshed whenever one is
+  // created or deleted anywhere in the app. Mount-only was the bug: this page is deliberately
+  // KEPT ALIVE across section switches (so a live chat stream survives), so its picker went on
+  // offering a deleted initiative until a full remount — which is why switching threads "fixed" it.
   useEffect(() => {
     let alive = true;
-    listInitiatives().then((res) => { if (alive) setInitiatives((res && res.items) || (Array.isArray(res) ? res : [])); }).catch(() => {});
-    return () => { alive = false; };
+    const load = () => listInitiatives()
+      .then((res) => { if (alive) setInitiatives((res && res.items) || (Array.isArray(res) ? res : [])); })
+      .catch(() => {});
+    load();
+    const off = onInitiativesChanged(load);
+    return () => { alive = false; off(); };
   }, []);
 
   // ── bootstrap ──

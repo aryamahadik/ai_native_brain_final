@@ -2784,7 +2784,14 @@ def register_all(ctx):
             # with reasoning off it is ALL content, so it must fit the bigger JSON or the array is
             # truncated and the run degrades to tally-derived hypotheses.)
             with _reasoning_override(_KERNEL_R8R9_EFFORT):
-                r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd)      # I5
+                # `event_scan=` WAS MISSING. Without it `build_evidence_pack` skips the whole E-ref
+                # block, so TELEMETRY EVIDENCE rendered "(no telemetry scanned)" on EVERY run of the
+                # SHIPPED investigator (INVESTIGATOR_V3 defaults on) and R8 reasoned from documents
+                # alone — while the scan had already been computed and stashed on ctx. That is a
+                # large part of why hypotheses leaned on old tickets: the quantified event counts
+                # that would date and size the problem were never in front of the model.
+                r8 = investigate_mod.investigate(ctx.kg, ctx.query, [], reduced_like, bnd,
+                                                 event_scan=getattr(ctx, "event_scan", None))   # I5
                 # Fold the external voice into the SAME evidence pack R10 already renders (
                 # `synthesize.py` reads `pack['external_summary']`), so the cited answer can speak
                 # to what people say online without a single prompt change.

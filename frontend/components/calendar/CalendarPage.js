@@ -18,7 +18,7 @@ import Avatar from '@/lib/avatars';
 import { Icon, IconButton, Skeleton } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
 import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
-import { listInitiatives } from '@/lib/initiativesApi';
+import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import {
   WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
@@ -191,8 +191,12 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
     // `label` stays the CLEAN name — it is persisted as `initiative_name` on the saved event, so
     // prefixing the code there would corrupt every stored reference. The code rides alongside in
     // `code` and the pickers render it BEFORE the name themselves.
-    listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative', code: it.human_id || '', owner: it.owner || null, assignee: it.assignee || null }))); }).catch(() => {});
-    return () => { live = false; };
+    // Refetched on create/delete too — mount-only left the meeting picker offering initiatives
+    // that no longer exist (same defect as the live-chat picker).
+    const loadInits = () => listInitiatives().then((r) => { if (live) setInitiativeOpts((r.items || []).map((it) => ({ value: it.id, label: it.name || 'Initiative', code: it.human_id || '', owner: it.owner || null, assignee: it.assignee || null }))); }).catch(() => {});
+    loadInits();
+    const offInits = onInitiativesChanged(loadInits);
+    return () => { live = false; offInits(); };
   }, []);
   useEffect(() => { const t = setInterval(() => setNowTick(Date.now()), 60000); return () => clearInterval(t); }, []);
   // keep the calendar fresh so an attendee's RSVP shows up on the organizer's side (and vice-versa)

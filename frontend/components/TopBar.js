@@ -10,7 +10,6 @@ import { Icon, Modal, Search, useToast } from '@/components/atmos-ui';
 import { NAV_GROUPS, NAV_LABELS } from '@/components/MasterPanel';
 import { searchAll } from '@/lib/searchApi';
 import { useShellNav } from '@/lib/shellNav';
-import { back as navBack, useNavStack } from '@/lib/navStack';
 
 // section id → its nav icon (reuses the real, valid icon names)
 const NAV_ICON = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.icon])));
@@ -48,7 +47,6 @@ export default function TopBar({
   const [entityGroups, setEntityGroups] = useState([]); // live cross-entity hits from /api/search
   const [searching, setSearching] = useState(false);
   const shellNav = useShellNav(section);
-  const nav = useNavStack();          // the real navigation history — drives the universal Back
 
   // ⌘K opens the command palette
   useEffect(() => {
@@ -113,23 +111,14 @@ export default function TopBar({
 
   return (
     <header className="topbar">
-      {/* UNIVERSAL BACK — the one control that answers "take me back where I came from" for EVERY
-          section, instead of each page hardcoding its own parent ("All initiatives", "Integrations",
-          "Back to app" → Dashboard). It walks the browser's history, so this button and the browser's
-          own Back are the same action and cannot diverge. It renders only when there IS a previous
-          in-app place, so it is never a dead control. */}
-      {nav.canBack && (
-        <button
-          type="button"
-          className="topbar__back"
-          onClick={() => navBack()}
-          title={nav.previousLabel ? `Back to ${nav.previousLabel}` : 'Back'}
-          aria-label={nav.previousLabel ? `Back to ${nav.previousLabel}` : 'Back'}
-        >
-          <Icon name="chevLeft" size={15} />
-          <span className="topbar__back-t">{nav.previousLabel || 'Back'}</span>
-        </button>
-      )}
+      {/* NO UNIVERSAL BACK BUTTON. It was removed because its LABEL was the duplicate the crumb
+          trail already showed: `previousLabel` comes from the nav-stack entry, and every entry is
+          stamped with `NAV_LABELS[activeSection]` — which does not change while drilling
+          initiatives-list -> initiative -> solution. So the bar read
+          "[<-] Initiatives | Initiatives / <name> / Decide / IN-36-S1": the back button and the
+          root crumb were the same word twice. The root crumb is the one that stays, because it is
+          the clickable return path AND it names where you are; the browser's own Back still walks
+          the same history this button walked. */}
       <div className="crumb">
         {shellNav.trail.length ? (
           <button

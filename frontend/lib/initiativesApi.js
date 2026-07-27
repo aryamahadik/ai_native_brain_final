@@ -29,6 +29,37 @@ async function call(path, { method = 'GET', body = null } = {}) {
   return data;
 }
 
+/* ── THE INITIATIVE LIST IS CACHED IN A DOZEN COMPONENTS AND NOTHING TOLD THEM IT CHANGED ──
+ *
+ * Every tagging surface (live chat, calendar, pages, products) fetches the list into its own
+ * component state and keeps it. Live chat and calendar fetch it ONCE on mount with `[]` deps —
+ * and `LiveChatPage` is deliberately kept ALIVE across section switches, so its picker went on
+ * offering an initiative the user had already deleted, forever, until a full remount. That is
+ * exactly why switching chat threads "fixed" it: the remount refetched.
+ *
+ * The backend was never wrong — /api/initiatives returns only live rows. So the fix is a single
+ * invalidation signal that every consumer honours, rather than N components each inventing a
+ * refresh policy. Deliberately a DOM event, matching `lib/presence.js`: it reaches components
+ * that are mounted-but-hidden, which is the whole point here (the user deletes in the Initiatives
+ * section while the live-chat picker sits mounted behind it).
+ */
+export const INITIATIVES_CHANGED = 'atmos-initiatives-changed';
+
+export function notifyInitiativesChanged(reason = '') {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(INITIATIVES_CHANGED, { detail: { reason } }));
+  } catch { /* never let a notification break the action that succeeded */ }
+}
+
+/** Subscribe to create/delete/archive. Returns an unsubscribe fn — call it in the effect cleanup. */
+export function onInitiativesChanged(fn) {
+  if (typeof window === 'undefined' || typeof fn !== 'function') return () => {};
+  const h = (e) => { try { fn(e?.detail || {}); } catch { /* a bad listener must not break others */ } };
+  window.addEventListener(INITIATIVES_CHANGED, h);
+  return () => window.removeEventListener(INITIATIVES_CHANGED, h);
+}
+
 // Returns { items:[...], counts:{ total, stale, archived } }. Pass productId to scope to one product.
 export async function listInitiatives(productId = null) {
   const qs = productId ? `?product_id=${encodeURIComponent(productId)}` : '';
@@ -205,6 +236,7 @@ export async function deleteInitiativeFile(iid, fid) {
  */
 export async function createInitiative({ result, product_id = null, thread_id = null, message_id = null }) {
   const data = await call('/api/initiatives', { method: 'POST', body: { result, product_id, thread_id, message_id } });
+  if (data?.ok) notifyInitiativesChanged('created');   // pickers pick up a brand-new initiative at once
   if (data?.error === 'exists') {   // ONE initiative per investigation — already created for this thread
     const err = new Error('exists');
     err.code = 'exists';
@@ -264,6 +296,7 @@ export async function updateInitiative(id, patch) {
 export async function deleteInitiative(id) {
   const data = await call(`/api/initiatives/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!data?.ok) throw new Error(data?.error || 'Could not delete the initiative');
+  notifyInitiativesChanged('deleted');   // every cached tag-picker drops it immediately
   return true;
 }
 
