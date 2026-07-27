@@ -70,13 +70,6 @@ export async function deleteInitiativeSignal(iid, sid) {
   return d.initiative;
 }
 
-// Metric-level correlations for the Validate → Correlations sub-tab: cross-related KG metrics whose
-// daily activity moves together (Pearson r + lag), grounded by shared entities, LLM-explained. Returns
-// { ok, correlations:[...], intro:{method,window_days,timed_coverage,metrics,pairs}, note }.
-export async function getCorrelations(iid) {
-  return call(`/api/initiatives/${encodeURIComponent(iid)}/correlations`);
-}
-
 // Validate → Hypotheses: the investigation's OWN hypotheses, lightly AI-touched, each with a grounded
 // confidence + band/status + anchor state. Built+cached on first view. Returns { ok, hypotheses:[...],
 // intro:{overall,threshold,count,anchored}, note }.
@@ -147,10 +140,6 @@ export async function markSolutionCluster(iid, memberSignalIds, marked = true) {
 // PROCEED TO DECIDE: commit the accumulated solution-clusters into the Decide stage (force=true to proceed when
 // confidence is below the threshold; proceed=false reverts to accumulating). Returns the fresh solutions envelope
 // — OR { ok:false, error:'low_confidence', confidence, threshold } when force is needed.
-export async function proceedDecide(iid, { proceed = true, force = false } = {}) {
-  return call(`/api/initiatives/${encodeURIComponent(iid)}/decide/proceed`,
-    { method: 'POST', body: { proceed, force } });
-}
 
 // Remove a carried (signal-born) solution-cluster from the Decide list (won't be re-carried). Returns the fresh
 // solutions envelope. Default-generated solutions can't be removed.
@@ -322,9 +311,9 @@ export async function updateBaselines(iid, { window = null } = {}) {
 }
 
 export default {
-  listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getCorrelations, getHypotheses, anchorHypothesis,
+  listInitiatives, getInitiative, getInitiativeSummary, getClusterRecords, getHypotheses, anchorHypothesis,
   getEvidence, markEvidence, removeHypothesis,
-  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, proceedDecide, removeSolution, removeSolutionSignal,
+  getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, getInitiativeBuildStatus, cancelInitiativeBuild, updateInitiative, deleteInitiative,
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,

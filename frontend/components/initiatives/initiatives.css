@@ -11943,6 +11943,29 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 .iv-page .hyprow .btn[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .iv-page .hyprow .btn > svg:last-child { transition: transform var(--d1, .15s); }
 
+/* ── Decide → Alignment: a RULED-OUT hypothesis ───────────────────────────────────
+   It stays in the list (the PM has to see that it was considered) but it must not compete for
+   attention with the hypotheses still in play. De-emphasised, NOT hidden and NOT struck through:
+   the row is still clickable through to Validate, and a strikethrough would make its statement
+   hard to actually read. The RULED OUT pill keeps its full danger colour — only the row's own
+   text and bar recede — so the verdict is the most legible thing on the row.
+   Done by RECOLOURING the row's own text rather than by `opacity` on the row: opacity composites the
+   whole subtree, so it would have faded the RULED OUT pill along with everything else and no child
+   rule could have brought it back (a child cannot exceed its parent's opacity). The pills set their
+   own colour, so they are untouched by these rules. */
+.iv-page .hyprow.iv-align-row--out .hyprow__t,
+.iv-page .hyprow.iv-align-row--out .hyprow__rank,
+.iv-page .hyprow.iv-align-row--out .hyprow__pct { color: var(--text-3); }
+.iv-page .hyprow.iv-align-row--out .bar__fill { opacity: .45; }
+.iv-page .hyprow.iv-align-row--out:hover .hyprow__t { color: var(--text-2); }
+
+/* A one-line explanation of an alignment the server had to change or drop. Quiet by construction —
+   it is context for the panel, not a warning banner. */
+.iv-align-note {
+    font-size: var(--t-xs); line-height: 1.5; color: var(--text-3);
+    margin: -2px 0 10px; overflow-wrap: anywhere;
+}
+
 /* ── External web signal — "What people are saying online" (ExternalSignals.js) ── */
 .exs{ border:1px solid var(--hairline); border-radius:var(--r-lg); padding:16px 18px; background:var(--bg); display:flex; flex-direction:column; gap:14px; }
 .exs-head{ display:flex; align-items:flex-start; gap:11px; }

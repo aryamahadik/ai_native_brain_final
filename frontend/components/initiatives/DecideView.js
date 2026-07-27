@@ -23,12 +23,32 @@ const WORTH = {
 // The Alignment panel renders the SAME row as the Validate hypothesis list, so it needs that
 // list's OWN maps verbatim (high = success, not the accent the solution band dot used).
 const HYP_BAND = { high: 'var(--success)', medium: 'var(--warn)', low: 'var(--text-3)' };
+// The server emits EXACTLY four statuses (`_hyp_cards`): "Leading" · "Plausible" · "Provisional" ·
+// "Ruled out" — and NOT ONE of them was in this map. Every real status therefore fell through to
+// `tone=undefined`, and TagPill hashes the TEXT into a hue when no tone is given: "RULED OUT" rendered
+// in whatever colour djb2('ruled out') happened to produce. A verdict that reads as decorative is worse
+// than no pill at all, and this is the one pill that has to stop a PM.
+// NOTE on the two quiet rows: the tone vocabulary has a single neutral (`muted`), so "Plausible" takes
+// it. "Provisional" keeps `warn` because that is what this section already uses for it everywhere else
+// (the dedicated "PROVISIONAL · REVIEW REQUIRED" pill below is warn) — two greys would have been the
+// same colour anyway. The lowercase legacy keys below belong to older stored cards and are kept so an
+// initiative written before the four-status vocabulary still colours its pill.
 const HYP_STATUS_TONE = {
+  'ruled out': 'danger',   // the investigation disproved it
+  leading: 'accent',       // the chosen root cause — accent is this section's "this is the one"
+  plausible: 'muted',      // still in play, nothing decided
+  provisional: 'warn',     // needs review before it can carry a decision
   validated: 'success', supported: 'success', confirmed: 'success',
   rejected: 'danger', refuted: 'danger', invalidated: 'danger', disproven: 'danger',
-  testing: 'warn', pending: 'warn', provisional: 'warn',
+  testing: 'warn', pending: 'warn',
   proposed: 'muted', draft: 'muted',
 };
+// `assessment` ∈ likely | possible | ruled_out — the investigation's OWN verdict. It ships on every
+// hypothesis card and was read nowhere in the initiatives frontend, which is how a disproved cause
+// could win the BEST FIT slot. `status` is the derived display string; either one settling on
+// ruled-out is enough (a legacy card may carry only one of them).
+const isRuledOut = (h) => String(h?.assessment || '').toLowerCase() === 'ruled_out'
+  || String(h?.status || '').toLowerCase() === 'ruled out';
 const RELATION = {
   aligns:      { label: 'aligns',      color: 'var(--success)', tone: 'success' },
   contradicts: { label: 'contradicts', color: 'var(--danger)',  tone: 'danger' },
@@ -265,6 +285,11 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
   let list = hasFit ? hyps.filter((h) => fitById[h.id] != null) : [...hyps];
   if (filter === 'anchored') list = list.filter((h) => isAnchored(h));
   list = [...list].sort((a, b) => {
+    // A hypothesis the investigation RULED OUT sinks below everything still in play — ahead of the
+    // anchored key, because a disproved cause heading the alignment list is what made "BEST FIT" and
+    // "RULED OUT" read as one verdict. It is still listed, with its real score: the PM needs to see
+    // that it was considered and rejected, just not first.
+    if (isRuledOut(a) !== isRuledOut(b)) return isRuledOut(a) ? 1 : -1;
     if (isAnchored(b) !== isAnchored(a)) return (isAnchored(b) ? 1 : 0) - (isAnchored(a) ? 1 : 0);
     return (fitById[b.id] || 0) - (fitById[a.id] || 0);
   });
@@ -288,6 +313,11 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
             onClick={() => onSetFilter('anchored')} disabled={!anchoredCount}>Anchored only</button>
         </span>
       </div>
+      {/* WHY the alignment looks the way it does, when the server had to drop a link it would
+          otherwise have used (a grounded provenance link into a since-ruled-out hypothesis, or an
+          investigation where every hypothesis was ruled out). Silently re-aligning is what makes an
+          alignment panel untrustworthy — say it once, quietly, above the list. */}
+      {sol.alignment_note && <p className="iv-align-note">Alignment note — {sol.alignment_note}.</p>}
       {list.length === 0 ? (
         <p className="faint" style={xs}>
           {filter === 'anchored'
@@ -300,7 +330,13 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
         // the embedding fit %) ride in the row's own meta line rather than a second layout.
         <div className="hyplist">
           {list.map((h, i) => {
-            const aligned = sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
+            const ruledOut = isRuledOut(h);
+            // The server already refuses to let a ruled-out hypothesis win the slot. Re-asserting it
+            // here is deliberate and not redundant: solution cards are SERVED FROM A CACHE, so a card
+            // written before that rule can still carry a best_fit_hyp_id pointing at a hypothesis the
+            // investigation has since disproved — and this row must never be able to show BEST FIT and
+            // RULED OUT at the same time.
+            const aligned = !ruledOut && sol.best_fit_hyp_id != null && h.id === sol.best_fit_hyp_id;
             const score = fitById[h.id];
             const anchored = isAnchored(h);
             const band = HYP_BAND[h.band] || HYP_BAND.low;
@@ -310,7 +346,8 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
             // anchored-then-fit, so index 0 carries no meaning — accent the BEST FIT instead.
             const lead = aligned;
             return (
-              <div key={h.id} className="hyprow" role="button" tabIndex={0}
+              <div key={h.id} className={`hyprow${ruledOut ? ' iv-align-row--out' : ''}`}
+                role="button" tabIndex={0}
                 onClick={() => onHypClick?.(h)}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHypClick?.(h); } }}>
                 <span className="hyprow__rank">
@@ -322,8 +359,12 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
                     <span className="ent-code">{h.human_id || h.id}</span>
                     {anchored && <TagPill tone="accent">ANCHORED</TagPill>}
                     {aligned && <TagPill tone="success">BEST FIT</TagPill>}
+                    {/* RULED OUT is UNCONDITIONAL, unlike the generic status pill below — that one
+                        stands down on an anchored or provisional row, and "the investigation
+                        disproved this" is not a fact a PM may be shown a solution against without. */}
+                    {ruledOut && <TagPill tone="danger">RULED OUT</TagPill>}
                     {h.provisional && <TagPill tone="warn">PROVISIONAL · REVIEW REQUIRED</TagPill>}
-                    {h.status && !anchored && !h.provisional && (
+                    {h.status && !ruledOut && !anchored && !h.provisional && (
                       <TagPill tone={HYP_STATUS_TONE[String(h.status).toLowerCase()] || undefined}>
                         {String(h.status).toUpperCase()}
                       </TagPill>
@@ -356,7 +397,15 @@ function HypAlignPanel({ sol, hyps, filter, onSetFilter, anchoredId, onHypClick 
 }
 
 function AlignChip({ sol, hyps }) {
-  if (!hyps || !hyps.length || sol.best_fit_hyp_id == null) return null;
+  if (!hyps || !hyps.length) return null;
+  if (sol.best_fit_hyp_id == null) {
+    // No hypothesis carries this solution. Stay silent unless the server said WHY: "nothing matched"
+    // and "the link was dropped for a reason" are different facts, and only the second one is worth a
+    // chip on a row the PM may never expand.
+    return sol.alignment_note
+      ? <TagPill tone="muted" title={sol.alignment_note}>NOT ALIGNED</TagPill>
+      : null;
+  }
   const h = hyps.find((x) => x.id === sol.best_fit_hyp_id);
   if (!h) return null;
   return (
@@ -422,10 +471,25 @@ function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, o
                 at a glance instead of being five identical grey chips. */}
             {sol.is_current && <TagPill tone="accent">CURRENT</TagPill>}
             {sol.origin === 'signal' && <TagPill>FROM SIGNAL</TagPill>}
+            {/* A proposal the initiative ACCRUED that is aimed at a DIFFERENT problem (the taxonomy's
+                `unrelated + solution`). It is kept — somebody asked for it — but it must never read as
+                one more answer to THIS root cause, so it is coloured, not silent. */}
+            {sol.relatedness === 'unrelated' && (
+              <TagPill tone="warn" title="Classified as addressing a different problem than this initiative">
+                UNRELATED
+              </TagPill>
+            )}
             {sol.review_origin === 'post_initiative_solution' && <TagPill tone="warn">POST-INITIATIVE</TagPill>}
             <AlignChip sol={sol} hyps={hyps} />
             {(sol.tags || sol.labels || []).length > 0 && <TagPills tags={sol.tags || sol.labels} limit={4} />}
             <span style={{ color: 'var(--text-2)' }}>Effort {effort}</span>
+            {/* WHEN it arrived, not where from — provenance in TIME carries no semantic colour, so it
+                rides as a plain span like "Effort M" rather than as a sixth pill. */}
+            {sol.origin_kind === 'post_initiative' && (
+              <span className="faint" title="Proposed after this initiative was created — not part of the original investigation">
+                added after creation
+              </span>
+            )}
             {openReviews.length > 0 && (
               <span style={{ color: 'var(--accent)' }}>{openReviews.length} to review</span>
             )}
@@ -499,6 +563,14 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
           <div className="hyprow__t">New solution · {sol.statement}</div>
           <div className="hyprow__m">
             <Chip mono>NEW</Chip>
+            {/* Only the relatedness verdict is worth repeating here: every card in this list is
+                signal-born and therefore post-initiative by construction, so an "added after
+                creation" marker would be the same word on every row. */}
+            {sol.relatedness === 'unrelated' && (
+              <TagPill tone="warn" title="Classified as addressing a different problem than this initiative">
+                UNRELATED
+              </TagPill>
+            )}
             <span>contradicts every hypothesis</span>
             <span>·</span>
             <span className="row gap1" style={{ display: 'inline-flex', alignItems: 'center' }}>
@@ -584,6 +656,15 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                 </span>
               )}
               {sol.origin === 'signal' && <span className="iv-hero-flag">From signal</span>}
+              {/* The detail page has to tell the SAME truth as the row it was opened from — a PM who
+                  lands here from a deep link never saw those chips. */}
+              {sol.relatedness === 'unrelated' && (
+                <span className="iv-hero-flag" style={{ color: 'var(--warn)' }}
+                  title="Classified as addressing a different problem than this initiative">Unrelated</span>
+              )}
+              {sol.origin_kind === 'post_initiative' && (
+                <span className="iv-hero-flag">Added after creation</span>
+              )}
             </div>
             <h2 className="iv-hero-t">{sol.statement}</h2>
           </div>
@@ -706,6 +787,12 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                         </p>
                       );
                     })()}
+                    {/* The hypothesis shown here is the FALLBACK (the anchored one) whenever the real
+                        link was dropped, so the reason has to travel with it — otherwise this card
+                        silently presents a hypothesis this solution was never generated from. */}
+                    {sol.alignment_note && (
+                      <p className="iv-align-note" style={{ marginTop: 8 }}>Alignment note — {sol.alignment_note}.</p>
+                    )}
                   </div>
                 </div>
               );

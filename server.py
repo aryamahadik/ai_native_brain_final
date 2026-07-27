@@ -7357,15 +7357,48 @@ def _build_initiative_cards(payload, result):
 
 
 def _map_solution_clusters_to_hypotheses(it, db=None):
-    """Compatibility projection for the retired signal-cluster → hypothesis path.
+    """Which hypotheses are corroborated by SOLUTIONS that accrued evidence — the last link in the
+    confidence chain: signal → hypothesis → anchored solution → initiative.
 
-    Later *actions* are matched only to an existing intervention in Decide; they
-    never select a causal hypothesis by proximity.  Later *statements* now travel
-    through the typed receipt ledger in ``_apply_post_statement_evidence`` instead
-    of this historical solution-cluster bridge.  Keep the bridge empty so an old
-    client cannot silently reintroduce the wrong-hypothesis routing path.
+    This returned `{"flow": [], "by_hyp": {}, "review_only": True}` — an empty stub — which made
+    the solution-corroboration boost permanently ZERO. `_initiative_overall_eff` computed a boost
+    from it on every read and always got 0, so the effective confidence could never rise no matter
+    how much the ticket accumulated. That was defensible while post-creation proposals could not
+    reach Decide at all; now that they can (see `_route_solution_cluster_to_decide`), an empty
+    bridge would silently discard the corroboration the router works to collect.
+
+    IT DOES NOT PICK A HYPOTHESIS BY PROXIMITY — the concern the stub was written for. A solution
+    contributes only to the hypothesis it is ALREADY aligned to by its own grounded provenance
+    (`from_hyp_id`, stamped at generation) or by the single persisted alignment
+    (`best_fit_hyp_id`), which is itself assessment-aware and can never name a ruled-out
+    hypothesis. No new matching happens here; this only counts what is already true.
     """
-    return {"flow": [], "by_hyp": {}, "review_only": True}
+    try:
+        sols = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+        cards = it.get("solutions") if isinstance(it.get("solutions"), list) else []
+        # The persisted alignment lives on the CARDS; provenance lives on the ledger rows.
+        best_by_id = {c.get("id"): c.get("best_fit_hyp_id") for c in cards if isinstance(c, dict)}
+        flow, by_hyp = [], {}
+        for s in sols:
+            if not isinstance(s, dict):
+                continue
+            hid = (s.get("from_hyp_id") or best_by_id.get(s.get("id")) or "").strip()
+            if not hid:
+                continue                    # unaligned solutions corroborate nothing — correctly
+            atts = [a for a in (s.get("attachments") or []) if isinstance(a, dict)]
+            if not atts:
+                continue                    # a solution with no evidence is a proposal, not support
+            # Volume is capped per solution: ten people repeating one idea is one idea. Breadth
+            # (distinct solutions) is what `_sol_conf_boost` rewards.
+            count = sum(max(1, int(a.get("count") or 1)) for a in atts)
+            flow.append({"solution_id": s.get("id"), "fit_hid": hid, "count": min(count, 20),
+                         "attachments": len(atts),
+                         "relatedness": s.get("relatedness") or "related"})
+            by_hyp.setdefault(hid, []).append(s.get("id"))
+        return {"flow": flow, "by_hyp": by_hyp, "review_only": False}
+    except Exception as e:                                           # noqa: BLE001
+        print("map solution clusters to hypotheses failed:", e)
+        return {"flow": [], "by_hyp": {}, "review_only": False}
 
 
 # ── Confidence: aligned SOLUTION clusters raise confidence (grounded + bounded, diminishing returns) ──────────
@@ -18883,6 +18916,12 @@ class InvestigateReq(BaseModel):
     # external-signal scan (env READ_EXTERNAL_DATA) so the investigation folds in "what people are
     # saying online" — top sources, sentiment, recurring themes, verbatim quotes with source links.
     external_data: bool = False
+    # ORDERING GUARANTEE. When the caller commissioned a scrape for THIS investigation, it passes
+    # the scrape id here and the server BLOCKS until those rows are provably in the KG before the
+    # run starts. Previously the entire guarantee lived in browser JavaScript, and every exit path
+    # from that client wait-loop dispatched the investigation anyway — including on KG-ingest
+    # FAILURE. None (the default) means "no scrape commissioned"; the run starts immediately.
+    require_scrape_id: str | None = None
 
 
 # ── explicit STOP for a live /api/investigate run ────────────────────────────────────────
@@ -19078,6 +19117,31 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             except Exception as e:
                 print("inv context write failed:", e)
                 ctx_path = None
+        # ── SCRAPE ORDERING GATE (server-side) ──────────────────────────────────────────────
+        # If the caller commissioned a scrape FOR this investigation, its rows must be in the KG
+        # before the run starts — otherwise the investigator reasons over a graph that is missing
+        # exactly the evidence the scrape was run to collect. This used to be enforced only by a
+        # browser poll loop whose every exit path dispatched the investigation anyway.
+        #
+        # It reports honestly rather than failing the run: a scrape that could not be drained is
+        # surfaced as a `note` and the investigation proceeds over what IS in the graph. Refusing
+        # outright would be worse — the user asked a question, and an incomplete answer with a
+        # stated caveat beats no answer.
+        if (req.require_scrape_id or "").strip():
+            yield sse({"type": "note", "note": "Waiting for the scraped pages to finish landing "
+                                               "in the knowledge graph…"})
+            # `gen()` is a SYNC generator; Starlette iterates it on a worker thread, so blocking
+            # here is safe and is what the rest of this function already does (subprocess reads).
+            _gate = _await_scrape_in_kg(req.require_scrape_id.strip())
+            if not _gate.get("ready"):
+                yield sse({"type": "note", "level": "warn",
+                           "note": f"Proceeding without the full scrape: {_gate.get('reason')}"
+                                   + (f" ({_gate['pending_rows']} row(s) not yet in the graph)"
+                                      if _gate.get("pending_rows") else "")})
+            else:
+                yield sse({"type": "note",
+                           "note": f"Scraped pages are in the graph "
+                                   f"({_gate.get('waited_sec', 0)}s) — starting the investigation."})
         try:
             logf = open(INVESTIGATE_LOG, "ab")
             # The shell that launched this server can carry STALE READ_*_MODEL exports from a prior
@@ -19550,7 +19614,66 @@ def _scrape_kg_public_status():
         "queued": bool(sync.get("queued")), "error": sync.get("last_error"),
         "phase": sync.get("phase") or None, "stats": sync.get("stats") or None,
         "chain": sync.get("chain") or None,
+        # `ready` is the ONE flag a caller should gate an investigation on. `status == "complete"`
+        # is NOT sufficient: a bounded give-up after SCRAPE_KG_MAX_DRAINS re-passes now reports
+        # `partial`, and reporting THAT as complete is what let an investigation start against
+        # scraped rows that had never become KG nodes.
+        "ready": (sync.get("status") == "complete"),
+        "pending_rows": int(sync.get("pending_rows") or 0),
+        "scrape_id": _WEBSCRAPE.get("id") or "",
     }
+
+
+# How long `/api/investigate` will wait for a commissioned scrape to actually land in the KG
+# before giving up. Bounded because a stuck ingest must not hold a user request open forever.
+SCRAPE_GATE_MAX_WAIT_SEC = int(os.environ.get("SCRAPE_GATE_MAX_WAIT_SEC", "600"))
+
+
+def _await_scrape_in_kg(scrape_id, max_wait=None):
+    """Block until a commissioned scrape's rows are provably IN the KG. Returns a receipt.
+
+    WHY THIS IS SERVER-SIDE. The entire "scrape completes → its rows are in the KG → only then
+    investigate" guarantee lived in BROWSER JAVASCRIPT (the investigation gate card's poll loop),
+    and every exit path from that loop dispatched the investigation anyway — including timeout,
+    ownership loss, and KG-ingest FAILURE. A guarantee that the client can skip by navigating away
+    is not a guarantee; it is a default.
+
+    Returns {ready, reason, waited_sec, pending_rows} and NEVER raises. A caller decides what to do
+    with `ready: False` — this function's job is to answer honestly, not to enforce a policy.
+    """
+    if not scrape_id:
+        return {"ready": True, "reason": "no scrape commissioned"}
+    deadline = time.time() + float(max_wait or SCRAPE_GATE_MAX_WAIT_SEC)
+    t0 = time.time()
+    last = {}
+    while time.time() < deadline:
+        try:
+            # Tick the coordinator as well as read it: it is poll-driven, so a passive reader would
+            # wait for someone else to advance the state machine.
+            last = _webscrape_kg_tick() or {}
+        except Exception as e:                                        # noqa: BLE001
+            return {"ready": False, "reason": f"coordinator error: {type(e).__name__}",
+                    "waited_sec": round(time.time() - t0, 1)}
+        if _WEBSCRAPE.get("id") and str(_WEBSCRAPE["id"]) != str(scrape_id):
+            # A different scrape took over the slot — ours will never complete under this id.
+            return {"ready": False, "reason": "superseded by another scrape",
+                    "waited_sec": round(time.time() - t0, 1)}
+        st = last.get("status") or "idle"
+        if last.get("ready"):
+            return {"ready": True, "reason": "drained", "waited_sec": round(time.time() - t0, 1)}
+        if st == "error":
+            return {"ready": False, "reason": last.get("error") or "KG ingestion failed",
+                    "waited_sec": round(time.time() - t0, 1)}
+        if st == "partial":
+            # Honest partial: the rows are written but not fully drained. Surface it rather than
+            # silently investigating an incomplete graph.
+            return {"ready": False, "reason": "KG ingest finished with rows still undrained",
+                    "pending_rows": int(last.get("pending_rows") or 0),
+                    "waited_sec": round(time.time() - t0, 1)}
+        time.sleep(2.0)
+    return {"ready": False, "reason": "timed out waiting for the scrape to land in the KG",
+            "pending_rows": int((last or {}).get("pending_rows") or 0),
+            "waited_sec": round(time.time() - t0, 1)}
 
 
 def _read_scrape_kg_worker(sync):
@@ -19609,10 +19732,21 @@ def _read_scrape_kg_worker(sync):
                 sync["last_error"] = None
                 return
             if _st.get("chain_skipped") or _left:
+                # A BOUNDED GIVE-UP IS NOT A COMPLETION. This branch used to set
+                # `status = "complete"` here, and the investigation gate branches on that status —
+                # so a scrape that never finished draining told the gate it was ready and the
+                # investigation started against rows that were still not KG nodes. Reporting the
+                # give-up as its own state lets a caller that CARES (the ordering gate) wait or
+                # fail honestly, while a caller that does not is unaffected.
                 print(f"[scrape] KG drain still has {_left} pending row(s) after "
-                      f"{_tries} re-pass(es) — reporting complete; the next ingest will finish it.",
+                      f"{_tries} re-pass(es) — reporting PARTIAL; the next ingest will finish it.",
                       flush=True)
+                sync["status"] = "partial"
+                sync["pending_rows"] = _left
+                sync["last_error"] = None
+                return
             sync["status"] = "complete"
+            sync["pending_rows"] = 0
             sync["last_error"] = None
         else:
             sync["status"] = "error"

@@ -91,7 +91,16 @@ function relT(ts) {
 
 // Semantic tone for a hypothesis STATUS tag — a state means something fixed, so it gets a fixed
 // colour rather than the hashed one free-text tags use. Anything unlisted falls back to the hash.
+// The FIRST FOUR are the statuses the server actually emits (`_hyp_cards`: Leading · Plausible ·
+// Provisional · Ruled out) and none of them used to be here — so every real status fell through to the
+// hash and "RULED OUT" rendered in whatever hue djb2('ruled out') produced. The rest are legacy keys,
+// kept so a card stored under an older vocabulary still colours. Keys are lowercased at the call site.
+// Decide's HYP_STATUS_TONE is the same map — the alignment panel renders this exact row.
 const STATUS_TONE = {
+  "ruled out": "danger",
+  leading: "accent",
+  plausible: "muted",
+  provisional: "warn",
   validated: "success",
   supported: "success",
   confirmed: "success",
@@ -101,7 +110,6 @@ const STATUS_TONE = {
   disproven: "danger",
   testing: "warn",
   pending: "warn",
-  provisional: "warn",
   proposed: "muted",
   draft: "muted",
 };
@@ -123,6 +131,17 @@ const ATT_GLYPH = {
   file: "file",
   page: "file",
 };
+
+/* WHERE a post-initiative signal was captured (initiatives/files.py `_signal_source`). Declared here
+   with the rest of the row vocabulary rather than beside the evidence lists further down, because the
+   evidence ROW needs it too and one map is the point. */
+const POST_SRC_LABEL = { chat: "Chat", transcript: "Meeting", page: "Page", file: "File" };
+
+/* The intake classification, as a PM should read it. `solution_kind` is the classifier's own word
+   (files.py `signal_clusters`) and 'yapping' is its internal name for content-free chatter — that word
+   never belongs on screen. An empty kind means "not classified yet", not "nothing", so it renders no
+   badge rather than a wrong one. */
+const KIND_LABEL = { statement: "STATEMENT", solution: "SOLUTION", yapping: "NOISE", dupe: "DUPLICATE" };
 
 function sigToAttached(sig) {
   const type =
@@ -339,18 +358,46 @@ function AttDetail({ att, pair, iid, onClose, inDrawer = false }) {
 }
 
 function AttRow({ att, onOpen }) {
+  const sig = att._sig || {};
   const person = att._sig?.by || null;
   const sourceUrl = att._sig?.source_url || att._sig?.url || "";
   const isFile = att.type === "file";
   const isPage = att.type === "page";
   const isStatement = att.type === "statement" || att.type === "message" || att.type === "transcript";
+  // WHAT this is: the classifier's verdict once it has run, else the type derived from the source.
+  // Never both — for a chat note they are the same fact in two words ("MESSAGE" / "STATEMENT"), and
+  // `.att-row` is a flex row that cannot wrap, so a redundant chip is paid for out of the title.
+  const whatTag = KIND_LABEL[sig.solution_kind] || ATT_TAG[att.type] || "EVIDENCE";
+  // WHERE it came from. The type word collapses two different origins into one (a live-chat tag reads
+  // MESSAGE, a tagged Page reads STATEMENT), so without this the row cannot tell you whether a
+  // statement came out of chat, a meeting or a page. Dropped when it would repeat `whatTag` (a FILE).
+  const srcTag = (POST_SRC_LABEL[att.source] || "").toUpperCase();
+  // RELATEDNESS: the stored, deterministic verdict (`correlation.correlated`, flattened onto the signal
+  // by files.py `signal_clusters`). Absent = never scored, which renders no badge rather than a guess.
+  const related = typeof sig.correlated === "boolean" ? sig.correlated : null;
   return (
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(att)}>
       <span className="att-row__lead">{attLead(att)}</span>
       <span className="att-row__t">{att.label}</span>
-      <span className="att-row__tag" style={{ "--tp-h": tagHue(ATT_TAG[att.type] || "EVIDENCE") }}>
-        {ATT_TAG[att.type] || "EVIDENCE"}
-      </span>
+      <span className="att-row__tag" style={{ "--tp-h": tagHue(whatTag) }}>{whatTag}</span>
+      {srcTag && srcTag !== whatTag && <span className="att-row__tag">{srcTag}</span>}
+      {related === true && (
+        <span className="att-row__tag" title="Scored as related to this initiative">RELATED</span>
+      )}
+      {related === false && (
+        // The one relatedness verdict that changes how the row should be read, so it is the one that
+        // gets a colour. `--warn` inline (not a `--tp-h` hue) because this is a fixed meaning, not a
+        // hashed free-text tag.
+        <span
+          className="att-row__tag"
+          style={{ color: "var(--warn)", borderColor: "color-mix(in oklab, var(--warn) 45%, transparent)" }}
+          title={sig.marked
+            ? "Scored as unrelated — kept because it was marked as evidence by a PM"
+            : "Scored as unrelated to this initiative"}
+        >
+          UNRELATED
+        </span>
+      )}
       <span className="att-row__by">
         <span className="row gap1" style={{ alignItems: "center", display: "inline-flex" }}>
           {person?.name ? (
@@ -524,7 +571,15 @@ function KgNodeMeta({ id, detail: detailProp, state: stateProp }) {
    verdict Validate scored at ingest, surfaced instead of hidden. */
 function EvidenceMeta({ att, file, pair, person, integration, stream, sourceUrl, tags, relatedRecords, hasRecord }) {
   const sig = att._sig || {};
-  const corr = sig.correlation || att.correlation || {};
+  // files.py `signal_clusters` FLATTENS the correlation verdict onto the signal (relation_score / why /
+  // correlated) and does NOT ship the nested `correlation` object this block was written against — so
+  // for every post-initiative evidence row the whole relation receipt below silently rendered nothing,
+  // even though the score and the rationale were sitting right there on the payload.
+  const corr = sig.correlation || att.correlation || (
+    (sig.relation_score != null || sig.why || typeof sig.correlated === "boolean")
+      ? { score: sig.relation_score, why: sig.why, correlated: sig.correlated }
+      : {}
+  );
   const marked = sig.marked_evidence || null;
   const markedBy = sig.marked_by || (marked && marked.by) || null;
   const bytes = file?.size_bytes || sig.size_bytes || 0;
@@ -545,6 +600,9 @@ function EvidenceMeta({ att, file, pair, person, integration, stream, sourceUrl,
     push("Length", file?.chars ? `${file.chars.toLocaleString()} characters` : null);
   }
   push("Reference", att.ref ? `[${att.ref}]` : null);
+  // The intake classification is an INITIATIVE-layer verdict — the KG record below carries no such
+  // field — so unlike the rows above it is pushed whether or not the record loaded.
+  push("Kind", KIND_LABEL[sig.solution_kind] || null);
 
   const hasAny = rows.length || person || markedBy || corr.score != null || tags.length || sourceUrl;
   if (!hasAny) return null;
@@ -781,7 +839,7 @@ function InvEvidenceDetail({ item, onClose, inDrawer = false }) {
 // list per tab, not stacked expand/collapse cards). Investigation rows reuse InvEvidenceRow/
 // InvEvidenceDetail; post-initiative rows reuse AttRow/AttDetail via sigToAttached — same click-a-
 // row-to-open-detail interaction as the rest of this page, just laid out flat. ──────────────────
-const POST_SRC_LABEL = { chat: "Chat", transcript: "Meeting", page: "Page", file: "File" };
+// (POST_SRC_LABEL lives up beside ATT_TAG/ATT_GLYPH — the evidence ROW badges need it too.)
 
 // Opening an evidence row now slides in the app's standard right-hand DRAWER (the same
 // atmos-ui <Drawer> the Data section opens on a row click) instead of REPLACING the list in

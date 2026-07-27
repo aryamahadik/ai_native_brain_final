@@ -27,6 +27,26 @@ def ensure_schema(target=None):
         _ready.add(target)
     except Exception as e:  # pragma: no cover
         print("[initiative_files] ensure_schema failed:", e)
+        return target
+    # This type had NO indexes, so every `WHERE initiative_id=:iid` (the signal list, read on every
+    # Identify/Validate/Decide open) and every `WHERE id=:id` was a full type scan. It is also the
+    # highest-churn table here — one row per attached signal — so it is the one that grows.
+    #
+    # ArcadeDB will not index an undeclared property and this type is schemaless (INSERT CONTENT),
+    # so each column is declared first; declaring one property leaves the rest schemaless.
+    # NOTUNIQUE on both: `initiative_id` is genuinely many-to-one, and `id` is left non-unique for
+    # the same reason as `initiatives.id` — a UNIQUE index would turn a pre-existing duplicate into
+    # a hard failure on a path that runs before every write.
+    #
+    # Its own try, so an index failure cannot stop the type being marked ready (that would re-run
+    # the DDL on every single call).
+    try:
+        for col in ("initiative_id", "id"):
+            _arcade(f"CREATE PROPERTY {_TYPE}.{col} IF NOT EXISTS STRING", None, target, kind="command")
+            _arcade(f"CREATE INDEX IF NOT EXISTS ON {_TYPE} ({col}) NOTUNIQUE", None, target,
+                    kind="command")
+    except Exception as e:  # pragma: no cover
+        print("[initiative_files] index unavailable (queries still correct, just slower):", e)
     return target
 
 

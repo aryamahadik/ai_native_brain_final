@@ -103,6 +103,30 @@ const LOGOS = {
     light: "#03363d", dark: "#7ed4c0",
     body: "<path fill=\"currentColor\" d=\"M12.914 2.904V16.29L24 2.905zM0 2.906C0 5.966 2.483 8.45 5.543 8.45s5.542-2.484 5.543-5.544zm11.086 4.807L0 21.096h11.086zm7.37 7.84a5.54 5.54 0 0 0-5.542 5.543H24c0-3.06-2.48-5.543-5.543-5.543z\"/>",
   },
+  /* NOT one of the 18 connected integrations — the WEB-SCRAPE source, deliberately kept in this map.
+     Scraped pages land in the knowledge graph as ordinary signals with integration='web_scrape'
+     (CLAUDE.md §0bb⑪ — "scraped data is not a separate product surface, it is more KG signal"), so
+     they flow through every logo surface in the product: the Data table and drawer, Identify signal
+     clusters, evidence rows, the validation graph canvas. `web_scrape` resolved to nothing, so all of
+     them fell to the neutral letter chip and a scraped signal was the only source you could not
+     identify at a glance.
+
+     The mark is the platform's OWN `globe` glyph (components/atmos-ui/Icon.js), not a vendor mark —
+     the web is not a brand, and this map's rule is that we never guess a third party's logo.
+
+     It is intentionally ABSENT from INTEGRATION_SLUGS above: that array is the catalog of the 18
+     CONNECTED integrations and drives the connect UI. Widening `isIntegrationLogo()` by one entry is
+     the accepted cost (see the sibling note in lib/providerLogos.js) — its two callers,
+     DataBrandLogo and kgGraphLogos, use it to ask "do we ship a mark for this?", which is now
+     honestly yes. */
+  web_scrape: {
+    name: "Web scrape", vb: "0 0 24 24", mono: true, scale: 0.95,
+    light: "#0f8f84", dark: "#4fd1c5",
+    // STROKE geometry, unlike every brand mark here: the <svg> BrandLogo renders declares no
+    // fill/stroke of its own (a brand body carries `fill="currentColor"`), so the icon set's stroke
+    // attributes have to travel with the body or the three shapes render as filled blobs.
+    body: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/></g>",
+  },
 };
 
 /** Display-name / domain / common-alias -> canonical slug. */
@@ -114,6 +138,10 @@ const ALIASES = {
   'datadoghq.com': 'datadog', 'mixpanel.com': 'mixpanel', 'linear.app': 'linear',
   'figma.com': 'figma', 'amplitude.com': 'amplitude', 'posthog.com': 'posthog',
   'intercom.com': 'intercom', 'atlassian.com': 'jira',
+  // ONE entry covers "Web scrape" / "web-scrape" / "Web Scrape" too: resolveSlug falls through to a
+  // squashed lookup that strips spaces, dots, underscores and hyphens. The raw slug `web_scrape` (what
+  // the KG actually stores) hits LOGOS directly and never reaches here.
+  'webscrape': 'web_scrape',
 };
 
 /**

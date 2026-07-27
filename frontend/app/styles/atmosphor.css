@@ -401,6 +401,9 @@ input,select,textarea{font-family:inherit;}
 .brandlogo[data-brand="sentry"]{ color:#362d59; }
 .brandlogo[data-brand="stripe"]{ color:#635bff; }
 .brandlogo[data-brand="zendesk"]{ color:#03363d; }
+/* web_scrape is not a brand — it is "this came off the open web". Teal, matching the colour the
+   activity log already gives web scrapes, so one source reads the same across the product. */
+.brandlogo[data-brand="web_scrape"]{ color:#0f8f84; }
 [data-theme="dark"] .brandlogo[data-brand="amplitude"]{ color:#8f86ff; }
 [data-theme="dark"] .brandlogo[data-brand="github"]{ color:#ffffff; }
 [data-theme="dark"] .brandlogo[data-brand="intercom"]{ color:#6cb6f2; }
@@ -410,6 +413,7 @@ input,select,textarea{font-family:inherit;}
 [data-theme="dark"] .brandlogo[data-brand="sentry"]{ color:#b3a4e8; }
 [data-theme="dark"] .brandlogo[data-brand="stripe"]{ color:#a5a0ff; }
 [data-theme="dark"] .brandlogo[data-brand="zendesk"]{ color:#7ed4c0; }
+[data-theme="dark"] .brandlogo[data-brand="web_scrape"]{ color:#4fd1c5; }
 .filebadge{display:inline-flex; align-items:center; justify-content:center; border-radius:var(--r-xs); flex:none;}
 .filebadge span{font-family:var(--mono); font-size:8.5px; font-weight:600; color:#fff; letter-spacing:.02em;}
 .avatar--sm{width:20px; height:20px; font-size:8.5px;}

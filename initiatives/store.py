@@ -251,6 +251,33 @@ def ensure_schema(target=None):
             _ready.add(target)
         except Exception as e:
             print("[initiatives] ensure_schema failed:", e)
+            return target
+        # INDEX ON `id`, in its OWN try. This type had NO indexes at all, so every `WHERE id=:id` —
+        # the most frequent query in the initiative layer, run several times per request — was a
+        # full type scan (EXPLAIN: SCAN WITH FILTER BUCKET).
+        #
+        # The project's no-index rule is specific to `signal_clean` (CLAUDE.md §0h, where a
+        # composite index returned WRONG counts). It does not apply to a small document type
+        # queried by exact primary key.
+        #
+        # ArcadeDB will not index an UNDECLARED property, and these types are schemaless
+        # (INSERT CONTENT), so `id` must be declared first — declaring one property leaves every
+        # other key schemaless, which is why this is safe here.
+        #
+        # NOTUNIQUE deliberately: a UNIQUE index makes ArcadeDB reject an INSERT against any
+        # pre-existing duplicate, turning a latent data issue into a hard failure on a path that
+        # runs before every write. Indexing is a performance concern; uniqueness is not being
+        # claimed.
+        #
+        # Separate try so an index failure can NEVER stop the type being marked ready — an earlier
+        # version had them in one block, and the failed index left `_ready` unset, so every call
+        # re-ran the DDL forever.
+        try:
+            _arcade(f"CREATE PROPERTY {_TYPE}.id IF NOT EXISTS STRING", None, target, kind="command")
+            _arcade(f"CREATE INDEX IF NOT EXISTS ON {_TYPE} (id) NOTUNIQUE", None, target,
+                    kind="command")
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] id index unavailable (queries still correct, just slower):", e)
     return target
 
 

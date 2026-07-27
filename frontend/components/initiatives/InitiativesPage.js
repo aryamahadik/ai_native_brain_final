@@ -17,7 +17,6 @@ import { listProducts } from "@/lib/productsApi";
 import teamApi from "@/lib/teamApi";
 import { openUserProfile } from "@/lib/userProfile";
 import UserAvatar from "@/components/UserAvatar";
-import CorrelationsView from "./CorrelationsView";
 import HypothesesView from "./HypothesesView";
 import DecideView from "./DecideView";
 import FilesView from "./FilesView";
