@@ -33,20 +33,20 @@ export default function Announcements({ can, toast }) {
       ) : (
         <div className="stack">
           {list.map((a) => (
-            <div key={a.id} className="card card-pad" >
-              <div className="row between" >
+            <div key={a.id} className="card card-pad">
+              <div className="row between">
                 <div className="row gap8">
                   <Badge tone={LEVELS[a.level]}>{a.level}</Badge>
                   {a.active ? <Badge tone="ok">Live</Badge> : <Badge>Off</Badge>}
                 </div>
                 <div className="row gap8">
-                  <span className="muted mono" >{a.actor} · {timeAgo(a.ts)}</span>
+                  <span className="muted mono">{a.actor} · {timeAgo(a.ts)}</span>
                   {editable && <><label className="toggle"><input type="checkbox" checked={a.active} onChange={() => toggle(a.id)} /><span className="tk" /></label>
-                    <button className="iconbtn" onClick={() => remove(a.id)}><Icon name="trash" size={14} /></button></>}
+                    <button className="iconbtn" onClick={() => remove(a.id)} title="Delete"><Icon name="trash" size={14} /></button></>}
                 </div>
               </div>
-              <h3 >{a.title}</h3>
-              {a.body && <p className="muted" >{a.body}</p>}
+              <h3 style={{ margin: '12px 0 0', fontFamily: 'var(--display)', fontSize: 16, fontWeight: 680, letterSpacing: '-.01em' }}>{a.title}</h3>
+              {a.body && <p className="muted" style={{ margin: '5px 0 0', fontSize: 13 }}>{a.body}</p>}
             </div>
           ))}
         </div>

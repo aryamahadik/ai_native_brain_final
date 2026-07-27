@@ -19,8 +19,31 @@ export function StatusBadge({ status }) {
 
 export const PlanBadge = ({ plan }) => {
   if (!plan) return <span className="badge">No plan</span>
-  const tone = { growth: 'accent', build: 'violet', enterprise: 'teal', internal: 'warn' }[plan] || ''
+  const tone = { starter: '', growth: 'accent', build: 'violet', enterprise: 'teal', internal: 'warn' }[plan] || ''
   return <Badge tone={tone}>{plan}</Badge>
+}
+
+// Themed checkbox (used for bulk-select). Pass indeterminate for a header "some selected" state.
+export function Checkbox({ checked, indeterminate, onChange, disabled, 'aria-label': ariaLabel }) {
+  const ref = React.useRef(null)
+  React.useEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate }, [indeterminate])
+  return (
+    <label className="chk" onClick={(e) => e.stopPropagation()}>
+      <input ref={ref} type="checkbox" checked={!!checked} disabled={disabled} aria-label={ariaLabel}
+        onChange={(e) => onChange?.(e.target.checked)} />
+      <span className="bx"><Icon name="check" size={12} /></span>
+    </label>
+  )
+}
+
+// Compact stat card with an accent icon (overview / companies / detail summaries).
+export function StatCard({ icon, label, value }) {
+  return (
+    <div className="statcard">
+      <div className="l">{icon && <Icon name={icon} size={13} />}{label}</div>
+      <div className="v">{value}</div>
+    </div>
+  )
 }
 
 export const Spinner = ({ size = 16 }) => (

@@ -45,8 +45,8 @@ export default function Login({ onSignedIn, forbidden, note }) {
 
       <div className="login-form-side">
         <form className="login-card" onSubmit={submit}>
-          <div className="side-brand" >
-            <div className="mark" />
+          <div className="side-brand" style={{ padding: '0 0 18px', border: 0 }}>
+            <div className="brand-mark"><Icon name="logo" size={19} /></div>
             <div className="wm">Vernais<small>Control center</small></div>
           </div>
           <h2 className="serif" >Admin sign in</h2>

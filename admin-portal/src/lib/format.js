@@ -77,8 +77,8 @@ export const initials = (name, email) => {
 }
 
 export const PLAN_COLORS = {
-  starter: '#6a6872', growth: '#2536c8', build: '#6a3fc0',
-  enterprise: '#0b7d8f', internal: '#9a6312', none: '#97949f',
+  starter: '#6c665e', growth: '#ff6300', build: '#6a3fc0',
+  enterprise: '#0b7d8f', internal: '#b8791f', none: '#9a948c',
 }
 
 export const titleCase = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)

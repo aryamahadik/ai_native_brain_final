@@ -140,6 +140,13 @@ class TagsReq(BaseModel):
     tags: list[str]
 
 
+class BulkUserReq(BaseModel):
+    user_ids: list[str]
+    action: str                 # suspend | activate | ban | add_tag | remove_tag | verify_email
+    value: str | None = None    # the tag for add_tag/remove_tag
+    reason: str | None = None
+
+
 class AdminReq(BaseModel):
     is_admin: bool
     admin_role: str | None = "support"
@@ -522,6 +529,88 @@ def set_admin(user_id: str, req: AdminReq, request: Request,
     return store.user_360(user_id)
 
 
+# ── bulk user actions + export ────────────────────────────────────────────────
+_BULK_STATUS_MAP = {"suspend": "suspended", "activate": "active", "ban": "banned"}
+_BULK_ACTIONS = set(_BULK_STATUS_MAP) | {"add_tag", "remove_tag", "verify_email"}
+
+
+@router.post("/api/admin/users/bulk")
+def bulk_user_action(req: BulkUserReq, request: Request,
+                     admin=Depends(deps.require_perm("view_users")), _rl=_ADMIN_MUTATE_RL):
+    if req.action not in _BULK_ACTIONS:
+        return _err(400, "Invalid action")
+    # Per-action permission: status changes need suspend_users; tagging/verify need edit_users
+    # (super_admin always passes via admin_roles.can). verify_email ALSO needs a per-item SEC-015
+    # manage_admins check below, mirroring the single-user profile endpoint.
+    if req.action in _BULK_STATUS_MAP:
+        if not admin_roles.can(admin["admin_role"], "suspend_users"):
+            return _err(403, "This action requires the suspend_users permission.")
+    else:
+        if not admin_roles.can(admin["admin_role"], "edit_users"):
+            return _err(403, "This action requires the edit_users permission.")
+    raw_ids = req.user_ids or []
+    if len(raw_ids) > 500:
+        return _err(400, "Bulk actions are capped at 500 accounts at a time.")
+    if req.action in ("add_tag", "remove_tag") and not (req.value or "").strip():
+        return _err(400, "A tag value is required.")
+    is_super = admin["admin_role"] == "super_admin"
+
+    ids = list(dict.fromkeys(raw_ids))  # de-dupe, preserve order
+    updated = 0
+    skipped = []
+    for uid in ids:
+        u = auth_store.get_user_by_id(uid)
+        if not u:
+            skipped.append({"id": uid, "reason": "user not found"})
+            continue
+        if uid == admin["id"] and req.action in _BULK_STATUS_MAP:
+            skipped.append({"id": uid, "reason": "cannot change your own account status"})
+            continue
+        g = _guard_target_admin(admin, uid)
+        if g:
+            skipped.append({"id": uid, "reason": "another admin's account (Super Admin only)"})
+            continue
+        try:
+            if req.action in _BULK_STATUS_MAP:
+                store.set_user_status(uid, _BULK_STATUS_MAP[req.action], reason=req.reason, actor=admin)
+            elif req.action == "add_tag":
+                current = store._load_tags(u)
+                store.set_tags(uid, list(dict.fromkeys(current + [req.value.strip()])))
+            elif req.action == "remove_tag":
+                current = store._load_tags(u)
+                store.set_tags(uid, [t for t in current if t != req.value])
+            elif req.action == "verify_email":
+                if not is_super and not admin_roles.can(admin["admin_role"], "manage_admins"):
+                    skipped.append({"id": uid, "reason": "verifying email requires manage_admins"})
+                    continue
+                store.update_profile(uid, email_verified=True, actor=admin)
+            updated += 1
+        except store.ProfileForbidden as e:
+            skipped.append({"id": uid, "reason": str(e)})
+        except Exception as e:
+            skipped.append({"id": uid, "reason": type(e).__name__})
+
+    _audit(admin, request, f"user.bulk_{req.action}", target_type="user", target_id="(bulk)",
+           title=f"Bulk {req.action} on {updated} account(s)", reason=req.reason,
+           after={"action": req.action, "value": req.value, "count": updated, "skipped": len(skipped)})
+    return {"ok": True, "updated": updated, "skipped": skipped}
+
+
+@router.get("/api/admin/export/users")
+def export_users(request: Request, admin=Depends(deps.require_perm("export_data"))):
+    qp = request.query_params
+    body = store.export_users_csv(q=qp.get("q"), status=qp.get("status"), plan=qp.get("plan"),
+        role=qp.get("role"), admins_only=(qp.get("admins_only") == "1"), sort=qp.get("sort") or "created_desc")
+    try:
+        _audit(admin, request, "data.users_exported", category="platform", title="Exported the user list",
+               after={"count": body.count("\n")})
+    except Exception:
+        pass
+    from fastapi.responses import Response
+    return Response(content=body, media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=vernais-users.csv"})
+
+
 # ── impersonation (magic link; super-admin / impersonate perm) ───────────────
 # one-time token -> dict(session_token, target_id, target_email, admin_id, admin_sid, expires)
 _IMPERSONATE = {}
@@ -709,6 +798,22 @@ def workspace_detail(workspace_id: str, admin=Depends(deps.require_perm("view_us
     data = store.workspace_360(workspace_id)
     if not data:
         return _err(404, "Workspace not found")
+    return data
+
+
+# ── companies / organizations ─────────────────────────────────────────────────
+@router.get("/api/admin/companies")
+def list_companies(request: Request, admin=Depends(deps.require_perm("view_users"))):
+    qp = request.query_params
+    return store.list_companies_admin(q=qp.get("q"), page=int(qp.get("page") or 1),
+        page_size=int(qp.get("page_size") or 25), sort=qp.get("sort") or "created_desc")
+
+
+@router.get("/api/admin/companies/{company_id}")
+def company_detail(company_id: str, admin=Depends(deps.require_perm("view_users"))):
+    data = store.company_360(company_id)
+    if not data:
+        return _err(404, "Company not found")
     return data
 
 

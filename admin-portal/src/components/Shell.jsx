@@ -3,8 +3,9 @@ import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
 import { initials } from '../lib/format.js'
 import { useToast } from '../ui/Toast.jsx'
-import { Select } from '../ui/Select.jsx'
 import Overview from '../pages/Overview.jsx'
+import Users from '../pages/Users.jsx'
+import Companies from '../pages/Companies.jsx'
 import Workspaces from '../pages/Workspaces.jsx'
 import Plans from '../pages/Plans.jsx'
 import Access from '../pages/Access.jsx'
@@ -18,15 +19,21 @@ import Integrations from '../pages/Integrations.jsx'
 import UserDetail from '../pages/UserDetail.jsx'
 
 const NAV = [
-  { group: 'Operate', items: [
+  { group: 'Overview', items: [
     { key: 'overview', label: 'Overview', icon: 'grid', perm: 'view_analytics' },
+  ] },
+  { group: 'Accounts', items: [
+    { key: 'users', label: 'People', icon: 'users', perm: 'view_users' },
+    { key: 'companies', label: 'Companies', icon: 'briefcase', perm: 'view_users' },
     { key: 'workspaces', label: 'Workspaces', icon: 'building', perm: 'view_users' },
-    { key: 'usage', label: 'Usage & quotas', icon: 'gauge', perm: 'view_analytics' },
-    { key: 'integrations', label: 'Integration health', icon: 'plug', perm: 'view_analytics' },
-    { key: 'system', label: 'System health', icon: 'gauge', perm: 'view_analytics' },
   ] },
   { group: 'Monetize', items: [
     { key: 'plans', label: 'Plans & catalog', icon: 'layers', perm: 'view_billing' },
+    { key: 'usage', label: 'Usage & quotas', icon: 'gauge', perm: 'view_analytics' },
+  ] },
+  { group: 'Operate', items: [
+    { key: 'integrations', label: 'Integration health', icon: 'plug', perm: 'view_analytics' },
+    { key: 'system', label: 'System health', icon: 'activity', perm: 'view_analytics' },
   ] },
   { group: 'Govern', items: [
     { key: 'access', label: 'Admins & roles', icon: 'shield', perm: 'view_users' },
@@ -37,14 +44,26 @@ const NAV = [
   ] },
 ]
 
-const PAGES = { overview: Overview, workspaces: Workspaces, usage: Usage, integrations: Integrations, system: System, plans: Plans, access: Access, codes: Codes, audit: Audit, announce: Announcements, settings: Settings }
-const TITLES = { overview: 'Overview', workspaces: 'Workspaces', usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health', system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', codes: 'Access codes', audit: 'Audit log', announce: 'Announcements', settings: 'Settings' }
+const PAGES = {
+  overview: Overview, users: Users, companies: Companies, workspaces: Workspaces,
+  usage: Usage, integrations: Integrations, system: System, plans: Plans,
+  access: Access, codes: Codes, audit: Audit, announce: Announcements, settings: Settings,
+}
+const TITLES = {
+  overview: 'Overview', users: 'People', companies: 'Companies', workspaces: 'Workspaces',
+  usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health',
+  system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', codes: 'Access codes',
+  audit: 'Audit log', announce: 'Announcements', settings: 'Settings',
+}
 
 export default function Shell({ admin, meta, onReload }) {
   const toast = useToast()
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'light')
   const [command, setCommand] = useState('')
   const [commandOpen, setCommandOpen] = useState(false)
+  const [navOpen, setNavOpen] = useState(false)   // mobile off-canvas drawer
+  const [results, setResults] = useState({ users: [], companies: [] })  // global ⌘K search
+  const [searching, setSearching] = useState(false)
   const can = useMemo(() => (p) => !p || admin.permissions.includes(p) || admin.admin_role === 'super_admin', [admin])
   const visibleNav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(i.perm)) })).filter((g) => g.items.length)
   const firstKey = visibleNav[0]?.items[0]?.key || 'settings'
@@ -57,6 +76,11 @@ export default function Shell({ admin, meta, onReload }) {
   const [accountTrail, setAccountTrail] = useState([])
 
   useEffect(() => { location.hash = section }, [section])
+  // lock body scroll while the mobile nav drawer is open
+  useEffect(() => {
+    document.body.style.overflow = navOpen ? 'hidden' : ''
+    return () => { document.body.style.overflow = '' }
+  }, [navOpen])
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark'
@@ -90,10 +114,11 @@ export default function Shell({ admin, meta, onReload }) {
     }
     const origin = accountRoute?.origin
     setAccountRoute(null)
-    setSection(PAGES[origin] ? origin : 'usage')
+    setSection(PAGES[origin] ? origin : 'overview')
   }
 
   const navigate = (next, payload) => {
+    setNavOpen(false)
     if (next === 'user-detail') { openAccount(payload?.id || payload); return }
     setSection(next)
   }
@@ -109,23 +134,49 @@ export default function Shell({ admin, meta, onReload }) {
         setCommandOpen(true)
         requestAnimationFrame(() => document.querySelector('[data-admin-command]')?.focus())
       }
-      if (event.key === 'Escape') setCommandOpen(false)
+      if (event.key === 'Escape') { setCommandOpen(false); setNavOpen(false) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  // Global ⌘K search — jump straight to any person or company across the platform (grounded in the
+  // live users/companies APIs). Debounced; only when the console can view accounts.
+  useEffect(() => {
+    const term = command.trim()
+    if (!commandOpen || term.length < 2 || !can('view_users')) {
+      setResults({ users: [], companies: [] }); setSearching(false); return
+    }
+    let alive = true
+    setSearching(true)
+    const t = setTimeout(async () => {
+      try {
+        const [u, c] = await Promise.all([
+          api.users({ q: term, page_size: 6 }).catch(() => ({ rows: [] })),
+          api.companies({ q: term, page_size: 4 }).catch(() => ({ rows: [] })),
+        ])
+        if (alive) setResults({ users: u.rows || [], companies: c.rows || [] })
+      } finally { if (alive) setSearching(false) }
+    }, 220)
+    return () => { alive = false; clearTimeout(t) }
+  }, [command, commandOpen, can])
 
   const chooseCommand = (key) => {
     navigate(key)
     setCommand('')
     setCommandOpen(false)
   }
+  const chooseUser = (id) => { navigate('user-detail', { id }); setCommand(''); setCommandOpen(false) }
+  const chooseCompany = () => { navigate('companies'); setCommand(''); setCommandOpen(false) }
+
+  const roleLabel = (meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role
 
   return (
     <div className="shell">
-      <nav className="side">
+      {navOpen && <div className="nav-scrim" onClick={() => setNavOpen(false)} />}
+      <nav className={`side ${navOpen ? 'open' : ''}`}>
         <div className="side-brand">
-          <div className="mark" />
+          <div className="brand-mark"><Icon name="logo" size={19} /></div>
           <div className="wm">Vernais<small>Control center</small></div>
         </div>
         <div className="side-scroll">
@@ -143,10 +194,10 @@ export default function Shell({ admin, meta, onReload }) {
         </div>
         <div className="side-foot">
           <div className="side-user">
-            <div className="av" >{initials(admin.name, admin.email)}</div>
+            <div className="av cell-id">{initials(admin.name, admin.email)}</div>
             <div className="who">
               <b className="truncate">{admin.name || admin.email}</b>
-              <span className="truncate">{(meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role}</span>
+              <span className="truncate">{roleLabel}</span>
             </div>
             <button className="iconbtn" onClick={logout} title="Sign out"><Icon name="logout" size={16} /></button>
           </div>
@@ -155,27 +206,52 @@ export default function Shell({ admin, meta, onReload }) {
 
       <div className="main">
         <header className="topbar">
+          <button className="iconbtn nav-toggle" onClick={() => setNavOpen((o) => !o)} aria-label="Open navigation">
+            <Icon name="menu" size={19} />
+          </button>
           <div className="crumbs">
             <span className="eyebrow">Vernais</span>
             <span className="sep">/</span>
-            <span className="cur">{TITLES[section]}</span>
+            <span className="cur">{TITLES[section] || 'Control center'}</span>
           </div>
           <div className="command-wrap">
             <Icon name="search" size={14} />
             <input data-admin-command value={command} onFocus={() => setCommandOpen(true)}
               onChange={(event) => { setCommand(event.target.value); setCommandOpen(true) }}
-              onKeyDown={(event) => { if (event.key === 'Enter' && commandMatches[0]) chooseCommand(commandMatches[0].key) }}
-              placeholder="Jump to…" aria-label="Jump to an admin section" />
+              onBlur={() => setTimeout(() => setCommandOpen(false), 140)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                if (commandMatches[0]) chooseCommand(commandMatches[0].key)
+                else if (results.users[0]) chooseUser(results.users[0].id)
+              }}
+              placeholder="Search people, companies, sections…" aria-label="Search the control center" />
             <kbd>⌘K</kbd>
             {commandOpen && <div className="command-menu">
-              <div className="command-label">Navigate control center</div>
+              <div className="command-label">Sections</div>
               {commandMatches.length ? commandMatches.map((item) => <button key={item.key} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseCommand(item.key)}>
                 <Icon name={item.icon} size={15} /><span className="grow">{item.label}</span><small>{item.group}</small>
               </button>) : <div className="command-empty">No matching section</div>}
+              {command.trim().length >= 2 && can('view_users') && <>
+                <div className="command-label">People{searching ? ' · searching…' : ''}</div>
+                {results.users.length ? results.users.map((u) => (
+                  <button key={u.id} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseUser(u.id)}>
+                    <span className="av cell-id" style={{ width: 22, height: 22, fontSize: 10 }}>{initials(u.name, u.email)}</span>
+                    <span className="grow truncate">{u.name}</span><small className="truncate">{u.email}</small>
+                  </button>
+                )) : (!searching && <div className="command-empty">No matching people</div>)}
+                {results.companies.length > 0 && <>
+                  <div className="command-label">Companies</div>
+                  {results.companies.map((c) => (
+                    <button key={c.id} onMouseDown={(event) => event.preventDefault()} onClick={chooseCompany}>
+                      <Icon name="briefcase" size={15} /><span className="grow truncate">{c.display_name || c.domain}</span><small className="truncate">@{c.domain}</small>
+                    </button>
+                  ))}
+                </>}
+              </>}
             </div>}
           </div>
           <span className="badge badge--accent top-role" title="Your admin role">
-            <Icon name="shield" size={11} />{(meta.roles.find((r) => r.key === admin.admin_role) || {}).label || admin.admin_role}
+            <Icon name="shield" size={11} />{roleLabel}
           </span>
           <button className="iconbtn" onClick={toggleTheme} title="Toggle theme">
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
@@ -184,7 +260,7 @@ export default function Shell({ admin, meta, onReload }) {
         <main className="content">
           <Page admin={admin} meta={meta} can={can} toast={toast} onReload={onReload} onNavigate={navigate}
             userId={accountRoute?.id} onBack={goBackAccount}
-            backLabel={accountTrail.length ? 'previous account' : (TITLES[accountRoute?.origin] || 'Usage & quotas')} />
+            backLabel={accountTrail.length ? 'previous account' : (TITLES[accountRoute?.origin] || 'Overview')} />
         </main>
       </div>
     </div>

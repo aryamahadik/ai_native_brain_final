@@ -31,7 +31,7 @@ export default function Usage({ can, toast, onNavigate }) {
   const statuses = analytics.status_counts || {}
   const canOpenUser = can('view_users')
   return <>
-    <div className="page-head page-head--control">
+    <div className="page-head">
       <span className="eyebrow">Account & capacity management</span>
       <div className="page-head-row"><div className="grow"><h1>Usage & quotas</h1>
         <p>Person-level platform analytics and live entitlement consumption in one place. Company seats count as users; capacity remains owned by the company account.</p></div>
@@ -41,7 +41,7 @@ export default function Usage({ can, toast, onNavigate }) {
 
     <section className="usage-analytics" aria-label="Account analytics">
       <div className="usage-analytics__head"><span className="eyebrow">Account analytics</span><span className="muted">Every registered person · company members included</span></div>
-      <div className="kpis kpis--usage">
+      <div className="kpis">
         <Kpi label="Total users" value={fmtInt(analytics.users || 0)} sub="All registered people" />
         <Kpi label="Active · 30d" value={fmtInt(analytics.active_30d || 0)} sub="Signed in during the last 30 days" />
         <Kpi label="New this week" value={fmtInt(analytics.new_7d || 0)} sub={`${fmtInt(analytics.new_30d || 0)} signups in 30 days`} accent />
@@ -54,7 +54,7 @@ export default function Usage({ can, toast, onNavigate }) {
     </section>
 
     <div className="usage-section-head"><span className="eyebrow">Capacity analytics</span><span className="muted">Shared company quotas and individual quotas</span></div>
-    <div className="kpis kpis--usage">
+    <div className="kpis">
       <Kpi label="Signals today" value={fmtInt(summary.signals_today || 0)} sub="Across company and individual accounts" />
       <Kpi label="Scrapes today" value={fmtInt(summary.scrapes_today || 0)} sub="Usage-metered scrape events" />
       <Kpi label="Near quota" value={fmtInt(summary.near_limit || 0)} accent sub="At or above 80% of a defined limit" />
@@ -70,9 +70,9 @@ export default function Usage({ can, toast, onNavigate }) {
         <input className="input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search company, domain, owner, or email…" />
       </div><span className="muted mono">{data ? `${fmtInt(data.total)} accounts` : 'Loading…'}</span></div>
 
-      {loading && !data ? <Loading rows={8} /> : !data?.rows?.length ? <Empty title="No account usage found" icon="gauge">Try a different name or email.</Empty> : <table className="tbl usage-table">
+      {loading && !data ? <Loading rows={8} /> : !data?.rows?.length ? <Empty title="No account usage found" icon="gauge">Try a different name or email.</Empty> : <div className="tablescroll"><table className="tbl usage-table">
         <thead><tr><th>Domain / account</th><th>Account type</th><th>Owner</th><th>Plan</th><th>Signals today</th><th>Workspaces</th><th>Seats</th><th>Scrapes</th><th>Capacity</th><th></th></tr></thead>
-        <tbody>{data.rows.map((row) => <tr key={row.id} className={canOpenUser ? '' : 'is-disabled'} onClick={canOpenUser ? () => onNavigate?.('user-detail', { id: row.owner_id }) : undefined}>
+        <tbody>{data.rows.map((row) => <tr key={row.id} className={canOpenUser ? 'clickable' : 'is-disabled'} onClick={canOpenUser ? () => onNavigate?.('user-detail', { id: row.owner_id }) : undefined}>
           <td><div className="cell-id"><div className="av">{initials(row.company_name || row.owner_name, row.domain || row.owner_email)}</div><div className="who"><b>{row.company_name || row.owner_name}</b><span>{row.account_type === 'company' ? `Company domain · @${row.domain}` : row.account_type === 'unverified_work_email' ? 'Work email awaiting verification' : row.account_type === 'company_setup_pending' ? 'Work email verified · company starts with first plan' : 'Individual account'}</span></div></div></td>
           <td><AccountType type={row.account_type} /></td>
           <td><div className="who"><b>{row.owner_name}</b><span>{row.owner_email}</span></div></td>
@@ -84,7 +84,7 @@ export default function Usage({ can, toast, onNavigate }) {
           <td><span className="row gap6"><Badge tone={toneFor(row.attention)}>{labelFor(row.attention)}</Badge>{row.overridden && <Badge tone="accent" icon="bolt">Override</Badge>}</span></td>
           <td className="right">{canOpenUser && <Icon name="chevRight" size={15} />}</td>
         </tr>)}</tbody>
-      </table>}
+      </table></div>}
       {data && <div className="tfoot"><span className="grow muted">Companies and individual accounts are ordered by the highest active quota pressure.</span><Pager page={data.page} totalPages={data.total_pages} onPage={setPage} /></div>}
     </div>
   </>

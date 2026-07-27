@@ -34,7 +34,7 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged, onOpenU
     <>
           {/* identity strip */}
           <div className="row gap20 wrap" >
-            <div className="av" >{initials(u.name, u.email)}</div>
+            <div className="cell-id"><div className="av">{initials(u.name, u.email)}</div></div>
             <div className="grow" >
               <div className="row gap8 wrap" >
                 <PlanBadge plan={d.subscription.plan} />
@@ -157,7 +157,7 @@ function ProfileTab({ d, can, setModal }) {
       {(d.workspaces_owned.length > 0 || d.workspaces_joined.length > 0) && (
         <div>
           <div className="lbl" >Workspaces</div>
-          <div className="card">
+          <div className="card asset-list">
             {[...d.workspaces_owned, ...d.workspaces_joined].map((w) => (
               <div key={w.id} className="row between" >
                 <div><b >{w.name}</b> <span className="muted mono" >/{w.slug}</span></div>
@@ -232,7 +232,7 @@ function MoneyTab({ d, can, setModal }) {
       {d.credit_history?.length > 0 && (
         <div>
           <div className="lbl" >Credit ledger</div>
-          <div className="card">
+          <div className="card asset-list">
             {d.credit_history.map((c) => (
               <div key={c.id} className="row between" >
                 <div><b >{c.amount_cents >= 0 ? '+' : ''}{fmtMoney(c.amount_cents)}</b>
@@ -327,7 +327,7 @@ function SecurityTab({ d, can, setModal, toast, reload }) {
   return (
     <div className="stack">
       <div className="lbl">Active sessions ({d.sessions.length})</div>
-      <div className="card">
+      <div className="card asset-list">
         {d.sessions.length === 0 ? <div className="card-pad muted">No active sessions.</div> :
           d.sessions.map((s) => (
             <div key={s.id} className="row between" >

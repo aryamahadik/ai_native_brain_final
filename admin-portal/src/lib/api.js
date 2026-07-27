@@ -31,6 +31,31 @@ async function req(method, path, body) {
   return data
 }
 
+// Fetch a CSV export as a blob (respects the session cookie) and trigger a download.
+async function downloadCsv(path, filename) {
+  let res
+  try {
+    res = await fetch(API_BASE + path, { credentials: 'include' })
+  } catch (e) {
+    throw new ApiError(0, 'Network error — is the backend running?')
+  }
+  if (!res.ok) {
+    let detail = `Export failed (${res.status})`
+    try { const j = await res.json(); detail = j.detail || detail } catch {}
+    throw new ApiError(res.status, detail)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  return { ok: true }
+}
+
 export class ApiError extends Error {
   constructor(status, message, data) {
     super(message)
@@ -84,6 +109,14 @@ export const api = {
   plans: () => req('GET', '/api/admin/plans'),
   setPlanOverride: (key, patch) => req('POST', `/api/admin/plans/${key}`, { patch }),
   resetPlanOverride: (key) => req('DELETE', `/api/admin/plans/${key}`),
+
+  // ── bulk + export ──
+  bulkUsers: (body) => req('POST', '/api/admin/users/bulk', body),
+  exportUsers: (params) => downloadCsv('/api/admin/export/users' + qs(params), 'vernais-users.csv'),
+
+  // ── companies / organizations ──
+  companies: (params) => req('GET', '/api/admin/companies' + qs(params)),
+  company: (id) => req('GET', `/api/admin/companies/${id}`),
 
   // ── workspaces ──
   workspaces: (params) => req('GET', '/api/admin/workspaces' + qs(params)),

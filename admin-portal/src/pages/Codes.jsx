@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
-import { timeAgo, fmtDate, parseTs } from '../lib/format.js'
+import { timeAgo, fmtDate, fmtInt, parseTs } from '../lib/format.js'
 import { Modal } from '../ui/Modal.jsx'
 import { Select } from '../ui/Select.jsx'
 import ConfirmModal from '../ui/Confirm.jsx'
-import { Badge, Spinner, Loading, Empty, Copyable } from '../ui/bits.jsx'
+import { Badge, Spinner, Loading, Empty, Copyable, StatCard } from '../ui/bits.jsx'
 
 // One admin-generated code = "reach the Vernais sign-in page ONCE". Status: active → redeemed (used) →
 // or revoked. The raw code is shown ONLY at generation time (stored hash-only), so the modal surfaces it
@@ -21,10 +21,19 @@ const isExpired = (c) => {
   return c.status === 'active' && d && d.getTime() < Date.now()
 }
 
+const FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'Active' },
+  { value: 'used', label: 'Redeemed' },
+  { value: 'revoked', label: 'Revoked' },
+  { value: 'expired', label: 'Expired' },
+]
+
 export default function Codes({ can, toast }) {
   const [list, setList] = useState(null)
   const [open, setOpen] = useState(false)
   const [revoking, setRevoking] = useState(null) // the code row pending revoke
+  const [filter, setFilter] = useState('all')
   const editable = can('manage_access_codes')
 
   const load = () => api.accessCodes().then((r) => setList(r.codes)).catch((e) => toast.error(e))
@@ -38,6 +47,22 @@ export default function Codes({ can, toast }) {
     finally { setRevoking(null) }
   }
 
+  const counts = useMemo(() => {
+    const c = { all: 0, active: 0, used: 0, revoked: 0, expired: 0 }
+    ;(list || []).forEach((row) => {
+      c.all++
+      if (isExpired(row)) c.expired++
+      else c[row.status] = (c[row.status] || 0) + 1
+    })
+    return c
+  }, [list])
+
+  const rows = (list || []).filter((c) => {
+    if (filter === 'all') return true
+    if (filter === 'expired') return isExpired(c)
+    return c.status === filter && !isExpired(c)
+  })
+
   return (
     <>
       <div className="page-head">
@@ -47,41 +72,62 @@ export default function Codes({ can, toast }) {
           {editable && <button className="btn btn--accent" onClick={() => setOpen(true)}><Icon name="plus" size={15} /> New code</button>}</div>
       </div>
 
-      {!list ? <Loading rows={3} /> : list.length === 0 ? (
-        <Empty title="No access codes yet" icon="key">{editable ? 'Generate one to invite a user to sign in.' : 'Nothing generated yet.'}</Empty>
-      ) : (
-        <div className="stack">
-          {list.map((c) => {
-            const st = STATUS[c.status] || { tone: '', label: c.status }
-            const expired = isExpired(c)
-            return (
-              <div key={c.id} className="card card-pad">
-                <div className="row between">
-                  <div className="row gap8">
-                    <Badge tone={expired ? '' : st.tone} icon="key">{expired ? 'Expired' : st.label}</Badge>
-                    {c.email ? <Badge icon="mail">{c.email}</Badge> : <Badge>Anyone</Badge>}
+      {!list ? <Loading rows={3} /> : (
+        <>
+          <div className="statcards" style={{ marginBottom: 20 }}>
+            <StatCard icon="key" label="Total" value={fmtInt(counts.all)} />
+            <StatCard icon="check" label="Active" value={fmtInt(counts.active)} />
+            <StatCard icon="userCheck" label="Redeemed" value={fmtInt(counts.used)} />
+            <StatCard icon="ban" label="Revoked" value={fmtInt(counts.revoked)} />
+          </div>
+
+          <div className="row gap8 wrap" style={{ marginBottom: 16 }}>
+            {FILTERS.map((f) => (
+              <button key={f.value} className={`chip ${filter === f.value ? 'on' : ''}`} onClick={() => setFilter(f.value)}>
+                {f.label} <b>{fmtInt(counts[f.value] || 0)}</b>
+              </button>
+            ))}
+          </div>
+
+          {rows.length === 0 ? (
+            <Empty title={list.length === 0 ? 'No access codes yet' : 'No codes match'} icon="key">
+              {list.length === 0 ? (editable ? 'Generate one to invite a user to sign in.' : 'Nothing generated yet.') : 'Try a different filter.'}
+            </Empty>
+          ) : (
+            <div className="stack">
+              {rows.map((c) => {
+                const st = STATUS[c.status] || { tone: '', label: c.status }
+                const expired = isExpired(c)
+                return (
+                  <div key={c.id} className="card card-pad">
+                    <div className="row between wrap gap8">
+                      <div className="row gap8">
+                        <Badge tone={expired ? 'warn' : st.tone} icon="key">{expired ? 'Expired' : st.label}</Badge>
+                        {c.email ? <Badge icon="mail">{c.email}</Badge> : <Badge>Anyone</Badge>}
+                      </div>
+                      <div className="row gap8">
+                        <span className="muted mono" style={{ fontSize: 11 }}>{c.created_by} · {timeAgo(c.created_at)}</span>
+                        {editable && c.status === 'active' && (
+                          <button className="iconbtn" title="Revoke" onClick={() => setRevoking(c)}><Icon name="ban" size={14} /></button>
+                        )}
+                      </div>
+                    </div>
+                    {c.label && <h3 className="display" style={{ fontSize: 15, margin: '10px 0 2px' }}>{c.label}</h3>}
+                    <p className="muted" style={{ margin: c.label ? 0 : '10px 0 0', fontSize: 12.5 }}>
+                      {c.status === 'used'
+                        ? `Activated by ${c.used_by_email || 'a user'} · ${timeAgo(c.redeemed_at)}`
+                        : c.status === 'revoked'
+                          ? 'Revoked — no longer valid'
+                          : expired
+                            ? `Expired ${fmtDate(c.expires_at, true)}`
+                            : `Valid until ${fmtDate(c.expires_at, true)}`}
+                    </p>
                   </div>
-                  <div className="row gap8">
-                    <span className="muted mono">{c.created_by} · {timeAgo(c.created_at)}</span>
-                    {editable && c.status === 'active' && (
-                      <button className="iconbtn" title="Revoke" onClick={() => setRevoking(c)}><Icon name="ban" size={14} /></button>
-                    )}
-                  </div>
-                </div>
-                {c.label && <h3>{c.label}</h3>}
-                <p className="muted">
-                  {c.status === 'used'
-                    ? `Activated by ${c.used_by_email || 'a user'} · ${timeAgo(c.redeemed_at)}`
-                    : c.status === 'revoked'
-                      ? 'Revoked — no longer valid'
-                      : expired
-                        ? `Expired ${fmtDate(c.expires_at, true)}`
-                        : `Valid until ${fmtDate(c.expires_at, true)}`}
-                </p>
-              </div>
-            )
-          })}
-        </div>
+                )
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {open && <GenerateModal onClose={() => setOpen(false)} toast={toast} onSaved={(r) => setList(r.codes)} />}
@@ -121,8 +167,8 @@ function GenerateModal({ onClose, toast, onSaved }) {
         footer={<button className="btn btn--accent" onClick={onClose}>Done</button>}>
         <div className="field">
           <label>Share this code</label>
-          <div className="card card-pad row between" style={{ alignItems: 'center' }}>
-            <span className="mono" style={{ fontSize: 20, letterSpacing: '.14em' }}>{code}</span>
+          <div className="row between" style={{ alignItems: 'center', padding: '14px 16px', borderRadius: 'var(--r-lg)', background: 'var(--accent-weak)', border: '1px solid var(--accent-line)' }}>
+            <span className="mono" style={{ fontSize: 20, fontWeight: 700, letterSpacing: '.14em', color: 'var(--accent)' }}>{code}</span>
             <Copyable value={code}>Copy code</Copyable>
           </div>
         </div>

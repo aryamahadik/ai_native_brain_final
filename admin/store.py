@@ -6,6 +6,8 @@ Per-account economics (discount / credits / limit & feature overrides) live in `
 (a JSON column already plumbed through billing.store.set_plan). Global plan-catalog edits live in the
 `plan_overrides` type and merge over the code catalog at runtime.
 """
+import csv
+import io
 import json
 import os
 import time
@@ -547,6 +549,26 @@ def status_counts():
     return counts
 
 
+# ── CSV export ───────────────────────────────────────────────────────────────
+def export_users_csv(*, q=None, status=None, plan=None, role=None, admins_only=False, sort="created_desc"):
+    """Return a CSV string of the filtered users (every matching row, not just one page)."""
+    data = list_users(q=q, status=status, plan=plan, role=role, admins_only=admins_only,
+                      sort=sort, page=1, page_size=LIST_CAP)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "name", "email", "status", "plan", "email_verified", "is_admin",
+                     "admin_role", "workspaces_owned", "memberships", "tags", "created_at",
+                     "last_login_at"])
+    for r in data["rows"]:
+        writer.writerow([
+            r.get("id"), r.get("name"), r.get("email"), r.get("status"), r.get("plan") or "",
+            r.get("email_verified"), r.get("is_admin"), r.get("admin_role") or "",
+            r.get("workspaces_owned"), r.get("memberships"),
+            ";".join(r.get("tags") or []), r.get("created_at") or "", r.get("last_login_at") or "",
+        ])
+    return buf.getvalue()
+
+
 # ── the user 360 ─────────────────────────────────────────────────────────────
 def user_360(user_id):
     u = auth_store.get_user_by_id(user_id)
@@ -684,6 +706,164 @@ def _company_admin_view(company):
         "registered_accounts": len(accounts),
         "verified_accounts": sum(1 for account in accounts if account["email_verified"]),
         "active_seats": len(seat_roles), "members": accounts,
+    }
+
+
+# ── companies (org billing view) ─────────────────────────────────────────────
+def list_companies_admin(*, q=None, page=1, page_size=25, sort="created_desc"):
+    """List every verified company with owner, plan, seat count, and account counts."""
+    companies = auth_store.list_companies()
+    users = db.aq(
+        "SELECT id, email, name, avatar, email_verified, created_at, last_login_at FROM users LIMIT :cap",
+        {"cap": LIST_CAP}) or []
+    users_by_id = {u.get("id"): u for u in users if u.get("id")}
+    subs = _subs_map()
+
+    workspaces = db.aq("SELECT id, owner_id, company_id FROM workspaces LIMIT :cap", {"cap": LIST_CAP}) or []
+    memberships = db.aq("SELECT workspace_id, user_id FROM workspace_members LIMIT :cap", {"cap": LIST_CAP}) or []
+
+    out = []
+    for c in companies:
+        cid = c.get("id")
+        owner_id = c.get("owner_id")
+        domain = c.get("domain")
+        owner = users_by_id.get(owner_id) or {}
+        sub = subs.get(owner_id) or {}
+        plan_key = sub.get("plan")
+
+        # workspaces belonging to this company: owned by the company owner OR carrying company_id.
+        company_ws_ids = {w.get("id") for w in workspaces
+                          if w.get("id") and (w.get("owner_id") == owner_id or w.get("company_id") == cid)}
+        # same-domain registered accounts (the seat-holder pool for this company).
+        domain_users = [u for u in users if sec.email_domain(u.get("email")) == domain] if domain else []
+        registered = len(domain_users)
+        verified = sum(1 for u in domain_users if u.get("email_verified"))
+        # active seats: distinct user_ids in workspace_members across the company's workspaces.
+        seat_ids = set()
+        for m in memberships:
+            if m.get("workspace_id") in company_ws_ids and m.get("user_id"):
+                seat_ids.add(m["user_id"])
+
+        out.append({
+            "id": cid, "domain": domain,
+            "display_name": auth_store.company_display_name(c),
+            "owner_id": owner_id,
+            "owner_name": owner.get("name") or (owner.get("email") or "").split("@")[0],
+            "owner_email": owner.get("email"),
+            "owner_avatar": owner.get("avatar"),
+            "plan": plan_key,
+            "plan_status": sub.get("status"),
+            "registered_accounts": registered,
+            "verified_accounts": verified,
+            "active_seats": len(seat_ids),
+            "workspaces": len(company_ws_ids),
+            "created_at": c.get("created_at"),
+        })
+
+    term = (q or "").strip().lower()
+    if term:
+        out = [r for r in out if term in (r["domain"] or "").lower()
+               or term in (r["display_name"] or "").lower()
+               or term in (r["owner_name"] or "").lower()
+               or term in (r["owner_email"] or "").lower()]
+
+    if sort == "seats_desc":
+        out.sort(key=lambda r: r.get("active_seats") or 0, reverse=True)
+    elif sort == "name_asc":
+        out.sort(key=lambda r: (r.get("display_name") or "").lower())
+    elif sort == "created_asc":
+        out.sort(key=lambda r: r.get("created_at") or "")
+    else:
+        out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+
+    total = len(out)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 25), 200))
+    start = (page - 1) * page_size
+    return {
+        "rows": out[start:start + page_size], "total": total, "page": page,
+        "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size),
+        "has_more": start + page_size < total,
+    }
+
+
+def company_360(company_id):
+    """Full admin view of one company. Return None if the company row is missing."""
+    company = auth_store.get_company_by_id(company_id)
+    if not company:
+        return None
+    view = _company_admin_view(company)
+    if not view:
+        return None
+
+    # Members need live status (not fetched by _company_admin_view's leaner select), so pull a
+    # richer users map here.
+    users = db.aq(
+        "SELECT id, email, name, avatar, email_verified, created_at, last_login_at, status, "
+        "suspended_until FROM users LIMIT :cap", {"cap": LIST_CAP}) or []
+    users_by_id = {u.get("id"): u for u in users if u.get("id")}
+    subs = _subs_map()
+
+    owner_id = company.get("owner_id")
+    owner = users_by_id.get(owner_id) or {}
+    owner_sub = subs.get(owner_id) or {}
+    plan_key = owner_sub.get("plan")
+    plan = effective_plan(plan_key) if plan_key else None
+    ov = _parse_overrides(owner_sub)
+    discount = ov.get("discount") or None
+
+    from . import metrics as admin_metrics  # lazy: metrics imports store, avoid a circular import
+    fee = float((plan or {}).get("platform_fee") or 0) if plan else 0.0
+    mrr = admin_metrics._discounted_fee(fee, discount)
+
+    members = []
+    for m in (view.get("members") or []):
+        u = users_by_id.get(m.get("id")) or {}
+        msub = subs.get(m.get("id")) or {}
+        members.append({
+            **m,
+            "status": effective_status(u) if u else None,
+            "last_login_at": u.get("last_login_at"),
+            "avatar": u.get("avatar"),
+            "plan": msub.get("plan"),
+        })
+
+    ws_rows = db.aq(
+        "SELECT id, name, slug, owner_id, company_id, created_at FROM workspaces "
+        "WHERE company_id=:cid OR owner_id=:owner LIMIT :cap",
+        {"cid": company_id, "owner": owner_id, "cap": LIST_CAP}) or []
+    mem_counts = {}
+    for r in db.aq("SELECT workspace_id, count(*) as c FROM workspace_members GROUP BY workspace_id") or []:
+        if r.get("workspace_id"):
+            mem_counts[r["workspace_id"]] = int(r.get("c") or 0)
+    workspaces = [{
+        "id": w.get("id"), "name": w.get("name"), "slug": w.get("slug"),
+        "members": mem_counts.get(w.get("id"), 0), "created_at": w.get("created_at"),
+    } for w in ws_rows]
+
+    return {
+        "company": {"id": company.get("id"), "domain": company.get("domain"),
+                    "display_name": auth_store.company_display_name(company),
+                    "owner_id": owner_id, "created_at": company.get("created_at")},
+        "owner": {"id": owner_id, "name": owner.get("name") or (owner.get("email") or "").split("@")[0],
+                  "email": owner.get("email"), "avatar": owner.get("avatar"),
+                  "email_verified": bool(owner.get("email_verified")),
+                  "status": effective_status(owner) if owner else None},
+        "billing": {
+            "plan": plan_key, "plan_name": (plan or {}).get("name") if plan else None,
+            "plan_status": owner_sub.get("status"),
+            "mrr": round(mrr, 2),
+            "discount": discount,
+            "credits_cents": credit_balance(owner_id),
+        },
+        "workspaces": workspaces,
+        "stats": {
+            "registered_accounts": view.get("registered_accounts") or 0,
+            "verified_accounts": view.get("verified_accounts") or 0,
+            "active_seats": view.get("active_seats") or 0,
+            "workspaces_count": len(workspaces),
+        },
+        "members": members,
     }
 
 

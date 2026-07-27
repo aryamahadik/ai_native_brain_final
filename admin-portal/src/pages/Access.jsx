@@ -1,67 +1,104 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
-import { timeAgo, initials } from '../lib/format.js'
-import { Badge, Loading, Empty } from '../ui/bits.jsx'
+import { timeAgo, initials, fmtInt } from '../lib/format.js'
+import { Badge, Loading, Empty, StatCard } from '../ui/bits.jsx'
 
 export default function Access({ toast }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('staff')
+  const [q, setQ] = useState('')
   useEffect(() => { api.admins().then(setData).catch((e) => toast.error(e)) }, [])
   if (!data) return <Loading rows={4} />
 
   const roleMeta = (k) => data.roles.find((r) => r.key === k) || { label: k, color: 'var(--ink-3)' }
   const groups = [...new Set(data.permission_catalog.map((p) => p.group))]
+  const rolePermCount = (r) => r.key === 'super_admin' ? data.permission_catalog.length : (data.role_matrix[r.key] || []).length
+
+  const activeCount = data.admins.filter((a) => a.status === 'active').length
+  const term = q.trim().toLowerCase()
+  const staff = term
+    ? data.admins.filter((a) => (a.name || '').toLowerCase().includes(term) || (a.email || '').toLowerCase().includes(term))
+    : data.admins
 
   return (
     <>
       <div className="page-head">
         <span className="eyebrow">Governance</span>
-        <div className="page-head-row"><div className="grow"><h1>Admins & roles</h1>
+        <div className="page-head-row"><div className="grow"><h1>Admins &amp; roles</h1>
           <p>Who can access this back-office, and what each role can do. Grant admin access from a user’s profile.</p></div></div>
       </div>
 
-      <div className="tabs" >
+      <div className="statcards" style={{ marginBottom: 20 }}>
+        <StatCard icon="shield" label="Staff" value={fmtInt(data.admins.length)} />
+        <StatCard icon="userCheck" label="Active" value={fmtInt(activeCount)} />
+        <StatCard icon="layers" label="Roles" value={fmtInt(data.roles.length)} />
+        <StatCard icon="key" label="Permissions" value={fmtInt(data.permission_catalog.length)} />
+      </div>
+
+      <div className="tabs">
         <button className={`tab ${tab === 'staff' ? 'on' : ''}`} onClick={() => setTab('staff')}>Staff ({data.admins.length})</button>
-        <button className={`tab ${tab === 'matrix' ? 'on' : ''}`} onClick={() => setTab('matrix')}>Roles & permissions</button>
+        <button className={`tab ${tab === 'matrix' ? 'on' : ''}`} onClick={() => setTab('matrix')}>Roles &amp; permissions</button>
       </div>
 
       {tab === 'staff' ? (
         <div className="tablewrap">
-          {data.admins.length === 0 ? <Empty title="No admins" icon="shield" /> : (
-            <table className="tbl">
-              <thead><tr><th>Admin</th><th>Role</th><th>Last active</th><th>Status</th></tr></thead>
-              <tbody>
-                {data.admins.map((a) => {
-                  const rm = roleMeta(a.admin_role)
-                  return (
-                    <tr key={a.id} >
-                      <td><div className="cell-id"><div className="av">{initials(a.name, a.email)}</div>
-                        <div className="who"><b>{a.name}</b><span>{a.email}</span></div></div></td>
-                      <td><span className="badge" >
-                        <Icon name="shield" size={11} />{rm.label}</span></td>
-                      <td className="muted" >{a.last_login_at ? timeAgo(a.last_login_at) : 'Never'}</td>
-                      <td><Badge tone={a.status === 'active' ? 'ok' : 'warn'}>{a.status}</Badge></td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+          <div className="tbar">
+            <div className="searchbox grow">
+              <Icon name="search" size={15} />
+              <input className="input" placeholder="Search by name or email…" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+          </div>
+          {staff.length === 0 ? (
+            <Empty title={term ? 'No admins match' : 'No admins'} icon="shield">
+              {term ? 'Try a different search.' : 'Grant admin access from a user’s profile.'}
+            </Empty>
+          ) : (
+            <div className="tablescroll">
+              <table className="tbl">
+                <thead><tr><th>Admin</th><th>Role</th><th>Last active</th><th>Status</th></tr></thead>
+                <tbody>
+                  {staff.map((a) => {
+                    const rm = roleMeta(a.admin_role)
+                    return (
+                      <tr key={a.id}>
+                        <td><div className="cell-id"><div className="av">{initials(a.name, a.email)}</div>
+                          <div className="who"><b>{a.name}</b><span>{a.email}</span></div></div></td>
+                        <td>
+                          <span className="badge" style={{ color: rm.color, borderColor: rm.color, background: `color-mix(in srgb, ${rm.color} 14%, transparent)` }}>
+                            <Icon name="shield" size={11} />{rm.label}
+                          </span>
+                        </td>
+                        <td className="muted">{a.last_login_at ? timeAgo(a.last_login_at) : 'Never'}</td>
+                        <td><Badge tone={a.status === 'active' ? 'ok' : 'warn'}>{a.status}</Badge></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       ) : (
         <>
-          <div className="row gap8 wrap" >
+          <div className="alert alert--accent" style={{ marginBottom: 16 }}>
+            <Icon name="info" className="a-ico" />
+            <div>This is the platform’s built-in reference matrix — role permissions are fixed in code and can’t be overridden here. Change a person’s role from their profile.</div>
+          </div>
+
+          <div className="row gap8 wrap" style={{ marginBottom: 16 }}>
             {data.roles.map((r) => (
-              <div key={r.key} className="card card-pad" >
-                <span className="badge" >{r.label}</span>
-                <div className="muted" >{r.desc}</div>
+              <div key={r.key} className="card card-pad" style={{ minWidth: 180, flex: '1 1 180px' }}>
+                <span className="badge" style={{ color: r.color, borderColor: r.color, background: `color-mix(in srgb, ${r.color} 14%, transparent)` }}>{r.label}</span>
+                <div className="muted" style={{ marginTop: 9, fontSize: 12, lineHeight: 1.5 }}>{r.desc}</div>
+                <div className="muted" style={{ marginTop: 8, fontSize: 11 }}>{rolePermCount(r)} of {data.permission_catalog.length} permissions</div>
               </div>
             ))}
           </div>
-          <div >
+
+          <div className="tablescroll">
             <table className="matrix">
-              <thead><tr><th>Permission</th>{data.roles.map((r) => <th key={r.key} >{r.label}</th>)}</tr></thead>
+              <thead><tr><th>Permission</th>{data.roles.map((r) => <th key={r.key}>{r.label}</th>)}</tr></thead>
               <tbody>
                 {groups.map((g) => (
                   <React.Fragment key={g}>

@@ -3,7 +3,9 @@ import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
 import { fmtInt, fmtDate, timeAgo, initials } from '../lib/format.js'
 import { Select } from '../ui/Select.jsx'
-import { StatusBadge, PlanBadge, Badge, Loading, Empty, Pager } from '../ui/bits.jsx'
+import { Modal } from '../ui/Modal.jsx'
+import { ConfirmModal } from '../ui/Confirm.jsx'
+import { StatusBadge, PlanBadge, Checkbox, Spinner, Loading, Empty, Pager } from '../ui/bits.jsx'
 import UserDrawer from './UserDrawer.jsx'
 
 const STATUS_OPTS = [
@@ -32,6 +34,12 @@ export default function Users({ can, toast }) {
   const [openId, setOpenId] = useState(null)
   const debounce = useRef(null)
 
+  // ── bulk select ──
+  const [selected, setSelected] = useState(() => new Set())
+  const [bulkBusy, setBulkBusy] = useState('')
+  const [tagModal, setTagModal] = useState(null)     // { mode: 'add' | 'remove' }
+  const [confirmBan, setConfirmBan] = useState(false)
+
   const planOpts = useMemo(() => ([
     { value: 'all', label: 'All plans' },
     { value: 'none', label: 'No plan' },
@@ -53,8 +61,41 @@ export default function Users({ can, toast }) {
   }, [fetchUsers])
 
   useEffect(() => { setPage(1) }, [q, status, plan, sort, adminsOnly])
+  // the visible row set just changed — a stale selection would silently act on the wrong accounts
+  useEffect(() => { setSelected(new Set()) }, [q, status, plan, sort, adminsOnly, page])
 
   const counts = data?.status_counts || {}
+  const rows = data?.rows || []
+  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id))
+  const someSelected = !allSelected && rows.some((r) => selected.has(r.id))
+
+  const toggleAll = (checked) => setSelected(checked ? new Set(rows.map((r) => r.id)) : new Set())
+  const toggleOne = (id, checked) => setSelected((prev) => {
+    const next = new Set(prev)
+    if (checked) next.add(id); else next.delete(id)
+    return next
+  })
+  const clearSelection = () => setSelected(new Set())
+
+  // shared by every bulk action — throws on failure so a modal-driven action (ban / tag) can stay
+  // open and show the error, while a direct-click action (activate / suspend / verify) catches it.
+  const runBulk = async (action, extra = {}) => {
+    const r = await api.bulkUsers({ user_ids: Array.from(selected), action, ...extra })
+    const skipped = r.skipped?.length || 0
+    toast.ok(`${fmtInt(r.updated)} account${r.updated === 1 ? '' : 's'} updated${skipped ? `, ${fmtInt(skipped)} skipped` : ''}`)
+    clearSelection()
+    fetchUsers()
+    return r
+  }
+  const clickBulk = async (action) => {
+    setBulkBusy(action)
+    try { await runBulk(action) } catch (e) { toast.error(e) } finally { setBulkBusy('') }
+  }
+
+  const doExport = async () => {
+    try { await api.exportUsers({ q, status, plan, sort, admins_only: adminsOnly ? 1 : '' }) }
+    catch (e) { toast.error(e) }
+  }
 
   return (
     <>
@@ -62,24 +103,23 @@ export default function Users({ can, toast }) {
         <span className="eyebrow">Accounts</span>
         <div className="page-head-row">
           <div className="grow"><h1>Users</h1><p>Every account on the platform. Search, filter, and open any user to manage their plan, limits, status, and more.</p></div>
+          {can('export_data') && (
+            <button className="btn btn--sm" onClick={doExport}><Icon name="download" size={14} /> Export CSV</button>
+          )}
         </div>
       </div>
 
       {/* status filter chips */}
-      <div className="row gap8 wrap" >
+      <div className="row gap8 wrap">
         {STATUS_OPTS.map((s) => (
-          <button key={s.value} className={`chip ${status === s.value ? 'on' : ''}`}
-            onClick={() => setStatus(s.value)}
-            >
-            {s.dot && <span  />}
+          <button key={s.value} className={`chip ${status === s.value ? 'on' : ''}`} onClick={() => setStatus(s.value)}>
+            {s.dot && <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', background: s.dot, display: 'inline-block' }} />}
             {s.label}
-            {s.value !== 'all' && <b >{fmtInt(counts[s.value] || 0)}</b>}
-            {s.value === 'all' && <b>{fmtInt(counts.all || 0)}</b>}
+            <b>{fmtInt(s.value === 'all' ? (counts.all || 0) : (counts[s.value] || 0))}</b>
           </button>
         ))}
-        <button className={`chip ${adminsOnly ? 'on' : ''}`} onClick={() => setAdminsOnly((v) => !v)}
-          >
-          <Icon name="shield" size={12} /> Admins {fmtInt(counts.admins || 0)}
+        <button className={`chip ${adminsOnly ? 'on' : ''}`} onClick={() => setAdminsOnly((v) => !v)}>
+          <Icon name="shield" size={12} /> Admins <b>{fmtInt(counts.admins || 0)}</b>
         </button>
       </div>
 
@@ -89,54 +129,105 @@ export default function Users({ can, toast }) {
             <Icon name="search" size={15} />
             <input className="input" placeholder="Search by name, email, or user ID…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <div ><Select value={plan} onChange={setPlan} options={planOpts} size="sm" /></div>
-          <div ><Select value={sort} onChange={setSort} options={SORT_OPTS} size="sm" /></div>
+          <Select value={plan} onChange={setPlan} options={planOpts} size="sm" />
+          <Select value={sort} onChange={setSort} options={SORT_OPTS} size="sm" />
         </div>
 
-        {loading && !data ? <Loading /> : !data?.rows?.length ? (
+        {selected.size > 0 && (
+          <div className="bulkbar">
+            <span className="bb-count">{fmtInt(selected.size)} selected</span>
+            <button className="btn btn--sm btn--ghost" onClick={clearSelection}>Clear</button>
+            <span className="grow" />
+            {can('suspend_users') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={() => clickBulk('activate')}>
+                {bulkBusy === 'activate' ? <Spinner size={14} /> : <Icon name="play" size={14} />} Activate
+              </button>
+            )}
+            {can('suspend_users') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={() => clickBulk('suspend')}>
+                {bulkBusy === 'suspend' ? <Spinner size={14} /> : <Icon name="pause" size={14} />} Suspend
+              </button>
+            )}
+            {can('suspend_users') && (
+              <button className="btn btn--sm btn--danger" disabled={!!bulkBusy} onClick={() => setConfirmBan(true)}>
+                <Icon name="ban" size={14} /> Ban
+              </button>
+            )}
+            {can('edit_users') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={() => clickBulk('verify_email')}>
+                {bulkBusy === 'verify_email' ? <Spinner size={14} /> : <Icon name="check" size={14} />} Verify email
+              </button>
+            )}
+            {can('edit_users') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={() => setTagModal({ mode: 'add' })}>
+                <Icon name="tag" size={14} /> Add tag
+              </button>
+            )}
+            {can('edit_users') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={() => setTagModal({ mode: 'remove' })}>
+                <Icon name="tag" size={14} /> Remove tag
+              </button>
+            )}
+            {can('export_data') && (
+              <button className="btn btn--sm" disabled={!!bulkBusy} onClick={doExport}>
+                <Icon name="download" size={14} /> Export
+              </button>
+            )}
+          </div>
+        )}
+
+        {loading && !data ? <Loading /> : !rows.length ? (
           <Empty title="No users match" icon="users">Try clearing filters or a different search.</Empty>
         ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>User</th><th>Status</th><th>Plan</th><th>Workspaces</th>
-                <th>Joined</th><th>Last active</th><th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((u) => (
-                <tr key={u.id} onClick={() => setOpenId(u.id)}>
-                  <td>
-                    <div className="cell-id">
-                      <div className="av">{initials(u.name, u.email)}</div>
-                      <div className="who">
-                        <b className="row gap6">{u.name}
-                          {u.is_admin && <Icon name="shield" size={12}  title="Admin" />}
-                        </b>
-                        <span>{u.email}{!u.email_verified && ' · unverified'}</span>
-                      </div>
-                    </div>
-                  </td>
-                  <td><StatusBadge status={u.status} /></td>
-                  <td>
-                    <span className="row gap6"><PlanBadge plan={u.plan} />
-                      {u.has_discount && <Icon name="gift" size={13}  title="Has discount" />}
-                      {u.has_overrides && <Icon name="gauge" size={13}  title="Limit/feature overrides" />}
-                    </span>
-                  </td>
-                  <td className="num">{fmtInt(u.workspaces_owned)}</td>
-                  <td className="muted" >{fmtDate(u.created_at)}</td>
-                  <td className="muted" >{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
-                  <td className="right"><Icon name="chevRight" size={15}  /></td>
+          <div className="tablescroll">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th className="tcheck">
+                    <Checkbox checked={allSelected} indeterminate={someSelected} onChange={toggleAll} aria-label="Select all on this page" />
+                  </th>
+                  <th>User</th><th>Status</th><th>Plan</th><th>Workspaces</th>
+                  <th>Joined</th><th>Last active</th><th></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((u) => (
+                  <tr key={u.id} className={`clickable ${selected.has(u.id) ? 'sel' : ''}`} onClick={() => setOpenId(u.id)}>
+                    <td className="tcheck">
+                      <Checkbox checked={selected.has(u.id)} onChange={(v) => toggleOne(u.id, v)} aria-label={`Select ${u.name || u.email}`} />
+                    </td>
+                    <td>
+                      <div className="cell-id">
+                        <div className="av">{initials(u.name, u.email)}</div>
+                        <div className="who">
+                          <b className="row gap6">{u.name}
+                            {u.is_admin && <Icon name="shield" size={12} title="Admin" />}
+                          </b>
+                          <span>{u.email}{!u.email_verified && ' · unverified'}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td><StatusBadge status={u.status} /></td>
+                    <td>
+                      <span className="row gap6"><PlanBadge plan={u.plan} />
+                        {u.has_discount && <Icon name="gift" size={13} title="Has discount" />}
+                        {u.has_overrides && <Icon name="gauge" size={13} title="Limit/feature overrides" />}
+                      </span>
+                    </td>
+                    <td className="num">{fmtInt(u.workspaces_owned)}</td>
+                    <td className="muted">{fmtDate(u.created_at)}</td>
+                    <td className="muted">{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
+                    <td className="right"><Icon name="chevRight" size={15} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {data && (
           <div className="tfoot">
-            <span className="grow muted" >
+            <span className="grow muted">
               {fmtInt(data.total)} user{data.total === 1 ? '' : 's'}{loading && ' · loading…'}
             </span>
             <Pager page={data.page} totalPages={data.total_pages} onPage={setPage} />
@@ -144,10 +235,56 @@ export default function Users({ can, toast }) {
         )}
       </div>
 
+      {tagModal && (
+        <BulkTagModal mode={tagModal.mode} count={selected.size} toast={toast}
+          onClose={() => setTagModal(null)}
+          onSubmit={(value) => runBulk(tagModal.mode === 'add' ? 'add_tag' : 'remove_tag', { value })} />
+      )}
+
+      {confirmBan && (
+        <ConfirmModal danger title="Ban accounts" confirmLabel={`Ban ${selected.size} account${selected.size === 1 ? '' : 's'}`}
+          requireReason="required" onClose={() => setConfirmBan(false)}
+          message={`This immediately blocks sign-in and revokes every active session for ${selected.size} account${selected.size === 1 ? '' : 's'}. It can be reversed later by reactivating.`}
+          onConfirm={async (reason) => {
+            try { await runBulk('ban', { reason }); setConfirmBan(false) }
+            catch (e) { toast.error(e); throw e }
+          }} />
+      )}
+
       {openId && (
         <UserDrawer id={openId} can={can} toast={toast}
           onClose={() => setOpenId(null)} onChanged={fetchUsers} />
       )}
     </>
+  )
+}
+
+function BulkTagModal({ mode, count, toast, onClose, onSubmit }) {
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    const v = value.trim()
+    if (!v || busy) return
+    setBusy(true)
+    try { await onSubmit(v); onClose() }
+    catch (e) { toast.error(e) }
+    finally { setBusy(false) }
+  }
+  return (
+    <Modal title={mode === 'add' ? 'Add tag' : 'Remove tag'}
+      sub={`Applies to ${count} selected account${count === 1 ? '' : 's'}.`}
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn btn--accent" onClick={go} disabled={busy || !value.trim()}>
+          {busy ? <Spinner /> : null}{mode === 'add' ? 'Add tag' : 'Remove tag'}
+        </button>
+      </>}>
+      <div className="field">
+        <label>Tag</label>
+        <input className="input" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
+          placeholder="e.g. vip, fraud-hold" onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
+      </div>
+    </Modal>
   )
 }
