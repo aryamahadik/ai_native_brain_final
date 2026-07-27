@@ -2724,14 +2724,45 @@ def register_all(ctx):
                 _web = probe.web_signals(ctx.store, ctx.kg, ctx.query, query_vec=_query_vec(ctx))
                 _wids = [s["node_id"] for s in (_web.get("signals") or []) if s.get("node_id")]
                 _wids += list(getattr(ctx, "web_signal_ids", None) or [])
+                # RELEVANCE-GATED, exactly like `external_scan` above — and this gate is
+                # load-bearing, not defensive. `_node_ids` is the ONLY channel by which a scraped
+                # signal reaches the initiative's clustering substrate, so an ungated union injects
+                # whatever the LAST crawl happened to collect into an unrelated ticket. Measured on
+                # the live KG: a WHOOP wrist-sensor crawl against "why are checkouts dropping" —
+                # `external_scan` correctly answered `skipped=off_topic`, and this block then
+                # overrode it with `present=True` and the raw ids. It was harmless only while the
+                # scan was silently returning nothing (the `_LazyMap` bug in probe.web_signals);
+                # fixing that scan is what made this hole reachable, so it is closed in the same
+                # change. Row-level, so a MIXED crawl still contributes exactly its on-topic rows.
+                if _wids and not _ext_all:
+                    try:
+                        _keep = {str(r.get("signal_id") or r.get("node_id"))
+                                 for r in _ext_mod.relevant_rows(
+                                     _ext_mod._fetch_rows(_sid), ctx.query,
+                                     [t for t in _focus if t])}
+                        _dropped = [w for w in _wids if w not in _keep]
+                        _wids = [w for w in _wids if w in _keep]
+                        if _dropped:
+                            print(f"[agentic] kernel web scan dropped {len(_dropped)} off-topic "
+                                  f"scraped row(s) for this query", flush=True)
+                    except Exception as _re:                      # noqa: BLE001
+                        # FAIL CLOSED. An unusable gate must not become an open door into the
+                        # initiative's evidence — the whole point of the check.
+                        print(f"[agentic] web-signal relevance gate unavailable "
+                              f"({type(_re).__name__}) — admitting nothing", flush=True)
+                        _wids = []
                 if _wids:
                     _prev = list((_ext or {}).get("_node_ids") or [])
                     _ext = dict(_ext or {})
                     _ext["_node_ids"] = sorted(set(_prev) | set(_wids))
                     _ext.setdefault("present", True)
-                    _ext["total"] = max(int(_ext.get("total") or 0), int(_web.get("total") or 0))
+                    # `total` describes what was ADMITTED, not what the crawl happens to hold — it
+                    # is rendered to the PM and fed to R10, so the corpus size would overstate the
+                    # evidence actually in play.
+                    _ext["total"] = max(int(_ext.get("total") or 0), len(_ext["_node_ids"]))
                     _ext["kernel_web_scan"] = {"returned": _web.get("returned"),
-                                               "total": _web.get("total"),
+                                               "corpus_total": _web.get("total"),
+                                               "admitted": len(_wids),
                                                "ranked_by": _web.get("ranked_by")}
             except Exception as _we:                              # noqa: BLE001
                 print(f"[agentic] kernel web-signal scan skipped: {type(_we).__name__}: {_we}",

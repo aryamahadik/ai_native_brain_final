@@ -77,6 +77,10 @@ COVERAGE_PROBE_SEEDS = int(os.environ.get("AGENTIC_COVERAGE_PROBE_SEEDS", "40"))
 SCHEMA_MAX_PAIRS   = int(os.environ.get("AGENTIC_SCHEMA_MAX_PAIRS", "24"))
 SCHEMA_MAX_KEYS    = int(os.environ.get("AGENTIC_SCHEMA_MAX_KEYS", "40"))
 WEB_SIGNALS_TOP_K  = int(os.environ.get("AGENTIC_WEB_SIGNALS_TOP_K", "60"))   # rendered per call
+# Bound on the scraped POPULATION read per call. A crawl can be large and every id is unioned into
+# the initiative's clustering substrate, so this is capped and the cap is DECLARED in the receipt
+# (`population_capped`) rather than silently truncating — the contract every receipt here carries.
+WEB_SIGNALS_MAX_POP = int(os.environ.get("AGENTIC_WEB_SIGNALS_MAX_POP", "4000"))
 
 _STOP = {
     "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "of", "to", "in", "on",
@@ -504,14 +508,37 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
     terms = query_terms(query, limit=6)
     out = {"present": False, "total": 0, "returned": 0, "signals": [], "domains": [],
            "terms": terms, "scrape_id": scrape_id or "", "ranked_by": "none"}
-    # Pull the scraped population straight from the loaded graph — no extra DB round trip, and it
-    # is the SAME population the rest of the run reasons over (a separate query could disagree).
+    # THE POPULATION COMES FROM THE DB, NOT FROM `kg.signals`.
+    #
+    # `kg.signals` is a `_LazyMap` — a DEMAND-loaded dict whose `.items()` yields only the ids some
+    # earlier step happened to hydrate. Iterating it as though it were the corpus therefore found
+    # ZERO scraped rows on every real run (measured: total=0 while the graph held 7 web_scrape
+    # signal nodes and `external_scan` independently found 8). Nothing raised: the function
+    # returned its honest-looking "no web_scrape signals in this workspace" note, so the tool
+    # looked like it was reporting an empty corpus rather than failing to read a full one, and
+    # `kernel_web_scan` was never set. `LazyKG.signals_for_integration` builds its index the same
+    # way and is inert for the same reason — do not switch to it.
+    #
+    # One bounded, workspace-scoped query for the id list, then hydrate through the lazy map (which
+    # is exactly what it is for). Same population the rest of the run reasons over, because it is
+    # the same `kg_nodes` table the graph is loaded from.
     rows = []
     try:
-        for nid, n in (getattr(kg, "signals", None) or {}).items():
-            if str((n or {}).get("integration") or "") != "web_scrape":
-                continue
-            rows.append((str(nid), n))
+        from brain.arcade import query_on as _q
+        db = getattr(store, "db", None) or os.environ.get("BRAIN_DB") or "atmos_kg"
+        got = _q(db, "SELECT node_id FROM kg_nodes WHERE node_type='signal' "
+                     f"AND integration='web_scrape' ORDER BY node_id LIMIT {int(WEB_SIGNALS_MAX_POP)}") or []
+        ids = [str(r.get("node_id")) for r in got if r.get("node_id")]
+        out["population_capped"] = len(ids) >= int(WEB_SIGNALS_MAX_POP)
+        for nid in ids:
+            n = None
+            try:
+                n = kg.signals.get(nid)          # lazy map: loads this one row on demand
+            except Exception:                                         # noqa: BLE001
+                n = None
+            # A node with no hydrated text still counts as part of the corpus and can still be
+            # returned by id — the ids are the only thing the finish kernel actually needs.
+            rows.append((nid, n or {}))
     except Exception as e:                                            # noqa: BLE001
         return {**out, "error": f"{type(e).__name__}: {e}"}
     out["total"] = len(rows)
