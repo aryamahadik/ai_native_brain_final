@@ -6463,7 +6463,11 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
 # any work at all.
 # The sweep must tick at least as often as the FASTEST cadence it has to honour, or a 10s cadence
 # silently becomes a 30s one. Floored at 5s so the loop itself is never the bottleneck.
-_MEASURE_POLL_SEC = max(5, int(os.environ.get("MEASURE_POLL_SEC", "10")))
+# Back to 30s by default. Dropping it to 10 tripled how often EVERY workspace is swept, and a due
+# initiative spawns a recompute subprocess — on a real deployment that is a lot of background work
+# for a cadence almost nobody uses. A sub-minute cadence still needs a faster tick, so set
+# MEASURE_POLL_SEC explicitly when you actually want 10s/30s readings.
+_MEASURE_POLL_SEC = max(5, int(os.environ.get("MEASURE_POLL_SEC", "30")))
 # A reading recomputes the locked recipe over the KG — MEASURED ~20s end to end. A cadence faster
 # than that would queue readings behind each other and, worse, append several snapshots for the
 # same instant. This set is the guard: an initiative already mid-reading is SKIPPED, not queued, so

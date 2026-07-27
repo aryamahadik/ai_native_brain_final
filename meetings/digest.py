@@ -41,7 +41,9 @@ from datetime import datetime, timezone
 # is available for a busy platform but anything under an hour is per-event territory, not digest.
 DIGEST_EVERY_SEC = max(3600, int(os.environ.get("DIGEST_EVERY_SEC", str(24 * 3600))))
 DIGEST_MIN_ITEMS = max(2, int(os.environ.get("DIGEST_MIN_ITEMS", "3")))
-DIGEST_ENABLED = os.environ.get("DIGEST_ENABLED", "1") not in ("0", "false", "False", "")
+# OFF by default: this is new, it sweeps every workspace and every member, and it has not run
+# on a real deployment yet. Turn it on deliberately with DIGEST_ENABLED=1.
+DIGEST_ENABLED = os.environ.get("DIGEST_ENABLED", "0") not in ("0", "false", "False", "")
 DIGEST_TICK_SEC = max(300, int(os.environ.get("DIGEST_TICK_SEC", "900")))
 MAX_WORKSPACES = 2000
 

@@ -2256,7 +2256,14 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
     timer = setTimeout(tick, 4000);
     // An ATTACH elsewhere in the app refreshes this page at once instead of waiting for the tick —
     // the same channel the tag pickers listen on.
-    const off = onInitiativesChanged(() => { if (live) tick(); });
+    // CLEAR THE PENDING TIMER FIRST. Calling tick() straight from the event started a SECOND
+    // polling chain while the first was still scheduled, and each further event added another —
+    // the chains multiply and the page ends up refetching a 240KB payload many times a second.
+    const off = onInitiativesChanged(() => {
+      if (!live) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      tick();
+    });
     return () => { live = false; off(); if (timer) clearTimeout(timer); };
     // `onInitiativeUpdated` is deliberately NOT a dep: it is re-created by the parent on most
     // renders, and including it tore down and restarted the timer constantly (so the poll rarely
