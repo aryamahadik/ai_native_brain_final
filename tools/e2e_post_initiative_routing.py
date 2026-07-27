@@ -178,6 +178,48 @@ def main():
               all(p.get("post_kind") == "statement"
                   for p in (h1.get("post_evidence_for") or []) + (h1.get("post_evidence_neutral") or [])))
 
+        print("\n-- the review queue: land automatically, become work by review --")
+        row = store.get_initiative(iid, target=DB, detail=True)
+        cards2, _f2 = S._current_solution_cards(row)
+        S._attach_solution_hyp_fit(cards2, row)
+        reviews = S._post_creation_solution_reviews(cards2, row)
+        allrev = [r for v in (reviews.get("by_solution") or {}).values() for r in v] \
+            + (reviews.get("unassigned") or [])
+        ids = {r.get("signal_id") for r in allrev}
+        check("an ALIGNED proposal still offers a review card",
+              bool(allrev), f"{len(allrev)} review row(s)")
+        check("an UNRELATED proposal is reviewable too (was skipped entirely)",
+              f5 in ids, str(sorted(ids)))
+        check("every review row carries its relatedness",
+              all(r.get("relatedness") in ("related", "unrelated") for r in allrev))
+        check("worth uses the shared 0-1 band, not a private 0-10 scale",
+              all(r.get("worth") in ("green", "yellow", "grey", "red") for r in allrev)
+              and all(0.0 <= float(r.get("worth_score") or 0) <= 1.0 for r in allrev),
+              str([(r.get("worth"), r.get("worth_score")) for r in allrev]))
+        check("attached proposals are marked pending, not accepted",
+              all(a.get("review_status") == "pending"
+                  for c in (row.get("solutions_src") or [])
+                  for a in (c.get("attachments") or [])
+                  if a.get("provenance") == "post_initiative"))
+        # An ACCEPTED attachment must leave the queue — that is what "reviewed" means.
+        for c in (row.get("solutions_src") or []):
+            for a in (c.get("attachments") or []):
+                if a.get("provenance") == "post_initiative":
+                    a["review_status"] = "accepted"
+        S._arcade_command if False else None
+        store.set_solutions_src(iid, row.get("solutions_src") or [], target=DB)
+        row3 = store.get_initiative(iid, target=DB, detail=True)
+        cards3, _f3 = S._current_solution_cards(row3)
+        rev3 = S._post_creation_solution_reviews(cards3, row3)
+        all3 = [r for v in (rev3.get("by_solution") or {}).values() for r in v] + (rev3.get("unassigned") or [])
+        check("an ACCEPTED proposal leaves the review queue",
+              len(all3) < len(allrev), f"{len(allrev)} -> {len(all3)}")
+
+        print("\n-- worth bands --")
+        check("_worth_band spans all four bands",
+              [S._worth_band(v) for v in (0.9, 0.5, 0.35, 0.1)] == ["green", "yellow", "grey", "red"],
+              str([S._worth_band(v) for v in (0.9, 0.5, 0.35, 0.1)]))
+
         print("\n-- the cluster list is no longer capped for routing --")
         src = __import__("inspect").getsource(files._signal_cluster)
         check("`signals` ships the full set", '"signals": sigs,' in src)

@@ -434,6 +434,12 @@ function chainMath(sol, hyps = []) {
   };
 }
 
+/* ACCEPT IS NOT GATED ON `is_current`.
+   It used to be `canAccept={!!sol.is_current}`, so a proposal sitting on any solution other than
+   the currently-selected one rendered an Accept button that was permanently disabled, with no
+   explanation. The ticket accumulated a valid proposal and then offered a control you could not
+   press. Whether a proposal becomes work is a permission question (canEdit), not a question of
+   which card happens to be selected. */
 function SolBlockRow({ sol, index, pendingSignals, reviewOpen, onToggleReview, onOpenDetail, onAccept, onReject, acceptBusySig, attBusy, canAccept, hyps, alignOpen, onToggleAlign, alignFilter, onSetAlignFilter, anchoredId, canEdit = true, onHypClick, picked = false, onTogglePick }) {
   const effort = deriveEffort(sol);
   // Direct attachments are already accepted evidence.  The review control is
@@ -721,7 +727,7 @@ function SolutionDetail({ sol, initiative, hyps, pendingSignals, onSelect, onRem
                       onReject={onDeleteAtt ? () => onDeleteAtt(a) : null}
                       acceptBusy={addBusySig === a.signal_id}
                       rejectBusy={attBusy === a.signal_id}
-                      canAccept={!!sol.is_current} canEdit={canEdit} />
+                      canAccept={canEdit} canEdit={canEdit} />
                   ))}
                 </div>
               </div>
@@ -1198,7 +1204,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                   onReject={(a) => deleteAtt(s, a)}
                   acceptBusySig={addBusyId}
                   attBusy={attBusy}
-                  canAccept={!!s.is_current}
+                  canAccept={canEdit}
                   hyps={hyps}
                   alignOpen={!!openAlign[s.id]}
                   onToggleAlign={() => {
@@ -1244,7 +1250,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
                     attBusy={attBusy}
                     picked={pickSet.has(s.id)}
                     onTogglePick={canEdit ? togglePick : undefined}
-                    canAccept={!!s.is_current} canEdit={canEdit} />
+                    canAccept={canEdit} canEdit={canEdit} />
                 ))}
               </div>
             </section>

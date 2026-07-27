@@ -8310,6 +8310,17 @@ def _build_initiative_solutions(it):
                 "members": [{"signal_id": m.get("signal_id"), "label": m.get("label") or "", "count": int(m.get("count") or 1)}
                             for m in (a.get("members") or []) if isinstance(m, dict) and m.get("signal_id")],
                 "source": a.get("source") or "chat", "label": a.get("label") or "", "at": a.get("at") or "",
+                # REVIEW STATE MUST SURVIVE THE PROJECTION. The review queue decides what is still
+                # open by reading these off the CARDS; dropping them here meant an accepted
+                # proposal looked un-accepted forever and could never leave the queue.
+                "review_status": a.get("review_status") or "",
+                "review_origin": a.get("review_origin") or "",
+                "review_task_id": a.get("review_task_id") or "",
+                "review_task_ref": a.get("review_task_ref") or "",
+                # Provenance, so Decide can distinguish investigation evidence from what the
+                # ticket accrued afterwards, and label an off-topic proposal.
+                "provenance": a.get("provenance") or "investigation",
+                "relatedness": a.get("relatedness") or "",
                 # where the attached signal actually came from (jira / issues / AT-338) — the
                 # attribution line has always rendered these, they were just never populated.
                 **{k: v for k, v in (origins.get(a.get("signal_id")) or {}).items() if v},
@@ -8568,16 +8579,22 @@ def _post_creation_solution_reviews(cards, it):
         return {"by_solution": pending_by_sol, "unassigned": unassigned}
     try:
         clusters = initiatives.files.signal_clusters(it.get("id"), viewer_id=_my_id())
+        # Only an ACCEPTED attachment is finished. A pending one is a proposal that has landed on
+        # its solution but has NOT yet been turned into work — excluding every attached signal (as
+        # this did) meant an auto-aligned proposal lost its Accept button the instant it was routed.
         attached_ids = {
             str(a.get("signal_id") or "")
             for card in cards for a in (card.get("attachments") or [])
             if isinstance(a, dict) and a.get("signal_id")
+            and a.get("review_status") == "accepted"
         }
         dismissed_ids = {str(x) for x in (it.get("decide_dismissed_signals") or []) if x}
         for cluster in clusters:
-            # An unrelated proposal belongs in Validate until a PM marks it as evidence.
-            if not cluster.get("related"):
-                continue
+            # UNRELATED PROPOSALS ARE REVIEWABLE TOO. They used to be skipped entirely, so an
+            # off-topic-but-genuine intervention landed in Decide and then offered no way to act on
+            # it. It is a real proposal about a different problem — the label says so; the PM still
+            # decides. Carried through as `relatedness` so the card can mark it.
+            _rel = "related" if cluster.get("related") else "unrelated"
             for sig in (cluster.get("signals") or cluster.get("sample") or []):
                 # Critical boundary: a post-creation statement, observation, or noise item remains
                 # Identify context.  Only a classifier-confirmed intervention can enter review.
@@ -8587,7 +8604,10 @@ def _post_creation_solution_reviews(cards, it):
                 if not signal_id or signal_id in attached_ids or signal_id in dismissed_ids:
                     continue
                 score = sig.get("relation_score")
-                if score is None and not sig.get("marked"):
+                # An UNRELATED proposal legitimately has no relatedness score — that IS its verdict.
+                # Requiring one here would have re-excluded the whole unrelated cluster through the
+                # back door the moment it was let in above.
+                if score is None and not sig.get("marked") and _rel == "related":
                     continue
                 # Match the proposed ACTION to an existing intervention.  Prefer
                 # the immutable ingest-time receipt over a new read-time semantic
@@ -8617,8 +8637,17 @@ def _post_creation_solution_reviews(cards, it):
                     "proposal_statement": proposed_statement,
                     "source": sig.get("source") or "chat",
                     "relation": "aligns" if (sig.get("correlated") or (score or 0) >= 5) else "neither",
-                    "worth": "green" if (score or 0) >= 5 else "yellow" if (score or 0) >= 3 else "grey",
-                    "worth_score": score,
+                    # ONE worth scale. `relation_score` is 0-10 and `_worth_band` is 0-1, so this
+                    # row used its OWN hardcoded 5/3 cut-points while every other surface used the
+                    # configurable DECIDE_WORTH_* bands — two scales meant the same proposal could
+                    # read "worth it" here and "grey" one panel over. Normalised and routed through
+                    # the shared scorer so the thresholds are configured in exactly one place.
+                    "worth": _worth_band((score or 0) / 10.0),
+                    "worth_score": round((score or 0) / 10.0, 3),
+                    "relation_score": score,
+                    # An unrelated proposal is a real intervention aimed at a different problem —
+                    # the card says so rather than hiding it.
+                    "relatedness": _rel,
                     "count": sig.get("dupe_count") or 1,
                     "member_count": 0,
                     "members": [],
@@ -9773,13 +9802,22 @@ def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
             # attachment carry the group count so Decide's ×N reflects distinct proposals folded
             # onto one intervention (not, as before, duplicate copies of one message).
             initiatives.attach_signal_to_solution(iid, match["id"], {
-                "signal_id": anchor, "relation": "aligns", "worth": "green",
+                "signal_id": anchor, "relation": "aligns",
+                "worth": _worth_band(match.get("score")),
                 "worth_score": round(float(match.get("score") or 0.6), 3),
                 "how": match.get("why") or "Proposes the same intervention.",
                 "count": group_count, "member_count": len(members),
                 "members": [{"signal_id": m, "count": 1} for m in members[:20]],
                 "source": source, "label": stmt[:160], "at": now_iso(),
                 "provenance": "post_initiative", "relatedness": relatedness,
+                # PENDING REVIEW, not accepted evidence. Landing in Decide and BECOMING WORK are
+                # two different decisions: the alignment is automatic, creating the Act task is the
+                # human's. Attaching without this marker made the proposal "already accepted
+                # evidence", which removed it from the review queue entirely (that queue skips
+                # anything already attached) — so an aligned proposal silently lost its Accept
+                # button and could never become a task.
+                "review_origin": "post_initiative_solution",
+                "review_status": "pending",
             }, target=db)
             return {"routed": True, "action": "aligned", "solution_id": match["id"],
                     "score": match.get("score"), "count": group_count,
@@ -9802,6 +9840,9 @@ def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
                 "members": [{"signal_id": m, "count": 1} for m in members[:20]],
                 "source": source, "label": stmt[:160], "at": now_iso(),
                 "provenance": "post_initiative", "relatedness": relatedness,
+                # Same two-step: the solution exists, but turning it into work is still reviewed.
+                "review_origin": "post_initiative_solution",
+                "review_status": "pending",
             }],
         }, target=db)
         if not sid:
