@@ -226,11 +226,16 @@ h1, h2, h3, h4 { color: var(--ink); }
 .command-menu .grow { flex: 1; }
 .command-menu small { color: var(--ink-4); font: 10px var(--mono); }
 
+/* The operational canvas. A flex column with a consistent gap gives EVERY page the same premium
+   vertical rhythm automatically — each section (page-head, KPI grid, cards, tables, decks) is a
+   flex item, so there is never a cramped, flush-stacked layout. Centered with a comfortable max
+   width so content never sprawls on an ultra-wide monitor. */
 .content {
-  flex: 1 1 auto; min-width: 0; width: 100%; max-width: none;
-  padding: clamp(24px, 2vw, 42px) clamp(20px, 2.4vw, 52px) clamp(72px, 5vw, 112px);
+  flex: 1 1 auto; min-width: 0; width: 100%; max-width: 1420px; margin-inline: auto;
+  padding: clamp(26px, 2vw, 42px) clamp(20px, 2.4vw, 44px) clamp(72px, 5vw, 112px);
+  display: flex; flex-direction: column; gap: clamp(18px, 1.9vw, 24px);
 }
-.page-head { margin-bottom: 26px; }
+.page-head { margin-bottom: 0; }
 .page-head .eyebrow { display: block; margin-bottom: 9px; }
 .page-head h1 { font-family: var(--display); font-weight: 700; font-size: clamp(26px, 2.4vw, 33px); letter-spacing: -.03em; margin: 0; line-height: 1.05; color: var(--ink); }
 .page-head p { color: var(--ink-3); margin: 9px 0 0; max-width: 66ch; font-size: 14px; }
@@ -385,8 +390,13 @@ h1, h2, h3, h4 { color: var(--ink); }
 .card-head h3 { margin: 0; font-size: 14.5px; font-weight: 680; letter-spacing: -.01em; color: var(--ink); }
 .card-head .sub { font-size: 12px; color: var(--ink-3); margin-top: 3px; }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
-.kpi { padding: 18px 20px; position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); gap: 14px; }
+.kpi { padding: 18px 20px; position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); transition: border-color .16s, box-shadow .16s, transform .12s; }
+.kpi:hover { border-color: var(--line-2); box-shadow: var(--shadow-pop); transform: translateY(-2px); }
+.kpi--accent { border-color: var(--accent-line); background: linear-gradient(180deg, var(--accent-weak), var(--surface) 62%); }
+.kpi--accent::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+.kpi--accent .k-val { color: var(--accent); }
+.kpi--accent .k-label svg { color: var(--accent); }
 .kpi .k-label { display: flex; align-items: center; gap: 7px; font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
 .kpi .k-label svg { width: 14px; height: 14px; color: var(--accent); }
 .kpi .k-val { font-family: var(--display); font-size: 32px; font-weight: 700; letter-spacing: -.03em; margin: 12px 0 4px; line-height: 1; color: var(--ink); }
@@ -517,7 +527,7 @@ h1, h2, h3, h4 { color: var(--ink); }
 
 .skel { background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: shimmer 1.4s infinite; border-radius: var(--r-sm); height: 46px; margin: 8px 0; }
 
-.sectionlabel { display: flex; align-items: center; gap: 10px; margin: 26px 0 12px; }
+.sectionlabel { display: flex; align-items: center; gap: 10px; margin: 2px 0 0; }
 .sectionlabel .eyebrow { white-space: nowrap; }
 .sectionlabel .rule { flex: 1; height: 1px; background: var(--line); }
 
@@ -653,7 +663,7 @@ button.chip:hover { border-color: var(--line-3); }
 .is-disabled { pointer-events: none; opacity: .55; }
 
 /* ---- admin operations / workspace support drawers ---- */
-.ops-strip { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 18px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+.ops-strip { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 18px; margin: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
 .ops-state { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ops-state b { display: block; font-size: 12.5px; color: var(--ink); }
 .ops-state small { display: block; margin-top: 3px; color: var(--ink-3); font-size: 11px; }
@@ -719,7 +729,7 @@ button.chip:hover { border-color: var(--line-3); }
 .workspace-brain b { font-size: 12px; text-transform: capitalize; color: var(--ink); }
 
 /* Usage control plane */
-.usage-guide { display: flex; align-items: flex-start; gap: 10px; margin: 18px 0; padding: 13px 15px; border: 1px solid var(--accent-line); border-radius: var(--r); background: linear-gradient(90deg, var(--accent-weak), transparent 74%); }
+.usage-guide { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 13px 15px; border: 1px solid var(--accent-line); border-radius: var(--r); background: linear-gradient(90deg, var(--accent-weak), transparent 74%); }
 .usage-guide svg { flex: none; color: var(--accent); margin-top: 1px; }
 .usage-guide b { display: block; font-size: 12.5px; color: var(--ink); }
 .usage-guide span { display: block; margin-top: 2px; color: var(--ink-3); font-size: 12px; }
@@ -732,7 +742,7 @@ button.chip:hover { border-color: var(--line-3); }
 .quota-track.is-full i { background: var(--bad); }
 .usage-table td { white-space: nowrap; }
 .usage-members { display: block; margin-top: 3px; color: var(--ink-4); font: 10px var(--mono); }
-.usage-analytics { margin-bottom: 24px; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+.usage-analytics { margin-bottom: 0; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
 .usage-analytics__head, .usage-section-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .usage-analytics__head .muted, .usage-section-head .muted { font-size: 12px; }
 .usage-analytics__detail { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, .8fr); border-top: 1px solid var(--line); }

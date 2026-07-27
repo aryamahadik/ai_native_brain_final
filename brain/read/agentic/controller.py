@@ -2175,6 +2175,46 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
     # answer; a failure/overrun is swallowed and `result` ships exactly as synthesized. Attaches
     # `result["tracking_metric"]` (north-star + nested metric_set incl. the external/web slot) and
     # emits a live `metric_derived` event.
-    _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts)
+    # THE SIDECAR IS RETIRED — the metric is now derived INSIDE the finish kernel (tools.py, the
+    # `derive_metrics` tool + its kernel auto-run) and arrives on `result["metric_pool"]`.
+    #
+    # Why it had to move rather than just get a bigger cap: as a post-answer thread it was racing a
+    # wall-clock budget it could not fit inside, and measured across live runs it lost that race on
+    # essentially every one — the answer shipped, `tracking_metric` was absent, `_build_measure_lock`
+    # got `{}`, and nothing was ever locked into Measure. Deriving it in the kernel makes it a
+    # product of the investigation instead of a leftover, and removes ~45s of dead air between
+    # `answer_ready` and `final` that the user was paying for a guaranteed-zero outcome.
+    #
+    # The legacy single-metric shape is still emitted for consumers that predate the pool, so
+    # nothing downstream has to change in the same commit.
+    _emit_metric_from_pool(result, em)
     em.final(result)
     return result
+
+
+def _emit_metric_from_pool(result, em):
+    """Bridge the kernel's `metric_pool` to the legacy `tracking_metric` shape + live event.
+
+    Allocation across N split initiatives happens later (at initiative creation, where the groups
+    are actually known). What ships here is the pool's best candidate, so a single-initiative
+    create — the common case — has an immediately usable metric with no extra work.
+    """
+    try:
+        pool = result.get("metric_pool") or {}
+        cands = pool.get("candidates") or []
+        ext = pool.get("external_candidates") or []
+        if not cands and not ext:
+            return
+        best = (cands or ext)[0]
+        tm = dict(best.get("metric") or {})
+        tm.setdefault("slot_id", "main")
+        tm.setdefault("role", "northstar")
+        tm["candidate_id"] = best.get("candidate_id")
+        tm["pool_key"] = pool.get("pool_key")
+        result.setdefault("tracking_metric", tm)
+        try:
+            em.metric_derived(tm)
+        except Exception:                                             # noqa: BLE001
+            pass
+    except Exception as e:                                            # noqa: BLE001
+        print(f"[agentic] metric bridge failed (non-fatal): {type(e).__name__}: {e}", flush=True)

@@ -46,7 +46,7 @@ export default function Companies({ toast, onNavigate }) {
         </div>
       </div>
 
-      <div className="tbar" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-lg)', background: 'var(--surface)', marginBottom: 16 }}>
+      <div className="tbar" style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-lg)', background: 'var(--surface)' }}>
         <div className="searchbox grow">
           <Icon name="search" size={15} />
           <input className="input" placeholder="Search by company, domain, or owner…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -82,7 +82,7 @@ export default function Companies({ toast, onNavigate }) {
       )}
 
       {data && data.total_pages > 1 && (
-        <div className="row between wrap" style={{ marginTop: 18 }}>
+        <div className="row between wrap">
           <span className="muted" style={{ fontSize: 12 }}>{fmtInt(data.total)} compan{data.total === 1 ? 'y' : 'ies'}</span>
           <Pager page={data.page} totalPages={data.total_pages} onPage={setPage} />
         </div>

@@ -523,6 +523,20 @@ def _sync_connection(slug, dry_run=True, limit_per_stream=None, connection_id=No
                         kg_cmd(f"INSERT INTO {db.RAW_TABLE} CONTENT " + json.dumps(env, default=str))
                         added += 1
                     n += 1
+                if changed:
+                    # SOURCE CONTENT MOVED WITHOUT A BUILD. `_retire_revision` hard-deletes a
+                    # signal_clean row and its kg_nodes vertex, so a consumer holding pinned node
+                    # ids is now stale even though `build_id` is unchanged — an ordinary sync is
+                    # not a build. Without this bump, anything that optimises on "same build ⇒
+                    # nothing moved" would render a DELETED record as live, which is a worse
+                    # guarantee than not optimising at all. Bumped ONCE per stream sync (not per
+                    # record — consumers only compare it for equality, never its magnitude) and
+                    # best-effort, so a stamping failure can never fail a sync.
+                    try:
+                        from brain import build_stamp
+                        build_stamp.bump_content_rev(target_kg_db)
+                    except Exception as _e:                           # noqa: BLE001
+                        print("[ingest] content_rev bump skipped:", _e)
                 db.cmd(
                     "UPDATE connection_streams SET last_cursor_value = :lc, last_synced_at = :t, "
                     "records_synced = :n WHERE connection_id = :c AND stream = :s",

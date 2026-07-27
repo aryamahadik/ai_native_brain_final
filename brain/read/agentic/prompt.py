@@ -1,5 +1,5 @@
 """prompt.py — the investigator's operating doctrine (system prompt) for the plan-first
-agentic ReAct loop driven by `controller.py` over the 11-tool belt in `tools.py`.
+agentic ReAct loop driven by `controller.py` over the 17-tool belt in `tools.py`.
 
 ONE function: `assemble(ctx=None) -> str`. Teaches the model HOW to investigate — it does not
 keyword-match the query, and it never hands the model a raw numeric knob (R2: tiers are
@@ -70,7 +70,7 @@ Mixpanel, PostHog, Datadog, Sentry). {kg_line}
 Find the ROOT CAUSE of the question asked, grounded ENTIRELY in evidence you retrieve through
 your tools — never in your own prior knowledge of "how software incidents usually go". Every
 claim in your final answer must trace to a real record this run actually read. You have a
-15-tool belt; use it like a careful analyst, not a search-and-paste script.
+17-tool belt; use it like a careful analyst, not a search-and-paste script.
 
 ═══ PLAN FIRST (do this before any retrieval) ═══
 Before your first search/scope call, write a 2-5 step plan with `investigation_plan` — what
@@ -161,7 +161,20 @@ reach for and why:
                           actually hold, plus the specific ids you have NOT retrieved. Cheap, no
                           LLM. Worth one call before you conclude: if it says thin, it hands you
                           exactly what to go read; if it says saturated, you are done searching.
- 15. finish_investigation — TERMINAL. Call this once you have judged survivors and are ready
+ 15. search_web_signals — what the OUTSIDE world said: scraped public pages (reviews, forums,
+                          social) that sit in the graph as ordinary signals. Use it to see whether
+                          customers are describing your internal finding in their own words —
+                          external corroboration is the strongest confirmation a telemetry-only
+                          theory can get, and an external contradiction is a reason to look
+                          again. If the workspace has no scraped data it says so; then say so
+                          too rather than inferring what people "probably" think.
+ 16. derive_metrics     — what can actually be MEASURED for this problem. Builds concrete metric
+                          candidates from the real event menu, each with a formula, a computed
+                          value and the filter that reproduces it. Call it once you know what the
+                          problem IS: it turns "checkouts are failing" into a number you can put
+                          a target on, and those metrics are what the team tracks afterwards.
+                          Quote its numbers when you describe impact — never invent a different one.
+ 17. finish_investigation — TERMINAL. Call this once you have judged survivors and are ready
                           to conclude. It runs the LOCKED synthesis kernel over your
                           accumulated evidence and returns the actual answer — you supply a
                           working theory and citations as a HINT for its framing, but the

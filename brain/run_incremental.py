@@ -35,7 +35,8 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import (arcade, schema, stage1_exact, stage1_minhash_tight, stage1_minhash_loose,
+from . import (arcade, build_stamp, schema, stage1_exact, stage1_minhash_tight,
+               stage1_minhash_loose,
                stage1_semantic, stage2_embed, stage_route, stage2_s, stage2_t, stage2_v,
                stage2_scrape_scope, stage2_er, embed_nodes, stage3_kg, stage4_online)
 
@@ -214,9 +215,13 @@ def run_incremental(force=False, on_progress=None):
         emit(state)
         return state
 
+    # An incremental drain APPENDS — it never re-mints an existing signal's id — but it does add
+    # nodes, so a consumer holding a pinned set still needs to know the graph moved under it.
+    build_id = build_stamp.start_build("incremental")
     state = {
         "running": True, "mode": "incremental", "pid": os.getpid(),
         "started_at": now_iso(), "finished_at": None, "current": None, "error": None,
+        "build_id": build_id,
         "stages": [{"id": sid, "label": lbl, "status": "pending", "stats": None} for sid, lbl, _ in PIPELINE],
         "counts": _counts(),
     }
@@ -248,6 +253,7 @@ def run_incremental(force=False, on_progress=None):
         state["finished_at"] = now_iso()
         _flush(state)
         emit(state)
+        build_stamp.finish_build(build_id, "failed")
         print("[run_incremental] FAILED:\n" + traceback.format_exc(), flush=True)
         raise
 
@@ -257,6 +263,7 @@ def run_incremental(force=False, on_progress=None):
     state["counts"] = _counts()
     _flush(state)
     emit(state)
+    build_stamp.finish_build(build_id, "complete")
     # PERF (#1): streaming ingest changed the node count → the ANN index (node-count keyed) is now
     # stale. Rebuild it HERE, off the interactive path, so the next investigation's scope_topics is a
     # fast mmap instead of a ~47-117s cold HNSW build. Best-effort — never fails the drain.

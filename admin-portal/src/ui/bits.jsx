@@ -76,10 +76,10 @@ export function Loading({ rows = 6 }) {
   )
 }
 
-export function Kpi({ label, value, suffix, delta, sub, accent }) {
+export function Kpi({ label, value, suffix, delta, sub, accent, icon }) {
   return (
-    <div className="kpi">
-      <div className="k-label">{label}</div>
+    <div className={`kpi ${accent ? 'kpi--accent' : ''}`}>
+      <div className="k-label">{icon && <Icon name={icon} size={14} />}{label}</div>
       <div className="k-val" >
         {value}{suffix && <small> {suffix}</small>}
       </div>

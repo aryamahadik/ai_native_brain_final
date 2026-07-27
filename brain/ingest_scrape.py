@@ -37,6 +37,10 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from . import arcade, config, schema
+# THE signal-id namespace — imported (never re-declared) so a scraped signal's id is derived by
+# exactly the same rule as every other signal. Re-declaring the constant here would let the two
+# drift apart silently, which is the whole failure this import prevents.
+from .stage1_semantic import _SIGNAL_NS
 
 INTEGRATION = "web_scrape"
 _QUERY_DOMAIN = re.compile(
@@ -214,7 +218,13 @@ def ingest_signals(signals, dry_run=False):
             continue
         seen_batch.add(ext)
         raw_id = str(uuid.uuid4())
-        signal_id = str(uuid.uuid4())
+        # STABLE signal id — uuid5 over the raw_id, byte-identical to what stage1_semantic mints
+        # (brain/stage1_semantic.py:127). It used to be uuid4() here, which meant every scraped
+        # signal got a RANDOM id: an initiative that pinned a scraped signal lost the reference the
+        # moment the row was re-minted, and §3's SHARED_ENTITY fanout truncation re-cut a different
+        # subset each run (the same class of drift §0az fixed for the main path). Using the SAME
+        # derivation makes a re-mint reproduce the identical value, so no migration is needed.
+        signal_id = str(uuid.uuid5(_SIGNAL_NS, raw_id))
         sf = sig["structured_fields"]
         payload = {**{k: v for k, v in sig.items() if k != "structured_fields"}, **sf}
         stats["inserted"] += 1

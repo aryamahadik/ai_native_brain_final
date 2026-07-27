@@ -76,6 +76,7 @@ COVERAGE_BOUNDARY  = int(os.environ.get("AGENTIC_COVERAGE_BOUNDARY", "600"))  # 
 COVERAGE_PROBE_SEEDS = int(os.environ.get("AGENTIC_COVERAGE_PROBE_SEEDS", "40"))
 SCHEMA_MAX_PAIRS   = int(os.environ.get("AGENTIC_SCHEMA_MAX_PAIRS", "24"))
 SCHEMA_MAX_KEYS    = int(os.environ.get("AGENTIC_SCHEMA_MAX_KEYS", "40"))
+WEB_SIGNALS_TOP_K  = int(os.environ.get("AGENTIC_WEB_SIGNALS_TOP_K", "60"))   # rendered per call
 
 _STOP = {
     "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "of", "to", "in", "on",
@@ -469,6 +470,94 @@ def data_overview(max_rows=None):
     return {"integrations": out[:max_rows],
             "total_records": sum(o["records"] for o in out),
             "total_integrations": len(out)}
+
+
+def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
+    """What the OUTSIDE WORLD said about this query — scraped pages, as ordinary KG signals.
+
+    WHY THIS IS ITS OWN TOOL when `search_kg(integrations=['web_scrape'])` can already retrieve
+    the same rows: DISCOVERABILITY and GUARANTEE, not capability. Measured across live runs, the
+    model overwhelmingly reaches for whichever discovery tool looks cheapest at the moment of
+    choice and never thinks to scope a search to the scraped corpus — so external voice, when a
+    workspace had any, simply never entered the reasoning. This tool is therefore ALSO run by the
+    kernel on every investigation (the `check_coverage` precedent), which is what makes external
+    evidence a property of the run rather than of the model's mood.
+
+    It returns real `signal_id`s (never quotes alone) so the finish kernel can union them into
+    `external_signals._node_ids`, which is the ONLY channel by which a scraped signal reaches the
+    initiative's clustering substrate. A tool that returned prose would look useful and change
+    nothing downstream.
+
+    Ranking is by embedding similarity to the query when a vector is available, falling back to
+    literal term overlap — so an empty embedder degrades the ORDER, never the membership.
+    """
+    top_k = int(top_k or WEB_SIGNALS_TOP_K)
+    terms = query_terms(query, limit=6)
+    out = {"present": False, "total": 0, "returned": 0, "signals": [], "domains": [],
+           "terms": terms, "scrape_id": scrape_id or "", "ranked_by": "none"}
+    # Pull the scraped population straight from the loaded graph — no extra DB round trip, and it
+    # is the SAME population the rest of the run reasons over (a separate query could disagree).
+    rows = []
+    try:
+        for nid, n in (getattr(kg, "signals", None) or {}).items():
+            if str((n or {}).get("integration") or "") != "web_scrape":
+                continue
+            rows.append((str(nid), n))
+    except Exception as e:                                            # noqa: BLE001
+        return {**out, "error": f"{type(e).__name__}: {e}"}
+    out["total"] = len(rows)
+    if not rows:
+        # Honest empty: "this workspace has no scraped data" is a real answer, not a failure.
+        return {**out, "note": "no web_scrape signals in this workspace"}
+    out["present"] = True
+
+    scored = []
+    if query_vec is not None:
+        try:
+            import numpy as _np
+            qv = _np.asarray(query_vec, dtype="float32")
+            qn = float(_np.linalg.norm(qv)) or 1.0
+            for nid, n in rows:
+                v = n.get("embedding")
+                if v is None:
+                    continue
+                v = _np.asarray(v, dtype="float32")
+                d = float(_np.linalg.norm(v))
+                if not d:
+                    continue
+                scored.append((float(qv @ v) / (qn * d), nid, n))
+            if scored:
+                out["ranked_by"] = "embedding"
+        except Exception:                                             # noqa: BLE001
+            scored = []
+    if not scored:
+        # Literal fallback — term overlap over the normalized text. Deterministic and free.
+        for nid, n in rows:
+            t = str(n.get("label") or n.get("text") or "").lower()
+            hit = sum(1 for w in terms if w in t)
+            scored.append((float(hit), nid, n))
+        out["ranked_by"] = "terms" if terms else "unranked"
+    # Sort on a TOTAL order (score, then id) so the same corpus always yields the same slice —
+    # this list is persisted onto an initiative, so an unstable tail would show as phantom drift.
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    from collections import Counter as _C
+    dom = _C()
+    for sc, nid, n in scored[:top_k]:
+        f = n.get("fields") if isinstance(n.get("fields"), dict) else {}
+        d = str(f.get("source_domain") or "")
+        if d:
+            dom[d] += 1
+        out["signals"].append({
+            "node_id": nid,
+            "score": round(float(sc), 4),
+            "domain": d,
+            "text": str(n.get("label") or n.get("text") or "")[:240],
+        })
+    out["returned"] = len(out["signals"])
+    out["domains"] = [{"host": h, "count": c} for h, c in dom.most_common(10)]
+    # No silent truncation — the same contract every other receipt in this codebase carries.
+    out["capped"] = len(scored) > top_k
+    return out
 
 
 def field_schema(integration=None, stream=None, max_pairs=None, max_keys=None, sample_n=None):

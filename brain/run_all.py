@@ -20,7 +20,8 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import (arcade, schema, stopflag, stage0_drift, stage1_exact, stage1_minhash_tight,
+from . import (arcade, build_stamp, schema, stopflag, stage0_drift, stage1_exact,
+               stage1_minhash_tight,
                stage1_minhash_loose, stage1_semantic, stage2_embed, stage_route,
                stage2_scrape_scope, stage2_s, stage2_t, stage2_v, stage2_er, embed_nodes, stage3_kg,
                stage4_topics, stage3b_edges)
@@ -257,9 +258,14 @@ def run_all():
         arcade.command("UPDATE brain_status SET stop = false UPSERT WHERE id = 'current'")
     except Exception:
         pass
+    # Stamp the build BEFORE any stage runs. A consumer that pinned the previous build_id must see
+    # it change the moment this run starts destroying the old derived graph — not when it finishes —
+    # because the whole middle of a full rebuild is a torn window where signal_clean has been
+    # deleted but the vertices have not (run_all._reset vs stage3_kg.reset are ~14 stages apart).
+    build_id = build_stamp.start_build("full")
     state = {
         "running": True, "mode": "full", "initialized": False, "pid": os.getpid(),
-        "started_at": now_iso(), "finished_at": None,
+        "started_at": now_iso(), "finished_at": None, "build_id": build_id,
         "current": None, "error": None, "stopped": False,
         "stages": [{"id": sid, "label": lbl, "status": "pending", "stats": None} for sid, lbl, _ in PIPELINE],
         "counts": _counts(),
@@ -313,6 +319,12 @@ def run_all():
     state["finished_at"] = now_iso()
     state["counts"] = _counts()
     _flush(state)
+    # Close the stamp with the run's REAL outcome. A stopped/errored run leaves a graph that may be
+    # partial, and a consumer must be able to tell that from a clean one — so the status is recorded
+    # rather than assumed 'complete'.
+    build_stamp.finish_build(build_id,
+                             "halted" if state.get("stopped") else
+                             ("failed" if state.get("error") else "complete"))
     print("[run_all] complete:", json.dumps(state["counts"]), flush=True)
     return state
 

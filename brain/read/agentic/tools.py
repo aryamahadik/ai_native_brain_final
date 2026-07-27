@@ -198,9 +198,18 @@ TOOL_NAMES = (
     # group from the working one (contrast_groups). See `probe.py` for the implementations —
     # all pure, deterministic, receipt-carrying, and O(set in play) rather than O(graph).
     "connect_records", "check_coverage", "describe_data", "contrast_groups",
+    # ── added 2026-07-27 — the two questions the belt still could not answer ─────────────
+    # `search_web_signals`: what the OUTSIDE world said. The scraped corpus was reachable
+    # (search_kg takes `integrations`) but never actually reached — the model always had a
+    # cheaper-looking discovery call to make — so external voice never entered the reasoning.
+    # `derive_metrics`: what to MEASURE. The metric used to be a post-answer sidecar that,
+    # measured, was abandoned on essentially every run; deriving it inside the run makes it a
+    # property of the investigation instead of a race against a cap.
+    # Both are ALSO kernel-run (the `check_coverage` precedent) so their coverage is guaranteed.
+    "search_web_signals", "derive_metrics",
     "finish_investigation",
 )
-assert len(TOOL_NAMES) == 15, "the belt is 15 tools (11 original + the 4 probe tools)"
+assert len(TOOL_NAMES) == 17, "the belt is 17 tools (11 original + 4 probe + 2 for web/metrics)"
 
 _READ_RECORDS_CAP = 25          # token-discipline: max records materialised per read_records call
 _SEARCH_SHOW_CAP = 40           # max candidates rendered in a search_kg/expand_graph result string
@@ -965,8 +974,58 @@ _TOOL_WATCHDOG_SEC = {
     "finish_investigation": int(os.environ.get(
         "AGENTIC_FINISH_WATCHDOG_SEC", str(int(config.SYNTH_MIN_RUNWAY_SEC) + 180))),
     "investigation_plan": int(os.environ.get("AGENTIC_PLAN_WATCHDOG_SEC", "20")),
+    # `derive_metrics` DERIVES ITS OWN WATCHDOG from the budgets it actually contains, for the
+    # same reason `finish_investigation` above does. Its inner work is an event scan plus ONE
+    # LLM naming call; at the DEFAULT 150s watchdog it would be structurally guaranteed to be
+    # abandoned on a real workspace — which is exactly how the old post-answer sidecar managed to
+    # burn its cap on every run and ship nothing. `_assert_metric_watchdog_nesting()` below turns
+    # a future drift in either inner budget into an import-time complaint instead of a silent
+    # nightly loss of the metric.
+    "derive_metrics": int(os.environ.get("AGENTIC_METRICS_WATCHDOG_SEC", "0")) or None,
 }
+# Resolved after the helper is defined (a None above means "derive it").
 _DEFAULT_TOOL_WATCHDOG_SEC = int(os.environ.get("AGENTIC_TOOL_WATCHDOG_SEC", "150"))
+
+
+def _metric_tool_floor():
+    """The smallest watchdog that can actually CONTAIN one metric-pool derivation.
+
+    Inner budgets, each of which can be re-tuned independently by an operator:
+      · the event scan            — READ_AGENTIC_METRIC_SCAN_MAX_SEC
+      · one LLM naming/ranking call — METRIC_LLM_TIMEOUT
+      · menu enumeration + compute + assembly overhead
+    Any cap below their SUM cannot succeed, only fail slowly.
+    """
+    try:
+        scan = float(os.environ.get("READ_AGENTIC_METRIC_SCAN_MAX_SEC", "12"))
+    except (TypeError, ValueError):
+        scan = 12.0
+    try:
+        pick = float(getattr(config, "METRIC_LLM_TIMEOUT", 30.0))
+    except Exception:                                                 # noqa: BLE001
+        pick = 30.0
+    return int(scan + pick + 75.0)
+
+
+def _assert_metric_watchdog_nesting():
+    """Inner watchdog >= the work it contains. This codebase has shipped the inverse of this
+    invariant five separate times (CLAUDE.md §0ba/§0bc), each failing SILENTLY by discarding
+    finished work — so it is asserted rather than commented."""
+    floor = _metric_tool_floor()
+    got = _TOOL_WATCHDOG_SEC.get("derive_metrics")
+    if got is None:
+        _TOOL_WATCHDOG_SEC["derive_metrics"] = floor
+        return floor
+    if got < floor:
+        print(f"[agentic] AGENTIC_METRICS_WATCHDOG_SEC={got} is BELOW the derived floor {floor}s "
+              f"— raising it. A cap under its own inner budgets cannot succeed, only fail slowly.",
+              flush=True)
+        _TOOL_WATCHDOG_SEC["derive_metrics"] = floor
+        return floor
+    return got
+
+
+_assert_metric_watchdog_nesting()
 # describe_data is cheap and feels productive — the two properties that make a tool a good
 # place to get stuck. After this many calls its result carries a steer back to retrieval.
 _DESCRIBE_SOFT_CAP = int(os.environ.get("AGENTIC_DESCRIBE_SOFT_CAP", "3"))
@@ -1094,7 +1153,7 @@ def _judge_normalized(kg, node_ids, question, hypotheses, votes=None):
 
 
 def register_all(ctx):
-    """Register all 11 tools, bound (via closure) to ONE `AgentCtx`. Call once per run."""
+    """Register all 17 tools, bound (via closure) to ONE `AgentCtx`. Call once per run."""
 
     # ── 1. investigation_plan ──────────────────────────────────────────────────────────
     def _h_investigation_plan(args, trace):
@@ -2305,7 +2364,125 @@ def register_all(ctx):
                               "trait present in A and absent in B is a lead, not a proven cause."
                               )[:4500])
 
-    # ── 15. finish_investigation ─────────────────────────────────────────────────────────
+    # ── 15. search_web_signals ───────────────────────────────────────────────────────────
+    def _h_search_web_signals(args, trace):
+        _bump(ctx, "search_web_signals")
+        q = (args.get("query") or ctx.query or "").strip()
+        top_k = args.get("top_k")
+        yield {"type": "step", "step": {"kind": "search", "title": "Scanning web signals",
+                                        "detail": q[:70]}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        yield _stage(ctx, "search_web_signals", "Scanning web signals", "globe", "running",
+                     cot="Reading what the outside world said about this, from the scraped "
+                         "pages already in the graph.")
+        try:
+            qv = None
+            try:                       # ranking aid only — its absence changes ORDER, not membership
+                qv = embed_client.embed_one(q) if q else None
+            except Exception:                                      # noqa: BLE001
+                qv = None
+            res = probe.web_signals(kgstore.get_store(), ctx.kg, q, query_vec=qv, top_k=top_k)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "search_web_signals", "Scanned web signals", "globe", "done",
+                         cot=f"search_web_signals failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] search_web_signals failed: {type(e).__name__}: {e}")
+            return
+        if res.get("error"):
+            yield ("__result__", f"[TOOL ERROR] {res['error']}")
+            return
+        if not res.get("present"):
+            # An honest "there is none" — NOT an error. A workspace with no scraped corpus is a
+            # normal state, and saying so plainly stops the model inventing external context.
+            yield _stage(ctx, "search_web_signals", "No web signals", "globe", "done",
+                         cot="This workspace has no scraped web data.")
+            yield ("__result__", "No web_scrape signals exist in this workspace. There is no "
+                                 "external/customer voice to read here — do not infer any.")
+            return
+        # Register them as real candidates so they can be judged and cited like any other signal.
+        for s in (res.get("signals") or []):
+            ctx.candidates.setdefault(s["node_id"], {"source": "search_web_signals",
+                                                     "score": float(s.get("score") or 0.0)})
+            ctx._seen_ids.add(s["node_id"])
+        # Remember them for the finish kernel's union (see `_h_finish_investigation`) — a tool that
+        # only printed prose would look useful and change nothing downstream.
+        try:
+            ctx.web_signal_ids = sorted({s["node_id"] for s in (res.get("signals") or [])}
+                                        | set(getattr(ctx, "web_signal_ids", None) or []))
+        except Exception:                                          # noqa: BLE001
+            pass
+        doms = ", ".join(f"{d['host']} ({d['count']})" for d in (res.get("domains") or [])[:6])
+        lines = "\n".join(f"  [{s['score']}] {s['domain'] or '?'} — {s['text'][:150]}  ({s['node_id']})"
+                          for s in (res.get("signals") or [])[:40])
+        yield _stage(ctx, "search_web_signals", "Scanned web signals", "globe", "done",
+                     cot=f"{res['returned']} of {res['total']} scraped signal(s), "
+                         f"ranked by {res.get('ranked_by')}.",
+                     detail={"total": res.get("total"), "returned": res.get("returned"),
+                             "domains": len(res.get("domains") or [])})
+        yield ("__result__", (
+            f"WEB SIGNALS (integration='web_scrape') — {res['returned']} of {res['total']} "
+            f"scraped signals, ranked by {res.get('ranked_by')}"
+            f"{' (MORE EXIST — this is the top slice)' if res.get('capped') else ''}.\n"
+            f"Top domains: {doms or '(none)'}\n{lines}\n\n"
+            "These are ordinary KG signals that happen to come from the public web. Treat them "
+            "exactly like any other signal — judge them, cite them by node id. They are EXTERNAL "
+            "voice (what customers/users said publicly), not your own telemetry, so they can "
+            "corroborate or contradict an internal finding but never replace it."
+        )[:4500])
+
+    # ── 16. derive_metrics ───────────────────────────────────────────────────────────────
+    def _h_derive_metrics(args, trace):
+        _bump(ctx, "derive_metrics")
+        yield {"type": "step", "step": {"kind": "count", "title": "Deriving metrics",
+                                        "detail": "what to measure for this problem"}}
+        err = _deadline_error()
+        if err:
+            yield ("__result__", err)
+            return
+        yield _stage(ctx, "derive_metrics", "Deriving metrics", "gauge", "running",
+                     cot="Enumerating the grounded event menu and building measurable candidates.")
+        try:
+            from . import metrics_kernel
+            pool = metrics_kernel.derive_pool(ctx)
+        except Exception as e:                                     # noqa: BLE001
+            yield _stage(ctx, "derive_metrics", "Derived metrics", "gauge", "done",
+                         cot=f"derive_metrics failed: {type(e).__name__}: {e}")
+            yield ("__result__", f"[TOOL ERROR] derive_metrics failed: {type(e).__name__}: {e}")
+            return
+        cands = (pool or {}).get("candidates") or []
+        ext = (pool or {}).get("external_candidates") or []
+        if not cands and not ext:
+            yield _stage(ctx, "derive_metrics", "No measurable metric", "gauge", "done",
+                         cot=(pool or {}).get("reason") or "no grounded event menu")
+            yield ("__result__",
+                   "No measurable metric could be derived: " +
+                   ((pool or {}).get("reason") or "this workspace has no classifiable event "
+                                                  "telemetry for this question") +
+                   ". Say so plainly rather than proposing a metric the data cannot support.")
+            return
+        ctx.metric_pool = pool          # rides into the result via the finish kernel
+        body = "\n".join(
+            f"  [{c['candidate_id']}] {c.get('metric', {}).get('metric_name') or c['spec'].get('name')} "
+            f"= {c.get('metric', {}).get('value_display') or '—'}  "
+            f"({c['facets'].get('integration')}, n={c['facets'].get('sample_size')})"
+            for c in cands[:12])
+        ebody = "\n".join(f"  [{c['candidate_id']}] {c.get('metric', {}).get('metric_name')} "
+                          f"= {c.get('metric', {}).get('value_display') or '—'}" for c in ext[:4])
+        yield _stage(ctx, "derive_metrics", "Derived metrics", "gauge", "done",
+                     cot=f"{len(cands)} internal + {len(ext)} external candidate metric(s).",
+                     detail={"candidates": len(cands), "external": len(ext)})
+        yield ("__result__", (
+            f"MEASURABLE METRICS for this problem ({len(cands)} internal, {len(ext)} external).\n"
+            f"Every one is built from event values the graph actually contains — none is invented, "
+            f"and each carries the exact filter that reproduces its number.\n{body}\n"
+            + (f"EXTERNAL (web-scraped voice):\n{ebody}\n" if ebody else "")
+            + "\nThese are FROZEN with the investigation and become the initiative's tracked "
+              "metrics. Reference them when you describe impact; do not invent a different one."
+        )[:4500])
+
+    # ── 17. finish_investigation ─────────────────────────────────────────────────────────
     def _h_finish_investigation(args, trace):
         _bump(ctx, "finish_investigation")
         # in-flight marker (see AgentCtx.kernel_started_at) — set before ANY work so a watchdog
@@ -2537,6 +2714,28 @@ def register_all(ctx):
                 # otherwise an unrelated crawl's chatter reaches the cited answer.
                 _ext = _ext_mod.external_scan(ctx.query, focus_terms=[t for t in _focus if t],
                                               scrape_id=_sid, require_relevance=not _ext_all)
+            # KERNEL-RUN WEB SCAN — the `check_coverage` precedent, for the same measured reason:
+            # `search_web_signals` is reachable but the model reliably does not reach for it, so
+            # external voice was a property of the model's mood rather than of the run. Its ids are
+            # UNIONed into `_node_ids` because that list is the ONLY channel by which a scraped
+            # signal reaches the initiative's clustering substrate — a web tool whose finds do not
+            # land there would look useful and change nothing.
+            try:
+                _web = probe.web_signals(ctx.store, ctx.kg, ctx.query, query_vec=_query_vec(ctx))
+                _wids = [s["node_id"] for s in (_web.get("signals") or []) if s.get("node_id")]
+                _wids += list(getattr(ctx, "web_signal_ids", None) or [])
+                if _wids:
+                    _prev = list((_ext or {}).get("_node_ids") or [])
+                    _ext = dict(_ext or {})
+                    _ext["_node_ids"] = sorted(set(_prev) | set(_wids))
+                    _ext.setdefault("present", True)
+                    _ext["total"] = max(int(_ext.get("total") or 0), int(_web.get("total") or 0))
+                    _ext["kernel_web_scan"] = {"returned": _web.get("returned"),
+                                               "total": _web.get("total"),
+                                               "ranked_by": _web.get("ranked_by")}
+            except Exception as _we:                              # noqa: BLE001
+                print(f"[agentic] kernel web-signal scan skipped: {type(_we).__name__}: {_we}",
+                      flush=True)
         except Exception as _ee:                                  # noqa: BLE001 — additive, never fatal
             print(f"[agentic] external-signal scan skipped: {type(_ee).__name__}: {_ee}", flush=True)
 
@@ -2612,6 +2811,10 @@ def register_all(ctx):
             # the Validate evidence drawer resolve EVERY hypothesis's evidence to a real node (full record),
             # not just the primary chain's. Grounded — same nodes ref_to_id already resolved, I10-safe.
             "facts": list(r8["evidence_pack"].get("facts") or []),
+            # `graph_chains` is computed by detective.py onto the evidence pack and was never
+            # copied out, so the report's causal block was permanently empty while the data sat
+            # one dict away. Copying it costs nothing and is the same grounded material.
+            "graph_chains": list(r8["evidence_pack"].get("graph_chains") or []),
             # A1 — per-ref integration + short snippet so controller._linkify_citations can render
             # the integration LOGO + a truncated snippet chip (see `_build_ref_meta`). Grounded in
             # the SAME nodes ref_to_id resolved — nothing invented, I10 preserved.
@@ -2652,6 +2855,44 @@ def register_all(ctx):
                                    "nets", "reasons", "method", "assumption")}
         except Exception as e:                                    # noqa: BLE001 — additive, never fatal
             print(f"[agentic] coverage receipt failed (non-fatal): {type(e).__name__}: {e}", flush=True)
+
+        # ── METRIC POOL — same publish-then-compute placement, same reasoning as coverage above.
+        # It was previously a post-answer daemon thread in controller.py that, measured, was
+        # abandoned on essentially every run: its cap could not contain a menu enumeration plus an
+        # LLM pick, so `tracking_metric` never reached the result and NOTHING was ever locked into
+        # Measure. Computed here it is bounded by this tool's own derived watchdog and lands on the
+        # SAME dict that ships. `ctx.metric_pool` is reused when the model already called
+        # `derive_metrics` itself, so a curious agent never pays for it twice.
+        try:
+            pool = getattr(ctx, "metric_pool", None)
+            if pool is None:
+                from . import metrics_kernel as _mk
+                pool = _mk.derive_pool(ctx)
+                ctx.metric_pool = pool
+            if pool:
+                result["metric_pool"] = pool
+        except Exception as e:                                    # noqa: BLE001 — additive, never fatal
+            print(f"[agentic] metric pool failed (non-fatal): {type(e).__name__}: {e}", flush=True)
+
+        # ── EVENT SCAN — `events` was read by 14 call sites in the initiative builder and emitted
+        # by NONE of the agentic exit paths, so every chat-created initiative silently derived
+        # zero events, zero impact and an empty source-outcome overlay. The scan already ran (the
+        # metric pool needs it); this simply stops throwing its result away.
+        try:
+            _es = (getattr(ctx, "event_scan", None) or {})
+            if _es:
+                result["events"] = _es
+                _ids = [str(r.get("id")) for r in (_es.get("scope_records") or [])
+                        if isinstance(r, dict) and r.get("id")]
+                if _ids:
+                    # The measured-event scope, so "Events measured" can deep-link to exactly
+                    # these records instead of depending on a per-thread cache the initiative
+                    # builder can no longer find.
+                    result["event_signal_ids"] = list(dict.fromkeys(_ids))[:5000]
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[agentic] event scan attach failed (non-fatal): {type(e).__name__}: {e}",
+                  flush=True)
+
         detail = {"confidence": synth.get("confidence"), "causal_status": synth.get("causal_status"),
                   "survivors": len(ctx.survivors)}
         yield _stage(ctx, "finish_investigation", "Investigation complete", "file-pen", "done",
@@ -2976,6 +3217,37 @@ def register_all(ctx):
                     },
                     "required": ["group_a", "group_b"]},
         handler=_watchdogged("contrast_groups", _h_contrast_groups))
+
+    registry.register(
+        "search_web_signals",
+        description=("What the OUTSIDE WORLD said about this question — scraped public pages "
+                     "(reviews, forums, social) that live in the graph as ordinary signals with "
+                     "integration='web_scrape'. Use it to find EXTERNAL corroboration or "
+                     "contradiction for an internal finding: customers describing the symptom in "
+                     "their own words. Returns real node ids you can judge and cite like any "
+                     "other record. Says so plainly when the workspace has no scraped data — in "
+                     "which case do not infer any external voice."),
+        parameters={"type": "object",
+                    "properties": {
+                        "query": {"type": "string",
+                                  "description": "what to look for; defaults to the investigation "
+                                                 "question"},
+                        "top_k": {"type": "integer",
+                                  "description": "how many to return (default 60)"},
+                    },
+                    "required": []},
+        handler=_watchdogged("search_web_signals", _h_search_web_signals))
+
+    registry.register(
+        "derive_metrics",
+        description=("What can actually be MEASURED for this problem. Enumerates the real, "
+                     "grounded event menu and builds concrete metric candidates from it — each "
+                     "with a formula, a computed value and the exact filter that reproduces it. "
+                     "Nothing is invented: a metric can only be built from event values the graph "
+                     "contains. These become the initiative's tracked metrics, so call it once you "
+                     "know what the problem IS and reference its numbers when describing impact."),
+        parameters={"type": "object", "properties": {}, "required": []},
+        handler=_watchdogged("derive_metrics", _h_derive_metrics))
 
     registry.register(
         "finish_investigation",

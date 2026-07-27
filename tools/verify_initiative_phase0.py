@@ -1,0 +1,246 @@
+"""Phase 0 gate — the investigation→initiative CONTRACT and the two new belt tools.
+
+Pure: no LLM, no live DB, no network. Run it before shipping any change to
+`brain/read/agentic/*` or `brain/read/external_signals.py`.
+
+    python3 -m tools.verify_initiative_phase0
+
+Each gate exists because the corresponding defect ALREADY SHIPPED once and failed silently —
+nothing raised, the data was simply absent or wrong downstream.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import sys
+
+FAILS = []
+CHECKS = [0]
+
+
+def check(name, cond, detail=""):
+    CHECKS[0] += 1
+    if cond:
+        print(f"  ok   {name}")
+    else:
+        print(f"  FAIL {name} {detail}")
+        FAILS.append(name)
+
+
+def g1_belt():
+    """The belt is 17 tools and the count is consistent in all three places that hardcode it.
+    `tools.py` asserts it at import, so a mismatch there crashes the module rather than degrading."""
+    print("G1 — tool belt registration")
+    from brain.read.agentic import tools, prompt
+    check("TOOL_NAMES has 17 entries", len(tools.TOOL_NAMES) == 17, f"got {len(tools.TOOL_NAMES)}")
+    for n in ("search_web_signals", "derive_metrics"):
+        check(f"{n} in TOOL_NAMES", n in tools.TOOL_NAMES)
+        src = inspect.getsource(tools.register_all)
+        check(f"{n} has a handler", f"_h_{n}" in src)
+        check(f"{n} is registered", f'registry.register(\n        "{n}"' in src or f'"{n}",' in src)
+    p = prompt.assemble(None)
+    check("prompt says 17-tool belt", "17-tool belt" in p)
+    for n in ("search_web_signals", "derive_metrics"):
+        check(f"prompt teaches {n}", n in p)
+
+
+def g2_watchdog_nesting():
+    """A tool's watchdog must be >= the budgets it CONTAINS. This codebase has shipped the inverse
+    five times, each failing by discarding finished work (CLAUDE.md §0ba/§0bc)."""
+    print("G2 — budget nesting")
+    from brain.read.agentic import tools
+    floor = tools._metric_tool_floor()
+    got = tools._TOOL_WATCHDOG_SEC.get("derive_metrics")
+    check("derive_metrics watchdog is set", isinstance(got, int) and got > 0, f"got {got!r}")
+    check("derive_metrics watchdog >= its derived floor", got >= floor, f"{got} < {floor}")
+    fin = tools._TOOL_WATCHDOG_SEC.get("finish_investigation")
+    check("finish watchdog still >= synth runway", fin and fin > 400, f"got {fin}")
+
+
+def g3_spec_shape():
+    """Every generated spec must be in metric.py's CANONICAL nested shape.
+
+    THE BUG THIS CATCHES: a flat `{integration, numerator_events}` spec makes `_spec_identity`
+    return the SAME identity for every candidate, so the dedup silently collapses the pool to one
+    entry per (type, direction) and whole integrations vanish. Nothing raises."""
+    print("G3 — metric spec shape + dedup identity")
+    from brain.read.agentic import metrics_kernel as mk
+    menu = _fake_menu()
+    cands = mk.enumerate_pool_candidates(menu)
+    check("candidates generated", len(cands) >= 8, f"got {len(cands)}")
+    check("both integrations present",
+          {c["numerator"]["integration"] for c in cands} == {"stripe", "mixpanel"})
+    for c in cands:
+        check_shape = ("numerator" in c and isinstance(c["numerator"], dict)
+                       and "integration" in c["numerator"] and "events" in c["numerator"])
+        if not check_shape:
+            check("every spec uses the nested shape", False, json.dumps(c)[:120])
+            return
+    check("every spec uses the nested shape", True)
+    ids = [mk._cid(c) for c in cands]
+    check("all candidate ids distinct (no dedup collision)", len(set(ids)) == len(ids),
+          f"{len(ids)} specs -> {len(set(ids))} ids")
+    check("numerator is a subset of denominator by construction",
+          all(set(c["numerator"]["events"]) <= set(c["denominator"]["events"])
+              for c in cands if c.get("denominator")))
+
+
+def g4_determinism():
+    """Same menu -> same pool, in the same order. The pool is persisted onto an initiative, so an
+    unstable tail would read as phantom drift later."""
+    print("G4 — determinism")
+    from brain.read.agentic import metrics_kernel as mk
+    menu = _fake_menu()
+    a = [mk._cid(c) for c in mk.enumerate_pool_candidates(menu)]
+    b = [mk._cid(c) for c in mk.enumerate_pool_candidates(menu)]
+    check("pool membership+order is reproducible", a == b)
+    ir = {k: i for i, k in enumerate(menu)}
+    s1 = sorted(mk.enumerate_pool_candidates(menu), key=lambda c: mk._rank_key(c, menu, ir))
+    s2 = sorted(mk.enumerate_pool_candidates(menu), key=lambda c: mk._rank_key(c, menu, ir))
+    check("rank order is total + reproducible", [mk._cid(x) for x in s1] == [mk._cid(x) for x in s2])
+    check("rank_key never raises on any candidate",
+          all(isinstance(mk._rank_key(c, menu, ir), tuple) for c in s1))
+
+
+def g5_compute_chain():
+    """The generated specs must actually drive metric.py's real compute/suitability/assemble chain
+    — a spec that only LOOKS right is worthless."""
+    print("G5 — compute chain interop")
+    from brain.read.agentic import metrics_kernel as mk
+    M = mk.metric_mod
+    menu = _fake_menu()
+    cands = mk.enumerate_pool_candidates(menu)
+    ir = {k: i for i, k in enumerate(menu)}
+    cands.sort(key=lambda c: mk._rank_key(c, menu, ir))
+    spec = cands[0]
+    comp = M._compute(spec, menu, None)
+    check("_compute returns a value", comp is not None and comp.get("value") is not None)
+    check("_computed_ok accepts it", M._computed_ok(comp))
+    # mixpanel success rate = (33+30) / (33+30+62) = 63/125 = 0.504
+    check("computed value is arithmetically right", abs((comp or {}).get("value", 0) - 0.504) < 1e-6,
+          f"got {(comp or {}).get('value')}")
+    suit = M._suitability(spec, comp, None)
+    asm = M._assemble(spec, comp, None, list(menu), suit, mk._cid(spec), "sig")
+    check("_assemble produces metric_name key", "metric_name" in asm)
+    check("_assemble carries a reproducible recipe",
+          bool((asm.get("numerator") or {}).get("recipe")))
+    check("_sample_size returns an int (not the raw dict)",
+          isinstance(mk._sample_size(spec, menu), int))
+
+
+def g6_result_contract():
+    """The keys the initiative builder reads must be EMITTED by the finish kernel.
+
+    `events` and `subgraph` were read by 14 and 7 call sites respectively and emitted by none —
+    so every chat-created initiative silently derived zero events and an empty source mix."""
+    print("G6 — result contract")
+    from brain.read.agentic import tools
+    src = inspect.getsource(tools)
+    for key in ('"events"', '"event_signal_ids"', '"graph_chains"', '"metric_pool"',
+                '"facts"', '"ref_to_id"', '"ref_meta"', '"external_signals"'):
+        check(f"finish kernel emits {key}", f'result[{key}]' in src or f'{key}:' in src)
+    check("kernel auto-runs the web scan", "kernel_web_scan" in src)
+    check("web ids union into _node_ids", '_ext["_node_ids"] = sorted(set(_prev) | set(_wids))' in src)
+
+
+def g7_external_cap():
+    """The scraped-signal id list must be sized to the CORPUS, not to the rendered quote list.
+    At the old `max(max_quotes*4, 60)` a 600-row crawl contributed 60 signals to Identify and
+    silently dropped the rest."""
+    print("G7 — external signal cap")
+    from brain.read import external_signals as es
+    src = inspect.getsource(es.external_scan)
+    check("_node_ids uses the corpus-scale cap", "node_ids[:_NODE_IDS_MAX]" in src)
+    # Match the CODE, not the prose. The comment beside the fix deliberately quotes the OLD
+    # expression to explain what changed, so a naive substring check flags its own explanation —
+    # a false failure is as bad as a missed one, because it trains you to ignore the gate.
+    code_only = "\n".join(ln.split("#", 1)[0] for ln in src.splitlines())
+    check("no quote-scale slice remains in code", "max_quotes * 4" not in code_only)
+    check("cap is >= 1000", es._NODE_IDS_MAX >= 1000, f"got {es._NODE_IDS_MAX}")
+    check("truncation is reported", "node_ids_capped" in src and "node_ids_total" in src)
+
+
+def g8_scrape_id_stability():
+    """A scraped signal's id must be derived, not random, or every pinned scraped reference dies
+    on the next rebuild."""
+    print("G8 — scraped signal id stability")
+    import uuid
+    from brain import ingest_scrape
+    from brain.stage1_semantic import _SIGNAL_NS
+    src = inspect.getsource(ingest_scrape.ingest_signals) if hasattr(ingest_scrape, "ingest_signals") \
+        else inspect.getsource(ingest_scrape)
+    check("signal_id is uuid5-derived", "uuid.uuid5(_SIGNAL_NS, raw_id)" in src)
+    check("no uuid4 signal_id remains", "signal_id = str(uuid.uuid4())" not in src)
+    check("namespace is the shared one", ingest_scrape._SIGNAL_NS == _SIGNAL_NS)
+    r = "abc-123"
+    check("derivation is stable",
+          uuid.uuid5(_SIGNAL_NS, r) == uuid.uuid5(_SIGNAL_NS, r))
+
+
+def g9_index_repair_preserves_unique():
+    """The stale-index repair must not silently DOWNGRADE a unique index — ArcadeDB refuses UPSERT
+    without one, so the damage would surface far away and much later."""
+    print("G9 — index repair preserves uniqueness")
+    from brain import schema
+    src = inspect.getsource(schema.repair_stale_indexes)
+    check("repair reads the unique flag", 'r.get("unique")' in src)
+    check("repair recreates with the right kind", 'kind = "UNIQUE" if was_unique else "NOTUNIQUE"' in src)
+    check("kg_nodes.node_type is watched", '("kg_nodes", "node_type")' in src)
+
+
+def g10_build_stamp():
+    """A consumer must be able to tell 'the graph was rebuilt' from 'a record changed underneath a
+    stable build'. build_id alone is not enough: an ordinary sync retires revisions with no build."""
+    print("G10 — build stamp")
+    from brain import build_stamp, run_all, run_incremental
+    from ingest import engine
+    check("ID_SPACE is set", bool(build_stamp.ID_SPACE))
+    check("current() returns {} when unknown (never 'unchanged')",
+          "return {}" in inspect.getsource(build_stamp.current))
+    check("run_all stamps a build", "build_stamp.start_build" in inspect.getsource(run_all.run_all))
+    check("run_all closes the build", "build_stamp.finish_build" in inspect.getsource(run_all.run_all))
+    check("run_incremental stamps a build",
+          "build_stamp.start_build" in inspect.getsource(run_incremental.run_incremental))
+    check("sync bumps content_rev", "bump_content_rev" in inspect.getsource(engine))
+
+
+def _fake_menu():
+    return {
+        "stripe": {"success_events": [{"value": "succeeded", "count": 53, "dim": "status"}],
+                   "failure_events": [{"value": "failed", "count": 17, "dim": "status"}],
+                   "neutral_events": [], "success_count": 53, "failure_count": 17,
+                   "scope_streams": ["charges"], "scope_ids_used": False,
+                   "recipe": {"integrations": ["stripe"]}},
+        "mixpanel": {"success_events": [{"value": "Purchase", "count": 33, "dim": "event"},
+                                        {"value": "Add to Cart", "count": 30, "dim": "event"}],
+                     "failure_events": [{"value": "Checkout Failed", "count": 62, "dim": "event"}],
+                     "neutral_events": [], "success_count": 63, "failure_count": 62,
+                     "scope_streams": ["events"], "scope_ids_used": False,
+                     "recipe": {"integrations": ["mixpanel"]}},
+    }
+
+
+def main():
+    print("=" * 72)
+    print("Phase 0 verification — investigation contract + web/metric tools")
+    print("=" * 72)
+    for fn in (g1_belt, g2_watchdog_nesting, g3_spec_shape, g4_determinism, g5_compute_chain,
+               g6_result_contract, g7_external_cap, g8_scrape_id_stability,
+               g9_index_repair_preserves_unique, g10_build_stamp):
+        try:
+            fn()
+        except Exception as e:                                        # noqa: BLE001
+            FAILS.append(f"{fn.__name__} raised")
+            print(f"  FAIL {fn.__name__} raised {type(e).__name__}: {e}")
+    print("=" * 72)
+    print(f"{CHECKS[0]} checks, {len(FAILS)} failed")
+    if FAILS:
+        for f in FAILS:
+            print("   -", f)
+        return 1
+    print("ALL PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

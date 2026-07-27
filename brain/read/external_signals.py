@@ -44,6 +44,11 @@ _FILTER = {"integrations": ["web_scrape"]}
 # A scrape produces at most a few hundred usable items; this is a safety bound, not a sample.
 _MAX_ROWS = 4000
 
+# How many scraped signal ids may ride into the caller (and from there into a stored initiative
+# document). Sized to the CORPUS, not to the rendered quote list — see the note on `_node_ids` in
+# `external_scan`'s return. Bounded because the list is persisted; reported when it truncates.
+_NODE_IDS_MAX = int(os.environ.get("READ_EXTERNAL_NODE_IDS_MAX", "4000"))
+
 # How much of the scraped corpus must actually mention the question before it counts as being ABOUT
 # it. A share, not a single hit — see `is_relevant`.
 _REL_MIN_SHARE = float(os.environ.get("READ_EXTERNAL_MIN_SHARE", "0.15"))
@@ -396,7 +401,21 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
         # the evidence_tools filter that reproduces these numbers — the receipt every other
         # grounded count in this codebase carries
         "recipe": _scope_filter(scrape_id),
-        "_node_ids": node_ids[: max(max_quotes * 4, 60)],
+        # EVERY relevant scraped signal id — NOT a display-sized slice.
+        #
+        # This used to be `node_ids[: max(max_quotes * 4, 60)]`, i.e. 60 ids, because the list was
+        # once only the provenance behind the rendered QUOTES. It is now the sole channel by which
+        # scraped signals reach the initiative: `initiatives.store.derive_identify` unions exactly
+        # this list into the clustering substrate. Capping it at 60 meant a 600-row crawl
+        # contributed 60 signals to Identify and silently dropped the rest — "clusters built from
+        # every signal" was false for any crawl bigger than a rounding error.
+        #
+        # A cap still exists (`_NODE_IDS_MAX`) because an unbounded list rides into a stored
+        # document, but it is set at the corpus scale rather than the quote scale, and — like every
+        # other count in this module — it REPORTS when it truncates instead of hiding it.
+        "_node_ids": node_ids[:_NODE_IDS_MAX],
+        "node_ids_total": len(node_ids),
+        "node_ids_capped": len(node_ids) > _NODE_IDS_MAX,
     }
 
 

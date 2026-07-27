@@ -198,7 +198,15 @@ def repair_stale_indexes(verbose=True):
     # Only what actually breaks a run if wrong — keep this list tight so the check stays cheap.
     watch = (("candidate_triples", "lane"), ("candidate_triples", "status"),
              ("signal_clean", "route"), ("integration_raw", "pipeline_status"),
-             ("signal_dedup_index", "integration"), ("signal_dedup_index", "stream"))
+             ("signal_dedup_index", "integration"), ("signal_dedup_index", "stream"),
+             # kg_nodes.node_type — MEASURED STALE on the live atmos_kg (2026-07-27):
+             # `count(*) WHERE node_type='signal'` returned 12,957 while the row fetch returned
+             # 12,955 signals + 2 UMBRELLA rows, and GROUP BY returned the true 12,955. Every
+             # node_type filter in /api/data, /api/graph and the Data facets reads this index, so
+             # a stale one silently mixes foreign rows into the Signals tab and inflates counts.
+             # (The column also carried DUPLICATE indexes — the same auto-named-leftover pattern
+             # this function was written for.)
+             ("kg_nodes", "node_type"))
     stats = {"checked": 0, "stale": 0, "repaired": 0}
     for table, col in watch:
         try:
@@ -226,6 +234,14 @@ def repair_stale_indexes(verbose=True):
         if verbose:
             print(f"[schema] STALE INDEX {table}.{col} — rebuilding", flush=True)
         names = []
+        # PRESERVE UNIQUENESS. This loop drops every index on the column and recreates ONE — so it
+        # must know whether any of the dropped ones was UNIQUE. It previously did not look, and
+        # unconditionally recreated NOTUNIQUE, which would SILENTLY DOWNGRADE a unique index into a
+        # non-unique one. That matters beyond correctness: ArcadeDB refuses UPSERT without a unique
+        # index (CLAUDE.md §0t), so the downgrade would break every UPSERT on the table at the next
+        # build, far from this code and with no error here. `unique` is a reserved word in SQL but a
+        # perfectly readable FIELD on a schema:indexes row.
+        was_unique = False
         try:
             for r in arcade.query("SELECT FROM schema:indexes"):   # `unique` is a reserved word
                 if r.get("typeName") != table:
@@ -235,6 +251,8 @@ def repair_stale_indexes(verbose=True):
                     cols += [str(x) for x in p] if isinstance(p, list) else [str(p)]
                 if cols == [col] and r.get("name"):
                     names.append(r["name"])
+                    if r.get("unique"):
+                        was_unique = True
         except Exception:
             pass
         for n in names:
@@ -242,11 +260,22 @@ def repair_stale_indexes(verbose=True):
                 arcade.command(f"DROP INDEX `{n}`")
             except Exception:
                 pass
+        kind = "UNIQUE" if was_unique else "NOTUNIQUE"
         try:
-            arcade.command(f"CREATE INDEX IF NOT EXISTS ON {table} ({col}) NOTUNIQUE")
+            arcade.command(f"CREATE INDEX IF NOT EXISTS ON {table} ({col}) {kind}")
             stats["repaired"] += 1
         except Exception:
             stats["errors"] = stats.get("errors", 0) + 1
+            if was_unique:
+                # A unique rebuild can fail on data that has since acquired duplicates. Falling
+                # back to NOTUNIQUE keeps the column INDEXED (queries stay fast) instead of leaving
+                # it with no index at all, and says so loudly rather than pretending it worked.
+                try:
+                    arcade.command(f"CREATE INDEX IF NOT EXISTS ON {table} ({col}) NOTUNIQUE")
+                    print(f"[schema] {table}.{col}: UNIQUE rebuild failed (duplicates?) — "
+                          f"recreated NOTUNIQUE; UPSERT on this table will not work", flush=True)
+                except Exception:
+                    pass
     return stats
 
 
