@@ -7655,10 +7655,18 @@ def initiative_hypotheses_ep(iid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
+    # ── LEGACY REPAIRS ONLY ─────────────────────────────────────────────────────────────────
+    # These two run a file re-ingest and a Decide reconciliation, and they used to fire on EVERY
+    # hypotheses GET — steady-state cost on a read that is supposed to be a pure projection.
+    # An initiative created by the current code needs neither: its cards, evidence catalog and
+    # alignment are all frozen at creation, and post-initiative signals are routed at ATTACH time.
+    # So they are now gated on a row that predates that (`hypotheses_v` below the current build),
+    # which is exactly the population they were written to repair.
+    _is_legacy = _si(it.get("hypotheses_v")) < _HYP_BUILD_VERSION
     try:
-        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
+        if _is_legacy and _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
-        if _backfill_post_statement_evidence(it, iid, _auth_ctx.active_db()):
+        if _is_legacy and _backfill_post_statement_evidence(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:
         print("post evidence migration failed:", e)
@@ -8688,11 +8696,13 @@ def initiative_solutions_ep(iid: str):
                 it = initiatives.get_initiative(iid, detail=True) or it
         except Exception as e:                                        # noqa: BLE001
             print("lazy default-solutions backfill failed:", e)
-    # Repair documents produced by the retired automatic post-creation carry.  The new
-    # contract is review-only for post-creation solution/task proposals; statements never
-    # reach Decide, and no later file can become a direct solution attachment.
+    # LEGACY ONLY. This clears stale file-metadata pointers left by the retired automatic carry.
+    # A row built by the current code has none: post-initiative signals are routed at ATTACH time
+    # and the solutions are real ledger entries, not artifacts to repair. Gating it keeps the
+    # solutions GET a pure read instead of a repair pass that runs on every open.
     try:
-        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
+        if _si(it.get("solutions_v")) < _DEC_BUILD_VERSION \
+                and _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:                                            # noqa: BLE001
         print("decide post-creation reconciliation failed:", e)
@@ -8802,10 +8812,10 @@ def initiative_solution_detail_ep(iid: str, sid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
-    # Same provenance repair as the list endpoint.  Detail must not reintroduce a
-    # post-creation solution through a different read path.
+    # Same LEGACY-only repair as the list endpoint (see the note there).
     try:
-        if _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
+        if _si(it.get("solutions_v")) < _DEC_BUILD_VERSION \
+                and _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db()):
             it = initiatives.get_initiative(iid, detail=True) or it
     except Exception as e:
         print("decide post-creation reconciliation (detail) failed:", e)
