@@ -512,6 +512,11 @@ body{
 /* node size multiplier — smaller nodes so the dense clusters don't overlap */
 const NODE_SCALE=0.66;
 
+/* prefers-reduced-motion: skip the scripted cursor/camera/merge choreography
+   entirely and render the single settled end state instead (no drift jitter,
+   no glow pulse either) — see boot(). */
+const REDUCED=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /* ---------- fit to viewport (scale down only) ---------- */
 const fit=document.getElementById('fit');
 const ZOOM=0.8; // render the whole screen zoomed out to 80%
@@ -680,6 +685,7 @@ const state={
   merge:0,           // 0..1 merge progress
   showMerged:0,      // 0..1 merged node reveal
   glow:0,            // pulsing glow amount
+  clickAt:-1,        // performance.now() of the last node click (drives the click burst)
   t0:performance.now()
 };
 
@@ -739,13 +745,15 @@ function frame(now){
   if(state.settleStart>0){
     state.settle=Math.min(1,(now-state.settleStart)/1400);
   }
-  state.glow=0.5+0.5*Math.sin(now/520);
+  state.glow=REDUCED ? 0.75 : 0.5+0.5*Math.sin(now/520);
+  // age of the last node click, ms (huge once it's stale so the burst just stops drawing)
+  state.clickAge=state.clickAt>0 ? (now-state.clickAt) : 1e9;
 
   ctx.clearRect(0,0,W,H);
 
   // compute pixel positions w/ gentle drift
   for(const n of nodes){
-    const dx=Math.sin(t*n.sp+n.ph)*n.amp, dy=Math.cos(t*n.sp*0.9+n.ph)*n.amp;
+    const dx=REDUCED?0:Math.sin(t*n.sp+n.ph)*n.amp, dy=REDUCED?0:Math.cos(t*n.sp*0.9+n.ph)*n.amp;
     let gx=n.gx, gy=n.gy;
     if(n.isHero && state.merge>0){
       const e=easeInOut(state.merge);
@@ -774,6 +782,14 @@ function frame(now){
       const near=isNearGap(a)&&isNearGap(b);
       if(!near) alpha*= (1-state.highlight*0.82);
       else { alpha=Math.max(alpha,0.16); }
+    }
+    // click confirmation: the edges into the just-clicked cluster light up in
+    // the accent color instead of only dimming everything else, so the click
+    // visibly "selects" something rather than just unfocusing the rest.
+    if((e.hero||e.heroN) && state.highlight>0.05 && state.merge<0.05){
+      col=COL.edgeHi;
+      alpha=Math.max(alpha, 0.55*state.highlight);
+      wid=Math.max(wid, 1.4);
     }
     if(alpha<=0.004) continue;
     ctx.strokeStyle=col.replace(/[\d.]+\)$/,alpha.toFixed(3)+')');
@@ -848,10 +864,21 @@ function drawNode(n){
   ctx.lineWidth=n.r>11?2.1:1.7;
   ctx.strokeStyle=hexA(n.ring,ringA);
   ctx.beginPath();ctx.arc(n.x,n.y,r,0,6.28);ctx.stroke();
-  // hero emphasis
+  // hero emphasis: a clear "selected" ring in the accent color, held through
+  // the highlight window. (Was the node's own ring color at 0.35 opacity —
+  // easy to miss, so the click read as nothing having happened.)
   if(n.isHero && state.highlight>0.2){
-    ctx.lineWidth=2.4;ctx.strokeStyle=hexA(n.ring,ringA);
-    ctx.beginPath();ctx.arc(n.x,n.y,r+2.5,0,6.28);ctx.globalAlpha=0.35*state.highlight;ctx.stroke();ctx.globalAlpha=1;
+    ctx.lineWidth=2.6;ctx.strokeStyle=hexA(COL.hero,ringA);
+    ctx.beginPath();ctx.arc(n.x,n.y,r+3,0,6.28);ctx.globalAlpha=(0.55+0.25*state.glow)*state.highlight;ctx.stroke();ctx.globalAlpha=1;
+  }
+  // click burst: one short expanding, fading ring right at the moment of
+  // click, on the node itself — the explicit "you just clicked THIS" beat
+  // that neither the cursor's own ripple (drawn over the whole stage, not
+  // pinned to a node) nor the slower highlight fade provided.
+  if(n.isHero && state.clickAge<600){
+    const k=state.clickAge/600;
+    ctx.lineWidth=2;ctx.strokeStyle=hexA(COL.hero,(1-k)*0.75);
+    ctx.beginPath();ctx.arc(n.x,n.y,r+3+easeOut(k)*10,0,6.28);ctx.stroke();
   }
   drawGlyph(n,n.x,n.y,r,Math.min(1,ringA*1.1));
 }
@@ -947,7 +974,7 @@ function fillTable(){
 /* ---------- the choreography ---------- */
 async function runOnce(){
   // reset
-  state.settle=0; state.settleStart=-1; state.highlight=0; state.merge=0; state.showMerged=0;
+  state.settle=0; state.settleStart=-1; state.highlight=0; state.merge=0; state.showMerged=0; state.clickAt=-1;
   cam.tx=0;cam.ty=0;cam.ts=1; cam.x=0;cam.y=0;cam.s=1;
   detail.classList.remove('show'); legend.classList.remove('show');
   ['mrow1','mrow2','mrow3'].forEach(id=>document.getElementById(id).classList.remove('show'));
@@ -969,18 +996,27 @@ async function runOnce(){
   legend.classList.add('show');
   await wait(1500);
 
-  // 3) drift cursor over graph, ease camera toward the gap (subtle zoom)
-  const gp=toPx(0.42,0.58);
+  // 3) drift cursor over graph, ease camera toward the gap (subtle zoom).
+  // Target the "Acme" (Slack) hero node itself, the closest of the three
+  // mentions to the gap centroid, so the cursor visibly lands ON a node
+  // circle rather than the empty space between them.
+  const clickTarget={x:hero[2].homeX, y:hero[2].homeY};
+  const gp=toPx(clickTarget.x, clickTarget.y);
   await moveGraph(gp.x-18, gp.y-14, 1000);
-  cam.tx = (26+0.42*(W-52)) - W/2;   // pan the gap toward center-ish
+  cam.tx = (26+0.42*(W-52)) - W/2;   // pan the gap (the 3-mention cluster) toward center-ish
   cam.ty = (16+0.58*(H-32)) - H/2;
   cam.ts = 1.28;
-  await wait(950);
+  await wait(600);
 
-  // 4) click the entity region -> highlight neighbors
-  const gp2=toPx(0.42,0.58);
-  await moveGraph(gp2.x, gp2.y, 650);
+  // 4) click the node -> highlight + select the resolved-mentions cluster.
+  // press() gives the cursor its own click feedback (scale + ripple); the
+  // node itself now gets a matching click beat (burst ring + a solid
+  // selected ring on all three mentions + their edges lighting up) so the
+  // click reads as landing on and activating the graph, not just the UI.
+  const gp2=toPx(clickTarget.x, clickTarget.y);
+  await moveGraph(gp2.x, gp2.y, 500);
   press();
+  state.clickAt=performance.now();
   animateTo(state,'highlight',1,650);
   await wait(850);
 
@@ -1049,6 +1085,9 @@ function boot(){
   requestAnimationFrame(()=>stage.classList.add('in'));
   const m=(location.search.match(/beat=(\w+)/)||[])[1];
   if(m){ requestAnimationFrame(()=>applyBeat(m)); return; }
+  // Reduced motion: skip the looping cursor/camera/merge choreography and
+  // settle straight on the resolved end state (no cursor, no camera pans).
+  if(REDUCED){ requestAnimationFrame(()=>applyBeat('resolved')); return; }
   (async function loop(){
     await wait(650);
     while(true){ await runOnce(); await wait(500); }

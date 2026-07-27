@@ -77,7 +77,7 @@ export const initials = (name, email) => {
 }
 
 export const PLAN_COLORS = {
-  starter: '#6c665e', growth: '#ff6300', build: '#6a3fc0',
+  starter: '#6c665e', growth: '#4f46e5', build: '#8b5cf6',
   enterprise: '#0b7d8f', internal: '#b8791f', none: '#9a948c',
 }
 

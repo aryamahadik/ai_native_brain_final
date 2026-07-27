@@ -1,7 +1,7 @@
 /* ============================================================================
    VERNAIS — ADMIN CONTROL CENTER · design system
    Matched to the Vernais/Atmosphor platform contract (frontend/app/styles/tokens.css):
-   warm-neutral ground · white cards · ONE orange accent (#ff6300) · Inter throughout ·
+   warm-neutral ground · white cards · ONE deep-indigo accent (#4f46e5) · Inter throughout ·
    softened SaaS radius · hairline-driven depth. Dark + light via [data-theme].
    Custom-themed controls only — never a native select/checkbox look.
    Fully responsive: desktop sidebar collapses to an off-canvas drawer on mobile.
@@ -22,12 +22,12 @@
   --line-2:       #d4d0ca;   /* stronger divider / input border */
   --line-3:       #c2bcb2;   /* emphasized */
 
-  /* ---- THE ONE ACCENT: orange ---- */
-  --accent:       #ff6300;
-  --accent-2:     #e85800;   /* pressed */
+  /* ---- THE ONE ACCENT: deep indigo (the admin's own premium identity) ---- */
+  --accent:       #4f46e5;
+  --accent-2:     #4338ca;   /* pressed */
   --accent-ink:   #ffffff;
-  --accent-weak:  #fff0e6;   /* selected rows / soft chips */
-  --accent-line:  #ffcaa8;
+  --accent-weak:  #eef0fe;   /* selected rows / soft chips */
+  --accent-line:  #cbd0f5;
 
   /* ---- ink panel: near-black chrome (primary buttons) ---- */
   --ink-panel:    #1b1815; --on-panel: #ffffff;
@@ -55,7 +55,7 @@
   --shadow-pop: 0 8px 24px -8px rgba(28,23,15,.18), 0 2px 6px -2px rgba(28,23,15,.10);
   --shadow-modal:0 30px 70px -20px rgba(20,15,8,.34), 0 10px 26px -12px rgba(20,15,8,.20);
 
-  --ring: 0 0 0 3px rgba(255,99,0,.20);
+  --ring: 0 0 0 3px rgba(79,70,229,.22);
   --scrim: rgba(28,23,15,.34);
 
   --side-w: 250px;
@@ -78,11 +78,11 @@
   --line-2:    #403a33;
   --line-3:    #4c453c;
 
-  --accent:      #ff7a33;
-  --accent-2:    #ff9152;
-  --accent-ink:  #1a0f06;
-  --accent-weak: #33241a;
-  --accent-line: #5a3d24;
+  --accent:      #8b83f7;
+  --accent-2:    #a49df9;
+  --accent-ink:  #14121f;
+  --accent-weak: #211f3a;
+  --accent-line: #3d3873;
 
   --ink-panel:  #000000; --on-panel: #f3efe8;
 
@@ -97,7 +97,7 @@
   --shadow:     0 1px 2px rgba(0,0,0,.4), 0 12px 38px rgba(0,0,0,.5);
   --shadow-pop: 0 10px 28px -8px rgba(0,0,0,.6), 0 2px 8px -2px rgba(0,0,0,.5);
   --shadow-modal:0 34px 80px -20px rgba(0,0,0,.7), 0 12px 30px -12px rgba(0,0,0,.55);
-  --ring: 0 0 0 3px rgba(255,122,51,.26);
+  --ring: 0 0 0 3px rgba(139,131,247,.30);
   --scrim: rgba(0,0,0,.56);
   color-scheme: dark;
 }
@@ -113,7 +113,7 @@ body {
 button, input, textarea, select { font: inherit; color: inherit; }
 a { color: var(--accent); text-decoration: none; }
 img, svg { display: block; }
-::selection { background: rgba(255,99,0,.16); }
+::selection { background: rgba(79,70,229,.16); }
 :focus-visible { outline: none; }
 button { cursor: pointer; }
 h1, h2, h3, h4 { color: var(--ink); }
@@ -152,7 +152,7 @@ h1, h2, h3, h4 { color: var(--ink); }
 .brand-mark {
   width: 32px; height: 32px; flex: none; border-radius: var(--r); position: relative;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  box-shadow: 0 4px 12px -4px rgba(255,99,0,.5);
+  box-shadow: 0 4px 12px -4px rgba(79,70,229,.5);
   display: grid; place-items: center;
 }
 .brand-mark svg { width: 19px; height: 19px; color: #fff; }
@@ -585,8 +585,8 @@ button.chip:hover { border-color: var(--line-3); }
 .login-wrap { display: grid; grid-template-columns: 1.05fr .95fr; min-height: 100vh; }
 .login-art { background: #141210; position: relative; overflow: hidden; display: flex; align-items: center; padding: 56px; color: #fff; }
 .login-art::before { content: ""; position: absolute; inset: 0; background:
-  radial-gradient(900px 520px at 14% 16%, rgba(255,99,0,.42), transparent 58%),
-  radial-gradient(760px 620px at 86% 94%, rgba(255,125,41,.24), transparent 56%); }
+  radial-gradient(900px 520px at 14% 16%, rgba(79,70,229,.5), transparent 58%),
+  radial-gradient(760px 620px at 86% 94%, rgba(99,91,255,.28), transparent 56%); }
 .login-art::after { content: ""; position: absolute; inset: 0;
   background-image: linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px);
   background-size: 38px 38px; mask-image: radial-gradient(circle at 50% 40%, #000, transparent 78%); }
