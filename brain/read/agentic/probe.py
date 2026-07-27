@@ -523,24 +523,58 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
     # is exactly what it is for). Same population the rest of the run reasons over, because it is
     # the same `kg_nodes` table the graph is loaded from.
     rows = []
-    try:
-        from brain.arcade import query_on as _q
-        db = getattr(store, "db", None) or os.environ.get("BRAIN_DB") or "atmos_kg"
-        got = _q(db, "SELECT node_id FROM kg_nodes WHERE node_type='signal' "
-                     f"AND integration='web_scrape' ORDER BY node_id LIMIT {int(WEB_SIGNALS_MAX_POP)}") or []
-        ids = [str(r.get("node_id")) for r in got if r.get("node_id")]
-        out["population_capped"] = len(ids) >= int(WEB_SIGNALS_MAX_POP)
-        for nid in ids:
-            n = None
+    _embs = {}                  # node_id -> vector, read in the SAME query as the population
+    if store is not None:
+        try:
+            from brain.arcade import query_on as _q
+            db = getattr(store, "db", None) or os.environ.get("BRAIN_DB") or "atmos_kg"
+            # `embedding` rides along in the SAME query. It is NOT reachable any other way:
+            # `store.fetch_nodes` does not return it, so `kg.nodes[nid]["emb"]` is always None and
+            # the embedding-ranking branch below could never engage — the function's own docstring
+            # promised similarity ranking that was structurally unreachable, and it silently fell
+            # back to term overlap on every call. One query, no extra round trip.
+            got = _q(db, "SELECT node_id, embedding FROM kg_nodes WHERE node_type='signal' "
+                         f"AND integration='web_scrape' ORDER BY node_id "
+                         f"LIMIT {int(WEB_SIGNALS_MAX_POP)}") or []
+            ids = [str(r.get("node_id")) for r in got if r.get("node_id")]
             try:
-                n = kg.signals.get(nid)          # lazy map: loads this one row on demand
+                from brain import vecio as _vecio
+                for r in got:
+                    nid, raw = str(r.get("node_id") or ""), r.get("embedding")
+                    if not nid or raw is None:
+                        continue
+                    v = _vecio.decode(raw)
+                    # `decode` returns an ndarray — `if not v` raises "truth value of an array is
+                    # ambiguous" (CLAUDE.md §0az). Compare against None explicitly.
+                    if v is not None:
+                        _embs[nid] = v
             except Exception:                                         # noqa: BLE001
-                n = None
-            # A node with no hydrated text still counts as part of the corpus and can still be
-            # returned by id — the ids are the only thing the finish kernel actually needs.
-            rows.append((nid, n or {}))
-    except Exception as e:                                            # noqa: BLE001
-        return {**out, "error": f"{type(e).__name__}: {e}"}
+                pass                      # ranking degrades to term overlap; membership unchanged
+            out["population_capped"] = len(ids) >= int(WEB_SIGNALS_MAX_POP)
+            for nid in ids:
+                try:
+                    n = kg.signals.get(nid)      # lazy map: loads this one row on demand
+                except Exception:                                     # noqa: BLE001
+                    n = None
+                # A node with no hydrated text still counts as part of the corpus and can still be
+                # returned by id — the ids are the only thing the finish kernel actually needs.
+                rows.append((nid, n or {}))
+            out["source"] = "db"
+        except Exception as e:                                        # noqa: BLE001
+            out["query_error"] = f"{type(e).__name__}: {e}"
+    if not rows:
+        # FALLBACK — whatever the graph already holds. Reached when there is no store to ask, the
+        # query failed, or the workspace genuinely has no scraped nodes (in which case the map is
+        # empty too, so the honest-empty answer is unchanged). It can only ADD rows the DB pass
+        # missed, never remove one, so the primary path stays authoritative.
+        try:
+            for nid, n in (getattr(kg, "signals", None) or {}).items():
+                if str((n or {}).get("integration") or "") == "web_scrape":
+                    rows.append((str(nid), n))
+            if rows:
+                out["source"] = "graph"
+        except Exception as e:                                        # noqa: BLE001
+            return {**out, "error": f"{type(e).__name__}: {e}"}
     out["total"] = len(rows)
     if not rows:
         # Honest empty: "this workspace has no scraped data" is a real answer, not a failure.
@@ -569,7 +603,10 @@ def web_signals(store, kg, query, query_vec=None, top_k=None, scrape_id=None):
             qv = _np.asarray(query_vec, dtype="float32")
             qn = float(_np.linalg.norm(qv)) or 1.0
             for nid, n in rows:
-                v = (nodes.get(nid) or {}).get("emb")
+                # Prefer the vector read alongside the population; `kg.nodes` never carries one.
+                v = _embs.get(nid)
+                if v is None:
+                    v = (nodes.get(nid) or {}).get("emb")
                 if v is None:
                     continue
                 v = _np.asarray(v, dtype="float32")

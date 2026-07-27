@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import sys
 
 FAILS = []
@@ -299,6 +300,74 @@ def _fake_menu():
     }
 
 
+def g14_web_signals_population():
+    """`web_signals` must read the scraped population from the DB, not from `kg.signals`.
+
+    `kg.signals` is a `_LazyMap` — demand-loaded, so `.items()` yields only what an earlier step
+    hydrated. Iterating it as the corpus returned total=0 on every real run while the graph held 7
+    web_scrape signal nodes, and nothing raised: it returned its honest-looking "no web_scrape
+    signals in this workspace" note. `LazyKG.signals_for_integration` builds its index the same way
+    and is inert for the same reason.
+    """
+    print("G14 — web_signals reads a real population")
+    from brain.read.agentic import probe, lazykg
+
+    raw = inspect.getsource(probe.web_signals)
+    # Strip comments before asserting on code. The fix is documented in prose that necessarily
+    # names both the old expression and `signals_for_integration`, so a substring test over the raw
+    # source fails on its own explanation — the same self-referential trap as the mechanism gate.
+    src = "\n".join(re.sub(r"#.*$", "", ln) for ln in raw.split("\n"))
+    check("queries kg_nodes for the population", "FROM kg_nodes" in src and "web_scrape" in src)
+    check("hydrates through the lazy map (its actual purpose)", "kg.signals.get(" in src)
+    check("does not use the equally-inert signals_for_integration",
+          "signals_for_integration" not in src)
+    check("the population cap is declared in the receipt", "population_capped" in src)
+    check("the cap is a knob", isinstance(probe.WEB_SIGNALS_MAX_POP, int))
+    check("the DB pass is primary (it labels its source)", '"source"] = "db"' in src)
+    # The graph pass must remain a FALLBACK, never the primary read — that ordering IS the fix.
+    check("the graph pass runs only when the DB pass produced nothing",
+          src.index("FROM kg_nodes") < src.index('getattr(kg, "signals"'))
+
+    # Prove the lazy map really does behave that way, so this gate keeps testing the real reason.
+    lm = lazykg._LazyMap(lambda k: {"integration": "web_scrape"})
+    check("_LazyMap.items() is empty before anything is hydrated", list(lm.items()) == [])
+    lm.get("x")
+    check("_LazyMap.items() only ever shows what was hydrated", [k for k, _ in lm.items()] == ["x"])
+
+
+def g15_kernel_web_scan_is_gated():
+    """The kernel's web-signal union feeds `_node_ids`, the ONLY channel by which a scraped signal
+    reaches an initiative's clustering substrate — so it MUST pass the same relevance gate
+    `external_scan` uses, and must fail CLOSED.
+
+    Measured: a WHOOP wrist-sensor crawl against "why are checkouts dropping" — external_scan
+    correctly said skipped=off_topic and this block then overrode it with present=True and the raw
+    ids. It was harmless only while the scan was silently returning nothing.
+    """
+    print("G15 — the kernel web scan is relevance-gated")
+    from brain.read.agentic import tools as T
+    from brain.read import external_signals as es
+
+    src = inspect.getsource(T.register_all) if hasattr(T, "register_all") else inspect.getsource(T)
+    check("the union is gated by relevant_rows", "relevant_rows(" in src)
+    check("it fails CLOSED when the gate is unusable", "admitting nothing" in src)
+    check("total reports what was ADMITTED, not the corpus size",
+          'len(_ext["_node_ids"])' in src)
+    check("the receipt separates corpus size from admitted count",
+          '"corpus_total"' in src and '"admitted"' in src)
+
+    # The gate itself must actually discriminate — on real terms, not a stub.
+    rows = [{"signal_id": "a", "text": "checkout failed with a declined card", "fields": {}},
+            {"signal_id": "b", "text": "checkout conversion dropped after the release", "fields": {}},
+            {"signal_id": "c", "text": "the wrist strap slips down during workouts", "fields": {}},
+            {"signal_id": "d", "text": "promo code rejected at checkout", "fields": {}}]
+    keep = {r["signal_id"] for r in es.relevant_rows(rows, "why are checkouts dropping", [])}
+    check("on-topic rows are admitted", {"a", "b", "d"} <= keep, str(sorted(keep)))
+    check("the off-topic row is dropped", "c" not in keep, str(sorted(keep)))
+    check("no query terms => nothing to filter on => all rows pass",
+          len(es.relevant_rows(rows, "", [])) == len(rows))
+
+
 def g12_replay_cache():
     """The `_count_replay` memo must be OUTPUT-IDENTICAL, workspace-keyed, and bounded.
 
@@ -403,7 +472,8 @@ def main():
     for fn in (g1_belt, g2_watchdog_nesting, g3_spec_shape, g4_determinism, g5_compute_chain,
                g6_result_contract, g7_external_cap, g8_scrape_id_stability,
                g9_index_repair_preserves_unique, g10_build_stamp, g11_real_shapes,
-               g12_replay_cache, g13_naming_is_bounded):
+               g12_replay_cache, g13_naming_is_bounded, g14_web_signals_population,
+               g15_kernel_web_scan_is_gated):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001
