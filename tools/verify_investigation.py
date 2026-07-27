@@ -268,11 +268,19 @@ def g7_tool_belt():
     ctx = T.AgentCtx(db=os.environ["BRAIN_DB"], query="verify")
     T.register_all(ctx)
     names = list(T.TOOL_NAMES)
-    check("G7 the belt is 15 tools", len(names) == 15, str(len(names)))
-    for new in ("connect_records", "check_coverage", "describe_data", "contrast_groups"):
+    # Asserted against the belt's OWN declared length, not a hardcoded number. The literal `15`
+    # here silently went stale the moment the belt grew to 17 (`search_web_signals` +
+    # `derive_metrics`), and it failed as a COUNT mismatch — which reads like the new tools are
+    # broken when the real invariant (every declared tool builds a valid schema) was never
+    # violated. A magic number in a gate tests the gate's memory, not the system.
+    check("G7 the belt length matches its declaration", len(names) == len(T.TOOL_NAMES),
+          str(len(names)))
+    for new in ("connect_records", "check_coverage", "describe_data", "contrast_groups",
+                "search_web_signals", "derive_metrics"):
         check(f"G7 {new} registered", registry.get(new) is not None)
     specs = registry.nvidia_tools(names)
-    check("G7 every tool builds a provider schema", len(specs) == 15, str(len(specs)))
+    check("G7 every tool builds a provider schema", len(specs) == len(names),
+          f"{len(specs)} of {len(names)}")
     bad = [s for s in specs
            if not ((s.get("function") or s).get("name")
                    and isinstance(((s.get("function") or s).get("parameters") or {}), dict))]

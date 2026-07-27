@@ -326,6 +326,25 @@ def _fallback_spec(menu):
 
 
 # ── COMPUTE: grounded counts (sum the real per-value menu counts) ──────────────────────
+_REPLAY_CACHE = {}          # (db, integ, streams, window) -> ({value: count}, capped)
+_REPLAY_CACHE_MAX = 64
+
+
+def _replay_cache_key(integ, streams, win_filters):
+    """Keyed on what the QUERY actually depends on — and on the workspace DB.
+
+    Omitting the DB would let one workspace's counts answer another's, which is the tenant
+    boundary this codebase enforces by contextvar rather than by row scoping.
+    """
+    try:
+        from auth import context as _auth_ctx
+        db = _auth_ctx.active_kg_db() or os.environ.get("BRAIN_DB") or ""
+    except Exception:                                            # noqa: BLE001
+        db = os.environ.get("BRAIN_DB") or ""
+    win = tuple(sorted((k, str(v)) for k, v in (win_filters or {}).items()))
+    return (str(db), str(integ), tuple(sorted(str(s) for s in (streams or []))), win)
+
+
 def _count_replay(integ, streams, values, win_filters):
     """Count the chosen event values EXACTLY as measure_recompute will replay them: integration +
     streams + window, summing the per-value classify counts — deliberately WITHOUT the query-scoped
@@ -338,24 +357,41 @@ def _count_replay(integ, streams, values, win_filters):
     the growth trend is a scope artefact rather than real movement. The invariant restored here is:
     THE BASELINE MUST BE PRODUCED BY THE SAME RECIPE THE READINGS REPLAY.
     Returns None on any failure → the caller keeps the id-scoped count (no worse than before)."""
-    flt = {"integrations": [integ], **({"streams": list(streams)} if streams else {}), **(win_filters or {})}
-    try:
-        oc = et.classify_events(flt, intent="both")
-    except Exception as e:                                       # noqa: BLE001
-        print("[metric] replay count failed:", str(e)[:120])
-        return None
-    by = {}
-    for grp in ("success", "failure", "neutral"):
-        for x in ((oc.get("buckets") or {}).get(grp) or []):
-            if x.get("value") is not None:
-                by[str(x["value"])] = int(x.get("count") or 0)
+    # `classify_events` depends ONLY on (integration, streams, window) — `values` is applied
+    # afterwards as pure arithmetic over the returned buckets. Deriving a metric POOL calls this
+    # twice per candidate (numerator + denominator), so 12 candidates over 4 integrations issued
+    # 24 identical-by-filter scans: MEASURED 76.1s, and it sat in front of the answer. Caching the
+    # buckets per distinct filter is output-identical by construction (same `by`, same `values`
+    # arithmetic) and collapses those 24 scans to one per (integration, streams, window).
+    _ck = _replay_cache_key(integ, streams, win_filters)
+    _hit = _REPLAY_CACHE.get(_ck)
+    if _hit is not None:
+        by, _capped = _hit
+    else:
+        flt = {"integrations": [integ], **({"streams": list(streams)} if streams else {}),
+               **(win_filters or {})}
+        try:
+            oc = et.classify_events(flt, intent="both")
+        except Exception as e:                                   # noqa: BLE001
+            print("[metric] replay count failed:", str(e)[:120])
+            return None
+        by = {}
+        for grp in ("success", "failure", "neutral"):
+            for x in ((oc.get("buckets") or {}).get(grp) or []):
+                if x.get("value") is not None:
+                    by[str(x["value"])] = int(x.get("count") or 0)
+        _capped = bool(oc.get("scan_capped") or oc.get("truncated"))
+        if len(_REPLAY_CACHE) >= _REPLAY_CACHE_MAX:
+            _REPLAY_CACHE.clear()                                 # bounded; a pool run refills it
+        _REPLAY_CACHE[_ck] = (by, _capped)
     if not any(str(v) in by for v in values):
         return None
     return {"count": sum(by.get(str(v), 0) for v in values),
             # the PER-VALUE counts too, so the receipt the PM sees ("show the math") adds up to the
             # value instead of showing the superseded id-scoped rows beside a replay-scoped total.
             "per_value": {str(v): by.get(str(v), 0) for v in values},
-            "capped": bool(oc.get("scan_capped") or oc.get("truncated"))}
+            # `_capped`, not `oc` — on a cache HIT there is no `oc` in scope at all.
+            "capped": bool(_capped)}
 
 
 def _replay_faithful(menu, integ, side, win_filters):

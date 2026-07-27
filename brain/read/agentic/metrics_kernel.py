@@ -45,6 +45,10 @@ POOL_PER_EVENT = int(os.environ.get("READ_METRIC_POOL_PER_EVENT", "3"))
 EXTERNAL_POOL_SIZE = int(os.environ.get("READ_METRIC_EXTERNAL_POOL_SIZE", "4"))
 NAME_TIMEOUT = float(os.environ.get("READ_METRIC_NAME_TIMEOUT",
                                     str(getattr(brain_config, "METRIC_LLM_TIMEOUT", 30.0))))
+# Per-attempt (`NAME_TIMEOUT`) is NOT a bound on the naming step: `llm.complete` walks a
+# three-model fallback chain with retries, so the real worst case is that timeout times the
+# chain length times the retry count. This is the cap on the whole step. 0 disables naming.
+NAME_TOTAL_BUDGET_SEC = float(os.environ.get("READ_METRIC_NAME_BUDGET_SEC", "45"))
 
 
 # ── deterministic candidate generation ───────────────────────────────────────────────────
@@ -192,9 +196,23 @@ def _name_and_rank(query, root_cause, candidates):
             f"COMPUTED METRICS:\n{lines}")
     try:
         from .. import llm as llm_mod
+        # `complete(user, *, system=...)` takes the user turn as a STRING and shapes the messages
+        # itself (`_messages`). Passing a messages LIST as `user` nested it as the user turn's
+        # `content`, which every provider rejects with HTTP 400 — so all three models in the
+        # fallback chain failed and naming silently degraded to the deterministic labels on every
+        # run. The failure looked like an outage; it was the call shape.
         raw = llm_mod.complete(
-            [{"role": "system", "content": _NAME_SYSTEM}, {"role": "user", "content": user}],
+            user,
+            system=_NAME_SYSTEM,
             model=getattr(brain_config, "METRIC_MODEL", None),
+            # REASONING OFF for this one call. Product calls are pinned to MAX effort
+            # (`llm_core._fireworks_effort`), and an explicit OFF is the one level that pin
+            # honors. Naming/ranking already-computed metrics is a short structured pick over a
+            # closed menu — at max effort it spent its whole budget thinking and timed out, which
+            # is the same failure the kernel's R8/R9 calls hit and solved the same way. Doing it
+            # per-call avoids the process-wide `_reasoning_override` lock, which a
+            # deadline-abandoned thread could otherwise still be holding.
+            reasoning_effort="none",
             temperature=0, json_mode=True, timeout=NAME_TIMEOUT,
             max_tokens=int(getattr(brain_config, "METRIC_MAX_TOKENS", 2000)))
         obj = raw if isinstance(raw, dict) else json.loads(raw)
@@ -221,6 +239,52 @@ def _name_and_rank(query, root_cause, candidates):
 
 
 # ── external (web-scrape) candidates ─────────────────────────────────────────────────────
+
+def _named_within_deadline(ctx, cands, budget_sec):
+    """`_name_and_rank` under a hard OVERALL wall-clock cap. Returns {} when it overruns.
+
+    {} is the same value the naming call already returns on failure, and the caller then keeps
+    the deterministic names — so overrunning degrades a label, never the metric or the answer.
+    The worker is a daemon thread: if the provider chain is wedged we stop WAITING on it, which
+    is the part the user pays for, and the process still exits.
+    """
+    import concurrent.futures as _cf
+    if budget_sec <= 0:
+        return {}
+    t0 = time.time()
+    ex = _cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="metric-name")
+    try:
+        fut = ex.submit(_name_and_rank, ctx.query, getattr(ctx, "root_cause_hint", ""), cands)
+        try:
+            return fut.result(timeout=budget_sec) or {}
+        except _cf.TimeoutError:
+            print(f"[metrics_kernel] naming exceeded its {budget_sec:.0f}s budget after "
+                  f"{time.time()-t0:.0f}s — keeping deterministic names", flush=True)
+            return {}
+        except Exception as e:                                        # noqa: BLE001
+            print(f"[metrics_kernel] naming failed ({type(e).__name__}) — keeping "
+                  f"deterministic names", flush=True)
+            return {}
+    finally:
+        ex.shutdown(wait=False)
+
+
+def _external_terms(ctx):
+    """The words that decide whether a scraped corpus is about THIS question.
+
+    Mirrors the finish kernel's `external_scan` call: the query's own words come first and the
+    run's hypotheses only fill the remaining slots (see `external_signals._relevance_terms`).
+    Returns [] rather than raising — these terms are a receipt, never a gate, so a failure here
+    must not cost the whole pool.
+    """
+    try:
+        from .. import external_signals as _es
+        focus = [str(h.get("text") or h.get("statement") or "")
+                 for h in (getattr(ctx, "hypotheses", None) or []) if isinstance(h, dict)]
+        return list(_es._relevance_terms(ctx.query, [t for t in focus if t]) or [])
+    except Exception:                                                 # noqa: BLE001
+        return []
+
 
 def _external_candidates(ctx, window):
     """The external slot, derived from KG `web_scrape` SIGNALS.
@@ -259,7 +323,14 @@ def _external_candidates(ctx, window):
                    "formula": "count(web_scrape signals matching this question)",
                    "recipe": scan.get("recipe") or {}, "window": window},
         "facets": {"integration": "web_scrape", "outcome": "volume",
-                   "terms": es._relevance_terms(ctx.query) if hasattr(es, "_relevance_terms") else [],
+                   # `_relevance_terms(query, focus_terms)` takes TWO arguments. Guarding this with
+                   # `hasattr` proved the NAME existed and nothing about the CALL, so it raised
+                   # TypeError on every run — and because `derive_pool` had no top-level guard
+                   # (despite promising "never raises"), the whole metric pool was lost and the
+                   # retired post-answer sidecar was silently the only thing still producing a
+                   # metric. Pass the run's own hypotheses as the focus terms, exactly as the
+                   # finish kernel does for `external_scan`.
+                   "terms": _external_terms(ctx),
                    "sample_size": total},
     }]
     if total and neg:
@@ -286,8 +357,32 @@ def _external_candidates(ctx, window):
 def derive_pool(ctx):
     """{version, pool_key, candidates[], external_candidates[], scope, partial, reason}.
 
-    Never raises — a metric is additive, and a failure here must never cost a finished answer.
+    NEVER RAISES — enforced here by an actual guard, not by a promise in a docstring.
+
+    It used to make exactly that promise with no top-level try, and the body calls into the
+    graph loader, the event scan, the menu enumeration and the external scan — any of which can
+    raise. One did (`_relevance_terms` called with the wrong arity), so the pool was lost on
+    100% of runs. The caller swallowed it into a print on the subprocess's stderr, which nothing
+    reads, and the symptom presented as "the feature does nothing" rather than as an error.
+
+    A metric is additive: a failure must cost the metric, never the finished answer — and it
+    must say so in the returned receipt so the absence is legible instead of silent.
     """
+    t0 = time.time()
+    try:
+        return _derive_pool(ctx)
+    except Exception as e:                                            # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        print(f"[metrics_kernel] derive_pool failed: {type(e).__name__}: {e}", flush=True)
+        return {"version": 1, "candidates": [], "external_candidates": [], "scope": {},
+                "partial": True, "reason": f"metric derivation failed: {type(e).__name__}",
+                "error": f"{type(e).__name__}: {e}",
+                "elapsed_sec": round(time.time() - t0, 1)}
+
+
+def _derive_pool(ctx):
+    """The real body. See `derive_pool` for the guard contract."""
     t0 = time.time()
     from .controller import _acquire_full_graph, _build_event_scan   # late: avoids a cycle
     from .. import graph as graph_mod
@@ -369,7 +464,13 @@ def derive_pool(ctx):
             },
         })
 
-    named = _name_and_rank(ctx.query, getattr(ctx, "root_cause_hint", ""), cands)
+    # HARD OVERALL DEADLINE on naming. `NAME_TIMEOUT` is per-ATTEMPT, and `complete()` walks a
+    # three-model fallback chain with retries, so one stalled provider cost a MEASURED ~190s —
+    # spent entirely on cosmetic labels, in front of the user's answer, when a deterministic name
+    # is already computed for every candidate. Bounding the whole attempt (not each hop) is the
+    # same nesting discipline the rest of this file applies: whenever two limits govern one
+    # operation, the outer one has to actually contain the inner.
+    named = _named_within_deadline(ctx, cands, NAME_TOTAL_BUDGET_SEC)
     for c in cands:
         n = named.get(c["candidate_id"]) or {}
         c["preference"] = int(n.get("preference") or 0)

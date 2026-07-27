@@ -215,9 +215,33 @@ def g11_real_shapes():
     # (a) _scope_and_menu returns (integrations, WINDOW, MENU) — unpacking it as (scope, menu,
     #     window) binds the menu to `window`, so `if not menu:` tests the wrong value and the pool
     #     is empty on every run.
-    src = inspect.getsource(mk.derive_pool)
+    # `derive_pool` is now a thin never-raises wrapper around `_derive_pool`, so the unpack lives
+    # in the body — read both so this keeps testing the code that actually runs.
+    src = inspect.getsource(mk.derive_pool) + inspect.getsource(mk._derive_pool)
     check("derive_pool unpacks _scope_and_menu in the right order",
           "scope, window, menu = metric_mod._scope_and_menu" in src)
+
+    # The wrapper's promise is load-bearing: `_relevance_terms` was called with the wrong arity,
+    # the docstring said "never raises" with no guard, and the whole pool was lost on 100% of runs
+    # while the retired post-answer sidecar quietly became the only source of a metric.
+    check("derive_pool actually guards (the docstring is not the guard)",
+          "try:" in inspect.getsource(mk.derive_pool)
+          and "return _derive_pool(ctx)" in inspect.getsource(mk.derive_pool))
+
+    class _Boom:
+        query = "x"
+        def __getattr__(self, k): raise RuntimeError("exploding ctx")
+    _out = mk.derive_pool(_Boom())
+    check("a raising ctx yields a receipt, not an exception",
+          isinstance(_out, dict) and _out.get("error") and _out.get("candidates") == [])
+
+    # `_relevance_terms(query, focus_terms)` takes TWO arguments — the original call passed one
+    # behind a `hasattr` guard, which proves the NAME exists and nothing about the CALL.
+    _terms = mk._external_terms(types.SimpleNamespace(
+        query="why are checkouts dropping",
+        hypotheses=[{"text": "promo validation errors"}]))
+    check("_external_terms calls _relevance_terms with both arguments",
+          isinstance(_terms, list) and "checkout" in _terms, str(_terms[:6]))
 
     # (b) _compute returns each side as a DICT; int() on one raises inside a per-candidate
     #     try/except and silently empties the whole pool.
@@ -275,13 +299,111 @@ def _fake_menu():
     }
 
 
+def g12_replay_cache():
+    """The `_count_replay` memo must be OUTPUT-IDENTICAL, workspace-keyed, and bounded.
+
+    `classify_events` depends only on (integration, streams, window); `values` is applied
+    afterwards as pure arithmetic. Deriving a pool called it twice per candidate — a MEASURED
+    120.8s for 20 scans that returned 2 distinct results, sitting in front of the answer. A
+    cache is only safe if it cannot answer one workspace's question with another's data.
+    """
+    from brain.read import metric as M
+
+    # (a) the key separates workspaces — the tenant boundary is a contextvar, not a row filter
+    import os as _os
+    _old = _os.environ.get("BRAIN_DB")
+    try:
+        _os.environ["BRAIN_DB"] = "ws_a_kg"
+        k_a = M._replay_cache_key("stripe", ["charges"], {"after": "2026-01-01"})
+        _os.environ["BRAIN_DB"] = "ws_b_kg"
+        k_b = M._replay_cache_key("stripe", ["charges"], {"after": "2026-01-01"})
+    finally:
+        if _old is None:
+            _os.environ.pop("BRAIN_DB", None)
+        else:
+            _os.environ["BRAIN_DB"] = _old
+    check("replay cache key separates workspaces", k_a != k_b)
+
+    # (b) the key ignores `values` (they are arithmetic) but respects streams + window
+    base = M._replay_cache_key("stripe", ["charges"], {"after": "2026-01-01"})
+    check("key respects streams", base != M._replay_cache_key("stripe", ["refunds"], {"after": "2026-01-01"}))
+    check("key respects window", base != M._replay_cache_key("stripe", ["charges"], {"after": "2026-06-01"}))
+    check("key is order-insensitive on streams",
+          M._replay_cache_key("s", ["a", "b"], {}) == M._replay_cache_key("s", ["b", "a"], {}))
+
+    # (c) OUTPUT IDENTITY + the call collapse, against a stub that counts scans
+    calls = [0]
+    real = M.et.classify_events
+    M.et.classify_events = lambda *a, **k: (
+        calls.__setitem__(0, calls[0] + 1) or
+        {"buckets": {"success": [{"value": "paid", "count": 7}],
+                     "failure": [{"value": "failed", "count": 3}],
+                     "neutral": []}})
+    try:
+        M._REPLAY_CACHE.clear()
+        a1 = M._count_replay("stripe", ["charges"], ["paid"], {})
+        a2 = M._count_replay("stripe", ["charges"], ["failed"], {})
+        a3 = M._count_replay("stripe", ["charges"], ["paid", "failed"], {})
+        check("memo collapses same-filter scans", calls[0] == 1, f"{calls[0]} scan(s)")
+        check("per-value arithmetic still differs per call",
+              (a1["count"], a2["count"], a3["count"]) == (7, 3, 10),
+              str((a1["count"], a2["count"], a3["count"])))
+        # a cache HIT must not reference `oc` — that was a NameError waiting for the second call
+        check("cache hit reports capped without touching the raw response",
+              a2.get("capped") is False and a3.get("capped") is False)
+        M._REPLAY_CACHE.clear()
+        calls[0] = 0
+        b1 = M._count_replay("stripe", ["charges"], ["paid"], {})
+        check("uncached and cached results are identical", a1 == b1)
+    finally:
+        M.et.classify_events = real
+        M._REPLAY_CACHE.clear()
+
+    check("cache is bounded", isinstance(M._REPLAY_CACHE_MAX, int) and M._REPLAY_CACHE_MAX > 0)
+
+
+def g13_naming_is_bounded():
+    """Naming has a deterministic fallback, so it must never be able to hold up the answer.
+
+    `NAME_TIMEOUT` is PER-ATTEMPT and `complete()` walks a 3-model chain with retries — MEASURED
+    ~190s spent on cosmetic labels in front of the user's answer. Same nesting rule as everywhere
+    else in this system: when two limits govern one operation, the outer one must contain it.
+    """
+    import time as _t
+    import types
+    from brain.read.agentic import metrics_kernel as mk
+    check("a total naming budget exists", isinstance(mk.NAME_TOTAL_BUDGET_SEC, float))
+    check("the total budget contains at least one attempt",
+          mk.NAME_TOTAL_BUDGET_SEC >= mk.NAME_TIMEOUT,
+          f"budget={mk.NAME_TOTAL_BUDGET_SEC} attempt={mk.NAME_TIMEOUT}")
+
+    # overrunning returns {} (deterministic names) instead of raising or blocking
+    _orig = mk._name_and_rank
+    mk._name_and_rank = lambda *a, **k: _t.sleep(30)
+    try:
+        t0 = _t.time()
+        out = mk._named_within_deadline(types.SimpleNamespace(query="q", root_cause_hint=""), [], 1.0)
+        dt = _t.time() - t0
+    finally:
+        mk._name_and_rank = _orig
+    check("naming overrun degrades to deterministic names", out == {})
+    check("naming overrun does not block past its budget", dt < 5.0, f"{dt:.1f}s")
+
+    # reasoning is explicitly OFF for this call — the product pin raises everything else to max
+    src = inspect.getsource(mk._name_and_rank)
+    check("naming asks for reasoning_effort=none", 'reasoning_effort="none"' in src)
+    check("naming passes the user turn as a string, not a messages list",
+          "[{\"role\": \"system\"" not in src and "system=_NAME_SYSTEM" in src)
+
+
 def main():
     print("=" * 72)
     print("Phase 0 verification — investigation contract + web/metric tools")
     print("=" * 72)
     for fn in (g1_belt, g2_watchdog_nesting, g3_spec_shape, g4_determinism, g5_compute_chain,
                g6_result_contract, g7_external_cap, g8_scrape_id_stability,
-               g9_index_repair_preserves_unique, g10_build_stamp, g11_real_shapes):
+               g9_index_repair_preserves_unique, g10_build_stamp, g11_real_shapes,
+               g12_replay_cache, g13_naming_is_bounded):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001
