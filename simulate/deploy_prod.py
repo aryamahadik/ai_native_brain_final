@@ -72,22 +72,45 @@ def backup(db: str) -> str:
 
 
 def wipe(db: str):
+    """Empty the target tables, and REFUSE TO CONTINUE if any of them is not actually empty.
+
+    This used to swallow a failed DELETE (`except Exception: break`) and then print the remaining
+    count as if it were a result. The loader ran regardless, and because `integration_raw.raw_id`
+    carries a UNIQUE index, re-inserting a surviving row fails the whole batch with
+    "Found duplicate key ... on index 'integration_raw[raw_id]'". The 409 is the SYMPTOM; a wipe
+    that quietly did nothing is the cause.
+    """
+    failed = []
     for t in WIPE_DOCS + WIPE_VERTICES:
         before = _count(db, t)
         if before == 0:
             continue
         verb = "DELETE VERTEX FROM" if t in WIPE_VERTICES else "DELETE FROM"
+        last_err = None
         for _ in range(2000):
             if _count(db, t) == 0:
                 break
             try:
                 arcade.command_on(db, f"{verb} `{t}` LIMIT 5000")
-            except Exception:
+            except Exception as e:                                    # noqa: BLE001
+                last_err = e
                 try:
                     arcade.command_on(db, f"{verb} `{t}`")
-                except Exception:
+                except Exception as e2:                               # noqa: BLE001
+                    last_err = e2
                     break
-        print(f"[wipe] {t:24} {before:>7} → {_count(db, t)}")
+        after = _count(db, t)
+        print(f"[wipe] {t:24} {before:>7} → {after}")
+        if after:
+            failed.append((t, after, last_err))
+    if failed:
+        print("\n[wipe] REFUSING TO LOAD — these tables are not empty:")
+        for t, n, err in failed:
+            print(f"   {t}: {n} row(s) remain" + (f"  ({type(err).__name__}: {str(err)[:120]})" if err else ""))
+        raise SystemExit(
+            "Wipe did not complete. Loading now would collide with the surviving rows on the unique "
+            "index integration_raw[raw_id]. Re-run, or use --resume to load only the rows that are "
+            "not already present.")
     for t in RESET_STATUS:
         try:
             arcade.command_on(db, f"DELETE FROM `{t}`")
@@ -95,21 +118,88 @@ def wipe(db: str):
             pass
 
 
-def load(db: str, path: str, batch: int = 150):
+def load(db: str, path: str, batch: int = 150, resume: bool = False):
+    """Insert the JSONL into `integration_raw`.
+
+    THREE THINGS THIS GUARDS, all of which produce the same opaque 409:
+
+    1. DUPLICATES INSIDE THE FILE. `raw_id` carries a UNIQUE index, so a file that repeats a raw_id
+       cannot load no matter how clean the target is. Checked BEFORE touching the database, because
+       finding out halfway through leaves a half-loaded table.
+    2. ROWS ALREADY PRESENT. With `--resume`, raw_ids already in the target are skipped, so a load
+       interrupted by an earlier failure can be finished instead of restarted.
+    3. ONE BAD ROW KILLING 150 GOOD ONES. The batch is a single atomic script, so a lone collision
+       rolls the whole batch back. On failure the batch is retried ONE STATEMENT AT A TIME, which
+       lets the good rows through and names the exact offender instead of a truncated SQL blob.
+    """
     rows = [json.loads(line) for line in open(path) if line.strip()]
     if not rows:
         raise SystemExit(f"{path} has no rows.")
+
+    # (1) self-collision — cheap, and it is a property of the FILE, not of the target
+    seen, dupes = set(), []
+    for r in rows:
+        rid = str(r.get("raw_id") or "")
+        if not rid:
+            raise SystemExit("A row has no raw_id — every integration_raw row needs one.")
+        if rid in seen:
+            dupes.append(rid)
+        seen.add(rid)
+    if dupes:
+        raise SystemExit(f"{path} contains {len(dupes)} DUPLICATE raw_id(s) — e.g. {dupes[:3]}. "
+                         f"raw_id is uniquely indexed, so this file can never load as-is.")
+
+    # (2) already present in the target
+    if resume:
+        have = set()
+        skip = 0
+        while True:
+            got = arcade.query_on(db, f"SELECT raw_id FROM integration_raw SKIP {skip} LIMIT 5000") or []
+            if not got:
+                break
+            have |= {str(x.get("raw_id")) for x in got}
+            skip += 5000
+        before = len(rows)
+        rows = [r for r in rows if str(r.get("raw_id")) not in have]
+        print(f"[load] resume: {before - len(rows)} row(s) already present, {len(rows)} to insert")
+        if not rows:
+            print("[load] nothing to do — every row is already loaded.")
+            return
+
     print(f"[load] inserting {len(rows)} rows into {db}.integration_raw …")
-    buf, done, t0 = [], 0, time.time()
+    buf, done, failed, t0 = [], 0, 0, time.time()
+
+    def _flush(chunk):
+        """Try the batch; on failure fall back to per-statement so one bad row cannot sink 149."""
+        nonlocal done, failed
+        if not chunk:
+            return
+        try:
+            arcade.script_on(db, ";\n".join(chunk))
+            done += len(chunk)
+            return
+        except Exception as e:                                        # noqa: BLE001
+            print(f"   ! batch of {len(chunk)} failed ({str(e)[:90]}) — retrying one at a time")
+        for stmt in chunk:
+            try:
+                arcade.script_on(db, stmt)
+                done += 1
+            except Exception as e2:                                   # noqa: BLE001
+                failed += 1
+                if failed <= 5:
+                    print(f"   ! row failed: {str(e2)[:140]}")
+
     for r in rows:
         buf.append(arcade.content_insert_sql("integration_raw", r))
         if len(buf) >= batch:
-            arcade.script_on(db, ";\n".join(buf)); done += len(buf); buf = []
+            _flush(buf); buf = []
             if done % 3000 == 0:
                 print(f"   … {done}/{len(rows)}")
-    if buf:
-        arcade.script_on(db, ";\n".join(buf)); done += len(buf)
-    print(f"[load] inserted {done} rows in {time.time()-t0:.1f}s")
+    _flush(buf)
+    print(f"[load] inserted {done} rows in {time.time()-t0:.1f}s" + (f" ({failed} failed)" if failed else ""))
+    if failed:
+        raise SystemExit(f"{failed} row(s) could not be inserted — the load is INCOMPLETE. "
+                         f"Fix the cause and re-run with --resume to finish it.")
 
 
 def verify(db: str):
@@ -130,6 +220,9 @@ def main():
     ap.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
     ap.add_argument("--run-brain", action="store_true",
                     help="after loading, build the KG (runs brain.run_all with BRAIN_DB set) — long")
+    ap.add_argument("--resume", action="store_true",
+                    help="skip the wipe and load only rows NOT already present (finish a load that "
+                         "failed part-way, without destroying what already landed)")
     args = ap.parse_args()
 
     if not os.path.exists(args.file):
@@ -146,8 +239,13 @@ def main():
             print("aborted."); return
 
     print("\n=== 1/4 backup ===");  backup(kg)
-    print("\n=== 2/4 wipe ===");    wipe(kg)
-    print("\n=== 3/4 load ===");    load(kg, args.file)
+    if args.resume:
+        # A partly-loaded table is the one state where wiping is the WRONG move: it would throw away
+        # rows that landed correctly and start a long load from zero.
+        print("\n=== 2/4 wipe ===    SKIPPED (--resume)")
+    else:
+        print("\n=== 2/4 wipe ===");    wipe(kg)
+    print("\n=== 3/4 load ===");    load(kg, args.file, resume=args.resume)
     print("\n=== 4/4 verify ==="); verify(kg)
 
     if args.run_brain:
