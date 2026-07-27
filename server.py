@@ -7963,16 +7963,44 @@ _DECIDE_POST_ROUTE_V = 2
 # not a feature flag: an environment setting must not turn a later qualitative statement into scored evidence.
 
 
+_DEC_EMBED_CACHE = {}                 # sha1(texts) -> vectors
+_DEC_EMBED_CACHE_MAX = int(os.environ.get("DECIDE_EMBED_CACHE", "256"))
+
+
 def _dec_embed(texts):
-    """Embed a list of texts (EmbeddingGemma, the same shared space as correlation). Returns vectors or None."""
+    """Embed a list of texts (EmbeddingGemma, the same shared space as correlation). Returns vectors or None.
+
+    MEMOISED ON THE EXACT TEXTS. `_attach_solution_hyp_fit` calls this on EVERY
+    GET /api/initiatives/{iid}/solutions to produce the alignment panel's display scores — MEASURED
+    8.08s of the endpoint's ~6-8s, while the card cache itself resolved in 0.00s. The inputs are the
+    solution and hypothesis STATEMENTS, which change only when someone edits them, so re-embedding
+    identical text on every page open bought nothing.
+
+    Keyed on the full text tuple, so any edit misses the cache and recomputes — correct by
+    construction rather than by an invalidation hook someone has to remember to call.
+    """
+    try:
+        clipped = [(t or "")[:2000] for t in texts]
+    except Exception:                                                 # noqa: BLE001
+        return None
+    key = hashlib.sha1("\x00".join(clipped).encode("utf-8", "replace")).hexdigest()
+    hit = _DEC_EMBED_CACHE.get(key)
+    if hit is not None:
+        return hit
     try:
         from memory import embed as _embed
         if not _embed.ready():
             _embed.ensure_model()
-        return _embed.embed_many([(t or "")[:2000] for t in texts])
+        vecs = _embed.embed_many(clipped)
     except Exception as e:                                            # noqa: BLE001
         print("decide embed failed:", e)
         return None
+    # Only cache a USABLE result — caching a cold-embedder None would pin the failure until restart.
+    if vecs is not None and len(vecs) == len(clipped):
+        if len(_DEC_EMBED_CACHE) >= _DEC_EMBED_CACHE_MAX:
+            _DEC_EMBED_CACHE.clear()                                  # bounded; refills on demand
+        _DEC_EMBED_CACHE[key] = vecs
+    return vecs
 
 
 def _dec_cos(a, b):
@@ -8033,9 +8061,22 @@ def _resolve_post_action_tie(proposal, ranked):
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 hit = json.load(fh)
-            selected = str((hit or {}).get("solution_id") or "")
-            if selected in {sid for sid, _ in options}:
-                return selected
+            # "NO MATCH" IS A VERDICT, NOT A CACHE MISS.
+            #
+            # This used to accept the cached value only when it named a candidate
+            # (`if selected in {...}`), so an empty string — the jury's way of saying "this is a
+            # different fix" — never satisfied it and the LLM was re-asked on EVERY read. That is
+            # the COMMON outcome, so the most frequent case was the one that never cached:
+            # MEASURED 5.2s of live LLM (2 HTTP round trips) on every
+            # GET /api/initiatives/{iid}/solutions, which is what made an initiative crawl after a
+            # signal was attached. Presence of the KEY is the cache hit; its value may legitimately
+            # be "".
+            if isinstance(hit, dict) and "solution_id" in hit:
+                selected = str(hit.get("solution_id") or "")
+                # Still validate against the CURRENT options: a solution may have been removed
+                # since the verdict was cached, and pointing at a card that no longer exists is
+                # worse than re-asking.
+                return selected if selected in {sid for sid, _ in options} else ""
         except Exception:
             pass
     rendered = "\n".join(f"{sid}: {stmt}" for sid, stmt in options)
@@ -8092,11 +8133,19 @@ def _post_solution_alignment(cards, it, proposal):
     }
     if not stmt or not candidates:
         return base
-    vecs = _dec_embed([stmt] + [c.get("statement") or "" for c in candidates])
-    if vecs is None or len(vecs) != len(candidates) + 1:
+    # SPLIT INTO TWO EMBEDS ON PURPOSE. This runs once PER PROPOSAL, and the candidate statements
+    # are the SAME every time — batching them with the proposal made the whole batch's cache key
+    # unique, so the 5 stable solution statements were re-embedded for every proposal under review.
+    # Embedding the candidates separately lets that half hit the memo while only the one genuinely
+    # new text is computed: per proposal 6 embeds -> 1.
+    cand_vecs = _dec_embed([c.get("statement") or "" for c in candidates])
+    stmt_vecs = _dec_embed([stmt])
+    if (cand_vecs is None or stmt_vecs is None
+            or len(cand_vecs) != len(candidates) or len(stmt_vecs) != 1):
         return {**base, "match_reason": "Matching is deferred until the local semantic model is available."}
+    q = stmt_vecs[0]
     ranked = sorted(
-        ((float(_dec_cos(vecs[0], v)), c) for c, v in zip(candidates, vecs[1:])),
+        ((float(_dec_cos(q, v)), c) for c, v in zip(candidates, cand_vecs)),
         key=lambda row: (-row[0], str(row[1].get("id") or "")),
     )
     best_score, best = ranked[0]

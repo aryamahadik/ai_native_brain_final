@@ -984,7 +984,19 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
     if (addBusyId) return;
     setAddBusyId(a.signal_id);
     try {
-      const res = await addSolutionTask(iid, { solution_id: sol.id, signal_id: a.signal_id, statement: a.label, detail: a.how });
+      // SEND THE PROPOSED INTERVENTION, NOT THE CHAT/PAGE TITLE.
+      // `label` is the SOURCE's name (initiatives/files.py `_clean_signal_title` — the page or chat
+      // title), while `proposal_statement` is the normalized action the classifier actually
+      // extracted. Sending `label` is why an accepted proposal became a task titled after the page
+      // it came from ("Customers in #support keep hitting…") instead of the work to do
+      // ("Gate the promo path behind a feature flag…"). files.py documents the split explicitly:
+      // "The normalized intervention is deliberately separate from the chat title."
+      const res = await addSolutionTask(iid, {
+        solution_id: sol.id,
+        signal_id: a.signal_id,
+        statement: a.proposal_statement || a.label,
+        detail: a.how || a.label,
+      });
       if (!mounted.current) return;
       if (res && res.ok) toast(res.already ? `Already in Act as ${res.task?.task_ref || 'a task'}.`
         : res.analyzing ? `Technical task — analyzing the codebase. It'll appear in Act when ready.`

@@ -228,12 +228,106 @@ def g5_telemetry_reaches_r8():
     check("the pack documents the E-ref path", "E1..En" in pack or "event_scan" in pack)
 
 
+
+# ── G6 ───────────────────────────────────────────────────────────────────────────────────
+def g6_solutions_endpoint_is_a_read():
+    """GET /solutions made a LIVE LLM CALL on every read.
+
+    `_resolve_post_action_tie` caches its verdict to disk, but the read path only returned the
+    cached value when it NAMED a candidate — so `""` ("this is a different fix"), the jury's most
+    common answer, never satisfied it and the ~5-8s LLM was re-asked on EVERY page open. MEASURED:
+    the endpoint went 6.95s -> 0.05s once a negative verdict counted as a cache hit.
+    """
+    print("G6 — the solutions GET is a read, not an LLM call")
+    import server
+    src = inspect.getsource(server._resolve_post_action_tie)
+    check("presence of the key is the cache hit, not its truthiness",
+          '"solution_id" in hit' in src)
+    check("a cached verdict is still validated against the CURRENT options",
+          'in {sid for sid, _ in options} else ""' in src)
+    check("the docstring records why an empty verdict is a real answer",
+          "NOT A CACHE MISS" in src or "not a cache miss" in src.lower())
+
+    # the embed memo that makes the alignment display cheap
+    check("_dec_embed is memoised", hasattr(server, "_DEC_EMBED_CACHE"))
+    check("the memo is bounded", isinstance(server._DEC_EMBED_CACHE_MAX, int)
+          and server._DEC_EMBED_CACHE_MAX > 0)
+    esrc = inspect.getsource(server._dec_embed)
+    check("a cold-embedder failure is NOT cached", "Only cache a USABLE result" in esrc)
+    check("the key is the exact text set", "sha1" in esrc)
+
+    # the per-proposal alignment must not re-embed the stable candidate set
+    asrc = inspect.getsource(server._post_solution_alignment)
+    check("candidates are embedded separately from the proposal",
+          "cand_vecs = _dec_embed(" in asrc and "stmt_vecs = _dec_embed([stmt])" in asrc)
+
+    # memo identity: same texts -> same object, different texts -> recomputed
+    server._DEC_EMBED_CACHE.clear()
+    calls = [0]
+    import memory.embed as _me
+    real = _me.embed_many
+    _me.embed_many = lambda ts: (calls.__setitem__(0, calls[0] + 1) or [[0.1] * 4 for _ in ts])
+    try:
+        a = server._dec_embed(["x", "y"])
+        b = server._dec_embed(["x", "y"])
+        c = server._dec_embed(["x", "z"])
+        check("identical texts hit the memo", calls[0] == 2, f"{calls[0]} embed call(s)")
+        check("the memo returns the same vectors", a is b)
+        check("different text recomputes", c is not a)
+    finally:
+        _me.embed_many = real
+        server._DEC_EMBED_CACHE.clear()
+
+
+# ── G7 ───────────────────────────────────────────────────────────────────────────────────
+def g7_accepted_proposal_becomes_a_real_task():
+    """An accepted proposal became a task titled after the PAGE it came from, with an empty body.
+
+    `label` is the source's name; `proposal_statement` is the normalized intervention — the review
+    row carries BOTH and the frontend sent the wrong one. And the body came from
+    `drafting.draft_from_signal`, a pure template whose docstring says the LLM is "an OPEN SEAM
+    (unused in v1)" — it returns no description/overview/acceptance at all, and the Act drawer
+    renders exactly those, so the ticket was visually title-only.
+    """
+    print("G7 — an accepted proposal becomes a real, grounded task")
+    dv = _read("frontend/components/initiatives/DecideView.js")
+    check("the intervention is sent, not the page title",
+          "statement: a.proposal_statement || a.label" in dv)
+    check("the page title is only the FALLBACK", "a.proposal_statement ||" in dv)
+
+    from act import api_routes as ar, drafting
+    src = inspect.getsource(ar)
+    check("the accept path grounds on the proposal's OWN solution",
+          's.get("id") == (req.solution_id or "")' in src)
+    check("a body writer exists", hasattr(ar, "_spawn_task_body"))
+    check("it is called on BOTH create paths", src.count("_spawn_task_body(iid, task[\"id\"]") == 2,
+          str(src.count("_spawn_task_body(iid, task[\"id\"]")))
+
+    bsrc = inspect.getsource(ar._spawn_task_body)
+    check("it reuses the existing generator", "_decompose_solution(" in bsrc)
+    check("it runs off-request (the click must not block on an LLM)",
+          "threading.Thread" in bsrc and "daemon=True" in bsrc)
+    check("the worker re-binds the workspace (a thread inherits no contextvars)",
+          "actx.set_active(db, kg, wid, user)" in bsrc)
+    check("it never overwrites a body someone already wrote",
+          'if not (t.get("description") or "").strip():' in bsrc)
+    check("a multi-step decomposition is rendered as the plan, not truncated to one step",
+          "Implementation plan" in bsrc)
+    check("it never raises into the request", "never fatal" in bsrc)
+
+    # the template really does produce nothing — that is why the writer is needed
+    d = drafting.draft_from_signal({}, {}, {"signal_id": "s", "label": "do the thing", "detail": ""})
+    check("the old template supplies no task body",
+          not (d.get("description") or d.get("overview") or d.get("acceptance")), str(sorted(d.keys())))
+
+
 def main():
     print("=" * 72)
     print("2026-07-27 bug batch — metrics, breadcrumb, list invalidation, temporal evidence")
     print("=" * 72)
     for fn in (g1_overview_metrics, g2_breadcrumb, g3_initiative_list_invalidation,
-               g4_temporal_evidence, g5_telemetry_reaches_r8):
+               g4_temporal_evidence, g5_telemetry_reaches_r8,
+               g6_solutions_endpoint_is_a_read, g7_accepted_proposal_becomes_a_real_task):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001

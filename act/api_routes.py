@@ -918,6 +918,81 @@ def _merge_code_analysis_into_description(description, analysis):
     return f"{text}\n\n{block}".strip()
 
 
+def _spawn_task_body(iid, tid, solution, initiative, statement, detail=""):
+    """Write a REAL task body off-request, reusing the Move-to-Act generator.
+
+    THE BUG THIS FIXES: the accept-a-proposal path drafted via `drafting.draft_from_signal`, whose
+    own docstring says "`llm` is an OPEN SEAM (unused in v1)" — a pure string template that returns
+    only {title, flow, dev_hours, rationale}. `new_task_doc` therefore defaulted overview /
+    description / acceptance / tech to "", and the Act drawer renders exactly those four sections
+    (it does not render `rationale`), so an accepted proposal became a visually EMPTY ticket with
+    nothing but a title.
+
+    `_decompose_solution` — the richer generator that already exists — sees the full initiative
+    metadata (problem statement, root cause, event counts, source mix, hypotheses, the solution and
+    its attachments) and writes a real description. It was wired to exactly ONE caller (the
+    Move-to-Act plan) and never to this path.
+
+    Off-request on a daemon thread, mirroring `_spawn_code_analysis`: the generator makes an LLM
+    call, and the Accept click must not block on it. The task is created immediately with its title
+    so the PM sees it land; the body fills in moments later.
+    """
+    db = actx.active_db() if actx else None
+    kg = actx.active_kg_db() if actx else None
+    wid = actx.active_workspace_id() if actx else None
+    user = actx.active_user() if actx else None
+    sol, it = dict(solution or {}), dict(initiative or {})
+    stmt, det = str(statement or "")[:700], str(detail or "")[:2000]
+
+    def _run():
+        try:
+            # A fresh thread inherits NO contextvars, so the workspace must be re-bound or every
+            # read/write lands on the global default DB (the isolation rule this codebase enforces
+            # by contextvar rather than by row scoping).
+            if actx:
+                actx.set_active(db, kg, wid, user)
+            rows, src = _decompose_solution(it, {
+                "id": sol.get("id") or "", "statement": stmt,
+                "detail": det or sol.get("detail") or "",
+                "attachments": [{"label": stmt, "worth": "green", "count": 1}],
+            })
+            rows = [r for r in (rows or []) if isinstance(r, dict) and (r.get("title") or "").strip()]
+            if not rows:
+                return                      # nothing better than what is already there
+            # The generator DECOMPOSES the proposal into ordered steps. Taking rows[0] alone would
+            # pick one arbitrary step and silently drop the rest of the plan; the decomposition IS
+            # the body for this one accepted proposal, so it is rendered as the implementation plan.
+            first = rows[0]
+            why = (first.get("rationale") or "").strip()
+            parts = []
+            lead = (first.get("description") or "").strip()
+            if len(rows) == 1:
+                body = lead
+            else:
+                parts.append("**Implementation plan**\n")
+                for i, r in enumerate(rows, 1):
+                    step = (r.get("title") or "").strip()
+                    desc = (r.get("description") or "").strip()
+                    parts.append(f"{i}. **{step}**" + (f"\n   {desc}" if desc else ""))
+                body = "\n".join(parts)
+            if not body and not why:
+                return
+            t = store.get_task(tid, target=db)
+            if not t:
+                return
+            # Never overwrite a body someone already wrote — this is a fill-in, not an authority.
+            if not (t.get("description") or "").strip():
+                t["description"] = body or why
+            if not (t.get("overview") or "").strip():
+                t["overview"] = why or body[:400]
+            store.persist_task(t, target=db)
+            print(f"[act] task body written for {tid} (source={src})", flush=True)
+        except Exception as e:                                        # noqa: BLE001 — never fatal
+            print(f"[act] task body generation failed for {tid}: {type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=_run, name=f"act-task-body-{tid}", daemon=True).start()
+
+
 def _spawn_code_analysis(iid, tid, solution, initiative, focus="", codebase=None):
     """Run the slow code-analysis pipeline off-request against a SNAPSHOT of the approved repository.
 
@@ -1700,7 +1775,12 @@ def register(app):
         it = store.read_initiative(iid)
         if not it:
             return {"ok": False, "error": "not_found"}
-        sol = store.chosen_solution(iid) or {}
+        # GROUND AGAINST THE SOLUTION THE PROPOSAL ACTUALLY LANDED ON, not whichever one the PM
+        # happens to have selected. An accepted review carries its own `solution_id`; using the
+        # "chosen" one instead wrote the task against unrelated context whenever those differed.
+        sol = next((s for s in (it.get("solutions_src") or [])
+                    if isinstance(s, dict) and s.get("id") == (req.solution_id or "")), None) \
+            or store.chosen_solution(iid) or {}
         # the idempotency / from_signal key = the ATTACHED signal (preferred) else the solution
         sid = (req.signal_id or req.solution_id or sol.get("id") or "S").strip()
         statement = (req.statement or sol.get("statement") or it.get("name") or "").strip()
@@ -1736,6 +1816,7 @@ def register(app):
             engine.recompute(iid)
             if task:
                 _mark_post_creation_review_accepted(iid, sid, task)
+                _spawn_task_body(iid, task["id"], sol, it, statement, req.detail)
                 _spawn_code_analysis(iid, task["id"], sol, it, focus=statement, codebase=codebase)
             _log("act.solution_task_added", title=f"Analyzing the codebase for an Act task: {statement[:60]}",
                  target_type="initiative", target_id=iid)
@@ -1746,6 +1827,7 @@ def register(app):
         engine.recompute(iid)
         if task:
             _mark_post_creation_review_accepted(iid, sid, task)
+            _spawn_task_body(iid, task["id"], sol, it, statement, req.detail)
         _log("act.solution_task_added", title=f"Added solution as an Act task: {statement[:60]}",
              target_type="initiative", target_id=iid)
         return {"ok": bool(task), "task": task}
