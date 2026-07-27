@@ -321,13 +321,66 @@ def g7_accepted_proposal_becomes_a_real_task():
           not (d.get("description") or d.get("overview") or d.get("acceptance")), str(sorted(d.keys())))
 
 
+
+# ── G8 ───────────────────────────────────────────────────────────────────────────────────
+def g8_unresolvable_evidence_is_visible():
+    """`resolved` was computed and then DROPPED before the UI could use it.
+
+    `_freeze_evidence_catalog` sets it per ref precisely because "a ref with a node_id that the KG
+    could not resolve is NOT the same as a ref that never had one, and they must not render alike"
+    — then `_resolve_evidence_items` built the UI row without it, so they rendered alike anyway.
+    """
+    print("G8 — an unresolvable evidence row says so")
+    import server
+    src = inspect.getsource(server._resolve_evidence_items)
+    check("the UI row carries `resolved`", '"resolved":' in src)
+    check("a ref with NO node_id reports None, not False",
+          'if c.get("node_id") else None' in src)
+
+    rows = server._resolve_evidence_items(
+        ["F1", "F2", "E1"],
+        {"F1": {"claim": "a", "node_id": "n1", "resolved": True},
+         "F2": {"claim": "b", "node_id": "n2", "resolved": False},
+         "E1": {"claim": "c", "source": "telemetry"}})
+    by = {r["ref"]: r for r in rows}
+    check("a live record is resolved=True", by["F1"]["resolved"] is True)
+    check("a dead record is resolved=False", by["F2"]["resolved"] is False)
+    check("a telemetry aggregate is resolved=None (it never had a node)",
+          by["E1"]["resolved"] is None)
+
+    hv = _read("frontend/components/initiatives/HypothesesView.js")
+    check("the UI renders a MISSING badge", "MISSING" in hv)
+    # It must key on `=== false` — `!item.resolved` would also flag every telemetry row.
+    check("it flags only an explicit False, never a missing node id",
+          "item.resolved === false" in hv)
+
+
+# ── G9 ───────────────────────────────────────────────────────────────────────────────────
+def g9_casefile_sweep():
+    """The lazy freshness check is thread-scoped, so artifacts of threads nobody reopened kept
+    advertising themselves as live. The sweep asks them all, under the SAME rule."""
+    print("G9 — the case-file staleness sweep")
+    from tools import sweep_stale_casefiles as sw
+    src = inspect.getsource(sw)
+    check("it reuses the lazy path's own presence check", "freshness._present(nids)" in src)
+    check("it reuses the lazy path's own threshold", "freshness.FRESH_MAX_MISSING" in src)
+    check("it reuses the lazy path's own writer", "freshness.mark_stale(" in src)
+    check("it never invalidates when the KG is unreachable", "if not reachable:" in src)
+    check("it is a DRY RUN unless --apply", '"--apply", action="store_true"' in src)
+    # The trap that made the first version report nothing: node_ids arrives as a JSON STRING.
+    check("ids are read through get_case_file, not raw SQL",
+          "casefile.get_case_file(" in src and "SELECT handle, version, stale FROM" in src)
+    check("the JSON-string trap is documented", "JSON STRING" in src)
+
+
 def main():
     print("=" * 72)
     print("2026-07-27 bug batch — metrics, breadcrumb, list invalidation, temporal evidence")
     print("=" * 72)
     for fn in (g1_overview_metrics, g2_breadcrumb, g3_initiative_list_invalidation,
                g4_temporal_evidence, g5_telemetry_reaches_r8,
-               g6_solutions_endpoint_is_a_read, g7_accepted_proposal_becomes_a_real_task):
+               g6_solutions_endpoint_is_a_read, g7_accepted_proposal_becomes_a_real_task,
+               g8_unresolvable_evidence_is_visible, g9_casefile_sweep):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001

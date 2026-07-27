@@ -707,6 +707,15 @@ function InvEvidenceRow({ item, onOpen }) {
       </span>
       <span className="att-row__t">{item.label || item.claim}</span>
       <span className="att-row__tag" style={{ "--tp-h": tagHue(tag) }}>{tag}</span>
+      {/* A cited record whose node the KG can no longer resolve must NOT render identically to a
+          live one — that is exactly what `resolved` is computed for on the backend, and it was
+          being dropped before it reached here. `null` means the ref never had a node id (a
+          telemetry aggregate), which is not an unresolved record. */}
+      {item.resolved === false && (
+        <TagPill tone="warn" title="This record is no longer in the knowledge graph — the initiative was built against an earlier graph.">
+          MISSING
+        </TagPill>
+      )}
       <span className="att-row__by">
         {item.integration
           ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`

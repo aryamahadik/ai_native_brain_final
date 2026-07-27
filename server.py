@@ -6938,6 +6938,16 @@ def _resolve_evidence_items(refs, catalog, dedupe=False):
             "integration_slug": slug,
             "quote": (c.get("quote") or "")[:240],
             "source": c.get("source") or ("telemetry" if ref.startswith("E") else "fact"),
+            # CARRY THE HONEST FLAG THROUGH TO THE UI.
+            #
+            # `_freeze_evidence_catalog` computes `resolved` per ref precisely because "a ref with a
+            # node_id the KG could not resolve is NOT the same as a ref that never had one, and
+            # they must not render alike" (its own comment). The flag was written and then DROPPED
+            # here, so nothing downstream could tell the two apart and an evidence row whose record
+            # no longer exists rendered identically to a live one. Only meaningful for a ref that
+            # HAS a node_id: a telemetry aggregate legitimately has none, so it is reported as None
+            # rather than as an unresolved record.
+            "resolved": (bool(c.get("resolved")) if c.get("node_id") else None),
         })
     return out
 
