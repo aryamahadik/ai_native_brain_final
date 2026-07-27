@@ -2187,13 +2187,20 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
     #
     # The legacy single-metric shape is still emitted for consumers that predate the pool, so
     # nothing downstream has to change in the same commit.
-    _emit_metric_from_pool(result, em)
+    if not _emit_metric_from_pool(result, em) and not result.get("tracking_metric"):
+        # FALLBACK — the kernel produced no pool (derive_metrics failed, the graph was still
+        # loading, or the run halted before the kernel got there). Without this the initiative
+        # would be created with NO metric at all and Measure would have nothing to lock, which is
+        # a REGRESSION against the old sidecar rather than the improvement this change is for.
+        # Bounded exactly as the sidecar was, and still additive: an overrun ships the answer.
+        _run_metric_sidecar(query, ctx, result, em, hard_deadline_ts)
     em.final(result)
     return result
 
 
 def _emit_metric_from_pool(result, em):
     """Bridge the kernel's `metric_pool` to the legacy `tracking_metric` shape + live event.
+    Returns True when a metric was attached, so the caller can fall back when it was not.
 
     Allocation across N split initiatives happens later (at initiative creation, where the groups
     are actually known). What ships here is the pool's best candidate, so a single-initiative
@@ -2204,7 +2211,7 @@ def _emit_metric_from_pool(result, em):
         cands = pool.get("candidates") or []
         ext = pool.get("external_candidates") or []
         if not cands and not ext:
-            return
+            return False
         best = (cands or ext)[0]
         tm = dict(best.get("metric") or {})
         tm.setdefault("slot_id", "main")
@@ -2216,5 +2223,7 @@ def _emit_metric_from_pool(result, em):
             em.metric_derived(tm)
         except Exception:                                             # noqa: BLE001
             pass
+        return True
     except Exception as e:                                            # noqa: BLE001
         print(f"[agentic] metric bridge failed (non-fatal): {type(e).__name__}: {e}", flush=True)
+        return False
