@@ -14,7 +14,7 @@ import Floating from './Floating';
 import AiDotField from './AiDotField';
 import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives, pageAssetUrl, unfurlUrl } from '@/lib/pagesApi';
 import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
-import { toast } from '@/lib/notify';
+import { toast, toastLoading } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
 import InitiativeView from './InitiativeView';
@@ -1789,14 +1789,17 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         toast('Save this page before sending it to an initiative.', { type: 'error' });
         return;
       }
+      // A STICKY progress toast: the attach runs a classification pass that takes tens of seconds,
+      // and until now the UI said nothing at all between click and result.
+      const prog = toastLoading(`Attaching this page to ${tagSel.length} initiative${tagSel.length === 1 ? '' : 's'}…`);
       const res = await tagPageToInitiatives(pid, tagSel);
       const n = res.tagged ?? tagSel.length;
       if (n > 0) {
         const pending = (res.results || []).filter((item) => item?.classification_state === 'pending_retry').length;
         const partial = n < tagSel.length;
-        toast(`${partial ? `Sent this page to ${n} of ${tagSel.length} initiatives` : `Sent this page to ${n} initiative${n === 1 ? '' : 's'}`}${pending ? ` — ${pending} classification${pending === 1 ? '' : 's'} will retry automatically.` : partial ? ' — retry the remaining destination.' : ' — it is now a captured signal.'}`, { type: partial ? 'warn' : 'info' });
+        prog.success(`${partial ? `Sent this page to ${n} of ${tagSel.length} initiatives` : `Sent this page to ${n} initiative${n === 1 ? '' : 's'}`}${pending ? ` — ${pending} classification${pending === 1 ? '' : 's'} will retry automatically.` : partial ? ' — retry the remaining destination.' : ' — it is now a captured signal.'}`);
       } else {
-        toast('The page could not be added — please try again.', { type: 'error' });
+        prog.error('The page could not be added — please try again.');
       }
     } catch (e) { toast(e.message || 'Could not tag the page.', { type: 'error' }); }
     finally { setTagBusy(false); setTagSel([]); }

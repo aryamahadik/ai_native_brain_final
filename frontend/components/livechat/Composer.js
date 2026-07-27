@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import ExpressionPicker from './ExpressionPicker';
 import { searchEmoji } from './emojiData';
 import { Avatar, DocThumb, QuotedText } from './util';
-import { toast } from '@/lib/notify';
+import { toast, toastLoading } from '@/lib/notify';
 import Icon from './icons';
 import { IconButton } from '@/components/atmos-ui';
 
@@ -195,8 +195,25 @@ export default function Composer({
     const content = text.trim();
     if (!content && !atts.length) return;
     const { mentions, mention_everyone } = computeMentions(text);
-    onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
-             tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
+    // TAGGING FEEDBACK. The message posts immediately, but each tagged initiative is then
+    // CLASSIFIED server-side (tens of seconds) before the signal shows up on the ticket. Without a
+    // word on screen the user cannot tell that from nothing happening, so say what is running.
+    // Resolved on the send call, and the wording stays honest about the async half.
+    if (tags.length) {
+      const prog = toastLoading(
+        `Attaching to ${tags.length} initiative${tags.length === 1 ? '' : 's'}…`);
+      try {
+        onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
+                 tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
+        prog.success(`Attached to ${tags.length} initiative${tags.length === 1 ? '' : 's'} — classifying the signal now`);
+      } catch (e) {
+        prog.error(e?.message || 'Could not attach to the initiative');
+        throw e;
+      }
+    } else {
+      onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
+               tagged_initiatives: [], reply_to: replyTo ? replyTo.id : '' });
+    }
     setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
     if (taRef.current) taRef.current.style.height = 'auto';
     if (onCancelReply) onCancelReply();

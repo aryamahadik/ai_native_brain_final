@@ -12,6 +12,7 @@ import {
   cancelInitiativeBuild,
   updateInitiative,
   deleteInitiative,
+  onInitiativesChanged,
 } from "@/lib/initiativesApi";
 import { listProducts } from "@/lib/productsApi";
 import teamApi from "@/lib/teamApi";
@@ -2199,6 +2200,9 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
      polling a few seconds apart and republishing `data` — so re-opening this same initiative
      later, from anywhere, always shows the true current state, never a stale "it's building"
      the page merely remembered. Stops itself the moment the status turns terminal. */
+  const updatedCb = useRef(onInitiativeUpdated);
+  useEffect(() => { updatedCb.current = onInitiativeUpdated; });
+
   useEffect(() => {
     const bs = data?.build_status;
     if (!data || !(bs === "pending" || bs === "running")) return undefined;
@@ -2232,7 +2236,12 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
   useEffect(() => {
     const bs = data?.build_status;
     const building = bs === "pending" || bs === "running";
-    if (building || !(tab === "Identify" || tab === "Overview")) return undefined;
+    // POLL EVERY TAB, not just two. A signal tagged from Wire / Codex / a meeting transcript is
+    // routed on the SERVER and lands on Validate, Decide and Measure as well — gating the refresh to
+    // Identify/Overview is why those tabs needed a manual reload to show an update.
+    // Act is excluded because ActTab owns its own 8s board poll; double-polling it would just
+    // duplicate work.
+    if (building || tab === "Act") return undefined;
     let live = true;
     let timer = null;
     const tick = () => {
@@ -2240,13 +2249,19 @@ function InitiativeDetail({ id, onBack, onNavigate, members, initialTab = null, 
       getInitiative(id).then((it) => {
         if (!live || !it) return;
         setData(it);                 // in-place refresh (no blank) → no "loading again and again" flash
-        onInitiativeUpdated?.(it);
+        updatedCb.current?.(it);
         if (live) timer = setTimeout(tick, 5000);
       }).catch(() => { if (live) timer = setTimeout(tick, 6000); });
     };
     timer = setTimeout(tick, 4000);
-    return () => { live = false; if (timer) clearTimeout(timer); };
-  }, [tab, id, data?.build_status, onInitiativeUpdated]);   // eslint-disable-line react-hooks/exhaustive-deps
+    // An ATTACH elsewhere in the app refreshes this page at once instead of waiting for the tick —
+    // the same channel the tag pickers listen on.
+    const off = onInitiativesChanged(() => { if (live) tick(); });
+    return () => { live = false; off(); if (timer) clearTimeout(timer); };
+    // `onInitiativeUpdated` is deliberately NOT a dep: it is re-created by the parent on most
+    // renders, and including it tore down and restarted the timer constantly (so the poll rarely
+    // reached its own 5s tick). Read through a ref instead.
+  }, [tab, id, data?.build_status]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const detailTrail = nestedNav?.trail || (openCluster ? [{ label: "Identify" }, { label: "Cluster records" }] : []);

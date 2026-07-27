@@ -319,13 +319,25 @@ export async function setMeasureStatus(iid, status) {
 }
 // How often the locked metrics are re-read automatically. 'manual' is a real choice — some metrics
 // only mean anything after a deploy, and polling those on a timer is noise dressed as data.
+// Must stay in sync with initiatives/store.py MEASURE_INTERVALS (the server rejects anything else,
+// so an option added only here would silently do nothing). A cadence FASTER than a reading takes
+// (~20s measured) is honoured as "as often as a reading actually completes" — the daemon skips an
+// initiative that is still reading rather than stacking, so the series can never double-append.
 export const MEASURE_INTERVALS = [
+  { id: '10s', label: 'Every 10 seconds' },
+  { id: '30s', label: 'Every 30 seconds' },
   { id: '1m', label: 'Every minute' },
   { id: '5m', label: 'Every 5 minutes' },
   { id: '10m', label: 'Every 10 minutes' },
+  { id: '30m', label: 'Every 30 minutes' },
   { id: '1h', label: 'Hourly' },
   { id: 'manual', label: 'Manual only' },
 ];
+// A custom cadence rides the same endpoint as `custom:<seconds>`; the server clamps it.
+export function customInterval(seconds) {
+  const n = Math.max(1, Math.floor(Number(seconds) || 0));
+  return `custom:${n}`;
+}
 export async function setMeasureInterval(iid, interval) {
   const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/interval`, { method: 'POST', body: { interval } });
   if (!data?.ok) throw new Error(data?.error || 'Could not set the reading cadence');
@@ -350,5 +362,5 @@ export default {
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, getInitiativeBuildStatus, cancelInitiativeBuild, updateInitiative, deleteInitiative,
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,
-  setMeasureInterval, MEASURE_INTERVALS,
+  setMeasureInterval, MEASURE_INTERVALS, customInterval,
 };

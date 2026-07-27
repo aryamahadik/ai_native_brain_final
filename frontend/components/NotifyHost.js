@@ -31,13 +31,19 @@ export default function NotifyHost() {
       const t = e.detail;
       // The wrap is anchored BOTTOM-right and stacks upward, so the newest toast must be
       // LAST in the DOM to sit nearest the corner (it was first while the wrap was top-anchored).
-      setToasts((prev) => [...prev, t]);
+      // REPLACE IN PLACE when the id already exists: that is how a loading toast becomes its own
+      // success/error line instead of leaving a stale "Attaching…" behind a second toast.
+      setToasts((prev) => (prev.some((x) => x.id === t.id)
+        ? prev.map((x) => (x.id === t.id ? { ...t, leaving: false } : x))
+        : [...prev, t]));
       if (t.duration) setTimeout(() => dismiss(t.id), t.duration);
     };
+    const onDismiss = (e) => { if (e.detail && e.detail.id) dismiss(e.detail.id); };
     const onConfirm = (e) => setConfirmState(e.detail);
     window.addEventListener('atmos-toast', onToast);
+    window.addEventListener('atmos-toast-dismiss', onDismiss);
     window.addEventListener('atmos-confirm', onConfirm);
-    return () => { window.removeEventListener('atmos-toast', onToast); window.removeEventListener('atmos-confirm', onConfirm); };
+    return () => { window.removeEventListener('atmos-toast', onToast); window.removeEventListener('atmos-toast-dismiss', onDismiss); window.removeEventListener('atmos-confirm', onConfirm); };
   }, [dismiss]);
 
   const resolveConfirm = (ok) => {

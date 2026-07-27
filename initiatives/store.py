@@ -1726,20 +1726,72 @@ def _metric_set_slots(tm):
 # `manual` is a first-class choice, not the absence of one: some metrics only make sense to read
 # after a deploy, and a silent hourly poll on those is noise dressed up as data.
 MEASURE_INTERVALS = {
+    # SUB-MINUTE cadences are for watching a change land right after a ship — they are deliberately
+    # available, but see `MEASURE_MIN_INTERVAL_SEC`: a reading recomputes the locked recipe over the
+    # KG, so a cadence faster than one reading takes would queue behind itself. The daemon skips an
+    # initiative whose previous reading is still running rather than stacking them.
+    "10s": 10,
+    "30s": 30,
     "1m": 60,
     "5m": 300,
     "10m": 600,
+    "30m": 1800,
     "1h": 3600,
     "manual": 0,          # 0 => never auto-due; the button is the only trigger
 }
+# A custom cadence is stored as "custom:<seconds>" so the set is not a closed enum the PM has to
+# argue with. Bounded below by the floor so a typo cannot melt the box.
+_CUSTOM_PREFIX = "custom:"
+MEASURE_MIN_INTERVAL_SEC = int(os.environ.get("MEASURE_MIN_INTERVAL_SEC", "10"))
+MEASURE_MAX_INTERVAL_SEC = int(os.environ.get("MEASURE_MAX_INTERVAL_SEC", str(24 * 3600)))
 _MEASURE_DEFAULT_INTERVAL = os.environ.get("MEASURE_DEFAULT_INTERVAL", "1h")
 
 
 def interval_seconds(name):
     """Seconds for a cadence name, or 0 for manual/unknown. Unknown falls back to MANUAL rather
     than to a default cadence — silently measuring more often than asked is worse than not
-    measuring, because it looks like real data."""
-    return int(MEASURE_INTERVALS.get(str(name or "").strip().lower(), 0))
+    measuring, because it looks like real data.
+
+    Also accepts "custom:<seconds>", clamped to [MEASURE_MIN_INTERVAL_SEC, MEASURE_MAX_INTERVAL_SEC]."""
+    n = str(name or "").strip().lower()
+    if n.startswith(_CUSTOM_PREFIX):
+        try:
+            secs = int(float(n[len(_CUSTOM_PREFIX):]))
+        except Exception:                                             # noqa: BLE001
+            return 0
+        if secs <= 0:
+            return 0
+        return max(MEASURE_MIN_INTERVAL_SEC, min(MEASURE_MAX_INTERVAL_SEC, secs))
+    return int(MEASURE_INTERVALS.get(n, 0))
+
+
+def is_valid_interval(name):
+    """A named cadence or a well-formed custom one."""
+    n = str(name or "").strip().lower()
+    return n in MEASURE_INTERVALS or (n.startswith(_CUSTOM_PREFIX) and interval_seconds(n) > 0)
+
+
+def snapshot_bucket(iso, interval_sec):
+    """The idempotency key for a reading, at the RESOLUTION OF THE CADENCE.
+
+    This used to be hardcoded to `iso[:13]` — the HOUR — and `add_measure_snapshot` replaces any
+    snapshot sharing a bucket. So taking a reading three times in one hour left ONE point and the
+    growth series never moved: the "take a reading" button looked broken, and every sub-hourly
+    cadence silently collapsed to one reading per hour no matter how often it ran.
+
+    >= 1h keeps `iso[:13]` byte-identical, so existing rows and the 1h/manual cadences are
+    unchanged; finer cadences get minute or second resolution.
+    """
+    iso = str(iso or "")
+    try:
+        secs = int(interval_sec or 0)
+    except Exception:                                                 # noqa: BLE001
+        secs = 0
+    if secs >= 3600 or secs <= 0:
+        return iso[:13]          # YYYY-MM-DDTHH — unchanged for 1h / manual / legacy
+    if secs >= 60:
+        return iso[:16]          # YYYY-MM-DDTHH:MM
+    return iso[:19]              # YYYY-MM-DDTHH:MM:SS
 
 
 def set_measure_interval(iid, interval, target=None):
@@ -1747,7 +1799,7 @@ def set_measure_interval(iid, interval, target=None):
     _require_perm()
     target = ensure_schema(target)
     name = str(interval or "").strip().lower()
-    if name not in MEASURE_INTERVALS:
+    if not is_valid_interval(name):
         return None
     with _update_lock:
         existing = get_initiative(iid, target, detail=True)

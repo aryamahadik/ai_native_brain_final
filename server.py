@@ -6146,12 +6146,35 @@ def _enrich_external_metric(result, owned=None):
         print("external metric enrich failed (non-fatal):", e)
 
 
-def _build_reading_snapshot(metric, res, window, source, baseline_val):
-    """Build one growth-series snapshot from a recompute result (shared by internal + external slots)."""
+def _prev_reading_value(slot):
+    """The most recent stored value for a slot, or None. Used so a snapshot can report MOVEMENT."""
+    snaps = [x for x in (slot.get("snapshots") or []) if isinstance(x, dict)]
+    for x in reversed(snaps):
+        v = x.get("value")
+        if isinstance(v, (int, float)):
+            return v
+    b = (slot.get("baseline") or {}).get("value")
+    return b if isinstance(b, (int, float)) else None
+
+
+def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_sec=0, prev_val=None):
+    """Build one growth-series snapshot from a recompute result (shared by internal + external slots).
+
+    `interval_sec` sets the idempotency-key RESOLUTION. It used to be hardcoded to the hour, and
+    `add_measure_snapshot` replaces any snapshot sharing a bucket — so pressing "take a reading"
+    repeatedly within one hour left a single point and the chart never moved. See
+    `initiatives.store.snapshot_bucket`.
+
+    `prev_val` is the previous reading, so the snapshot can say whether the metric MOVED and in
+    which direction FOR THIS METRIC — a falling failure-rate is improving, a falling success-rate is
+    not. Without `direction` a raw delta cannot be read as good or bad, and "no new failure events"
+    (the value simply holding) has to render as FLAT rather than as an improvement.
+    """
     from datetime import datetime, timezone
     nowi = datetime.now(timezone.utc).isoformat()
     snap = {
-        "at": nowi, "hour_bucket": nowi[:13],   # YYYY-MM-DDTHH — idempotency key (per slot)
+        "at": nowi,
+        "hour_bucket": initiatives.store.snapshot_bucket(nowi, interval_sec),   # key name kept
         "value": res.get("value"),
         "value_display": _measure_value_display(metric.get("type"), res.get("value")),
         "numerator": (res.get("numerator") or {}).get("count"),
@@ -6160,8 +6183,25 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val):
         "capped": bool((res.get("numerator") or {}).get("capped")
                        or (res.get("denominator") or {}).get("capped")),
     }
-    if isinstance(snap["value"], (int, float)) and isinstance(baseline_val, (int, float)):
-        snap["delta_from_baseline"] = round(snap["value"] - baseline_val, 4)
+    val = snap["value"]
+    lower_better = str(metric.get("direction") or "").strip().lower() == "lower_better"
+    if isinstance(val, (int, float)) and isinstance(baseline_val, (int, float)):
+        snap["delta_from_baseline"] = round(val - baseline_val, 4)
+    # MOVEMENT SINCE THE PREVIOUS READING — the honest three-way answer.
+    if isinstance(val, (int, float)) and isinstance(prev_val, (int, float)):
+        d = round(val - prev_val, 6)
+        snap["delta_from_prev"] = d
+        # EXACTLY EQUAL IS "FLAT", NOT "IMPROVING". When no new events landed the recipe returns the
+        # same number, and calling that an improvement would manufacture progress out of silence —
+        # the specific thing a PM must not be told.
+        snap["trend"] = "flat" if d == 0 else (
+            "improving" if ((d < 0) == lower_better) else "worsening")
+    elif isinstance(val, (int, float)) and prev_val is None:
+        snap["trend"] = "first"
+    if isinstance(val, (int, float)) and isinstance(baseline_val, (int, float)):
+        db = round(val - baseline_val, 6)
+        snap["trend_vs_baseline"] = "flat" if db == 0 else (
+            "improving" if ((db < 0) == lower_better) else "worsening")
     return snap
 
 
@@ -6244,6 +6284,11 @@ def _take_measure_reading(iid, kg_db, req):
     measure = (it or {}).get("measure") or {}
     if not measure.get("locked"):
         return {"ok": False, "error": "metric not locked"}
+    # The snapshot's idempotency key is cut at the CADENCE's resolution. A manual reading (cadence
+    # "manual" -> 0s) must still be able to land more than once an hour — that is the whole point of
+    # the button — so it is treated as the finest resolution rather than as "no cadence, use the
+    # hour", which is what silently swallowed repeat readings.
+    _ivl_sec = initiatives.store.interval_seconds(measure.get("interval") or "manual") or 1
     slots = [s for s in (measure.get("metrics") or [])
              if isinstance(s, dict) and (s.get("metric") or {}).get("metric_name")]
     if not slots:                                    # legacy single-metric doc → synthesize a main slot
@@ -6304,7 +6349,8 @@ def _take_measure_reading(iid, kg_db, req):
                 continue
             s = next(x for x in internal if x["slot_id"] == b["id"])
             base = (s.get("baseline") or {}).get("value")
-            snap = _build_reading_snapshot(b["metric"], r, b["window"], b["_source"], base)
+            snap = _build_reading_snapshot(b["metric"], r, b["window"], b["_source"], base,
+                                           interval_sec=_ivl_sec, prev_val=_prev_reading_value(s))
             try:
                 initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
                 readings.append({"slot_id": b["id"], **snap})
@@ -6319,7 +6365,8 @@ def _take_measure_reading(iid, kg_db, req):
             errors.append({"slot_id": s["slot_id"], "error": "no external corpus"})
             continue
         base = (s.get("baseline") or {}).get("value")
-        snap = _build_reading_snapshot(m, res, window, "external_" + source, base)
+        snap = _build_reading_snapshot(m, res, window, "external_" + source, base,
+                                       interval_sec=_ivl_sec, prev_val=_prev_reading_value(s))
         try:
             initiatives.add_measure_snapshot(iid, snap, slot_id=s["slot_id"])
             readings.append({"slot_id": s["slot_id"], **snap})
@@ -6356,7 +6403,15 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
 # 1-minute cadence checked hourly would be a 1-minute cadence in name only. The sweep itself is
 # cheap: one projected query per workspace, and initiatives that are not due are skipped without
 # any work at all.
-_MEASURE_POLL_SEC = int(os.environ.get("MEASURE_POLL_SEC", "30"))
+# The sweep must tick at least as often as the FASTEST cadence it has to honour, or a 10s cadence
+# silently becomes a 30s one. Floored at 5s so the loop itself is never the bottleneck.
+_MEASURE_POLL_SEC = max(5, int(os.environ.get("MEASURE_POLL_SEC", "10")))
+# A reading recomputes the locked recipe over the KG — MEASURED ~20s end to end. A cadence faster
+# than that would queue readings behind each other and, worse, append several snapshots for the
+# same instant. This set is the guard: an initiative already mid-reading is SKIPPED, not queued, so
+# a fast cadence degrades to "as often as a reading actually takes" instead of stacking.
+_measure_inflight = set()
+_measure_inflight_lock = threading.Lock()
 _MEASURE_POLL_ENABLED = os.environ.get("MEASURE_POLL_ENABLED", "1") not in ("0", "false", "False", "")
 _MEASURE_POLL_MIN_AGE_SEC = int(os.environ.get("MEASURE_POLL_MIN_AGE_SEC", "3300"))  # skip if a reading < ~55m old
 _MEASURE_POLL_MAX_PER_WS = int(os.environ.get("MEASURE_POLL_MAX_PER_WS", "500"))
@@ -6417,13 +6472,20 @@ def _measure_poll_scan(kg_db):
         # re-arm): the snapshot clock alone still prevents a hot loop.
         if newest and (now - newest) < min_age * 0.9:
             continue
+        _iid = r.get("id")
+        with _measure_inflight_lock:
+            if _iid in _measure_inflight:
+                continue                       # still reading from a previous tick — never stack
+            _measure_inflight.add(_iid)
         try:
-            res = _take_measure_reading(r.get("id"), kg_db, MeasureReadingReq(current=True))
+            res = _take_measure_reading(_iid, kg_db, MeasureReadingReq(current=True))
             if res.get("ok"):
                 n += 1
         except Exception as e:
             print("[measure-poll] reading", r.get("id"), "failed:", e)
         finally:
+            with _measure_inflight_lock:
+                _measure_inflight.discard(_iid)
             # ALWAYS re-arm, even when the reading failed. Leaving `next_due_at` in the past on a
             # failure would make this initiative due on every single tick — a permanently hot
             # loop against whatever is already broken.
