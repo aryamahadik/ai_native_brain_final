@@ -5298,14 +5298,29 @@ def create_initiative_ep(req: InitiativeCreate):
     # investigation→initiative mapping 1:1, which the chat relies on, while letting a re-generate fix the clusters.)
     tid = (req.thread_id or "").strip()
     def _exists_resp(ex):
-        return {"ok": False, "error": "exists", "existing": {"id": ex.get("id"), "name": ex.get("name")}}
+        # D3 — NO REGENERATION FROM THE SAME CHAT THREAD.
+        #
+        # The initiative is now a SNAPSHOT: everything (clusters, hypothesis cards, solution cards,
+        # the alignment matrix, the frozen evidence catalog, the allocated metrics) is computed
+        # once at creation, and post-creation evidence MUTATES that snapshot as the ticket grows.
+        # Silently "refreshing" it from a re-posted result would overwrite that growth with the
+        # original investigation — losing every attached statement, hypothesis and solution.
+        #
+        # So a second Generate on the same thread is refused with the two actions that are actually
+        # safe, and the UI renders them as buttons.
+        return {"ok": False, "error": "exists",
+                "existing": {"id": ex.get("id"), "name": ex.get("name"),
+                             "human_id": ex.get("human_id") or ""},
+                "message": (f"This chat already produced {ex.get('human_id') or 'an initiative'}. "
+                            "To regenerate, delete it first — or run a new investigation."),
+                "actions": ["open", "delete_and_regenerate", "new_investigation"]}
     if tid:   # fast pre-check (cheap UX); the AUTHORITATIVE check is re-done under the lock at insert time
         try:
             existing = initiatives.find_by_thread(tid)
         except Exception:
             existing = None
         if existing:
-            return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
+            return _exists_resp(existing)   # D3: never silently refresh — see _exists_resp
     try:
         result = req.result or {}
         manual = _is_manual_creation(req)
@@ -5332,7 +5347,7 @@ def create_initiative_ep(req: InitiativeCreate):
                 if tid:
                     existing = initiatives.find_by_thread(tid)
                     if existing:
-                        return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
+                        return _exists_resp(existing)   # D3: never silently refresh — see _exists_resp
                 it = initiatives.create_from_investigation({
                     "result": result, "product_id": req.product_id,
                     "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
@@ -5363,23 +5378,46 @@ def create_initiative_ep(req: InitiativeCreate):
                         "confidence": _build_validate_confidence(result, ident)}
             # Decide tab: DEFAULT SOLUTIONS from the investigation (root cause + hypotheses); PM picks current later
             solutions_src = _generate_default_solutions(result, problem_statement, name)
+            # FREEZE the ref→record evidence catalog now, hydrated from the KG. This is what makes
+            # Validate show real records instead of "Grounded fact cited in the investigation", and
+            # it removes the read path's dependency on a case file that the chat lane never writes.
+            evidence_catalog = _freeze_evidence_catalog(result)
+            # Allocate the metric slots for the SINGLE-initiative case through the SAME allocator
+            # the split uses (one group covering every hypothesis), so both paths produce an
+            # identically-shaped four-slot metric_set and there is only one code path to trust.
+            try:
+                from brain.read import metric_alloc as _malloc
+                _one = [{"label": name, "hyp_ids": [h.get("id") for h in (result.get("hypotheses") or [])
+                                                    if isinstance(h, dict) and h.get("id")]}]
+                _alloc = _malloc.allocate(result.get("metric_pool") or {}, _one, result)
+                if _alloc and _alloc[0].get("tracking_metric"):
+                    result = {**result, "tracking_metric": _alloc[0]["tracking_metric"]}
+            except Exception as e:                                    # noqa: BLE001
+                print("metric allocation failed (metric degrades, create proceeds):", e)
             # ATOMIC re-check + insert under a lock — closes the check-then-insert race (no DB unique index
             # on source.thread_id per the no-index rule) so two concurrent same-thread creates can't both pass.
             with _initiative_create_lock:
                 if tid:
                     existing = initiatives.find_by_thread(tid)
                     if existing:
-                        return _maybe_refresh_existing(existing, req) or _exists_resp(existing)
-                it = initiatives.create_from_investigation({
+                        return _exists_resp(existing)   # D3: never silently refresh — see _exists_resp
+                _payload = {
                     "result": result, "product_id": req.product_id,
                     "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
                     "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
                     "validate": validate,
-                    # raw investigation hypotheses (LLM-free) — the Validate→Hypotheses tab AI-touches them lazily
                     "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
                     "primary_hyp_id": (result.get("primary") or "").strip(),   # the LLM-chosen leading hypothesis ID
                     "solutions_src": solutions_src,   # Decide → Solutions (default set; PM picks current later)
-                })
+                    "evidence_catalog": evidence_catalog,
+                }
+                # Build the Validate + Decide CARDS here, so opening either tab is a pure read.
+                # They used to be stored empty with a `_v: 0` "first view builds" marker, which
+                # meant the first open of every initiative paid an LLM polish call and an
+                # EmbeddingGemma alignment pass — and, because neither was persisted afterwards,
+                # so did every open after it.
+                _payload.update(_build_initiative_cards(_payload, result))
+                it = initiatives.create_from_investigation(_payload)
     except Exception as e:
         print("create_initiative failed:", e)
         return _err(e)
@@ -5457,8 +5495,26 @@ def split_initiative_ep(req: InitiativeSplitReq):
                 except Exception as e:
                     print("split: clear existing failed:", e)
             total = len(groups)
+            # ── PER-INITIATIVE METRIC ALLOCATION (D2) ────────────────────────────────────────
+            # `_scoped_result` shallow-copies, so `tracking_metric` was carried over VERBATIM:
+            # every split initiative received an IDENTICAL north-star and auto-locked an identical
+            # baseline. Three initiatives about three different problems, measuring one number.
+            # The investigation now derives a POOL; each group is allocated its own four slots
+            # (northstar / supporting ×2 / external_web) scored against ITS OWN hypotheses, with
+            # the north-star globally exclusive across the split. Pure + deterministic, so it is
+            # safe to run here on the request thread.
+            _alloc_by_group = {}
+            try:
+                from brain.read import metric_alloc as _malloc
+                for a in _malloc.allocate(result.get("metric_pool") or {}, groups, result):
+                    _alloc_by_group[a["group_index"]] = a["tracking_metric"]
+            except Exception as e:                                    # noqa: BLE001
+                print("split: metric allocation failed (metrics degrade, split proceeds):", e)
             for idx, g in enumerate(groups):
                 scoped = _scoped_result(result, g.get("hyp_ids"))
+                # Give this group ITS metric before anything downstream reads `tracking_metric`.
+                if idx in _alloc_by_group:
+                    scoped["tracking_metric"] = _alloc_by_group[idx]
                 name = (g.get("label") or "").strip()[:160] or _generate_initiative_title(scoped)
                 ident = initiatives.derive_identify(scoped, thread_id=req.thread_id)
                 problem_statement = _generate_problem_statement(scoped)
@@ -5467,7 +5523,7 @@ def split_initiative_ep(req: InitiativeSplitReq):
                 validate = {"graph": _build_validate_graph(scoped, ident, clusters, name=name),
                             "confidence": _build_validate_confidence(scoped, ident)}
                 solutions_src = _generate_default_solutions(scoped, problem_statement, name)
-                it = initiatives.create_from_investigation({
+                _p = {
                     "result": scoped, "product_id": req.product_id,
                     "thread_id": req.thread_id, "message_id": req.message_id, "name": name,
                     "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
@@ -5475,8 +5531,12 @@ def split_initiative_ep(req: InitiativeSplitReq):
                     "hypotheses_src": _normalize_raw_hyps(scoped.get("hypotheses")),
                     "primary_hyp_id": (scoped.get("primary") or "").strip(),
                     "solutions_src": solutions_src,
+                    # Each split gets its OWN frozen evidence catalog, scoped to its own citations.
+                    "evidence_catalog": _freeze_evidence_catalog(scoped),
                     "source_extra": {"split_index": idx + 1, "split_total": total, "group_label": name},
-                })
+                }
+                _p.update(_build_initiative_cards(_p, scoped))
+                it = initiatives.create_from_investigation(_p)
                 built.append((it, scoped))
     except Exception as e:
         print("split_initiative failed:", e)
@@ -6532,6 +6592,51 @@ def _parse_causal_chain(rationale, payload=None, raw_hyp=None):
     return [text[:280]]
 
 
+def _freeze_evidence_catalog(result):
+    """Build the ref→record catalog ONCE, at initiative creation, hydrated with real KG metadata.
+
+    WHY THIS EXISTS AS A SEPARATE FUNCTION FROM `_build_evidence_catalog`: that one is a pure
+    mapping over an investigation payload. This one additionally RESOLVES each cited node against
+    the workspace KG, so every row carries the integration/stream/label the Validate UI needs to
+    render a real record with its brand logo. Both halves have always existed; nothing ever ran
+    them at create and stored the answer, so the read path re-did the mapping every time against
+    a case file that, for a chat investigation, is never written at all.
+
+    MUST run on the request thread: `initiatives.signal_meta` resolves the active workspace KG
+    from the auth contextvar and fails closed when unbound. Moving this to a background thread
+    without re-binding would silently produce an empty catalog — the exact bug being fixed.
+    """
+    catalog = _build_evidence_catalog(result if isinstance(result, dict) else {})
+    if not catalog:
+        return {}
+    ids = sorted({str(c.get("node_id")) for c in catalog.values() if c.get("node_id")})
+    meta = {}
+    if ids:
+        try:
+            meta = initiatives.signal_meta(ids[:2000]) or {}
+        except Exception as e:                                        # noqa: BLE001
+            print("freeze evidence catalog: KG hydrate failed:", e)
+    out = {}
+    for ref, c in catalog.items():
+        row = dict(c)
+        m = meta.get(str(row.get("node_id") or "")) or {}
+        # Prefer what the KG actually says over what the investigation prose implied.
+        if m.get("integration"):
+            row["integration"] = m["integration"]
+        if m.get("stream"):
+            row["stream"] = m["stream"]
+        if m.get("label") and not row.get("label"):
+            row["label"] = m["label"][:120]
+        integ, stream, slug = _parse_integration_fields(row.get("integration"), row.get("stream"),
+                                                        row.get("integration"))
+        row["integration"], row["stream"], row["integration_slug"] = integ, stream, slug
+        # `resolved` is the honest flag the UI needs: a ref with a node_id that the KG could not
+        # resolve is NOT the same as a ref that never had one, and they must not render alike.
+        row["resolved"] = bool(m)
+        out[ref] = row
+    return out
+
+
 def _build_evidence_catalog(payload):
     """Map F#/E# refs → display rows for investigation evidence (grounded cites only)."""
     if not isinstance(payload, dict):
@@ -7114,6 +7219,84 @@ def _current_hypothesis_cards(it, overall, threshold):
     return built, False, new_polish
 
 
+def _evidence_catalog_for(it):
+    """(catalog, payload) for an initiative's Validate evidence rows.
+
+    PREFERS THE FROZEN CATALOG stored at creation: it was hydrated from the KG then, so it renders
+    real records with their integration logo, and it cannot be invalidated later.
+
+    The case-file path is now a LEGACY fallback only, for rows created before the freeze. It was
+    never a good source: `_investigation_payload` looks the case file up by thread_id via
+    `active_pin`, and (a) the aichat lane is ephemeral and returns BEFORE `store_case_file`, so a
+    chat-created initiative never had one — every ref fell through to the hardcoded "Grounded fact
+    cited in the investigation" — and (b) `active_pin` returns the thread's NEWEST case file, so a
+    second investigation in the same chat silently re-pointed every earlier initiative's evidence
+    at the new run.
+    """
+    frozen = it.get("evidence_catalog") if isinstance(it.get("evidence_catalog"), dict) else {}
+    if frozen:
+        return frozen, {}
+    payload = _investigation_payload(it)
+    return _build_evidence_catalog(payload), payload
+
+
+def _build_initiative_cards(payload, result):
+    """Build Validate + Decide CARDS (and the alignment matrix) AT CREATE.
+
+    Returns {hypotheses, hypotheses_v, hyp_polish, solutions, solutions_v} to merge into the
+    creation payload, so opening either tab afterwards is a pure read.
+
+    WHY AT CREATE: the doc used to store `hypotheses: []` / `hypotheses_v: 0` with the comment
+    "first view builds". That made the first Validate open pay an LLM polish call and the first
+    Decide open pay an EmbeddingGemma pass over every solution × hypothesis — and since the
+    alignment was explicitly "computed fresh on every read, NOT persisted", EVERY later open paid
+    it again. It also meant the number Decide rendered could disagree with the card beside it,
+    because the two were computed by different code at different times.
+
+    Never raises: a card-build failure must not lose an initiative. It degrades to the legacy
+    lazy path (`_v: 0`), which still works — just slower.
+    """
+    out = {"hypotheses": [], "hypotheses_v": 0, "hyp_polish": {},
+           "solutions": [], "solutions_v": 0}
+    try:
+        # A doc-shaped view of what is about to be inserted, so the existing builders — which all
+        # take an initiative row — work unchanged against a row that does not exist yet.
+        it = {
+            "name": payload.get("name") or "",
+            "source": {"query": (result or {}).get("query") or ""},
+            "snapshot": {"root_cause": (result or {}).get("root_cause") or ""},
+            "validate": payload.get("validate") or {},
+            "confidence_pct": _si((payload.get("identify") or {}).get("confidence_pct")),
+            "hypotheses_src": payload.get("hypotheses_src") or [],
+            "primary_hyp_id": payload.get("primary_hyp_id") or "",
+            "solutions_src": payload.get("solutions_src") or [],
+            "hypotheses": [], "hypotheses_v": 0, "hyp_polish": {},
+            "solutions": [], "solutions_v": 0, "current_solution_id": "",
+            "evidence_catalog": payload.get("evidence_catalog") or {},
+        }
+        overall, threshold = _hyp_overall(it)
+        cards, _fresh, polish = _current_hypothesis_cards(it, overall, threshold)
+        if cards:
+            out["hypotheses"] = cards
+            out["hypotheses_v"] = _HYP_BUILD_VERSION
+            out["hyp_polish"] = polish or {}
+            it["hypotheses"] = cards
+            it["hypotheses_v"] = _HYP_BUILD_VERSION
+    except Exception as e:                                            # noqa: BLE001
+        print("build hypothesis cards at create failed (falling back to lazy):", e)
+    try:
+        sols = _build_initiative_solutions(it)
+        if sols:
+            # ONE alignment computation, persisted with the cards it describes — so BEST FIT can
+            # never be derived from a different hypothesis set than the one rendered beside it.
+            _attach_solution_hyp_fit(sols, it)
+            out["solutions"] = sols
+            out["solutions_v"] = _DEC_BUILD_VERSION
+    except Exception as e:                                            # noqa: BLE001
+        print("build solution cards at create failed (falling back to lazy):", e)
+    return out
+
+
 def _map_solution_clusters_to_hypotheses(it, db=None):
     """Compatibility projection for the retired signal-cluster → hypothesis path.
 
@@ -7395,8 +7578,7 @@ def initiative_hypotheses_ep(iid: str):
         except Exception as e:
             print("cache hypotheses failed:", e)
     flow, overall_eff, overall_boost, overall_post_adjustment = _attach_solution_flow(it, cards, threshold)
-    inv_payload = _investigation_payload(it)
-    inv_catalog = _build_evidence_catalog(inv_payload)
+    inv_catalog, inv_payload = _evidence_catalog_for(it)
     raw_norm, _ = _recover_hypotheses(it)
     _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
     _enrich_hypothesis_statement_evidence(cards, iid)
@@ -7447,8 +7629,7 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
                     target_type="initiative", target_id=iid, target_label=it.get("name") or "",
                     meta={"hypothesis": hid})
     flow, overall_eff, overall_boost, overall_post_adjustment = _attach_solution_flow(it, cards, threshold)
-    inv_payload = _investigation_payload(it)
-    inv_catalog = _build_evidence_catalog(inv_payload)
+    inv_catalog, inv_payload = _evidence_catalog_for(it)
     raw_norm, _ = _recover_hypotheses(it)
     _enrich_hypothesis_investigation_evidence(cards, raw_norm, inv_catalog, inv_payload)
     _enrich_hypothesis_statement_evidence(cards, iid)
@@ -7789,7 +7970,19 @@ def _generate_default_solutions(result, problem_statement, name):
     if primary_id and primary_id not in {h["id"] for h in nhyps}:
         primary_id = ""
     hyp_ids = {h["id"] for h in nhyps}
-    hyp_lines = "\n".join(f"- [{h['id']}] {(h.get('statement') or '')[:200]}" for h in nhyps[:5])
+    # RULED-OUT HYPOTHESES ARE NOT SOLUTION TARGETS. The generator was never told which theories
+    # the investigation DISPROVED, so it could happily aim a solution at one — and the Decide
+    # alignment panel then rendered "BEST FIT" beside "RULED OUT" on the same row. Excluding them
+    # here removes the contradiction at its source rather than filtering it out downstream.
+    _ruled = {h["id"] for h in nhyps if str(h.get("assessment") or "").lower() == "ruled_out"}
+    _live_hyps = [h for h in nhyps if h["id"] not in _ruled] or nhyps
+    if primary_id in _ruled:
+        # A ruled-out PRIMARY is a contradiction in the investigation itself; don't propagate it.
+        primary_id = _live_hyps[0]["id"] if _live_hyps else ""
+    hyp_lines = "\n".join(f"- [{h['id']}] {(h.get('statement') or '')[:200]}" for h in _live_hyps[:5])
+    if _ruled:
+        hyp_lines += ("\n(The investigation RULED OUT " + ", ".join(sorted(_ruled)) +
+                      " — never target those.)")
     sys = ("You are a senior product manager and engineer. Given a completed root-cause investigation, propose "
            "the STRONGEST, most concrete and actionable SOLUTIONS that would actually fix the issue. For EACH "
            "solution give a crisp one-line `statement` (what to do), a `detail` paragraph (concrete steps / "
@@ -7809,8 +8002,11 @@ def _generate_default_solutions(result, problem_statement, name):
             cands.append({"statement": f"Fix the identified root cause: {root[:140]}",
                           "detail": (f"Address the investigation's root cause head-on: {root[:800]}. "
                                      "Assign an owner, ship the fix, and verify the affected flow recovers."),
-                          "hyp_id": primary_id or (nhyps[0]["id"] if nhyps else "")})
-        for h in nhyps[:4]:
+                          "hyp_id": primary_id or (_live_hyps[0]["id"] if _live_hyps else "")})
+        # Iterate the LIVE hypotheses only. This fallback used to mint one solution per hypothesis
+        # including the ruled-out ones and force-link each — GUARANTEEING the best-fit/ruled-out
+        # contradiction whenever the LLM was unreachable.
+        for h in _live_hyps[:4]:
             hs = (h.get("statement") or "").strip()
             if hs:
                 cands.append({"statement": f"Investigate and resolve: {hs[:140]}",
@@ -7821,16 +8017,28 @@ def _generate_default_solutions(result, problem_statement, name):
             cands.append({"statement": f"Scope and address: {(problem or query)[:140]}",
                           "detail": (f"Break down “{(problem or query)[:400]}” into concrete engineering tasks, "
                                      "assign an owner, and define a success metric."),
-                          "hyp_id": primary_id or (nhyps[0]["id"] if nhyps else "")})
+                          "hyp_id": primary_id or (_live_hyps[0]["id"] if _live_hyps else "")})
         return _normalize_solutions(cands)
     def _stamp_grounded(sols):
-        # Keep only real hyp ids; drop hallucinated ones. A default solution with no valid link falls back to
-        # the primary hypothesis (it was generated to fix THIS investigation → it addresses the root cause).
+        # Keep only real, NON-ruled-out hyp ids; drop hallucinated ones.
+        #
+        # Two behaviours changed here. (1) A link to a RULED-OUT hypothesis is dropped rather than
+        # honoured — it is the provenance of a theory the investigation disproved. (2) An empty
+        # `hyp_id` is now RESPECTED when the model deliberately said "this addresses none": the old
+        # code force-linked it to the primary, overriding a correct answer and manufacturing an
+        # alignment that no evidence supported. It still falls back to the primary when the id is
+        # merely INVALID (a hallucinated "H9"), which is a different case — a bad answer, not a
+        # deliberate abstention.
         for s in sols:
-            hid = (s.get("from_hyp_id") or "").strip()
-            if hid and hid not in hyp_ids:
+            raw = s.get("from_hyp_id")
+            hid = (raw or "").strip()
+            deliberate_none = raw is not None and not hid
+            if hid and (hid not in hyp_ids or hid in _ruled):
                 hid = ""
-            s["from_hyp_id"] = hid or primary_id or (nhyps[0]["id"] if nhyps else "")
+                deliberate_none = False
+            if not hid and not deliberate_none:
+                hid = primary_id or (_live_hyps[0]["id"] if _live_hyps else "")
+            s["from_hyp_id"] = hid
         return sols
     try:
         # reasoning OFF: drafting concrete fixes from the investigation's OWN root cause + hypotheses is a
@@ -7959,11 +8167,39 @@ def _attach_solution_hyp_fit(cards, it):
         if not hyps:
             return
         hyp_ids = {h["id"] for h in hyps}
+        # ── ASSESSMENT-AWARE ALIGNMENT (the BEST FIT / RULED OUT contradiction, fixed at its root)
+        #
+        # THE BUG: `best_fit_hyp_id` and the hypothesis card's `status` pill were two INDEPENDENT
+        # computations that never consulted each other. This function picked a best fit from
+        # `from_hyp_id` or raw cosine; `status` came purely from `assessment` elsewhere. So a
+        # hypothesis the investigation had RULED OUT could win BEST FIT, and Decide rendered both
+        # pills on the same row — "this solution best addresses a theory we disproved".
+        #
+        # `assessment` was present on every card and read NOWHERE in the initiatives frontend.
+        # A ruled-out hypothesis is now excluded from winning the slot: aligning a solution to a
+        # disproven cause is not a weaker answer, it is a wrong one. It is still SHOWN in the
+        # alignment list with its real score, so the PM can see it was considered and rejected.
+        ruled_out = {h["id"] for h in hyps
+                     if str(h.get("assessment") or "").lower() == "ruled_out"}
+        eligible = {i for i in hyp_ids if i not in ruled_out}
+        if not eligible:
+            # Every hypothesis was ruled out. Leaving the slot EMPTY is the honest answer — better
+            # than pointing the solution at a disproven cause and calling it the best fit.
+            for c in cards:
+                c["best_fit_hyp_id"] = None
+                c["fit_source"] = None
+                c["alignment_note"] = "every hypothesis was ruled out by the investigation"
+            return
         # Tier 1 — grounded link (works even if the embedder is cold, so alignment never depends on it)
         for c in cards:
             grounded = (c.get("from_hyp_id") or "").strip()
-            c["best_fit_hyp_id"] = grounded if (grounded and grounded in hyp_ids) else None
-            c["fit_source"] = "grounded" if c["best_fit_hyp_id"] else None
+            ok = grounded and grounded in eligible
+            c["best_fit_hyp_id"] = grounded if ok else None
+            c["fit_source"] = "grounded" if ok else None
+            if grounded and grounded in ruled_out:
+                # Say WHY the provenance link was dropped, rather than silently re-aligning.
+                c["alignment_note"] = ("generated from a hypothesis the investigation later ruled "
+                                       "out; re-aligned to the best supported one")
         # Tier 2 — cosine (for hyp_fit display on every card + fallback alignment where tier 1 found nothing)
         texts = [c.get("statement") or "" for c in cards] + [h.get("statement") or "" for h in hyps]
         vecs = _dec_embed(texts)
@@ -7977,7 +8213,11 @@ def _attach_solution_hyp_fit(cards, it):
             c["hyp_fit"] = fit
             if c.get("best_fit_hyp_id"):
                 continue   # grounded link wins — keep it
-            best = max(fit, key=lambda f: f["score"]) if fit else None
+            # Only a hypothesis the investigation did NOT rule out may win the slot. The full
+            # `fit` list above still carries every hypothesis (including ruled-out ones) with its
+            # real score, so the alignment panel stays complete and auditable.
+            live = [f for f in fit if f["id"] in eligible]
+            best = max(live, key=lambda f: f["score"]) if live else None
             floor = SOLUTION_HYP_FIT_FLOOR if (c.get("origin") or "default") != "signal" else SOLUTION_HYP_FIT_COSINE
             c["best_fit_hyp_id"] = best["id"] if best and best["score"] >= floor else None
             c["fit_source"] = "cosine" if c["best_fit_hyp_id"] else None

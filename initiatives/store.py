@@ -533,6 +533,20 @@ def _kg_signal_meta(ids):
     return out
 
 
+def signal_meta(ids):
+    """PUBLIC: {signal_id: {integration, stream, label}} from the ACTIVE workspace KG.
+
+    A thin, intentional export of `_kg_signal_meta` so the create path can HYDRATE the frozen
+    evidence catalog with each cited node's real integration/stream/label. Without it the catalog
+    carries node ids and nothing to render — which is how "Grounded fact cited in the
+    investigation" survived even when the ids were present.
+
+    Workspace-scoped and fail-closed exactly like the private helper: it must be called on the
+    request thread, inside the auth contextvar, or it resolves nothing.
+    """
+    return _kg_signal_meta(ids)
+
+
 def derive_identify(result, thread_id=None):
     """Deterministic Identify substrate from a real investigation result: a compact per-signal list
     (capped) + the integration SOURCE MIX. (The AI problem-statement + cluster grouping are computed
@@ -806,6 +820,10 @@ def _shape(r, detail=False, target=None):
         # EXTERNAL WEB SIGNAL — "what people are saying online" (the initiative detail renders it
         # as a voice-of-customer section). {} when the investigation had no external data.
         out["external_signals"] = r.get("external_signals") if isinstance(r.get("external_signals"), dict) else {}
+        # The frozen ref→record map the Validate evidence rows render from. Detail-only: it is
+        # sized to the investigation's citations, not to the list view, and the list endpoint must
+        # never pay for it.
+        out["evidence_catalog"] = r.get("evidence_catalog") if isinstance(r.get("evidence_catalog"), dict) else {}
         # The premium persisted Report {meta, investigation(frozen), spec}. Assembled by the
         # `reports` package (auto-built on create, regenerable). Rides verbatim (schemaless).
         out["report"] = r.get("report") if isinstance(r.get("report"), dict) else {}
@@ -867,14 +885,37 @@ def create_from_investigation(payload, target=None):
         # the case file is later evicted; the AI-touched cards are built + cached lazily on first view.
         "hypotheses_src": payload.get("hypotheses_src") if isinstance(payload.get("hypotheses_src"), list) else [],
         "primary_hyp_id": (payload.get("primary_hyp_id") or "")[:16],
-        "hypotheses": [],
-        "hypotheses_v": 0,   # cards-cache version (0 = not built → first view builds)
+        # THE FROZEN EVIDENCE CATALOG — {F1: {node_id, integration, stream, label, quote, time}}.
+        #
+        # This is what makes Validate's evidence rows show REAL records instead of the bare
+        # "Grounded fact cited in the investigation" placeholder. It used to be re-derived on
+        # EVERY hypotheses GET from an external case file looked up by thread_id — and for a chat
+        # investigation that case file is NEVER WRITTEN (the aichat lane is ephemeral and returns
+        # before `store_case_file`), so the catalog was empty every single time and every ref fell
+        # through to the placeholder. Worse, `active_pin` returns the thread's LATEST case file, so
+        # a second investigation in the same chat silently re-pointed every earlier initiative's
+        # evidence at the new run.
+        #
+        # The data was always present in the investigation RESULT (`facts` + `ref_to_id` +
+        # `ref_meta`); it was simply never persisted. Freezing it here makes the evidence a
+        # property of the initiative, immune to case-file eviction and to later investigations.
+        "evidence_catalog": payload.get("evidence_catalog") if isinstance(payload.get("evidence_catalog"), dict) else {},
+        # Built at CREATE (see server._build_initiative_cards) so the first Validate open makes
+        # zero LLM calls. `hypotheses_v` is the cache version; 0 means "not built" and is only
+        # reachable now for a legacy row.
+        "hypotheses": payload.get("hypotheses") if isinstance(payload.get("hypotheses"), list) else [],
+        "hypotheses_v": _int(payload.get("hypotheses_v")),
         "hyp_polish": {},    # per-hypothesis AI-polish cache {id:{raw,polished}} (rebuild touches only new ones)
         # Decide → Solutions: default solutions generated at create (the ledger), the lazy-built cards cache,
         # and the PM's selected current solution (empty until the PM picks the starting one).
         "solutions_src": payload.get("solutions_src") if isinstance(payload.get("solutions_src"), list) else [],
-        "solutions": [],
-        "solutions_v": 0,
+        # Solution CARDS + the alignment matrix are also built at create. `_attach_solution_hyp_fit`
+        # used to recompute alignment (an EmbeddingGemma pass over every solution and hypothesis)
+        # on EVERY solutions GET — its own docstring said "computed fresh on every read, NOT
+        # persisted" — which is both the latency and the reason BEST FIT could disagree with the
+        # hypothesis card rendered beside it.
+        "solutions": payload.get("solutions") if isinstance(payload.get("solutions"), list) else [],
+        "solutions_v": _int(payload.get("solutions_v")),
         "solutions_polish": {},
         "current_solution_id": (payload.get("current_solution_id") or "")[:16],
         "corr_backfill_v": 1,   # new initiatives have NO legacy signals → the one-time correlation backfill is "done"

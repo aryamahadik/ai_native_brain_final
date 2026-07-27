@@ -16,6 +16,7 @@ from .store import (  # noqa: F401
     list_stale_builds,
     bump_build_attempt,
     derive_identify,
+    signal_meta,
     list_initiatives,
     list_with_counts,
     get_initiative,
