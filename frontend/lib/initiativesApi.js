@@ -295,6 +295,20 @@ export async function setMeasureStatus(iid, status) {
   if (!data?.ok) throw new Error(data?.error || 'Could not update the status');
   return data.initiative;
 }
+// How often the locked metrics are re-read automatically. 'manual' is a real choice — some metrics
+// only mean anything after a deploy, and polling those on a timer is noise dressed as data.
+export const MEASURE_INTERVALS = [
+  { id: '1m', label: 'Every minute' },
+  { id: '5m', label: 'Every 5 minutes' },
+  { id: '10m', label: 'Every 10 minutes' },
+  { id: '1h', label: 'Hourly' },
+  { id: 'manual', label: 'Manual only' },
+];
+export async function setMeasureInterval(iid, interval) {
+  const data = await call(`/api/initiatives/${encodeURIComponent(iid)}/measure/interval`, { method: 'POST', body: { interval } });
+  if (!data?.ok) throw new Error(data?.error || 'Could not set the reading cadence');
+  return data;   // { ok, interval, next_due_at, initiative }
+}
 // Append a reading (recompute the recipe over a window). current=true → measure [now − span, now].
 // metric = a slot_id ('main'|'support_0'|'support_1'|'external') to recompute one; null → ALL slots.
 export async function takeMeasureReading(iid, { current = true, window = null, metric = null } = {}) {
@@ -314,4 +328,5 @@ export default {
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
   createInitiative, getInitiativeBuildStatus, cancelInitiativeBuild, updateInitiative, deleteInitiative,
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,
+  setMeasureInterval, MEASURE_INTERVALS,
 };

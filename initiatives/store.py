@@ -1572,6 +1572,12 @@ def _metric_set_slots(tm):
     supporting + external), else the single tracking_metric as the sole 'main' slot (legacy)."""
     mset = tm.get("metric_set") if isinstance(tm.get("metric_set"), dict) else None
     if mset:
+        # NEW SHAPE (metric_alloc): an ordered `slots` list — northstar, supporting_1,
+        # supporting_2, external — already carrying slot_id/role. Preferred because the allocator
+        # decides the composition per initiative; the reader must not re-derive it.
+        if isinstance(mset.get("slots"), list) and mset["slots"]:
+            return [s for s in mset["slots"] if isinstance(s, dict)]
+        # LEGACY SHAPE — kept so an initiative created before the allocator still opens.
         slots = [mset.get("northstar") or tm, *(mset.get("supporting") or [])]
         if mset.get("external"):
             slots.append(mset["external"])
@@ -1579,37 +1585,147 @@ def _metric_set_slots(tm):
     return [tm]
 
 
+# ── Measure reading cadence ──────────────────────────────────────────────────────────────
+# The PM chooses how often the locked metrics are re-read. Before this there was ONE global env
+# knob (MEASURE_POLL_SEC, hourly) for the whole deployment, so "how often is this measured?" had
+# no per-initiative answer at all.
+#
+# `manual` is a first-class choice, not the absence of one: some metrics only make sense to read
+# after a deploy, and a silent hourly poll on those is noise dressed up as data.
+MEASURE_INTERVALS = {
+    "1m": 60,
+    "5m": 300,
+    "10m": 600,
+    "1h": 3600,
+    "manual": 0,          # 0 => never auto-due; the button is the only trigger
+}
+_MEASURE_DEFAULT_INTERVAL = os.environ.get("MEASURE_DEFAULT_INTERVAL", "1h")
+
+
+def interval_seconds(name):
+    """Seconds for a cadence name, or 0 for manual/unknown. Unknown falls back to MANUAL rather
+    than to a default cadence — silently measuring more often than asked is worse than not
+    measuring, because it looks like real data."""
+    return int(MEASURE_INTERVALS.get(str(name or "").strip().lower(), 0))
+
+
+def set_measure_interval(iid, interval, target=None):
+    """Set the reading cadence and re-arm the next due time. Returns the fresh row, or None."""
+    _require_perm()
+    target = ensure_schema(target)
+    name = str(interval or "").strip().lower()
+    if name not in MEASURE_INTERVALS:
+        return None
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        m = dict(existing.get("measure") or {})
+        if not m:
+            return existing                     # nothing locked yet — cadence is meaningless
+        m["interval"] = name
+        secs = interval_seconds(name)
+        # Arm from NOW, not from the last reading: the PM changing cadence expects the new one to
+        # start applying immediately, not to inherit a stale due time from the old one.
+        m["next_due_at"] = _iso_in(secs) if secs else None
+        _write_measure(iid, m, target)
+        return get_initiative(iid, target, detail=True)
+
+
+def _iso_in(seconds):
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(seconds=int(seconds or 0))).isoformat(timespec="seconds")
+
+
+def arm_measure_due(iid, target=None, from_now=True):
+    """(Re)arm `next_due_at` from the initiative's own cadence. Called after Ship and after every
+    reading, so the schedule advances instead of firing continuously once it goes overdue."""
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        m = dict(existing.get("measure") or {})
+        if not m:
+            return existing
+        secs = interval_seconds(m.get("interval") or _MEASURE_DEFAULT_INTERVAL)
+        m["next_due_at"] = _iso_in(secs) if (secs and from_now) else None
+        _write_measure(iid, m, target)
+        return get_initiative(iid, target, detail=True)
+
+
+def _slot_is_lockable(m):
+    """ONE slot has a usable baseline: it produced a real value.
+
+    A count of ZERO is a perfectly good baseline ("this error happened 0 times, watch it rise"),
+    which is why the test is `is not None` rather than truthiness. A count of NONE is not — the
+    old form `not (value is None and type != "count")` returned True for a count whose value was
+    None, so an external slot with no scraped corpus locked as `tracking` and Measure then tried
+    to plot a series against a baseline that did not exist.
+    """
+    m = m if isinstance(m, dict) else {}
+    if not m:
+        return False
+    return m.get("value") is not None
+
+
 def _metric_is_lockable(tm):
-    """A tracking metric is lockable once the MAIN (north-star) slot has a computed value (or is a
-    count). A null-value supporting/external slot must NOT gate — same rule as lock_measure's guard."""
+    """Is ANY slot lockable?
+
+    This used to gate the ENTIRE set on the north-star alone, so a set whose north-star computed
+    None (a rate whose denominator was 0 in the window) locked NOTHING — the supporting slots had
+    real values and were discarded with it, and Measure showed "no tracking metric yet" on an
+    initiative that had three perfectly good ones.
+    """
     tm = tm if isinstance(tm, dict) else {}
-    return bool(tm) and not (tm.get("value") is None and tm.get("type") != "count")
+    if not tm:
+        return False
+    return any(_slot_is_lockable(m) for m in _metric_set_slots(tm))
 
 
 def _build_measure_lock(tm, now=None):
-    """Freeze a tracking_metric (north-star + supporting + external slots) into a Measure lock object.
-    The value computed AT INVESTIGATION TIME becomes each baseline. Returns {} when nothing is lockable.
-    Shared by lock_measure (explicit) AND the AUTO-LOCK at initiative creation, so both paths freeze
-    an IDENTICAL baseline — the investigation-time value the PM later watches grow in Measure."""
+    """Freeze the metric set into a Measure lock. The value computed AT INVESTIGATION TIME becomes
+    each baseline. Returns {} only when NOTHING is lockable.
+
+    Per-slot: a slot with no computable value locks as `pending` with an honest reason instead of
+    sinking the others, and the external slot with no scraped corpus locks as `no_external_data` —
+    present and visible, not an error and not silently missing. Shared by lock_measure (explicit)
+    AND the auto-lock at creation, so both freeze an IDENTICAL baseline.
+    """
     if not _metric_is_lockable(tm):
         return {}
     now = now or _now()
     metrics = []
     for m in _metric_set_slots(tm):
+        lockable = _slot_is_lockable(m)
+        status = "tracking" if lockable else (
+            "no_external_data" if str(m.get("role") or "") == "external_web" else "pending")
         metrics.append({
             "slot_id": m.get("slot_id") or "main",
             "role": m.get("role") or "northstar",
             "metric": m,                          # the FROZEN definition (formula + per-side recipes)
-            "baseline": _freeze_baseline(m, now),
+            "baseline": _freeze_baseline(m, now) if lockable else {},
+            "status": status,
+            # Say WHY rather than leaving an empty slot the UI has to guess about.
+            "reason": "" if lockable else (m.get("reason") or
+                                           "no computable value in the measure window"),
             "snapshots": [],
         })
-    main = next((x for x in metrics if x["slot_id"] == "main"), metrics[0] if metrics else None)
+    # The legacy mirror must point at a slot that ACTUALLY LOCKED, else measure_recompute replays a
+    # recipe with no baseline to compare against.
+    main = next((x for x in metrics if x["slot_id"] == "main" and x["status"] == "tracking"), None) \
+        or next((x for x in metrics if x["status"] == "tracking"), None) \
+        or (metrics[0] if metrics else None)
     return {
         "locked": True, "locked_at": now, "status": "tracking",
         "metrics": metrics,                       # the SET (each slot: metric + baseline + snapshots)
+        # How often a reading is taken. `manual` means only the PM's button; the others are driven
+        # by the due-scheduler (see server._measure_poll_scan).
+        "interval": _MEASURE_DEFAULT_INTERVAL,
+        "next_due_at": None,                      # armed at Ship, not at lock
         # ── legacy MIRROR of the main slot (KEEP: launches/MeasureView/measure_recompute read these) ──
         "metric": (main or {}).get("metric") or tm,
-        "baseline": (main or {}).get("baseline") or _freeze_baseline(tm, now),
+        "baseline": (main or {}).get("baseline") or {},
         "snapshots": [],
     }
 

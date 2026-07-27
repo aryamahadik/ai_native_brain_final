@@ -18,7 +18,10 @@
 */
 
 import { useState, useRef } from 'react';
-import { lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading } from '@/lib/initiativesApi';
+import {
+  lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading,
+  setMeasureInterval, MEASURE_INTERVALS,
+} from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
 import { Button, Chip, EmptyState, Icon } from '@/components/atmos-ui';
 import { DataLink, hasDataFilter } from './dataLink';
@@ -425,6 +428,14 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
     }
   };
 
+  /* READING CADENCE. How often the locked metrics are automatically re-read. Before this there
+     was one deployment-wide env knob, so "how often is this measured?" had no per-initiative
+     answer. 'manual' is a genuine option, not the absence of one — a metric that only moves after
+     a deploy produces noise, not data, when polled on a timer. */
+  const measure = data?.measure || {};
+  const cadence = measure.interval || '1h';
+  const changeCadence = (id) => run('interval', () => setMeasureInterval(iid, id));
+
   return (
     <div className="fade-in">
       {/* header — POST-SHIP eyebrow + Outcome graphs title + the Shipped action */}
@@ -444,6 +455,29 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
           ? <span className="chip chip--mono"><Icon name="flask" size={13} /> Candidate</span>
           : canAct ? (
             <div className="row gap2" style={{ alignItems: 'center' }}>
+              {/* CADENCE — shown once monitoring is armed (post-Ship), because before that a
+                  schedule has nothing to read: readings taken before the fix shipped measure the
+                  old world. The select is deliberately plain and quiet; it is a setting, not an
+                  action, and should not compete with "Take a reading". */}
+              {monitoring && (
+                <label className="row gap1" style={{ alignItems: 'center' }}
+                  title="How often the locked metrics are automatically re-read">
+                  <Icon name="clock" size={13} />
+                  <select
+                    className="ms-cadence"
+                    value={cadence}
+                    disabled={busy === 'interval'}
+                    onChange={(e) => changeCadence(e.target.value)}
+                    aria-label="Reading cadence"
+                  >
+                    {MEASURE_INTERVALS.map((o) => (
+                      <option key={o.id} value={o.id}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {/* The manual button stays available even on a timer — a PM who just shipped wants
+                  a reading NOW, not at the next tick. */}
               {monitoring && (
                 <Button variant="ghost" size="sm" pill icon="refresh" disabled={busy === 'reading'}
                   title="Recompute the metric set now and append a reading to the growth series"

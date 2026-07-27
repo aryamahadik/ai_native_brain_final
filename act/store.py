@@ -312,12 +312,22 @@ def ship_measure(iid, target=None):
         if not it:
             return False
         measure = it.get("measure") if isinstance(it.get("measure"), dict) else {}
-        if measure.get("locked"):
-            return True                                    # already locked (auto-lock at creation) → armed
-        tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
-        measure = _ist._build_measure_lock(tm, _now())     # {} when nothing lockable
         if not measure.get("locked"):
-            return False
+            tm = it.get("tracking_metric") if isinstance(it.get("tracking_metric"), dict) else {}
+            measure = _ist._build_measure_lock(tm, _now())  # {} when nothing lockable
+            if not measure.get("locked"):
+                return False
+        # ARM THE SCHEDULE AT SHIP. Locking alone does not start monitoring: the daemon skips an
+        # initiative whose `next_due_at` is unset, and the value is deliberately NOT armed at lock
+        # time (an initiative can sit locked in Decide/Act for days before it ships, and readings
+        # taken before the fix went out measure nothing). Ship is the moment tracking begins.
+        measure = dict(measure)
+        measure["status"] = "tracking"
+        measure["shipped_at"] = _now()
+        measure.setdefault("interval", getattr(_ist, "_MEASURE_DEFAULT_INTERVAL", "1h"))
+        # Due IMMEDIATELY, so the first reading is taken on the next sweep instead of leaving the
+        # growth series empty for a full interval after Ship — the PM ships and then sees nothing.
+        measure["next_due_at"] = _now()
         _arcade(f"UPDATE {_INIT} SET measure=:pm, updated_at=:pu WHERE id=:id",
                 {"pm": measure, "pu": _now(), "id": iid}, target, kind="command")
         return True

@@ -6101,6 +6101,36 @@ def measure_status_ep(iid: str, req: MeasureStatusReq, ctx=Depends(_iam_authz.re
     return res
 
 
+class MeasureIntervalReq(BaseModel):
+    interval: str = "1h"          # 1m | 5m | 10m | 1h | manual
+
+
+@app.post("/api/initiatives/{iid}/measure/interval")
+def measure_interval_ep(iid: str, req: MeasureIntervalReq,
+                        ctx=Depends(_iam_authz.require("launch.take_reading"))):
+    """Set how often the locked metrics are automatically re-read.
+
+    `manual` is a real choice, not the absence of one — some metrics only mean anything after a
+    deploy, and polling those on a timer produces noise that looks like data.
+    """
+    name = (req.interval or "").strip().lower()
+    if name not in initiatives.store.MEASURE_INTERVALS:
+        return {"ok": False, "error": "bad interval",
+                "allowed": sorted(initiatives.store.MEASURE_INTERVALS)}
+    try:
+        row = initiatives.store.set_measure_interval(iid, name)
+    except Exception as e:                                            # noqa: BLE001
+        print("measure_interval failed:", e)
+        return _err(e)
+    if not row:
+        return {"ok": False, "error": "not found or nothing locked yet"}
+    activity.record("initiative.metric_interval", title="Changed the metric reading cadence",
+                    detail=name, target_type="initiative", target_id=iid)
+    m = row.get("measure") or {}
+    return {"ok": True, "interval": m.get("interval"), "next_due_at": m.get("next_due_at"),
+            "initiative": row}
+
+
 def _take_measure_reading(iid, kg_db, req):
     """Recompute the locked metric SET over a window and append a snapshot to each slot's growth series
     ("update the baseline" = pull fresh data + compare). SHARED core of the /measure/reading endpoint AND
@@ -6220,7 +6250,12 @@ def measure_reading_ep(iid: str, req: MeasureReadingReq, ctx=Depends(_iam_authz.
 # initiatives, and takes a reading via the SAME _take_measure_reading the endpoint uses. Best-effort;
 # add_measure_snapshot is idempotent per (slot_id, hour_bucket) so at most one point lands per hour.
 # ─────────────────────────────────────────────────────────────────────────────
-_MEASURE_POLL_SEC = int(os.environ.get("MEASURE_POLL_SEC", "3600"))                # hourly
+# The SWEEP interval, not the reading interval. Each initiative now carries its own cadence
+# (1m/5m/10m/1h/manual), so this only has to tick often enough to honour the FASTEST one — a
+# 1-minute cadence checked hourly would be a 1-minute cadence in name only. The sweep itself is
+# cheap: one projected query per workspace, and initiatives that are not due are skipped without
+# any work at all.
+_MEASURE_POLL_SEC = int(os.environ.get("MEASURE_POLL_SEC", "30"))
 _MEASURE_POLL_ENABLED = os.environ.get("MEASURE_POLL_ENABLED", "1") not in ("0", "false", "False", "")
 _MEASURE_POLL_MIN_AGE_SEC = int(os.environ.get("MEASURE_POLL_MIN_AGE_SEC", "3300"))  # skip if a reading < ~55m old
 _MEASURE_POLL_MAX_PER_WS = int(os.environ.get("MEASURE_POLL_MAX_PER_WS", "500"))
@@ -6257,13 +6292,29 @@ def _measure_poll_scan(kg_db):
             continue
         if (r.get("stage") or "") != "measure":        # only AFTER Ship (Act → the Measure stage)
             continue
+        # ── PER-INITIATIVE CADENCE ──────────────────────────────────────────────────────────
+        # The PM picks 1m / 5m / 10m / 1h / manual. Before this the ONLY cadence was a single
+        # deployment-wide env knob, so "how often is this measured?" had no per-initiative answer.
+        interval = (measure.get("interval") or "").strip().lower()
+        if interval:
+            secs = initiatives.store.interval_seconds(interval)
+            if secs <= 0:
+                continue                          # `manual` — the button is the only trigger
+            due = _measure_snap_epoch(measure.get("next_due_at"))
+            if due and now < due:
+                continue                          # not due yet
+            min_age = secs
+        else:
+            min_age = _MEASURE_POLL_MIN_AGE_SEC    # legacy row with no cadence → old behaviour
         newest = 0.0
         for slot in (measure.get("metrics") or []):
             for snap in ((slot or {}).get("snapshots") or []):
                 newest = max(newest, _measure_snap_epoch((snap or {}).get("at")))
         for snap in (measure.get("snapshots") or []):   # legacy mirror
             newest = max(newest, _measure_snap_epoch((snap or {}).get("at")))
-        if newest and (now - newest) < _MEASURE_POLL_MIN_AGE_SEC:
+        # Belt-and-braces against a due time that never advanced (a crash between reading and
+        # re-arm): the snapshot clock alone still prevents a hot loop.
+        if newest and (now - newest) < min_age * 0.9:
             continue
         try:
             res = _take_measure_reading(r.get("id"), kg_db, MeasureReadingReq(current=True))
@@ -6271,6 +6322,14 @@ def _measure_poll_scan(kg_db):
                 n += 1
         except Exception as e:
             print("[measure-poll] reading", r.get("id"), "failed:", e)
+        finally:
+            # ALWAYS re-arm, even when the reading failed. Leaving `next_due_at` in the past on a
+            # failure would make this initiative due on every single tick — a permanently hot
+            # loop against whatever is already broken.
+            try:
+                initiatives.store.arm_measure_due(r.get("id"), target=None)
+            except Exception:                                        # noqa: BLE001
+                pass
     return n
 
 
