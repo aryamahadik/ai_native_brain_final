@@ -7,6 +7,7 @@ Admin data is GLOBAL (atmos_auth) — never workspace-scoped.
 """
 import os
 import secrets
+import threading
 import time
 
 from fastapi import APIRouter, Request, Depends
@@ -844,6 +845,18 @@ def create_announcement(req: AnnouncementReq, request: Request,
                                     active=req.active, actor=admin)
     _audit(admin, request, "platform.announcement", category="platform", target_type="announcement",
            target_id=aid, target_label=req.title, title="Posted an announcement")
+    # DELIVER IT. The row used to be written to `atmos_auth.announcements` and read by nothing, so
+    # an announcement composed here reached nobody. The fan-out writes one inbox notification per
+    # member per workspace, into each tenant's OWN database, deduped on the announcement id.
+    # Off-request: a large platform would otherwise hold this call open for the whole sweep.
+    # An INACTIVE announcement is composed but not delivered — that is what the toggle means.
+    if req.active:
+        try:
+            from admin import broadcast
+            broadcast.deliver_async(aid, title=req.title, body=req.body,
+                                    level=req.level, actor=admin)
+        except Exception as e:                                        # noqa: BLE001 — never fatal
+            print("[admin] announcement delivery failed to start:", e)
     return {"ok": True, "id": aid, "announcements": store.list_announcements()}
 
 
@@ -853,13 +866,33 @@ def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_p
     cur = anns.get(aid)
     if not cur:
         return _err(404, "Not found")
-    store.set_announcement_active(aid, not cur["active"])
+    now_active = not cur["active"]
+    store.set_announcement_active(aid, now_active)
+    # Toggling is a real delivery decision, not a display flag: turning it ON sends it, turning it
+    # OFF retracts it from every inbox. A message the platform has taken down should not keep
+    # sitting in people's inboxes.
+    try:
+        from admin import broadcast
+        if now_active:
+            broadcast.deliver_async(aid, title=cur.get("title"), body=cur.get("body"),
+                                    level=cur.get("level"), actor=admin)
+        else:
+            threading.Thread(target=broadcast.retract, args=(aid,), daemon=True).start()
+    except Exception as e:                                            # noqa: BLE001
+        print("[admin] announcement toggle delivery failed:", e)
     return {"announcements": store.list_announcements()}
 
 
 @router.delete("/api/admin/announcements/{aid}")
 def delete_announcement(aid: str, request: Request, admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
     store.delete_announcement(aid)
+    # Deleting the announcement must also pull it OUT of every inbox. Leaving delivered copies
+    # behind would make a deleted platform message un-deletable in practice.
+    try:
+        from admin import broadcast
+        threading.Thread(target=broadcast.retract, args=(aid,), daemon=True).start()
+    except Exception as e:                                            # noqa: BLE001
+        print("[admin] announcement retract failed to start:", e)
     _audit(admin, request, "platform.announcement_deleted", category="platform",
            target_type="announcement", target_id=aid, title="Deleted an announcement")
     return {"announcements": store.list_announcements()}

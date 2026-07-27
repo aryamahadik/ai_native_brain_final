@@ -239,3 +239,34 @@ html[data-theme='light'] .inbox-split .nread-wrap--photo .nread-bg::after{ backg
 .rsvp-btn--no.rsvp-btn--on{ background:var(--danger); color:#fff; border-color:var(--danger); }
 .rsvp-btn--maybe:hover{ background:var(--warn-weak); color:var(--warn); border-color:var(--warn); }
 .rsvp-btn--maybe.rsvp-btn--on{ background:var(--warn); color:#fff; border-color:var(--warn); }
+
+/* ── PLATFORM ANNOUNCEMENT ───────────────────────────────────────────────────
+   A message from the Vernais team, not workspace activity. It reads as a notice
+   rather than a data card: a marked eyebrow, a level badge, and the author's own
+   line breaks preserved (the body is rendered as plain text — never markup —
+   because it is authored in the admin console and shown inside every tenant). */
+.nhero--ann { border-left: 2px solid var(--accent); }
+.nhero--ann.nhero--warn { border-left-color: var(--warn, #d08700); }
+.nhero--ann.nhero--danger { border-left-color: var(--danger, #c0392b); }
+.nann__mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 5px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.nann__badge {
+  font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  background: color-mix(in oklab, var(--accent) 12%, transparent); color: var(--accent);
+}
+.nann__badge--warn { background: color-mix(in oklab, var(--warn, #d08700) 14%, transparent); color: var(--warn, #d08700); }
+.nann__badge--danger { background: color-mix(in oklab, var(--danger, #c0392b) 14%, transparent); color: var(--danger, #c0392b); }
+.nann__body {
+  margin: 0; font-size: 14px; line-height: 1.62; color: var(--ink);
+  white-space: pre-wrap;          /* keep the author's paragraphs without rendering markup */
+  overflow-wrap: anywhere;        /* a pasted URL must not blow out the pane */
+}
+.nann__foot {
+  margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--hairline, rgba(0,0,0,.07));
+  font-size: 11.5px; color: var(--ink-3);
+}

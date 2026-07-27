@@ -34,6 +34,10 @@ const TYPES = {
   launch:      { icon: 'rocket',   label: 'Launch',      tint: 'success', cat: 'launch' },
   integration: { icon: 'plug',     label: 'Integration', tint: 'danger',  cat: 'integration' },
   digest:      { icon: 'inbox',    label: 'Digest',      tint: 'neutral', cat: 'digest' },
+  // A PLATFORM announcement from the Vernais team — not workspace activity, which is why it gets
+  // its own category and its own hero rather than falling through to the generic bell.
+  announcement: { icon: 'spark',   label: 'Announcement', tint: 'accent', cat: 'announcement' },
+  notice:      { icon: 'bell',     label: 'Notice',      tint: 'neutral', cat: 'other' },
 };
 
 function resolveType(kind) {
@@ -64,6 +68,10 @@ const CAT_FILTERS = [
   { id: 'launch', label: 'Launches', icon: 'rocket' },
   { id: 'integration', label: 'Integrations', icon: 'plug' },
   { id: 'digest', label: 'Digests', icon: 'inbox' },
+  { id: 'announcement', label: 'Announcements', icon: 'spark' },
+  // `other` is where every unrecognised kind lands (`notice` did, and still does). It had no
+  // filter chip, so such a row was in the list but unreachable by any category filter.
+  { id: 'other', label: 'Other', icon: 'bell' },
 ];
 
 const SYSTEM_KINDS = new Set(['meeting_ready', 'meeting_overtime']);
@@ -531,6 +539,31 @@ function IntegrationHero({ n }) {
   );
 }
 
+function AnnouncementHero({ n }) {
+  const m = n.meta || {};
+  const level = String(m.level || 'info').toLowerCase();
+  const tone = level === 'critical' ? 'danger' : level === 'warn' ? 'warn' : 'accent';
+  const badge = level === 'critical' ? 'Critical' : level === 'warn' ? 'Important' : 'Announcement';
+  return (
+    <div className={`card card--pad nhero nhero--ann nhero--${tone}`}>
+      <div className="row between" style={{ marginBottom: 8, alignItems: 'center' }}>
+        <span className="row gap1" style={{ alignItems: 'center' }}>
+          <span className="nann__mark" aria-hidden="true"><Icon name="spark" size={13} /></span>
+          <span className="eyebrow">FROM VERNAIS</span>
+        </span>
+        <span className={`nann__badge nann__badge--${tone}`}>{badge}</span>
+      </div>
+      {/* PLAIN TEXT, ALWAYS. The body is authored by a platform admin but rendered inside every
+          tenant's UI — treating it as markup would make the admin console an injection vector into
+          every workspace. `white-space: pre-wrap` keeps the author's line breaks without it. */}
+      <p className="nann__body">{String(n.body || '').trim() || 'No further detail was included.'}</p>
+      <div className="nann__foot">
+        <span>Platform announcement · every workspace</span>
+      </div>
+    </div>
+  );
+}
+
 function DigestHero({ n, onNavigate, onOpenInitiative }) {
   const stats = (n.meta || {}).stats || [];
   return (
@@ -670,6 +703,7 @@ function ReadingPane({
   else if (cat === 'task') hero = <TaskHero n={n} />;
   else if (cat === 'launch') hero = <LaunchHero n={n} />;
   else if (cat === 'integration') hero = <IntegrationHero n={n} />;
+  else if (cat === 'announcement') hero = <AnnouncementHero n={n} />;
   else if (cat === 'digest') hero = <DigestHero n={n} onNavigate={onNavigate} onOpenInitiative={onOpenInitiative} />;
   else if (isMeetingEvent) hero = <MeetingEventHero n={n} />;
 

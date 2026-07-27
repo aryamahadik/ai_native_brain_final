@@ -6382,6 +6382,28 @@ def _take_measure_reading(iid, kg_db, req):
                                            interval_sec=_ivl_sec, prev_val=_prev_reading_value(s))
             try:
                 initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
+                # INBOX: the north-star MOVED. The `launch` template renders metric/delta/good and
+                # had no producer. Only on a real DIRECTIONAL change of the primary slot — a flat
+                # reading is not news, and notifying on every tick of a 10s cadence would be spam.
+                if b["id"] == "main" and snap.get("trend") in ("improving", "worsening"):
+                    try:
+                        _it_l = initiatives.get_initiative(iid, target=None, detail=True) or {}
+                        for _w in _initiative_watchers(_it_l):
+                            _inbox_notify(
+                                _w, "launch",
+                                title=f"{b['metric'].get('metric_name') or 'Tracking metric'} is "
+                                      f"{snap['trend']} · {snap.get('value_display')}",
+                                body=f"{_it_l.get('human_id') or ''} {_it_l.get('name') or ''}".strip(),
+                                dedup_key=f"launch:{iid}:{snap.get('hour_bucket')}",
+                                meta={"metric": b["metric"].get("metric_name") or "",
+                                      "delta": snap.get("delta_from_baseline"),
+                                      "good": snap["trend"] == "improving",
+                                      "series": [x.get("value") for x in (s.get("snapshots") or [])[-12:]
+                                                 if isinstance(x, dict) and isinstance(x.get("value"), (int, float))],
+                                      "initiative_id": iid,
+                                      "initiative_name": _it_l.get("name") or ""})
+                    except Exception as _e:                           # noqa: BLE001 — never fatal
+                        print(f"[inbox] launch notify failed: {type(_e).__name__}: {_e}")
                 readings.append({"slot_id": b["id"], **snap})
             except Exception as e:
                 errors.append({"slot_id": b["id"], "error": "reading failed", "ref": _log_exc(e, "measure_snapshot")})
@@ -11200,6 +11222,26 @@ def _apply_post_statement_evidence(it, iid, fid, text, source, verdict, solution
             return verdict["hypothesis_impact"]
         direction = "against" if stance == "counter" else "for"
         initiatives.record_post_hypothesis_evidence(iid, hid, fid, direction=direction, source=source, target=db)
+        # INBOX: new evidence landed on a hypothesis. The `signal` template renders exactly this
+        # (confidence + the hypothesis it moved) and had no producer, so a ticket could gain or lose
+        # support silently. Deduped per (initiative, hypothesis, signal).
+        try:
+            _it_n = initiatives.get_initiative(iid, target=db, detail=True) or {}
+            _h = by_id.get(hid) or {}
+            for _w in _initiative_watchers(_it_n):
+                _inbox_notify(
+                    _w, "signal",
+                    title=f"New evidence {'against' if direction == 'against' else 'supporting'} "
+                          f"{hid} · {_it_n.get('human_id') or ''}".strip(),
+                    body=(_h.get("statement") or "")[:280],
+                    dedup_key=f"signal:{iid}:{hid}:{fid}",
+                    meta={"conf": _si(_h.get("confidence_pct")),
+                          "threshold": _si((_it_n.get("validate") or {}).get("threshold")) or 60,
+                          "solution": (_h.get("statement") or "")[:200],
+                          "initiative_id": iid,
+                          "initiative_name": _it_n.get("name") or ""})
+        except Exception as _e:                                       # noqa: BLE001 — never fatal
+            print(f"[inbox] signal notify failed: {type(_e).__name__}: {_e}")
         verdict.update({
             "fits_hypothesis": hid, "target_hid": hid,
             "target_label": (by_id[hid].get("statement") or "")[:600],
