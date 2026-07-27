@@ -432,8 +432,7 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
      was one deployment-wide env knob, so "how often is this measured?" had no per-initiative
      answer. 'manual' is a genuine option, not the absence of one — a metric that only moves after
      a deploy produces noise, not data, when polled on a timer. */
-  const measure = data?.measure || {};
-  const cadence = measure.interval || '1h';
+  const cadence = measure.interval || '1h';   // `measure` is already destructured at the top
   const changeCadence = (id) => run('interval', () => setMeasureInterval(iid, id));
 
   return (
