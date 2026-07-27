@@ -1897,6 +1897,12 @@ def add_solution(iid, sol, target=None):
             "id": sid, "statement": stmt, "detail": (sol.get("detail") or "").strip()[:1200],
             "origin": "signal", "from_signal_id": sid_from,
             "attachments": sol.get("attachments") if isinstance(sol.get("attachments"), list) else [],
+            # PROVENANCE AS DATA, not as a refusal to route. `relatedness` is what lets Decide
+            # render "unrelated new solution" for a proposal that is a genuine intervention but
+            # aimed at a different problem — the six-cell taxonomy's `unrelated + solution`.
+            "relatedness": (sol.get("relatedness") or "related")[:16],
+            "origin_kind": "post_initiative",
+            "source": (sol.get("source") or "")[:40],
             "created_at": _now(),
         }
         new_src = src + [entry]
@@ -1911,10 +1917,23 @@ def add_solution(iid, sol, target=None):
 
 def attach_signal_to_solution(iid, sid, attachment, target=None):
     """Record (or refresh) a signal attachment on solution `sid` in solutions_src. Idempotent by signal_id
-    (re-attach replaces in place).  Initiative-file ids are post-creation context and are rejected here;
-    only investigation-snapshot evidence may be attached. Clears the cards cache. attachment = {signal_id,
-    relation, worth, worth_score, how, count, source, label, at}. Returns the fresh detail row (unchanged on
-    miss)."""
+    (re-attach replaces in place). Clears the cards cache. attachment = {signal_id, relation, worth,
+    worth_score, how, count, source, label, at, provenance}. Returns the fresh detail row
+    (unchanged on miss).
+
+    POST-CREATION SIGNALS ARE NOW ACCEPTED. This used to reject any id that resolved to an
+    `initiative_files` row, on the reasoning that a file created after the initiative "cannot be
+    direct evidence for an investigation-created solution". The consequence was that `attachments`
+    was permanently `[]` on every initiative created by current code — and since solution
+    confidence, the worth-it band and the impact score are all computed FROM attachments, the
+    entire Decide scoring layer was structurally inert. It always returned null and nobody could
+    tell whether that meant "no evidence" or "not implemented".
+
+    The provenance concern was real but is answered by LABELLING rather than by refusing: every
+    attachment carries `provenance` ∈ {investigation, post_initiative}, so pre-initiative evidence
+    (what the investigation itself found) stays distinguishable from evidence the ticket accrued
+    afterwards — which is exactly the distinction the product wants to SHOW, not suppress.
+    """
     _require_perm()
     target = ensure_schema(target)
     sig_id = (attachment.get("signal_id") or "")[:40]
@@ -1924,25 +1943,14 @@ def attach_signal_to_solution(iid, sid, attachment, target=None):
         existing = get_initiative(iid, target, detail=True)
         if not existing:
             return None
-        # Defense in depth for callers outside server.py: an initiative file is
-        # created after its initiative and therefore cannot be direct evidence for
-        # an investigation-created solution.  Import lazily to avoid the module's
-        # normal store↔files import cycle at import time.
-        try:
-            from . import files as _files
-            if _files.get_file(iid, sig_id, target=target):
-                return existing
-        except Exception:
-            # The API-level callers independently enforce this invariant.  A store
-            # lookup failure should not make a legacy, non-file snapshot attachment
-            # impossible to preserve/move.
-            pass
         src = existing.get("solutions_src") if isinstance(existing.get("solutions_src"), list) else []
         hit = next((s for s in src if isinstance(s, dict) and s.get("id") == sid), None)
         if hit is None:
             return existing
         atts = [a for a in (hit.get("attachments") or []) if isinstance(a, dict) and a.get("signal_id") != sig_id]
-        atts.append({**attachment, "signal_id": sig_id})
+        # Default the provenance rather than requiring every caller to remember it: an attachment
+        # arriving with none is, by definition, not part of the creation snapshot.
+        atts.append({"provenance": "post_initiative", **attachment, "signal_id": sig_id})
         hit["attachments"] = atts
         try:
             _arcade(f"UPDATE {_TYPE} SET solutions_src=:psrc, solutions=:pe, solutions_v=:pz, updated_at=:pup WHERE id=:id",

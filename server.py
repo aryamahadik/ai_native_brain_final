@@ -8116,6 +8116,11 @@ def _build_initiative_solutions(it):
         cards.append({
             "id": s.get("id"), "human_id": s.get("human_id") or "", "statement": s.get("statement") or "", "detail": s.get("detail") or "",
             "origin": s.get("origin") or "default", "from_signal_id": s.get("from_signal_id") or "",
+            # Post-initiative provenance, so Decide can label a solution the ticket ACCRUED —
+            # and specifically say "unrelated" for a genuine proposal aimed at a different problem
+            # (the six-cell taxonomy's `unrelated + solution`) rather than mixing it in silently.
+            "relatedness": s.get("relatedness") or ("related" if (s.get("origin") or "default") == "default" else ""),
+            "origin_kind": s.get("origin_kind") or ("investigation" if (s.get("origin") or "default") == "default" else "post_initiative"),
             "from_hyp_id": s.get("from_hyp_id") or "",   # grounded link → Decide alignment (see _attach_solution_hyp_fit)
             "is_current": bool(current) and s.get("id") == current,
             "is_selected": s.get("id") in selected,   # part of the multi-select Act set
@@ -8473,20 +8478,27 @@ def _post_creation_solution_reviews(cards, it):
 
 
 def _reconcile_post_creation_decide_artifacts(it, iid, db=None):
-    """Remove legacy automatic Decide writes for files captured after creation.
+    """Clean up LEGACY file metadata pointers left by the retired automatic carry.
 
-    ``initiative_files`` has no pre-creation rows: each row is created only after its
-    initiative exists.  Its ids are therefore a precise, durable provenance boundary
-    for the repair; we never infer it from wording, relation score, or timestamps.
+    ⚠️ THIS NO LONGER PURGES SOLUTIONS. It used to call
+    `purge_post_creation_solution_artifacts`, deleting every solution whose provenance was an
+    `initiative_files` id — which is now precisely the set the post-initiative router legitimately
+    creates. Left in place it would delete, on the next read, exactly what the attach just built:
+    the ticket would appear to grow and then silently shrink.
+
+    The purge belonged to a design where post-creation proposals could never enter Decide. That
+    design is gone (see `_route_solution_cluster_to_decide`), so its repair goes with it. What
+    remains here is genuinely stale BOOKKEEPING — pointers on the file rows to attachments that no
+    longer exist — which is safe to clear and touches no ledger.
     """
     try:
         post_files = [f for f in initiatives.files.list_files(iid, target=db) if f.get("id")]
         post_ids = [f.get("id") for f in post_files]
         if not post_ids:
             return 0
-        _, removed_solutions = initiatives.purge_post_creation_solution_artifacts(iid, post_ids, target=db)
-        # Remove only the retired untyped carry path.  Receipt-backed post-statement
-        # evidence is explicitly preserved by the store repair.
+        removed_solutions = 0            # deliberately no longer purged — see the docstring
+        # Hypothesis artifacts from the retired UNTYPED carry are still repaired: receipt-backed
+        # post-statement evidence is preserved by the store repair itself.
         _, removed_hypotheses = initiatives.purge_post_creation_hypothesis_artifacts(iid, post_ids, target=db)
         # Clear legacy file metadata too.  It was only an implementation pointer to
         # the now-removed automatic attachment, not evidence provenance.
@@ -8659,16 +8671,11 @@ def initiative_move_signal_ep(iid: str, sid: str, req: MoveSignalIn):
     sig = (req.signal_id or "").strip()
     if not sig:
         return {"ok": False, "error": "no signal"}
-    # A signal stored as an initiative file is post-creation by construction.  It
-    # may be reviewed or made into Act work, but must never be moved between
-    # solutions as direct evidence through this legacy drag-and-drop route.
-    try:
-        if initiatives.files.get_file(iid, sig, target=_auth_ctx.active_db()):
-            _reconcile_post_creation_decide_artifacts(it, iid, _auth_ctx.active_db())
-            return {"ok": False, "error": "post_creation_review_only"}
-    except Exception as e:                                            # noqa: BLE001
-        print("move-signal provenance check failed:", e)
-        return {"ok": False, "error": "could not verify signal provenance"}
+    # A post-creation signal IS legitimate solution evidence (see `attach_signal_to_solution`), so
+    # the PM may move it between solutions. This used to refuse with `post_creation_review_only`
+    # and then run the reconciler, which DELETED the attachment as a side effect of trying to
+    # read it — a refusal that silently destroyed data. The provenance is preserved on the
+    # attachment itself, so moving one does not launder where it came from.
     # find the attachment object + its source solution (so the re-attach preserves the full shape)
     att, src_sid = None, ""
     for s in (it.get("solutions_src") or []):
@@ -9169,12 +9176,16 @@ def _decide_classify_for_create(it, iid, text, db, source="chat"):
 
 
 def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, marked=False, db=None, label=""):
-    """Classify one post-creation signal without changing the solution ledger.
+    """Classify one post-creation signal on BOTH taxonomy axes and persist the receipt.
 
-    A file is always captured *after* an initiative was created.  A solution/task
-    classification earns it a review card; a statement stays Identify context.  Neither
-    outcome is direct solution evidence, so this function deliberately persists only
-    ``solution_meta`` and never creates, selects, or attaches a Decide solution.
+    This function still only CLASSIFIES — it persists `solution_meta` and does not touch the
+    solution ledger. Routing is a separate, explicit step in `_persist_signal_correlation`, which
+    reads the receipt this produces and sends a solution to Decide (aligned to an existing one, or
+    as a new one) and a statement to a hypothesis.
+
+    That split is deliberate: classification is cached by content hash and must stay a pure
+    function of the text, while routing mutates the ticket and has to be idempotent against what
+    is already there. Merging them would make the cache decide whether a write happens.
     """
     if not DECIDE_INTAKE_ENABLED:
         return {}
@@ -9211,13 +9222,11 @@ def _decide_process_signal(it, iid, fid, text, source="chat", verdict=None, mark
             if is_dupe:
                 initiatives.files.set_solution_meta(iid, fid, base, target=db)
                 return base
-        if not base.get("is_solution"):
-            initiatives.files.set_solution_meta(iid, fid, base, target=db)
-            return base
-        # Hard provenance boundary: all paths after this function receive an
-        # initiative-file id, which is necessarily post-creation.  It may enter the
-        # review queue if it is a solution/task; it cannot become a candidate or direct
-        # evidence merely because it correlates with a hypothesis.
+        # Provenance is recorded, not enforced by refusal. Every id reaching this function is an
+        # initiative-file id and therefore post-creation — that fact is carried forward on the
+        # receipt (and onto any solution or attachment it produces) so Decide can label what the
+        # ticket ACCRUED versus what the investigation found, which is the distinction the product
+        # wants to show. Refusing to route it, as this path used to, hid the signal instead.
         initiatives.files.set_solution_meta(iid, fid, base, target=db)
         return base
     except Exception as e:                                            # noqa: BLE001
@@ -9406,7 +9415,12 @@ def _score_signals_async(iid, db, viewer_id, stamp_done=False):
 _DECIDE_LABEL_V = 1
 # Classifier version — bump when the classify PROMPT changes so stale statement/yapping signals re-classify
 # (v2: 'solution' is the speech act — proposes a fix/action — independent of whether it relates to the initiative).
-_DECIDE_CLASSIFY_V = 3   # 3 = the 2026-07-11 unified AI relatedness+kind rebuild (invalidates decclass cache + re-queues stale statement/yapping labels)
+_DECIDE_CLASSIFY_V = 4   # 4 = the 2026-07-27 INDEPENDENT-AXES rebuild. v3 clamped
+                         # `unrelated + solution` to `statement`, so that cell was unreachable and
+                         # every off-topic proposal was recorded as an observation. The bump
+                         # invalidates those cached verdicts so already-attached signals are
+                         # re-decided under the six-cell taxonomy instead of keeping a label the
+                         # classifier can no longer produce.
 _DECIDE_LABELING = set()
 _DECIDE_LABELING_LOCK = threading.Lock()
 DECIDE_BACKFILL_CAP = int(os.environ.get("DECIDE_BACKFILL_CAP", "80"))
@@ -9533,27 +9547,176 @@ def _signal_hyp_label_map(it):
 # PM marks them.  Neither class auto-creates a Decide solution nor attaches to one.  Inter-correlation remains a
 # useful read-only relationship among proposals (cosine + NLI, cached).
 def _route_solution_cluster_to_decide(iid, cluster, source, db=None):
-    """Return the review receipt for a post-creation proposal without mutating Decide.
+    """Route a post-initiative SOLUTION into Decide: align it to an existing solution, or create a
+    new one. This is the mechanism that makes the ticket GROW.
 
-    This compatibility seam remains because Validate calls it while rendering historic
-    data.  The old implementation subsequently auto-carried the cluster into
-    ``solutions_src``; that breached the identify/decide provenance boundary.
+    HISTORY, because the previous behaviour was deliberate and this reverses it: this function was
+    a no-op that returned `{"routed": True, "review_only": True}` and mutated nothing, and its
+    sibling `_integrate_solution_clusters_into_decide` was a "retired compatibility no-op"
+    returning 0. Together with `add_solution` having ZERO callers, that meant a post-initiative
+    solution could never reach Decide under any circumstances — the proposal sat in a review queue
+    forever. The stated reason was an "identify/decide provenance boundary".
+
+    The boundary is real; refusing to route was the wrong way to enforce it. Provenance is now
+    carried as DATA (`origin`, `relatedness`, `provenance`) so the UI can show exactly where a
+    solution came from, while the ticket still accumulates what people propose.
+
+    Behaviour:
+      · aligns to an existing solution  -> attach as evidence, bump its group count (the real ×N)
+      · aligns to none                  -> create a new solution, labelled with its relatedness
+      · unrelated                       -> still routed, but flagged `unrelated` so Decide can say
+                                           "proposed here, but about a different problem"
+    Never raises: a routing failure must not fail the attach that triggered it.
     """
     try:
-        return {"routed": True, "review_only": True, "source": source,
-                "cluster_id": cluster.get("id") or cluster.get("anchor_signal_id")}
-    except Exception:                                                # noqa: BLE001
-        return {"routed": False}
+        anchor = str(cluster.get("anchor_signal_id") or cluster.get("id") or "")
+        stmt = (cluster.get("statement") or "").strip()
+        if not stmt or not anchor:
+            return {"routed": False, "reason": "no statement or anchor"}
+        relatedness = str(cluster.get("relatedness") or "related").lower()
+        members = [str(m) for m in (cluster.get("member_signal_ids") or []) if m]
+        group_count = max(int(cluster.get("count") or 1), len(members) or 1)
+
+        it = initiatives.get_initiative(iid, target=db, detail=True)
+        if not it:
+            return {"routed": False, "reason": "initiative not found"}
+
+        match = _match_solution(it, stmt)
+        if match:
+            # ALIGNED — attach as supporting evidence on the solution it matches, and let the
+            # attachment carry the group count so Decide's ×N reflects distinct proposals folded
+            # onto one intervention (not, as before, duplicate copies of one message).
+            initiatives.attach_signal_to_solution(iid, match["id"], {
+                "signal_id": anchor, "relation": "aligns", "worth": "green",
+                "worth_score": round(float(match.get("score") or 0.6), 3),
+                "how": match.get("why") or "Proposes the same intervention.",
+                "count": group_count, "member_count": len(members),
+                "members": [{"signal_id": m, "count": 1} for m in members[:20]],
+                "source": source, "label": stmt[:160], "at": now_iso(),
+                "provenance": "post_initiative", "relatedness": relatedness,
+            }, target=db)
+            return {"routed": True, "action": "aligned", "solution_id": match["id"],
+                    "score": match.get("score"), "count": group_count,
+                    "relatedness": relatedness, "source": source}
+
+        # NOT ALIGNED — create a new solution. This is the half that literally did not exist:
+        # `add_solution` had no callers anywhere in the repo.
+        row, sid = initiatives.add_solution(iid, {
+            "statement": stmt,
+            "detail": (cluster.get("detail") or cluster.get("why") or "")[:1200],
+            "from_signal_id": anchor,
+            # Stored ON the solution, so Decide can label it without a second lookup and without
+            # a side table that could drift out of sync with the ledger it describes.
+            "relatedness": relatedness,
+            "source": source,
+            "attachments": [{
+                "signal_id": anchor, "relation": "aligns", "worth": "green", "worth_score": 0.7,
+                "how": "The proposal this solution was created from.",
+                "count": group_count, "member_count": len(members),
+                "members": [{"signal_id": m, "count": 1} for m in members[:20]],
+                "source": source, "label": stmt[:160], "at": now_iso(),
+                "provenance": "post_initiative", "relatedness": relatedness,
+            }],
+        }, target=db)
+        if not sid:
+            return {"routed": False, "reason": "solution cap reached or empty"}
+        return {"routed": True, "action": "created", "solution_id": sid,
+                "relatedness": relatedness, "count": group_count, "source": source}
+    except Exception as e:                                           # noqa: BLE001
+        print("route solution cluster to decide failed:", e)
+        return {"routed": False, "error": f"{type(e).__name__}"}
+
+
+def _match_solution(it, statement):
+    """Find the existing solution that proposes the SAME intervention, or None.
+
+    Reuses `_decide_same_solution` — the embedding + NLI check the review-queue folding already
+    uses — so "same meaning" means exactly one thing across the product. The NLI half is what
+    stops two OPPOSITE interventions ("add a retry" / "remove the retry") merging into one
+    solution just because they are lexically similar.
+    """
+    stmt = (statement or "").strip()
+    if not stmt:
+        return None
+    cands = [(s.get("id"), (s.get("statement") or "").strip())
+             for s in (it.get("solutions_src") or [])
+             if isinstance(s, dict) and (s.get("statement") or "").strip()]
+    if not cands:
+        return None
+    try:
+        # ONE embed call for the proposal + every existing solution. `_decide_same_solution` takes
+        # a PRECOMPUTED cosine (it uses NLI only to EXCLUDE opposites — entailment is ~0 even for
+        # true paraphrases, so it cannot be the similarity signal).
+        vecs = _dec_embed([stmt] + [c[1] for c in cands])
+        if vecs is None or len(vecs) != len(cands) + 1:
+            return None            # embedder cold → do not guess a match; create a new solution
+    except Exception as e:                                           # noqa: BLE001
+        print("match solution embed failed:", e)
+        return None
+    best, best_score = None, 0.0
+    for i, (sid, other) in enumerate(cands):
+        try:
+            cos = float(_dec_cos(vecs[0], vecs[i + 1]))
+            if not _decide_same_solution(stmt, other, cos):
+                continue
+        except Exception:                                            # noqa: BLE001
+            continue
+        if cos > best_score:
+            best_score = cos
+            best = {"id": sid, "score": round(cos, 3),
+                    "why": "Proposes the same intervention as this solution "
+                           f"(similarity {cos:.2f}, checked for contradiction)."}
+    return best
 
 
 def _integrate_solution_clusters_into_decide(it, iid, db=None):
-    """Retired compatibility no-op.
+    """Route every post-initiative SOLUTION cluster into Decide. Returns how many were routed.
 
-    Post-creation clusters may be reviewed, but cannot create candidates or direct
-    attachments.  Keeping this function as a no-op makes the invariant resilient to
-    legacy callers while avoiding a hidden write path back into the solution ledger.
+    Un-retired (2026-07-27). It was a no-op returning 0, which — together with
+    `_route_solution_cluster_to_decide` also being a no-op and `add_solution` having no callers —
+    is why post-initiative solutions never reached Decide at all.
+
+    Idempotent: a cluster whose anchor is already attached to some solution, or already the
+    `from_signal_id` of one, is skipped. That matters because this is called from a read path;
+    without it, every page load would re-attach the same proposals.
     """
-    return 0
+    try:
+        src = it.get("solutions_src") if isinstance(it.get("solutions_src"), list) else []
+        seen = set()
+        for s in src:
+            if not isinstance(s, dict):
+                continue
+            if s.get("from_signal_id"):
+                seen.add(str(s["from_signal_id"]))
+            for a in (s.get("attachments") or []):
+                if isinstance(a, dict) and a.get("signal_id"):
+                    seen.add(str(a["signal_id"]))
+        # The PM's explicit "not this one" must survive a re-route.
+        for d in (it.get("decide_dismissed") or []) + (it.get("decide_dismissed_signals") or []):
+            if isinstance(d, str):
+                seen.add(d)
+
+        clusters = _build_solution_clusters(it) or {}
+        routed = 0
+        for bucket, relatedness in (("correlated", "related"), ("no_correlation", "unrelated")):
+            for c in (clusters.get(bucket) or []):
+                anchor = str(c.get("anchor_signal_id") or c.get("id") or "")
+                if not anchor or anchor in seen:
+                    continue
+                res = _route_solution_cluster_to_decide(
+                    iid, {**c, "relatedness": relatedness}, c.get("source") or "signal", db=db)
+                if res.get("routed"):
+                    routed += 1
+                    seen.add(anchor)
+                    # Re-read so the NEXT cluster in this same pass matches against the solution
+                    # this one may have just created, instead of creating a near-duplicate.
+                    fresh = initiatives.get_initiative(iid, target=db, detail=True)
+                    if fresh:
+                        it = fresh
+        return routed
+    except Exception as e:                                           # noqa: BLE001
+        print("integrate solution clusters into decide failed:", e)
+        return 0
 
 
 def _sol_cluster_inter(clusters, db=None):
@@ -10115,9 +10278,15 @@ def _classify_signal_v3(it, text, source="chat"):
            "author actually means and classify that.\n"
            "   • When genuinely on the boundary, prefer the MORE INFORMATIVE label (a real proposed action → "
            "solution; a real observation → statement) and lower your confidence rather than defaulting to noise.\n"
-           "HARD RULES: relation=noise ⇒ kind=noise. relation=unrelated ⇒ kind is 'statement' (or 'noise' if "
-           "content-free), NEVER 'solution'. ONLY relation=related may have kind=solution. If kind=solution, "
-           "write a crisp one-line normalized statement of what to do; otherwise statement=''.\n"
+           "THE TWO AXES ARE INDEPENDENT. `relation` says whether the signal is about THIS initiative's "
+           "problem. `kind` says what the signal IS. Judge them separately:\n"
+           "   • An UNRELATED SOLUTION is a real and common case — someone proposes a concrete fix for a "
+           "DIFFERENT problem ('we should add Klarna as a payment option' on a shipping-delay initiative). "
+           "That is relation=unrelated, kind=solution. It is still a genuine proposal worth capturing, so "
+           "do NOT downgrade it to a statement just because it is off-topic.\n"
+           "   • The ONLY coupling: relation=noise ⇒ kind=noise (content-free chatter is not a proposal "
+           "about anything). If kind=solution, write a crisp one-line normalized statement of what to do; "
+           "otherwise statement=''.\n"
            "Return ONLY JSON: {\"relation\":\"related|unrelated|noise\",\"kind\":\"solution|statement|noise\","
            "\"statement\":\"...\",\"confidence\":0.0-1.0,\"reason\":\"one grounded sentence citing the signal\"}. "
            "Never invent facts not present in the signal.")
@@ -10147,13 +10316,19 @@ def _classify_signal_v3(it, text, source="chat"):
         kind = "yapping"                                     # frontend vocabulary (grey "Noise" badge)
     if kind not in ("solution", "statement", "yapping"):
         kind = "yapping" if relation == "noise" else "statement"
-    # ENFORCE coherence (defense-in-depth over the prompt): a solution MUST be related; noise ⇒ yapping
+    # THE ONLY COUPLING BETWEEN THE AXES: content-free chatter cannot be a proposal about anything.
+    #
+    # `unrelated + solution` USED TO BE COLLAPSED HERE to `statement`, making one of the six cells
+    # structurally unreachable: someone proposing a concrete fix for a different problem was
+    # recorded as an observation and could never reach Decide. That is a real, common case — an
+    # off-topic proposal is still a proposal — and the taxonomy needs it, so the clamp is gone.
+    # (The `relation=noise ⇒ kind=noise` rule stays: it is a genuine implication, not a convenience.)
     if relation == "noise":
         kind = "yapping"
-    elif relation == "unrelated" and kind == "solution":
-        kind = "statement"
     stmt = (obj.get("statement") or "").strip()[:600]
-    is_sol = (kind == "solution") and bool(stmt) and relation == "related"
+    # `is_solution` no longer requires relatedness — an unrelated solution IS a solution. Where it
+    # goes is the ROUTER's decision (see `_route_post_signal`), not the classifier's.
+    is_sol = (kind == "solution") and bool(stmt)
     try:
         conf = max(0.0, min(1.0, float(obj.get("confidence"))))
     except (TypeError, ValueError):
@@ -10548,6 +10723,36 @@ def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,
             initiatives.remove_validate_graph_signal(iid, f"sig_{fid}", target=db)
     except Exception as e:                                           # noqa: BLE001
         print("graph node update failed:", e)
+    # ── ROUTE A SOLUTION INTO DECIDE, AT ATTACH TIME ────────────────────────────────────────
+    # This is the missing half of the taxonomy. A post-initiative SOLUTION (related OR unrelated —
+    # both belong in Decide; only their label differs) is aligned to an existing solution or
+    # creates a new one. It runs HERE, synchronously with the attach, rather than on a read: the
+    # ticket must be correct the moment a signal lands, not the next time someone opens a tab.
+    #
+    # NOISE and STATEMENTS deliberately do not come through here — a statement is routed to a
+    # hypothesis by `_apply_post_statement_evidence` above, and noise stops at Identify.
+    try:
+        _sm = solution_meta if isinstance(solution_meta, dict) else {}
+        if _sm.get("is_solution") and (_sm.get("statement") or "").strip():
+            _fresh = initiatives.get_initiative(iid, target=db, detail=True) or it
+            _rel = "related" if verdict.get("correlated") else "unrelated"
+            _res = _route_solution_cluster_to_decide(iid, {
+                "anchor_signal_id": fid,
+                "statement": _sm.get("statement"),
+                "detail": verdict.get("why") or "",
+                "relatedness": _rel,
+                "count": int(_sm.get("count") or 1),
+                "member_signal_ids": list(_sm.get("member_signal_ids") or []),
+            }, source or "signal", db=db)
+            # Receipt on the verdict, so the UI can say WHERE the proposal went instead of the PM
+            # having to hunt for it — and so a routing failure is visible rather than silent.
+            verdict["decide_routing"] = _res
+            try:
+                initiatives.files.set_correlation(iid, fid, verdict, target=db)
+            except Exception:                                        # noqa: BLE001
+                pass
+    except Exception as e:                                           # noqa: BLE001
+        print("route post-initiative solution to Decide failed:", e)
     return verdict
 
 
