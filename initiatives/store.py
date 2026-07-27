@@ -2489,6 +2489,40 @@ def record_post_hypothesis_evidence(iid, hid, signal_id, direction="for", source
         return get_initiative(iid, target, detail=True)
 
 
+def demote_post_signal_hypothesis(iid, hid, target=None):
+    """The inverse of `promote_post_signal_hypothesis` — un-anchoring withdraws the human approval.
+
+    THE BUG THIS FIXES: anchoring set `provisional = False` PERMANENTLY on the hypotheses_src row,
+    and nothing ever reversed it. So un-anchoring cleared the display flag while the hypothesis
+    stayed promoted in the ledger — it kept appearing in Decide's alignment and, because a rebuilt
+    card is derived from `hypotheses_src`, it could come back reading as anchored. "Un-anchor" has
+    to mean the same thing anchoring meant, in reverse, or the ledger and the UI drift apart.
+
+    Only ever demotes a hypothesis that was PROVISIONAL to begin with (origin post_signal /
+    post_action). An investigation-born hypothesis was never provisional and is untouched — you
+    cannot un-anchor your way out of what the investigation actually found.
+    """
+    target = ensure_schema(target)
+    with _update_lock:
+        existing = get_initiative(iid, target, detail=True)
+        if not existing:
+            return None
+        src = existing.get("hypotheses_src") if isinstance(existing.get("hypotheses_src"), list) else []
+        hit = next((h for h in src if isinstance(h, dict) and h.get("id") == hid), None)
+        if hit is None or hit.get("origin") not in ("post_signal", "post_action"):
+            return existing
+        if hit.get("provisional"):
+            return existing                      # already provisional — nothing to withdraw
+        hit["provisional"] = True
+        try:
+            _arcade(f"UPDATE {_TYPE} SET hypotheses_src=:psrc, hypotheses=:phyps, hypotheses_v=:phver, updated_at=:pup WHERE id=:id",
+                    {"psrc": src, "phyps": [], "phver": 0, "pup": _now(), "id": iid}, target, kind="command")
+        except Exception as e:                                        # noqa: BLE001
+            print("[initiatives] demote_post_signal_hypothesis failed:", e)
+            return existing
+        return get_initiative(iid, target, detail=True)
+
+
 def promote_post_signal_hypothesis(iid, hid, target=None):
     """Anchoring a provisional post-signal/action routing hypothesis is human review."""
     target = ensure_schema(target)

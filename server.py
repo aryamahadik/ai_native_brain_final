@@ -2892,8 +2892,9 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             # BOTH run on the RAW chat message `text` (the user's actual words), NOT the AI-organized `md`
             # (which echoes the initiative title → falsely inflates relatedness, and gets reworded non-
             # deterministically). Same raw text in both → the unified v3 verdict is ONE cached, coherent call.
-            sol_meta = _decide_classify_for_create(it, iid, text, db)
-            verdict = _correlate_signal_to_initiative(it, text, source="chat", fid="", db=db, freshness=freshness)
+            # Both classifications run CONCURRENTLY — they are independent, and running them in
+            # sequence made every tag wait for two full model round-trips back to back.
+            sol_meta, verdict = _prescore_signal(it, iid, text, db, source="chat", freshness=freshness)
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -2911,8 +2912,11 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             try:
                 fid = (file_rec or {}).get("id")
                 if fid:
-                    _persist_signal_correlation(it, iid, fid, text, "chat", freshness, db, label=label,
-                                                verdict=verdict, skip_if_applied=False)
+                    # OFF the request thread: the signal row is already stored and visible; the
+                    # hypothesis + Decide routing lands a moment later rather than holding the
+                    # user through two more model round-trips.
+                    _spawn_signal_enrichment(iid, fid, text, "chat", freshness, db, label=label,
+                                             verdict=verdict)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag correlate failed:", e)
             try:
@@ -3006,15 +3010,19 @@ def _route_page_to_initiatives(page, iids, author, db, workspace_id=None):
             # Capture must be durable even when an optional model is temporarily
             # unavailable.  Store a retryable pending receipt first; the normal
             # post-create path below will retry scoring without losing the page.
+            # Concurrent pre-score (independent calls; see `_prescore_signal`). The page route's
+            # ENRICHMENT stays synchronous, unlike live chat and transcripts: this endpoint reports
+            # a per-page `classified` flag that it verifies by READING THE RECORD BACK, and a
+            # backgrounded enrichment would make that report claim "pending_retry" for work that
+            # was merely still running. A bulk tag is also a deliberate action, not an interactive
+            # one, so the latency matters less than the truthfulness of its receipt.
             verdict_ready = True
-            try:
-                verdict = _correlate_signal_to_initiative(it, body, source="page", fid="", db=db, freshness=freshness)
-            except Exception as e:                                # noqa: BLE001
-                print("page tag pre-correlation deferred:", e)
+            sol_meta, verdict = _prescore_signal(it, iid, body, db, source="page", freshness=freshness)
+            if verdict is None:
+                print("page tag pre-correlation deferred")
                 verdict_ready = False
                 verdict = {"applied": False, "correlation_state": "pending_retry",
                            "causal_ledger_excluded": True}
-            sol_meta = _decide_classify_for_create(it, iid, body, db, source="page")
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -3133,8 +3141,8 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                     applied, freshness, _out = _apply_transcript_to_initiative(it, iid, title, text, db)
                     # PRE-SCORE: correlate + classify before create_file so the transcript signal shows already
                     # scored + classified in its correct bucket (no "scoring…").
-                    t_verdict = _correlate_signal_to_initiative(it, text, source="transcript", fid="", db=db, freshness=freshness)
-                    t_sol_meta = _decide_classify_for_create(it, iid, text, db, source="transcript")
+                    t_sol_meta, t_verdict = _prescore_signal(it, iid, text, db, source="transcript",
+                                                             freshness=freshness)
                     t_file_rec = None
                     try:
                         t_file_rec = initiatives.files.create_file(iid, {
@@ -3152,9 +3160,9 @@ def _route_meeting_transcript(eid, db, *, text=None, title=None, segments=None):
                     try:
                         tfid = (t_file_rec or {}).get("id")
                         if tfid:
-                            _persist_signal_correlation(it, iid, tfid, text, "transcript", freshness, db,
-                                                        label=f"Transcript — {title}", restricted=True, audience=audience,
-                                                        verdict=t_verdict, skip_if_applied=False)
+                            _spawn_signal_enrichment(iid, tfid, text, "transcript", freshness, db,
+                                                     label=f"Transcript — {title}", restricted=True,
+                                                     audience=audience, verdict=t_verdict)
                     except Exception as e:                        # noqa: BLE001
                         print("transcript correlate failed:", e)
                     try:
@@ -7733,18 +7741,34 @@ def initiative_anchor_hypothesis_ep(iid: str, hid: str, req: HypothesisAnchor):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
+    # Capture the CURRENT anchor set BEFORE promote/demote. Both of those clear the cards cache
+    # (hypotheses=[], hypotheses_v=0), and the rebuild's "keep anchors across a stale rebuild" step
+    # reads that now-empty cache — so anchoring one hypothesis would silently un-anchor every OTHER
+    # one. Multiple anchors are explicitly supported ("Multiple may be anchored"), so that loss is
+    # real, not theoretical.
+    _prev_anchored = {c.get("id") for c in (it.get("hypotheses") or [])
+                      if isinstance(c, dict) and c.get("anchored")}
     if req.anchored:
         # Anchoring is the explicit human approval for a post-signal causal draft.
         # It does nothing for investigation-born hypotheses.
         it = initiatives.promote_post_signal_hypothesis(iid, hid) or it
+    else:
+        # ...and un-anchoring WITHDRAWS it. Without this the promotion was permanent: the card's
+        # `anchored` flag flipped back but the ledger row stayed non-provisional, so the hypothesis
+        # kept showing in Decide and a later card rebuild could resurrect it as anchored.
+        it = initiatives.demote_post_signal_hypothesis(iid, hid) or it
     overall, threshold = _hyp_overall(it)
     cards, _fresh, polish = _current_hypothesis_cards(it, overall, threshold)   # rebuilds a stale-model cache first
     found = False
     for c in cards:
-        if c.get("id") == hid:
+        cid = c.get("id")
+        if cid == hid:
             c["anchored"] = bool(req.anchored)
             found = True
-            break   # ids are unique → one match
+        elif cid in _prev_anchored:
+            c["anchored"] = True            # restore the anchors the cache-clear would have dropped
+    if not found:
+        return {"ok": False, "error": "hypothesis not found"}
     if not found:
         return {"ok": False, "error": "hypothesis not found"}
     try:
@@ -10834,6 +10858,88 @@ def _unmark_graph_node(iid, fid):
         initiatives.remove_validate_graph_signal(iid, f"sig_{fid}")
     except Exception as e:                                            # noqa: BLE001
         print("unmark graph node remove failed:", e)
+
+
+def _prescore_signal(it, iid, text, db, source="chat", freshness=None):
+    """(solution_meta, verdict) — the two classifications a tagged signal needs to be STORED in the
+    right bucket, run CONCURRENTLY instead of one after the other.
+
+    They are independent LLM calls: `_decide_classify_for_create` decides kind (solution /
+    statement / noise) and `_correlate_signal_to_initiative` decides relatedness. Running them in
+    sequence made every tag wait for two full model round-trips back to back for no reason — they
+    share no state and neither reads the other's output.
+
+    Both are individually cached and individually fail-soft, so the only thing that changes is that
+    the wall-clock is now max(a, b) instead of a + b. `_CORRELATE_SEM` still bounds total
+    concurrency, so a burst of tags cannot flood the model.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    import contextvars
+    # ONE CONTEXT COPY PER THREAD. A `contextvars.Context` cannot be entered twice concurrently —
+    # reusing a single copy for both submits makes the second raise
+    # "cannot enter context: ... is already entered", so one of the two classifications silently
+    # fails every time. Caught by a test; nothing about the symptom would have pointed here.
+    ctx_meta, ctx_verd = contextvars.copy_context(), contextvars.copy_context()
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="prescore") as ex:
+        f_meta = ex.submit(ctx_meta.run, _decide_classify_for_create, it, iid, text, db, source)
+        f_verd = ex.submit(ctx_verd.run, _correlate_signal_to_initiative, it, text, source, "", db,
+                           freshness)
+        try:
+            meta = f_meta.result()
+        except Exception as e:                                        # noqa: BLE001
+            print("prescore classify failed:", e)
+            meta = {}
+        try:
+            verdict = f_verd.result()
+        except Exception as e:                                        # noqa: BLE001
+            print("prescore correlate failed:", e)
+            verdict = None
+    return meta or {}, verdict
+
+
+def _spawn_signal_enrichment(iid, fid, text, source, freshness, db, label="",
+                             restricted=False, audience=None, verdict=None):
+    """Score + route a freshly-tagged signal OFF the request thread.
+
+    WHY: tagging an initiative from live chat / a page / a meeting transcript used to block the
+    user until FOUR sequential model round-trips finished — `_classify_signal_v3` (LLM),
+    `_correlation_prose` (LLM), `_classify_statement_stance` (LLM), and `_match_solution`
+    (embedder + one NLI call per existing solution). At 2-5s each that is 10-20s of staring at a
+    spinner for work whose result the user does not need in that instant.
+
+    The signal row itself is written synchronously, so it appears immediately. It simply arrives
+    UNSCORED — a state the product already models (`correlation_done: false`, which the evidence
+    endpoint already counts as `pending`), so nothing new has to be invented and the UI already
+    knows how to show it. The enrichment then fills in relatedness, the hypothesis routing and the
+    Decide routing a moment later.
+
+    CONTEXTVARS ARE COPIED, NOT INHERITED. A bare thread starts with EMPTY context, so
+    `auth.context.active_db()` would resolve to the global default and this would score one
+    workspace's signal against another's graph. `contextvars.copy_context()` is the only reason
+    this is tenant-safe; `db` is also passed explicitly as a belt-and-braces second binding.
+    """
+    import contextvars
+
+    def _work():
+        try:
+            it = initiatives.get_initiative(iid, target=db, detail=True)
+            if not it:
+                return
+            _persist_signal_correlation(it, iid, fid, text, source, freshness, db, label=label,
+                                        restricted=restricted, audience=audience,
+                                        verdict=verdict, skip_if_applied=False)
+        except Exception as e:                                        # noqa: BLE001
+            # Never raises into the request — but DO say so: a silently unscored signal is the
+            # "I tagged it and nothing happened" complaint this whole path exists to answer.
+            print(f"[tag] background enrichment failed for {iid}/{fid}: {type(e).__name__}: {e}",
+                  flush=True)
+
+    try:
+        threading.Thread(target=contextvars.copy_context().run, args=(_work,),
+                         name=f"tag-enrich-{fid[:12]}", daemon=True).start()
+    except Exception as e:                                            # noqa: BLE001
+        print("[tag] could not spawn enrichment, running inline:", e)
+        _work()
 
 
 def _persist_signal_correlation(it, iid, fid, text, source, freshness, db,

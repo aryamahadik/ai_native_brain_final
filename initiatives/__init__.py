@@ -49,6 +49,7 @@ from .store import (  # noqa: F401
     purge_post_creation_hypothesis_artifacts,
     record_post_hypothesis_evidence,
     promote_post_signal_hypothesis,
+    demote_post_signal_hypothesis,
     apply_file_update,
     add_signal_hypothesis,
     remove_hypothesis,
