@@ -2856,14 +2856,36 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             it = initiatives.get_initiative(iid, target=db, detail=True)
             if not it:
                 continue
+            # ── START THE CLASSIFICATION NOW, in parallel with the note formatting ──────────
+            # Three independent LLM stages used to run strictly back to back: organize the note
+            # (~17s), assess freshness (~30s), classify (~38s) — ~86s before the user saw anything.
+            # `_prescore_signal` reads the RAW text, and `_correlate_signal_to_initiative`'s own
+            # docstring says `freshness` is "unused for the decision (kept for signature compat)",
+            # so the classification does not depend on either of the two stages below. Starting it
+            # here overlaps the whole formatting+freshness chain with it.
+            import contextvars as _cv
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            _pool = _TPE(max_workers=1, thread_name_prefix="tag-prescore")
+            _pool2 = _TPE(max_workers=1, thread_name_prefix="tag-assess")
+            _f_pre = _pool.submit(_cv.copy_context().run,
+                                  _prescore_signal, it, iid, text, db, "chat", None)
             md = _organize_chat_message(text, it.get("name") or "")
             blocks = initiatives.files.markdown_to_blocks(md)
             # Direct initiative auto-update is OFF by default → skip the (otherwise wasted) freshness-assessment
             # LLM call entirely. A new signal flows ONLY into correlation / Decide. Big latency win.
             applied = {"updated": False, "changes": [], "summary": "", "confidence_reason": ""}
             freshness = {"relevant": True, "fresh": True, "reason": "", "summary": ""}
+            # AUTO-UPDATE RUNS IN PARALLEL, not in series. It is the single most expensive step on
+            # this path (measured 30-51s) and it mutates the INITIATIVE (problem statement,
+            # confidence, insight) — it does not decide anything about the signal being stored. The
+            # signal's own freshness defaults to the same relevant/fresh values it gets when
+            # INITIATIVE_AUTO_UPDATE is off, which is a known-good state this code already ships.
+            _f_assess = None
             if INITIATIVE_AUTO_UPDATE:
-                assess = _assess_initiative_file(it, f"Chat note from {who}", md)
+                _f_assess = _pool2.submit(_cv.copy_context().run,
+                                          _assess_initiative_file, it, f"Chat note from {who}", md)
+            if _f_assess is not None:
+                assess = _f_assess.result()
                 freshness = {"relevant": bool(assess.get("relevant")), "fresh": bool(assess.get("fresh")),
                              "reason": assess.get("reason", ""), "summary": assess.get("summary", "")}
                 applied = {"updated": False, "changes": [], "summary": assess.get("summary", ""),
@@ -2892,9 +2914,16 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
             # BOTH run on the RAW chat message `text` (the user's actual words), NOT the AI-organized `md`
             # (which echoes the initiative title → falsely inflates relatedness, and gets reworded non-
             # deterministically). Same raw text in both → the unified v3 verdict is ONE cached, coherent call.
-            # Both classifications run CONCURRENTLY — they are independent, and running them in
-            # sequence made every tag wait for two full model round-trips back to back.
-            sol_meta, verdict = _prescore_signal(it, iid, text, db, source="chat", freshness=freshness)
+            # Collect the classification started above — by now it has been running alongside the
+            # note formatting and the freshness assessment, so this is usually already done.
+            try:
+                sol_meta, verdict = _f_pre.result()
+            except Exception as _pe:                          # noqa: BLE001
+                print("chat tag prescore failed:", _pe)
+                sol_meta, verdict = {}, None
+            finally:
+                _pool.shutdown(wait=False)
+                _pool2.shutdown(wait=False)
             file_rec = None
             try:
                 file_rec = initiatives.files.create_file(iid, {
@@ -5595,7 +5624,11 @@ def attach_chat_to_initiative_ep(iid: str, req: AttachChatReq):
     if not text:
         return {"ok": False, "error": "no text"}
     db = _auth_ctx.active_db()
-    wid = _active_workspace_id()
+    # `_active_workspace_id` is the CONTEXTVAR OBJECT inside auth.context, not a helper in this
+    # module — calling it here was a NameError, so this endpoint raised on EVERY request and the
+    # AI-chat "attach to initiative" action was completely dead. The accessor is
+    # `_auth_ctx.active_workspace_id()`, matching how `active_db()` is read two lines up.
+    wid = _auth_ctx.active_workspace_id()
     try:
         _route_chat_tag_to_initiatives(text, [iid], _me() or {}, db, workspace_id=wid)
     except Exception as e:
@@ -7867,6 +7900,10 @@ DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # �
 DECIDE_SAME_SOLUTION_COSINE = float(os.environ.get("DECIDE_SAME_SOLUTION_COSINE", "0.55"))   # cosine ≥ this AND not a contradiction (NLI) = the SAME solution (different words) → fold into it, don't create a new one
 DECIDE_CLASSIFY_CACHE = os.environ.get("DECIDE_CLASSIFY_CACHE", "1") == "1"   # cache classify by content-hash → SAME text always gets the SAME label (hosted models aren't reproducible even at temp=0)
 DECIDE_CONTRADICT_NLI = float(os.environ.get("DECIDE_CONTRADICT_NLI", "0.55"))  # NLI P(contradiction) ≥ this = contradicts
+# Token budget for the small per-signal classification calls. Sized so a reasoning model can
+# think AND still emit its JSON — a budget that only covers the thinking is rejected as
+# "truncated during reasoning" and burns the whole model chain before falling back (§0bc).
+_SIGNAL_LLM_MAX_TOKENS = int(os.environ.get("INITIATIVE_SIGNAL_LLM_MAX_TOKENS", "4000"))
 DECIDE_WORTH_GREEN = float(os.environ.get("DECIDE_WORTH_GREEN", "0.60"))     # worth bands (0..1)
 DECIDE_WORTH_YELLOW = float(os.environ.get("DECIDE_WORTH_YELLOW", "0.45"))
 DECIDE_WORTH_GREY = float(os.environ.get("DECIDE_WORTH_GREY", "0.30"))
@@ -10291,8 +10328,13 @@ def _assess_initiative_file(it, filename, text):
     fb = {"relevant": False, "fresh": False, "reason": "Could not assess the file.", "summary": "",
           "confidence_delta": 0, "confidence_reason": "", "problem_refinement": "", "insight": ""}
     try:
+        # max_tokens bounds the WHOLE completion on a reasoning model, THINKING INCLUDED (§0bc).
+        # At 1400 the model spent the budget reasoning, emitted no JSON, and llm_core rejected it as
+        # "truncated during reasoning" — then fell through the whole model chain. Every tag paid for
+        # a wasted primary call plus a fallback. The floor has to leave room for the thinking AND a
+        # small answer; the JSON itself is a few hundred tokens.
         out = _nvidia_complete([{"role": "system", "content": sys}, {"role": "user", "content": ctx}],
-                               max_tokens=1400, reasoning_effort="low", seed=7)
+                               max_tokens=_SIGNAL_LLM_MAX_TOKENS, reasoning_effort="low", seed=7)
         obj = _parse_json_obj(out)
         if not isinstance(obj, dict):
             return fb
@@ -10954,6 +10996,22 @@ def _prescore_signal(it, iid, text, db, source="chat", freshness=None):
     the wall-clock is now max(a, b) instead of a + b. `_CORRELATE_SEM` still bounds total
     concurrency, so a burst of tags cannot flood the model.
     """
+    # ── ONE classification call, SHARED ────────────────────────────────────────────────────
+    # `_classify_signal_v3` is the single AI pass that decides relatedness AND kind, and BOTH
+    # halves below consume it. It is cached by content hash, so running them SEQUENTIALLY meant
+    # the second call hit the cache for free — but running them CONCURRENTLY makes both miss it
+    # and pay the model twice. Measured: 16.1s + 11.8s of duplicated work.
+    #
+    # So it is computed ONCE here and handed to both. `_correlate_signal_to_initiative` already
+    # accepts a `v3=` argument for exactly this, and `_decide_classify_for_create` reads the same
+    # cache the call below populates. Net effect: one model round-trip instead of two, and the
+    # concurrency below now only overlaps the cheap deterministic work.
+    v3 = None
+    try:
+        v3 = _classify_signal_v3(it, text, source=source)
+    except Exception as e:                                            # noqa: BLE001
+        print("prescore v3 classify failed (falling back to per-half):", e)
+
     from concurrent.futures import ThreadPoolExecutor
     import contextvars
     # ONE CONTEXT COPY PER THREAD. A `contextvars.Context` cannot be entered twice concurrently —
@@ -10964,7 +11022,7 @@ def _prescore_signal(it, iid, text, db, source="chat", freshness=None):
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="prescore") as ex:
         f_meta = ex.submit(ctx_meta.run, _decide_classify_for_create, it, iid, text, db, source)
         f_verd = ex.submit(ctx_verd.run, _correlate_signal_to_initiative, it, text, source, "", db,
-                           freshness)
+                           freshness, v3)
         try:
             meta = f_meta.result()
         except Exception as e:                                        # noqa: BLE001
