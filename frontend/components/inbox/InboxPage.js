@@ -20,7 +20,7 @@ import './inbox.css';
 // ── taxonomy (keep in sync with backend `kind` values) ───────────────────────
 const MEETING_KINDS = new Set([
   'meeting', 'meeting_ready', 'meeting_live', 'meeting_overtime',
-  'invite', 'meeting_invite', 'rsvp', 'proposal', 'time_changed', 'proposal_declined', 'ooo_declined',
+  'invite', 'rsvp', 'proposal', 'time_changed', 'proposal_declined', 'ooo_declined',
 ]);
 
 // atmos Icon name per kind (app3 `at`→team mention glyph, cam→video)
@@ -29,7 +29,6 @@ const TYPES = {
   mention:     { icon: 'team',     label: 'Mention',     tint: 'neutral', cat: 'mention' },
   signal:      { icon: 'target',   label: 'Signal',      tint: 'accent',  cat: 'signal' },
   decision:    { icon: 'check',    label: 'Decision',    tint: 'accent',  cat: 'decision' },
-  act_task:    { icon: 'flag',     label: 'Act task',    tint: 'warn',    cat: 'task' },
   task:        { icon: 'flag',     label: 'Act task',    tint: 'warn',    cat: 'task' },
   launch:      { icon: 'rocket',   label: 'Launch',      tint: 'success', cat: 'launch' },
   integration: { icon: 'plug',     label: 'Integration', tint: 'danger',  cat: 'integration' },
@@ -40,9 +39,21 @@ const TYPES = {
   notice:      { icon: 'bell',     label: 'Notice',      tint: 'neutral', cat: 'other' },
 };
 
+// ONE CANONICAL KIND PER CONCEPT, with legacy aliases folded in AT THE READ BOUNDARY.
+// `meeting_invite` and `act_task` were duplicate entries of `invite` and `task` with identical
+// rendering and no producer — two names for one thing is how a taxonomy rots, because every new
+// switch has to remember both. Normalising on read (rather than deleting outright) keeps any row
+// already stored under an alias rendering correctly, so this needs no migration.
+const KIND_ALIASES = { meeting_invite: 'invite', act_task: 'task' };
+function canonicalKind(kind) {
+  const k = String(kind || '');
+  return KIND_ALIASES[k] || k;
+}
+
 function resolveType(kind) {
-  if (MEETING_KINDS.has(kind)) return TYPES.meeting;
-  return TYPES[kind] || { icon: 'bell', label: 'Notification', tint: 'neutral', cat: 'other' };
+  const k = canonicalKind(kind);
+  if (MEETING_KINDS.has(k)) return TYPES.meeting;
+  return TYPES[k] || { icon: 'bell', label: 'Notification', tint: 'neutral', cat: 'other' };
 }
 
 function categoryOf(kind) {
@@ -57,7 +68,7 @@ const VIEW_FILTERS = [
 
 // RSVP is only a real action on a meeting you have not answered yet. A finished, running or
 // already-declined event is not something to say "maybe" to.
-const RSVPABLE = new Set(['invite', 'meeting_invite', 'rsvp', 'time_changed', 'proposal']);
+const RSVPABLE = new Set(['invite', 'rsvp', 'time_changed', 'proposal']);
 
 const CAT_FILTERS = [
   { id: 'meeting', label: 'Meetings', icon: 'calendar' },
@@ -303,7 +314,6 @@ const MEETING_STATUS = {
   meeting_live:      { label: 'Live now',                 tone: 'success' },
   meeting_overtime:  { label: 'Time is up',                tone: 'warn' },
   invite:            { label: 'Invited',                  tone: 'neutral' },
-  meeting_invite:    { label: 'Invited',                  tone: 'neutral' },
   rsvp:              { label: 'RSVP requested',           tone: 'neutral' },
   proposal:          { label: 'New time proposed',        tone: 'accent' },
   time_changed:      { label: 'Time changed',             tone: 'warn' },
@@ -720,7 +730,7 @@ function ReadingPane({
     // RSVP ONLY WHERE IT MEANS SOMETHING. These three rendered on every meeting-event card,
     // including one that is already over (`meeting_overtime`), already running (`meeting_live`) or
     // whose proposal was already declined — where answering yes/no/maybe is not a real action.
-    if (RSVPABLE.has(n.kind)) {
+    if (RSVPABLE.has(canonicalKind(n.kind))) {
       push(<Button key="rsvp-y" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--yes${rsvp === 'accepted' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'accepted')}>Yes</Button>);
       push(<Button key="rsvp-n" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--no${rsvp === 'declined' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'declined')}>No</Button>);
       push(<Button key="rsvp-m" size="sm" variant="ghost" pill className={`rsvp-btn rsvp-btn--maybe${rsvp === 'maybe' ? ' rsvp-btn--on' : ''}`} onClick={(e) => doRsvp(e, 'maybe')}>Maybe</Button>);
@@ -728,7 +738,7 @@ function ReadingPane({
     // ACCEPT / DECLINE A PROPOSED TIME. Both clients already existed in lib/meetingsApi and the
     // endpoints are live; the notification simply never offered them, so a time proposal was a
     // dead end in the inbox.
-    if (n.kind === 'proposal' && m.proposal_id) {
+    if (canonicalKind(n.kind) === 'proposal' && m.proposal_id) {
       push(<Button key="pa" variant="accent" pill icon="check" onClick={(e) => doProposal(e, true)}>Accept time</Button>);
       push(<Button key="pd" variant="ghost" pill icon="x" onClick={(e) => doProposal(e, false)}>Decline</Button>);
     }

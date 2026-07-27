@@ -718,6 +718,13 @@ def _start_meeting_scheduler():
         _start_measure_poller()
     except Exception as e:
         print("[measure-poll] start failed:", e)
+    # the inbox DIGEST clock: one "since you were away" rollup per user per window, so a busy
+    # workspace does not turn the inbox into forty individual rows nobody reads.
+    try:
+        from meetings import digest as _digest
+        _digest.start()
+    except Exception as e:
+        print("[digest] start failed:", e)
     # initiative-build watchdog: recover background builds orphaned by a process restart/crash (daemon
     # threads don't survive one) so an initiative never sits stuck on "building" with empty fields.
     try:
