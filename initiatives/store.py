@@ -86,17 +86,41 @@ _CONF_PCT = {"high": 88, "medium": 65, "low": 45, "none": 30}
 _CONF_BAND = {"high": (80, 96), "medium": (55, 76), "low": (34, 52), "none": (18, 34)}
 
 
+# The grounding pass-rate below which a claim is not considered verified at all
+# (brain/config.NLI_ENTAIL_KEEP). Used as the BOTTOM of the useful range when mapping a pass-rate
+# into a confidence band — see `_conf_pct_for`.
+_PR_FLOOR = 0.55
+
+
 def _conf_pct_for(conf, pr):
-    """The displayed confidence % — ANCHORED on the AI's stated confidence label (its band), refined
-    within the band by the NLI grounding pass-rate when present. Prevents the old bug where a raw
-    pass-rate (e.g. 0.65) silently overrode a 'high' verdict and rendered it as medium. When the AI
-    stated no label at all (a thin/manual result), fall back to the bare pass-rate, else None."""
+    """The displayed confidence % — ANCHORED on the AI's stated confidence label (its band), and
+    positioned WITHIN that band by the NLI grounding pass-rate.
+
+    WHY THIS IS A MAP AND NOT A CLAMP. It used to be `max(lo, min(hi, pr*100))`, which SATURATES:
+    the medium band is (55, 76), so every pass-rate at or above 0.76 rendered as exactly 76. And
+    a causal verdict is structurally capped at "medium" (it can never be verbatim-entailed, so it
+    can never be "high"), while a healthy investigation's measured pass-rate is ~0.82+. The two
+    together meant essentially EVERY initiative displayed 76% — a number that looked precise and
+    carried no information at all.
+
+    The pass-rate's meaningful range is [NLI_ENTAIL_KEEP, 1.0]: below the keep threshold a claim
+    is not verified, and 1.0 is everything verified. Mapping that range onto the band makes the
+    percentage move with the evidence again, while keeping the property the band exists for — a
+    "medium" verdict can still never read as "high".
+
+    When the AI stated no label at all (a thin/manual result) fall back to the bare pass-rate,
+    else None: a manual initiative has nothing to derive a confidence FROM, and inventing one
+    would fabricate a signal that never existed.
+    """
     has_pr = isinstance(pr, (int, float)) and 0 <= pr <= 1
     if conf is None:
         return round(pr * 100) if has_pr else None
     lo, hi = _CONF_BAND.get(conf, (50, 70))
     if has_pr:
-        return max(lo, min(hi, round(pr * 100)))
+        # Position within the band by where the pass-rate sits in its own useful range.
+        span = max(1e-6, 1.0 - _PR_FLOOR)
+        frac = min(1.0, max(0.0, (float(pr) - _PR_FLOOR) / span))
+        return int(round(lo + frac * (hi - lo)))
     return _CONF_PCT.get(conf, 60)
 
 # D1: background-build lifecycle for an investigation-shaped 'Generate initiative'. A row is born

@@ -112,6 +112,27 @@ def g3_confidence_chain():
           cards[0]["confidence_pct"] > 40, str(cards[0].get("confidence_pct")))
 
 
+def g5_confidence_not_saturated():
+    """The displayed confidence must MOVE with the evidence.
+
+    It used to CLAMP the pass-rate into the band: `max(lo, min(hi, pr*100))`. The medium band is
+    (55, 76), a causal verdict is structurally capped at "medium", and a healthy pass-rate is
+    ~0.82+ — so essentially every initiative rendered exactly 76%, a number that looked precise
+    and carried no information."""
+    print("G5 — confidence is not saturated")
+    from initiatives.store import _conf_pct_for
+    vals = [_conf_pct_for("medium", p) for p in (0.60, 0.70, 0.80, 0.90, 1.0)]
+    check("medium varies with the pass-rate", len(set(vals)) >= 4, str(vals))
+    check("it is monotonic", vals == sorted(vals), str(vals))
+    check("it stays inside the medium band", 55 <= min(vals) and max(vals) <= 76, str(vals))
+    # The band anchor is the whole reason bands exist — a medium verdict must never read as high.
+    check("a perfect medium still cannot reach the high band",
+          _conf_pct_for("medium", 1.0) < _conf_pct_for("high", 0.55),
+          f"medium@1.0={_conf_pct_for('medium', 1.0)} high@0.55={_conf_pct_for('high', 0.55)}")
+    check("a manual result with no label and no rate has NO confidence",
+          _conf_pct_for(None, None) is None)
+
+
 def g4_scrape_ordering():
     """The whole ordering guarantee lived in browser JS, and every exit path from that loop
     dispatched the investigation anyway — including on KG-ingest failure."""
@@ -140,7 +161,8 @@ def main():
     print("=" * 72)
     print("Phase 7/8 verification — cleanup, access paths, confidence, scrape ordering")
     print("=" * 72)
-    for fn in (g1_correlations_deleted, g2_indexes, g3_confidence_chain, g4_scrape_ordering):
+    for fn in (g1_correlations_deleted, g2_indexes, g3_confidence_chain, g4_scrape_ordering,
+               g5_confidence_not_saturated):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001
