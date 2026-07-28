@@ -5,9 +5,35 @@ answers the hard-limit checks. Everything is fail-closed: when billing is ON and
 check returns (False, reason); the route turns that into a 403.
 """
 import os
+import threading
+import time
 
 from auth import store as auth_store
 from . import plans, store as bstore
+
+# How long a DISPLAY usage snapshot may be reused. Usage is the most expensive thing the session
+# payload computes — account_storage_bytes runs a full `sum(size_bytes)` scan in EVERY workspace
+# the account owns (measured at ~250ms for one, and it grows with both file count and workspace
+# count), plus the credit-ledger sum (~144ms) and three usage_events aggregates. All of that sat on
+# the boot loading screen's critical path.
+#
+# It is safe to reuse ONLY because these numbers are display-side. Every hard limit
+# (check_can_create_workspace / check_can_add_seat / can_use_chat) counts live through bstore on
+# each call and never reads usage_for, so nothing here can let an account exceed a quota. The Plan
+# & usage pane passes fresh=True and always recomputes, so the one screen that shows these numbers
+# prominently is never stale. Set BILLING_USAGE_TTL=0 to disable.
+_USAGE_TTL = float(os.environ.get("BILLING_USAGE_TTL", "45"))
+_usage_cache = {}          # account_id -> (expires_at, usage dict)
+_usage_lock = threading.Lock()
+
+
+def invalidate_usage(account_id=None):
+    """Drop a cached usage snapshot (or all of them) — call after a write that visibly changes it."""
+    with _usage_lock:
+        if account_id is None:
+            _usage_cache.clear()
+        else:
+            _usage_cache.pop(account_id, None)
 
 
 def billing_enabled():
@@ -209,10 +235,17 @@ def account_storage_bytes(user_id):
 
 
 # ── live usage ───────────────────────────────────────────────────────────────
-def usage_for(user_id):
+def usage_for(user_id, fresh=False):
+    """DISPLAY usage for the account. `fresh=True` always recomputes; otherwise a snapshot up to
+    BILLING_USAGE_TTL seconds old may be reused (see the note at the top of this module)."""
     account_id = account_id_for(user_id)
+    if not fresh and _USAGE_TTL > 0:
+        with _usage_lock:
+            hit = _usage_cache.get(account_id)
+        if hit and hit[0] > time.monotonic():
+            return dict(hit[1])
     storage_bytes = account_storage_bytes(account_id)
-    return {
+    out = {
         "workspaces": bstore.count_owned_workspaces(account_id),
         "seats": bstore.count_account_seats(account_id),
         "signals_today": bstore.usage_sum(account_id, "signals"),
@@ -221,6 +254,10 @@ def usage_for(user_id):
         "storage_bytes": storage_bytes,
         "storage_gb": round(storage_bytes / _GB, 3),
     }
+    if _USAGE_TTL > 0:
+        with _usage_lock:
+            _usage_cache[account_id] = (time.monotonic() + _USAGE_TTL, dict(out))
+    return out
 
 
 def _remaining(limit, used):
@@ -289,7 +326,9 @@ def can_use_chat(user_id, workspace_id):
 
 
 # ── the payload injected into the session (drives the whole UI) ──────────────
-def entitlements_payload(user_id):
+def entitlements_payload(user_id, fresh=False):
+    """`fresh=True` recomputes the expensive display usage — the Plan & usage pane passes it so the
+    one screen that actually shows these numbers is always exact."""
     if not billing_enabled():
         return {"enabled": False}
     user = auth_store.get_user_by_id(user_id)
@@ -302,7 +341,7 @@ def entitlements_payload(user_id):
                           state.get("kind") in ("company_member", "verification_required"))
     bypass = bool(user and is_bypass(account_id))
     plan = plan_for(account_id)
-    usage = usage_for(account_id)
+    usage = usage_for(account_id, fresh=fresh)
     out = {
         "enabled": True,
         "bypass": bypass,

@@ -7,10 +7,17 @@
 */
 
 import { useEffect, useState, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/atmos-ui';
-import MeetingRoom from './MeetingRoom';
 import MeetingPreJoin from './MeetingPreJoin';
+
+/* MeetingRoom statically imports livekit-client, and this host is mounted app-wide — so the whole
+   video stack (≈490KB raw / 124KB gzipped) sat in the INITIAL chunk group and had to download,
+   parse and execute before hydration for every user, whether or not they ever open a meeting.
+   Loading it on demand is safe here because this component already renders nothing until a
+   meeting is actually active. */
+const MeetingRoom = dynamic(() => import('./MeetingRoom'), { ssr: false, loading: () => null });
 import './meeting.css';
 import { joinMeeting, endMeeting } from '@/lib/meetingsApi';
 import { getPresence, setPresence } from '@/lib/presence';

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request, Depends, UploadFile, File
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
 from pydantic import BaseModel
 
+from . import db
 from . import store
 from . import security as sec
 from . import email as mailer
@@ -276,6 +277,15 @@ def _default_workspace_id(user_id):
 
 
 def _session_payload(user_id, active_workspace_id):
+    # This is what the boot loading screen waits on, so its round-trips are on the critical path to
+    # first paint. Built naively it issued 35 sequential reads for 13 distinct rows; the snapshot
+    # collapses the repeats to one read each. See auth/db.snapshot for why this is a read
+    # de-duplication and not a cache.
+    with db.snapshot():
+        return _session_payload_inner(user_id, active_workspace_id)
+
+
+def _session_payload_inner(user_id, active_workspace_id):
     mems = store.list_memberships(user_id)
     workspaces = [ws.serialize(w, m, active_workspace_id, include_invite=True) for m, w in mems]
     user = deps._public_user(store.get_user_by_id(user_id))

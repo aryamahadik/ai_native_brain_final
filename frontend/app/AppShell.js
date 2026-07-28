@@ -19,7 +19,6 @@ import MyTasksPage from '@/components/tasks/MyTasksPage';
 import PagesPage from '@/components/pages/PagesPage';
 import CalendarPage from '@/components/calendar/CalendarPage';
 import LiveChatPage from '@/components/livechat/LiveChatPage';
-import AiChatPage from '@/components/aichat/AiChatPage';
 import NotifyHost from '@/components/NotifyHost';
 import MeetingHost from '@/components/calendar/MeetingHost';
 import ProfileCardHost from '@/components/profile/ProfileCard';
@@ -32,6 +31,18 @@ import ReportsPage from '@/components/reports/ReportsPage';
 // Help & docs carries the whole docs corpus (~135KB gzipped of static content), and
 // most sessions never open it — so it is code-split out of the main bundle.
 const HelpPage = dynamic(() => import('@/components/help/HelpPage'), { ssr: false });
+/* The AI chat pulls assistant-ui + lexical + radix + ai-sdk + react-markdown — measured at
+   ≈1.19MB raw / 360KB gzipped across four blocking initial chunks, 23.9% of this route's initial
+   JS. All of it had to download, parse and execute BEFORE hydration completed, and therefore
+   before the boot effect could even issue its /api/auth/me call, for a subtree that renders
+   nothing until a workspace is entered.
+
+   Deferring it does NOT weaken the keep-alive invariant: next/dynamic only defers the FIRST load.
+   The slot below renders as soon as `entered` flips (hidden with display:none when another
+   section is active), so the chunk starts fetching in the background the moment a workspace
+   opens — well before anyone clicks Chat — and once resolved the component stays mounted across
+   section switches exactly as before, so in-flight streams still survive. */
+const AiChatPage = dynamic(() => import('@/components/aichat/AiChatPage'), { ssr: false });
 import StoragePage from '@/components/storage/StoragePage';
 import SettingsPage from '@/components/settings/SettingsPage';
 import AuthFlow from '@/components/auth/AuthFlow';
@@ -288,12 +299,19 @@ export default function AppShell() {
       if (opts.onSuccess) opts.onSuccess(payload);
     }
     await prefetchWorkspaceData();                       // REAL completion gate (network/backend bound)
-    // Always show the Vernais splash for a fixed minimum (even if the data loaded instantly); if the
-    // data takes LONGER than the floor, keep showing it until the data is actually ready.
-    const MIN_LOADING_MS = 5000;                         // hard floor (4–6s range) — the loader never flashes
+    // Anti-flash floor only. Everything genuinely slow — the workspace switch, a brand-new
+    // workspace's database build, the data prefetch — is already awaited ABOVE, and if any of it
+    // runs long the loader simply stays up for its full duration. So this floor is dead time by
+    // construction: it is paid only when the work already finished, and it blocks clicks the whole
+    // way (`.vload` is fixed, inset 0, z-index 2000).
+    //
+    // It was 5000ms. That is 6-8x what an anti-flash hold needs, and `entered` does not persist and
+    // the boot deliberately lands on the workspace picker, so it was paid on EVERY app open, every
+    // reload and every deep link — not just on an explicit switch. ~4s of every entry was a sleep.
+    const MIN_LOADING_MS = 900;                          // enough that the splash reads as intentional
     await new Promise((r) => setTimeout(r, Math.max(0, MIN_LOADING_MS - (Date.now() - t0))));
     setTransition((t) => (t ? { ...t, phase: 'out' } : t));
-    setTimeout(() => setTransition(null), 620);
+    setTimeout(() => setTransition(null), 560);          // matches the .55s opacity transition
   }, [applyPayload, prefetchWorkspaceData, wsMeta]);
 
   // create / join from Onboarding → run the create/join INSIDE the transition so the animation covers

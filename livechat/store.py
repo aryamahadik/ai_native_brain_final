@@ -30,9 +30,9 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
 from dotenv import load_dotenv
 
+from brain import arcade
 from . import crypto
 from security.db_creds import get_arcade_auth
 
@@ -96,38 +96,25 @@ def _seq():
 
 
 def _arcade(sql, params, target, kind="query", timeout=20, retries=4):
-    body = {"command": sql, "language": "sql"}
-    if params:
-        body["params"] = params
-    verb = "command" if kind == "command" else "query"
-    url = f"{ARCADE_URL}/api/v1/{verb}/{target}"
-    last = None
-    for attempt in range(retries + 1):
-        try:
-            r = httpx.post(url, json=body, auth=ARCADE_AUTH, timeout=timeout)
-            low = (r.text or "").lower()
-            if r.status_code == 500 and "duplicate" in low and attempt > 0:
-                return []
-            transient = r.status_code in (409, 425, 429, 500, 502, 503, 504) and (
-                r.status_code != 500 or any(h in low for h in (
-                    "concurrent", "rollback", "mvcc", "being modified", "cannot modif",
-                    "timeout", "lock", "service unavailable", "try again")))
-            if transient and attempt < retries:
-                last = RuntimeError(f"arcade transient {r.status_code}")
-                time.sleep(0.1 * (attempt + 1))
-                continue
-            r.raise_for_status()
-            return r.json().get("result", [])
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
-                httpx.RemoteProtocolError) as e:
-            last = e
-            if attempt < retries:
-                time.sleep(0.1 * (attempt + 1))
-                continue
-            raise
-    if last:
-        raise last
-    return []
+    """Run one statement against `target` through the shared pooled ArcadeDB client.
+
+    This used to be a hand-rolled `httpx.post` per call — the last per-package copy of the pattern
+    the pooling sweep replaced everywhere else (calevents, pages, initiatives, act, meetings,
+    products, storage, activity). A bare `httpx.post` builds and discards a whole Client per call,
+    and the expensive part is not the socket: constructing the default SSL context parses the
+    certifi bundle, which measured 21.5ms of GIL-HOLDING CPU per call on a plaintext loopback URL
+    where that context is never used. Livechat pays it ~36 times on a single app entry (the chat
+    page is mounted keep-alive for every user regardless of the section they land on), and because
+    the cost holds the GIL it also crowds out the ~20 other boot requests running in parallel —
+    measured 32-35x worse than pooled at 8-24 concurrent callers.
+
+    brain.arcade brings its own transient-conflict retry with capped full-jitter backoff, so the
+    hand-rolled retry loop here is gone rather than nested inside it. `timeout`/`retries` stay in
+    the signature so no call site changes; the pooled client owns both now.
+    """
+    if kind == "command":
+        return arcade.command_on(target, sql, params or None)
+    return arcade.query_on(target, sql, params or None)
 
 
 # ── schema ───────────────────────────────────────────────────────────────────

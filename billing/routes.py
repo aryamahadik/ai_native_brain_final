@@ -101,7 +101,8 @@ def list_plans(ctx=Depends(deps.require_user)):
 @router.get("/api/billing/summary")
 def summary(ctx=Depends(deps.require_user)):
     """Everything the Plan & usage pane needs: the account's plan + live usage + the full catalog."""
-    payload = ent.entitlements_payload(ctx["user_id"])
+    # fresh=True: this pane is where usage is READ, so it must never show a cached snapshot.
+    payload = ent.entitlements_payload(ctx["user_id"], fresh=True)
     payload["catalog"] = _catalog()
     payload["can_manage_billing"] = _can_manage_billing(ctx)
     # A MEMBER (not the workspace owner) doesn't pick a plan — they hold a SEAT on the owner's plan.

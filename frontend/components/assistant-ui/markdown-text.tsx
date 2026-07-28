@@ -38,6 +38,20 @@ function urlTransform(value: string): string {
   return defaultUrlTransform(value);
 }
 
+/* `smooth` defaults to true, and its animator commits React state on EVERY requestAnimationFrame
+   that still has backlog. react-markdown is not memoized, so each commit re-parses the WHOLE
+   growing string through the unified pipeline: measured 444 full re-parses for one 8,708-char
+   answer (114 driven by the stream's own chunks, 330 by rAF), costing 0.40ms at 500 chars rising
+   to 6.55ms at 8,708 — a couple of seconds of main-thread work spread across the reveal, before
+   hast→JSX and reconciliation. The same component renders reasoning parts, which stream for a
+   whole multi-minute investigation rather than five seconds.
+
+   minCommitMs caps the commit rate without touching the animation: character-level smoothing is
+   fully intact, the reveal just steps at ~30fps instead of racing the compositor. 33ms halves the
+   rAF-driven commits (330 → 165). Deliberately NOT `smooth={false}` — that removes the writing
+   animation the paced reveal exists to produce. */
+const SMOOTH = { minCommitMs: 33 } as const;
+
 const MarkdownTextImpl = () => {
   return (
     <MarkdownTextPrimitive
@@ -45,6 +59,7 @@ const MarkdownTextImpl = () => {
       className="aui-md"
       components={defaultComponents}
       urlTransform={urlTransform}
+      smooth={SMOOTH}
     />
   );
 };
