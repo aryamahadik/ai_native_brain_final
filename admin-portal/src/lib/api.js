@@ -128,6 +128,21 @@ export const api = {
   // ── audit ──
   audit: (params) => req('GET', '/api/admin/audit' + qs(params)),
 
+  // ── broadcast email ──
+  emails: (p) => req('GET', '/api/admin/emails' + qs(p)),
+  emailAudienceOptions: () => req('GET', '/api/admin/emails/audience-options'),
+  // POST because the filter payload is a nested object — it reads, it does not mutate.
+  emailAudience: (audience) => req('POST', '/api/admin/emails/audience', { audience }),
+  emailRecipients: (body) => req('POST', '/api/admin/emails/recipients', body),
+  emailTemplates: () => req('GET', '/api/admin/email-templates'),
+  previewEmailTemplate: (html) => req('POST', '/api/admin/email-templates/preview', { html }),
+  saveEmailTemplate: (body) => req('POST', '/api/admin/email-templates', body),
+  deleteEmailTemplate: (id) => req('DELETE', `/api/admin/email-templates/${id}`),
+  emailCampaign: (id) => req('GET', `/api/admin/emails/${id}`),
+  sendEmailCampaign: (body) => req('POST', '/api/admin/emails', body),
+  stopEmailCampaign: (id) => req('POST', `/api/admin/emails/${id}/stop`),
+  resumeEmailCampaign: (id) => req('POST', `/api/admin/emails/${id}/resume`),
+
   // ── announcements ──
   announcements: () => req('GET', '/api/admin/announcements'),
   createAnnouncement: (body) => req('POST', '/api/admin/announcements', body),

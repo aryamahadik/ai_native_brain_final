@@ -440,6 +440,17 @@ h1, h2, h3, h4 { color: var(--ink); }
 .cell-id .who b { display: block; font-weight: 600; color: var(--ink); font-size: 13px; }
 .cell-id .who span { display: block; font-size: 11.5px; color: var(--ink-4); }
 
+/* Two-line table cell: a badge/primary row, then a quiet qualifier under it. Used by the Users
+   table's Plan and Access columns, where the second line names the sponsoring account or the
+   workspace a seat sits in. (`.who` alone is scoped to .cell-id/.side-user and would be unstyled
+   here.) */
+.stackcell { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-width: 0; }
+/* :not(.badge) is load-bearing, not tidiness. `.stackcell > span` is specificity (0,1,1) and every
+   badge tone rule (.badge--ok, .badge--accent, …) is (0,1,0), so without the exclusion this rule
+   WINS and repaints every badge in these cells muted grey — a green pill with grey text. */
+.stackcell > span:not(.badge) { font-size: 11.5px; color: var(--ink-4); line-height: 1.35; }
+.stackcell > .row { gap: 6px; }
+
 .tfoot { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .tfoot .grow { flex: 1; }
 .pager { display: flex; align-items: center; gap: 4px; }
@@ -454,6 +465,111 @@ h1, h2, h3, h4 { color: var(--ink); }
 .bulkbar .grow { flex: 1; }
 
 /* key-value list */
+/* ---- broadcast email: the full-width composer ---- */
+/* Compose and preview side by side. The composer was previously inside the shared Modal, which the
+   CSS caps at min(520px, 96vw) — far too narrow for an editor, a preview and a recipient table, so
+   it read as a cramped popup. This is a real section instead. */
+.bc-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: 18px; align-items: start; }
+@media (max-width: 1180px) { .bc-split { grid-template-columns: 1fr; } }
+/* .card-head brings its own padding + rule; inside .card-pad that double-pads, so neutralise it. */
+.bc-split .card-head, .bc-aud-head .card-head { padding: 0 0 14px; border-bottom: 0; }
+/* `.field` carries NO margin of its own — every other form in this portal lives inside `.modal-body`,
+   which supplies a 16px flex gap. Out of the modal the fields collapsed onto each other, so the
+   card body has to own the rhythm now. */
+.bc-split > .card-pad { display: flex; flex-direction: column; gap: 16px; }
+.bc-preview { position: sticky; top: 16px; }
+.bc-body { min-height: 190px; resize: vertical; font-family: inherit; }
+.bc-help { margin: 5px 0 0; font-size: 11.5px; line-height: 1.5; }
+.bc-back { align-self: flex-start; margin-bottom: 4px; }
+.bc-meta { margin-top: 8px; }
+.bc-hint { margin: -6px 2px 0; font-size: 12px; }
+
+.bc-aud-head { display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding-bottom: 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+/* Facets read as a dense grid, not a single tall column — the whole point of the wider layout. */
+.bc-facets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px; }
+.bc-facets .field { margin: 0; }
+.bc-includes { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+
+/* A row that cannot be emailed stays VISIBLE but is clearly inert — hiding it makes the picker look
+   broken to someone hunting for a person who unsubscribed. */
+.bc-blocked { opacity: .55; }
+.bc-blocked td { cursor: default; }
+.bc-receipts { max-height: 260px; overflow-y: auto; }
+.bc-receipt { padding: 6px 12px; }
+
+/* The send bar stays in view: the count and the confirmation must never scroll away from the button
+   that acts on them. */
+.bc-send { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 14px;
+  flex-wrap: wrap; padding: 14px 18px; background: var(--surface);
+  border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-md, 0 -6px 24px -12px rgba(0,0,0,.28)); }
+.bc-send__n { display: flex; align-items: baseline; gap: 6px; }
+.bc-send__n b { font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.bc-send__n span { font-size: 12.5px; color: var(--ink-3); }
+.bc-send__meta { display: flex; flex-direction: column; gap: 5px; font-size: 12px; min-width: 0; }
+.bc-confirm { max-width: 210px; }
+@media (max-width: 780px) { .bc-confirm { max-width: none; width: 100%; } }
+
+/* ---- deliverability checklist ---- */
+.deliv { display: flex; flex-direction: column; gap: 2px; }
+.deliv-row { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border-radius: var(--r-sm); font-size: 12.5px; }
+.deliv-row b { display: block; color: var(--ink); font-size: 12.5px; }
+.deliv-row span { display: block; margin-top: 2px; color: var(--ink-3); line-height: 1.5; }
+.deliv-row svg { flex: none; margin-top: 1px; }
+.deliv-row--ok      { color: var(--ok); }
+.deliv-row--warn    { color: var(--warn); background: var(--warn-weak); }
+.deliv-row--blocker { color: var(--bad); background: var(--bad-weak); }
+
+/* ---- custom HTML email templates ---- */
+/* The iframe is the isolation boundary for pasted markup (sandbox="" + an injected CSP). Give it a
+   white ground: an email template assumes a light canvas, and inheriting the portal's dark theme
+   would misrepresent what recipients actually see. */
+.tpl-frame { width: 100%; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: #fff; display: block; }
+.tpl-code { min-height: 340px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo,
+  Consolas, monospace; font-size: 12px; line-height: 1.55; tab-size: 2; white-space: pre; overflow-x: auto; }
+.tpl-var { cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.tpl-var:hover { border-color: var(--accent); color: var(--accent); }
+.tpl-count { margin-left: 6px; padding: 1px 6px; border-radius: var(--r-pill); background: var(--surface-2);
+  font-size: 11px; color: var(--ink-3); }
+.tpl-empty { display: grid; place-items: center; min-height: 220px; border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm); color: var(--ink-4); font-size: 12.5px; }
+.tpl-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; }
+
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+.tpl-card { display: flex; flex-direction: column; overflow: hidden; }
+/* The thumbnail is a live render of the real template, so it cannot drift from what will be sent —
+   pointer-events off so the card stays one click target. */
+.tpl-card__thumb { border-bottom: 1px solid var(--line); background: #fff; pointer-events: none; }
+.tpl-card__thumb .tpl-frame { border: 0; border-radius: 0; }
+.tpl-card__body { display: flex; flex-direction: column; gap: 3px; padding: 14px 16px 10px; min-width: 0; }
+.tpl-card__body b { font-size: 13.5px; color: var(--ink); }
+.tpl-card__body span { font-size: 11.5px; }
+.tpl-card__foot { display: flex; align-items: center; gap: 8px; padding: 0 16px 14px; }
+
+/* ---- broadcast email ---- */
+/* A scrollable checkbox facet (plan / access / company / workspace / tag) in the compose flow. */
+.facetlist { border: 1px solid var(--line); border-radius: var(--r-sm); max-height: 168px; overflow-y: auto; }
+.facetrow { display: flex; align-items: center; gap: 10px; padding: 7px 11px; font-size: 12.5px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.facetrow:last-child { border-bottom: 0; }
+.facetrow:hover { background: var(--surface-2); }
+.facetrow .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facetrow b { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: 11.5px; }
+
+/* A campaign row is a <button> so the whole card is keyboard-reachable; reset the button chrome. */
+.campaign-row { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.campaign-row:hover { border-color: var(--line-3); }
+
+/* Faithful-enough preview of the branded email: dark ground, white card, white wordmark — the same
+   arrangement the real template uses, so what the operator approves is what recipients receive. */
+.mailpreview { background: #0e0e12; border-radius: var(--r-lg); padding: 20px 18px; }
+.mailpreview__brand { color: #fff; font-weight: 650; letter-spacing: -.01em; font-size: 15px; margin-bottom: 12px; }
+.mailpreview__card { background: #fff; color: #18181b; border-radius: 12px; padding: 18px 18px 16px; }
+.mailpreview__card h3 { margin: 0 0 10px; font-size: 16px; font-weight: 660; letter-spacing: -.01em; color: #18181b; }
+.mailpreview__card p { margin: 0 0 10px; font-size: 13px; line-height: 1.6; color: #18181b; white-space: pre-wrap; }
+.mailpreview__btn { display: inline-block; margin-top: 4px; padding: 8px 18px; border-radius: 8px; background: #5b9bd5; color: #fff; font-size: 12.5px; font-weight: 600; }
+.mailpreview__foot { margin-top: 12px; font-size: 11px; color: rgba(255,255,255,.5); }
+
 .kv { display: grid; grid-template-columns: 160px 1fr; border: 1px solid var(--line); border-radius: var(--r-lg); font-size: 13px; overflow: hidden; }
 .kv dt { padding: 11px 14px; background: var(--surface-2); color: var(--ink-3); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 11.5px; letter-spacing: .01em; }
 .kv dd { padding: 11px 14px; border-bottom: 1px solid var(--line); color: var(--ink); margin: 0; }

@@ -48,6 +48,10 @@ auth_uploads/
 
 # security: generated at-rest secret key (never commit)
 .atmos_secret_key
+# Local fallback signing key for unsubscribe links (auth/unsubscribe.py). Only generated
+# when no platform secret is configured — committing it would publish the key that is the
+# sole thing preventing forged opt-outs.
+.unsubscribe_key
 
 # app 2 Act backend runtime store
 app 2/.data/

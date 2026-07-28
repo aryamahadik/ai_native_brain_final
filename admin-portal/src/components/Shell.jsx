@@ -12,6 +12,7 @@ import Access from '../pages/Access.jsx'
 import Codes from '../pages/Codes.jsx'
 import Audit from '../pages/Audit.jsx'
 import Announcements from '../pages/Announcements.jsx'
+import Email from '../pages/Email.jsx'
 import Settings from '../pages/Settings.jsx'
 import System from '../pages/System.jsx'
 import Usage from '../pages/Usage.jsx'
@@ -40,6 +41,7 @@ const NAV = [
     { key: 'codes', label: 'Access codes', icon: 'key', perm: 'manage_access_codes' },
     { key: 'audit', label: 'Audit log', icon: 'history', perm: 'view_audit' },
     { key: 'announce', label: 'Announcements', icon: 'megaphone', perm: 'view_users' },
+    { key: 'email', label: 'Broadcast email', icon: 'mail', perm: 'broadcast' },
     { key: 'settings', label: 'Settings', icon: 'sliders', perm: null },
   ] },
 ]
@@ -47,13 +49,15 @@ const NAV = [
 const PAGES = {
   overview: Overview, users: Users, companies: Companies, workspaces: Workspaces,
   usage: Usage, integrations: Integrations, system: System, plans: Plans,
-  access: Access, codes: Codes, audit: Audit, announce: Announcements, settings: Settings,
+  access: Access, codes: Codes, audit: Audit, announce: Announcements, email: Email,
+  settings: Settings,
 }
 const TITLES = {
   overview: 'Overview', users: 'People', companies: 'Companies', workspaces: 'Workspaces',
   usage: 'Usage & quotas', 'user-detail': 'Account', integrations: 'Integration health',
   system: 'System health', plans: 'Plans & catalog', access: 'Admins & roles', codes: 'Access codes',
-  audit: 'Audit log', announce: 'Announcements', settings: 'Settings',
+  audit: 'Audit log', announce: 'Announcements', email: 'Broadcast email',
+  settings: 'Settings',
 }
 
 export default function Shell({ admin, meta, onReload }) {

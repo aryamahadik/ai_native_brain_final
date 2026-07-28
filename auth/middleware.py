@@ -95,6 +95,11 @@ _PUBLIC_EXACT = {
     # public hostname, and it renders on pre-session surfaces (login/marketing) as well as inside
     # the app — gating it there would just put the letter-tile placeholder back.
     "/api/favicon",
+    # Email opt-out. Reached from a link inside a delivered email, so there is no session and no
+    # workspace — the recipient may not even be signed in on that device. It is authenticated by an
+    # HMAC over the user id (auth/unsubscribe.py); GET only renders a confirmation page, the POST
+    # performs the write, so a mail-security link scanner cannot silently unsubscribe anyone.
+    "/api/email/unsubscribe",
 }
 
 # OpenAPI schema + Swagger/ReDoc UI. These enumerate the ENTIRE route/param/schema surface (admin,
@@ -111,6 +116,10 @@ def _is_public(path):
     # unguessable per-connection token in the path (+ optional HMAC signature verified in the
     # handler), not by our session — exactly like the meeting webhook above.
     if path.startswith("/api/webhooks/ingest/"):
+        return True
+    # Brand images referenced from inside delivered email. The recipient's mail client has no
+    # session, and these are public logos — gating them just yields broken images in every inbox.
+    if path.startswith("/api/brand/"):
         return True
     # Docs/schema/UI: exposed WITHOUT a session only in dev (exact-prefix with a slash on the
     # sub-assets, so /docs-secret can't slip through). In production they require auth.

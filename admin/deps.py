@@ -16,6 +16,14 @@ from auth import deps as auth_deps, store as auth_store
 from . import roles as admin_roles
 
 
+def _truthy(v):
+    """Coerce a persisted flag that may be a real bool OR the string 'true'/'false'.
+    Shared shape with admin/store._truthy; kept local so the gate has no import cycle."""
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "1", "yes", "on")
+    return bool(v)
+
+
 def _bootstrap_emails():
     raw = os.environ.get("ADMIN_BOOTSTRAP_EMAILS", "")
     return {e.strip().lower() for e in raw.split(",") if e.strip()}
@@ -32,7 +40,12 @@ def resolve_admin(ctx):
     if (user.get("status") or "active") in ("banned", "suspended"):
         return None
     email = (user.get("email") or "").strip().lower()
-    is_flag_admin = bool(user.get("is_admin"))
+    # `_truthy`, NOT `bool()`. `admin/schema.py` declares `users.is_admin` as a STRING property (it
+    # is indexed, and every indexed property there is created STRING), so ArcadeDB persists the
+    # boolean as the text 'true'/'false'. `bool('false')` is True — which made REVOKING platform
+    # admin access a silent no-op: `set_admin(is_admin=False)` wrote 'false' and this gate kept
+    # admitting them. Verified directly against the live DB before fixing.
+    is_flag_admin = _truthy(user.get("is_admin"))
     is_bootstrap = bool(email and email in _bootstrap_emails() and user.get("email_verified"))
     if not (is_flag_admin or is_bootstrap):
         return None

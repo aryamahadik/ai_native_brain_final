@@ -16,6 +16,9 @@ TYPES = [
     "announcements",      # platform-wide announcements / maintenance banners
     "platform_settings",  # singleton-ish key/value platform config
     "credit_ledger",      # append-only account credit grants/deductions
+    "email_campaigns",    # admin-composed broadcast emails (audience recipe + delivery counters)
+    "email_sends",        # one row per (campaign, recipient) — the per-recipient delivery receipt
+    "email_templates",    # saved custom HTML templates an admin pasted in
 ]
 
 # Properties + indexes for the hot lookups.
@@ -25,6 +28,8 @@ UNIQUE_KEYS = [
     ("announcements", "id"),
     ("platform_settings", "key"),
     ("credit_ledger", "id"),
+    ("email_campaigns", "id"),
+    ("email_templates", "id"),
 ]
 NONUNIQUE_KEYS = [
     ("admin_audit", "target_id"),
@@ -32,6 +37,12 @@ NONUNIQUE_KEYS = [
     ("admin_notes", "user_id"),
     ("credit_ledger", "account_id"),
     ("users", "is_admin"),   # fast "list all admins"
+    # email_sends is read by campaign (the receipt list) and written once per recipient. Index only
+    # those two columns: every indexed property here is CREATEd as STRING (see below), so indexing a
+    # timestamp or a status would declare the wrong type — and this project has been burned by an
+    # ArcadeDB index returning WRONG counts, so indexes are added only where they are needed.
+    ("email_sends", "campaign_id"),
+    ("email_sends", "user_id"),
 ]
 
 

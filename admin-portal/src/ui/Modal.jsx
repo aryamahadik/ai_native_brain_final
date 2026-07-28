@@ -12,10 +12,23 @@ function useEsc(onClose) {
 
 export function Modal({ title, sub, children, footer, onClose, width }) {
   useEsc(onClose)
+  const ref = useRef(null)
+  // The file header has always claimed "focus on mount", but only Drawer did it — so a Modal opened
+  // by keyboard left focus behind on the trigger, and anything inside was reachable only by tabbing
+  // through the whole page. Focus the dialog itself, but ONLY when nothing inside has already taken
+  // it: several modals here use an `autoFocus` input, and stealing focus from one is a documented
+  // way to break a form in this codebase.
+  useEffect(() => {
+    const el = ref.current
+    if (el && !el.contains(document.activeElement)) el.focus()
+  }, [])
   return (
     <div className="modal-wrap">
+      {/* width was accepted and silently ignored; the CSS caps the modal at min(520px, 96vw).
+          Honour it as an override that still respects the viewport. */}
       <div className="scrim" onClick={onClose} />
-      <div className="modal"  role="dialog" aria-modal="true">
+      <div className="modal" role="dialog" aria-modal="true" tabIndex={-1} ref={ref}
+        style={width ? { maxWidth: `min(${width}px, 96vw)` } : undefined}>
         <div className="modal-head row between">
           <div>
             <h3>{title}</h3>

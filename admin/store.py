@@ -448,44 +448,197 @@ def _subs_map():
     return out
 
 
-def _owned_counts():
-    out = {}
-    for r in db.aq("SELECT owner_id, count(*) as c FROM workspaces GROUP BY owner_id") or []:
-        if r.get("owner_id"):
-            out[r["owner_id"]] = int(r.get("c") or 0)
-    return out
+def _truthy(v):
+    """Coerce a persisted flag. LIVE DATA STORES `is_admin` AS THE STRING 'true' — so the obvious
+    `bool(v)` is right by accident for 'true'/absent and WRONG for 'false' (a non-empty string is
+    truthy). An "exclude admins" filter built on the naive form would leak staff into a customer
+    blast, so every boolean read on this path goes through here."""
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "1", "yes", "on")
+    return bool(v)
 
 
-def _member_counts():
-    out = {}
-    for r in db.aq("SELECT user_id, count(*) as c FROM workspace_members GROUP BY user_id") or []:
-        if r.get("user_id"):
-            out[r["user_id"]] = int(r.get("c") or 0)
-    return out
+def _affiliation_index():
+    """Everything needed to answer 'who sponsors this account?' — built ONCE per listing.
+
+    THE PROBLEM THIS SOLVES. A user who joined through a SEAT owns no workspace and has no
+    `subscriptions` row, so the list rendered them as "No plan / 0" even though they are a fully
+    entitled member of someone's paid workspace. `user_360` already resolved this for ONE user (via
+    `company_account_state`), so the list and the drawer disagreed about the same account.
+
+    THE COST. The two helpers this replaces were `GROUP BY` aggregates that threw away exactly the
+    columns needed — `workspaces.id` and `workspace_members.workspace_id`. Selecting the raw rows
+    instead yields the same counts (computed in Python) PLUS the sponsor maps, for the SAME number of
+    queries. Only `companies` is new. Classification is then pure Python: calling
+    `company_account_state`/`list_memberships` per row would turn a 4-query endpoint into thousands
+    of round-trips at `LIST_CAP`.
+
+    NOTE the projections deliberately carry NO `LIMIT :cap`. `LIST_CAP` bounds USERS; a platform has
+    at least as many memberships as users, so capping here would silently truncate the sponsor map
+    and produce seats that resolve to "No plan" for a reason no code review could see.
+    """
+    workspaces, owned = {}, {}
+    for w in db.aq("SELECT id, name, slug, owner_id FROM workspaces") or []:
+        wid = w.get("id")
+        if not wid:
+            continue
+        workspaces[wid] = w
+        if w.get("owner_id"):
+            owned[w["owner_id"]] = owned.get(w["owner_id"], 0) + 1
+
+    seats, memberships, member_of = {}, {}, {}
+    for m in db.aq("SELECT user_id, workspace_id, role, tag, seat_type, joined_at "
+                   "FROM workspace_members") or []:
+        uid, wid = m.get("user_id"), m.get("workspace_id")
+        # LIVE DATA CARRIES A MALFORMED ROW whose user_id is a serialized embedded record
+        # ('@users[id=…,email=…]') rather than an id. It joins to nothing, and the old GROUP BY
+        # emitted it as a phantom key. Anything that is not a plain id is skipped.
+        if not uid or not isinstance(uid, str) or uid.startswith("@"):
+            continue
+        memberships[uid] = memberships.get(uid, 0) + 1
+        wname = (workspaces.get(wid) or {}).get("name") or ""
+        if wname:
+            # EVERY workspace the person is in, owned or seated. The seat list below deliberately
+            # excludes the ones they own, but a "send to this workspace" filter must reach the OWNER
+            # too — they are the most important person in it.
+            member_of.setdefault(uid, set()).add(wname)
+        owner_id = (workspaces.get(wid) or {}).get("owner_id")
+        # A SEAT is a membership in a workspace you do NOT own. Every owner also holds a
+        # workspace_members row (role='owner', tag='created'), so "has a membership" would label
+        # every founder a seat-holder. Test ownership, not `tag`.
+        if owner_id and owner_id != uid:
+            seats.setdefault(uid, []).append({
+                "workspace_id": wid,
+                "workspace": (workspaces.get(wid) or {}).get("name") or "",
+                "owner_id": owner_id,
+                "role": m.get("role") or "member",
+                "seat_type": m.get("seat_type") or "chat",   # NULL for legacy joins; product default
+                "joined_at": m.get("joined_at") or "",
+            })
+
+    companies = {}
+    for c in db.aq("SELECT id, domain, owner_id, display_name FROM companies") or []:
+        dom = (c.get("domain") or "").strip().lower()
+        if dom:
+            companies[dom] = c
+    return {"workspaces": workspaces, "owned": owned, "seats": seats,
+            "memberships": memberships, "member_of": member_of, "companies": companies}
 
 
-def _shape_row(u, subs, owned, members):
-    sub = subs.get(u.get("id")) or {}
+def _resolve_affiliation(u, subs, idx):
+    """(relationship, effective_plan, plan_source, sponsor, seat_summary) for one user, no queries.
+
+    `relationship` and the plan SOURCE are deliberately independent: an account can own a workspace
+    AND be a company member, and collapsing the two into one field makes the row wrong either way.
+    """
+    uid = u.get("id")
+    own_sub = subs.get(uid) or {}
+    own_plan = own_sub.get("plan")          # a subscriptions row can exist with plan=None (an
+                                            # override grant creates one), so test the PLAN.
+    my_seats = idx["seats"].get(uid) or []
+    owned_n = int(idx["owned"].get(uid, 0))
+
+    # the company this address belongs to, if any. `corporate_domain_for_user` is PURE when handed a
+    # dict (no DB read) and returns None for every free-mail provider — which is why the
+    # workspace-seat path below is required and the company path alone would not be enough.
+    domain = auth_store.corporate_domain_for_user(u)
+    company = idx["companies"].get(domain) if domain else None
+    is_company_owner = bool(company and company.get("owner_id") == uid)
+    # A matching address string is not proof of mailbox control: an UNVERIFIED corporate address is
+    # explicitly NOT a company member (auth/store.company_account_state), and the product withholds
+    # entitlement for it. Surface it as pending rather than as covered.
+    company_member = bool(company and not is_company_owner and _truthy(u.get("email_verified")))
+    company_pending = bool(company and not is_company_owner and not _truthy(u.get("email_verified")))
+
+    if owned_n:
+        relationship = "company_owner" if is_company_owner else "owner"
+    elif my_seats:
+        relationship = "seat"
+    elif company_member or company_pending:
+        relationship = "company_member"
+    else:
+        relationship = "registered"
+
+    # plan resolution, first match wins
+    sponsor, plan_source, eff = None, None, None
+    if own_plan:
+        eff, plan_source = own_plan, "own"
+    elif company and not is_company_owner:
+        owner = idx.get("_users", {}).get(company.get("owner_id")) or {}
+        cplan = (subs.get(company.get("owner_id")) or {}).get("plan")
+        if cplan:
+            eff, plan_source = cplan, "company"
+            sponsor = {"id": company.get("owner_id"), "kind": "company",
+                       "label": company.get("display_name") or domain,
+                       "email": owner.get("email"), "pending": company_pending}
+    if not eff and my_seats:
+        # A user can hold seats in several workspaces owned by different people on different plans.
+        # Sort DETERMINISTICALLY (a plan-bearing sponsor first, then earliest join, then id) — an
+        # arbitrary pick would make the row flicker between page loads.
+        ranked = sorted(
+            my_seats,
+            key=lambda s: (0 if (subs.get(s["owner_id"]) or {}).get("plan") else 1,
+                           s.get("joined_at") or "", s.get("workspace_id") or ""))
+        best = ranked[0]
+        splan = (subs.get(best["owner_id"]) or {}).get("plan")
+        if splan:
+            owner = idx.get("_users", {}).get(best["owner_id"]) or {}
+            eff, plan_source = splan, "seat"
+            sponsor = {"id": best["owner_id"], "kind": "workspace",
+                       "label": best.get("workspace") or "their workspace",
+                       "email": owner.get("email"), "pending": False}
+
+    # The company the person BELONGS to, independent of billing. `sponsor` only exists when someone
+    # ELSE pays, so filtering on it silently excluded the company OWNER from their own company — and
+    # a company whose owner has no plan produced no sponsor for anyone, making it untargetable.
+    company_label = (company.get("display_name") or domain) if company else None
+
+    seat_summary = None
+    if my_seats:
+        primary = sorted(my_seats, key=lambda s: (s.get("joined_at") or "", s.get("workspace_id") or ""))[0]
+        seat_summary = {"count": len(my_seats), "workspace": primary.get("workspace"),
+                        "role": primary.get("role"), "seat_type": primary.get("seat_type")}
+    return relationship, eff, plan_source, sponsor, seat_summary, company_label
+
+
+def _shape_row(u, subs, idx):
+    uid = u.get("id")
+    sub = subs.get(uid) or {}
     plan_key = sub.get("plan")
     ov = _parse_overrides(sub)
+    (relationship, eff_plan, plan_source, sponsor, seat,
+     company_label) = _resolve_affiliation(u, subs, idx)
     return {
-        "id": u.get("id"),
+        "id": uid,
         "email": u.get("email"),
         "name": u.get("name") or (u.get("email") or "").split("@")[0],
         "avatar": u.get("avatar"),
         "status": effective_status(u),
         "raw_status": (u.get("status") or "active"),
-        "email_verified": bool(u.get("email_verified")),
+        "email_verified": _truthy(u.get("email_verified")),
         "auth_provider": u.get("auth_provider") or ("google" if u.get("google_sub") else "password"),
-        "is_admin": bool(u.get("is_admin")),
+        "is_admin": _truthy(u.get("is_admin")),
         "admin_role": u.get("admin_role"),
+        # `plan` stays the user's OWN subscription plan so nothing downstream changes meaning.
         "plan": plan_key,
         "plan_status": sub.get("status"),
+        # …and the resolved view is additive.
+        "effective_plan": eff_plan,
+        "plan_source": plan_source,          # own | company | seat | None
+        "sponsor": sponsor,                  # who pays, when it isn't them
+        "relationship": relationship,        # owner | company_owner | seat | company_member | registered
+        "seat": seat,                        # {count, workspace, role, seat_type} when they hold one
+        "company": company_label,            # who they BELONG to — set for the owner as well
+        "workspaces": sorted(idx["member_of"].get(uid) or []),   # every workspace, owned or seated
         "has_discount": bool(ov.get("discount")),
         "has_overrides": bool(ov.get("limits") or ov.get("features")),
+        # Suppression for broadcast email. Schemaless on `users` (written by UPDATE, exactly like
+        # the admin status fields) so it needs no migration. An opt-out that a filter could override
+        # would not be an opt-out, so `resolve_audience` drops these before any operator filter runs.
+        "email_opt_out": _truthy(u.get("email_opt_out")),
         "tags": _load_tags(u),
-        "workspaces_owned": int(owned.get(u.get("id"), 0)),
-        "memberships": int(members.get(u.get("id"), 0)),
+        "workspaces_owned": int(idx["owned"].get(uid, 0)),
+        "memberships": int(idx["memberships"].get(uid, 0)),
         "created_at": u.get("created_at"),
         "last_login_at": u.get("last_login_at"),
     }
@@ -500,11 +653,27 @@ _SORTS = {
 }
 
 
-def list_users(*, q=None, status=None, plan=None, role=None, admins_only=False,
-               sort="created_desc", page=1, page_size=25):
+def all_user_rows(*, with_meta=False):
+    """Every account, fully resolved (plan sponsor, relationship, seat). The shared base for the
+    user list, the CSV export, and the broadcast-email audience — so all three agree.
+
+    `with_meta` also returns whether the read hit `LIST_CAP`. That matters for the broadcast
+    audience: the cap has no ORDER BY, so above it this returns an ARBITRARY subset, and a campaign
+    built on it would quietly mail some accounts and not others with nothing on screen to say so.
+    """
     users = db.aq("SELECT FROM users LIMIT :cap", {"cap": LIST_CAP}) or []
-    subs, owned, members = _subs_map(), _owned_counts(), _member_counts()
-    rows = [_shape_row(u, subs, owned, members) for u in users]
+    subs = _subs_map()
+    idx = _affiliation_index()
+    idx["_users"] = {u.get("id"): u for u in users if u.get("id")}
+    rows = [_shape_row(u, subs, idx) for u in users]
+    if not with_meta:
+        return rows
+    return rows, {"truncated": len(users) >= LIST_CAP, "cap": LIST_CAP}
+
+
+def list_users(*, q=None, status=None, plan=None, role=None, admins_only=False,
+               relationship=None, sort="created_desc", page=1, page_size=25):
+    rows = all_user_rows()
 
     term = (q or "").strip().lower()
     if term:
@@ -513,13 +682,20 @@ def list_users(*, q=None, status=None, plan=None, role=None, admins_only=False,
     if status and status != "all":
         rows = [r for r in rows if r["status"] == status]
     if plan and plan != "all":
+        # Filters the EFFECTIVE plan, not the raw subscription row: filtering "growth" must include
+        # the seats and company members that growth actually covers, or the filter answers a
+        # question nobody asked. "none" therefore means no plan from ANY source.
         if plan == "none":
-            rows = [r for r in rows if not r["plan"]]
+            rows = [r for r in rows if not r["effective_plan"]]
         else:
-            rows = [r for r in rows if r["plan"] == plan]
+            rows = [r for r in rows if r["effective_plan"] == plan]
     if role and role != "all":
         # filter by the user's TOP workspace role would need a join; instead expose admin_role filter
         rows = [r for r in rows if r.get("admin_role") == role]
+    if relationship and relationship != "all":
+        # 'owner' covers company_owner — an owner is an owner.
+        rows = [r for r in rows if r.get("relationship") == relationship
+                or (relationship == "owner" and r.get("relationship") == "company_owner")]
     if admins_only:
         rows = [r for r in rows if r["is_admin"]]
 
@@ -544,24 +720,31 @@ def status_counts():
     for u in users:
         counts["all"] += 1
         counts[effective_status(u)] = counts.get(effective_status(u), 0) + 1
-        if u.get("is_admin"):
+        # _truthy, not bool(): `users.is_admin` is stored as the STRING 'true', so bool('false')
+        # would be True and this chip would disagree with the admins-only list it labels.
+        if _truthy(u.get("is_admin")):
             counts["admins"] += 1
     return counts
 
 
 # ── CSV export ───────────────────────────────────────────────────────────────
-def export_users_csv(*, q=None, status=None, plan=None, role=None, admins_only=False, sort="created_desc"):
+def export_users_csv(*, q=None, status=None, plan=None, role=None, admins_only=False,
+                     relationship=None, sort="created_desc"):
     """Return a CSV string of the filtered users (every matching row, not just one page)."""
     data = list_users(q=q, status=status, plan=plan, role=role, admins_only=admins_only,
-                      sort=sort, page=1, page_size=LIST_CAP)
+                      relationship=relationship, sort=sort, page=1, page_size=LIST_CAP)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["id", "name", "email", "status", "plan", "email_verified", "is_admin",
-                     "admin_role", "workspaces_owned", "memberships", "tags", "created_at",
-                     "last_login_at"])
+    writer.writerow(["id", "name", "email", "status", "relationship", "plan", "effective_plan",
+                     "plan_source", "sponsor", "seat_workspace", "seat_type", "email_verified",
+                     "is_admin", "admin_role", "workspaces_owned", "memberships", "tags",
+                     "created_at", "last_login_at"])
     for r in data["rows"]:
+        sponsor, seat = r.get("sponsor") or {}, r.get("seat") or {}
         writer.writerow([
-            r.get("id"), r.get("name"), r.get("email"), r.get("status"), r.get("plan") or "",
+            r.get("id"), r.get("name"), r.get("email"), r.get("status"), r.get("relationship"),
+            r.get("plan") or "", r.get("effective_plan") or "", r.get("plan_source") or "",
+            sponsor.get("label") or "", seat.get("workspace") or "", seat.get("seat_type") or "",
             r.get("email_verified"), r.get("is_admin"), r.get("admin_role") or "",
             r.get("workspaces_owned"), r.get("memberships"),
             ";".join(r.get("tags") or []), r.get("created_at") or "", r.get("last_login_at") or "",
@@ -1260,3 +1443,553 @@ def set_setting(key, value):
     db.ac("INSERT INTO platform_settings SET key=:k, value=:v, updated_at=:ts",
           {"k": key, "v": json.dumps(value), "ts": _now_iso()})
     return get_settings()
+
+
+# ── broadcast email: audience, campaigns, receipts ───────────────────────────
+# The audience is resolved from the SAME `all_user_rows()` the Users table renders, so what an
+# operator sees in the table is exactly who receives the mail. Every filter below is computed from
+# the maps that listing already builds — nothing here issues a per-user query.
+
+# Hard ceiling on one campaign. This is a spam cannon pointed from an SPF/DKIM-aligned domain; a
+# bug or a mis-set filter must have a bound that is not "everyone, forever".
+MAX_CAMPAIGN_RECIPIENTS = int(os.environ.get("ADMIN_EMAIL_MAX_RECIPIENTS", "5000"))
+
+
+def _days_since(iso):
+    if not iso:
+        return None
+    try:
+        s = str(iso).replace("Z", "").split(".")[0]
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0
+    except Exception:
+        return None
+
+
+def _last_active_map():
+    """user_id → days since the last presence heartbeat.
+
+    `users.last_login_at` is NOT last-active: it is written only at login and sessions are long
+    lived, so a daily user can carry a month-old value. Targeting "dormant" on it would email active
+    customers. `user_presence.last_active` is the real signal; when a user has no presence row we
+    fall back to last_login_at and label the whole filter a proxy in the UI.
+    """
+    out = {}
+    for r in db.aq("SELECT user_id, last_active FROM user_presence") or []:
+        uid, la = r.get("user_id"), r.get("last_active")
+        if not uid or not la:
+            continue
+        try:
+            out[uid] = max(0.0, (time.time() - float(la)) / 86400.0)
+        except Exception:
+            continue
+    return out
+
+
+def _bypass_emails():
+    """Accounts made `internal` by env alone — they hold NO subscription row, so a DB-only
+    plan=='internal' exclusion would let staff/test accounts into a customer blast."""
+    raw = os.environ.get("BILLING_BYPASS_EMAILS", "")
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+AUDIENCE_FILTERS = [
+    {"key": "plans", "label": "Plan", "type": "multi",
+     "help": "The plan that actually covers the account — a seat counts under the plan that pays for it."},
+    {"key": "relationships", "label": "How they access", "type": "multi",
+     "help": "Workspace owners, seats on someone else's workspace, company members, or people who never joined one."},
+    {"key": "statuses", "label": "Account status", "type": "multi"},
+    {"key": "verified", "label": "Email verification", "type": "choice"},
+    {"key": "paying", "label": "Commercial state", "type": "choice",
+     "help": "PROXY: there is no payment record in this system — plan selection is not wired to a "
+             "payment provider. 'Paying' means assigned to a billable tier with a fee above zero."},
+    {"key": "companies", "label": "Company", "type": "multi"},
+    {"key": "workspaces", "label": "Workspace", "type": "multi"},
+    {"key": "providers", "label": "Sign-in method", "type": "multi"},
+    {"key": "tags", "label": "Tag", "type": "multi"},
+    {"key": "signed_up_within_days", "label": "Signed up within", "type": "number"},
+    {"key": "inactive_for_days", "label": "Inactive for at least", "type": "number"},
+    {"key": "never_logged_in", "label": "Never signed in", "type": "bool"},
+    {"key": "include_admins", "label": "Include platform admins", "type": "bool"},
+    {"key": "include_unverified", "label": "Include unverified addresses", "type": "bool"},
+]
+
+
+def audience_options():
+    """Everything the recipient picker needs to render — derived from live data, never hardcoded."""
+    rows = all_user_rows()
+    plans, comps, wss, tags, provs = {}, {}, {}, {}, {}
+    for r in rows:
+        p = r.get("effective_plan") or "none"
+        plans[p] = plans.get(p, 0) + 1
+        if r.get("company"):
+            comps[r["company"]] = comps.get(r["company"], 0) + 1
+        for wname in (r.get("workspaces") or []):
+            wss[wname] = wss.get(wname, 0) + 1
+        for t in (r.get("tags") or []):
+            tags[t] = tags.get(t, 0) + 1
+        for prov in _providers_of(r):
+            provs[prov] = provs.get(prov, 0) + 1
+    def _opts(d):
+        return [{"value": k, "count": v} for k, v in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))]
+    return {
+        "filters": AUDIENCE_FILTERS,
+        "plans": _opts(plans),
+        "relationships": _opts(_count_by(rows, "relationship")),
+        "statuses": _opts(_count_by(rows, "status")),
+        "companies": _opts(comps),
+        "workspaces": _opts(wss),
+        "tags": _opts(tags),
+        "providers": _opts(provs),
+        "total_accounts": len(rows),
+        "max_recipients": MAX_CAMPAIGN_RECIPIENTS,
+    }
+
+
+def _count_by(rows, key):
+    out = {}
+    for r in rows:
+        v = r.get(key) or "unknown"
+        out[v] = out.get(v, 0) + 1
+    return out
+
+
+def _providers_of(row):
+    """`auth_provider` is a COMMA-JOINED MULTI-VALUE string ('password,google') — an equality test
+    silently drops every account that linked Google to an existing password login."""
+    raw = (row.get("auth_provider") or "").lower()
+    found = [p for p in ("google", "password") if p in raw]
+    return found or (["password"] if raw else [])
+
+
+def _is_paying(row):
+    """PROXY, not ground truth — see AUDIENCE_FILTERS. Mirrors how the platform's own metrics
+    already define a paying account: on a billable tier whose fee is above zero."""
+    plan_key = row.get("effective_plan")
+    if not plan_key:
+        return False
+    plan = effective_plan(plan_key) or {}
+    if plan.get("internal") or plan_key == "internal":
+        return False
+    try:
+        return float(plan.get("platform_fee") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def resolve_audience(filters=None, *, cap=None):
+    """Filters → (recipients, stats). A recipient is {id, email, name, plan, relationship}.
+
+    Two exclusions are applied ALWAYS, before anything the operator chose:
+      * a suppressed (opted-out) address — an opt-out that a filter can override is not an opt-out;
+      * an address with no plausible mailbox.
+    Two more are on by default and must be turned OFF explicitly, because getting them wrong is
+    expensive rather than merely wrong: unverified addresses (anyone can register any address, so
+    mailing them means mailing strangers who never asked) and platform admins/internal accounts.
+    """
+    f = dict(filters or {})
+    rows, meta = all_user_rows(with_meta=True)
+    presence = _last_active_map()
+    bypass = _bypass_emails()
+    stats = {"total_accounts": len(rows), "excluded": {}}
+    if meta["truncated"]:
+        # Say it loudly. Silently mailing an arbitrary 5,000 of 6,200 accounts is the worst possible
+        # outcome here — it looks like a completed campaign.
+        stats["source_truncated"] = meta["cap"]
+
+    def drop(reason, n=1):
+        stats["excluded"][reason] = stats["excluded"].get(reason, 0) + n
+
+    # TWO WAYS TO CHOOSE AN AUDIENCE, and they need different rules.
+    #
+    #   'filter' — describe a segment. The defaults are protective (skip unverified, skip admins,
+    #              active only) because the operator has not looked at the individuals.
+    #   'pick'   — the operator ticked specific people in a table where each row's state was visible.
+    #              Silently dropping someone they explicitly selected would be worse than sending:
+    #              they would believe the mail went out. So a pick overrides the protective defaults.
+    #
+    # ONE RULE SURVIVES BOTH: an opt-out. A suppression a UI toggle can override is not a suppression,
+    # and it is the one exclusion with legal weight rather than editorial judgement.
+    picked = [str(x) for x in (f.get("user_ids") or []) if x]
+    pick_mode = bool(picked) and (f.get("mode") == "pick" or not f.get("mode"))
+    if pick_mode:
+        want = set(picked)
+        out, blocked = [], {}
+        by_id = {r["id"]: r for r in rows}
+        for uid in picked:
+            r = by_id.get(uid)
+            if not r:
+                blocked["not_found"] = blocked.get("not_found", 0) + 1
+                continue
+            email = (r.get("email") or "").strip()
+            if not email or "@" not in email:
+                blocked["no_email"] = blocked.get("no_email", 0) + 1
+                continue
+            if r.get("email_opt_out"):
+                blocked["opted_out"] = blocked.get("opted_out", 0) + 1
+                continue
+            out.append({"id": r["id"], "email": email, "name": r.get("name") or "",
+                        "plan": r.get("effective_plan"), "relationship": r.get("relationship"),
+                        "company": r.get("company") or ""})
+        out.sort(key=lambda r: r["email"].lower())
+        stats.update({"mode": "pick", "selected": len(picked), "excluded": blocked,
+                      "matched": len(out), "recipients": len(out)})
+        limit = int(cap or MAX_CAMPAIGN_RECIPIENTS)
+        if len(out) > limit:
+            stats["capped_at"] = limit
+            out = out[:limit]
+            stats["recipients"] = len(out)
+        return out, stats
+
+    stats["mode"] = "filter"
+    out = []
+    for r in rows:
+        email = (r.get("email") or "").strip()
+        if not email or "@" not in email:
+            drop("no_email"); continue
+        if r.get("email_opt_out"):
+            drop("opted_out"); continue
+        if not f.get("include_unverified") and not r.get("email_verified"):
+            drop("unverified"); continue
+        if not f.get("include_admins") and (r.get("is_admin") or email.lower() in bypass):
+            drop("admin_or_internal"); continue
+
+        if f.get("statuses") and r.get("status") not in f["statuses"]:
+            continue
+        elif not f.get("statuses") and r.get("status") != "active":
+            # Default to active accounts: a banned or suspended account is one we have deliberately
+            # cut off, and a marketing email to them is at best confusing.
+            drop("not_active"); continue
+        if f.get("plans") and (r.get("effective_plan") or "none") not in f["plans"]:
+            continue
+        if f.get("relationships"):
+            # EXACT match, deliberately unlike `list_users`. There, the dropdown offers a single
+            # "Workspace owners" entry so 'owner' has to cover 'company_owner' too. Here the picker
+            # lists both as separate rows with their own counts, so merging them would make a facet
+            # labelled "12" resolve to 19 — the operator would be confirming a number that does not
+            # match anything on screen.
+            if r.get("relationship") not in set(f["relationships"]):
+                continue
+        if f.get("verified") in ("yes", "no"):
+            if bool(r.get("email_verified")) != (f["verified"] == "yes"):
+                continue
+        if f.get("paying") in ("paying", "free"):
+            if _is_paying(r) != (f["paying"] == "paying"):
+                continue
+        if f.get("companies"):
+            # `company`, not `sponsor.label`: the sponsor only exists when someone else pays, so
+            # matching on it dropped the company owner from their own company.
+            if r.get("company") not in f["companies"]:
+                continue
+        if f.get("workspaces"):
+            # Every workspace they are in, owned OR seated — an owner is a member of their own
+            # workspace and must be reachable by a "send to this workspace" filter.
+            if not (set(r.get("workspaces") or []) & set(f["workspaces"])):
+                continue
+        if f.get("providers"):
+            if not (set(_providers_of(r)) & set(f["providers"])):
+                continue
+        if f.get("tags"):
+            if not (set(r.get("tags") or []) & set(f["tags"])):
+                continue
+        if f.get("signed_up_within_days"):
+            d = _days_since(r.get("created_at"))
+            if d is None or d > float(f["signed_up_within_days"]):
+                continue
+        if f.get("never_logged_in") and r.get("last_login_at"):
+            continue
+        if f.get("inactive_for_days"):
+            d = presence.get(r["id"], _days_since(r.get("last_login_at")))
+            if d is None or d < float(f["inactive_for_days"]):
+                continue
+        out.append({"id": r["id"], "email": email, "name": r.get("name") or "",
+                    "plan": r.get("effective_plan"), "relationship": r.get("relationship"),
+                    "company": r.get("company") or ""})
+
+    out.sort(key=lambda r: r["email"].lower())          # deterministic order → resumable sends
+    limit = int(cap or MAX_CAMPAIGN_RECIPIENTS)
+    stats["matched"] = len(out)
+    if len(out) > limit:
+        # Never silently truncate — the operator is told, in the number they act on.
+        stats["capped_at"] = limit
+        out = out[:limit]
+    stats["recipients"] = len(out)
+    return out, stats
+
+
+# ── campaigns ────────────────────────────────────────────────────────────────
+def create_campaign(*, subject, heading, body, sender_key, sender_address, audience,
+                    recipients_total, actor=None, button_label=None, button_url=None,
+                    template_id=None):
+    cid = _uuid()
+    db.ac(
+        "INSERT INTO email_campaigns SET id=:id, subject=:subj, heading=:hd, body=:bdy, "
+        "sender_key=:sk, sender_address=:sa, btn_label=:bl, btn_url=:bu, audience_json=:aud, "
+        "template_id=:tpl, "
+        "recipients_total=:n, sent_count=0, failed_count=0, campaign_state='queued', "
+        "actor_id=:act, actor_name=:actn, created_at=:ts, seq=:seq",
+        {"id": cid, "subj": (subject or "")[:200], "hd": (heading or "")[:200],
+         "bdy": (body or "")[:20000], "sk": sender_key or "", "sa": sender_address or "",
+         "bl": (button_label or "")[:60], "bu": (button_url or "")[:500],
+         "tpl": template_id or "",
+         "aud": json.dumps(audience or {}), "n": int(recipients_total or 0),
+         "act": (actor or {}).get("id") or "", "actn": (actor or {}).get("name") or "admin",
+         "ts": _now_iso(), "seq": int(time.time() * 1_000_000)})
+    return cid
+
+
+def set_campaign_state(cid, state, **counts):
+    """`campaign_state`, not `status` — and never `before`/`after`/`ok`/`name`/`desc`: those
+    misparse as ArcadeDB SET columns and the failure looks like a syntax error, not a naming one."""
+    sets = ["campaign_state=:st"]
+    params = {"st": state, "id": cid}
+    for col, param in (("sent_count", "sc"), ("failed_count", "fc"),
+                       ("recipients_total", "rt")):
+        if col in counts and counts[col] is not None:
+            sets.append(f"{col}=:{param}")
+            params[param] = int(counts[col])
+    if state in ("sending",):
+        sets.append("started_at=:sat"); params["sat"] = _now_iso()
+    if state in ("sent", "failed", "stopped"):
+        sets.append("finished_at=:fat"); params["fat"] = _now_iso()
+    db.ac(f"UPDATE email_campaigns SET {', '.join(sets)} WHERE id=:id", params)
+
+
+def record_send(cid, user_id, email, state, error=None):
+    """One receipt per (campaign, recipient) — a later attempt REPLACES the earlier one.
+
+    DELETE-then-INSERT because ArcadeDB's UPSERT needs a unique index and this project does not add
+    one here. Replacing rather than appending keeps `campaign_outcome` a straight count instead of a
+    per-recipient reduction, and means a retried failure that finally succeeds reads as delivered.
+    """
+    db.ac("DELETE FROM email_sends WHERE campaign_id=:cid AND user_id=:uid",
+          {"cid": cid, "uid": user_id or ""})
+    db.ac("INSERT INTO email_sends SET id=:id, campaign_id=:cid, user_id=:uid, email=:em, "
+          "send_state=:st, err=:er, ts=:ts",
+          {"id": _uuid(), "cid": cid, "uid": user_id or "", "em": email or "",
+           "st": state, "er": (error or "")[:80], "ts": _now_iso()})
+
+
+def already_sent_ids(cid, *, delivered_only=False):
+    """Recipients to SKIP on a (re)run — the idempotency key.
+
+    `admin/broadcast.py` gets this free from the inbox's dedup_key; email has no equivalent, so a
+    crash (or the dev server reloading mid-fan-out) would otherwise re-mail everyone already
+    delivered on the next run.
+
+    Two modes, and the difference is the whole point of a resume:
+      * default — skip anyone ATTEMPTED. Correct for an automatic re-entry: a permanent rejection
+        must not be hammered.
+      * delivered_only — skip only those actually DELIVERED, so an operator who fixed the transport
+        and pressed Resume genuinely retries the failures. Never re-mails a success.
+    """
+    sql = "SELECT user_id FROM email_sends WHERE campaign_id=:c"
+    if delivered_only:
+        sql += " AND send_state='sent'"
+    rows = db.aq(sql, {"c": cid}) or []
+    return {r.get("user_id") for r in rows if r.get("user_id")}
+
+
+def _campaign_row(r):
+    try:
+        aud = json.loads(r.get("audience_json") or "{}")
+    except Exception:
+        aud = {}
+    return {"id": r.get("id"), "subject": r.get("subject"), "heading": r.get("heading"),
+            "body": r.get("body"), "sender_key": r.get("sender_key"),
+            "sender_address": r.get("sender_address"),
+            "button_label": r.get("btn_label") or "", "button_url": r.get("btn_url") or "",
+            "template_id": r.get("template_id") or "",
+            "audience": aud, "recipients_total": int(r.get("recipients_total") or 0),
+            "sent": int(r.get("sent_count") or 0), "failed": int(r.get("failed_count") or 0),
+            "state": r.get("campaign_state") or "queued", "actor": r.get("actor_name"),
+            "created_at": r.get("created_at"), "started_at": r.get("started_at"),
+            "finished_at": r.get("finished_at")}
+
+
+def list_campaigns(*, page=1, page_size=25):
+    rows = db.aq("SELECT FROM email_campaigns ORDER BY seq DESC LIMIT 500") or []
+    items = [_campaign_row(r) for r in rows]
+    total = len(items)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 25), 200))
+    start = (page - 1) * page_size
+    return {"rows": items[start:start + page_size], "total": total, "page": page,
+            "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size),
+            "has_more": start + page_size < total}
+
+
+RECEIPTS_PAGE = 2000
+
+
+def campaign_outcome(cid):
+    """(attempted, delivered, failed) from the RECEIPTS — the ground truth, not the counters.
+
+    The counters on the campaign row are written every 25 recipients and at the end, so a process
+    that dies mid-send leaves them stale. Anything that decides whether a campaign is finished must
+    read the receipts.
+    """
+    rows = db.aq("SELECT send_state FROM email_sends WHERE campaign_id=:c", {"c": cid}) or []
+    delivered = sum(1 for r in rows if r.get("send_state") == "sent")
+    return len(rows), delivered, len(rows) - delivered
+
+
+def campaign_detail(cid):
+    rows = db.aq("SELECT FROM email_campaigns WHERE id=:c LIMIT 1", {"c": cid}) or []
+    if not rows:
+        return None
+    out = _campaign_row(rows[0])
+    sends = db.aq("SELECT FROM email_sends WHERE campaign_id=:c LIMIT :n",
+                  {"c": cid, "n": RECEIPTS_PAGE}) or []
+    out["sends"] = sorted(
+        [{"email": s.get("email"), "state": s.get("send_state"),
+          "error": s.get("err") or "", "ts": s.get("ts")} for s in sends],
+        key=lambda s: s.get("ts") or "")
+    # The receipt list is bounded, and the bound has no ORDER BY — so above it the shown rows are an
+    # arbitrary subset. Report the REAL totals separately rather than letting the UI render
+    # len(sends) as if it were the count (that would read as "only 2000 were attempted").
+    attempted, delivered, failed = campaign_outcome(cid)
+    out["receipts"] = {"attempted": attempted, "delivered": delivered, "failed": failed,
+                       "shown": len(out["sends"]),
+                       "capped": attempted > len(out["sends"])}
+    return out
+
+
+def list_recipients(*, filters=None, q=None, page=1, page_size=50):
+    """The candidate table behind the recipient picker.
+
+    Returns EVERY account that matches the current filters — not just those that would be mailed —
+    each carrying `mailable` and, when it is not, `blocked`. Showing a blocked row rather than
+    hiding it is the point: an operator who cannot find someone they expected needs to see *why*
+    (opted out / no address), otherwise the picker looks broken and they go hunting in the DB.
+
+    `all_ids` is the full matching id set, so "select everything that matches" does not require the
+    browser to page through the whole platform.
+    """
+    f = dict(filters or {})
+    rows = all_user_rows()
+    presence = _last_active_map()
+    bypass = _bypass_emails()
+
+    term = (q or "").strip().lower()
+    out = []
+    for r in rows:
+        if term and term not in (r.get("email") or "").lower() \
+                and term not in (r.get("name") or "").lower() and term != r.get("id"):
+            continue
+        if f.get("statuses") and r.get("status") not in f["statuses"]:
+            continue
+        if f.get("plans") and (r.get("effective_plan") or "none") not in f["plans"]:
+            continue
+        if f.get("relationships") and r.get("relationship") not in set(f["relationships"]):
+            continue
+        if f.get("companies") and r.get("company") not in f["companies"]:
+            continue
+        if f.get("workspaces") and not (set(r.get("workspaces") or []) & set(f["workspaces"])):
+            continue
+        if f.get("providers") and not (set(_providers_of(r)) & set(f["providers"])):
+            continue
+        if f.get("tags") and not (set(r.get("tags") or []) & set(f["tags"])):
+            continue
+        if f.get("verified") in ("yes", "no") and bool(r.get("email_verified")) != (f["verified"] == "yes"):
+            continue
+        if f.get("paying") in ("paying", "free") and _is_paying(r) != (f["paying"] == "paying"):
+            continue
+        if f.get("signed_up_within_days"):
+            d = _days_since(r.get("created_at"))
+            if d is None or d > float(f["signed_up_within_days"]):
+                continue
+        if f.get("never_logged_in") and r.get("last_login_at"):
+            continue
+        if f.get("inactive_for_days"):
+            d = presence.get(r["id"], _days_since(r.get("last_login_at")))
+            if d is None or d < float(f["inactive_for_days"]):
+                continue
+
+        email = (r.get("email") or "").strip()
+        blocked = None
+        if not email or "@" not in email:
+            blocked = "no email address"
+        elif r.get("email_opt_out"):
+            blocked = "unsubscribed"
+        out.append({
+            "id": r["id"], "email": email, "name": r.get("name") or "",
+            "avatar": r.get("avatar"), "status": r.get("status"),
+            "plan": r.get("effective_plan"), "plan_source": r.get("plan_source"),
+            "relationship": r.get("relationship"), "company": r.get("company"),
+            "email_verified": bool(r.get("email_verified")),
+            "is_admin": bool(r.get("is_admin")),
+            "last_login_at": r.get("last_login_at"), "created_at": r.get("created_at"),
+            "mailable": blocked is None, "blocked": blocked,
+        })
+
+    out.sort(key=lambda x: (x["email"] or "").lower())
+    total = len(out)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 50), 200))
+    start = (page - 1) * page_size
+    return {
+        "rows": out[start:start + page_size], "total": total,
+        "mailable_total": sum(1 for x in out if x["mailable"]),
+        # Every matching MAILABLE id, so "select all matching" is one click and not a paging exercise.
+        "all_ids": [x["id"] for x in out if x["mailable"]],
+        "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+        "has_more": start + page_size < total,
+    }
+
+
+# ── saved custom HTML templates ──────────────────────────────────────────────
+def save_template(*, template_id=None, name, subject, html, actor=None):
+    """Create or update a pasted HTML template. Returns the stored row.
+
+    The HTML is scrubbed on the way IN, not on the way out: an operator should see, at save time,
+    exactly what will be sent, and a template that was cleaned once should not be re-cleaned (and
+    possibly re-reported) on every send.
+    """
+    from . import email_html
+    report = email_html.inspect(html)
+    tid = str(template_id or "").strip() or _uuid()
+    exists = db.aq("SELECT id FROM email_templates WHERE id=:i LIMIT 1", {"i": tid}) or []
+    params = {"id": tid, "nm": (name or "Untitled")[:120], "subj": (subject or "")[:200],
+              "html": report["html"][:email_html.MAX_HTML], "ts": _now_iso(),
+              "act": (actor or {}).get("id") or "", "actn": (actor or {}).get("name") or "admin"}
+    if exists:
+        db.ac("UPDATE email_templates SET tpl_name=:nm, subject=:subj, html=:html, "
+              "updated_at=:ts, actor_name=:actn WHERE id=:id", params)
+    else:
+        params["seq"] = int(time.time() * 1_000_000)
+        db.ac("INSERT INTO email_templates SET id=:id, tpl_name=:nm, subject=:subj, html=:html, "
+              "created_at=:ts, updated_at=:ts, actor_id=:act, actor_name=:actn, seq=:seq", params)
+    out = get_template(tid)
+    if out:
+        out["report"] = report
+    return out
+
+
+def _template_row(r):
+    return {"id": r.get("id"), "name": r.get("tpl_name"), "subject": r.get("subject") or "",
+            "html": r.get("html") or "", "actor": r.get("actor_name"),
+            "created_at": r.get("created_at"), "updated_at": r.get("updated_at")}
+
+
+def get_template(tid):
+    rows = db.aq("SELECT FROM email_templates WHERE id=:i LIMIT 1", {"i": tid}) or []
+    return _template_row(rows[0]) if rows else None
+
+
+def list_templates():
+    rows = db.aq("SELECT FROM email_templates ORDER BY seq DESC LIMIT 500") or []
+    out = []
+    for r in rows:
+        t = _template_row(r)
+        t["bytes"] = len((t["html"] or "").encode("utf-8"))
+        out.append(t)
+    return out
+
+
+def delete_template(tid):
+    db.ac("DELETE FROM email_templates WHERE id=:i", {"i": tid})
+    return True

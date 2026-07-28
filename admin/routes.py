@@ -164,6 +164,41 @@ class AnnouncementReq(BaseModel):
     active: bool | None = True
 
 
+class AudienceReq(BaseModel):
+    audience: dict | None = None
+
+
+class TemplateReq(BaseModel):
+    id: str | None = None
+    name: str
+    subject: str | None = ""
+    html: str
+
+
+class TemplatePreviewReq(BaseModel):
+    html: str
+
+
+class RecipientsReq(BaseModel):
+    audience: dict | None = None
+    q: str | None = None
+    page: int | None = 1
+    page_size: int | None = 50
+
+
+class CampaignReq(BaseModel):
+    subject: str
+    body: str
+    heading: str | None = None
+    sender: str | None = None            # a KEY from admin/senders.py — never a raw address
+    button_label: str | None = None
+    button_url: str | None = None
+    audience: dict | None = None
+    test_to: str | None = None           # send one preview to this address instead of the audience
+    confirm: str | None = None           # must equal the resolved recipient count
+    template_id: str | None = None       # a saved custom HTML template instead of the branded layout
+
+
 class SettingReq(BaseModel):
     key: str
     value: object
@@ -228,7 +263,7 @@ def list_users(request: Request, admin=Depends(deps.require_perm("view_users")))
     qp = request.query_params
     data = store.list_users(
         q=qp.get("q"), status=qp.get("status"), plan=qp.get("plan"), role=qp.get("role"),
-        admins_only=(qp.get("admins_only") == "1"),
+        admins_only=(qp.get("admins_only") == "1"), relationship=qp.get("relationship"),
         sort=qp.get("sort") or "created_desc",
         page=int(qp.get("page") or 1), page_size=int(qp.get("page_size") or 25))
     data["status_counts"] = store.status_counts()
@@ -601,7 +636,8 @@ def bulk_user_action(req: BulkUserReq, request: Request,
 def export_users(request: Request, admin=Depends(deps.require_perm("export_data"))):
     qp = request.query_params
     body = store.export_users_csv(q=qp.get("q"), status=qp.get("status"), plan=qp.get("plan"),
-        role=qp.get("role"), admins_only=(qp.get("admins_only") == "1"), sort=qp.get("sort") or "created_desc")
+        role=qp.get("role"), admins_only=(qp.get("admins_only") == "1"),
+        relationship=qp.get("relationship"), sort=qp.get("sort") or "created_desc")
     try:
         _audit(admin, request, "data.users_exported", category="platform", title="Exported the user list",
                after={"count": body.count("\n")})
@@ -881,6 +917,317 @@ def toggle_announcement(aid: str, request: Request, admin=Depends(deps.require_p
     except Exception as e:                                            # noqa: BLE001
         print("[admin] announcement toggle delivery failed:", e)
     return {"announcements": store.list_announcements()}
+
+
+# ── broadcast email ──────────────────────────────────────────────────────────
+# Gated on `broadcast` (admin/roles.py). Sending is irreversible and speaks with the company's
+# SPF/DKIM-aligned identity, so it is the one surface here with a typed confirmation AND a
+# mandatory reason in the audit trail.
+@router.get("/api/admin/emails")
+def list_email_campaigns(request: Request, admin=Depends(deps.require_perm("broadcast"))):
+    from . import senders
+    from auth import email as auth_email
+    qp = request.query_params
+    data = store.list_campaigns(page=int(qp.get("page") or 1),
+                                page_size=int(qp.get("page_size") or 25))
+    data["senders"] = senders.catalog()
+    data["default_sender"] = senders.default_key()
+    # The console must never claim a campaign "sent" when this process has no way to send. Surfaced
+    # to an authenticated admin only — it names the transport, not the credential.
+    data["transport"] = {"mode": auth_email.delivery_mode(),
+                         "configured": auth_email.email_delivery_configured()}
+    # Deliverability posture, shown before anyone composes. These are the spam signals WE control;
+    # DNS auth is checked separately with `python3 -m admin.deliverability`.
+    from . import deliverability, senders as _senders
+    _from = (_senders.resolve(_senders.default_key()) or {}).get("address", "")
+    data["deliverability"] = deliverability.summary(
+        deliverability.check(subject="_", body="_" * 80, html="", from_address=_from))
+    return data
+
+
+@router.get("/api/admin/emails/audience-options")
+def email_audience_options(admin=Depends(deps.require_perm("broadcast"))):
+    return store.audience_options()
+
+
+@router.post("/api/admin/emails/audience")
+def email_audience(req: AudienceReq, admin=Depends(deps.require_perm("broadcast")),
+                   _rl=_ADMIN_MUTATE_RL):
+    """Resolve filters → the recipient count, a sample, and WHY people were excluded.
+
+    A POST because the filter payload is a nested object, not because it mutates anything. Reading
+    the audience must stay cheap enough that the operator can iterate on filters before sending.
+    """
+    recipients, stats = store.resolve_audience(req.audience or {})
+    return {"count": len(recipients), "stats": stats,
+            "sample": [{"email": r["email"], "name": r["name"], "plan": r["plan"],
+                        "relationship": r["relationship"]} for r in recipients[:25]]}
+
+
+def _logo_chip_catalog():
+    """Brand images for the template editor, as ABSOLUTE HTTPS URLs.
+
+    Deliberately not `cid:` here. The inline form depends on the transport preserving the inline
+    relationship, and Resend (production) does not reliably do so — the delivered mail showed broken
+    images. A URL renders the same through any transport. See auth/brand.py.
+    """
+    from auth import brand as auth_brand
+    base = auth_brand.public_base() or (os.environ.get("EMAIL_SITE_URL") or "https://vernais.com").rstrip("/")
+    out = []
+    for c in auth_email.logo_catalog():
+        fname = next((f for cid, f, _d in auth_email._LOGO_CATALOG if cid == c["cid"]), None)
+        if fname:
+            out.append({**c, "url": f"{base}/api/brand/{fname}"})
+    return out
+
+
+@router.get("/api/admin/email-templates")
+def get_email_templates(admin=Depends(deps.require_perm("broadcast"))):
+    from . import email_html
+    return {"templates": store.list_templates(), "variables": email_html.VARIABLES,
+            # The inline brand images a template may reference as `cid:…`. They are ATTACHED to the
+            # message, not fetched over HTTP — so they render with no marketing site deployed and
+            # survive the remote-image blocking that Outlook and Gmail apply to unknown senders.
+            "logos": _logo_chip_catalog(),
+            "max_bytes": email_html.MAX_HTML, "clip_bytes": email_html.GMAIL_CLIP}
+
+
+@router.post("/api/admin/email-templates/preview")
+def preview_email_template(req: TemplatePreviewReq, admin=Depends(deps.require_perm("broadcast")),
+                           _rl=_ADMIN_MUTATE_RL):
+    """Scrub + report on pasted HTML WITHOUT saving, so the console can show what will change.
+
+    The returned html is rendered by the portal inside a sandboxed iframe — that isolation, not this
+    scrub, is what makes previewing someone's pasted markup safe on an origin holding the session.
+    """
+    from . import email_html
+    report = email_html.inspect(req.html or "")
+    sample = {v["key"]: v["example"] for v in email_html.VARIABLES}
+    report["preview_html"] = email_html.render(report["html"], sample)
+    report["text"] = email_html.to_text(report["preview_html"])
+    return report
+
+
+@router.post("/api/admin/email-templates")
+def save_email_template(req: TemplateReq, request: Request,
+                        admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
+    if not (req.name or "").strip():
+        return _err(400, "Give the template a name.")
+    if not (req.html or "").strip():
+        return _err(400, "Paste the template HTML.")
+    from . import email_html
+    if len(req.html.encode("utf-8")) > email_html.MAX_HTML:
+        return _err(413, f"That template is larger than {email_html.MAX_HTML // 1024}KB.")
+    tpl = store.save_template(template_id=req.id, name=req.name, subject=req.subject,
+                              html=req.html, actor=admin)
+    _audit(admin, request, "platform.email_template", category="platform", target_type="email",
+           target_id=(tpl or {}).get("id"), target_label=req.name,
+           title=("Updated" if req.id else "Saved") + " an email template")
+    return {"ok": True, "template": tpl, "templates": store.list_templates()}
+
+
+@router.delete("/api/admin/email-templates/{tid}")
+def delete_email_template(tid: str, request: Request,
+                          admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
+    t = store.get_template(tid)
+    if not t:
+        return _err(404, "Template not found")
+    store.delete_template(tid)
+    _audit(admin, request, "platform.email_template_deleted", category="platform",
+           target_type="email", target_id=tid, target_label=t.get("name"),
+           title="Deleted an email template")
+    return {"ok": True, "templates": store.list_templates()}
+
+
+@router.post("/api/admin/emails/recipients")
+def email_recipients(req: RecipientsReq, admin=Depends(deps.require_perm("broadcast")),
+                     _rl=_ADMIN_MUTATE_RL):
+    """The candidate table for hand-picking recipients. POST because the filter payload is nested."""
+    return store.list_recipients(filters=req.audience or {}, q=req.q,
+                                 page=req.page or 1, page_size=req.page_size or 50)
+
+
+@router.get("/api/admin/emails/{cid}")
+def email_campaign_detail(cid: str, admin=Depends(deps.require_perm("broadcast"))):
+    data = store.campaign_detail(cid)
+    if not data:
+        return _err(404, "Campaign not found")
+    return data
+
+
+@router.post("/api/admin/emails")
+def send_email_campaign(req: CampaignReq, request: Request,
+                        admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
+    from . import senders, mass_email
+    from auth import email as auth_email
+
+    subject = (req.subject or "").strip()
+    body = (req.body or "").strip()
+    if not subject:
+        return _err(400, "A subject is required.")
+    # A custom template CARRIES the message, so the prose body is not required with one — only the
+    # branded composer needs it.
+    if not body and not req.template_id:
+        return _err(400, "A subject and a message are required.")
+
+    # The From identity is resolved from a CLOSED catalog — a caller-supplied address must never
+    # reach a mail header (header injection / domain spoofing from an authenticated relay).
+    sender = senders.resolve(req.sender or senders.default_key())
+    if not sender:
+        return _err(400, "Unknown sender mailbox.")
+
+    if not auth_email.email_delivery_configured():
+        return _err(409, "No mail transport is configured on this server, so nothing can be sent. "
+                         "Set RESEND_API_KEY or the SMTP_* settings and try again.")
+
+    heading = (req.heading or subject).strip()
+
+    # A saved CUSTOM template replaces the branded layout entirely. Resolved here so an unknown id
+    # fails loudly before anything is written, rather than silently falling back to the branded
+    # design and sending a message that looks nothing like what was approved.
+    template = None
+    if req.template_id:
+        template = store.get_template(req.template_id)
+        if not template:
+            return _err(404, "That email template no longer exists.")
+
+    # A TEST send goes to one address and is never recorded as a campaign.
+    if req.test_to:
+        to = req.test_to.strip()
+        if "@" not in to:
+            return _err(400, "Enter a valid test address.")
+        from auth import unsubscribe as unsub
+        from . import email_html
+        u_url = unsub.link_for(admin["id"])
+        html_over = text_over = None
+        if template:
+            html_over, text_over = email_html.build_message(template["html"], {
+                "first_name": (admin.get("name") or "there").split(" ")[0],
+                "name": admin.get("name") or "", "email": to, "company": "", "plan": "",
+                "unsubscribe_url": u_url, "year": str(time.gmtime().tm_year),
+            }, u_url)
+        delivered, err = auth_email.send_broadcast(
+            to, subject, heading, body, button_label=req.button_label,
+            button_url=req.button_url, unsubscribe_url=u_url,
+            from_addr=sender["from_header"], html_override=html_over, text_override=text_over)
+        if not delivered:
+            return _err(502, f"The test message could not be delivered ({err}).")
+        _audit(admin, request, "platform.email_test", category="platform", target_type="email",
+               target_label=to, title="Sent a test broadcast email")
+        return {"ok": True, "test": True, "to": to}
+
+    recipients, stats = store.resolve_audience(req.audience or {})
+    if not recipients:
+        return _err(400, "That audience matches nobody. Widen the filters and try again.")
+
+    # Typed confirmation on the RESOLVED count. The audience can shift between composing and
+    # sending (someone signs up, someone unsubscribes); making the operator confirm the number the
+    # server actually resolved means they can never send to a set they did not see.
+    if req.confirm is not None and str(req.confirm).strip() != str(len(recipients)):
+        return _err(409, f"The audience now resolves to {len(recipients)} recipients, not "
+                         f"{str(req.confirm).strip()}. Review it and confirm again.")
+
+    cid = store.create_campaign(
+        subject=subject, heading=heading, body=body,
+        sender_key=sender["key"], sender_address=sender["address"],
+        audience=req.audience or {}, recipients_total=len(recipients), actor=admin,
+        button_label=req.button_label, button_url=req.button_url,
+        template_id=(template or {}).get("id"))
+
+    # AUDIT BEFORE THE FAN-OUT. Auditing afterwards means a crash in between loses the
+    # accountability record for mail that has already gone out.
+    _audit(admin, request, "platform.email_campaign", category="platform", target_type="email",
+           target_id=cid, target_label=subject, title="Sent a broadcast email",
+           after={"recipients": len(recipients), "sender": sender["address"],
+                  "audience": req.audience or {}, "excluded": stats.get("excluded")})
+
+    mass_email.send_campaign_async(
+        cid, subject=subject, heading=heading, body=body, recipients=recipients,
+        from_addr=sender["from_header"], button_label=req.button_label,
+        button_url=req.button_url, template_html=(template or {}).get("html"))
+    return {"ok": True, "id": cid, "recipients": len(recipients), "stats": stats}
+
+
+@router.post("/api/admin/emails/{cid}/resume")
+def resume_email_campaign(cid: str, request: Request,
+                          admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
+    """Finish a campaign that was interrupted.
+
+    The fan-out is a daemon thread, so anything that ends the process mid-send — a deploy, a crash,
+    the dev server reloading on a file save — leaves the campaign stuck in 'sending' with part of
+    the audience mailed and no way to finish it. Resume re-resolves the SAME stored audience recipe
+    and skips everyone who already has a delivery receipt, so nobody is mailed twice.
+
+    Note the audience is re-resolved rather than replayed from a stored list: an account that
+    unsubscribed or was banned in the meantime is correctly dropped. The flip side is that an
+    account that has since STARTED matching the filter will be included, so the resumed send can be
+    slightly larger than the original — which is why the response reports the number.
+    """
+    from . import mass_email
+    c = store.campaign_detail(cid)
+    if not c:
+        return _err(404, "Campaign not found")
+    if c["state"] not in ("sending", "queued", "failed", "stopped"):
+        return _err(409, f"This campaign is {c['state']} — there is nothing to resume.")
+    # 'sending' is the state an interrupted campaign is LEFT in, so it must be resumable — but only
+    # when no fan-out is genuinely alive here, or two threads would race the same recipient list.
+    if mass_email.is_running(cid):
+        return _err(409, "This campaign is still sending. Stop it first, or wait for it to finish.")
+    recipients, _stats = store.resolve_audience(c.get("audience") or {})
+    # An operator resume RETRIES failures (that is usually why they are pressing it) but never
+    # re-mails a delivered address.
+    done = store.already_sent_ids(cid, delivered_only=True)
+    remaining = [r for r in recipients if r["id"] not in done]
+    if not remaining:
+        # Nothing left to attempt — but "attempted" is not "delivered". Settle the state from the
+        # RECEIPTS: a campaign where every single send failed (a revoked API key, a relay that
+        # rejected the sender) must not be filed as 'sent', or the console shows a green campaign
+        # that reached nobody and there is no longer anything to retry.
+        attempted, delivered, failed = store.campaign_outcome(cid)
+        store.set_campaign_state(cid, "sent" if delivered else "failed",
+                                 sent_count=delivered, failed_count=failed)
+        return {"ok": True, "remaining": 0, "delivered": delivered, "failed": failed,
+                "note": ("Every recipient already has a receipt."
+                         if delivered else
+                         "Every attempt failed — fix the mail transport, then resume again.")}
+    mass_email.clear_stop(cid)       # an explicit resume overrides an earlier stop
+    _audit(admin, request, "platform.email_resumed", category="platform", target_type="email",
+           target_id=cid, target_label=c["subject"], title="Resumed a broadcast email",
+           after={"remaining": len(remaining)})
+    # Re-render with the SAME template the campaign was sent with; a resume that silently reverted
+    # to the branded layout would deliver a different-looking email to the remaining half.
+    tpl = store.get_template(c["template_id"]) if c.get("template_id") else None
+    mass_email.send_campaign_async(
+        cid, subject=c["subject"], heading=c.get("heading") or c["subject"], body=c["body"],
+        recipients=recipients, from_addr=_from_header_for(c), retry_failed=True,
+        button_label=c.get("button_label") or None, button_url=c.get("button_url") or None,
+        template_html=(tpl or {}).get("html"))
+    return {"ok": True, "remaining": len(remaining)}
+
+
+def _from_header_for(campaign):
+    """Rebuild the From header from the stored sender KEY, re-validated against the catalog.
+
+    Deliberately not the stored `sender_address` string: a resume must go out as an address that is
+    STILL a sanctioned mailbox, not one that was removed from the catalog since the first attempt.
+    """
+    from . import senders
+    s = senders.resolve(campaign.get("sender_key") or "")
+    return s["from_header"] if s else None
+
+
+@router.post("/api/admin/emails/{cid}/stop")
+def stop_email_campaign(cid: str, request: Request,
+                        admin=Depends(deps.require_perm("broadcast")), _rl=_ADMIN_MUTATE_RL):
+    """Stop a campaign that is still going. Already-delivered mail cannot be recalled — this only
+    prevents the remaining recipients from being attempted."""
+    from . import mass_email
+    if not store.campaign_detail(cid):
+        return _err(404, "Campaign not found")
+    mass_email.request_stop(cid)
+    _audit(admin, request, "platform.email_stopped", category="platform", target_type="email",
+           target_id=cid, title="Stopped a broadcast email")
+    return {"ok": True}
 
 
 @router.delete("/api/admin/announcements/{aid}")

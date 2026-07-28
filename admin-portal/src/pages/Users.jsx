@@ -5,7 +5,7 @@ import { fmtInt, fmtDate, timeAgo, initials } from '../lib/format.js'
 import { Select } from '../ui/Select.jsx'
 import { Modal } from '../ui/Modal.jsx'
 import { ConfirmModal } from '../ui/Confirm.jsx'
-import { StatusBadge, PlanBadge, Checkbox, Spinner, Loading, Empty, Pager } from '../ui/bits.jsx'
+import { StatusBadge, PlanBadge, Badge, Checkbox, Spinner, Loading, Empty, Pager } from '../ui/bits.jsx'
 import UserDrawer from './UserDrawer.jsx'
 
 const STATUS_OPTS = [
@@ -21,11 +21,77 @@ const SORT_OPTS = [
   { value: 'name_asc', label: 'Name A–Z' },
   { value: 'email_asc', label: 'Email A–Z' },
 ]
+// How an account reaches the product. Most people arrive through a SEAT on someone else's paid
+// workspace — they own nothing and hold no subscription of their own, which is exactly why the
+// table used to render them as "No plan / 0".
+const REL_OPTS = [
+  { value: 'all', label: 'Everyone' },
+  { value: 'owner', label: 'Workspace owners' },
+  { value: 'seat', label: 'Seats' },
+  { value: 'company_member', label: 'Company members' },
+  { value: 'registered', label: 'No workspace yet' },
+]
+
+// The Access cell: says how this person gets in, and whose workspace they sit in.
+function AccessCell({ u }) {
+  const seat = u.seat
+  if (u.relationship === 'owner' || u.relationship === 'company_owner') {
+    return (
+      <span className="stackcell">
+        <Badge tone="accent" icon={u.relationship === 'company_owner' ? 'building' : 'users'}>
+          {u.relationship === 'company_owner' ? 'Company owner' : 'Owner'}
+        </Badge>
+        <span>{fmtInt(u.workspaces_owned)} workspace{u.workspaces_owned === 1 ? '' : 's'}</span>
+      </span>
+    )
+  }
+  if (u.relationship === 'seat') {
+    return (
+      <span className="stackcell">
+        <Badge tone="ok" icon="seat">Seat</Badge>
+        <span>
+          {seat?.workspace || 'a workspace'}
+          {seat?.seat_type ? ` · ${seat.seat_type}` : ''}
+          {seat?.count > 1 ? ` +${seat.count - 1} more` : ''}
+        </span>
+      </span>
+    )
+  }
+  if (u.relationship === 'company_member') {
+    return (
+      <span className="stackcell">
+        <Badge icon="building">Company</Badge>
+        <span>{u.sponsor?.pending ? 'awaiting email verification' : (u.sponsor?.label || 'same domain')}</span>
+      </span>
+    )
+  }
+  return <span className="muted">No workspace</span>
+}
+
+// Plan cell: the plan that actually GOVERNS the account, plus who pays for it when it isn't them.
+function PlanCell({ u }) {
+  const sponsored = u.plan_source && u.plan_source !== 'own'
+  return (
+    <span className="stackcell">
+      <span className="row gap6">
+        <PlanBadge plan={u.effective_plan} />
+        {u.has_discount && <Icon name="gift" size={13} title="Has discount" />}
+        {u.has_overrides && <Icon name="gauge" size={13} title="Limit/feature overrides" />}
+      </span>
+      {sponsored && (
+        <span title={`This account holds no subscription of its own — it is covered by ${u.sponsor?.email || u.sponsor?.label}`}>
+          via {u.plan_source === 'company' ? 'company' : 'workspace owner'} · {u.sponsor?.label}
+        </span>
+      )}
+    </span>
+  )
+}
 
 export default function Users({ can, toast }) {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('all')
   const [plan, setPlan] = useState('all')
+  const [rel, setRel] = useState('all')
   const [sort, setSort] = useState('created_desc')
   const [adminsOnly, setAdminsOnly] = useState(false)
   const [page, setPage] = useState(1)
@@ -50,9 +116,9 @@ export default function Users({ can, toast }) {
 
   const fetchUsers = useCallback(() => {
     setLoading(true)
-    api.users({ q, status, plan, sort, admins_only: adminsOnly ? 1 : '', page, page_size: 25 })
+    api.users({ q, status, plan, relationship: rel, sort, admins_only: adminsOnly ? 1 : '', page, page_size: 25 })
       .then(setData).catch((e) => toast.error(e)).finally(() => setLoading(false))
-  }, [q, status, plan, sort, adminsOnly, page])
+  }, [q, status, plan, rel, sort, adminsOnly, page])
 
   useEffect(() => {
     clearTimeout(debounce.current)
@@ -60,9 +126,9 @@ export default function Users({ can, toast }) {
     return () => clearTimeout(debounce.current)
   }, [fetchUsers])
 
-  useEffect(() => { setPage(1) }, [q, status, plan, sort, adminsOnly])
+  useEffect(() => { setPage(1) }, [q, status, plan, rel, sort, adminsOnly])
   // the visible row set just changed — a stale selection would silently act on the wrong accounts
-  useEffect(() => { setSelected(new Set()) }, [q, status, plan, sort, adminsOnly, page])
+  useEffect(() => { setSelected(new Set()) }, [q, status, plan, rel, sort, adminsOnly, page])
 
   const counts = data?.status_counts || {}
   const rows = data?.rows || []
@@ -93,7 +159,7 @@ export default function Users({ can, toast }) {
   }
 
   const doExport = async () => {
-    try { await api.exportUsers({ q, status, plan, sort, admins_only: adminsOnly ? 1 : '' }) }
+    try { await api.exportUsers({ q, status, plan, relationship: rel, sort, admins_only: adminsOnly ? 1 : '' }) }
     catch (e) { toast.error(e) }
   }
 
@@ -130,6 +196,7 @@ export default function Users({ can, toast }) {
             <input className="input" placeholder="Search by name, email, or user ID…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <Select value={plan} onChange={setPlan} options={planOpts} size="sm" />
+          <Select value={rel} onChange={setRel} options={REL_OPTS} size="sm" />
           <Select value={sort} onChange={setSort} options={SORT_OPTS} size="sm" />
         </div>
 
@@ -186,7 +253,7 @@ export default function Users({ can, toast }) {
                   <th className="tcheck">
                     <Checkbox checked={allSelected} indeterminate={someSelected} onChange={toggleAll} aria-label="Select all on this page" />
                   </th>
-                  <th>User</th><th>Status</th><th>Plan</th><th>Workspaces</th>
+                  <th>User</th><th>Status</th><th>Plan</th><th>Access</th>
                   <th>Joined</th><th>Last active</th><th></th>
                 </tr>
               </thead>
@@ -208,13 +275,8 @@ export default function Users({ can, toast }) {
                       </div>
                     </td>
                     <td><StatusBadge status={u.status} /></td>
-                    <td>
-                      <span className="row gap6"><PlanBadge plan={u.plan} />
-                        {u.has_discount && <Icon name="gift" size={13} title="Has discount" />}
-                        {u.has_overrides && <Icon name="gauge" size={13} title="Limit/feature overrides" />}
-                      </span>
-                    </td>
-                    <td className="num">{fmtInt(u.workspaces_owned)}</td>
+                    <td><PlanCell u={u} /></td>
+                    <td><AccessCell u={u} /></td>
                     <td className="muted">{fmtDate(u.created_at)}</td>
                     <td className="muted">{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
                     <td className="right"><Icon name="chevRight" size={15} /></td>
