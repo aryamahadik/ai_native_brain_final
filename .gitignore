@@ -17,6 +17,10 @@ __pycache__/
 # ── Node / Next.js (frontend) ──
 node_modules/
 .next/
+# Every alternate Next output dir too. deploy.sh builds into `.next-build` and swaps it in, and a
+# timing/verification build uses its own dir — none of them were matched by `.next/`, so a plain
+# `git add -A` swept a 600MB webpack cache into a commit and GitHub's pre-receive hook rejected it.
+.next-*/
 out/
 dist/
 build/

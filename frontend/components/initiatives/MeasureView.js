@@ -216,7 +216,17 @@ function Sparkline({ values, color, format, labels, summary = null, w = 320, h =
 }
 
 function Spark({ baseline, snapshots, metric }) {
-  const pts = (snapshots || []).filter((s) => typeof s.value === 'number');
+  const raw = (snapshots || []).filter((s) => typeof s.value === 'number');
+  const bval = typeof baseline?.value === 'number' ? baseline.value
+    : (typeof baseline === 'number' ? baseline : null);
+  /* A LOCKED metric always has a known value — its baseline — so an empty box saying "no readings
+     yet" directly above a printed `baseline -> latest` pair reads as a bug, which is exactly what
+     it looked like. With nothing measured since the lock, the honest picture is a FLAT line at the
+     baseline: nothing has changed. Two points at the same value so the line actually draws; they
+     are the same number, so this asserts no movement that did not happen. */
+  const pts = raw.length ? raw
+    : (bval === null ? [] : [{ value: bval, at: baseline?.at, _baselineOnly: true },
+                             { value: bval, at: baseline?.at, _baselineOnly: true }]);
   if (!pts.length) return <div className="faint" style={{ ...xs, padding: '20px 0' }}>No readings yet — take one to start the growth line.</div>;
   const pct = metric?.type === 'rate' || metric?.type === 'percentage';
   const values = pts.map((p) => p.value);

@@ -6203,6 +6203,45 @@ def _prev_reading_value(slot):
     return b if isinstance(b, (int, float)) else None
 
 
+# A rate needs a POPULATION to be a rate. Below this many observations in the window the number is
+# noise: a window that happens to catch one failed checkout and no successes computes 100%, and the
+# growth line then reports a 27.9-point REGRESSION caused entirely by the sample size. Measured on
+# the real corpus — a 14-day current window caught 1 of 400 posthog rows and 5 of 400 amplitude rows,
+# which is exactly what produced "100%, regressing" next to "0%, improving" on sibling metrics.
+# Below the floor the reading HOLDS the previous value (a flat line) and records what it actually saw.
+MEASURE_MIN_SAMPLE = int(os.environ.get("MEASURE_MIN_SAMPLE", "20"))
+
+
+def _hold_flat(metric, window, source, baseline_val, prev_val, status, detail, observed=None):
+    """A reading that could not be measured must still LAND, as a flat point at the last known value.
+
+    Dropping it is what produced "No readings yet - take one to start the growth line" on two cards
+    while the header said 8 readings and those same cards printed a baseline -> latest pair. Silence
+    also reads as a gap in the chart, when the truth is simply that nothing new happened — for a
+    failure rate that is the BEST case, and it must never render as a regression."""
+    from datetime import datetime, timezone
+    nowi = datetime.now(timezone.utc).isoformat()
+    hold = prev_val if isinstance(prev_val, (int, float)) else (
+        baseline_val if isinstance(baseline_val, (int, float)) else None)
+    snap = {
+        "at": nowi,
+        "hour_bucket": initiatives.store.snapshot_bucket(nowi, 0),
+        "value": hold, "value_display": _measure_value_display(metric.get("type"), hold),
+        "numerator": None, "denominator": None, "window": window, "source": source,
+        "status": status, "status_detail": detail, "measured": False,
+        "trend": "flat", "delta_from_prev": 0,
+    }
+    if observed is not None:
+        snap["observed"] = observed          # what the window DID contain, kept for the receipt
+    if isinstance(hold, (int, float)) and isinstance(baseline_val, (int, float)):
+        snap["delta_from_baseline"] = round(hold - baseline_val, 4)
+        snap["trend_vs_baseline"] = "flat" if hold == baseline_val else (
+            "improving" if ((hold - baseline_val < 0)
+                            == (str(metric.get("direction") or "").strip().lower() == "lower_better"))
+            else "worsening")
+    return snap
+
+
 def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_sec=0, prev_val=None):
     """Build one growth-series snapshot from a recompute result (shared by internal + external slots).
 
@@ -6231,6 +6270,21 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_
     }
     val = snap["value"]
     lower_better = str(metric.get("direction") or "").strip().lower() == "lower_better"
+    # SAMPLE FLOOR. A rate over a handful of events is not a measurement of anything. Publishing it
+    # moves the growth line by tens of points on pure sampling noise, which is how "no new data"
+    # became "+27.9% regressing". Below the floor, hold the last value flat and keep what was seen.
+    if metric.get("type") in ("rate", "percentage", "ratio") and isinstance(val, (int, float)):
+        _sample = snap.get("denominator")
+        if _sample is None:
+            _sample = snap.get("numerator")
+        if isinstance(_sample, int) and _sample < MEASURE_MIN_SAMPLE:
+            return _hold_flat(
+                metric, window, source, baseline_val, prev_val, "insufficient_data",
+                f"only {_sample} observation{'s' if _sample != 1 else ''} in this window "
+                f"(need {MEASURE_MIN_SAMPLE}) — holding the last reading rather than reporting "
+                f"a rate this small a sample cannot support",
+                observed={"value": val, "value_display": snap.get("value_display"),
+                          "numerator": snap.get("numerator"), "denominator": snap.get("denominator")})
     if isinstance(val, (int, float)) and isinstance(baseline_val, (int, float)):
         snap["delta_from_baseline"] = round(val - baseline_val, 4)
     # MOVEMENT SINCE THE PREVIOUS READING — the honest three-way answer.
@@ -6390,10 +6444,30 @@ def _take_measure_reading(iid, kg_db, req):
         by_id = {r.get("id"): r for r in (parsed.get("results") or []) if isinstance(r, dict)}
         for b in batch:
             r = by_id.get(b["id"])
+            _slot = next(x for x in internal if x["slot_id"] == b["id"])
             if not r or not r.get("ok"):
+                # AN EMPTY WINDOW IS NOT A BROKEN METRIC. When the reading is scoped to a rolling
+                # "current" window, rows_scanned == 0 means "nothing new happened in the last N
+                # days" — for a failure rate that is the best possible news, and it must land as a
+                # FLAT point rather than being dropped. Dropping it is what left two cards saying
+                # "No readings yet" while the header counted 8. A vocabulary mismatch, by contrast,
+                # IS broken (the metric measures something the graph no longer contains) and stays
+                # an error so it gets re-derived instead of quietly reading as flat forever.
+                if (r or {}).get("empty_scope") and b["_source"] == "current":
+                    _b = (_slot.get("baseline") or {}).get("value")
+                    snap = _hold_flat(b["metric"], b["window"], b["_source"], _b,
+                                      _prev_reading_value(_slot), "no_new_data",
+                                      "no new records landed in this window — the line holds at "
+                                      "its last reading")
+                    try:
+                        initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
+                        readings.append({"slot_id": b["id"], **snap})
+                    except Exception as _e:                                   # noqa: BLE001
+                        errors.append({"slot_id": b["id"], "error": str(_e)[:200]})
+                    continue
                 errors.append({"slot_id": b["id"], "error": (r or {}).get("error") or "recompute failed"})
                 continue
-            s = next(x for x in internal if x["slot_id"] == b["id"])
+            s = _slot
             base = (s.get("baseline") or {}).get("value")
             snap = _build_reading_snapshot(b["metric"], r, b["window"], b["_source"], base,
                                            interval_sec=_ivl_sec, prev_val=_prev_reading_value(s))
