@@ -60,9 +60,16 @@ def public_base():
     return None
 
 
+# Prefer the STATIC path. `vernais_website/public/assets/brand/` is copied into `dist/` by the Vite
+# build and served directly by Caddy — so the image needs no backend, is cached at the edge, and
+# survives a backend restart mid-campaign. `/api/brand/` below is a redundant backstop for anyone
+# who deploys the API without the site.
+STATIC_PATH = "/assets/brand"
+
+
 def logo_url(filename):
     base = public_base()
-    return f"{base}/api/brand/{filename}" if base else None
+    return f"{base}{STATIC_PATH}/{filename}" if base else None
 
 
 def logo_src(cid_name, filename):
