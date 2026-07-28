@@ -155,6 +155,39 @@ check("V …and suppresses the delta on an unmeasured reading",
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+section("R  a caller-supplied window is request input reaching a query filter")
+
+V = server._validate_custom_window
+for _bad, _label in [(None, "None"), ("notalist", "a bare string"), ([], "empty"), (["a"], "one bound"),
+                     (["garbage", "2026-07-01"], "an unparsable lower bound"),
+                     (["2026-07-01", "garbage"], "an unparsable upper bound"),
+                     (["2026-07-20", "2026-07-01"], "a reversed window"),
+                     (["2026-07-01", "2026-07-01"], "a zero-width window"),
+                     (["'; DROP TABLE x --", "2026-07-01"], "an injection-shaped bound"),
+                     (["2020-01-01", "2020-02-01"], "a window entirely outside the horizon")]:
+    _w, _why = V(_bad)
+    check(f"R rejects {_label}", _w is None and bool(_why), f"-> {_why}")
+_w, _why = V(["2000-01-01T00:00:00Z", "2026-07-20T00:00:00Z"])
+check("R rejects an absurd span rather than silently clamping it", _w is None, f"-> {_why}")
+_w, _why = V(["2026-01-01T00:00:00Z", "2026-07-20T00:00:00Z"])
+check("R clamps a within-cap window to the age horizon",
+      bool(_w) and _w[0][:7] >= "2026-03", f"-> {_w and _w[0][:10]}")
+_w, _why = V(["2026-07-05T00:00:00Z", "2026-07-19T00:00:00Z"])
+check("R accepts a sane window unchanged", bool(_w) and _why is None)
+check("R accepts bare dates", bool(V(["2026-07-05", "2026-07-19"])[0]))
+check("R a bad window is answered, never raised into a 500",
+      'return {"ok": False, "error": _why}' in (REPO / "server.py").read_text(encoding="utf-8"),
+      "(a 500 ships without CORS headers and reaches the browser as an opaque 'Failed to fetch')")
+
+check("R the reading span comes from the BASELINE window, so the windows are equal-length",
+      server._baseline_span_days({"window": {"after": ["2026-06-01T00:00:00Z", "2026-06-08T00:00:00Z"]}}) == 7.0)
+check("R …falling back to the config snapshot when the baseline has no window",
+      server._baseline_span_days({"config_snapshot": {"MEASURE_WINDOW_SPAN_D": 21}}) == 21.0)
+check("R …and ignoring an unbounded baseline window",
+      server._baseline_span_days({"window": {"after": ["2020-01-01", "2026-01-01"]}}) == 14.0)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 section("W  the window is anchored to the data, not to the clock")
 
 check("W the reading window is resolved against the data",

@@ -6046,17 +6046,78 @@ class MeasureReadingReq(BaseModel):
     metric: str | None = None      # slot_id to recompute; None → ALL locked slots ("update baseline")
 
 
-def _measure_reading_window(metric, req):
-    """Resolve the window for a reading → (window_list_or_None, source_label)."""
+def _baseline_span_days(metric, default=14.0):
+    """How long the BASELINE window was, in days.
+
+    A delta is only a delta between comparable windows. The baseline was computed over the
+    investigation's own window while readings used a global 14-day knob, so every
+    `delta_from_baseline` carried a scope artefact — a longer window sees more events, which moves a
+    rate on its own. Equal-length windows is the standard rule ("compare equal-length, equal-shape
+    windows"); deriving the reading span FROM the baseline is the cheapest way to honour it without
+    recomputing a locked baseline, which must never change."""
+    from datetime import datetime
+    w = (metric.get("window") or {}).get("after")
+    if isinstance(w, list) and len(w) == 2 and w[0] and w[1]:
+        try:
+            a = datetime.fromisoformat(str(w[0]).replace("Z", "+00:00"))
+            b = datetime.fromisoformat(str(w[1]).replace("Z", "+00:00"))
+            d = (b - a).total_seconds() / 86400.0
+            if 0.5 <= d <= 400:                    # ignore a nonsense or unbounded baseline window
+                return round(d, 3)
+        except Exception:                                                 # noqa: BLE001
+            pass
+    return float((metric.get("config_snapshot") or {}).get("MEASURE_WINDOW_SPAN_D") or default)
+
+
+def _validate_custom_window(raw):
+    """Parse and BOUND a caller-supplied window → [lo, hi] or None (reason is raised to the caller).
+
+    This is request input reaching a query filter, and it was passed through as `str(x)` with no
+    checks at all. An unparsable bound does not fail loudly — `evidence_tools` turns it into None,
+    the time filter silently stops applying, and the reading scans the ENTIRE corpus (2024 events
+    included) while still being recorded as a windowed reading. So: both bounds must parse, the
+    order must be right, the span is capped, and it can never reach past the age horizon that the
+    'no 1-2 year old data' rule exists to enforce."""
     from datetime import datetime, timedelta, timezone
-    if isinstance(req.window, list) and len(req.window) == 2 and req.window[0] and req.window[1]:
-        return [str(req.window[0]), str(req.window[1])], "custom"
+    if not (isinstance(raw, list) and len(raw) == 2 and raw[0] and raw[1]):
+        return None, "a window must be [from, to]"
+    def _p(v):
+        try:
+            d = datetime.fromisoformat(str(v).strip().replace("Z", "+00:00"))
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except Exception:                                                 # noqa: BLE001
+            return None
+    lo, hi = _p(raw[0]), _p(raw[1])
+    if lo is None or hi is None:
+        return None, "both window bounds must be ISO-8601 timestamps"
+    if lo >= hi:
+        return None, "the window must start before it ends"
+    max_span = float(os.environ.get("MEASURE_MAX_SPAN_D", "400"))
+    if (hi - lo).total_seconds() / 86400.0 > max_span:
+        return None, f"a window may not span more than {int(max_span)} days"
+    floor = datetime.now(timezone.utc) - timedelta(days=float(os.environ.get("MEASURE_MAX_AGE_D", "120")))
+    if lo < floor:
+        lo = floor
+        if lo >= hi:
+            return None, ("that window is entirely outside the measurement horizon "
+                          f"({int(float(os.environ.get('MEASURE_MAX_AGE_D', '120')))} days)")
+    return [lo.isoformat(), hi.isoformat()], None
+
+
+def _measure_reading_window(metric, req):
+    """Resolve the window for a reading → (window_list_or_dict_or_None, source_label)."""
+    from datetime import datetime, timedelta, timezone
+    if req.window is not None:
+        win, why = _validate_custom_window(req.window)
+        if win is None:
+            raise ValueError(why)
+        return win, "custom"
     if req.current:
         # NOT absolute bounds off the wall clock. The window is an INTENT resolved against the data
         # itself (brain/read/measure_recompute.resolve_window), because only that process can see
         # where the corpus ends. Anchoring to now() over a corpus whose newest event was ten days
         # old is what made a window catch a single event and publish it as a 27.9-point regression.
-        span = float(((metric.get("config_snapshot") or {}).get("MEASURE_WINDOW_SPAN_D")) or 14)
+        span = _baseline_span_days(metric)      # equal-length windows, or the delta is an artefact
         return {"mode": "current", "span_days": span,
                 # the owner's rule: a current reading may never reach into 1-2 year old events
                 "max_age_days": float(os.environ.get("MEASURE_MAX_AGE_D", "120")),
@@ -6550,6 +6611,10 @@ def _take_measure_reading(iid, kg_db, req):
         if not slots:
             return {"ok": False, "error": f"no slot {req.metric}"}
 
+    if req.window is not None:                 # validate ONCE, before spawning anything
+        _w, _why = _validate_custom_window(req.window)
+        if _w is None:
+            return {"ok": False, "error": _why}
     internal, external = [], []
     for s in slots:
         m = s.get("metric") or {}
@@ -6561,7 +6626,10 @@ def _take_measure_reading(iid, kg_db, req):
     if internal:
         batch = []
         for s in internal:
-            window, source = _measure_reading_window(s["metric"], req)
+            try:
+                window, source = _measure_reading_window(s["metric"], req)
+            except ValueError as _we:
+                return {"ok": False, "error": str(_we)}
             # a dict is a window SPEC (resolved against the data downstream); a list is absolute
             spec = window if isinstance(window, dict) else None
             batch.append({"id": s["slot_id"], "metric": s["metric"],
@@ -6660,7 +6728,10 @@ def _take_measure_reading(iid, kg_db, req):
     # ── external slot: in-process (the server owns the scrape corpus) ──
     for s in external:
         m = s["metric"]
-        window, source = _measure_reading_window(m, req)
+        try:
+            window, source = _measure_reading_window(m, req)
+        except ValueError as _we:
+            return {"ok": False, "error": str(_we)}
         res = _external_reading(m, window)
         if res.get("value") is None:                 # no owned corpus → nothing to append (baseline stays)
             errors.append({"slot_id": s["slot_id"], "error": "no external corpus"})
