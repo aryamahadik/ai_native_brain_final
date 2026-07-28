@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { useAui } from "@assistant-ui/react";
+import { useAui, useAuiState } from "@assistant-ui/react";
 import {
   GlobeIcon, LoaderIcon, PanelRightOpenIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon,
 } from "lucide-react";
@@ -147,6 +147,17 @@ export function InvestigationGateForm({
   addResult: (r: GateResult) => void;
 }) {
   const aui = useAui();
+  /* WHICH CONVERSATION THIS SCRAPE BELONGS TO. Sent on every scrape call so the server can key the
+     job (and the pending wizard) to this thread. Without it a scrape started here and one started
+     in another conversation share the server's single notion of "the" scrape — which is exactly how
+     starting one abandoned the other and made this gate re-ask a question already answered.
+     `remoteId` is the persisted thread id the backend knows; the local id is the fallback. */
+  const threadId = useAuiState(
+    (s: any) => {
+      const it = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
+      return (it?.remoteId as string) || (it?.id as string) || "";
+    },
+  );
   const openScrape = usePanel((s) => s.openScrape);
 
   const [expanded, setExpanded] = useState(false); // YES chosen → show scrape config
@@ -235,7 +246,12 @@ export function InvestigationGateForm({
       if (!alive.current) return;      // gate abandoned — stop polling, dispatch nothing
       let st: Record<string, unknown> = {};
       try {
-        st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
+        // Poll OUR run. Without the id this asked for "the" scrape and got whichever started last,
+        // which is what made a second conversation's scrape look like this one being replaced.
+        const qs = new URLSearchParams();
+        if (sid) qs.set("scrape_id", sid);
+        if (threadId) qs.set("thread_id", threadId);
+        st = await fetch(`${API_BASE}/api/webscrape/status?${qs.toString()}`).then((r) => r.json());
       } catch {
         continue; // ride over a blip
       }
@@ -298,7 +314,9 @@ export function InvestigationGateForm({
      fires after the user has explicitly chosen "yes". */
   const adoptRunning = async (): Promise<boolean> => {
     try {
-      const st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
+      const st = await fetch(
+        `${API_BASE}/api/webscrape/status?thread_id=${encodeURIComponent(threadId)}`,
+      ).then((r) => r.json());
       if (String(st?.status || "") !== "running") return false;
       const id = (st?.scrape_id as string) || null;
       setSid(id);
@@ -320,7 +338,7 @@ export function InvestigationGateForm({
     try {
       const s = await fetch(`${API_BASE}/api/webscrape/search`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q, intensity: depth, keywords: [], max_pages: pages }),
+        body: JSON.stringify({ query: q, intensity: depth, keywords: [], max_pages: pages, thread_id: threadId }),
       }).then((r) => r.json());
       const seeds: string[] = s?.public_urls ?? [];
       if ((!s?.ok && !s?.cached) || seeds.length === 0) {
@@ -333,7 +351,7 @@ export function InvestigationGateForm({
       }
       const started = await fetch(`${API_BASE}/api/webscrape/start`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds }),
+        body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds, thread_id: threadId }),
       }).then((r) => r.json());
       if (!started?.ok) {
         // A scrape is ALREADY RUNNING (the common case after a reload) → wait for that one rather

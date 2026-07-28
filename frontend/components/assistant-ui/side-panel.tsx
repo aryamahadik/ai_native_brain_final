@@ -74,7 +74,14 @@ function StatusPill({ status }: { status?: string }) {
 }
 
 function ScrapeBody() {
-  const { query, seeds } = usePanel();
+  // The panel is opened FOR a specific scrape (panel-store carries its id), so it must poll THAT
+  // one. Polling the bare endpoint returned whichever run started most recently — so opening the
+  // panel for one conversation's scrape could show another's progress, and its Stop would have
+  // stopped the wrong job.
+  const { query, seeds, scrapeId } = usePanel();
+  // '' when the panel was opened without an id (a reload, or the Sources page) — the server
+  // then falls back to the newest run, which is the behaviour that surface has always had.
+  const idQS = scrapeId ? `?scrape_id=${encodeURIComponent(scrapeId)}` : "";
   const [status, setStatus] = useState<ScrapeStatus | null>(null);
   const [result, setResult] = useState<ScrapeResult | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -98,8 +105,8 @@ function ScrapeBody() {
       }
       try {
         const [st, rs] = await Promise.all([
-          fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json()),
-          fetch(`${API_BASE}/api/webscrape/result`).then((r) => r.json()),
+          fetch(`${API_BASE}/api/webscrape/status${idQS}`).then((r) => r.json()),
+          fetch(`${API_BASE}/api/webscrape/result${idQS}`).then((r) => r.json()),
         ]);
         if (!alive) return;
         setStatus(st);
@@ -132,7 +139,10 @@ function ScrapeBody() {
       alive = false;
       clearTimeout(timer);
     };
-  }, []);
+    // Keyed on the scrape being watched: re-opening the panel for a DIFFERENT run has to re-arm the
+    // poll, or it keeps asking about the first one forever (the deps were [] when there could only
+    // ever be one scrape). The idle-retry reasoning above is unchanged.
+  }, [idQS]);
 
   const logs = status?.logs ?? [];
   useEffect(() => {
@@ -163,7 +173,7 @@ function ScrapeBody() {
   const stop = async () => {
     setStopping(true);
     try {
-      const r = await fetch(`${API_BASE}/api/webscrape/stop`, { method: "POST" }).then((x) =>
+      const r = await fetch(`${API_BASE}/api/webscrape/stop${idQS}`, { method: "POST" }).then((x) =>
         x.json(),
       );
       // The backend sets status:"stopped" BEFORE returning, so the next poll is

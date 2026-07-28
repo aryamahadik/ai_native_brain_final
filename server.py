@@ -17509,7 +17509,12 @@ def chat_complete(req: CompleteReq):
             # start. Clean and linear, exactly the flow the user asked for.
             _last_user_msg = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
             _scrape_handled = False
-            if _WEBSCRAPE.get("status") != "running":
+            # PER THREAD, not per process. This gated the whole wizard on "no scrape running
+            # ANYWHERE", so while one conversation was scraping, every other conversation was
+            # silently locked out of even reaching the config step — the second, quieter half of
+            # "starting a scrape in one chat breaks the other".
+            _my_scrape = _scrape_for_thread(req.thread_id)
+            if not (_my_scrape and _my_scrape.get("status") == "running"):
                 _phase = _scrape_get_phase(req.thread_id)
                 # FRESH SCRAPE REQUEST is decided by the LLM ROUTER, not a keyword regex: the router emits
                 # intent='scrape' (or the "AI Web scraping" toggle sets force_scrape) and hands over a CLEAN,
@@ -20290,7 +20295,131 @@ _WEBSCRAPE = {"id": None, "status": "idle", "query": "", "output": None, "error"
               "kg_sync": {}, "kg_task": None}
 
 
-def _scrape_owned_by_caller(request=None) -> bool:
+# ── CONCURRENT SCRAPES ────────────────────────────────────────────────────────────────────────
+# A scrape belongs to the CHAT THREAD that started it, and several can run at once.
+#
+# It used to be one process-global slot (`_WEBSCRAPE`), so starting a scrape in thread B took over
+# the one slot: thread A's job was orphaned, A's investigation gate re-asked its "also pull external
+# web data?" question, and /start refused with "a scrape is already running". Nothing about the
+# SCRAPER required that — with SCRAPE_DETACHED (the default) each run is already its own OS process
+# with its own log/stop/done files and its own Chrome. The single slot was pure bookkeeping.
+#
+# `_SCRAPES` is that bookkeeping, keyed by scrape id. `_WEBSCRAPE` is kept, and deliberately: it is
+# REBOUND to point at the SAME dict object as the newest job, so the ~120 existing reads/writes that
+# spell `_WEBSCRAPE[...]` keep operating on the newest run exactly as before. Anything that must act
+# on a SPECIFIC run (the per-run completion closures, and every endpoint that now takes a scrape_id)
+# resolves it with `_scrape_job(sid)` instead.
+_SCRAPES: "dict[str, dict]" = {}
+# The slot was mutated from async handlers, asyncio tasks AND daemon threads with no lock at all —
+# survivable while only one job existed, a real race once several do. Registry mutations take this.
+_SCRAPES_LOCK = threading.RLock()
+# Each concurrent job is a Chrome plus a Python interpreter. Bounded so a runaway UI cannot exhaust
+# the box; 0/absent = the default.
+SCRAPE_MAX_CONCURRENT = max(1, int(os.environ.get("SCRAPE_MAX_CONCURRENT", "3")))
+
+
+# PENDING SEARCH, PER THREAD. A search happens BEFORE a scrape id exists, so it cannot live in the
+# job registry — and it used to live in the one global slot, which is why thread B running a search
+# destroyed thread A's un-started wizard (A's candidate URLs, its paid list and the settings it was
+# about to start with). Keyed by thread so two conversations can be mid-wizard at once. Bounded and
+# TTL'd: this is short-lived state between "search" and "start", never a cache.
+_SCRAPE_PENDING: "dict[str, dict]" = {}
+_SCRAPE_PENDING_TTL = 3600
+
+
+def _scrape_pending_key(request=None, thread_id=None):
+    """The thread this wizard belongs to. Falls back to the workspace so a browser caller with no
+    thread (the Sources page) still gets a stable slot of its own rather than sharing one."""
+    tid = (thread_id or "").strip() or (_AGENT_TURN.get("thread_id") or "")
+    return str(tid) or f"ws:{_scrape_owner_ws(request)}"
+
+
+def _scrape_pending_get(request=None, thread_id=None):
+    k = _scrape_pending_key(request, thread_id)
+    with _SCRAPES_LOCK:
+        rec = _SCRAPE_PENDING.get(k)
+        if rec and time.time() - (rec.get("ts") or 0) > _SCRAPE_PENDING_TTL:
+            _SCRAPE_PENDING.pop(k, None)
+            rec = None
+        return rec or {}
+
+
+def _scrape_pending_set(request=None, thread_id=None, **fields):
+    k = _scrape_pending_key(request, thread_id)
+    with _SCRAPES_LOCK:
+        if len(_SCRAPE_PENDING) > 64:
+            _SCRAPE_PENDING.clear()
+        rec = _SCRAPE_PENDING.setdefault(k, {})
+        rec.update(fields)
+        rec["ts"] = time.time()
+        return rec
+
+
+def _scrape_pending_clear(request=None, thread_id=None):
+    with _SCRAPES_LOCK:
+        _SCRAPE_PENDING.pop(_scrape_pending_key(request, thread_id), None)
+
+
+def _scrape_job(sid):
+    """The job dict for `sid`, or None. The ONLY way to address a specific run."""
+    if not sid:
+        return None
+    with _SCRAPES_LOCK:
+        return _SCRAPES.get(str(sid))
+
+
+def _scrape_register(sid, job):
+    """Add a job and make it the one the legacy `_WEBSCRAPE` name refers to.
+
+    Rebinding to the SAME object (not a copy) is what keeps the existing `_WEBSCRAPE[...]` sites
+    correct: a write through either name lands on the one dict.
+    """
+    global _WEBSCRAPE
+    with _SCRAPES_LOCK:
+        _SCRAPES[str(sid)] = job
+        _WEBSCRAPE = job
+        # Bound the registry: drop the oldest FINISHED jobs, never a live one.
+        if len(_SCRAPES) > 24:
+            for k, v in sorted(_SCRAPES.items(), key=lambda kv: str(kv[1].get("id") or "")):
+                if len(_SCRAPES) <= 24:
+                    break
+                if v is not job and str(v.get("status")) != "running":
+                    _SCRAPES.pop(k, None)
+    return job
+
+
+def _scrape_live():
+    """Every job currently running."""
+    with _SCRAPES_LOCK:
+        return [j for j in _SCRAPES.values() if str(j.get("status")) == "running"]
+
+
+def _scrape_for_thread(tid):
+    """The newest job started by this chat thread (running preferred). None when it has none."""
+    if not tid:
+        return None
+    tid = str(tid)
+    with _SCRAPES_LOCK:
+        mine = [j for j in _SCRAPES.values() if str(j.get("thread_id") or "") == tid]
+    if not mine:
+        return None
+    mine.sort(key=lambda j: (str(j.get("status")) == "running", str(j.get("id") or "")))
+    return mine[-1]
+
+
+def _scrape_resolve(request=None, scrape_id=None, thread_id=None):
+    """Which job THIS caller means: an explicit id, else their thread's, else the newest.
+
+    The fallback keeps every existing caller working — the Sources page and the older frontend send
+    neither id, and for them "the scrape" has always meant the current one.
+    """
+    return (_scrape_job(scrape_id)
+            or _scrape_for_thread(thread_id)
+            or _scrape_for_thread(_AGENT_TURN.get("thread_id"))
+            or _WEBSCRAPE)
+
+
+def _scrape_owned_by_caller(request=None, job=None) -> bool:
     """SEC-006 / V5: True iff the current request may see/control the in-flight scrape. The scrape state is a
     process global; a request from a DIFFERENT workspace than the one that started it must not read it.
     Resolve the caller's workspace the SAME way the owner is stamped — _scrape_owner_ws (contextvar → the
@@ -20299,7 +20428,7 @@ def _scrape_owned_by_caller(request=None) -> bool:
     self-call, letting workspace B's agent read/control workspace A's scrape. Now FAIL CLOSED when an owner
     exists but the caller's workspace can't be determined or differs; only the genuinely-unscoped single-user
     case (both None) stays open."""
-    owner = _WEBSCRAPE.get("workspace")
+    owner = (job if isinstance(job, dict) else _WEBSCRAPE).get("workspace")
     cur = _scrape_owner_ws(request)
     if not owner:
         # a SCOPED caller must NOT see an unscoped/leftover scrape (both None = single-user → open).
@@ -20569,7 +20698,7 @@ def _read_scrape_kg_worker(sync):
         sync["updated_at"] = now_iso()
 
 
-def _webscrape_kg_tick(final=False, explicit=False):
+def _webscrape_kg_tick(final=False, explicit=False, job=None):
     """Queue one serial, idempotent incremental KG pass for newly scraped items.
 
     The scraper rewrites its JSON output after every fetched page.  This coordinator observes that
@@ -20644,7 +20773,7 @@ def _webscrape_kg_tick(final=False, explicit=False):
     return _scrape_kg_public_status()
 
 
-def _webscrape_kg_cancel():
+def _webscrape_kg_cancel(job=None):
     """STOP MEANS STOP — including the KG-ingest worker the scrape spawned.
 
     Pressing Stop used to call `_webscrape_kg_tick(final=True)`, which SCHEDULES one more full
@@ -20655,7 +20784,9 @@ def _webscrape_kg_cancel():
     `POST /api/webscrape/ingest` finishes the join on demand.
     """
     import signal as _signal
-    sync = _WEBSCRAPE.get("kg_sync") or {}
+    # `job` addresses ONE run — stopping one conversation's scrape must not kill another's ingest.
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    sync = job.get("kg_sync") or {}
     pid = sync.get("pid")
     if pid:
         try:
@@ -20664,17 +20795,27 @@ def _webscrape_kg_cancel():
             pass
     sync.update({"pid": None, "queued": False, "final_requested": False, "cancelled": True,
                  "status": "stopped", "phase": "stopped", "updated_at": now_iso()})
-    _WEBSCRAPE["kg_sync"] = sync
+    job["kg_sync"] = sync
     return _scrape_kg_public_status()
 
 
 async def _webscrape_kg_watch(scrape_id):
-    """Live bridge for both in-process and detached scrapers; exits after the final KG receipt."""
+    """Live bridge for both in-process and detached scrapers; exits after the final KG receipt.
+
+    Reads ITS OWN job, never the newest. It used to loop `while _WEBSCRAPE.get("id") == scrape_id`,
+    which was fine when there was one slot — but once a second scrape can start, that condition goes
+    false the moment it does, this watcher returns, and the FIRST scrape's pages are never ingested
+    into the knowledge graph. The bug would have been invisible: the scrape completes, the files are
+    all there, and the data simply never arrives.
+    """
     try:
-        while _WEBSCRAPE.get("id") == scrape_id:
-            final = _WEBSCRAPE.get("status") != "running"
-            _webscrape_kg_tick(final=final)
-            sync = _WEBSCRAPE.get("kg_sync") or {}
+        while True:
+            job = _scrape_job(scrape_id)
+            if job is None:
+                return
+            final = job.get("status") != "running"
+            _webscrape_kg_tick(final=final, job=job)
+            sync = job.get("kg_sync") or {}
             if final and not sync.get("pid") and sync.get("status") in ("complete", "error", "idle"):
                 return
             await asyncio.sleep(SCRAPE_KG_POLL_SEC)
@@ -20684,27 +20825,30 @@ async def _webscrape_kg_watch(scrape_id):
         print("scrape→KG live watcher failed:", e)
 
 
-def _webscrape_register_storage():
+def _webscrape_register_storage(job=None):
     """Index a COMPLETED scrape as ONE Storage item (Web scrapes folder). Idempotent per scrape id (the
-    register() dedup by (source, source_id) + a guard flag). Metadata only; best-effort."""
+    register() dedup by (source, source_id) + a guard flag). Metadata only; best-effort.
+
+    `job` addresses ONE run; omitted it means the newest, which is what every existing caller meant."""
+    job = job if isinstance(job, dict) else _WEBSCRAPE
     try:
-        if _WEBSCRAPE.get("status") != "done":
+        if job.get("status") != "done":
             return
-        sid = _WEBSCRAPE.get("id") or ""
-        if not sid or _WEBSCRAPE.get("storage_done_id") == sid:
+        sid = job.get("id") or ""
+        if not sid or job.get("storage_done_id") == sid:
             return
         items = _webscrape_items()
         if not items:
             return
         sz = sum(len((it.get("text") or "").encode("utf-8")) + len((it.get("title") or "").encode("utf-8")) for it in items)
-        qy = (_WEBSCRAPE.get("query") or "scrape").strip()
+        qy = (job.get("query") or "scrape").strip()
         import storage as _storage
         _storage.register(
             f"Web scrape · {qy}.dataset", source="scrape", source_id=sid,
             size_bytes=sz, mime="application/json", content_ref=f"scrape:{sid}",
             preview=(f"{len(items)} sources scraped for “{qy}”. " + (items[0].get("title") or ""))[:600],
             meta={"scrape_id": sid, "query": qy, "item_count": len(items)})
-        _WEBSCRAPE["storage_done_id"] = sid
+        job["storage_done_id"] = sid
         # The live coordinator may already have mapped early pages.  Its idempotent final tick
         # only queues work that arrived after the most recent worker started.
         _webscrape_kg_tick(final=True)
@@ -21171,6 +21315,7 @@ class WebScrapeSearchReq(BaseModel):
     intensity: str = "low"
     keywords: list[str] = []
     max_pages: int | str = 5    # the agent passes the already-gathered pages setting so it's remembered for start
+    thread_id: str | None = None   # the conversation whose pending search this is
 
 
 class WebScrapeReq(BaseModel):
@@ -21181,6 +21326,9 @@ class WebScrapeReq(BaseModel):
     public_urls: list[str] = []      # preset URLs from /search (skip re-searching); empty = the scraper searches itself
     include_paid: bool = False       # also include the API-gated "paid source" URLs (default: skip them)
     agent_confirm_gate: bool = False # set by the chat agent → enforce the CONFIRM-FIRST gate (can't start in the same turn as the search)
+    # WHICH CONVERSATION owns this run. Sent by the client; NOT sniffed from _AGENT_TURN, whose
+    # process-global fallback would stamp a browser-started scrape with the last agent turn's thread.
+    thread_id: str | None = None
 
 
 def _webscrape_headless() -> bool:
@@ -21267,26 +21415,31 @@ async def webscrape_search(req: WebScrapeSearchReq, request: Request):
     # this by clearing state on a new scrape request; the assistant-ui config card calls /search directly
     # and has no phase machine, so nothing cleared it. `_scrape_same_topic` keeps the rephrase tolerance
     # this cache exists for while refusing a topic change.
-    if (_scrape_owned_by_caller(request) and _WEBSCRAPE.get("public_urls") and _WEBSCRAPE.get("status") != "running"
-            and _scrape_same_topic(q, _WEBSCRAPE.get("search_query") or "")
-            and (_WEBSCRAPE.get("query") or "").strip().lower() != (_WEBSCRAPE.get("search_query") or "").strip().lower()):
+    # THIS THREAD's wizard, not the process's. The cache condition is otherwise unchanged.
+    _pend = _scrape_pending_get(request, req.thread_id)
+    if (_scrape_owned_by_caller(request) and _pend.get("public_urls")
+            and not _pend.get("started")
+            and _scrape_same_topic(q, _pend.get("search_query") or "")):
         return {"ok": True, "query": q, "cached": True,
-                "total": len(_WEBSCRAPE["public_urls"]) + len(_WEBSCRAPE.get("paid") or []),
-                "public_count": len(_WEBSCRAPE["public_urls"]), "public_urls": _WEBSCRAPE["public_urls"],
-                "paid": _WEBSCRAPE.get("paid") or [], "paid_sources": _WEBSCRAPE.get("paid_sources") or []}
+                "total": len(_pend["public_urls"]) + len(_pend.get("paid") or []),
+                "public_count": len(_pend["public_urls"]), "public_urls": _pend["public_urls"],
+                "paid": _pend.get("paid") or [], "paid_sources": _pend.get("paid_sources") or []}
     try:
         urls = await aws.gather_urls(q, intensity=(req.intensity or "low"), keywords=list(req.keywords or []))
         cl = aws.classify_urls(urls)
-        _WEBSCRAPE.update({"search_query": q, "public_urls": cl["public"], "paid": cl["paid"],
-                           "paid_sources": cl["paid_sources"],
-                           "workspace": _scrape_owner_ws(request),   # SEC-006/F029/V2: reliable owner (contextvar → internal-token'd header → turn snapshot)
-                           # remember the intended settings so the scrape can be started deterministically
-                           # even if the model later narrates "starting" without emitting the start tool call.
-                           "pending": {"intensity": req.intensity or "low",
-                                       "match_keywords": list(req.keywords or []),
-                                       "max_pages": req.max_pages}})
-        _scrape_gate_mark_search(_AGENT_TURN.get("thread_id"), q)   # arm the CONFIRM-FIRST gate for this turn
-        _scrape_flow_mark(_AGENT_TURN.get("thread_id"), q)          # open the one-turn confirm window
+        _scrape_pending_set(request, req.thread_id,
+                            search_query=q, public_urls=cl["public"], paid=cl["paid"],
+                            paid_sources=cl["paid_sources"], started=False,
+                            workspace=_scrape_owner_ws(request),   # SEC-006/F029/V2: reliable owner
+                            # the intended settings, so the scrape can still be started
+                            # deterministically if the model narrates "starting" without emitting
+                            # the start tool call.
+                            settings={"intensity": req.intensity or "low",
+                                      "match_keywords": list(req.keywords or []),
+                                      "max_pages": req.max_pages})
+        _tid_s = (req.thread_id or "").strip() or _AGENT_TURN.get("thread_id")
+        _scrape_gate_mark_search(_tid_s, q)   # arm the CONFIRM-FIRST gate for this turn
+        _scrape_flow_mark(_tid_s, q)          # open the one-turn confirm window
         return {"ok": True, "query": q, "total": len(urls),
                 "public_count": len(cl["public"]), "public_urls": cl["public"],
                 "paid": cl["paid"], "paid_sources": cl["paid_sources"]}
@@ -21302,7 +21455,25 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     import ai_web_scraper as aws
     if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):
         _webscrape_reconcile()                            # refresh from the subprocess PID before guarding
-    if _WEBSCRAPE["status"] == "running":
+    # WHO IS ASKING. The thread is what a scrape now belongs to. Prefer the value the caller SENT —
+    # `_AGENT_TURN` falls back to a process-global snapshot of the last agent turn, and a scrape
+    # started from the browser is not an agent turn at all, so sniffing it would stamp jobs with
+    # whatever thread happened to run last.
+    _tid = (getattr(req, "thread_id", "") or "").strip() or _AGENT_TURN.get("thread_id")
+    if SCRAPE_DETACHED:
+        # ONE PER THREAD, several across threads. Refusing globally is what made starting a scrape in
+        # one conversation abandon another's.
+        _mine = _scrape_for_thread(_tid)
+        if _mine is not None and str(_mine.get("status")) == "running":
+            return {"ok": False, "error": "This conversation already has a scrape running — stop it first.",
+                    "scrape_id": _mine.get("id")}
+        _live = _scrape_live()
+        if len(_live) >= SCRAPE_MAX_CONCURRENT:
+            return {"ok": False, "error": f"{len(_live)} scrapes are already running — stop one first."}
+    elif _WEBSCRAPE["status"] == "running":
+        # IN-PROCESS MODE CANNOT BE CONCURRENT. It shares ai_web_scraper's module globals (the single
+        # `_driver`, the `_stop_requested` flag, the log capture), so two runs would corrupt each
+        # other. Keep the original single-slot refusal for this fallback path.
         return {"ok": False, "error": "A scrape is already running — stop it first."}
     # SEC-006: don't let workspace A reuse / overwrite workspace B's pending search state. If the held
     # state belongs to a different workspace, ignore its preset/cached URLs (treated as a fresh search).
@@ -21314,13 +21485,16 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     # agent must first show the user the paid sources and let them decide. The per-thread turn flag is reset
     # at the next agent turn (route_agent), so a start on a LATER turn goes through. The SourcesPage UI never
     # sets the gate flag, so it's never blocked.
-    if req.agent_confirm_gate and _scrape_gate_blocked(_AGENT_TURN.get("thread_id"), q):
+    if req.agent_confirm_gate and _scrape_gate_blocked(_tid, q):
+        _p = _scrape_pending_get(request, _tid)
         return {"ok": False, "error": "CONFIRM_FIRST",
-                "paid_sources": _WEBSCRAPE.get("paid_sources") or [],
-                "public_count": len(_WEBSCRAPE.get("public_urls") or [])}
+                "paid_sources": _p.get("paid_sources") or [],
+                "public_count": len(_p.get("public_urls") or [])}
     aws.clear_stop()
     _attach_scraper_log_capture(aws)
-    sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S")
+    # Unique per RUN, not per second: two concurrent starts inside the same second would otherwise
+    # share an id, and with it their log/stop/done files and their registry slot.
+    sid = "ws" + datetime.now().strftime("%Y%m%d%H%M%S") + uuid.uuid4().hex[:4]
     # PER-WORKSPACE ISOLATION: write the scrape's output (+ its _status sibling) into a per-workspace
     # directory keyed by the OWNING workspace, not the shared repo root — so one tenant's scraped data
     # can never sit beside (or be read as) another's. The absolute path makes every existing reader
@@ -21347,18 +21521,23 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     # (skip re-searching). Empty → fall back to the URLs the prior /search classified for THIS SAME query
     # (the agent's search→start flow doesn't re-pass them); a different/empty query → the scraper searches.
     # SEC-006: only inherit the held search state when it belongs to THIS workspace.
+    # THE SEEDS COME FROM THIS THREAD'S OWN WIZARD. Reading them from the process-global slot is
+    # what let one conversation start a scrape on another conversation's candidate URLs.
+    _pending = _scrape_pending_get(request, _tid)
     preset = list(req.public_urls or [])
-    if not preset and _own and (_WEBSCRAPE.get("search_query") or "").strip().lower() == q.lower():
-        preset = list(_WEBSCRAPE.get("public_urls") or [])
+    if not preset and _own and (_pending.get("search_query") or "").strip().lower() == q.lower():
+        preset = list(_pending.get("public_urls") or [])
     if req.include_paid and _own:
-        preset += [p["url"] for p in (_WEBSCRAPE.get("paid") or []) if p.get("url")]
+        preset += [p["url"] for p in (_pending.get("paid") or []) if p.get("url")]
     preset = list(dict.fromkeys([u for u in preset if u]))
     # SEC-030: cap the number of seed URLs so a caller can't queue an unbounded fetch set.
     _MAX_URLS = int(os.environ.get("SCRAPE_MAX_URLS", "300"))
     if len(preset) > _MAX_URLS:
         preset = preset[:_MAX_URLS]
-    # start committed → CONSUME the pending search state (so no later turn can re-search/re-show the paid
-    # question from these now-used results, and a stale flow can't leak into another conversation's confirm).
+    # start committed → CONSUME THIS THREAD'S pending search state (so no later turn can re-search or
+    # re-show the paid question from these now-used results). Marked rather than deleted so the
+    # /search idempotency check can tell "already started" from "never searched".
+    _scrape_pending_set(request, _tid, started=True)
     if SCRAPE_DETACHED:
         # DETACHED OS SUBPROCESS — survives a server restart/deploy (the server reconnects on startup via
         # PID). Replicates the in-process call via a JSON args file (incl. preset URLs + "all" pages);
@@ -21389,7 +21568,12 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
             for _dir, _pat in ((_base, "scrape_*"), (Path(__file__).parent, "scrape_ws*")):
                 for _old in _dir.glob(_pat):
                     try:
-                        if not _old.name.startswith(f"scrape_{sid}") and _old.stat().st_mtime < _cut:
+                        # NEVER a LIVE run's files. The sweep only knew about the run being
+                        # started, so with concurrent scrapes a long-running job (>6h) would have
+                        # its own log/stop/done deleted out from under it by a newer start.
+                        _keep = {f"scrape_{sid}"} | {f"scrape_{j.get('id')}" for j in _scrape_live() if j.get("id")}
+                        if (not any(_old.name.startswith(k) for k in _keep)
+                                and _old.stat().st_mtime < _cut):
                             _old.unlink()
                     except Exception:
                         pass
@@ -21406,7 +21590,20 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                 allow_prefixes=("MISTRAL_API_KEY", "READ_WEB_SEARXNG", "SCRAPER_", "SCRAPE_", "PLAYWRIGHT_"),
                 allow_names=("NET_GUARD_ALLOW_PRIVATE", "ATMOS_ENV", "ENV", "ENVIRONMENT"),
                 extra={"SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
-                       "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0"})
+                       "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0",
+                       # ⚠️ THE HAZARD THAT MAKES CONCURRENCY UNSAFE WITHOUT THIS LINE.
+                       # ai_web_scraper._kill_orphan_driverless_chromes() runs an UNSCOPED
+                       # `pkill -9 -f 'selenium_driverless_'` at the start of every run AND on every
+                       # driver launch/relaunch inside _get_driver(). With one run at a time that is
+                       # harmless orphan cleanup. With several it is mutual destruction: a second run
+                       # kills the first's browser on startup, and thereafter either run merely
+                       # hitting a page timeout (_reset_driver → _get_driver) kills the other's
+                       # Chrome mid-page. Dropping the single slot WITHOUT this would have turned
+                       # "B stops A" into "A and B kill each other repeatedly" — the same reported
+                       # symptom with a harder-to-find cause. So the sweep is skipped when another
+                       # run is already live; the first/only run still reaps crashed-run orphans,
+                       # which is what it exists for.
+                       "SCRAPER_SKIP_CHROME_KILL": "1" if _scrape_live() else "0"})
             _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
             # The SCRIPT and the cwd stay in the REPO (that is where ai_web_scraper.py and its
             # sibling imports live) — only the run's log/stop/done/args files moved to `_base`.
@@ -21417,11 +21614,14 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as e:                                    # noqa: BLE001
             return {"ok": False, "error": "could not start the scrape", "ref": _log_exc(e, "webscrape_start_detached")}
-        _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
+        # A NEW job in the registry — not an overwrite of the one slot. `_scrape_register` also
+        # rebinds `_WEBSCRAPE` to this same dict, so every existing reader keeps working on the
+        # newest run while `_scrape_job(sid)` addresses this one specifically.
+        _scrape_register(sid, {"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
                            "done_file": done_file, "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
                            # the conversation that OWNS this job — only it is offered web_scrape_stop
-                           "thread_id": _AGENT_TURN.get("thread_id"),
+                           "thread_id": _tid,
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
         _webscrape_persist()
@@ -21441,11 +21641,11 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                     pass
         except Exception:
             pass
-        _WEBSCRAPE.update({"id": sid, "status": "running", "query": q, "output": out, "error": None,
+        _scrape_register(sid, {"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": None, "log_file": None, "stop_file": None, "done_file": None,
                            "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
                            # the conversation that OWNS this job — only it is offered web_scrape_stop
-                           "thread_id": _AGENT_TURN.get("thread_id"),
+                           "thread_id": _tid,
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
 
@@ -21490,7 +21690,7 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         if old_kg_task is not None and not old_kg_task.done():
             old_kg_task.cancel()
         _WEBSCRAPE["kg_task"] = asyncio.create_task(_webscrape_kg_watch(sid))
-    _scrape_gate_reset(_AGENT_TURN.get("thread_id"))      # start committed → clear this turn's gate
+    _scrape_gate_reset(_tid)                              # start committed → clear this turn's gate
     _scrape_flow_clear(_AGENT_TURN.get("thread_id"))      # confirm window consumed
     _scrape_set_phase(_AGENT_TURN.get("thread_id"), None) # scrape flow complete
     activity.record("scrape.started", title="Started a web scrape", category="scrape",
@@ -21513,10 +21713,15 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
 
 
 @app.get("/api/webscrape/status")
-def webscrape_status(request: Request):
-    """Live status + the scraper's log lines (the UI polls this while running)."""
+def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: str | None = None):
+    """Live status + the scraper's log lines (the UI polls this while running).
+
+    `scrape_id` / `thread_id` address ONE run now that several can be live. Neither is required:
+    a caller that sends neither (the Sources page) still gets the newest, which is what "the
+    scrape" has always meant there."""
     import ai_web_scraper as aws
-    if not _scrape_owned_by_caller(request):   # SEC-006: another workspace's scrape is invisible here
+    _job = _scrape_resolve(request, scrape_id, thread_id)
+    if not _scrape_owned_by_caller(request, _job):   # SEC-006: another workspace's scrape is invisible here
         return {"ok": True, "status": "idle", "query": "", "scrape_id": None, "error": None, "logs": []}
     # detached: the run is a separate process — read logs from its file (the in-process buffer belongs to
     # another process), and reconcile status via PID only WHILE a pid is set. Gating on log_file (not pid)
@@ -21596,26 +21801,30 @@ def _persisted_workspace_scrapes(limit=5000):
     }
 
 
-def _webscrape_has_live_corpus(request):
-    """Whether this caller should see the transient scrape file over KG history."""
-    if not _scrape_owned_by_caller(request):
+def _webscrape_has_live_corpus(request, job=None):
+    """Whether this caller should see the transient scrape file over KG history.
+
+    `job` addresses ONE run; omitted it means the newest, which is what every existing caller meant."""
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    if not _scrape_owned_by_caller(request, job):
         return False
-    sync_status = ((_WEBSCRAPE.get("kg_sync") or {}).get("status") or "").lower()
+    sync_status = ((job.get("kg_sync") or {}).get("status") or "").lower()
     # Once mapping completes, signal_clean is the canonical corpus.  Keeping the
     # old completed file in front of it was the stale-data resurrection bug.
-    return (_WEBSCRAPE.get("status") == "running" or
+    return (job.get("status") == "running" or
             sync_status in ("pending", "mapping", "error"))
 
 
 @app.get("/api/webscrape/result")
-def webscrape_result(request: Request):
+def webscrape_result(request: Request, scrape_id: str | None = None, thread_id: str | None = None):
     """Live scrape items when owned; otherwise the active workspace's durable corpus.
 
     The fallback prevents the old contradictory UI: ``Scrapes 0`` (no transient
     job file) beside a non-zero ``web_scrape`` KG source count.
     """
-    if _webscrape_has_live_corpus(request):
-        out = _WEBSCRAPE.get("output")
+    _job = _scrape_resolve(request, scrape_id, thread_id)
+    if _webscrape_has_live_corpus(request, _job):
+        out = (_job or {}).get("output")
         path = (Path(__file__).parent / out) if out else None
         pages = []
         if path and path.exists():
@@ -21636,13 +21845,14 @@ def webscrape_result(request: Request):
 
 
 @app.get("/api/webscrape/trace")
-def webscrape_trace(request: Request):
+def webscrape_trace(request: Request, scrape_id: str | None = None, thread_id: str | None = None):
     """Return the richest completed signal lineage for the current scrape.
 
     This uses the same persisted, read-only stage reconstruction as `/api/brain/trace`,
     but scopes it to this scrape id so the dock never shows an unrelated integration.
     """
-    if not _scrape_owned_by_caller(request):
+    _job = _scrape_resolve(request, scrape_id, thread_id)
+    if not _scrape_owned_by_caller(request, _job):
         return {"error": "no_active_scrape", "stages": []}
     sid = _WEBSCRAPE.get("id")
     if not sid:
@@ -21713,42 +21923,49 @@ def webscrape_lookup(request: Request, q: str = "", limit: int = 25):
 
 
 @app.post("/api/webscrape/stop")
-def webscrape_stop(request: Request):
+def webscrape_stop(request: Request, scrape_id: str | None = None, thread_id: str | None = None):
     """Stop the scrape NOW. Sets the cooperative flag AND hard-cancels the background task so it aborts at
     the next await (Chrome nav / sleep / Mistral) instead of only between URLs — the old flag-only stop
     could take 30s+ when a slow page or captcha-bypass was mid-flight."""
     import ai_web_scraper as aws
-    if not _scrape_owned_by_caller(request):   # SEC-006: can't stop another workspace's scrape
+    # Stop THE CALLER'S run, not whichever happens to be newest — stopping one conversation's
+    # scrape from another is the whole class of bug this change exists to remove.
+    _job = _scrape_resolve(request, scrape_id, thread_id)
+    if not _scrape_owned_by_caller(request, _job):   # SEC-006: can't stop another workspace's scrape
         return {"ok": False, "error": "no_active_scrape"}
     # detached: signal the subprocess via its stop-sentinel file, then SIGTERM it (it aborts at the next
     # await — Chrome nav / sleep / Mistral). The partial scraped data already written stays available.
-    if SCRAPE_DETACHED and _WEBSCRAPE.get("pid"):
+    # EVERY read below is against the RESOLVED job. Reading the global here would SIGTERM whichever
+    # scrape started most recently — i.e. pressing Stop in one conversation would kill another's.
+    if SCRAPE_DETACHED and _job and _job.get("pid"):
         import signal
-        sf = _WEBSCRAPE.get("stop_file")
+        sf = _job.get("stop_file")
         if sf:
             try:
                 Path(sf).write_text("stop", encoding="utf-8")
             except Exception:
                 pass
         try:
-            os.kill(int(_WEBSCRAPE["pid"]), signal.SIGTERM)
+            os.kill(int(_job["pid"]), signal.SIGTERM)
         except Exception:
             pass
-        _WEBSCRAPE["status"] = "stopped"
-        _WEBSCRAPE["pid"] = None
-        _webscrape_kg_cancel()
+        _job["status"] = "stopped"
+        _job["pid"] = None
+        _webscrape_kg_cancel(_job)
         _webscrape_persist()
-        return {"ok": True, "kg_ingest": _scrape_kg_public_status()}
+        return {"ok": True, "scrape_id": _job.get("id"), "kg_ingest": _scrape_kg_public_status()}
+    # in-process fallback: only ever one run, so the module-global stop flag is still correct
     aws.request_stop()
-    t = _WEBSCRAPE.get("task")
+    _job = _job if isinstance(_job, dict) else _WEBSCRAPE
+    t = _job.get("task")
     if t is not None and not t.done():
         t.cancel()
     # the live KG bridge re-ticks on a timer — cancel it too, or it re-queues the ingest we just killed
-    w = _WEBSCRAPE.get("kg_task")
+    w = _job.get("kg_task")
     if w is not None and not w.done():
         w.cancel()
-    if _WEBSCRAPE["status"] == "running":
-        _WEBSCRAPE["status"] = "stopped"
+    if _job.get("status") == "running":
+        _job["status"] = "stopped"
     _webscrape_kg_cancel()
     return {"ok": True, "kg_ingest": _scrape_kg_public_status()}
 

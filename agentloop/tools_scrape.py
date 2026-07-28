@@ -25,6 +25,19 @@ _TIMEOUT = 120
 # tone the status KPI by the run state so the dashboard reads at a glance
 _STATUS_TONE = {"running": "accent", "done": "ok", "stopped": "warn", "error": "bad", "idle": ""}
 
+def _tid():
+    """The chat thread this agent turn belongs to, so a scrape is keyed to THIS conversation.
+
+    Several scrapes can run at once now (one per thread). Without sending the id these tools would
+    address "the" scrape — whichever started last — so an agent checking or stopping a scrape could
+    report on, or kill, another conversation's job."""
+    try:
+        from server import _AGENT_TURN                      # set for the duration of the agent turn
+        return (_AGENT_TURN.get("thread_id") or "") or ""
+    except Exception:                                       # noqa: BLE001 — never fail a tool over this
+        return ""
+
+
 
 
 
@@ -67,7 +80,7 @@ def _h_search(args, trace):
         d = _post("/api/webscrape/search", {
             "query": q, "intensity": args.get("intensity") or "low",
             "keywords": args.get("match_keywords") or args.get("keywords") or [],
-            "max_pages": args.get("max_pages", 5)})
+            "max_pages": args.get("max_pages", 5), "thread_id": _tid()})
     except Exception as e:
         yield ("__result__", f"[TOOL ERROR] web search failed ({type(e).__name__}). Tell the user the search "
                              f"didn't run; do not invent URLs.")
@@ -127,6 +140,7 @@ def _h_start(args, trace):
     }
     yield {"type": "step", "step": {"kind": "tool", "title": "Starting web scrape", "detail": q}}
     try:
+        body["thread_id"] = _tid()
         d = _post("/api/webscrape/start", body)
     except Exception as e:
         yield ("__result__", f"[TOOL ERROR] could not start the scrape ({type(e).__name__}).")
@@ -158,8 +172,9 @@ def _h_start(args, trace):
 def _h_status(args, trace):
     yield {"type": "step", "step": {"kind": "count", "title": "Checking scrape status"}}
     try:
-        s = _get("/api/webscrape/status")
-        r = _get("/api/webscrape/result")
+        _q = f"?thread_id={_tid()}" if _tid() else ""
+        s = _get(f"/api/webscrape/status{_q}")
+        r = _get(f"/api/webscrape/result{_q}")
     except Exception as e:
         yield ("__result__", f"[TOOL ERROR] status check failed ({type(e).__name__}).")
         return
@@ -176,7 +191,7 @@ def _h_status(args, trace):
 def _h_stop(args, trace):
     yield {"type": "step", "step": {"kind": "tool", "title": "Stopping web scrape"}}
     try:
-        _post("/api/webscrape/stop", {})
+        _post(f"/api/webscrape/stop?thread_id={_tid()}" if _tid() else "/api/webscrape/stop", {})
     except Exception as e:
         yield ("__result__", f"[TOOL ERROR] stop failed ({type(e).__name__}).")
         return
