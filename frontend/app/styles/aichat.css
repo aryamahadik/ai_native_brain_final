@@ -1102,3 +1102,24 @@
 
 /* a KG record citation leads with its integration's logo, then the record text (13) */
 .auic .aui-md-cite-kg-logo { margin-inline-end: 1px; }
+
+/* ── user-turn actions: hover-revealed (GPT behaviour) ────────────────────────
+   The ASSISTANT's Copy/Regenerate are permanently visible; a USER turn's Copy/Edit appear on
+   hover. Done with opacity rather than assistant-ui's `autohide`, because that unmounts the bar
+   (ActionBarRoot returns null) and unmounting is what made the transcript jump as the pointer
+   moved. This wrapper is absolutely positioned outside the bubble, so fading it costs no layout. */
+.auic [data-role="user"] .aui-user-action-bar-wrapper {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.auic [data-role="user"]:hover .aui-user-action-bar-wrapper,
+.auic [data-role="user"]:focus-within .aui-user-action-bar-wrapper {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Keyboard users must still reach it — a focused button inside reveals the bar. */
+.auic [data-role="user"] .aui-user-action-bar-wrapper:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}

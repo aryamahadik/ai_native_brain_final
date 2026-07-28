@@ -451,7 +451,7 @@ const ThreadScrollToBottom: FC = () => {
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
-        className="aui-thread-scroll-to-bottom border-border bg-background text-foreground hover:bg-muted dark:hover:bg-accent absolute -top-12 z-10 size-9 self-center rounded-full border p-0 shadow-lg disabled:invisible"
+        className="aui-thread-scroll-to-bottom border-border bg-background text-foreground hover:bg-muted dark:hover:bg-accent absolute -top-10 z-10 size-7 self-center rounded-full border p-0 shadow-md disabled:invisible [&_svg]:size-3.5"
       >
         <ArrowDownIcon />
       </TooltipIconButton>
@@ -1121,8 +1121,12 @@ const UserMessage: FC = () => {
 
 const UserActionBar: FC = () => {
   return (
-    /* Always mounted, same reasoning as the assistant bar above: hiding unmounts, and unmounting
-       reflows every message under it as the pointer moves. */
+    /* HOVER-REVEALED, but never unmounted. A USER turn's Copy/Edit should appear on hover (GPT does
+       exactly this), while the ASSISTANT's stay permanently visible. `autohide="not-last"` would
+       give the reveal by returning `null`, which is the thing that caused the transcript to jump —
+       so the bar stays mounted and `.aui-user-action-bar-wrapper` fades it in on hover instead.
+       Free here: the wrapper is absolutely positioned outside the bubble, so its visibility has no
+       effect on layout at all. */
     <ActionBarPrimitive.Root
       hideWhenRunning
       autohide="never"

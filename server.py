@@ -532,10 +532,13 @@ def _fallback_thread_title(text, max_len=48):
 
 
 THREAD_TITLE_SYSTEM = (
-    "You name chat threads for a workplace AI assistant (Jira, GitHub, Stripe, Sentry, "
-    "Slack, Datadog, etc.). Given the user's first message, reply with ONLY a short title: "
-    "3–7 words, topic-focused, no quotes, no trailing punctuation, no prefix like 'Title:'. "
-    "Fix obvious typos in product or feature names."
+    "Name this chat thread the way ChatGPT and Claude do: a short noun phrase naming the SUBJECT, "
+    "not a sentence about the conversation.\n"
+    "Rules: 2 to 6 words. Sentence case, keeping product names as they are written (Jira, Stripe, "
+    "Sentry, GitHub, Datadog). No quotes, no trailing punctuation, no 'Title:' prefix. Use the "
+    "user's own nouns wherever you can, and correct only an obvious typo in a product name. Never "
+    "invent a detail the message does not contain.\n"
+    "Reply with the title and nothing else."
 )
 
 
@@ -551,9 +554,16 @@ def generate_thread_title(user_text):
     if not q:
         return "New chat"
     try:
+        # reasoning_effort="none", NOT "low". On Fireworks `max_tokens` bounds the WHOLE completion
+        # including reasoning (§0aw), and at "low" deepseek spent all 300 thinking — measured: EVERY
+        # title logged "truncated during reasoning (max_tokens=300)" and fell through to a Nemotron,
+        # so the configured model never named a single thread and each title cost two round-trips.
+        # Naming needs no reasoning, and "none" is the one control that verifiably yields zero
+        # reasoning tokens (§0av). Measured after: 7/7 titled by deepseek on the first call, 0.67s
+        # each, and a hallucinated product name ("Nemotron 3 Ultra" for a question about Super) gone.
         out = _nvidia_complete(
             [{"role": "system", "content": THREAD_TITLE_SYSTEM}, {"role": "user", "content": q[:500]}],
-            max_tokens=300, reasoning_effort="low", seed=7,
+            max_tokens=300, reasoning_effort="none", seed=7,
         )
         title = (out or "").strip()
         title = re.sub(r'^["\']+|["\']+$', "", title)
