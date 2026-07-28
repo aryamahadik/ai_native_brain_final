@@ -11,17 +11,17 @@
 // is auto-picked (near-white text vs near-black text) for contrast on solid accent fills.
 
 export const ACCENT_COLORS = [
-  // `def` marks the DEFAULT accent. It MUST match the design system's `--accent` in
-  // app/styles/tokens.css (#ff6300) — they disagreed for a long time (this list defaulted to Blue
-  // #2f74e0 while the stylesheet said orange), which is the root of every "why is this button blue?"
-  // report: an inline custom property on <html> beats the stylesheet :root, so the moment anything
-  // applied this default the WHOLE app turned blue. See applyAccent/getStoredAccent below.
-  { name: 'Orange', hex: '#ff6300', def: true },
+  // `def` marks the DEFAULT accent, now BLUE. It MUST match the design system's `--accent` in
+  // app/styles/tokens.css / atmosphor.css / atmos-ui's generated sheet — an inline custom property
+  // on <html> beats the stylesheet `:root`, so if this list and those sheets disagree the app is
+  // one colour before JS runs and another after. (They did disagree for a long time, which is what
+  // every "why is this button blue?" report was; all four are blue together now.)
+  { name: 'Orange', hex: '#ff6300' },
   { name: 'Amber', hex: '#f59e0b' }, { name: 'Gold', hex: '#d4a017' },
   { name: 'Yellow', hex: '#eab308' }, { name: 'Lime', hex: '#84cc16' },
   { name: 'Green', hex: '#22a55a' }, { name: 'Emerald', hex: '#10b981' },
   { name: 'Teal', hex: '#14b8a6' }, { name: 'Cyan', hex: '#06b6d4' },
-  { name: 'Sky', hex: '#0ea5e9' }, { name: 'Blue', hex: '#2f74e0' },
+  { name: 'Sky', hex: '#0ea5e9' }, { name: 'Blue', hex: '#2f74e0', def: true },
   { name: 'Indigo', hex: '#4f46e5' }, { name: 'Violet', hex: '#7c3aed' },
   { name: 'Purple', hex: '#9333ea' }, { name: 'Magenta', hex: '#c026d3' },
   { name: 'Pink', hex: '#ec4899' }, { name: 'Rose', hex: '#f43f5e' },
@@ -63,7 +63,9 @@ function deriveShades(hex) {
    every accent-filled button in the product was blue. Two fixes: reading a default must never WRITE it
    (`persist:false`), and a legacy auto-stamped blue is migrated away below. */
 const EXPLICIT_KEY = 'atmos_accent_explicit';   // set only when the USER picks a colour
-const LEGACY_AUTO_ACCENT = '#2f74e0';           // the old `def:true` value, auto-persisted on read
+// (There used to be a LEGACY_AUTO_ACCENT migration here that deleted a stored '#2f74e0' written by
+//  an old read-writes-default bug. Blue IS the default now, so that rule would strip the very value
+//  it is supposed to produce — and it is harmless to leave a stored blue in place either way.)
 
 /** Apply an accent hex to the document root. Persists ONLY for a real user choice. Frontend-only. */
 export function applyAccent(hex, { persist = true } = {}) {
@@ -85,12 +87,6 @@ export function applyAccent(hex, { persist = true } = {}) {
 /** Read the persisted accent (or the default) — call once on mount to re-apply after reload. */
 export function getStoredAccent() {
   try {
-    // MIGRATION: drop a blue that was auto-stamped by the old read-writes-default bug. Someone who
-    // genuinely chose Blue carries the explicit marker and keeps it. Mirrors the pre-paint script in
-    // app/layout.js, which runs the same migration a load earlier.
-    if (localStorage.getItem(STORAGE_KEY) === LEGACY_AUTO_ACCENT && !localStorage.getItem(EXPLICIT_KEY)) {
-      localStorage.removeItem(STORAGE_KEY);
-    }
     return localStorage.getItem(STORAGE_KEY) || DEFAULT_ACCENT;
   } catch { return DEFAULT_ACCENT; }
 }

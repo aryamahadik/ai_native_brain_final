@@ -7121,6 +7121,88 @@ def _backfill_hypothesis_evidence_refs(norm, payload):
     return norm
 
 
+_WEB_STOP = {
+    "the","a","an","and","or","but","of","to","in","on","for","with","is","are","was","were","be",
+    "been","that","this","it","its","as","at","by","from","has","have","had","not","no","we","our",
+    "they","their","after","before","when","why","how","what","which","because","due","causing",
+    "caused","leading","led","users","user","customers","customer","issue","issues","problem",
+}
+
+
+def _web_terms(text, limit=8):
+    """Content words from a hypothesis statement, for matching scraped rows against it."""
+    words = re.findall(r"[a-z0-9][a-z0-9._-]{2,}", str(text or "").lower())
+    out = []
+    for w in words:
+        if w in _WEB_STOP or w.isdigit():
+            continue
+        if w not in out:
+            out.append(w)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _hypothesis_external_evidence(statement, payload, cap=6):
+    """Scraped WEB mentions that are about the same thing this hypothesis is about.
+
+    WHY THIS IS READ-TIME AND NOT A CITE. External rows reach the writer as PROSE — §0bb ⑩ folds
+    `summary_line` into the R10 prompt — so the model never had a `[F#]` to cite them by, and they
+    could not appear in a hypothesis's evidence no matter how squarely they supported it. The PM saw
+    an initiative whose Identify tab counted 93 scraped signals and whose hypotheses showed only
+    GitHub. Making them citable would mean touching R8/R10 and the closed-vocabulary citation gate,
+    which is the part of this system most expensive to get wrong. Matching them here instead is
+    additive: the investigation, its refs and the NLI gate are untouched, and a row that does not
+    match simply is not shown.
+
+    Matched on shared content words, the same shape of rule `external_signals.relevant_rows` uses to
+    decide a scraped row is on-topic at all — these rows have ALREADY passed that filter for the
+    investigation's query, so this is the narrower "and about THIS hypothesis" pass.
+
+    Returned in the same row shape as `_resolve_evidence_items`, flagged `source:"web"` so the UI can
+    render it as an external mention and never imply the investigation cited it.
+    """
+    ext = (payload or {}).get("external_signals")
+    if not isinstance(ext, dict) or not ext.get("present"):
+        return []
+    quotes = ext.get("quotes")
+    if not isinstance(quotes, list) or not quotes:
+        return []
+    terms = _web_terms(statement)
+    if not terms:
+        return []
+    out = []
+    for q in quotes:
+        if not isinstance(q, dict):
+            continue
+        text = str(q.get("quote") or "").strip()
+        if not text:
+            continue
+        hay = (text + " " + str(q.get("domain") or "")).lower()
+        if not any(t in hay for t in terms):
+            continue
+        dom = str(q.get("domain") or "").strip()
+        out.append({
+            "ref": f"W{len(out) + 1}",
+            "claim": text[:320],
+            "label": (dom or "web mention")[:120],
+            "node_id": q.get("node_id") or None,
+            "time": q.get("date") or "",
+            "integration": "web_scrape",
+            "stream": str(q.get("type") or "mention")[:60],
+            "integration_slug": "web_scrape",
+            "quote": text[:240],
+            "source": "web",
+            "domain": dom,
+            "url": str(q.get("url") or "")[:400],
+            "sentiment": str(q.get("sentiment") or "")[:16],
+            "resolved": None,
+        })
+        if len(out) >= cap:
+            break
+    return out
+
+
 def _enrich_hypothesis_investigation_evidence(cards, norm, catalog, payload=None):
     """Attach resolved investigation cites + causal chain to hypothesis cards (every GET)."""
     payload = payload or {}
@@ -7137,7 +7219,19 @@ def _enrich_hypothesis_investigation_evidence(cards, norm, catalog, payload=None
         ctr_refs = _hypothesis_counter_refs(h, raw)
         c["investigation_evidence_for"] = _resolve_evidence_items(sup_refs, catalog)
         c["investigation_evidence_against"] = _resolve_evidence_items(ctr_refs, catalog)
-        # List + detail must show the same counts as the resolved cite rows.
+        # WEB MENTIONS THAT ARE ABOUT THIS HYPOTHESIS. Scraped rows reach the writer as prose, never
+        # as citable refs, so they could never appear here on their own — see the note on
+        # `_hypothesis_external_evidence`. Appended AFTER the cites so the model's own evidence
+        # always leads, and counted below so the number matches the rows actually rendered.
+        try:
+            _web = _hypothesis_external_evidence(
+                c.get("statement_raw") or c.get("statement") or h.get("statement"), payload)
+            if _web:
+                c["investigation_evidence_for"] = c["investigation_evidence_for"] + _web
+                c["external_evidence_n"] = len(_web)
+        except Exception as _e:                                       # noqa: BLE001
+            print("[initiatives] external hypothesis evidence skipped:", _e)
+        # List + detail must show the same counts as the rows rendered.
         c["evidence_count"] = len(c["investigation_evidence_for"])
         c["counter_count"] = len(c["investigation_evidence_against"])
         rationale = (h.get("rationale") or raw.get("rationale") or c.get("rationale") or "").strip()

@@ -544,6 +544,32 @@ def _read_scope_cache(thread_id):
         return []
 
 
+def _sf_domain(sf):
+    """The SOURCE SITE of a scraped signal, from its provenance receipt.
+
+    Scraped rows all carry integration='web_scrape', so on their own they collapse into a single
+    row and a single generic logo no matter how many sites the crawl covered. The site each row
+    actually came from is in `structured_fields` (brain/ingest_scrape.py writes source_url/domain),
+    which is a JSON STRING — parse it. Empty for every non-scraped integration, which is correct:
+    a Jira issue's "site" is Jira, and that is the integration logo already."""
+    if not sf:
+        return ""
+    try:
+        d = sf if isinstance(sf, dict) else json.loads(sf)
+    except Exception:                                                     # noqa: BLE001
+        return ""
+    if not isinstance(d, dict):
+        return ""
+    dom = str(d.get("domain") or "").strip().lower()
+    if not dom:
+        from urllib.parse import urlparse
+        try:
+            dom = (urlparse(str(d.get("source_url") or "")).netloc or "").lower()
+        except Exception:                                                 # noqa: BLE001
+            dom = ""
+    return dom[4:] if dom.startswith("www.") else dom
+
+
 def _kg_signal_meta(ids):
     """{signal_id: {integration, stream, label}} from the ACTIVE workspace KG's signal_clean — the
     enrichment the AGENTIC investigation shape needs. The agentic result ships its RELEVANT survivors
@@ -569,7 +595,7 @@ def _kg_signal_meta(ids):
         try:
             rows = arcade.query_on(
                 kg_db,
-                "SELECT signal_id, integration, stream, normalized_text, embed_text "
+                "SELECT signal_id, integration, stream, normalized_text, embed_text, structured_fields "
                 f"FROM signal_clean WHERE signal_id IN [{inlist}]", None)
         except Exception as e:                                            # noqa: BLE001
             print("[initiatives] kg signal meta fetch failed:", e)
@@ -580,7 +606,7 @@ def _kg_signal_meta(ids):
                 continue
             lbl = (r.get("normalized_text") or r.get("embed_text") or "").strip()
             out[str(sid)] = {"integration": r.get("integration") or "", "stream": r.get("stream") or "",
-                             "label": lbl[:160]}
+                             "label": lbl[:160], "domain": _sf_domain(r.get("structured_fields"))}
     return out
 
 
@@ -618,13 +644,18 @@ def derive_identify(result, thread_id=None):
     #   (2) the evidence/survivor signals from the bounded subgraph — carry good KG labels.
     signals, seen = [], set()
 
-    def _add(sid, label, integration, stream, outcome, time):
+    def _add(sid, label, integration, stream, outcome, time, domain=""):
         sid = str(sid or "")
         if not sid or sid in seen:
             return
         seen.add(sid)
-        signals.append({"id": sid, "label": (label or "")[:160], "integration": (integration or "")[:40],
-                        "stream": (stream or "")[:60], "outcome": (outcome or "")[:20], "time": (time or "")[:25]})
+        row = {"id": sid, "label": (label or "")[:160], "integration": (integration or "")[:40],
+               "stream": (stream or "")[:60], "outcome": (outcome or "")[:20], "time": (time or "")[:25]}
+        # A scraped row's real source site, so the UI can show reddit/trustpilot/… rather than one
+        # generic "web" mark for the whole crawl.
+        if domain:
+            row["domain"] = str(domain)[:80]
+        signals.append(row)
 
     # RELEVANT signals = the investigation's bounded evidence SUBGRAPH (the jury/PPR survivors stitched into a
     # connected subgraph — on-topic BY CONSTRUCTION). We cluster ONLY these, NOT the broad scope_records
@@ -701,7 +732,7 @@ def derive_identify(result, thread_id=None):
             m = _ext_meta.get(nid)
             if not m:                          # never became a KG signal (quarantined / not drained)
                 continue
-            _add(nid, m.get("label"), m.get("integration"), m.get("stream"), "", "")
+            _add(nid, m.get("label"), m.get("integration"), m.get("stream"), "", "", m.get("domain") or "")
     signals_total = len(signals)
     # cluster over the FULL scoped set (capped at CLUSTER_MAX, the cache cap) — not the 120 display cap,
     # so clusters reflect the real population; full per-signal detail is fetched on demand by id later.
@@ -723,9 +754,21 @@ def derive_identify(result, thread_id=None):
         for m in bio:
             if isinstance(m, dict) and m.get("integration"):
                 outcomes[m["integration"]] = {"success": _int(m.get("success")), "failure": _int(m.get("failure"))}
+    # PER-SITE BREAKDOWN for the scraped source. Every scraped row carries integration='web_scrape',
+    # so the mix showed ONE row and ONE generic mark for a crawl that spanned dozens of sites — "93
+    # signals, one logo". The integration row stays (the totals must still sum to signals_total), but
+    # it now carries the sites underneath it so the UI can show their real favicons.
+    dom_cnt = {}
+    for s_ in cluster_signals:
+        d = (s_.get("domain") or "").strip()
+        if d:
+            dom_cnt[d] = dom_cnt.get(d, 0) + 1
+    domains = [{"domain": d, "total": n}
+               for d, n in sorted(dom_cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:24]]
     if cnt:
         source_mix = [{"integration": k, "total": v,
-                       "success": outcomes.get(k, {}).get("success", 0), "failure": outcomes.get(k, {}).get("failure", 0)}
+                       "success": outcomes.get(k, {}).get("success", 0), "failure": outcomes.get(k, {}).get("failure", 0),
+                       **({"domains": domains} if (k == "web_scrape" and domains) else {})}
                       for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:12]]
     else:   # no signal carried an integration → fall back to the event breakdown
         source_mix = [{"integration": m.get("integration"), "total": _int(m.get("total")),

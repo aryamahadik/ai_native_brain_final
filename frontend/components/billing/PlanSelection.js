@@ -10,6 +10,36 @@ import './billing.css';
 // Stripe yet: selecting a plan just assigns it and returns the refreshed session payload, which the
 // app root applies to move on to workspace onboarding.
 
+
+// The watercolour art behind each card, lifted from the marketing site so the product and the site
+// show the SAME cards (vernais_website/public/assets/card-bg → frontend/public/assets/plan-art).
+const PLAN_ART = {
+  starter: '/assets/plan-art/starter.jpg',
+  growth: '/assets/plan-art/growth.jpg',
+  build: '/assets/plan-art/build.jpg',
+  enterprise: '/assets/plan-art/enterprise.jpg',
+};
+
+/* The site's cards sell on capability, not on a spec table, so the bullets are composed from the
+   plan's REAL numbers rather than restated as marketing copy — the two can then never disagree. */
+function planBullets(p) {
+  const n = (v) => (v == null ? null : v.toLocaleString());
+  const out = [];
+  out.push(p.max_seats == null ? 'Unlimited seats' : `${p.max_seats === 1 ? '1 seat' : `Up to ${n(p.max_seats)} seats`}`);
+  if (p.signals_per_day != null) {
+    out.push(`${n(p.signals_per_day)} signals/day${p.signal_overage_per_m ? ` · $${p.signal_overage_per_m}/M overage` : ''}`);
+  } else {
+    out.push('Signal volume set in your contract');
+  }
+  out.push(p.storage_included_gb == null
+    ? 'Unlimited storage'
+    : `${n(p.storage_included_gb)} GB storage${p.storage_overage_per_gb ? ` · $${p.storage_overage_per_gb}/GB overage` : ' · no overage charge'}`);
+  if (p.sla) out.push(`${p.sla} SLA`);
+  if (p.support) out.push(p.support);
+  if (p.sso) out.push('SSO / SCIM');
+  return out;
+}
+
 export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose }) {
   const [plans, setPlans] = useState(null);
   const [busy, setBusy] = useState('');
@@ -103,66 +133,52 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
             )}
           </div>
 
-          <div className="bill-plans__row">
+          <div className="vp-plans__grid">
             {plans.map((p) => {
               const isCurrent = currentPlan && currentPlan === p.key;
-              const overage = p.signal_overage_per_m ? `$${p.signal_overage_per_m} / million` : 'Custom';
-              const storeIncl = p.storage_included_gb == null ? 'Unlimited' : `${p.storage_included_gb.toLocaleString()} GB`;
-              const storeOver = p.storage_overage_per_gb ? `$${p.storage_overage_per_gb} / GB` : 'No overage charge';
-              const supportLine = [p.support, p.sla ? `SLA ${p.sla}` : null].filter(Boolean).join(' · ') || '—';
+              const art = PLAN_ART[p.key] || PLAN_ART.starter;
+              const price = shownPrice(p);
+              const bullets = planBullets(p);
               return (
                 <div
                   key={p.key}
-                  className={`bill-plans__card bill-plans__card--${p.key}${p.highlight ? ' is-popular' : ''}${isCurrent ? ' is-current' : ''}`}
+                  className={`vp-cell${p.highlight ? ' is-featured' : ''}${isCurrent ? ' is-current' : ''}`}
+                  style={{ '--vp-art': `url('${art}')` }}
                 >
-                  {p.highlight && <span className="bill-plans__badge">Most popular</span>}
-                  {isCurrent && !p.highlight && <span className="bill-plans__badge bill-plans__badge--current">Current plan</span>}
+                  <article className="vp-tier">
+                    {p.highlight && <span className="vp-ribbon">Most popular</span>}
+                    {isCurrent && !p.highlight && <span className="vp-ribbon vp-ribbon--current">Current plan</span>}
 
-                  <div className="bill-plans__head">
-                    <div className="bill-plans__name"><span>{p.name}</span><span className="bill-plans__orbit" aria-hidden="true" /></div>
-                    <div className="bill-plans__price">
-                      <span className="bill-plans__price-cur">$</span>
-                      <span className="bill-plans__price-num">{shownPrice(p).toLocaleString()}</span>
-                      <span className="bill-plans__price-unit">/ mo</span>
+                    <div className="vp-tier__top">
+                      <span className="vp-tier__name">{p.name}</span>
+                      <div className="vp-price">
+                        <span className="vp-price__cur">$</span>
+                        <span className="vp-price__fig">{price.toLocaleString()}</span>
+                        <span className="vp-price__unit">/ mo</span>
+                      </div>
+                      <p className="vp-price__note">
+                        {annual && p.annual_fee
+                          ? <>billed ${p.annual_fee.toLocaleString()} yearly · save {savePct}%</>
+                          : 'billed monthly'}
+                      </p>
+                      {p.blurb && <p className="vp-tier__tag">{p.blurb}</p>}
                     </div>
-                    <div className="bill-plans__billed">
-                      {annual && p.annual_fee
-                        ? <>billed ${p.annual_fee.toLocaleString()} yearly</>
-                        : 'billed monthly'}
-                    </div>
-                    {p.blurb && <p className="bill-plans__blurb">{p.blurb}</p>}
-                  </div>
 
-                  <ul className="bill-plans__specs">
-                    <li className="bill-plans__spec">
-                      <span className="bill-plans__spec-k">Signal overage</span>
-                      <span className="bill-plans__spec-v mono">{overage}</span>
-                    </li>
-                    <li className="bill-plans__spec">
-                      <span className="bill-plans__spec-k">Storage included</span>
-                      <span className="bill-plans__spec-v mono">{storeIncl}</span>
-                    </li>
-                    <li className="bill-plans__spec">
-                      <span className="bill-plans__spec-k">Storage overage</span>
-                      <span className="bill-plans__spec-v mono">{storeOver}</span>
-                    </li>
-                    <li className="bill-plans__spec">
-                      <span className="bill-plans__spec-k">Support</span>
-                      <span className="bill-plans__spec-v">{supportLine}</span>
-                    </li>
-                  </ul>
+                    <ul className="vp-tier__list">
+                      {bullets.map((b, i) => (
+                        <li key={i}><span className="vp-mark" aria-hidden="true" /><span>{b}</span></li>
+                      ))}
+                    </ul>
 
-                  <div className="bill-plans__cta">
-                    <Button
-                      variant={p.highlight ? 'accent' : 'default'}
-                      pill
+                    <button
+                      type="button"
+                      className={`vp-cta${p.highlight ? ' vp-cta--solid' : ''}`}
                       disabled={!!busy || isCurrent}
                       onClick={() => choose(p.key)}
-                      style={{ width: '100%', justifyContent: 'center' }}
                     >
                       {isCurrent ? 'Current plan' : busy === p.key ? 'Selecting…' : `Choose ${p.name}`}
-                    </Button>
-                  </div>
+                    </button>
+                  </article>
                 </div>
               );
             })}

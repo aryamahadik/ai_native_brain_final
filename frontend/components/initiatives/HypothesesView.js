@@ -44,6 +44,7 @@ import FileThumb from "@/components/common/FileThumb";
 import { toFileItem } from "@/components/common/fileRecord";
 import InfoPopover from "@/components/common/InfoPopover";
 import ArcMeter from "./ArcMeter";
+import { Favicon as SiteFavicon } from "./ExternalSignals";
 import { dataLinkProps, hasDataFilter, allSignalIds, kgSignalIds, openDataFilter } from "./dataLink";
 
 const xs = { fontSize: "var(--t-xs)" };
@@ -692,14 +693,20 @@ function EvidenceMeta({ att, file, pair, person, integration, stream, sourceUrl,
 // ── Investigation evidence (correlation-style cards) ─────────────────────────
 function InvEvidenceRow({ item, onOpen }) {
   const slug = item.integration_slug || item.integration;
-  const tag =
-    item.source === "telemetry"
+  // A WEB mention is from a SITE, not from an integration. Showing the generic `web_scrape` mark
+  // would make every reddit/trustpilot/forum row look like the same source.
+  const isWeb = item.source === "web" && !!item.domain;
+  const tag = isWeb
+    ? "WEB"
+    : item.source === "telemetry"
       ? "TELEMETRY"
       : (item.stream || "FACT").toUpperCase().slice(0, 12);
   return (
     <div className="att-row" role="button" tabIndex={0} onClick={() => onOpen(item)}>
       <span className="att-row__lead">
-        {slug ? (
+        {isWeb ? (
+          <SiteFavicon domain={item.domain} size={20} />
+        ) : slug ? (
           <BrandLogo slug={slug} name={item.integration || item.label} size={22} />
         ) : (
           <span className="mono faint" style={xs}>[{item.ref}]</span>
@@ -717,9 +724,11 @@ function InvEvidenceRow({ item, onOpen }) {
         </TagPill>
       )}
       <span className="att-row__by">
-        {item.integration
-          ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
-          : "Investigation"}
+        {isWeb
+          ? `${item.domain}${item.stream ? ` · ${item.stream}` : ""}`
+          : item.integration
+            ? `${item.integration}${item.stream ? ` · ${item.stream}` : ""}`
+            : "Investigation"}
         {item.time ? ` · ${relT(item.time)}` : ""}
       </span>
       <span className="att-row__go" aria-hidden="true">

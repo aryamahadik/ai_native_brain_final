@@ -17,7 +17,9 @@ function host(u) {
   try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return String(u).replace(/^https?:\/\/(www\.)?/, '').split('/')[0]; }
 }
 
-function Favicon({ domain, size = 16 }) {
+/* Exported: the cluster legend and Validate need the same site marks, and a second copy of the
+   relay call is how two surfaces end up disagreeing about fallbacks. */
+export function Favicon({ domain, size = 16 }) {
   const d = (domain || '').replace(/^www\./, '');
   if (!d) return <span className="exs-fav exs-fav--none" style={{ width: size, height: size }} aria-hidden />;
   // same-origin relay (app/api/favicon) — body-less 404 on failure so the tile can fall back

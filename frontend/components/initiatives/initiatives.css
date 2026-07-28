@@ -12019,3 +12019,17 @@ a.exs-quote__src:hover{ color:var(--accent); }
     border-left: 2px solid color-mix(in oklab, var(--accent) 45%, transparent);
     font-size: var(--t-sm); line-height: 1.5; color: var(--text-2);
 }
+
+/* Per-site marks in a signal-cluster's source legend. A scraped source is not one source: every
+   crawled row carries integration='web_scrape', so without this the legend showed a single generic
+   mark for a crawl spanning dozens of sites. */
+.iv-srcmix-item--web { gap: 5px; }
+.iv-srcmix-doms { display: inline-flex; align-items: center; }
+.iv-srcmix-dom {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; margin-right: -3px; border-radius: 999px;
+  background: var(--canvas, var(--bg)); box-shadow: 0 0 0 1px var(--hairline);
+}
+.iv-srcmix-dom:last-child { margin-right: 0; }
+.iv-srcmix-dom .exs-fav { border-radius: 3px; }
+.iv-srcmix-more { font-size: 9.5px; font-weight: 650; color: var(--text-3); margin-left: 2px; }

@@ -162,3 +162,84 @@
 [data-theme="dark"] .bill-plans__card{ background:color-mix(in oklab,var(--over) 91%,var(--accent) 9%); border-color:color-mix(in oklab,var(--hairline) 78%,var(--accent) 22%); box-shadow:0 1px 0 rgba(255,255,255,.045) inset,0 18px 40px -32px rgba(0,0,0,.92); }
 [data-theme="dark"] .bill-plans__card:hover{ background:color-mix(in oklab,var(--over) 84%,var(--accent) 16%); border-color:var(--accent-line); }
 [data-theme="dark"] .bill-plans__card.is-popular{ background:color-mix(in oklab,var(--over) 75%,var(--accent) 25%); box-shadow:0 0 0 1px var(--accent),0 20px 50px -28px color-mix(in oklab,var(--accent) 55%,transparent); }
+
+/* ══ PLAN CARDS — ported from the marketing site (vernais_website pricing) ══════════════════
+   The site's card is a watercolour ART CELL with a solid card floating inside it, so the art reads
+   as a thick painted border. Rebuilt on the app's own tokens rather than copied verbatim: the site
+   CSS keys off its own palette (--mine-shaft, --blaze-orange, --muted-59) and is light-only, and
+   dragging those in would leave these cards unable to follow the app's dark theme.
+   Art lives in /public/assets/plan-art, copied from the site so both surfaces show the same cards. */
+.vp-plans__grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; align-items: stretch;
+}
+@media (max-width: 1100px) { .vp-plans__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px)  { .vp-plans__grid { grid-template-columns: 1fr; } }
+
+.vp-cell {
+  /* FLEX, not `height:100%` on the child. Grid stretch sets the cell's BORDER-box height, so a
+     child at height:100% resolves against the content box and then overhangs the padding — the
+     inner card printed past the bottom edge of its own art. Letting the child flex to fill is
+     immune to that. */
+  position: relative; display: flex; padding: 22px; border-radius: 6px; min-width: 0;
+  background-image: var(--vp-art); background-size: cover; background-position: center;
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.vp-cell:hover { transform: translateY(-3px); box-shadow: 0 18px 40px -26px color-mix(in oklab, var(--text) 60%, transparent); }
+
+.vp-tier {
+  position: relative; display: flex; flex-direction: column; flex: 1 1 auto;
+  padding: 26px 22px; background: var(--over); min-width: 0;
+}
+/* The featured tier is a SOLID accent card — on the site it is the one card that inverts. */
+.vp-cell.is-featured .vp-tier { background: var(--accent); }
+.vp-cell.is-featured .vp-tier__name,
+.vp-cell.is-featured .vp-price__cur,
+.vp-cell.is-featured .vp-price__fig { color: var(--on-accent); }
+.vp-cell.is-featured .vp-price__unit,
+.vp-cell.is-featured .vp-price__note,
+.vp-cell.is-featured .vp-tier__tag,
+.vp-cell.is-featured .vp-tier__list li { color: color-mix(in oklab, var(--on-accent), transparent 22%); }
+.vp-cell.is-featured .vp-tier__list li b { color: var(--on-accent); }
+.vp-cell.is-featured .vp-tier__top { border-bottom-color: color-mix(in oklab, var(--on-accent), transparent 78%); }
+.vp-cell.is-featured .vp-mark::before { background: var(--on-accent); }
+
+.vp-ribbon {
+  position: absolute; top: 14px; right: 14px; display: inline-flex; align-items: center;
+  padding: 5px 12px; border-radius: 999px;
+  background: var(--over); color: var(--text-strong);
+  font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+}
+.vp-ribbon--current { background: var(--accent-weak); color: var(--accent); border: 1px solid var(--accent-line); }
+
+.vp-tier__top { padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--hairline); }
+.vp-tier__name {
+  display: block; font-family: var(--font-display, var(--sans)); font-weight: 400; font-size: 25px;
+  letter-spacing: -.02em; color: var(--text-strong); line-height: 1.1;
+}
+.vp-price { display: flex; align-items: baseline; gap: 3px; margin-top: 13px; }
+.vp-price__cur { font-size: 17px; font-weight: 600; color: var(--text-strong); align-self: flex-start; margin-top: 4px; }
+.vp-price__fig {
+  font-size: 38px; font-weight: 600; line-height: 1; letter-spacing: -.03em;
+  color: var(--text-strong); font-variant-numeric: tabular-nums;
+}
+.vp-price__unit { font-size: 12px; color: var(--text-3); margin-left: 4px; }
+.vp-price__note { margin: 9px 0 0; font-size: var(--t-xs); color: var(--text-3); }
+.vp-tier__tag { margin: 13px 0 0; font-size: 13.5px; line-height: 1.42; color: var(--text-2); }
+
+.vp-tier__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; }
+.vp-tier__list li { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.42; color: var(--text-2); }
+.vp-tier__list li b { color: var(--text-strong); font-weight: 600; }
+.vp-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 19px; }
+.vp-mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-strong); }
+
+.vp-cta {
+  margin-top: 24px; width: 100%; height: 40px; padding: 0 18px; border-radius: 999px; cursor: pointer;
+  font-size: var(--t-sm); font-weight: 550; font-family: inherit;
+  border: 1px solid var(--frame); background: transparent; color: var(--text-strong);
+  transition: background .16s ease, border-color .16s ease, opacity .16s ease;
+}
+.vp-cta:hover:not(:disabled) { background: var(--fill); border-color: var(--text-3); }
+.vp-cta:disabled { opacity: .55; cursor: default; }
+/* on the featured card the CTA inverts against the accent fill */
+.vp-cta--solid { background: var(--over); border-color: var(--over); color: var(--text-strong); }
+.vp-cta--solid:hover:not(:disabled) { background: var(--over); border-color: var(--over); opacity: .9; }

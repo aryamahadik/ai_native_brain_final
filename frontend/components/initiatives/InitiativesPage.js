@@ -18,6 +18,7 @@ import { listProducts } from "@/lib/productsApi";
 import teamApi from "@/lib/teamApi";
 import { openUserProfile } from "@/lib/userProfile";
 import UserAvatar from "@/components/UserAvatar";
+import { Favicon as SiteFavicon } from "./ExternalSignals";
 import HypothesesView from "./HypothesesView";
 import DecideView from "./DecideView";
 import FilesView from "./FilesView";
@@ -3387,10 +3388,32 @@ function ClusterCard({ cluster, onOpen }) {
           </div>
           <div className="iv-srcmix-leg">
             {mix.map((m, i) => (
-              <span className="iv-srcmix-item" key={i} title={`${INT_LABEL(m.integration)} ${m.total || m.count || 0}`}>
-                <Logo slug={m.integration} name={m.integration} size={14} />
-                <b>{m.total || m.count || 0}</b>
-              </span>
+              /* A scraped source is not ONE source. Every crawled row carries
+                 integration='web_scrape', so this legend showed a single generic mark for a crawl
+                 that spanned dozens of sites. When the row carries its per-site breakdown
+                 (initiatives/store.derive_identify), show those sites' REAL favicons instead. */
+              Array.isArray(m.domains) && m.domains.length ? (
+                <span
+                  className="iv-srcmix-item iv-srcmix-item--web"
+                  key={i}
+                  title={`${m.domains.length} site${m.domains.length === 1 ? '' : 's'} · ${m.domains.map((d) => `${d.domain} ${d.total}`).join(' · ')}`}
+                >
+                  <span className="iv-srcmix-doms">
+                    {m.domains.slice(0, 5).map((d) => (
+                      <span className="iv-srcmix-dom" key={d.domain}>
+                        <SiteFavicon domain={d.domain} size={13} />
+                      </span>
+                    ))}
+                  </span>
+                  {m.domains.length > 5 && <span className="iv-srcmix-more">+{m.domains.length - 5}</span>}
+                  <b>{m.total || m.count || 0}</b>
+                </span>
+              ) : (
+                <span className="iv-srcmix-item" key={i} title={`${INT_LABEL(m.integration)} ${m.total || m.count || 0}`}>
+                  <Logo slug={m.integration} name={m.integration} size={14} />
+                  <b>{m.total || m.count || 0}</b>
+                </span>
+              )
             ))}
           </div>
         </div>
