@@ -47,6 +47,14 @@ export default function ChatArea({
   const prevLen = useRef(0);
   const prevScrollH = useRef(0);
   const atBottom = useRef(true);
+  /* Has THIS conversation been placed at its opening position yet?
+     Opening a conversation used to walk itself all the way to the oldest message. The layout effect
+     pins to the bottom, but that assignment FIRES A SCROLL EVENT, and until the pin actually lands
+     (the column is still growing as avatars/embeds/fonts lay out) `scrollTop` is still 0 — so
+     `onScroll`'s "near the top → load older" branch read it as the user scrolling up, prepended a
+     page, and did it again, and again. Slack and Discord open at the newest message; nothing may
+     react to scrolling until we have put the view there. */
+  const positioned = useRef(false);
 
   const scope = view.kind === 'room' ? 'room' : 'channel';
   const isDM = view.kind === 'room';
@@ -57,6 +65,7 @@ export default function ChatArea({
     // Opening a channel/DM must land at the BOTTOM (newest) like Discord/Slack — reset the scroll refs so
     // the layout effect below pins to bottom for the new view (they otherwise carry over from the last one).
     atBottom.current = true; prevFirst.current = null; prevLen.current = 0; prevScrollH.current = 0;
+    positioned.current = false;   // a new conversation must be placed before scroll means anything
     setShowJump(false);
     closeHeaderMenu();
   }, [view.id]);
@@ -84,15 +93,26 @@ export default function ChatArea({
     const grew = messages.length > prevLen.current;
     const prepended = grew && prevFirst.current && first !== prevFirst.current
       && messages.some((m) => m.id === prevFirst.current) && messages[0].id !== prevFirst.current;
-    if (prepended) {
+    if (prepended && positioned.current) {
       el.scrollTop = el.scrollHeight - prevScrollH.current;
-    } else if (atBottom.current) {
+    } else if (atBottom.current || !positioned.current) {
+      // Opening pin. Forced while unpositioned — `atBottom` is meaningless before the view has
+      // been placed, and an empty/short column makes every reading of it true anyway.
       el.scrollTop = el.scrollHeight;
-      // late layout (fonts, embeds) can grow the column AFTER this effect — re-pin next frame so
-      // opening a conversation always lands on the LATEST message, never mid-thread.
-      requestAnimationFrame(() => {
+      // Late layout (fonts, avatars, embeds) keeps growing the column after this effect, so re-pin
+      // across the next couple of frames and only THEN call the view placed: from that moment a
+      // scroll event is a real user gesture and "near the top" may load older messages.
+      const settle = () => {
         const s = scrollRef.current;
-        if (s && atBottom.current) s.scrollTop = s.scrollHeight;
+        if (!s) return;
+        if (atBottom.current || !positioned.current) s.scrollTop = s.scrollHeight;
+      };
+      requestAnimationFrame(() => {
+        settle();
+        requestAnimationFrame(() => {
+          settle();
+          positioned.current = true;
+        });
       });
     }
     prevFirst.current = first;
@@ -114,6 +134,10 @@ export default function ChatArea({
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    // Ignore scroll events until the opening position has been placed. They are OUR OWN pin
+    // echoing back, and acting on them is what walked a freshly-opened conversation to its oldest
+    // message (scrollTop still 0 → "near the top" → load older → repeat).
+    if (!positioned.current) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
     atBottom.current = dist < 140;
     setShowJump(dist >= 140);   // show the jump-to-latest pill once the user has scrolled up
@@ -125,7 +149,7 @@ export default function ChatArea({
   const jumpToBottom = () => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-    atBottom.current = true; setShowJump(false);
+    atBottom.current = true; positioned.current = true; setShowJump(false);
   };
 
   // visible plain text of a message (for the in-thread search filter)

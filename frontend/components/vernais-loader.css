@@ -11,13 +11,27 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f6f5f1;                 /* fixed warm off-white — same on light + dark */
+  background: var(--vl-bg);
   transition: opacity .55s cubic-bezier(.4, 0, .2, 1);
 
   /* palette knobs */
+  --vl-bg: #f6f5f1;                     /* warm off-white */
   --vl-ink: #181818;                    /* matches the logo ink */
-  --vl-accent: var(--accent, #ff6300);  /* brand accent (loader dots + ambient glow) */
+  --vl-accent: var(--accent, #2f74e0);  /* brand accent (loader dots + ambient glow) */
   --vl-muted: #a49f97;
+  --vl-word-filter: none;
+}
+
+/* DARK MODE. This screen used to be pinned to the off-white in BOTH themes — so a dark-mode user
+   got a full-bleed white flash on every boot and every workspace switch, which is the one moment
+   the app is meant to feel calm. The wordmark is a PNG, which is why it was pinned: it is pure
+   black on transparent (verified), so `invert(1)` maps it exactly to white with nothing else in
+   the image to distort. The mark is SVG and follows --vl-ink on its own. */
+[data-theme="dark"] .vload {
+  --vl-bg: #100f0e;                     /* = --bg in tokens.css's dark block */
+  --vl-ink: #f3efe9;
+  --vl-muted: #7d766d;
+  --vl-word-filter: invert(1);
 }
 
 /* a whisper of depth behind the mark — never competes with the logo */
@@ -88,6 +102,7 @@
   background: url(/vernais-logo.png) no-repeat;
   background-size: auto var(--vl-h);
   background-position: calc(var(--vl-h) * -0.9065) center;  /* shift off the mark, show only "vernais" */
+  filter: var(--vl-word-filter);        /* black ink → white in dark; `none` in light */
 }
 
 /* ── status line — centred under the logo ── */
