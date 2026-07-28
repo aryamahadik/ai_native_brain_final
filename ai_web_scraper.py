@@ -209,6 +209,30 @@ def request_stop():
     global _stop_requested
     _stop_requested = True
 
+
+def _install_stop_signals():
+    """Turn SIGTERM/SIGINT into a cooperative stop instead of instant death.
+
+    Python's default SIGTERM terminates immediately: no `finally`, no atexit, no unwinding — so
+    `_reset_driver()` (the only thing that closes Chrome over CDP) never ran, and the browser was
+    left orphaned every single time the server stopped a scrape. Flipping the flag lets the crawl
+    loop exit on its own and reach its normal teardown. The server still escalates to SIGKILL if
+    this takes too long, and kills Chrome's own process group as a backstop."""
+    import signal as _signal
+
+    def _on_signal(signum, _frame):
+        request_stop()
+        try:
+            _add_log(f"⏹ Stop signal ({signum}) received - shutting down cleanly")
+        except Exception:                                                 # noqa: BLE001
+            pass
+
+    for _s in (_signal.SIGTERM, _signal.SIGINT):
+        try:
+            _signal.signal(_s, _on_signal)
+        except Exception:                                                 # noqa: BLE001
+            pass
+
 def clear_stop():
     global _stop_requested
     _stop_requested = False
@@ -1418,6 +1442,26 @@ Rules:
 _driver: driverless_webdriver.Chrome | None = None
 
 
+def _kill_chrome_group(chrome_pid):
+    """SIGKILL the browser's OWN process group. Precise (only this run's Chrome and its renderers)
+    and correct — selenium_driverless setsids Chrome, so it leads its own group; our own pgid never
+    contains it. Never touches this process's group."""
+    import signal as _signal
+    if not chrome_pid:
+        return False
+    try:
+        pgid = os.getpgid(int(chrome_pid))
+    except Exception:                                                     # noqa: BLE001
+        return False
+    if pgid == os.getpgid(0):          # would be us — refuse
+        return False
+    try:
+        os.killpg(pgid, _signal.SIGKILL)
+        return True
+    except Exception:                                                     # noqa: BLE001
+        return False
+
+
 async def _kill_orphan_driverless_chromes():
     """Kill Chrome processes left from crashed runs (user-data-dir path contains selenium_driverless_).
 
@@ -1520,6 +1564,21 @@ async def _get_driver() -> driverless_webdriver.Chrome:
         raise RuntimeError(f"Chrome startup failed: {e}") from e
 
     _driver = candidate
+    # selenium_driverless launches Chrome with `preexec_fn=os.setsid` (webdriver.py:236), so the
+    # browser is its OWN session and process-group leader — it is NOT in this process's group, and
+    # no group signal derived from OUR pgid can ever reach it. Remember its pid so teardown (and,
+    # via the pid file, the server) can signal CHROME's group, which is the only group that
+    # actually contains the browser.
+    try:
+        _chrome_pid = getattr(candidate, "_process", None)
+        _chrome_pid = getattr(_chrome_pid, "pid", None)
+        if _chrome_pid:
+            globals()["_CHROME_PID"] = int(_chrome_pid)
+            _pf = os.environ.get("SCRAPE_CHROME_PID_FILE")
+            if _pf:
+                Path(_pf).write_text(str(int(_chrome_pid)), encoding="utf-8")
+    except Exception:                                                     # noqa: BLE001
+        pass
     return _driver
 
 
@@ -1529,11 +1588,15 @@ async def _reset_driver():
         return
     d = _driver
     _driver = None  # clear first so re-entrant calls see None
+    _cpid = globals().get("_CHROME_PID")
     try:
         await asyncio.shield(d.__aexit__(None, None, None))
         log.info("🔒 Chrome closed")
     except Exception as e:
         log.warning(f"Chrome close error (ignored): {e}")
+    # Backstop: a CDP close can fail (hung renderer, killed connection) and would leave the browser
+    # running. Chrome is its own session leader, so signalling ITS group is what actually ends it.
+    _kill_chrome_group(_cpid)
 
 
 async def bypass_and_extract(
@@ -1811,8 +1874,13 @@ async def scrape_multiple_urls_to_file(
     _run_start = time.time()
 
     while cursor < len(pending_urls):
-        # Check stop flag
-        if _stop_requested:
+        # `is_stopped()` — NOT the bare `_stop_requested` flag. That flag is only ever set by
+        # request_stop(), which the server calls exclusively on its IN-PROCESS fallback path, so in
+        # a detached run (the default) it is permanently False and this loop could not be stopped
+        # at all. is_stopped() checks the flag AND the SCRAPE_STOP_FILE sentinel the server writes,
+        # so pressing Stop now actually ends the crawl instead of relying on the SIGTERM that
+        # follows — which is what left Chrome running, since a kill skips all teardown.
+        if is_stopped():
             _add_log("⏹ Stop requested - exiting scrape loop")
             break
         # Global page / wall-clock budget — stops a truly-unbounded 'all' crawl regardless of page_limit.
@@ -2141,7 +2209,9 @@ async def scrape_multiple_urls_to_file(
     print(f"{'='*60}")
 
     return {
-        "status": "complete" if not _stop_requested else "stopped",
+        # is_stopped(), not the bare flag: a detached run is stopped via the sentinel file, so the
+        # flag alone would report a user-stopped crawl as "complete".
+        "status": "complete" if not is_stopped() else "stopped",
         "total_scraped": len(all_results),
         "output_file": str(output_file),
         "status_file": str(status_file),
@@ -3196,16 +3266,16 @@ async def ai_web_scraper(
         sem = asyncio.Semaphore(3)
 
         async def _search_one(i: int, variant: str) -> list:
-            if _stop_requested:
+            if is_stopped():
                 return []
             await asyncio.sleep(i * 0.15)
-            if _stop_requested:
+            if is_stopped():
                 return []
             async with sem:
-                if _stop_requested:
+                if is_stopped():
                     return []
                 results = await asyncio.to_thread(search_web, variant)
-                if _stop_requested:
+                if is_stopped():
                     return []
                 urls = [r.get("href", "") for r in results if r.get("href")]
                 _add_log(f"[{i+1}/{len(variations)}] {variant[:50]} → {len(urls)} URLs")
@@ -3221,7 +3291,7 @@ async def ai_web_scraper(
 
         results_list = await asyncio.gather(*[_search_one(i, v) for i, v in enumerate(variations)])
 
-        if _stop_requested:
+        if is_stopped():
             _add_log("⏹ Search stopped by user")
             if progress_callback:
                 await progress_callback({"event": "stopped", "message": "Search stopped by user"})
@@ -3460,4 +3530,7 @@ async def main():
 
 
 if __name__ == "__main__":
+    # Detached runs are stopped with a signal; without this the process dies mid-crawl with no
+    # teardown and leaves its Chrome running.
+    _install_stop_signals()
     asyncio.run(main())

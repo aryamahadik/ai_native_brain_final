@@ -111,7 +111,20 @@ export default function ChatArea({
         settle();
         requestAnimationFrame(() => {
           settle();
-          positioned.current = true;
+          // Only call the view PLACED if it actually had a layout box to be placed in. AppShell
+          // keeps Wire MOUNTED under display:none while another section is active, so it can mount
+          // and load its messages with no box at all — scrollHeight and clientHeight are both 0,
+          // the pin above assigns scrollTop = 0, and marking it placed there is exactly what left
+          // the list sitting on the OLDEST message when the user came back to it. rAF still fires
+          // for a hidden subtree, so nothing else caught this. The observer below finishes the job
+          // the moment the view gains height.
+          const s2 = scrollRef.current;
+          // The `|| no ResizeObserver` arm keeps the old behaviour on a browser that cannot
+          // observe the size change: without the observer below, leaving this false forever would
+          // strand onScroll's early-return and kill scrolling, jump-to-latest and load-older.
+          if (s2 && (s2.clientHeight > 0 || typeof ResizeObserver === 'undefined')) {
+            positioned.current = true;
+          }
         });
       });
     }
@@ -119,6 +132,41 @@ export default function ChatArea({
     prevLen.current = messages.length;
     prevScrollH.current = el.scrollHeight;
   }, [messages]);
+
+  /* The view can be given its layout box long AFTER it mounted — Wire is kept mounted under
+     display:none while another section is active, so after a reload the whole conversation loads
+     with nothing to measure, and it only gains height when the user navigates back to it. Nothing
+     re-runs at that moment (`messages` has not changed), so whatever scrollTop it was left with —
+     0, the oldest message — is what they see. Watching the container's size catches exactly that
+     transition and puts the view where it should have opened. It also keeps a resize (window,
+     composer growing) pinned to the newest message, which is the behaviour Slack and Discord have.
+     A user who has deliberately scrolled up is never yanked to the bottom: once the view is really
+     placed, this only acts while they are already at the bottom. */
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let hadBox = el.clientHeight > 0;
+    const ro = new ResizeObserver(() => {
+      const s = scrollRef.current;
+      if (!s) return;
+      const has = s.clientHeight > 0;
+      if (!has) { hadBox = false; return; }              // hidden — nothing to place yet
+      const revealed = !hadBox;                          // 0 → real height: a genuine hide→show
+      hadBox = true;
+      // A reveal ALWAYS re-opens at the newest message. The browser does not keep scrollTop for an
+      // element that lost its box, so coming back from another section lands at 0 = the oldest
+      // message no matter how the view was left — which is the bug being fixed. Discord and Slack
+      // both re-open a conversation at the bottom, so this is also the expected behaviour.
+      // An ordinary resize (window, composer growing) must NOT yank someone reading history, so
+      // there it only re-pins when they are already at the bottom.
+      if (!revealed && positioned.current && !atBottom.current) return;
+      s.scrollTop = s.scrollHeight;
+      atBottom.current = true;
+      positioned.current = true;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // images/GIFs/video posters load asynchronously and grow the scroll column long after the
   // layout effect ran — while the user is still "at bottom", every media load re-pins to the

@@ -18440,11 +18440,26 @@ def _read_brain_status():
 
 
 def _pid_alive(pid):
-    """True if a process with this pid currently exists (crash detection for a stuck run)."""
+    """True if a process with this pid currently exists (crash detection for a stuck run).
+
+    A ZOMBIE must read as dead. The scrape subprocess is our child and nothing reaps it, so once it
+    exits it lingers as a defunct entry — and `os.kill(pid, 0)` SUCCEEDS on a zombie. That made a
+    crashed scrape look like it was still running forever: reconcile kept the status at 'running',
+    the UI kept showing a live run, and the one-scrape-per-conversation guard then refused to start
+    a new one. Reaping first collapses that case: waitpid clears the zombie and the pid genuinely
+    stops existing. WNOHANG never blocks, and a still-running child just returns (0, 0)."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return False
+    try:
+        reaped, _ = os.waitpid(pid, os.WNOHANG)
+        if reaped == pid:
+            return False                      # it had exited; the zombie is now gone
+    except ChildProcessError:
+        pass                                  # not our child (e.g. restored after a restart)
+    except Exception:                                                     # noqa: BLE001
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -20415,6 +20430,89 @@ def _scrape_for_thread(tid):
     return mine[-1]
 
 
+def _sweep_orphan_chromes():
+    """Kill Chrome left behind by a CRASHED scrape. Only safe when no run is live — the match is
+    unscoped (every selenium_driverless Chrome), so running it while a scrape is going would kill
+    that scrape's browser. The scraper subprocess is no longer allowed to do this itself."""
+    if _scrape_live():
+        return False
+    import sys as _sys                      # `sys` is not a top-level import in this module
+    if _sys.platform not in ("darwin", "linux"):
+        return False
+    try:
+        subprocess.run("pkill -9 -f 'selenium_driverless_' 2>/dev/null || true",
+                       shell=True, timeout=10)
+        return True
+    except Exception:                                                     # noqa: BLE001
+        return False
+
+
+def _kill_chrome_group(chrome_pid_file):
+    """SIGKILL the browser's OWN process group, read from the file the run publishes.
+
+    selenium_driverless launches Chrome with `preexec_fn=os.setsid` (webdriver.py:236), so Chrome
+    leads its OWN session — it is NOT in the scrape's process group, and no signal derived from
+    that group can ever reach it. This is the only handle the server has on the browser, and it is
+    what makes Stop actually close it when the run had to be killed outright."""
+    if not chrome_pid_file:
+        return False
+    try:
+        pid = int(Path(chrome_pid_file).read_text(encoding="utf-8").strip())
+    except Exception:                                                     # noqa: BLE001
+        return False
+    try:
+        pgid = os.getpgid(pid)
+    except Exception:                                                     # noqa: BLE001
+        return False                                   # already gone
+    if pgid == os.getpgid(0):                          # would be us — refuse
+        return False
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+        return True
+    except Exception:                                                     # noqa: BLE001
+        return False
+
+
+def _terminate_scrape_process(pid, grace=4.0, chrome_pid_file=None):
+    """End a detached scrape AND the Chrome it launched.
+
+    Order matters. The stop SENTINEL has already been written by the caller and the crawl loop now
+    actually polls it, so the run is given `grace` seconds to notice and shut itself down — that
+    path closes Chrome properly over CDP. Only if it does not go quietly do we SIGTERM (which it
+    now handles cooperatively) and finally SIGKILL.
+
+    Chrome is then killed via its OWN process group. This is NOT the scrape's group: the browser is
+    setsid'd into its own session, which is why the obvious `killpg(os.getpgid(scrape_pid))` looks
+    right and does nothing — the browser survives it and gets reparented to init. Signalling the
+    single scrape pid (rather than its group) also keeps the blast radius of a recycled pid to one
+    process, matching what _webscrape_reconcile is careful about."""
+    try:
+        pid = int(pid)
+    except Exception:                                                     # noqa: BLE001
+        _kill_chrome_group(chrome_pid_file)
+        return False
+    deadline = time.time() + grace
+    while time.time() < deadline and _pid_alive(pid):
+        time.sleep(0.1)                                # let it stop cooperatively and close Chrome
+    if _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:                                                 # noqa: BLE001
+            pass
+        deadline = time.time() + 3.0
+        while time.time() < deadline and _pid_alive(pid):
+            time.sleep(0.1)
+    if _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except Exception:                                                 # noqa: BLE001
+            pass
+    # Backstop regardless of how it ended: if the run was killed before it could close Chrome, this
+    # is what stops the browser.
+    _kill_chrome_group(chrome_pid_file)
+    return True
+
+
 def _scrape_resolve(request=None, scrape_id=None, thread_id=None):
     """Which job THIS caller means: an explicit id, else their thread's, else the newest.
 
@@ -21476,6 +21574,10 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     # started from the browser is not an agent turn at all, so sniffing it would stamp jobs with
     # whatever thread happened to run last.
     _tid = (getattr(req, "thread_id", "") or "").strip() or _AGENT_TURN.get("thread_id")
+    # Clear Chrome left behind by a crashed run. Done HERE, before anything is spawned, because
+    # this is the only moment the unscoped match is safe — it is a no-op while another scrape is
+    # live, which is exactly what stops one run's cleanup from killing another's browser.
+    _sweep_orphan_chromes()
     if SCRAPE_DETACHED:
         # ONE PER THREAD, several across threads. Refusing globally is what made starting a scrape in
         # one conversation abandon another's.
@@ -21572,6 +21674,7 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         log_file = str(_base / f"scrape_{sid}.log")
         stop_file = str(_base / f"scrape_{sid}.stop")
         done_file = str(_base / f"scrape_{sid}.done")
+        chrome_pid_file = str(_base / f"scrape_{sid}.chromepid")
         args_file = str(_base / f"scrape_{sid}_args.json")
         try:
             # sweep stale scrape_* temp files from prior runs (logs/sentinels/args/output) so the dir
@@ -21619,7 +21722,20 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                        # symptom with a harder-to-find cause. So the sweep is skipped when another
                        # run is already live; the first/only run still reaps crashed-run orphans,
                        # which is what it exists for.
-                       "SCRAPER_SKIP_CHROME_KILL": "1" if _scrape_live() else "0"})
+                       # ALWAYS skip. The scraper's orphan cleanup is an UNSCOPED
+                       # `pkill -9 -f selenium_driverless_`, and it re-runs on every driver
+                       # relaunch (a page timeout is enough) — so any run allowed to do it kills
+                       # every OTHER conversation's Chrome. This used to be
+                       # `"1" if _scrape_live() else "0"`, evaluated ONCE at spawn: the first run
+                       # started got "0" and stayed a landmine for every run after it.
+                       # Orphan cleanup now happens server-side, below, and only when nothing is
+                       # live — the one moment an unscoped kill is safe.
+                       "SCRAPER_SKIP_CHROME_KILL": "1",
+                       # Where the run publishes its Chrome pid. selenium_driverless setsids Chrome
+                       # into its OWN session, so it is NOT in the run's process group — this file
+                       # is the only way the server can reach the browser if the run has to be
+                       # SIGKILLed before it can clean up after itself.
+                       "SCRAPE_CHROME_PID_FILE": chrome_pid_file})
             _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
             # The SCRIPT and the cwd stay in the REPO (that is where ai_web_scraper.py and its
             # sibling imports live) — only the run's log/stop/done/args files moved to `_base`.
@@ -21635,7 +21751,8 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         # newest run while `_scrape_job(sid)` addresses this one specifically.
         _scrape_register(sid, {"id": sid, "status": "running", "query": q, "output": out, "error": None,
                            "task": None, "pid": _proc.pid, "log_file": log_file, "stop_file": stop_file,
-                           "done_file": done_file, "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
+                           "done_file": done_file, "chrome_pid_file": chrome_pid_file,
+                           "workspace": _scrape_owner_ws(request),  # SEC-006/F029/V2: reliable owner attribution
                            # the conversation that OWNS this job — only it is offered web_scrape_stop
                            "thread_id": _tid,
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
@@ -21963,10 +22080,10 @@ def webscrape_stop(request: Request, scrape_id: str | None = None, thread_id: st
                 Path(sf).write_text("stop", encoding="utf-8")
             except Exception:
                 pass
-        try:
-            os.kill(int(_job["pid"]), signal.SIGTERM)
-        except Exception:
-            pass
+        # Kill the whole process GROUP: the run leads its own session and Chrome is in that group.
+        # Signalling only the pid left the browser running after Stop — the scraper has no SIGTERM
+        # handler and no `finally`, so the _reset_driver() that closes Chrome never ran on a kill.
+        _terminate_scrape_process(_job["pid"], chrome_pid_file=_job.get("chrome_pid_file"))
         _job["status"] = "stopped"
         _job["pid"] = None
         _webscrape_kg_cancel(_job)
