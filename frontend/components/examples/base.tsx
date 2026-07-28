@@ -371,7 +371,19 @@ const Thread: FC = () => {
         autoScroll
         data-slot="aui_thread-viewport"
         className={cn(
-          "relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth px-4 pt-4",
+          /* NO `scroll-smooth`. CSS `scroll-behavior: smooth` applies to PROGRAMMATIC scrolling
+             too, and both assistant-ui and this app scroll this viewport programmatically:
+               · `useScrollLock` (the thing that stops the transcript jumping when a reasoning or
+                 tool block opens/closes) pins the viewport by assigning `scrollTop` on every
+                 scroll event. Under smooth behavior each assignment STARTS AN ANIMATION instead of
+                 snapping — measured in Chrome: set 400, reads back 739 — so the lock never holds
+                 and its repeated resets stack overlapping animations. That feedback loop is what
+                 made the transcript drift up and down while reasoning streamed.
+               · the library already passes `behavior` EXPLICITLY on every scroll it performs
+                 (`viewport.scrollTo({ top, behavior: "smooth" })`, `scrollToBottom(behavior)`), so
+                 it loses nothing here — and a deliberate `behavior: "auto"` can finally be instant
+                 instead of being forced to animate by the stylesheet. */
+          "relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll px-4 pt-4",
           isEmpty && "justify-center",
         )}
       >
