@@ -18111,17 +18111,18 @@ def _dash_throughput(rng):
 _MON_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
-def _dash_initiatives_series():
+def _dash_initiatives_series(items=None):
     """REAL initiative-creation timeline over the ACTUAL data span (earliest created →
     now), bucketed by day / week / month depending on how wide the span is. Each bucket
     carries the count created in it AND the cumulative running total. Deliberately
     INDEPENDENT of the dashboard range toggle — initiatives are created over months, so a
     7-day window would drop most of them and show a misleading near-empty chart.
     Returns (series, total_created)."""
-    try:
-        items = initiatives.list_with_counts().get("items") or []
-    except Exception:
-        items = []
+    if items is None:
+        try:
+            items = initiatives.list_with_counts().get("items") or []
+        except Exception:
+            items = []
     dates = sorted(d for d in (_parse_naive_utc(it.get("created_at")) for it in items) if d)
     total = len(dates)
     if not dates:
@@ -18224,8 +18225,12 @@ def dashboard_overview(range: str = "7d"):
     confidence, conf_sum, conf_n = 0.0, 0, 0
     decision_ready, total_active, escalations = 0, 0, 0
     dr_list, stage_counts = [], {s: 0 for s in ("identify", "validate", "decide", "act", "measure")}
+    # None (not []) so that if the fetch below raises, the series further down falls back to doing
+    # its OWN fetch — exactly what it did before it started reusing these rows.
+    _all_inits = None
     try:
-        items = [it for it in (initiatives.list_with_counts().get("items") or []) if not it.get("archived")]
+        _all_inits = initiatives.list_with_counts().get("items") or []
+        items = [it for it in _all_inits if not it.get("archived")]
         total_active = len(items)
         stale_days = int(os.environ.get("INITIATIVE_STALE_DAYS", "14"))
         now = datetime.now(timezone.utc)
@@ -18379,7 +18384,10 @@ def dashboard_overview(range: str = "7d"):
 
     # real initiative-creation timeline (own data-driven span, independent of the range toggle)
     try:
-        _init_series, _init_created_total = _dash_initiatives_series()
+        # reuse the rows already fetched above — this re-ran the same unprojected, unlimited
+        # `SELECT FROM initiatives` (~199KB re-fetched and re-shaped) to read one field per row.
+        # Pass the UNFILTERED list: the series counts archived initiatives too.
+        _init_series, _init_created_total = _dash_initiatives_series(_all_inits)
     except Exception as e:
         print("dashboard initiatives series failed:", e)
         _init_series, _init_created_total = [], 0
@@ -20859,15 +20867,20 @@ def _webscrape_register_storage(job=None):
         print("scrape storage register failed:", e)
 
 
-def _webscrape_reconcile():
+def _webscrape_reconcile(job=None):
     """Resolve a detached scrape's CURRENT status. The subprocess owns the truth, and it writes its done-file
     BEFORE exiting — so CHECK THE DONE-FILE FIRST (it's authoritative and immune to PID reuse), and only treat
-    a live PID as 'running' when no done-file exists yet."""
-    pid = _WEBSCRAPE.get("pid")
+    a live PID as 'running' when no done-file exists yet.
+
+    `job` names WHICH run to reconcile. With several running at once the global slot points at the newest,
+    so reconciling without one would leave every OTHER conversation's finished scrape stuck at 'running'
+    forever — its gate card would poll on and never dispatch."""
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    pid = job.get("pid")
     if not pid:
         return
     # 1) authoritative: the subprocess wrote its final status before exiting
-    df = _WEBSCRAPE.get("done_file")
+    df = job.get("done_file")
     if df and os.path.exists(df):
         final = None
         try:
@@ -20875,24 +20888,24 @@ def _webscrape_reconcile():
         except Exception:
             final = None
         if isinstance(final, dict) and final.get("status"):
-            _WEBSCRAPE["status"] = final["status"]
-            _WEBSCRAPE["error"] = final.get("error") or _WEBSCRAPE.get("error")
-        elif _WEBSCRAPE.get("status") == "running":
-            _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
-        _WEBSCRAPE["pid"] = None
-        _webscrape_register_storage()
-        _webscrape_kg_tick(final=True)
+            job["status"] = final["status"]
+            job["error"] = final.get("error") or job.get("error")
+        elif job.get("status") == "running":
+            job["status"] = "done" if _webscrape_items(job) else "stopped"
+        job["pid"] = None
+        _webscrape_register_storage(job)
+        _webscrape_kg_tick(final=True, job=job)
         _webscrape_persist()
         return
     # 2) no done-file yet → a live PID means it's still running; a dead PID (crash/SIGKILL) → infer
     if _pid_alive(pid):
-        _WEBSCRAPE["status"] = "running"
+        job["status"] = "running"
         return
-    if _WEBSCRAPE.get("status") == "running":
-        _WEBSCRAPE["status"] = "done" if _webscrape_items() else "stopped"
-    _WEBSCRAPE["pid"] = None
-    _webscrape_register_storage()
-    _webscrape_kg_tick(final=True)
+    if job.get("status") == "running":
+        job["status"] = "done" if _webscrape_items(job) else "stopped"
+    job["pid"] = None
+    _webscrape_register_storage(job)
+    _webscrape_kg_tick(final=True, job=job)
     _webscrape_persist()
 
 
@@ -21729,23 +21742,24 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
     # detached: the run is a separate process — read logs from its file (the in-process buffer belongs to
     # another process), and reconcile status via PID only WHILE a pid is set. Gating on log_file (not pid)
     # keeps serving the final log tail after the run finishes and pid is cleared. Same response shape.
-    if SCRAPE_DETACHED and _WEBSCRAPE.get("log_file"):
-        if _WEBSCRAPE.get("pid") is not None:
-            _webscrape_reconcile()
+    if SCRAPE_DETACHED and (_job or {}).get("log_file"):
+        if _job.get("pid") is not None:
+            _webscrape_reconcile(_job)
         logs = []
-        lf = _WEBSCRAPE.get("log_file")
+        lf = _job.get("log_file")
         if lf and os.path.exists(lf):
             try:
                 logs = Path(lf).read_text(encoding="utf-8", errors="ignore").splitlines()[-500:]
             except Exception:
                 logs = []
-        kg_ingest = _webscrape_kg_tick(final=_WEBSCRAPE.get("status") != "running")
-        return {"ok": True, "status": _WEBSCRAPE["status"], "query": _WEBSCRAPE["query"],
-                "scrape_id": _WEBSCRAPE["id"], "error": _WEBSCRAPE["error"], "logs": logs,
+        kg_ingest = _webscrape_kg_tick(final=_job.get("status") != "running", job=_job)
+        return {"ok": True, "status": _job["status"], "query": _job["query"],
+                "scrape_id": _job["id"], "error": _job["error"], "logs": logs,
                 "kg_ingest": kg_ingest}
-    kg_ingest = _webscrape_kg_tick(final=_WEBSCRAPE.get("status") != "running")
-    return {"ok": True, "status": _WEBSCRAPE["status"], "query": _WEBSCRAPE["query"],
-            "scrape_id": _WEBSCRAPE["id"], "error": _WEBSCRAPE["error"], "logs": aws.get_logs(500),
+    _cur = _job if isinstance(_job, dict) else _WEBSCRAPE
+    kg_ingest = _webscrape_kg_tick(final=_cur.get("status") != "running", job=_cur)
+    return {"ok": True, "status": _cur["status"], "query": _cur["query"],
+            "scrape_id": _cur["id"], "error": _cur["error"], "logs": aws.get_logs(500),
             "kg_ingest": kg_ingest}
 
 
@@ -21835,14 +21849,14 @@ def webscrape_result(request: Request, scrape_id: str | None = None, thread_id: 
                 pages = json.loads(path.read_text(encoding="utf-8"))
             except Exception:
                 pages = []
-        items = _webscrape_items()
+        items = _webscrape_items(_job)
         # Preserve page-level results only while extraction/mapping is in-flight.
         # Once complete, the durable workspace KG below owns this screen.
-        if _WEBSCRAPE.get("id") and (items or _WEBSCRAPE.get("status") == "running"):
-            kg_ingest = _webscrape_kg_tick(final=_WEBSCRAPE.get("status") != "running")
-            return {"ok": True, "status": _WEBSCRAPE["status"], "source": "live",
+        if (_job or {}).get("id") and (items or _job.get("status") == "running"):
+            kg_ingest = _webscrape_kg_tick(final=_job.get("status") != "running", job=_job)
+            return {"ok": True, "status": _job["status"], "source": "live",
                     "page_count": len(pages), "item_count": len(items), "pages": pages,
-                    "items": items, "query": _WEBSCRAPE.get("query") or "",
+                    "items": items, "query": _job.get("query") or "",
                     "run_count": 1, "kg_ingest": kg_ingest}
     return _persisted_workspace_scrapes()
 
@@ -21873,16 +21887,17 @@ def webscrape_trace(request: Request, scrape_id: str | None = None, thread_id: s
     return brain_trace(rows[0]["signal_id"])
 
 
-def _webscrape_items() -> list:
+def _webscrape_items(job=None) -> list:
     """Flat list of every scraped item (the external_scrape_sources corpus) from the latest scrape file,
     each tagged with its source _url. This is what the chat agent searches for external (web-scraped) data."""
     # PER-WORKSPACE ISOLATION: the process-global _WEBSCRAPE points at the LATEST scrape regardless of
     # tenant, so gate it to the OWNING workspace — else an investigation/agent in workspace A could read
     # workspace B's live scrape corpus (the previously-ungated _external_mention_count read hole).
-    _sw = _WEBSCRAPE.get("workspace")
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    _sw = job.get("workspace")
     if _sw and _sw != _auth_ctx.active_workspace_id():
         return []
-    out = _WEBSCRAPE.get("output")
+    out = job.get("output")
     path = (Path(__file__).parent / out) if out else None
     if not path or not path.exists():
         return []
@@ -21985,11 +22000,11 @@ def webscrape_ingest(request: Request, scrape_id: str | None = None, thread_id: 
     _job = _scrape_resolve(request, scrape_id, thread_id)
     if not _scrape_owned_by_caller(request, _job):   # SEC-006
         return {"ok": False, "error": "no_active_scrape"}
-    _webscrape_reconcile()
+    _webscrape_reconcile(_job)
     if (_job or {}).get("status") not in ("done", "stopped"):
         return {"ok": False, "error": "scrape_not_finished", "status": (_job or {}).get("status")}
     out = (_job or {}).get("output")
-    items = _webscrape_items()
+    items = _webscrape_items(_job)
     if not out or not items:
         return {"ok": False, "error": "no_items"}
     kg_ingest = _webscrape_kg_tick(final=True, explicit=True, job=_job)

@@ -142,8 +142,15 @@ check("G3 run files live OUTSIDE the repo (a stray log must not trip the dev rel
       "_SCRAPE_RUN_DIR" in srv and "atmos_kg/scrapes/_runs" in srv)
 check("G3 the scraper SCRIPT + cwd still resolve to the repo",
       '_repo / "ai_web_scraper.py"' in srv and "cwd=str(_repo)" in srv)
+# The job still records its owning conversation, but it no longer SNIFFS it. `_AGENT_TURN` falls
+# back to a process-global snapshot of the last agent turn, and a scrape started from the browser
+# is not an agent turn at all — so sniffing stamped jobs with whatever thread happened to run last,
+# which is unusable once several conversations scrape at once. The caller now SENDS it and
+# `_AGENT_TURN` is only the fallback. (This check previously asserted the sniffing form.)
 check("G3 the job records the conversation that owns it",
-      srv.count('"thread_id": _AGENT_TURN.get("thread_id"),') >= 2)
+      srv.count('"thread_id": _tid,') >= 2)
+check("G3 …taken from what the caller SENT, not sniffed from the last agent turn",
+      '_tid = (getattr(req, "thread_id", "") or "").strip() or _AGENT_TURN.get("thread_id")' in srv)
 check("G3 the owner survives a server restart", '"workspace", "thread_id", "kg_sync"' in srv)
 check("G3 only the OWNING thread is handed web_scrape_stop",
       '"web_scrape_status", "external_scrape_search"]' in srv
