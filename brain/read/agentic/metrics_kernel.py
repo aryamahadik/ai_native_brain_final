@@ -300,8 +300,22 @@ def _external_candidates(ctx, window):
     except Exception:                                                 # noqa: BLE001
         return []
     try:
+        # require_relevance=True — a METRIC is not a one-off read of a crawl commissioned for this
+        # question, it is a standing number that keeps counting as the corpus grows. The scraped
+        # corpus accumulates across investigations, so an unfiltered scan tracks whatever was
+        # crawled last: measured here, "External mentions" for a CHECKOUT investigation was 11,
+        # of which 7 were Reddit comments about how a wrist band slips during exercise. The metric
+        # would then rise every time an unrelated scrape ran.
+        #
+        # The formula this slot ships already claims "count(web_scrape signals matching this
+        # question)". With the flag False that sentence was simply untrue; relevant_rows() narrows
+        # to the rows that actually mention the question before anything is counted, which is what
+        # makes the formula describe what the number is.
+        # min_relevant_rows=1: this path COUNTS the matched rows rather than admitting a corpus on
+        # their strength, so the admission floor would only discard real mentions (measured: 2 real
+        # cart-abandonment articles zeroed by a floor of 3).
         scan = es.external_scan(ctx.query, focus_terms=None, window=window,
-                                scrape_id=None, require_relevance=False)
+                                scrape_id=None, require_relevance=True, min_relevant_rows=1)
     except Exception as e:                                            # noqa: BLE001
         print(f"[metrics_kernel] external scan skipped: {type(e).__name__}: {e}", flush=True)
         return []

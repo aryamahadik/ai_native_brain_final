@@ -266,7 +266,7 @@ def is_relevant(query, focus_terms=None, scrape_id=None):
     return bool(relevant_rows(_fetch_rows(scrape_id), query, focus_terms))
 
 
-def relevant_rows(rows, query, focus_terms=None):
+def relevant_rows(rows, query, focus_terms=None, min_rows=None):
     """The subset of a scraped corpus that is actually ABOUT this question.
 
     ROW-LEVEL, not corpus-level, and that distinction is the whole fix. A crawl of Shopify
@@ -289,11 +289,17 @@ def relevant_rows(rows, query, focus_terms=None):
         hay = (r["text"] + " " + json.dumps(r["fields"], default=str)).lower()
         if any(t in hay for t in terms):
             hits.append(r)
-    return hits if len(hits) >= min(_REL_MIN_ROWS, len(rows)) else []
+    # `min_rows` overrides the corpus-admission floor. That floor exists so one incidental word
+    # cannot make a whole unrelated crawl "external evidence" — a rule about whether to ADMIT a
+    # corpus. A caller that only ever counts the matched rows (the external METRIC) is not admitting
+    # anything, so the floor there discards real mentions instead of protecting from fake ones:
+    # measured on this graph, 2 genuine cart-abandonment articles were zeroed by a floor of 3.
+    floor = _REL_MIN_ROWS if min_rows is None else max(0, int(min_rows))
+    return hits if len(hits) >= min(floor, len(rows)) else []
 
 
 def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id=None,
-                  require_relevance=False):
+                  require_relevance=False, min_relevant_rows=None):
     """Scan the KG's web_scrape signals and return a grounded external-voice summary.
 
     `scrape_id` narrows the scan to ONE scrape run (see `latest_scrape_id`); None scans the whole
@@ -328,7 +334,7 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
     if require_relevance:
         # Narrow to the rows that actually mention this question BEFORE anything is counted, so the
         # totals/sources/themes/quotes all describe the relevant slice rather than the whole crawl.
-        rows = relevant_rows(rows, query, focus_terms)
+        rows = relevant_rows(rows, query, focus_terms, min_rows=min_relevant_rows)
         if not rows:
             return {**empty, "skipped": "off_topic"}
     total = len(rows)
