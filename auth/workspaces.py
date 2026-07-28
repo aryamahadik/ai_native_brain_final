@@ -102,17 +102,10 @@ def create_workspace(user_id, name, logo=None, company_id=None):
     ws = store.create_workspace_row(name, slug, user_id, db_name, kg_db_name,
                                     logo=(logo or None), company_id=company_id)
     store.add_member(user_id, ws["id"], role="owner", tag="created")
-    # STARTER DATA. A brand-new workspace is genuinely empty, so Data, the Graph, Investigations and
-    # every initiative surface have nothing to show until someone syncs or hand-loads a dataset.
-    # Seeding it here makes that part of provisioning instead of an operator chore repeated per
-    # workspace. Off-request (12k rows) and strictly best-effort: an empty workspace is a mild
-    # disappointment, a failed signup is a broken one. Configured by WORKSPACE_SEED_FILE.
-    try:
-        from . import seed_workspace
-        if seed_workspace.available():
-            seed_workspace.seed(kg_db_name)
-    except Exception as e:                                            # noqa: BLE001 — never fatal
-        print(f"[workspace] seed skipped: {type(e).__name__}: {e}")
+    # NO AUTO-SEED HERE. A new workspace stays empty and the user loads the sample themselves from
+    # Integrations → "Add a template dataset" — one click, and it imports a prebuilt graph rather
+    # than raw rows that still need a multi-minute brain run. Seeding at provisioning was a third
+    # way to do the same thing, which is one too many.
     return ws
 
 
