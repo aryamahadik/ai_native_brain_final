@@ -188,6 +188,83 @@ check("R …and ignoring an unbounded baseline window",
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+section("E  every locked slot must be readable by SOME engine")
+
+SRV = (REPO / "server.py").read_text(encoding="utf-8")
+check("E slots route by ROLE, not only by the numerator's recipe source",
+      'is_external = ("external" in role or "external" in slot_id' in SRV,
+      "(a v3 external metric has NO numerator, so `source` was None and it was filed as internal, "
+      "sent to the subprocess, and died on 'numerator recipe missing' every single time)")
+
+
+def _split(slots):
+    """Mirror of the routing in _take_measure_reading, so this gate tests the real rule."""
+    internal, external = [], []
+    for sl in slots:
+        m = sl.get("metric") or {}
+        role = str(sl.get("role") or m.get("role") or "").lower()
+        sid = str(sl.get("slot_id") or "").lower()
+        src = (((m.get("numerator") or {}).get("recipe") or {}).get("source")
+               or (m.get("recipe") or {}).get("source"))
+        (external if ("external" in role or "external" in sid or bool(src and src != "signal_clean"))
+         else internal).append(sl)
+    return internal, external
+
+
+_v3 = {"slot_id": "external", "role": "external_web",
+       "metric": {"metric_name": "External mentions", "type": "count",
+                  "recipe": {"source": "scrape"}}}          # no `numerator` at all
+_v2 = {"slot_id": "external", "role": "external", "metric": {"metric_name": "X", "type": "count"}}
+_int = {"slot_id": "main", "role": "northstar",
+        "metric": {"metric_name": "Rate", "numerator": {"recipe": {"integration": "posthog"}}}}
+_i, _e = _split([_v3, _v2, _int])
+check("E a v3 external slot (no numerator) routes to the external engine", any(x is _v3 for x in _e))
+check("E a v2 external slot routes there too", any(x is _v2 for x in _e))
+check("E an internal slot still routes internal", _i == [_int])
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+section("C  a concurrent reading must never be lost")
+
+import threading as _th                                                   # noqa: E402
+import time as _time                                                      # noqa: E402
+from initiatives import store as _ist                                     # noqa: E402
+
+check("C snapshot writes are serialised per initiative", hasattr(_ist, "_measure_lock"))
+_la = _ist._measure_lock("gate-A")
+check("C the same initiative shares one lock", _ist._measure_lock("gate-A") is _la)
+check("C a different initiative gets its own (they must still write in parallel)",
+      _ist._measure_lock("gate-B") is not _la)
+
+_shared = {"v": []}
+
+
+def _locked_writer(n):
+    for _ in range(60):
+        with _ist._measure_lock("gate-T"):
+            cur = list(_shared["v"]); _time.sleep(0); cur.append(n); _shared["v"] = cur
+
+
+_ts = [_th.Thread(target=_locked_writer, args=(i,)) for i in range(6)]
+[t.start() for t in _ts]; [t.join() for t in _ts]
+check("C 6 concurrent read-modify-writes lose nothing", len(_shared["v"]) == 360,
+      f"({len(_shared['v'])}/360)")
+
+_bare = {"v": []}
+
+
+def _unlocked_writer(n):
+    for _ in range(60):
+        cur = list(_bare["v"]); _time.sleep(0); cur.append(n); _bare["v"] = cur
+
+
+_ts = [_th.Thread(target=_unlocked_writer, args=(i,)) for i in range(6)]
+[t.start() for t in _ts]; [t.join() for t in _ts]
+check("C …and the UNLOCKED shape provably does lose them", len(_bare["v"]) < 360,
+      f"({len(_bare['v'])}/360 — this is what the daemon racing the button did)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 section("W  the window is anchored to the data, not to the clock")
 
 check("W the reading window is resolved against the data",

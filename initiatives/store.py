@@ -2015,10 +2015,43 @@ def set_measure_status(iid, status, target=None):
         return {"ok": False, "error": str(e)}
 
 
+# One lock per initiative. `add_measure_snapshot` is a full READ-MODIFY-WRITE of the `measure`
+# object — it reads every slot, appends to one, and writes the whole thing back — with no
+# optimistic-concurrency check. Two writers that interleave both read the SAME `measure`, and the
+# second write silently discards the first one's reading. That is not hypothetical here: the
+# monitoring daemon and the "Take a reading" button are genuinely concurrent, and a reading that
+# vanishes leaves a gap in the growth line with nothing anywhere saying it happened.
+#
+# A process-local RLock is the right scope: the server runs a single uvicorn worker (the same
+# assumption livechat's realtime layer already makes), so this serialises every writer that exists.
+# It is deliberately NOT a global lock — two different initiatives must still write in parallel.
+_MEASURE_LOCKS = {}
+_MEASURE_LOCKS_GUARD = threading.Lock()
+
+
+def _measure_lock(iid):
+    with _MEASURE_LOCKS_GUARD:
+        lk = _MEASURE_LOCKS.get(iid)
+        if lk is None:
+            lk = _MEASURE_LOCKS[iid] = threading.RLock()
+        if len(_MEASURE_LOCKS) > 4096:               # bound the map; locks are cheap to re-create
+            for k in [k for k in list(_MEASURE_LOCKS) if k != iid][:2048]:
+                _MEASURE_LOCKS.pop(k, None)
+    return lk
+
+
 def add_measure_snapshot(iid, snapshot, target=None, cap=2000, slot_id="main"):
     """Append a reading to a metric slot's growth series (idempotent per (slot_id, `hour_bucket`):
     a retry/double-run upserts the same bucket, never duplicates). slot_id='main' (default) also keeps
-    the legacy measure.snapshots mirror in sync so launches/MeasureView keep working."""
+    the legacy measure.snapshots mirror in sync so launches/MeasureView keep working.
+
+    Serialised per initiative — see _measure_lock. The read and the write must be one critical
+    section or a concurrent reading is lost."""
+    with _measure_lock(iid):
+        return _add_measure_snapshot_locked(iid, snapshot, target, cap, slot_id)
+
+
+def _add_measure_snapshot_locked(iid, snapshot, target=None, cap=2000, slot_id="main"):
     target = ensure_schema(target)
     it = get_initiative(iid, target, detail=True)
     measure = it.get("measure") if it and isinstance(it.get("measure"), dict) else {}

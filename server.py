@@ -6618,8 +6618,22 @@ def _take_measure_reading(iid, kg_db, req):
     internal, external = [], []
     for s in slots:
         m = s.get("metric") or {}
-        src = ((m.get("numerator") or {}).get("recipe") or {}).get("source")
-        (external if (src and src != "signal_clean") else internal).append(s)
+        # WHICH ENGINE READS THIS SLOT. Routing on the numerator's recipe source alone was wrong for
+        # the whole external family: a v3 external metric has NO `numerator` at all (metric_alloc
+        # copies the candidate straight through, and _external_candidates emits only
+        # name/type/direction/value/formula/recipe/window). So `source` came back None, the slot was
+        # filed as INTERNAL, the subprocess was asked to replay a recipe it cannot see, and every
+        # reading died on "numerator recipe missing" and was dropped — which is exactly why the
+        # External card sat on "no readings yet" while its siblings had eight.
+        # The slot's own ROLE is the authoritative answer; the recipe source is the fallback for
+        # legacy docs that predate roles.
+        role = str(s.get("role") or m.get("role") or "").lower()
+        slot_id = str(s.get("slot_id") or "").lower()
+        src = (((m.get("numerator") or {}).get("recipe") or {}).get("source")
+               or (m.get("recipe") or {}).get("source"))
+        is_external = ("external" in role or "external" in slot_id
+                       or bool(src and src != "signal_clean"))
+        (external if is_external else internal).append(s)
 
     readings, errors = [], []
     # ── internal slots: ONE batch subprocess (one BRAIN_DB resolve, one arcade warm-up) ──
