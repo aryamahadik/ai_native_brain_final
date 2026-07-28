@@ -23,7 +23,6 @@ import { ScrapeConfigCard } from "@/components/assistant-ui/scrape-config-card";
 import { DockedQuestions } from "@/components/aichat/DockedQuestions";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
-import { useIsInitiativeBuilding } from "@/lib/initiativeBuildState";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
 import {
@@ -1019,19 +1018,19 @@ const AssistantMessage: FC = () => {
 };
 
 const AssistantActionBar: FC = () => {
-  // C1 (b): while THIS message's own "Generate initiative" build is running, keep the
-  // action bar mounted+visible regardless of hover — `autohide="not-last"` would otherwise
-  // unmount the whole `<ActionBarPrimitive.Root>` (see ActionBarRoot.tsx: Hidden → `return
-  // null`) the instant the cursor leaves, taking the in-flight build's stop/progress
-  // affordance with it. See lib/initiativeBuildState.ts for why this is a tiny shared
-  // store rather than a prop (the button and this bar are siblings).
-  const messageId = useAuiState((s) => s.message.id);
-  const building = useIsInitiativeBuilding(messageId);
-
+  // (The old `building` exception here — keep the bar mounted while this message's "Generate
+  // initiative" build runs, so its stop/progress affordance survives the cursor leaving — is
+  // subsumed now that autohide is off entirely. It existed only to defeat autohide.)
   return (
+    /* ALWAYS MOUNTED — `autohide="not-last"` was two bugs in one prop. ActionBarRoot returns
+       `null` when it decides to hide (not `visibility:hidden`), so the bar left the DOM entirely:
+       the buttons vanished the moment the cursor left, AND every message's height changed as you
+       moved the mouse, which is what made the transcript jump up and down. GPT and Claude both
+       keep these permanently visible. `hideWhenRunning` stays — offering Copy/Regenerate on a
+       half-written answer is wrong, and that transition happens once per turn, not per mouse-move. */
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide={building ? "never" : "not-last"}
+      autohide="never"
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ml-1 flex gap-1 duration-200"
     >
       <ActionBarPrimitive.Copy asChild>
@@ -1110,9 +1109,11 @@ const UserMessage: FC = () => {
 
 const UserActionBar: FC = () => {
   return (
+    /* Always mounted, same reasoning as the assistant bar above: hiding unmounts, and unmounting
+       reflows every message under it as the pointer moves. */
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      autohide="never"
       className="aui-user-action-bar-root flex flex-col items-end gap-1"
     >
       {/* C2: the user's own message had no copy affordance (Edit only). Uses the
