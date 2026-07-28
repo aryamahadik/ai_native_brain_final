@@ -580,9 +580,11 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
 .mtg-caption-line b{ color:var(--accent-2); }
 
 /* control bar */
-.mtg-ctlbar{ display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap;
+/* 46px round buttons at an 8px gap read as touching, and they overlap outright once the bar
+   wraps (there was no row-gap at all). 14px column / 10px row separates them cleanly. */
+.mtg-ctlbar{ display:flex; align-items:center; justify-content:center; gap:10px 14px; flex-wrap:wrap;
   padding:14px 18px; background:#161618; border-top:1px solid rgba(255,255,255,.08); }
-.mtg-ctlbar-sep{ width:1px; height:28px; background:rgba(255,255,255,.12); margin:0 4px; }
+.mtg-ctlbar-sep{ width:1px; height:28px; background:rgba(255,255,255,.12); margin:0 2px; }
 .mtg-ctl{ width:46px; height:46px; border-radius:50%; border:none; background:#2a2a30; color:#fff;
   display:inline-flex; align-items:center; justify-content:center; position:relative; font-size:17px;
   cursor:pointer; transition:filter var(--d1); }
@@ -642,7 +644,12 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
 .mtg-tile--speaking{ border-color:color-mix(in srgb, var(--accent) 75%, #fff) !important; box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),0 0 28px color-mix(in srgb, var(--accent) 18%, transparent); }
 .mtg-tile-fallback{ background:radial-gradient(circle at 35% 24%, #4d5679, #212532 64%); font-size:36px; }
 .mtg-tile-bar{ padding:9px 11px; background:linear-gradient(transparent,rgba(5,6,10,.84)); }
-.mtg-ctlbar{ justify-content:space-between; gap:12px; min-height:78px; padding:10px 16px; background:#12151d; }
+/* The EFFECTIVE bar rule — it comes after the base one and wins. A single `gap:12px` is the
+   spacing between the three groups; the buttons inside a group need their own room, which is
+   what `.mtg-ctlbar-grp` gives them. Without it 46px circles sat 12px apart and read as one
+   run of touching pills, and on a narrow window the wrap had no row gap at all. */
+.mtg-ctlbar{ justify-content:space-between; gap:10px 16px; min-height:78px; padding:12px 18px; background:#12151d; }
+.mtg-ctlbar > *{ display:flex; align-items:center; gap:10px 14px; flex-wrap:wrap; }
 .mtg-ctlgroup,.mtg-ctlactions{ display:flex; align-items:center; gap:6px; min-width:0; }
 .mtg-ctlactions{ margin-left:auto; }
 .mtg-control{ position:relative; display:inline-flex; align-items:center; gap:7px; height:38px; padding:0 10px 0 7px; border:1px solid rgba(255,255,255,.12); border-radius:10px; background:#20242e; color:#e8ebf3; font:inherit; font-size:11px; font-weight:600; cursor:pointer; transition:background var(--d1),border-color var(--d1),transform var(--d1); white-space:nowrap; }
@@ -814,16 +821,40 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
    `.mtg-overlay--min .mtg-grid > *:not(:first-child)` means the MINIMISED window renders the first
    child of this exact container. Both break if the tree changes. So the stage is produced with
    `order` + a full-width basis on the focused tile, and wrapping puts the rest underneath. */
-.mtg-grid--speaker { display: flex; flex-wrap: wrap; align-content: flex-start; overflow-y: auto; }
-.mtg-grid--speaker > .mtg-tile {
-  flex: 0 0 auto; order: 2;            /* the filmstrip, below the stage */
-  width: 168px; height: 96px; min-height: 0; border-radius: 11px;
+/* SPEAKER LAYOUT — one stage tile with a filmstrip beneath, the Zoom/Meet shape.
+
+   SPECIFICITY IS THE WHOLE BUG. meeting.css sets `.mtg-overlay .mtg-grid{display:grid}` at (0,2,0)
+   and this block used to be a bare `.mtg-grid--speaker` at (0,1,0) — so `display:flex` LOST, the
+   container stayed a CSS grid, `order`/`flex-basis` on the children were inert, and speaker mode
+   never actually rendered no matter what the picker or a pin said. The room just stayed an equal
+   two-column grid with one oddly tall cell. Matching the ancestor selector is what makes it apply.
+
+   Still ONE container and the SAME DOM order, which is load-bearing twice over: `adaptiveStream`
+   pauses a remote track at the SFU the moment its element goes away (and a detached tile never
+   re-attaches), and `.mtg-overlay--min .mtg-grid > *:not(:first-child)` means the MINIMISED window
+   renders this container's first child. Re-parenting tiles to build a stage would break both. */
+.mtg-overlay .mtg-grid--speaker{
+  display:flex; flex-wrap:wrap; align-content:flex-start;
+  gap:var(--mtg-strip-gap,10px); overflow:hidden;
 }
-.mtg-grid--speaker > .mtg-tile--focus {
-  order: 1; flex: 1 1 100%;            /* 100% basis forces the wrap that creates the strip row */
-  width: 100%; height: auto; min-height: 58%; border-radius: 14px;
+/* the filmstrip: fixed, uniform, and AFTER the stage in visual order */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile{
+  flex:0 0 auto; order:2;
+  width:var(--mtg-strip-w,168px); height:var(--mtg-strip-h,96px);
+  min-height:0; border-radius:11px;
 }
-@media (max-width: 720px) { .mtg-grid--speaker > .mtg-tile { width: 124px; height: 72px; } }
+/* the stage: a 100% basis is what forces the wrap that CREATES the strip row */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus{
+  order:1; flex:1 1 100%; width:100%; min-height:0; border-radius:16px;
+  height:calc(100% - var(--mtg-strip-h,96px) - var(--mtg-strip-gap,10px));
+}
+/* A lone participant has no filmstrip, so the stage takes the whole room. */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus:only-child{ height:100%; }
+/* The identity art is sized for a grid cell; on the stage it reads as a speck. */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-fallback{ font-size:clamp(44px,7vh,96px); }
+@media (max-width:720px){
+  .mtg-overlay .mtg-grid--speaker{ --mtg-strip-w:118px; --mtg-strip-h:68px; --mtg-strip-gap:8px; }
+}
 
 /* PIN — hover-revealed, but permanently visible once pinned: on a touch device a hover-only
    control could set a pin that can never be undone. */
