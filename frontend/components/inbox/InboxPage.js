@@ -85,9 +85,24 @@ const CAT_FILTERS = [
   { id: 'other', label: 'Other', icon: 'bell' },
 ];
 
-const SYSTEM_KINDS = new Set(['meeting_ready', 'meeting_overtime']);
+/* PLATFORM messages are FROM THE PRODUCT, never from a person. An announcement is composed by a
+   staff operator in the admin portal, but it speaks for Vernais and is read by every tenant — so
+   showing the operator's display name (and a generated character avatar for them) is wrong twice:
+   it misattributes the message, and it discloses which staff member sent it to every customer.
+   `admin/broadcast.py` already writes the platform name as the actor; forcing it HERE as well is
+   what also repairs rows delivered before that existed, which is what the user is looking at. */
+const PLATFORM_SENDER = 'Vernais · Atmosphor';
+const PLATFORM_KINDS = new Set(['announcement', 'digest', 'notice']);
+const isPlatform = (kind) => PLATFORM_KINDS.has(kind);
+/* System = drawn with the product mark instead of a person avatar. Platform messages qualify. */
+const SYSTEM_KINDS = new Set(['meeting_ready', 'meeting_overtime', ...PLATFORM_KINDS]);
 const hasPerson = (a) => !!(a && (a.avatar || (a.name && a.name.trim() && a.name !== 'Someone')));
 function isSystem(kind) { return SYSTEM_KINDS.has(kind); }
+/** WHO a notification is from, as shown. Platform kinds always read as the product. */
+function senderName(n, fallback = null) {
+  if (isPlatform(n && n.kind)) return PLATFORM_SENDER;
+  return hasPerson(n && n.actor) ? n.actor.name : fallback;
+}
 
 function relTime(ts) {
   if (!ts) return '';
@@ -217,7 +232,7 @@ function InboxItemRow({ n, active, onClick, onSwipe, archived = false }) {
   const quick = (action) => (e) => { e.stopPropagation(); onSwipe(action); };
   const stop = (e) => e.stopPropagation();
 
-  const actorName = hasPerson(n.actor) ? n.actor.name : null;
+  const actorName = senderName(n);
   const initName = m.initiative_name;
 
   const primaryAction = archived ? 'unarchive' : 'archive';
@@ -418,7 +433,7 @@ function MentionHero({ n }) {
     <div className="nxr__quote">
       <div className="nxr__quote-head">
         <ActorAvatar n={n} size={24} />
-        <span className="nxr__quote-name">{n.actor?.name || 'Someone'}</span>
+        <span className="nxr__quote-name">{senderName(n, 'Someone')}</span>
         <span className="nxr__quote-meta">in #{m.thread || m.channel_name || 'thread'} · {relTime(n.created_at)} ago</span>
       </div>
       <p className="nxr__quote-body">{quote}</p>
@@ -802,7 +817,7 @@ function ReadingPane({
           <h1 className="nxr__title">{n.title || t.label}</h1>
           <div className="nxr__meta">
             <ActorAvatar n={n} size={30} />
-            <span className="nxr__actor">{hasPerson(n.actor) ? n.actor.name : 'Vernais'}</span>
+            <span className="nxr__actor">{senderName(n, 'Vernais')}</span>
             {n.body ? (
               <>
                 <span className="nxr__sep" aria-hidden="true">·</span>
