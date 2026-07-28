@@ -150,6 +150,15 @@ check("V the frontend RENDERS the server verdict rather than re-deriving it",
 check("V …and has a label for every hold reason",
       all(k in MV for k in ("insufficient_data", "degenerate_denominator", "stale_data", "no_new_data")))
 check("V …and for inconclusive", "inconclusive:" in MV)
+check("V the growth line LEADS WITH THE BASELINE, so one reading still draws a line",
+      "const head = bval === null ? [] : [{ value: bval" in MV and "[...head, ...raw]" in MV,
+      "(plotting only the snapshots gave ONE point for one reading — a single point draws nothing, "
+      "which is why this card was blank while the Launches card, whose series already leads with "
+      "the baseline, drew the same data fine)")
+check("V …and never renders a one-point series", "if (pts.length === 1) pts = [pts[0]" in MV)
+check("V …and labels them baseline / reading N / latest",
+      "i === 0 || p._isBaseline ? 'baseline'" in MV,
+      "(index 0 IS the baseline, so a lone reading was being labelled 'baseline')")
 check("V …and suppresses the delta on an unmeasured reading",
       "verdict !== 'holding' && typeof d === 'number'" in MV)
 

@@ -219,19 +219,28 @@ function Spark({ baseline, snapshots, metric, stroke }) {
   const raw = (snapshots || []).filter((s) => typeof s.value === 'number');
   const bval = typeof baseline?.value === 'number' ? baseline.value
     : (typeof baseline === 'number' ? baseline : null);
-  /* A LOCKED metric always has a known value — its baseline — so an empty box saying "no readings
-     yet" directly above a printed `baseline -> latest` pair reads as a bug, which is exactly what
-     it looked like. With nothing measured since the lock, the honest picture is a FLAT line at the
-     baseline: nothing has changed. Two points at the same value so the line actually draws; they
-     are the same number, so this asserts no movement that did not happen. */
-  const pts = raw.length ? raw
-    : (bval === null ? [] : [{ value: bval, at: baseline?.at, _baselineOnly: true },
-                             { value: bval, at: baseline?.at, _baselineOnly: true }]);
+  /* THE BASELINE IS POINT ZERO OF THE SERIES. Plotting only the snapshots meant a metric with ONE
+     reading had ONE point — and a single point draws no line at all, which is why this card showed
+     an empty graph while the Launches card (whose server-built `series` already leads with the
+     baseline) drew the green line correctly from the same data. It also mislabelled that lone
+     reading "baseline", since the label rule assumes index 0 IS the baseline.
+     Leading with it gives both: a real line from where the metric started to where it is now, and
+     honest labels — baseline, reading 1, reading 2, latest.
+
+     With nothing measured yet the baseline is duplicated so a flat line still draws. Both points
+     are the same number, so that asserts no movement that did not happen. */
+  const head = bval === null ? [] : [{ value: bval, at: baseline?.at, _isBaseline: true }];
+  let pts = raw.length ? [...head, ...raw]
+    : (head.length ? [...head, { ...head[0] }] : []);
+  // A single point draws no line — duplicate it so the chart is never blank. (Reachable only for a
+  // reading with no baseline; a locked metric always has one.)
+  if (pts.length === 1) pts = [pts[0], { ...pts[0] }];
   if (!pts.length) return <div className="faint" style={{ ...xs, padding: '20px 0' }}>No readings yet — take one to start the growth line.</div>;
   const pct = metric?.type === 'rate' || metric?.type === 'percentage';
   const values = pts.map((p) => p.value);
   const disp = (v) => (pct ? `${(v * 100).toFixed(1)}%` : `${v}`);
-  const labels = pts.map((_, i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`));
+  const labels = pts.map((p, i) => (i === 0 || p._isBaseline ? 'baseline'
+    : i === pts.length - 1 ? 'latest' : `reading ${i}`));
   // The card owns the verdict; the line must agree with the tag beside it. Hardcoded green meant
   // a regressing metric drew a green line under a red "regressing" label.
   const col = stroke || 'var(--text-3)';
