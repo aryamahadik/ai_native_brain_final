@@ -26,6 +26,20 @@ export default function ChatArea({
   const [replyTo, setReplyTo] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const openMenu = useMenu();                         // header ⋯ — portaled (see Sidebars.js)
+  // The portaled menu lives in an overlay host, so unlike the old inline popup it does NOT die with
+  // this header. Its items close over the CONVERSATION THAT WAS OPEN WHEN IT WAS OPENED, so leaving
+  // it up across a switch would leave a floating "Delete chat" aimed at the conversation you just
+  // left. Hold the handle and shut it whenever the view changes or the header unmounts.
+  const menuHandle = useRef(null);
+  const openHeaderMenu = (e, items) => {
+    e.stopPropagation();
+    menuHandle.current = openMenu(e.currentTarget, items);
+  };
+  const closeHeaderMenu = () => {
+    try { menuHandle.current?.close?.(); } catch { /* already closed */ }
+    menuHandle.current = null;
+  };
+  useEffect(() => closeHeaderMenu, []);
   const [searchQ, setSearchQ] = useState('');
   const [serverHits, setServerHits] = useState([]);   // full-history matches beyond the loaded page
   const [showJump, setShowJump] = useState(false);    // Discord-style "jump to latest" when scrolled up
@@ -44,6 +58,7 @@ export default function ChatArea({
     // the layout effect below pins to bottom for the new view (they otherwise carry over from the last one).
     atBottom.current = true; prevFirst.current = null; prevLen.current = 0; prevScrollH.current = 0;
     setShowJump(false);
+    closeHeaderMenu();
   }, [view.id]);
   useEffect(() => { if (searchOpen && searchRef.current) searchRef.current.focus(); }, [searchOpen]);
 
@@ -226,8 +241,7 @@ export default function ChatArea({
           <IconButton variant="ghost" size="sm" title="Conversation options"
             icon={<Icon name="more" size={17} />}
             onClick={(e) => {
-              e.stopPropagation();
-              openMenu(e.currentTarget, [
+              openHeaderMenu(e, [
                 {
                   label: isDM ? (isGroup ? 'Delete group chat' : 'Delete chat') : 'Delete for me',
                   icon: 'trash', danger: true,
@@ -237,7 +251,11 @@ export default function ChatArea({
                         ? (isGroup
                           ? 'Delete this group chat for you? Your copy of the messages is cleared. Everyone else keeps theirs, and it reappears — empty — if someone sends a new message.'
                           : `Delete this chat for you? Your copy of the messages is cleared. ${title} keeps theirs, and it reappears — empty — if they message you again.`)
-                        : `Delete #${title} for you? Your copy of the messages is cleared. Everyone else keeps theirs, and the channel reappears — empty — if someone posts in it again.`,
+                        // A CHANNEL does not come back — lc_send deliberately skips clear_hidden for
+                        // channels (a busy one used to undo its own delete within seconds). This used
+                        // to promise it reappeared, which is the opposite of what happens; the sidebar
+                        // row menu already said the right thing.
+                        : `Delete #${title} for you? Your copy of the messages is cleared and the channel leaves your list for good. Everyone else keeps theirs — new posts won't bring it back.`,
                       { title: 'Delete for me', confirmLabel: 'Delete', danger: true });
                     if (ok && onDeleteConversation) onDeleteConversation(view);
                   },

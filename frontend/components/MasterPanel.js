@@ -103,6 +103,7 @@ export default function MasterPanel({
   const [collapsed, setCollapsed] = useState(false);
   const [wsOpen, setWsOpen] = useState(false);
   const [wsPos, setWsPos] = useState(null);   // fixed-position coords so the dropdown escapes the sidebar's overflow clip
+  const wsMenuRef = useRef(null);            // the PORTALED menu — not inside wsRef any more (see below)
   const wsRef = useRef(null);
   const [presence, setPresenceState] = useState('online');
   const [custom, setCustom] = useState({ text: '', emoji: '' });   // the saved custom status
@@ -172,7 +173,15 @@ export default function MasterPanel({
   // close the workspace dropdown on outside-click / Escape
   useEffect(() => {
     if (!wsOpen) return undefined;
-    const onDoc = (e) => { if (wsRef.current && !wsRef.current.contains(e.target)) setWsOpen(false); };
+    const onDoc = (e) => {
+      // The menu is PORTALED to <body>, so it is no longer a descendant of wsRef — without this
+      // second containment test a mousedown on a menu item reads as "outside", closes the menu,
+      // and the click lands on nothing. (The same trap the livechat row menus hit.)
+      const t = e.target;
+      if (wsRef.current && wsRef.current.contains(t)) return;
+      if (wsMenuRef.current && wsMenuRef.current.contains(t)) return;
+      setWsOpen(false);
+    };
     const onKey = (e) => { if (e.key === 'Escape') setWsOpen(false); };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
@@ -298,11 +307,23 @@ export default function MasterPanel({
             </span>
             <span className="ws__chev" style={collapsed ? { display: 'none' } : undefined}><Icon name="chevDown" size={14} /></span>
           </button>
-          {wsOpen && (
-            <div className="menu ws-menu" role="menu"
-              style={wsPos
-                ? { position: 'fixed', bottom: wsPos.bottom, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)' }
-                : { position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
+          {wsOpen && (() => {
+            /* PORTALED OUT OF `.side`. The rail is a flex item with `z-index:var(--z-nav)` (100),
+               which per the flexbox spec makes it a STACKING CONTEXT — so everything inside it is
+               capped at layer 100 no matter what z-index it declares. On products/initiatives/
+               launches/data/help/inbox/integrations the section `.subnav` is raised to
+               calc(--z-sticky + 1) = 201, so the part of this menu that now overhangs the rail
+               was painted UNDER the subnav and could not be clicked. (Invisible before, because
+               the menu used to be exactly the rail's width and never overhung.)
+               Measured in Chrome: inside `.side` the right edge is covered at every zoom even
+               with z-index 500; portaled it is clickable at every zoom.
+               `zoom` is carried onto the node so the geometry — which is still computed in the
+               zoom-cancelled space — and the content density both stay exactly as before. */
+            const menu = (
+              <div className="menu ws-menu" role="menu" ref={wsMenuRef}
+                style={wsPos
+                  ? { position: 'fixed', bottom: wsPos.bottom, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)', zoom: _zoom }
+                  : { position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
               <div className="ws-menu__head">Switch workspace</div>
               <div className="menu__list" style={{ maxHeight: 300 }}>
                 {workspaces.length === 0 && (
@@ -382,8 +403,14 @@ export default function MasterPanel({
                   </button>
                 )
               )}
-            </div>
-          )}
+              </div>
+            );
+            // Only the MEASURED (fixed) form is portaled — the absolute fallback positions itself
+            // against `.ws`, so moving it to <body> would strand it in the top-left corner.
+            return wsPos && typeof document !== 'undefined'
+              ? createPortal(menu, document.body)
+              : menu;
+          })()}
         </div>
         <button
           ref={acctRef}

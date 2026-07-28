@@ -375,8 +375,10 @@ def register(app):
         destroys the channel and every message in it FOR EVERYONE. This one writes a per-user
         marker carrying a history watermark (store.hide_conversation), is available to any member
         (the guard is view access, not admin), and leaves the channel untouched for everybody
-        else. A new message brings the channel back — but EMPTY, showing only what was posted
-        after the delete (see lc_send)."""
+        else. Unlike a ROOM, a new message does NOT bring the channel back: lc_send calls
+        clear_hidden for rooms only, because a busy channel used to undo its own delete within
+        seconds. It stays in lc_channels, so it is rejoined from the browser (DELETE
+        /channels/{cid}/hide) rather than by someone else typing in it."""
         me = _me().get("id")
         if not store.can_view_channel(cid, me, _is_admin()):
             raise HTTPException(403, "You cannot view this channel")

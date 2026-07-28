@@ -167,7 +167,13 @@ export function InvestigationGateForm({
   // a conversation that never asked for one (and cancel that thread's own pending tool call, which
   // is what looked like "my new scrape got stopped"). This is the loop's kill switch.
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  // RE-ARM IN THE BODY, not just clear in the cleanup. `reactStrictMode` is on, so in dev React
+  // runs mount → cleanup → mount; a cleanup-only version leaves this false after the second mount
+  // and silently disables everything below it — the gate would never dispatch anything at all.
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline).
   // NOTE on the duplicate-question bug: this appends a SECOND role:"user" message that re-states the
@@ -198,6 +204,7 @@ export function InvestigationGateForm({
      The frozen card then offers the internal investigation as an explicit one-click choice, so the
      turn is never a dead end and never silently becomes something the user didn't ask for. */
   const stopHere = (note: string, seedsLocal: string[] = [], sidLocal: string | null = null) => {
+    if (!alive.current) return;        // an abandoned gate commits nothing, same rule as dispatching
     setPhase("idle");
     fired.current = false;
     addResult({
@@ -232,6 +239,7 @@ export function InvestigationGateForm({
       } catch {
         continue; // ride over a blip
       }
+      if (!alive.current) return;      // the fetch is an await too — the gate may be gone by now
       // A concurrent scrape (another conversation) took the process-global slot, which means OURS
       // is no longer running. That is not a finished scrape — do NOT fall through and investigate,
       // or starting a scrape in one thread silently launches an investigation in another.

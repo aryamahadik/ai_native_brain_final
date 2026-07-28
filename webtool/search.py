@@ -226,10 +226,19 @@ def is_public_url(url):
 
 
 # ── SearXNG search ─────────────────────────────────────────────────────────────────────────
-def _ddg_results(query, n):
+# day|week|month|year → the ddgs `timelimit` codes. SearXNG takes the long form, ddgs the short one.
+_DDG_TIMELIMIT = {"day": "d", "week": "w", "month": "m", "year": "y"}
+
+
+def _ddg_results(query, n, time_range=None):
     """Direct DuckDuckGo (ddgs lib) → normalized result rows. A SECOND source merged into web_search so
     recall doesn't collapse when SearXNG's other engines are CAPTCHA/rate-suspended. Fail-open: [] on any
-    error (incl. ddgs not installed / DDG rate-limit)."""
+    error (incl. ddgs not installed / DDG rate-limit).
+
+    `time_range` is forwarded as ddgs' `timelimit`. It used to be dropped here while SearXNG got it, so a
+    recency-limited search still merged undated DDG pages — and because SearXNG's engines are often
+    CAPTCHA-suspended, DDG is usually the half that fills the results. A caller asking for "this week"
+    was getting anything."""
     try:
         from ddgs import DDGS
     except Exception:
@@ -238,12 +247,20 @@ def _ddg_results(query, n):
         except Exception:
             return []
     try:
+        tl = _DDG_TIMELIMIT.get(time_range or "")
+        kw = {"max_results": n}
+        if tl:
+            kw["timelimit"] = tl
         try:
             # SPEED: the default ddgs internal timeout is long (~7s); passing a short timeout makes it
             # return in ~1.2s (measured) with no recall loss. Falls back for an older lib without the kwarg.
-            rows = DDGS(timeout=config.DDG_TIMEOUT).text(query, max_results=n) or []
+            rows = DDGS(timeout=config.DDG_TIMEOUT).text(query, **kw) or []
         except TypeError:
-            rows = DDGS().text(query, max_results=n) or []
+            # an older lib without `timeout` and/or `timelimit` — retry with only what it accepts
+            try:
+                rows = DDGS().text(query, **kw) or []
+            except TypeError:
+                rows = DDGS().text(query, max_results=n) or []
     except Exception:
         return []
     out = []
@@ -266,7 +283,8 @@ def web_search(query, max_results=None, time_range=None):
     """Query SearXNG (+ a merged direct-DuckDuckGo source) and return clean results. Returns:
         {"ok": bool, "query": str, "results": [{title,url,snippet,domain,favicon,engine}],
          "count": int, "source": "searxng", "error": str|None, "recipe": {...}}
-    `time_range` ∈ {day,week,month,year} (passed through to SearXNG; ignored if unset).
+    `time_range` ∈ {day,week,month,year} — applied to BOTH sources (SearXNG `time_range`, ddgs
+    `timelimit`); ignored if unset.
     Never raises — on any failure returns ok=False with an empty results list."""
     query = (query or "").strip()
     n = max_results or config.MAX_RESULTS
@@ -293,7 +311,7 @@ def web_search(query, max_results=None, time_range=None):
     # fills the quota the DDG result is simply ignored (it ran for nothing but added no wall-clock).
     with ThreadPoolExecutor(max_workers=2) as ex:
         f_sx = ex.submit(_searxng_results, query, n, params, url)
-        f_ddg = ex.submit(_ddg_results, query, config.DDG_MAX) if config.DDG_MERGE else None
+        f_ddg = ex.submit(_ddg_results, query, config.DDG_MAX, time_range) if config.DDG_MERGE else None
         out, sx_err = f_sx.result()
         ddg = []
         if f_ddg is not None:

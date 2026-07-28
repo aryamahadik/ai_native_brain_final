@@ -80,6 +80,10 @@ const UNSUPPORTED_EFFORT: Record<ProviderName, ReadonlySet<string>> = {
 type ChatModel = ReturnType<
   ReturnType<typeof createOpenAICompatible>["chatModel"]
 >;
+/** One part of a model's output stream, derived from the SDK rather than restated, so a provider
+ *  upgrade that changes the part union is a compile error here instead of a runtime surprise. */
+type StreamPart =
+  Awaited<ReturnType<ChatModel["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 
 /** One configured model, or null when its provider's API key isn't set. */
 function buildModel(key: string, effortWanted: string): ChatModel | null {
@@ -111,13 +115,25 @@ function buildModel(key: string, effortWanted: string): ChatModel | null {
   return provider.chatModel(spec.id);
 }
 
+/* Stream parts that carry no OUTPUT — they are the provider's preamble, so seeing one tells us
+   nothing about whether this model is going to answer. `@ai-sdk/openai-compatible` ALWAYS enqueues
+   `stream-start` from its transform's start(), and `response-metadata`/`raw` follow before any
+   content, so a fallback that only inspects the very FIRST part can never see the error that comes
+   after them. (That was the bug in the first cut of this function: the in-stream-error branch was
+   unreachable, and the only failures it actually caught were the ones that rejected outright.) */
+const NON_COMMITTAL_PARTS = new Set(["stream-start", "response-metadata", "raw"]);
+// Bound on how far to look for the first committal part, so a pathological preamble can't buffer
+// without limit. Reaching it means "assume it's fine and commit" — never "fail".
+const FALLBACK_PEEK_MAX = 8;
+
 /** Try each model in order, moving on when one can't produce a turn.
  *
- *  Two failure shapes, and catching only the first is why a "fallback chain" can silently never
- *  fire: (1) `doStream` REJECTS — connect error, 401, 429, 5xx; (2) it RESOLVES and the stream's
- *  first part is an `error` — how both of these providers report an exhausted upstream, since the
- *  HTTP response itself is a 200. So the first part is peeked before the model is committed to,
- *  and replayed unchanged when it's good. Once real content has flowed, switching models would
+ *  Two failure shapes, and catching only one is why a "fallback chain" can silently never fire:
+ *  (1) `doStream` REJECTS — connect error, 401, 429, 5xx; (2) it RESOLVES with an HTTP 200 and the
+ *  stream carries an `error` part — how both of these providers report an exhausted upstream
+ *  (observed live: OpenRouter → "ResourceExhausted: Worker local total request limit reached").
+ *  So the preamble is read through until the model either errors or produces something real; the
+ *  buffered parts are then replayed unchanged. Once real output has flowed, switching models would
  *  splice two different answers together, so a mid-stream failure is NOT retried.
  *
  *  A Proxy rather than a spread: these models carry prototype methods and getters
@@ -132,16 +148,26 @@ function withFallback(models: ChatModel[]): ChatModel {
       try {
         const res = await models[i].doStream(options);
         const reader = res.stream.getReader();
-        const first = await reader.read();
-        // An error FIRST part, or a stream that closes without emitting anything at all — both are
-        // this model declining to produce a turn, and both otherwise surface as a blank reply.
-        const errored =
-          !first.done &&
-          (first.value as { type?: string } | undefined)?.type === "error";
-        if ((errored || first.done) && !isLast) {
-          lastErr = errored
-            ? (first.value as { error?: unknown }).error
-            : new Error("empty stream");
+        // Read past the preamble looking for the first part that COMMITS this model to an answer.
+        const buffered: StreamPart[] = [];
+        let failure: unknown;
+        let ended = false;
+        for (let n = 0; n < FALLBACK_PEEK_MAX; n++) {
+          const { done, value } = await reader.read();
+          if (done) {
+            ended = true; // closed having produced nothing → a blank reply, not an answer
+            break;
+          }
+          buffered.push(value);
+          const type = (value as { type?: string } | undefined)?.type;
+          if (type === "error") {
+            failure = (value as { error?: unknown }).error;
+            break;
+          }
+          if (!NON_COMMITTAL_PARTS.has(String(type))) break; // real output — commit
+        }
+        if ((failure !== undefined || ended) && !isLast) {
+          lastErr = failure ?? new Error("stream ended without output");
           console.warn(`[aichat] ${models[i].modelId} failed, falling back`, lastErr);
           reader.cancel().catch(() => {});
           continue;
@@ -150,8 +176,8 @@ function withFallback(models: ChatModel[]): ChatModel {
           ...res,
           stream: new ReadableStream({
             start(c) {
-              if (!first.done) c.enqueue(first.value);
-              else c.close();
+              for (const part of buffered) c.enqueue(part);
+              if (ended) c.close();
             },
             async pull(c) {
               const { done, value } = await reader.read();
