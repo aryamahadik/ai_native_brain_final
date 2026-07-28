@@ -88,7 +88,7 @@ function remoteAvatar(p) {
   }
 }
 
-function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar, pinned, onPin }) {
+function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar, pinned, onPin, focused }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -114,7 +114,7 @@ function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfNam
   // person; an older token with no `avatar` correctly falls through to the name initial.
   const camAvatar = isLocal ? selfAvatar : remoteAvatar(participant);
   return (
-    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}${pinned ? ' mtg-tile--pinned' : ''}`}>
+    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}${pinned ? ' mtg-tile--pinned' : ''}${focused ? ' mtg-tile--focus' : ''}`}>
       {/* PIN — hover-revealed per tile (always visible once pinned, or it could not be undone on a
           touch device). Pins THIS track: a participant's camera and their shared screen are
           separate tiles, so either can hold the stage. */}
@@ -487,7 +487,6 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     || (layout === 'grid' ? null : (firstScreen || loudest || tiles.find((t) => !t.isLocal) || null));
   const stageMode = pinned ? 'speaker' : layout === 'auto' ? (firstScreen ? 'speaker' : 'grid') : layout;
   const showSpeaker = stageMode === 'speaker' && !!focusTile && tiles.length > 1;
-  const stripTiles = showSpeaker ? tiles.filter((t) => t.id !== focusTile.id) : tiles;
   const togglePin = useCallback((id) => setPinned((cur) => (cur === id ? null : id)), []);
 
   // ── controls ─────────────────────────────────────────────────────────────────
@@ -721,37 +720,27 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               </div>
             )}
             {status === 'connected' && (
-              showSpeaker ? (
-                /* SPEAKER VIEW — one stage tile + a filmstrip. Used when a screen is shared, when
-                   something is pinned, or when the user picks it. */
-                <div className="mtg-speaker">
-                  <div className="mtg-speaker__main">
-                    <Tile key={focusTile.id} participant={focusTile.participant} track={focusTile.track}
-                          isScreen={focusTile.isScreen} isLocal={focusTile.isLocal}
-                          selfName={myName} selfAvatar={join.avatar}
-                          speaking={speakers.has(focusTile.participant.identity)}
-                          handUp={hands.has(focusTile.participant.identity)}
-                          pinned={pinned === focusTile.id} onPin={() => togglePin(focusTile.id)} />
-                  </div>
-                  <div className="mtg-strip">
-                    {stripTiles.map((t) => (
-                      <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
-                            selfName={myName} selfAvatar={join.avatar}
-                            speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)}
-                            pinned={pinned === t.id} onPin={() => togglePin(t.id)} />
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="mtg-grid">
-                  {tiles.map((t) => (
-                    <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
-                          selfName={myName} selfAvatar={join.avatar}
-                          speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)}
-                          pinned={pinned === t.id} onPin={() => togglePin(t.id)} />
-                  ))}
-                </div>
-              )
+              /* ONE container, ALWAYS the same children in the SAME order — speaker view is a CSS
+                 mode, not a different tree. Two reasons it must be:
+                 · `adaptiveStream: true` (the Room options): LiveKit pauses a remote track at the
+                   SFU when its attached elements go away, and this file already documents that
+                   unmounting a tile runs `track.detach(el)` while the `[track]` effect will NOT
+                   re-run to fix it (the track object's identity never changed) — remote video
+                   breaks permanently. Swapping between a grid tree and a speaker tree would do
+                   exactly that on every layout change and every pin.
+                 · `.mtg-overlay--min .mtg-grid > *:not(:first-child){display:none}` (meeting.css):
+                   the MINIMISED window shows the first child of `.mtg-grid`. A different wrapper
+                   in speaker mode would leave the minimised call showing nothing.
+                 So the focused tile is marked with a class and CSS gives it the stage. */
+              <div className={`mtg-grid${showSpeaker ? ' mtg-grid--speaker' : ''}`}>
+                {tiles.map((t) => (
+                  <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
+                        selfName={myName} selfAvatar={join.avatar}
+                        speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)}
+                        pinned={pinned === t.id} onPin={() => togglePin(t.id)}
+                        focused={showSpeaker && focusTile && t.id === focusTile.id} />
+                ))}
+              </div>
             )}
 
             {/* floating reactions */}
