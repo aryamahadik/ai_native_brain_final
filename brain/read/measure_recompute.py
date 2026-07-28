@@ -20,6 +20,119 @@ from . import evidence_tools as et
 from .. import config
 
 
+# ── DATA WATERMARK ───────────────────────────────────────────────────────────
+# The single most-repeated rule across five independent research lanes: ANCHOR THE WINDOW TO THE
+# DATA, NEVER TO wall-clock now(). A reading that ends at now() over a corpus whose newest event is
+# ten days old measures the empty tail — measured on this graph, a [now-14d, now] window caught 1 of
+# 400 posthog rows, and a rate computed from that single event published a 27.9-POINT REGRESSION.
+# The watermark is the newest event time actually present in the metric's own scope; every current
+# reading ends there. (Streaming systems call this a completeness watermark; dbt calls the refusal
+# side of it a freshness gate.)
+_WATERMARK_CACHE = {}
+
+
+def _knob(name, default):
+    import os as _os
+    try:
+        return type(default)(_os.environ.get(name) or default)
+    except Exception:                                                     # noqa: BLE001
+        return default
+
+
+def data_watermark(recipe):
+    """Where this metric's data actually ENDS. Returns {watermark, oldest, days, buckets, capped,
+    no_timestamp} or None.
+
+    Scoped exactly like the count itself (integration + streams) so the anchor belongs to the same
+    population the metric measures — a graph-wide max would let a chatty unrelated integration drag
+    another metric's window past its own data. Day resolution is deliberate: it is the resolution
+    the comparison windows use, and it makes the value stable across readings taken minutes apart.
+    """
+    integ = recipe.get("integration")
+    if not integ:
+        return None
+    streams = tuple(str(s) for s in (recipe.get("streams") or []))
+    key = (integ, streams)
+    if key in _WATERMARK_CACHE:
+        return _WATERMARK_CACHE[key]
+    flt = {"integrations": [integ]}
+    if streams:
+        flt["streams"] = list(streams)
+    out = None
+    try:
+        # NO time filter — we are asking where the data ends, so windowing it would beg the question.
+        dens = et.timeline_density(flt, bucket="day")
+        buckets = [b for b in (dens.get("rows") or []) if b and b[0]]
+        if buckets:
+            out = {"watermark": buckets[-1][0], "oldest": buckets[0][0],
+                   "days": len(buckets), "buckets": buckets[-40:],
+                   "capped": bool(dens.get("capped")),
+                   "no_timestamp": int(dens.get("skipped_no_timestamp") or 0),
+                   "rows_scanned": int(dens.get("rows_scanned") or 0)}
+    except Exception:                                                     # noqa: BLE001
+        out = None
+    _WATERMARK_CACHE[key] = out
+    return out
+
+
+def resolve_window(recipe, spec):
+    """Turn a window INTENT into real bounds against the data, and say why.
+
+    `spec` = {mode, span_days, max_age_days, floor}. The rules, each from a practice that several
+    research lanes named independently:
+      · the window ENDS at the data watermark, never at now()
+      · it starts at watermark - span_days, so it is a full-length window of real data
+      · it can never reach further back than max_age_days (the owner's "don't pull in 1-2 year old
+        data") nor before `floor` (the lock time — evidence from before the fix is not evidence
+        about the fix)
+      · if the newest data is older than stale_days, the corpus itself is stale and the honest
+        answer is to refuse rather than to measure the empty tail
+    Returns {window, watermark, stale, age_days, reason} — `window` None means do not compute.
+    """
+    from datetime import datetime, timedelta, timezone
+    wm = data_watermark(recipe)
+    if not wm or not wm.get("watermark"):
+        return {"window": None, "watermark": None, "stale": False,
+                "reason": "no dated records in this metric's scope"}
+    try:
+        hi = datetime.strptime(wm["watermark"], "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1)
+    except Exception:                                                     # noqa: BLE001
+        return {"window": None, "watermark": wm.get("watermark"), "stale": False,
+                "reason": "unparsable watermark"}
+    now = datetime.now(timezone.utc)
+    age_days = max(0, (now - hi).days)
+    stale_days = int(spec.get("stale_days") or _knob("MEASURE_STALE_DAYS", 45))
+    span = float(spec.get("span_days") or _knob("MEASURE_WINDOW_SPAN_D", 14))
+    max_age = float(spec.get("max_age_days") or _knob("MEASURE_MAX_AGE_D", 120))
+    lo = hi - timedelta(days=span)
+    # HARD FLOORS — these are what stop an old corpus being read as current.
+    floor_age = now - timedelta(days=max_age)
+    if lo < floor_age:
+        lo = floor_age
+    fl = spec.get("floor")
+    if fl:
+        try:
+            f = datetime.fromisoformat(str(fl).replace("Z", "+00:00"))
+            if f.tzinfo is None:
+                f = f.replace(tzinfo=timezone.utc)
+            if f > lo:
+                lo = f
+        except Exception:                                                 # noqa: BLE001
+            pass
+    if lo >= hi:                       # the floors ate the whole window
+        return {"window": None, "watermark": wm["watermark"], "stale": True, "age_days": age_days,
+                "reason": (f"the newest record in scope is {age_days} days old, which is outside "
+                           f"the {int(max_age)}-day measurement horizon")}
+    if age_days > stale_days:
+        return {"window": None, "watermark": wm["watermark"], "stale": True, "age_days": age_days,
+                "reason": (f"this data stopped {age_days} days ago (nothing newer than "
+                           f"{wm['watermark']}), so there is nothing current to measure — "
+                           f"sync this integration and read again")}
+    return {"window": [lo.isoformat(), hi.isoformat()], "watermark": wm["watermark"],
+            "stale": False, "age_days": age_days, "oldest": wm.get("oldest"),
+            "reason": f"window anchored to the newest data ({wm['watermark']}), span {int(span)}d"}
+
+
 def _count_recipe(recipe, window):
     integ = recipe.get("integration")
     dim = recipe.get("dim")
@@ -147,14 +260,28 @@ def _vocabulary_error(metric, num, den):
     }
 
 
-def recompute(metric, window=None):
+def recompute(metric, window=None, window_spec=None):
     typ = metric.get("type")
     num_r = (metric.get("numerator") or {}).get("recipe") or {}
+    # A window SPEC is an intent ("the last N days of real data"), resolved HERE because this is the
+    # only process that can see where the data actually ends. Sending absolute bounds computed from
+    # the server's wall clock is what produced a window past the end of the corpus.
+    resolved = None
+    if window_spec:
+        resolved = resolve_window(num_r, window_spec)
+        if not resolved.get("window"):
+            return {"ok": False, "stale_data": True, "watermark": resolved.get("watermark"),
+                    "age_days": resolved.get("age_days"), "error": resolved.get("reason")}
+        window = resolved["window"]
     num = _count_recipe(num_r, window)
     if not num:
         return {"ok": False, "error": "numerator recipe missing"}
     out = {"ok": True, "type": typ, "numerator": num, "window": window,
            "computed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    if resolved:
+        out["watermark"] = resolved.get("watermark")
+        out["window_age_days"] = resolved.get("age_days")
+        out["window_reason"] = resolved.get("reason")
     if typ == "count" or not metric.get("denominator"):
         out["denominator"] = None
         out["value"] = num["count"]
@@ -202,7 +329,8 @@ def main():
                             "error": "non-internal recipe not recomputable here"})
                 continue
             try:
-                r = recompute(m, item.get("window") or ((m.get("window") or {}).get("after")))
+                r = recompute(m, item.get("window") or ((m.get("window") or {}).get("after")),
+                              window_spec=item.get("window_spec"))
             except Exception as e:
                 r = {"ok": False, "error": str(e)[:200]}
             r["id"] = item.get("id")

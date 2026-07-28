@@ -849,6 +849,25 @@ try:
         import traceback as _tb3
         _tb3.print_exc()
         print("admin NOT mounted:", _ade)
+    # Brand images for email (public — fetched by the recipient's mail client, which has no session).
+    try:
+        from auth import brand as _brand
+        _brand.register(app)
+        print("auth: brand asset route mounted (/api/brand/*)")
+    except Exception as _bre:
+        import traceback as _tbb
+        _tbb.print_exc()
+        print("brand assets NOT mounted:", _bre)
+    # Email opt-out (public — clicked from inside a delivered email, so no session/workspace).
+    # Whitelisted in auth/middleware._PUBLIC_EXACT; mounted here for the same gate/CORS ordering.
+    try:
+        from auth import unsubscribe as _unsub
+        _unsub.register(app)
+        print("auth: email unsubscribe route mounted (/api/email/unsubscribe)")
+    except Exception as _ue:
+        import traceback as _tbu
+        _tbu.print_exc()
+        print("unsubscribe NOT mounted:", _ue)
     # Book-a-demo (public, from the marketing site). Mounted BEFORE the middleware add so it sits inside
     # the same gate/CORS order; the endpoint itself is whitelisted public in auth/middleware.py.
     try:
@@ -6032,10 +6051,17 @@ def _measure_reading_window(metric, req):
     if isinstance(req.window, list) and len(req.window) == 2 and req.window[0] and req.window[1]:
         return [str(req.window[0]), str(req.window[1])], "custom"
     if req.current:
+        # NOT absolute bounds off the wall clock. The window is an INTENT resolved against the data
+        # itself (brain/read/measure_recompute.resolve_window), because only that process can see
+        # where the corpus ends. Anchoring to now() over a corpus whose newest event was ten days
+        # old is what made a window catch a single event and publish it as a 27.9-point regression.
         span = float(((metric.get("config_snapshot") or {}).get("MEASURE_WINDOW_SPAN_D")) or 14)
-        hi = datetime.now(timezone.utc)
-        lo = hi - timedelta(days=span)
-        return [lo.isoformat(), hi.isoformat()], "current"
+        return {"mode": "current", "span_days": span,
+                # the owner's rule: a current reading may never reach into 1-2 year old events
+                "max_age_days": float(os.environ.get("MEASURE_MAX_AGE_D", "120")),
+                "stale_days": float(os.environ.get("MEASURE_STALE_DAYS", "45")),
+                # evidence from before the fix shipped is not evidence about the fix
+                "floor": (metric.get("locked_at") or None)}, "current"
     after = (metric.get("window") or {}).get("after")
     return (after if isinstance(after, list) and len(after) == 2 else None), "baseline_window"
 
@@ -6271,7 +6297,8 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_
         "value_display": _measure_value_display(metric.get("type"), res.get("value")),
         "numerator": (res.get("numerator") or {}).get("count"),
         "denominator": (res.get("denominator") or {}).get("count") if res.get("denominator") else None,
-        "window": window, "source": source,
+        "window": res.get("window") or window, "source": source,
+        "watermark": res.get("watermark"), "window_age_days": res.get("window_age_days"),
         "capped": bool((res.get("numerator") or {}).get("capped")
                        or (res.get("denominator") or {}).get("capped")),
     }
@@ -6431,12 +6458,16 @@ def _take_measure_reading(iid, kg_db, req):
         batch = []
         for s in internal:
             window, source = _measure_reading_window(s["metric"], req)
-            batch.append({"id": s["slot_id"], "metric": s["metric"], "window": window, "_source": source})
+            # a dict is a window SPEC (resolved against the data downstream); a list is absolute
+            spec = window if isinstance(window, dict) else None
+            batch.append({"id": s["slot_id"], "metric": s["metric"],
+                          "window": None if spec else window, "spec": spec, "_source": source})
         kgdb = kg_db
         try:
             proc = subprocess.run(
                 [BRAIN_PYTHON, "-u", "-m", "brain.read.measure_recompute"],
-                input=json.dumps({"metrics": [{"id": b["id"], "metric": b["metric"], "window": b["window"]}
+                input=json.dumps({"metrics": [{"id": b["id"], "metric": b["metric"],
+                                               "window": b["window"], "window_spec": b["spec"]}
                                               for b in batch]}),
                 capture_output=True, text=True, timeout=240,
                 env=brain_env({"BRAIN_DB": kgdb, "READ_SERVER_SPAWN": "1", "PYTHONUNBUFFERED": "1"}))
@@ -6470,12 +6501,14 @@ def _take_measure_reading(iid, kg_db, req):
                 # "No readings yet" while the header counted 8. A vocabulary mismatch, by contrast,
                 # IS broken (the metric measures something the graph no longer contains) and stays
                 # an error so it gets re-derived instead of quietly reading as flat forever.
-                if (r or {}).get("empty_scope") and b["_source"] == "current":
+                if ((r or {}).get("empty_scope") or (r or {}).get("stale_data")) and b["_source"] == "current":
                     _b = (_slot.get("baseline") or {}).get("value")
                     snap = _hold_flat(b["metric"], b["window"], b["_source"], _b,
-                                      _prev_reading_value(_slot), "no_new_data",
-                                      "no new records landed in this window — the line holds at "
-                                      "its last reading")
+                                      _prev_reading_value(_slot),
+                                      "stale_data" if (r or {}).get("stale_data") else "no_new_data",
+                                      (r or {}).get("error")
+                                      or "no new records landed in this window — the line holds at "
+                                         "its last reading")
                     try:
                         initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
                         readings.append({"slot_id": b["id"], **snap})
