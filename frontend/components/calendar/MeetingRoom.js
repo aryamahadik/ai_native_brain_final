@@ -17,7 +17,7 @@ import { createPortal } from 'react-dom';
 import './calendar.css';
 import './meeting.css';                 // loaded AFTER calendar.css — owns the redesigned window chrome
 import { Room, RoomEvent, Track } from 'livekit-client';
-import { IconButton, Icon } from '@/components/atmos-ui';
+import { IconButton, Icon, useMenu } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
 import { setRecording as apiSetRecording, finalizeMeeting, postCaption, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
@@ -88,7 +88,7 @@ function remoteAvatar(p) {
   }
 }
 
-function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar }) {
+function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar, pinned, onPin }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
@@ -114,7 +114,16 @@ function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfNam
   // person; an older token with no `avatar` correctly falls through to the name initial.
   const camAvatar = isLocal ? selfAvatar : remoteAvatar(participant);
   return (
-    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}`}>
+    <div className={`mtg-tile${speaking ? ' mtg-tile--speaking' : ''}${isScreen ? ' mtg-tile--screen' : ''}${pinned ? ' mtg-tile--pinned' : ''}`}>
+      {/* PIN — hover-revealed per tile (always visible once pinned, or it could not be undone on a
+          touch device). Pins THIS track: a participant's camera and their shared screen are
+          separate tiles, so either can hold the stage. */}
+      {onPin && (
+        <button type="button" className="mtg-pin" onClick={onPin} aria-pressed={!!pinned}
+                title={pinned ? 'Unpin' : (isScreen ? 'Pin this screen' : 'Pin this person')}>
+          <Icon name="target" size={13} />
+        </button>
+      )}
       {/* The <video> stays MOUNTED while the camera is off and the placeholder is OVERLAID on it
           (.mtg-tile-fallback is inset:0 with an opaque themed gradient, so nothing shows through).
           Unmounting it instead would run this component's cleanup → track.detach(el), which
@@ -231,6 +240,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [camOn, setCamOn] = useState(prefs ? prefs.camOn !== false : true);
   const [sharing, setSharing] = useState(false);
   const [screenRecording, setScreenRecording] = useState(false);
+  /* LAYOUT + PIN (Zoom-style).
+     `layout` 'auto' follows the room: a shared screen takes the stage, otherwise everyone is equal.
+     'grid' and 'speaker' are the explicit overrides. `pinned` is a TILE id (see rebuild: stable
+     `<identity>:cam` / `<identity>:screen`), so you can pin either someone's camera or their
+     screen — they are distinct tiles. A pin implies speaker view; it is the strongest signal. */
+  const openMenu = useMenu();          // layout picker — portaled (floating window: see useCallWindow)
+  const [layout, setLayout] = useState('auto');
+  const [pinned, setPinned] = useState(null);
   const [speakers, setSpeakers] = useState(() => new Set());
   const audioRef = useRef(null);
   const screenRecorderRef = useRef(null);
@@ -300,6 +317,15 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const rebuild = useCallback((room) => {
     if (!room) return;
     const list = [];
+    /* ONE TILE PER TRACK, not per participant.
+       This used to push a single tile with `track: screen || vid`, so a participant who started
+       sharing had their CAMERA DISCARDED — their face vanished for everyone, including their own
+       self-view, for the whole share. That is also why "my video doesn't come back": there was no
+       camera tile to come back to, only a screen tile that was replaced. Zoom shows the shared
+       screen AND the presenter, and you cannot pin "someone's camera" or "someone's screen"
+       separately unless they are separate tiles in the first place. So a sharing participant now
+       yields two: `<identity>:screen` and `<identity>:cam`. The ids are stable, which is what the
+       pin is keyed on. */
     const add = (p, isLocal) => {
       let vid = null, screen = null;
       p.trackPublications.forEach((pub) => {
@@ -307,7 +333,15 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         if (pub.source === Track.Source.ScreenShare) screen = pub.track;
         else if (pub.source === Track.Source.Camera) vid = pub.track;
       });
-      list.push({ id: p.identity + (isLocal ? ':l' : ''), participant: p, track: screen || vid, isScreen: !!screen, isLocal });
+      const suffix = isLocal ? ':l' : '';
+      if (screen) {
+        list.push({ id: `${p.identity}${suffix}:screen`, participant: p, track: screen,
+                    isScreen: true, isLocal });
+      }
+      // The camera tile is emitted even with no track: LiveKit MUTES a camera rather than
+      // unpublishing it, and the Tile already paints the avatar placeholder in that case.
+      list.push({ id: `${p.identity}${suffix}:cam`, participant: p, track: vid,
+                  isScreen: false, isLocal });
     };
     room.remoteParticipants.forEach((p) => add(p, false));
     add(room.localParticipant, true);   // self LAST so the PiP (:first-child) shows a remote participant
@@ -438,9 +472,43 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     return () => { try { t.stop(); } catch { /* ignore */ } transcriberRef.current = null; };
   }, [status, recording, showCaptions, browserCaptions, eid, myName, publish, pushCaption]);
 
+  /* A pin must not outlive its tile — a pinned participant leaving, or stopping their share, would
+     otherwise leave the stage empty with no way back except un-pinning something invisible. */
+  useEffect(() => {
+    if (pinned && !tiles.some((t) => t.id === pinned)) setPinned(null);
+  }, [tiles, pinned]);
+
+  const firstScreen = tiles.find((t) => t.isScreen) || null;
+  const loudest = tiles.find((t) => !t.isScreen && speakers.has(t.participant?.identity)) || null;
+  // What the stage shows, in priority order: an explicit pin, then a shared screen, then whoever is
+  // speaking, then the first remote tile.
+  const focusTile =
+    (pinned && tiles.find((t) => t.id === pinned))
+    || (layout === 'grid' ? null : (firstScreen || loudest || tiles.find((t) => !t.isLocal) || null));
+  const stageMode = pinned ? 'speaker' : layout === 'auto' ? (firstScreen ? 'speaker' : 'grid') : layout;
+  const showSpeaker = stageMode === 'speaker' && !!focusTile && tiles.length > 1;
+  const stripTiles = showSpeaker ? tiles.filter((t) => t.id !== focusTile.id) : tiles;
+  const togglePin = useCallback((id) => setPinned((cur) => (cur === id ? null : id)), []);
+
   // ── controls ─────────────────────────────────────────────────────────────────
   const toggleMic = async () => { const r = roomRef.current; if (!r) return; const v = !micOn; setMicOn(v); try { await r.localParticipant.setMicrophoneEnabled(v); } catch { setMicOn(!v); } };
   const toggleCam = async () => { const r = roomRef.current; if (!r) return; const v = !camOn; setCamOn(v); try { await r.localParticipant.setCameraEnabled(v); } catch { setCamOn(!v); } };
+  /* The layout menu uses the app's portaled Menu (atmos-ui) — the meeting window is a floating,
+     resizable surface (useCallWindow), and a popup positioned inside it would inherit the same
+     zoom/stacking traps documented for the rest of the app. */
+  const openLayoutMenu = useCallback((anchorEl) => {
+    const pick = (id) => { setLayout(id); setPinned(null); };
+    openMenu(anchorEl, [
+      { label: 'Auto', sub: 'Follow the room', icon: 'fit', selected: !pinned && layout === 'auto',
+        onClick: () => pick('auto') },
+      { label: 'Grid', sub: 'Everyone the same size', icon: 'grid', selected: !pinned && layout === 'grid',
+        onClick: () => pick('grid') },
+      { label: 'Speaker', sub: 'One large tile + a filmstrip', icon: 'expand', selected: !pinned && layout === 'speaker',
+        onClick: () => pick('speaker') },
+      ...(pinned ? [{ sep: true }, { label: 'Unpin', icon: 'x', onClick: () => setPinned(null) }] : []),
+    ]);
+  }, [openMenu, layout, pinned]);
+
   const toggleShare = async () => {
     const r = roomRef.current; if (!r) return;
     const v = !sharing;
@@ -653,13 +721,37 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               </div>
             )}
             {status === 'connected' && (
-              <div className="mtg-grid">
-                {tiles.map((t) => (
-                  <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
-                        selfName={myName} selfAvatar={join.avatar}
-                        speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)} />
-                ))}
-              </div>
+              showSpeaker ? (
+                /* SPEAKER VIEW — one stage tile + a filmstrip. Used when a screen is shared, when
+                   something is pinned, or when the user picks it. */
+                <div className="mtg-speaker">
+                  <div className="mtg-speaker__main">
+                    <Tile key={focusTile.id} participant={focusTile.participant} track={focusTile.track}
+                          isScreen={focusTile.isScreen} isLocal={focusTile.isLocal}
+                          selfName={myName} selfAvatar={join.avatar}
+                          speaking={speakers.has(focusTile.participant.identity)}
+                          handUp={hands.has(focusTile.participant.identity)}
+                          pinned={pinned === focusTile.id} onPin={() => togglePin(focusTile.id)} />
+                  </div>
+                  <div className="mtg-strip">
+                    {stripTiles.map((t) => (
+                      <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
+                            selfName={myName} selfAvatar={join.avatar}
+                            speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)}
+                            pinned={pinned === t.id} onPin={() => togglePin(t.id)} />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="mtg-grid">
+                  {tiles.map((t) => (
+                    <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
+                          selfName={myName} selfAvatar={join.avatar}
+                          speaking={speakers.has(t.participant.identity)} handUp={hands.has(t.participant.identity)}
+                          pinned={pinned === t.id} onPin={() => togglePin(t.id)} />
+                  ))}
+                </div>
+              )
             )}
 
             {/* floating reactions */}
@@ -716,6 +808,16 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name={camOn ? 'video' : 'videoOff'} size={17} /></MeetingControl>
             <MeetingControl label="Share" title={sharing ? 'Stop sharing your screen' : 'Share your screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
             <MeetingControl label="Capture" title={screenRecording ? 'Stop recording your screen' : 'Record your shared screen locally as a WebM file'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)}><Icon name="capture" size={17} /></MeetingControl>
+            {/* LAYOUT — Auto follows the room (a shared screen takes the stage, otherwise everyone
+                is equal), Grid and Speaker are explicit. Pinning a tile overrides all three, so the
+                label reports the pin rather than pretending the picker still governs. */}
+            <MeetingControl
+              label={pinned ? 'Pinned' : layout === 'grid' ? 'Grid' : layout === 'speaker' ? 'Speaker' : 'Auto'}
+              title="Change the video layout"
+              active={!!pinned || layout !== 'auto'}
+              disabled={status !== 'connected'}
+              onClick={(e) => openLayoutMenu(e.currentTarget)}
+            ><Icon name="grid" size={17} /></MeetingControl>
             <div className="mtg-react-wrap">
               <MeetingControl label="React" active={reactOpen} onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'}><Icon name="star" size={17} /></MeetingControl>
             {reactOpen && (

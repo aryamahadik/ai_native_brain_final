@@ -803,3 +803,38 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
    is persisted from the CLEAN label, never the prefixed one. */
 .cal-initbox-code{ margin-right:6px; font-family:var(--mono); font-size:var(--t-2xs); font-weight:500;
   color:var(--text-3); letter-spacing:.01em; }
+
+/* ══ MEETING LAYOUT — speaker view, filmstrip, per-tile pin ══════════════════════════════════
+   The stage used to be a flat grid of one tile per PARTICIPANT, with a shared screen REPLACING
+   that person's camera. Tiles are now per TRACK, so a presenter's face and their screen coexist
+   and either can hold the stage. */
+.mtg-speaker { display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; }
+.mtg-speaker__main { flex: 1 1 auto; min-height: 0; display: flex; }
+.mtg-speaker__main .mtg-tile { flex: 1 1 auto; min-height: 0; }
+/* The filmstrip scrolls horizontally rather than shrinking the stage as people join. */
+.mtg-strip {
+  flex: 0 0 auto; display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden;
+  padding-bottom: 2px; scrollbar-width: thin;
+}
+.mtg-strip .mtg-tile {
+  flex: 0 0 auto; width: 168px; min-height: 0; height: 96px; border-radius: 11px;
+}
+@media (max-width: 720px) { .mtg-strip .mtg-tile { width: 124px; height: 72px; } }
+
+/* PIN — hover-revealed, but permanently visible once pinned: on a touch device a hover-only
+   control could set a pin that can never be undone. */
+.mtg-pin {
+  position: absolute; top: 8px; right: 8px; z-index: 3;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(10, 12, 18, .62); color: #e8ebf3;
+  opacity: 0; transition: opacity .14s ease, background .14s ease, border-color .14s ease;
+}
+.mtg-tile:hover .mtg-pin,
+.mtg-tile:focus-within .mtg-pin { opacity: 1; }
+.mtg-pin:hover { background: rgba(10, 12, 18, .84); border-color: rgba(255, 255, 255, .28); }
+.mtg-tile--pinned .mtg-pin {
+  opacity: 1; color: var(--on-accent, #fff);
+  background: var(--accent); border-color: var(--accent);
+}
+.mtg-tile--pinned { border-color: var(--accent) !important; }
