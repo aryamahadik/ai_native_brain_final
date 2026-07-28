@@ -30,8 +30,22 @@ import {
 function useBackendChatThreadRuntime() {
   const aui = useAui();
   const id = useAuiState((s) => s.threadListItem.id);
+  // The USER'S timezone rides along on every turn. The server knows the correct INSTANT but not
+  // where the user is, and without it the model has no idea what today is — which is why web
+  // searches came back with 2024/2025 pages: with no date in context a model falls back to its
+  // training cutoff. The route renders the current time in this zone (see DATE_CONTEXT), so the
+  // date the model reasons with is the user's local one, never the server's.
   const [transport] = useState(
-    () => new AssistantChatTransport({ api: "/api/aichat" }),
+    () =>
+      new AssistantChatTransport({
+        api: "/api/aichat",
+        headers: () => ({
+          "x-client-timezone":
+            (typeof Intl !== "undefined" &&
+              Intl.DateTimeFormat().resolvedOptions().timeZone) ||
+            "",
+        }),
+      }),
   );
   const chat = useChat({ id, transport });
   const history = useBackendHistoryAdapter();

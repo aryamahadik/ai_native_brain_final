@@ -105,10 +105,6 @@ import {
 import { LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useMemo, useState, type FC, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { ModelSelector } from "@/components/assistant-ui/model-selector";
-import { useModelStore, useHydrateModelStore } from "@/components/aichat/model-store";
-import { docsModelOptions } from "@/components/docs/assistant/docs-model-options";
-import { DEFAULT_MODEL_ID } from "@/constants/model";
 
 // Custom chain-of-thought grouping (replaces groupPartByType so we can route by TOOL
 // NAME, not just part type). All three inner groups share the outer group-chainOfThought
@@ -261,30 +257,6 @@ const MobileSidebar: FC = () => {
         </div>
       </SheetContent>
     </Sheet>
-  );
-};
-
-const models = docsModelOptions();
-
-const ModelPicker: FC = () => {
-  // CONTROLLED by the PERSISTED store — it used to be uncontrolled (`defaultValue`),
-  // so every reload snapped back to the default and the user had to re-pick the model.
-  useHydrateModelStore();
-  const modelId = useModelStore((s) => s.modelId);
-  const setModelId = useModelStore((s) => s.setModelId);
-  const effort = useModelStore((s) => s.effort);
-  const setEffort = useModelStore((s) => s.setEffort);
-  return (
-    <ModelSelector
-      models={models}
-      value={modelId || DEFAULT_MODEL_ID}
-      onValueChange={setModelId}
-      effort={effort}
-      onEffortChange={setEffort}
-      variant="ghost"
-      size="sm"
-      className="h-7 rounded-full"
-    />
   );
 };
 
@@ -795,7 +767,6 @@ const ComposerAction: FC = () => {
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
       <div className="flex items-center gap-1">
         <ComposerAddAttachment />
-        <ModelPicker />
       </div>
       <div className="flex items-center gap-1.5">
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>

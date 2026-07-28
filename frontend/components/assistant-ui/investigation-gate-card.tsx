@@ -51,7 +51,10 @@ const POLL_MS = 2500;
 
 type GateArgs = { query?: string };
 type GateResult = {
-  choice?: "internal" | "external" | "dismissed";
+  /** `stopped` = the scrape ended without finishing (user pressed Stop, or another scrape replaced
+   *  it). Deliberately NOT the same as `internal`: nothing was investigated, and the committed card
+   *  offers the investigation as a choice rather than making it silently. */
+  choice?: "internal" | "external" | "dismissed" | "stopped";
   external?: boolean;
   scrape_query?: string;
   note?: string;
@@ -158,6 +161,13 @@ export function InvestigationGateForm({
   const [sid, setSid] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<string[]>([]);
   const fired = useRef(false);
+  // The scrape watcher is a plain async loop, so it OUTLIVES this component: switching threads
+  // unmounts the form but the loop keeps polling and then calls `aui.thread().append(...)`, which
+  // targets whatever thread is CURRENT — i.e. an abandoned gate would start an investigation inside
+  // a conversation that never asked for one (and cancel that thread's own pending tool call, which
+  // is what looked like "my new scrape got stopped"). This is the loop's kill switch.
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
 
   // dispatch the actual investigation turn (renders the "Investigation" chip + the RJR timeline).
   // NOTE on the duplicate-question bug: this appends a SECOND role:"user" message that re-states the
@@ -167,6 +177,10 @@ export function InvestigationGateForm({
   // it. `metadata.custom.hidden` rides through unchanged (role stays "user") and is read by the
   // transcript renderer (base.tsx `ThreadPrimitive.Messages`) to skip drawing this bubble.
   const runInvestigation = (external: boolean) => {
+    // NEVER dispatch from an unmounted gate — `append` has no thread of its own and would land the
+    // turn in whatever conversation is open now. Losing an abandoned investigation is correct;
+    // starting one in someone else's thread is not.
+    if (!alive.current) return;
     const name = external ? "investigation-run-ext" : "investigation-run";
     try {
       aui.thread().append({
@@ -177,6 +191,19 @@ export function InvestigationGateForm({
     } catch {
       /* if append is unavailable the frozen card still tells the user what happened */
     }
+  };
+
+  /* The scrape ended without delivering data (stopped, superseded, no sources, wouldn't start).
+     ONE exit for all of them: commit a `stopped` result explaining what happened and start NOTHING.
+     The frozen card then offers the internal investigation as an explicit one-click choice, so the
+     turn is never a dead end and never silently becomes something the user didn't ask for. */
+  const stopHere = (note: string, seedsLocal: string[] = [], sidLocal: string | null = null) => {
+    setPhase("idle");
+    fired.current = false;
+    addResult({
+      choice: "stopped", external: false, note,
+      scrape_query: scrapeQuery, scrape_id: sidLocal, seeds: seedsLocal,
+    });
   };
 
   const chooseInternal = () => {
@@ -198,16 +225,31 @@ export function InvestigationGateForm({
     let lost = 0;                      // consecutive polls where the server showed us nothing
     while (Date.now() - t0 < MAX_WAIT_MS) {
       await sleep(POLL_MS);
+      if (!alive.current) return;      // gate abandoned — stop polling, dispatch nothing
       let st: Record<string, unknown> = {};
       try {
         st = await fetch(`${API_BASE}/api/webscrape/status`).then((r) => r.json());
       } catch {
         continue; // ride over a blip
       }
-      // a concurrent scrape (another conversation) can steal the process-global — bail to
-      // investigating anyway rather than watching someone else's job.
-      if (sid && st.scrape_id && st.scrape_id !== sid) break;
+      // A concurrent scrape (another conversation) took the process-global slot, which means OURS
+      // is no longer running. That is not a finished scrape — do NOT fall through and investigate,
+      // or starting a scrape in one thread silently launches an investigation in another.
+      if (sid && st.scrape_id && st.scrape_id !== sid) {
+        stopHere("Another web scrape replaced this one, so it didn't finish.",
+                 seedsLocal ?? [], sidLocal ?? null);
+        return;
+      }
       const scrapeStatus = String(st.status || "");
+      // STOP MEANS STOP. `stopped` is the user pressing Stop in the live panel (server sets it
+      // before returning). It is TERMINAL but it is not SUCCESS, and the old code lumped the two
+      // together as `status !== "running"` — so pressing Stop ingested the partial pages and
+      // immediately launched the investigation, which is the opposite of what Stop means.
+      if (scrapeStatus === "stopped") {
+        stopHere("You stopped the web scrape, so no investigation was started.",
+                 seedsLocal ?? [], sidLocal ?? null);
+        return;
+      }
       const kg = (st.kg_ingest || {}) as Record<string, unknown>;
       const kgStatus = String(kg.status || "");
       // `idle` means the server can no longer attribute this scrape to us — the ownership check
@@ -274,10 +316,11 @@ export function InvestigationGateForm({
       }).then((r) => r.json());
       const seeds: string[] = s?.public_urls ?? [];
       if ((!s?.ok && !s?.cached) || seeds.length === 0) {
-        // No external sources → don't block the deliverable; investigate on internal data.
+        // NO SOURCES. This used to quietly start an internal-only investigation. Asking for web
+        // data and getting an investigation you didn't ask for — with no scrape — is exactly the
+        // silent hand-over the user objected to. Say what happened and let them press the button.
         setErr(null);
-        addResult({ choice: "internal", external: false, note: "No external sources found — investigating on your connected data." });
-        runInvestigation(false);
+        stopHere("No external sources were found for that search, so nothing was scraped.", seeds);
         return;
       }
       const started = await fetch(`${API_BASE}/api/webscrape/start`, {
@@ -290,9 +333,9 @@ export function InvestigationGateForm({
         openScrape(q, null, seeds);
         setSeeds(seeds);
         if (await adoptRunning()) return;
-        // genuinely couldn't start → investigate without external rather than hang.
-        addResult({ choice: "internal", external: false, note: started?.error || "Scrape couldn't start — investigating on your connected data." });
-        runInvestigation(false);
+        // Genuinely couldn't start — and nothing is running to adopt. Do NOT fall through to an
+        // investigation the user didn't ask for; report it and let them choose.
+        stopHere(started?.error || "The web scrape couldn't be started, so nothing was scraped.", seeds);
         return;
       }
       setSid(started.scrape_id ?? null);
@@ -301,9 +344,7 @@ export function InvestigationGateForm({
       await watchThenInvestigate(started.scrape_id ?? null, seeds);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Scrape setup failed";
-      // never lose the investigation to a scrape error
-      addResult({ choice: "internal", external: false, note: `${msg} — investigating on your connected data.` });
-      runInvestigation(false);
+      stopHere(`${msg} — nothing was scraped.`, []);
     }
   };
 
@@ -388,6 +429,51 @@ export function InvestigationGateForm({
   );
 }
 
+/* The frozen card for a scrape that was STOPPED before it finished. Its one action dispatches the
+   investigation on connected data only — an explicit choice, made by the user, after the fact. */
+function StoppedGateCard({
+  query, note, seeds, scrapeQuery, scrapeId,
+}: {
+  query: string;
+  note?: string;
+  seeds: string[];
+  scrapeQuery: string;
+  scrapeId: string | null;
+}) {
+  const aui = useAui();
+  const [sent, setSent] = useState(false);
+  const run = () => {
+    if (sent) return;
+    setSent(true);
+    try {
+      aui.thread().append({
+        content: [{ type: "text", text: `:command[Investigation]{name=investigation-run} ${query}` }],
+        runConfig: aui.composer().getState().runConfig,
+        metadata: { custom: { hidden: true } },
+      });
+    } catch { /* the card still records what happened */ }
+  };
+  return (
+    <div className="aui-scrape-card aui-scrape-card--extdone">
+      <div className="aui-scrape-head">
+        <XIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          Web scrape stopped · <b>{query}</b>
+        </span>
+      </div>
+      <p className="aui-inv-gate-q">{note || "The web scrape was stopped, so no investigation was started."}</p>
+      {seeds.length > 0 && (
+        <ScrapeSourcesRow seeds={seeds} query={scrapeQuery} scrapeId={scrapeId} label="Open the scrape" />
+      )}
+      <div className="aui-inv-gate-actions">
+        <button type="button" className="aui-scrape-open" onClick={run} disabled={sent}>
+          {sent ? "Starting…" : "Investigate on my data"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* THE TOOL PART — owns the COMMITTED record (what a reloaded thread renders) and, while the
    question is still open, hands the live form to the dock above the composer instead of drawing
    it inline. A one-line marker keeps the transcript honest about what was asked. */
@@ -416,6 +502,20 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
 
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
   if (result) {
+    // STOPPED — the scrape ended without finishing. Nothing ran, and this says so plainly rather
+    // than quietly investigating anyway. The button is the ONLY path from here, so the user is
+    // never stuck with a dead card after pressing Stop.
+    if (result.choice === "stopped") {
+      return (
+        <StoppedGateCard
+          query={query}
+          note={result.note}
+          seeds={result.seeds ?? []}
+          scrapeQuery={result.scrape_query || query}
+          scrapeId={result.scrape_id ?? null}
+        />
+      );
+    }
     const ext = result.external;
     // An EXTERNAL run keeps its way back into the scrape panel (item 2) — the dock form that
     // owned it is long gone by the time the answer lands, so without this the panel could only

@@ -292,11 +292,15 @@
 }
 
 /* ── tree rows: clean Notion row (chevron · icon · title · reveal actions) ── */
+/* ROW HEIGHT is set against the controls ABOVE it, not in isolation. At 27px with 3px padding the
+   rows sat noticeably shorter than the search field and the filter dropdown they hang under, so the
+   list read as cramped and unfinished next to its own header. 34px matches that rhythm, gives the
+   row's reveal actions (lock · add · ⋯) room to sit centred, and is still a dense tree row. */
 .subnav--pages .doctree__item {
   position: relative;
-  gap: 6px;
-  padding: 3px 6px;
-  min-height: 27px;
+  gap: 7px;
+  padding: 5px 8px;
+  min-height: 34px;
   border-radius: var(--r-sm);   /* item: no over-curved rows — use the universal subtle radius */
   color: var(--text-2);
   font-size: var(--t-sm);

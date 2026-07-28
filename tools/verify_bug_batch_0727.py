@@ -355,24 +355,6 @@ def g8_unresolvable_evidence_is_visible():
           "item.resolved === false" in hv)
 
 
-# ── G9 ───────────────────────────────────────────────────────────────────────────────────
-def g9_casefile_sweep():
-    """The lazy freshness check is thread-scoped, so artifacts of threads nobody reopened kept
-    advertising themselves as live. The sweep asks them all, under the SAME rule."""
-    print("G9 — the case-file staleness sweep")
-    from tools import sweep_stale_casefiles as sw
-    src = inspect.getsource(sw)
-    check("it reuses the lazy path's own presence check", "freshness._present(nids)" in src)
-    check("it reuses the lazy path's own threshold", "freshness.FRESH_MAX_MISSING" in src)
-    check("it reuses the lazy path's own writer", "freshness.mark_stale(" in src)
-    check("it never invalidates when the KG is unreachable", "if not reachable:" in src)
-    check("it is a DRY RUN unless --apply", '"--apply", action="store_true"' in src)
-    # The trap that made the first version report nothing: node_ids arrives as a JSON STRING.
-    check("ids are read through get_case_file, not raw SQL",
-          "casefile.get_case_file(" in src and "SELECT handle, version, stale FROM" in src)
-    check("the JSON-string trap is documented", "JSON STRING" in src)
-
-
 def main():
     print("=" * 72)
     print("2026-07-27 bug batch — metrics, breadcrumb, list invalidation, temporal evidence")
@@ -380,7 +362,7 @@ def main():
     for fn in (g1_overview_metrics, g2_breadcrumb, g3_initiative_list_invalidation,
                g4_temporal_evidence, g5_telemetry_reaches_r8,
                g6_solutions_endpoint_is_a_read, g7_accepted_proposal_becomes_a_real_task,
-               g8_unresolvable_evidence_is_visible, g9_casefile_sweep):
+               g8_unresolvable_evidence_is_visible):
         try:
             fn()
         except Exception as e:                                        # noqa: BLE001

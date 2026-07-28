@@ -513,7 +513,9 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
           onDragLeave={(e) => { if (dropId === '__root__' && !e.currentTarget.contains(e.relatedTarget)) setDropId(null); }}
           onDrop={(e) => { if (dragRef.current && canDrop(dragRef.current, '__root__')) { e.preventDefault(); doMove(dragRef.current, '__root__'); } }}>
           {pages === null ? (
-            [...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 30, marginBottom: 6 }} />)
+            /* height tracks .subnav--pages .doctree__item (pages.css) so the list doesn't jump
+               when the real rows replace the skeleton */
+            [...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 34, marginBottom: 4 }} />)
           ) : filtering ? (
             flatMatches.length ? flatMatches.map((p) => renderNode(p, 0, true)) : <div className="muted" style={{ fontSize: 'var(--t-xs)', padding: '10px 8px' }}>{filter !== 'all' ? `No ${(PAGE_FILTERS.find((f) => f.value === filter) || {}).label.replace(/^[^ ]+ /, '').toLowerCase()} pages` : 'No matching pages'}</div>
           ) : rootItems.length === 0 ? (

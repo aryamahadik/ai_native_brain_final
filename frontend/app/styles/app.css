@@ -75,20 +75,23 @@
 /* ══ workspace-switcher dropdown (scoped so other .menu popovers are untouched) ══ */
 /* NO min-width — it must honor the JS-computed width (panel − 16px inset) so the drop-up stays
    flush INSIDE the 216px master panel instead of overflowing past its right edge. */
-.ws-menu{ padding:6px; min-width:0; border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-modal); background:var(--over); }
+/* min-width is a FLOOR here too: MasterPanel sizes the drop-up in JS, but if that measurement is
+   ever unavailable the menu falls back to the absolutely-positioned branch, which inherits the
+   narrow rail's width and truncates every row. */
+.ws-menu{ padding:6px; min-width:min(288px, calc(100vw - 24px)); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-modal); background:var(--over); }
 .ws-menu__head{ font-family:var(--mono); font-size:var(--t-2xs); font-weight:600; text-transform:uppercase; letter-spacing:.12em; color:var(--text-3); padding:8px 9px 7px; }
 .ws-menu .menu__list{ display:flex; flex-direction:column; gap:1px; overflow-y:auto; }
-.ws-menu .menu__item{ align-items:center; gap:10px; padding:7px 8px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
+.ws-menu .menu__item{ align-items:center; gap:9px; padding:6px 8px; border-radius:var(--r); transition:background var(--d1), color var(--d1); }
 .ws-menu .menu__item:hover{ background:var(--hover); }
 .ws-menu .menu__item--on, .ws-menu .menu__item--on:hover{ background:var(--accent-weak); }
-.ws-menu__tile{ width:30px; height:30px; flex:none; border-radius:var(--r-sm); overflow:hidden; display:flex; align-items:center; justify-content:center; }
-.ws-menu__tile svg{ display:block; width:30px; height:30px; }
+.ws-menu__tile{ width:26px; height:26px; flex:none; border-radius:var(--r-sm); overflow:hidden; display:flex; align-items:center; justify-content:center; }
+.ws-menu__tile svg{ display:block; width:26px; height:26px; }
 /* workspace entry — name on its own line, created/joined tag + slug beneath it */
 .ws-menu .menu__item-t{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .ws-menu__name{ display:block; min-width:0; font-size:var(--t-sm); font-weight:500; color:var(--text-strong); line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ws-menu .menu__item--on .ws-menu__name{ font-weight:600; }
-.ws-menu__meta{ display:flex; align-items:center; gap:6px; min-width:0; }
-.ws-menu__slug{ min-width:0; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ws-menu__meta{ display:flex; align-items:center; gap:5px; min-width:0; }
+.ws-menu__slug{ min-width:0; flex:1 1 auto; font-family:var(--mono); font-size:var(--t-2xs); color:var(--text-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ws-menu .menu__item-ck{ margin-left:auto; color:var(--accent); display:flex; flex:none; align-self:center; }
 /* created / joined badge — a subtle sharp pill, outlined-accent when active */
 .ws-menu__tag{ flex:none; font-family:var(--mono); font-size:8px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--text-3); background:var(--fill-2); border:1px solid var(--hairline); border-radius:4px; padding:1.5px 5px; line-height:1.5; }

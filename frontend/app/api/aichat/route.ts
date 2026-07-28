@@ -11,6 +11,7 @@ import type { StreamTextTransform, ToolSet } from "ai";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
 
 // AI-chat backend for the ported assistant-ui section — the SINGLE-LLM router
 // (Claude-Code style): one model owns the whole turn and routes by NATIVE tool
@@ -48,7 +49,12 @@ const CHAT_MODELS: Record<string, { provider: ProviderName; id: string }> = {
     id: "nvidia/nemotron-3-super-120b-a12b:free",
   },
 };
-const DEFAULT_MODEL = "deepseek-v4-flash";
+const DEFAULT_MODEL = DEFAULT_MODEL_ID;
+// THE FALLBACK CHAIN. There is no model picker: every turn runs `DEFAULT_MODEL`, and these are
+// tried IN ORDER when it won't serve the turn. Ordered by capability, and deliberately spanning
+// providers — a Fireworks outage or a rate limit is exactly the case a same-provider fallback
+// cannot survive.
+const FALLBACK_MODEL_IDS = ["nemotron-3-ultra", "nemotron-3-super"];
 
 const PROVIDERS: Record<ProviderName, { baseURL: string; keyEnv: string }> = {
   fireworks: {
@@ -70,6 +76,111 @@ const UNSUPPORTED_EFFORT: Record<ProviderName, ReadonlySet<string>> = {
   fireworks: new Set(["minimal"]), // hard 400 on Fireworks
   openrouter: new Set(),
 };
+
+type ChatModel = ReturnType<
+  ReturnType<typeof createOpenAICompatible>["chatModel"]
+>;
+
+/** One configured model, or null when its provider's API key isn't set. */
+function buildModel(key: string, effortWanted: string): ChatModel | null {
+  const spec = CHAT_MODELS[key];
+  if (!spec) return null;
+  const info = PROVIDERS[spec.provider];
+  const apiKey = envKey(info.keyEnv);
+  if (!apiKey) return null;
+  // Never send a level this provider rejects — a bad level 400s the whole turn.
+  const effort =
+    EFFORTS.has(effortWanted) && !UNSUPPORTED_EFFORT[spec.provider].has(effortWanted)
+      ? effortWanted
+      : undefined;
+  const provider = createOpenAICompatible({
+    name: spec.provider,
+    baseURL: info.baseURL,
+    apiKey,
+    includeUsage: true,
+    // Inject the top-level `reasoning_effort` string both providers accept (§0aw).
+    ...(effort
+      ? {
+          transformRequestBody: (body: Record<string, unknown>) => ({
+            ...body,
+            reasoning_effort: effort,
+          }),
+        }
+      : {}),
+  });
+  return provider.chatModel(spec.id);
+}
+
+/** Try each model in order, moving on when one can't produce a turn.
+ *
+ *  Two failure shapes, and catching only the first is why a "fallback chain" can silently never
+ *  fire: (1) `doStream` REJECTS — connect error, 401, 429, 5xx; (2) it RESOLVES and the stream's
+ *  first part is an `error` — how both of these providers report an exhausted upstream, since the
+ *  HTTP response itself is a 200. So the first part is peeked before the model is committed to,
+ *  and replayed unchanged when it's good. Once real content has flowed, switching models would
+ *  splice two different answers together, so a mid-stream failure is NOT retried.
+ *
+ *  A Proxy rather than a spread: these models carry prototype methods and getters
+ *  (`supportedUrls`), and copying own-enumerable properties silently drops them. */
+function withFallback(models: ChatModel[]): ChatModel {
+  const [primary, ...rest] = models;
+  if (rest.length === 0) return primary;
+  const doStream: ChatModel["doStream"] = async (options) => {
+    let lastErr: unknown;
+    for (let i = 0; i < models.length; i++) {
+      const isLast = i === models.length - 1;
+      try {
+        const res = await models[i].doStream(options);
+        const reader = res.stream.getReader();
+        const first = await reader.read();
+        // An error FIRST part, or a stream that closes without emitting anything at all — both are
+        // this model declining to produce a turn, and both otherwise surface as a blank reply.
+        const errored =
+          !first.done &&
+          (first.value as { type?: string } | undefined)?.type === "error";
+        if ((errored || first.done) && !isLast) {
+          lastErr = errored
+            ? (first.value as { error?: unknown }).error
+            : new Error("empty stream");
+          console.warn(`[aichat] ${models[i].modelId} failed, falling back`, lastErr);
+          reader.cancel().catch(() => {});
+          continue;
+        }
+        return {
+          ...res,
+          stream: new ReadableStream({
+            start(c) {
+              if (!first.done) c.enqueue(first.value);
+              else c.close();
+            },
+            async pull(c) {
+              const { done, value } = await reader.read();
+              if (done) c.close();
+              else c.enqueue(value);
+            },
+            cancel(reason) {
+              return reader.cancel(reason);
+            },
+          }),
+        };
+      } catch (e) {
+        lastErr = e;
+        if (isLast) throw e;
+        console.warn(`[aichat] ${models[i].modelId} unavailable, falling back`, e);
+      }
+    }
+    throw lastErr;
+  };
+  return new Proxy(primary, {
+    get(target, prop) {
+      if (prop === "doStream") return doStream;
+      // Resolve against the TARGET, not the proxy: prototype getters (`supportedUrls`) and
+      // methods must see the real model, or they re-enter this trap with the wrong `this`.
+      const v = Reflect.get(target, prop, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
 
 // The API keys live in the repo-root .env (the backend's env file). Next.js only
 // loads frontend/.env*, so fall back to parsing the parent .env once per process.
@@ -757,6 +868,43 @@ const CONFIDENTIALITY = [
 ].join("\n");
 
 // Server-side routing guidance appended to the client's system instructions.
+/* WHAT DAY IT IS.
+   Nothing used to tell the model the date, and a model with no date in context falls back to its
+   training cutoff — which is why web searches went out as "… 2024" / "… 2025" and came back with
+   stale pages. The INSTANT comes from this server's clock (correct everywhere); the ZONE comes from
+   the browser (`x-client-timezone`, sent by the chat transport), so what the model reads is the
+   USER'S local date and time. The server's own timezone is never disclosed — only the user's.
+   An absent or bogus zone falls back to UTC, which is labelled as such rather than passed off as
+   the user's local time. */
+function dateContext(tz: string | null): string {
+  // Validate by ASKING Intl, not by pattern: a well-shaped but non-existent zone ("Not/AZone")
+  // passes any regex, then throws at format time — and falling back silently would print UTC
+  // times under a label claiming they were the user's local ones.
+  let zone = "UTC";
+  if (tz && tz.length <= 64) {
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(new Date());
+      zone = tz;
+    } catch {
+      zone = "UTC";
+    }
+  }
+  const now = new Date();
+  const fmt = (opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", { ...opts, timeZone: zone }).format(now);
+  const full = fmt({ weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = fmt({ hour: "2-digit", minute: "2-digit", hour12: false });
+  const year = fmt({ year: "numeric" });
+  return [
+    "CURRENT DATE AND TIME:",
+    `Right now it is ${time} on ${full} (${zone === "UTC" ? "UTC" : `the user's local time, ${zone}`}). The current year is ${year}.`,
+    "· This is AUTHORITATIVE and more recent than anything in your training data. If your instinct says the year is earlier than this, your instinct is out of date — trust this line.",
+    "· \"today\", \"now\", \"currently\", \"latest\", \"this year\" and \"recent\" all mean relative to this moment.",
+    "· When the user asks what the date or time is, answer with THIS — it is already their local time. Never mention the server, its clock, its timezone or UTC offsets unless they explicitly ask about a different timezone.",
+    "· SEARCHING: do NOT put a year in a web_search query unless the user asked about a specific past year. Appending a year is the single most common cause of stale results — a query written with last year in it returns last year's pages. Search the plain subject and use `time_range` (day/week/month/year) when you need recency.",
+  ].join("\n");
+}
+
 const ROUTER_GUIDE = [
   "RULE #1 — SILENCE BETWEEN TOOLS (absolute). While you are calling tools you write NO message text at all. Never emit lines like \"Let me dig into the sources…\", \"Let me grab one more source\", \"Now let me read…\", \"I'll check that\" — not before a tool call, not between tool calls. Your visible output for the whole turn is ONE final answer written AFTER the last tool returns. (Your private reasoning is fine and is shown separately.) Interstitial sentences break the activity timeline into fragments and look broken.",
   "TOOL ROUTING (decide per turn, like a single-model router):",
@@ -1389,7 +1537,9 @@ function missingKeyResponse(messages: unknown[], keyEnv: string) {
 }
 
 export async function POST(req: Request) {
-  const { messages, system, config } = await req.json();
+  // `config` (the old picker's modelName/reasoningEffort) is deliberately NOT read — the model is
+  // pinned server-side so a stale client can't select one.
+  const { messages, system } = await req.json();
 
   if (!(await isAuthed(req))) {
     return new Response(JSON.stringify({ detail: "Not authenticated" }), {
@@ -1432,43 +1582,17 @@ export async function POST(req: Request) {
     return webOnlyText(messages, "Add what to search after the chip — e.g. `web search latest OpenAI release`");
   }
 
-  const modelKey =
-    typeof config?.modelName === "string" && config.modelName in CHAT_MODELS
-      ? config.modelName
-      : DEFAULT_MODEL;
-  const model = CHAT_MODELS[modelKey];
-  const providerInfo = PROVIDERS[model.provider];
-
-  const apiKey = envKey(providerInfo.keyEnv);
-  if (!apiKey) return missingKeyResponse(messages, providerInfo.keyEnv);
-
-  // honor the picked level, but never send one this provider rejects (a bad level
-  // 400s the whole turn) — e.g. "minimal" is OpenRouter-only.
-  const rawEffort =
-    typeof config?.reasoningEffort === "string" &&
-    EFFORTS.has(config.reasoningEffort)
-      ? config.reasoningEffort
-      : undefined;
-  const effort =
-    rawEffort && UNSUPPORTED_EFFORT[model.provider].has(rawEffort)
-      ? undefined
-      : rawEffort;
-
-  const provider = createOpenAICompatible({
-    name: model.provider,
-    baseURL: providerInfo.baseURL,
-    apiKey,
-    includeUsage: true,
-    // Inject the top-level `reasoning_effort` string both providers accept (§0aw).
-    ...(effort
-      ? {
-          transformRequestBody: (body: Record<string, unknown>) => ({
-            ...body,
-            reasoning_effort: effort,
-          }),
-        }
-      : {}),
-  });
+  // THE MODEL IS PINNED. There is no picker, so the client's `config` is ignored entirely: every
+  // turn runs DEFAULT_MODEL at DEFAULT_REASONING_EFFORT, with FALLBACK_MODEL_IDS behind it.
+  const built = [DEFAULT_MODEL, ...FALLBACK_MODEL_IDS]
+    .filter((k) => k in CHAT_MODELS)
+    .map((k) => buildModel(k, DEFAULT_REASONING_EFFORT))
+    .filter((m): m is NonNullable<typeof m> => m !== null);
+  if (built.length === 0) {
+    // Not one provider key is configured — name the PRIMARY one, that's the one to set.
+    return missingKeyResponse(messages, PROVIDERS[CHAT_MODELS[DEFAULT_MODEL].provider].keyEnv);
+  }
+  const chatModel = withFallback(built);
 
   // THE AGENTIC LOOP — one model, native tool calling, multi-step (Claude-Code style).
   // MAX_STEPS is the hard cap; on the FINAL allowed step we disable tools (prepareStep
@@ -1479,10 +1603,11 @@ export async function POST(req: Request) {
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
   const result = streamText({
-    model: provider.chatModel(model.id),
+    model: chatModel,
     system: [
       IDENTITY,
       CONFIDENTIALITY,
+      dateContext(req.headers.get("x-client-timezone")),
       typeof system === "string" && system.trim() ? system : "",
       ROUTER_GUIDE,
       forcedWeb ? WEB_COMMAND_DIRECTIVE : "",

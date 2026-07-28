@@ -48,21 +48,17 @@
    and an OPEN menu pins it visible so it doesn't vanish from under the cursor. */
 .lc-chan-menu { position: relative; display: inline-flex; opacity: 0; transition: opacity var(--d1); }
 .lc-row:hover .lc-chan-menu,
-.lc-row:focus-within .lc-chan-menu,
-.lc-chan-menu:has(.menu) { opacity: 1; }
+.lc-row:focus-within .lc-chan-menu { opacity: 1; }
 /* ⚠️ HOVER IS NOT AN AFFORDANCE ON TOUCH. Reveal-on-hover meant that on a tablet/phone the ⋯ was
    never reachable at all — i.e. "there is no delete option", exactly as reported. Any device
    without a real pointer gets it permanently visible; the tidy rail is kept where hover exists. */
 @media (hover: none), (pointer: coarse) {
   .lc-chan-menu { opacity: 1; }
 }
-.menu.lc-chan-menu__pop {
-  /* FIXED, not absolute: `.lc-inbox__body` is an `overflow-y:auto` scroller, so an absolutely
-     positioned popup on a row near the bottom was CLIPPED by it and effectively unreachable —
-     the same trap already documented for the MasterPanel status menu (CLAUDE.md §0ad). The
-     trigger positions it from its own getBoundingClientRect (Sidebars.js). */
-  position: fixed; min-width: 168px; z-index: var(--z-pop, 90);
-}
+/* The row/header ⋯ menus render through atmos-ui `useMenu()`, which portals to the unzoomed body
+   host. The old hand-rolled `position:fixed` popup that lived here was mispositioned by the shell's
+   `.app{zoom}` (fixed children are laid out in the ZOOMED space while getBoundingClientRect reports
+   real viewport px), which put "Delete" out of reach. Nothing styles the popup here any more. */
 /* the SAME popover in the conversation header (ChatArea) — it reuses .lc-chan-menu purely for the
    anchoring, but there is no row to hover, so it must be permanently visible like its two
    neighbours (search / details) rather than inheriting the rail's reveal-on-hover opacity:0 */

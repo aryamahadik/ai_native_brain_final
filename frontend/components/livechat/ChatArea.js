@@ -6,7 +6,7 @@ import { groupMessages, dayKey, fmtDayDivider, fmtShort, Avatar, ChannelTile, ro
 import { searchMessages } from '@/lib/livechatApi';
 import { confirmDialog } from '@/lib/notify';
 import Icon from './icons';
-import { IconButton } from '@/components/atmos-ui';
+import { IconButton, useMenu } from '@/components/atmos-ui';
 
 // Forward EVERY argument to the upload API. The composer calls (file, isSpoiler, onProgress); a
 // 1-arg wrapper silently swallowed the progress callback, which would leave the new upload bar
@@ -25,10 +25,10 @@ export default function ChatArea({
   const searchRef = useRef(null);
   const [replyTo, setReplyTo] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const openMenu = useMenu();                         // header ⋯ — portaled (see Sidebars.js)
   const [searchQ, setSearchQ] = useState('');
   const [serverHits, setServerHits] = useState([]);   // full-history matches beyond the loaded page
   const [showJump, setShowJump] = useState(false);    // Discord-style "jump to latest" when scrolled up
-  const [menuOpen, setMenuOpen] = useState(false);    // header ⋯ (delete this conversation)
   const prevFirst = useRef(null);
   const prevLen = useRef(0);
   const prevScrollH = useRef(0);
@@ -44,17 +44,8 @@ export default function ChatArea({
     // the layout effect below pins to bottom for the new view (they otherwise carry over from the last one).
     atBottom.current = true; prevFirst.current = null; prevLen.current = 0; prevScrollH.current = 0;
     setShowJump(false);
-    setMenuOpen(false);
   }, [view.id]);
   useEffect(() => { if (searchOpen && searchRef.current) searchRef.current.focus(); }, [searchOpen]);
-  // same dismiss idiom as the sidebar row menu (Sidebars.js): a document mousedown closes it,
-  // and the popover itself stops that mousedown so clicking INTO the menu doesn't shut it first
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const away = () => setMenuOpen(false);
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [menuOpen]);
 
   // full-history search: the local pass covers the loaded page (and is the only way E2EE messages
   // are findable); the server pass (debounced) brings in older matches beyond the loaded window
@@ -234,38 +225,34 @@ export default function ChatArea({
         <span className="lc-chan-menu lc__headmenu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Conversation options"
             icon={<Icon name="more" size={17} />}
-            onClick={(e) => { e.stopPropagation(); setMenuOpen((o) => !o); }} />
-          {menuOpen && (
-            <div className="menu lc-chan-menu__pop" onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
-                onClick={async () => {
-                  setMenuOpen(false);
-                  const ok = await confirmDialog(
-                    isDM
-                      ? (isGroup
-                        ? 'Delete this group chat for you? Your copy of the messages is cleared. Everyone else keeps theirs, and it reappears — empty — if someone sends a new message.'
-                        : `Delete this chat for you? Your copy of the messages is cleared. ${title} keeps theirs, and it reappears — empty — if they message you again.`)
-                      : `Delete #${title} for you? Your copy of the messages is cleared. Everyone else keeps theirs, and the channel reappears — empty — if someone posts in it again.`,
-                    { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
-                  if (ok && onDeleteConversation) onDeleteConversation(view);
-                }}>
-                <Icon name="trash" size={14} />
-                <span className="menu__item-t">Delete for me</span>
-              </div>
-              {!isDM && isAdmin && onDeleteChannelForEveryone && <div className="menu__sep" />}
-              {!isDM && isAdmin && onDeleteChannelForEveryone && (
-                <div className="menu__item menu__item--danger" role="button" tabIndex={0}
-                  onClick={async () => {
-                    setMenuOpen(false);
-                    if (await confirmDialog(`Delete #${title} for everyone? All its messages are removed. This cannot be undone.`,
-                      { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true })) onDeleteChannelForEveryone(view.id);
-                  }}>
-                  <Icon name="trash" size={14} />
-                  <span className="menu__item-t">Delete for everyone</span>
-                </div>
-              )}
-            </div>
-          )}
+            onClick={(e) => {
+              e.stopPropagation();
+              openMenu(e.currentTarget, [
+                {
+                  label: isDM ? (isGroup ? 'Delete group chat' : 'Delete chat') : 'Delete for me',
+                  icon: 'trash', danger: true,
+                  onClick: async () => {
+                    const ok = await confirmDialog(
+                      isDM
+                        ? (isGroup
+                          ? 'Delete this group chat for you? Your copy of the messages is cleared. Everyone else keeps theirs, and it reappears — empty — if someone sends a new message.'
+                          : `Delete this chat for you? Your copy of the messages is cleared. ${title} keeps theirs, and it reappears — empty — if they message you again.`)
+                        : `Delete #${title} for you? Your copy of the messages is cleared. Everyone else keeps theirs, and the channel reappears — empty — if someone posts in it again.`,
+                      { title: 'Delete for me', confirmLabel: 'Delete', danger: true });
+                    if (ok && onDeleteConversation) onDeleteConversation(view);
+                  },
+                },
+                ...(!isDM && isAdmin && onDeleteChannelForEveryone ? [{ sep: true }, {
+                  label: 'Delete for everyone', icon: 'trash', danger: true,
+                  onClick: async () => {
+                    const ok = await confirmDialog(
+                      `Delete #${title} for everyone? All its messages are removed. This cannot be undone.`,
+                      { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true });
+                    if (ok) onDeleteChannelForEveryone(view.id);
+                  },
+                }] : []),
+              ]);
+            }} />
         </span>
       </div>
 

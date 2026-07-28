@@ -1,9 +1,9 @@
 'use client';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Avatar, roomTitle, roomPeerId, fmtShort, ChannelTile } from './util';
 import { confirmDialog } from '@/lib/notify';
 import Icon from './icons';
-import { IconButton, Badge } from '@/components/atmos-ui';
+import { IconButton, Badge, useMenu } from '@/components/atmos-ui';
 
 /* Inbox-style nav — matches the Front reference (image 1): tab bar at the top
    (All / Channels / Direct), a search field, and one uniform list of contact-card rows
@@ -22,37 +22,20 @@ export default function ChatNav({
   onHideRoom, onHideChannel,
 }) {
   const [q, setQ] = useState('');
-  /* `menuFor` is now {id, x, y} — the popup is `position:fixed` (livechat.css) because an
-     absolutely-positioned one was CLIPPED by the `.lc-inbox__body` scroller for rows low in the
-     rail, which is a large part of why the delete "wasn't there". Coordinates come from the
-     trigger's own rect, flipped up when the menu wouldn't fit below the fold. */
-  const [menuFor, setMenuFor] = useState(null);
-  useEffect(() => {
-    if (menuFor == null) return;
-    const away = () => setMenuFor(null);
-    document.addEventListener('mousedown', away);
-    window.addEventListener('resize', away);
-    window.addEventListener('scroll', away, true);   // capture → any scrolling ancestor
-    return () => {
-      document.removeEventListener('mousedown', away);
-      window.removeEventListener('resize', away);
-      window.removeEventListener('scroll', away, true);
-    };
-  }, [menuFor]);
-
-  const MENU_H = 96;   // ~2 items + padding; only used to decide flip-up vs drop-down
-  const openRowMenu = (e, id) => {
+  /* ROW MENUS GO THROUGH useMenu(), NOT A HAND-ROLLED POPUP.
+     The previous version rendered its own `position:fixed` div positioned from the trigger's
+     getBoundingClientRect(). That is broken inside this app: the shell is `.app{zoom:var(--zoom)}`,
+     and a fixed element nested in a zoomed ancestor is laid out in the ZOOMED coordinate space
+     while getBoundingClientRect() reports real viewport pixels — so the popup landed zoom× too far
+     right and down, progressively worse further down the rail, which is why the "Delete for me"
+     item was unreachable and the dropdown looked wrong. `Menu` portals to the unzoomed body host
+     and compensates for density; it is the component that exists to solve precisely this (see the
+     note in atmos-ui/overlays/Menu.js). It also brings outside-click, Esc and z-index for free. */
+  const openMenu = useMenu();
+  const openRowMenu = (e, items) => {
     e.stopPropagation();
-    if (menuFor?.id === id) { setMenuFor(null); return; }
-    const r = e.currentTarget.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom;
-    setMenuFor({
-      id,
-      x: Math.max(8, Math.min(r.right - 168, window.innerWidth - 176)),
-      y: below >= MENU_H ? r.bottom + 4 : Math.max(8, r.top - MENU_H - 4),
-    });
+    openMenu(e.currentTarget, items);
   };
-  const menuStyle = () => ({ left: menuFor?.x ?? 0, top: menuFor?.y ?? 0, right: 'auto' });
 
   const ChannelRow = (c) => {
     const key = `channel:${c.id}`;
@@ -83,33 +66,26 @@ export default function ChatNav({
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Channel options"
             icon={<Icon name="more" size={14} />}
-            onClick={(e) => openRowMenu(e, c.id)} />
-          {menuFor?.id === c.id && (
-            <div className="menu lc-chan-menu__pop" style={menuStyle()} onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
-                onClick={async () => {
-                  setMenuFor(null);
+            onClick={(e) => openRowMenu(e, [
+              {
+                label: 'Delete for me', icon: 'trash', danger: true,
+                onClick: async () => {
                   const ok = await confirmDialog(
                     `Delete #${c.name} for you? Your copy of the messages is cleared and the channel leaves your list for good. Everyone else keeps theirs — new posts won't bring it back.`,
                     { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
                   if (ok && onHideChannel) onHideChannel(c.id);
-                }}>
-                <Icon name="trash" size={14} />
-                <span className="menu__item-t">Delete for me</span>
-              </div>
-              {isAdmin && <div className="menu__sep" />}
-              {isAdmin && (
-                <div className="menu__item menu__item--danger" role="button" tabIndex={0}
-                  onClick={async () => {
-                    setMenuFor(null);
-                    if (await confirmDialog(`Delete #${c.name} for everyone? All its messages are removed. This cannot be undone.`, { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true })) onDeleteChannel(c.id);
-                  }}>
-                  <Icon name="trash" size={14} />
-                  <span className="menu__item-t">Delete for everyone</span>
-                </div>
-              )}
-            </div>
-          )}
+                },
+              },
+              ...(isAdmin ? [{ sep: true }, {
+                label: 'Delete for everyone', icon: 'trash', danger: true,
+                onClick: async () => {
+                  const ok = await confirmDialog(
+                    `Delete #${c.name} for everyone? All its messages are removed. This cannot be undone.`,
+                    { title: 'Delete channel', confirmLabel: 'Delete for everyone', danger: true });
+                  if (ok && onDeleteChannel) onDeleteChannel(c.id);
+                },
+              }] : []),
+            ])} />
         </span>
       </div>
     );
@@ -146,24 +122,20 @@ export default function ChatNav({
         <span className="lc-chan-menu" onClick={(e) => e.stopPropagation()}>
           <IconButton variant="ghost" size="sm" title="Conversation options"
             icon={<Icon name="more" size={14} />}
-            onClick={(e) => openRowMenu(e, r.id)} />
-          {menuFor?.id === r.id && (
-            <div className="menu lc-chan-menu__pop" style={menuStyle()} onMouseDown={(e) => e.stopPropagation()}>
-              <div className="menu__item menu__item--danger" role="button" tabIndex={0}
-                onClick={async () => {
-                  setMenuFor(null);
+            onClick={(e) => openRowMenu(e, [
+              {
+                label: r.kind === 'group' ? 'Delete group chat' : 'Delete chat',
+                icon: 'trash', danger: true,
+                onClick: async () => {
                   const ok = await confirmDialog(
                     r.kind === 'group'
                       ? 'Delete this group chat for you? Your copy of the messages is cleared. Everyone else keeps theirs, and it reappears — empty — if someone sends a new message.'
                       : `Delete this chat for you? Your copy of the messages is cleared. ${title} keeps theirs, and it reappears — empty — if they message you again.`,
-                    { title: 'Delete for me', confirmLabel: 'Delete for me', danger: true });
+                    { title: 'Delete for me', confirmLabel: 'Delete', danger: true });
                   if (ok && onHideRoom) onHideRoom(r.id);
-                }}>
-                <Icon name="trash" size={14} />
-                <span className="menu__item-t">Delete for me</span>
-              </div>
-            </div>
-          )}
+                },
+              },
+            ])} />
         </span>
       </div>
     );

@@ -62,6 +62,11 @@ export const NAV_LABELS = Object.fromEntries(
   NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
 );
 
+// Minimum width of the workspace drop-up, in the zoom-cancelled space the menu is positioned in.
+// Sized so a workspace row fits its logo, name, CREATED/JOINED tag and full slug without
+// ellipsis at the widths these actually run to.
+const WS_MENU_MIN = 288;
+
 export default function MasterPanel({
   activeSection,
   onSectionChange,
@@ -263,7 +268,20 @@ export default function MasterPanel({
                 // Align the drop-UP FLUSH with the master panel — 8px inset each side, panel width, exactly
                 // like the status menu — and anchor its BOTTOM just above the switcher card. /_zoom cancels
                 // the ambient .app re-zoom so it lands pixel-true on any viewport.
-                setWsPos({ left: Math.round((a.left + 8) / _zoom), bottom: Math.round((window.innerHeight - r.top + 6) / _zoom), width: Math.round((a.width - 16) / _zoom) });
+                // WIDTH IS NOT THE RAIL'S WIDTH. Pinning the drop-up to the panel looked tidy but the
+                // master rail is narrow (narrower still on the collapsed rail), so every row inside
+                // truncated — workspace slugs rendered as "y…" and even "Create or join workspace" was
+                // clipped. A floating drop-up has no reason to inherit its trigger's width: it now takes
+                // the panel width as a FLOOR, opens to at least WS_MENU_MIN, and is clamped to the
+                // viewport so it can never run off the right edge. Left stays flush with the panel.
+                const _vw = window.innerWidth / _zoom;
+                const _left = Math.round((a.left + 8) / _zoom);
+                const _w = Math.max(Math.round((a.width - 16) / _zoom), WS_MENU_MIN);
+                setWsPos({
+                  left: _left,
+                  bottom: Math.round((window.innerHeight - r.top + 6) / _zoom),
+                  width: Math.round(Math.max(160, Math.min(_w, _vw - _left - 8))),
+                });
               }
               setWsOpen((o) => !o);
             }}
@@ -301,8 +319,10 @@ export default function MasterPanel({
                       aria-checked={isActive}
                       onClick={() => { setWsOpen(false); if (!isActive) onSwitchWorkspace?.(w.id); }}
                     >
-                      <span aria-hidden="true" className="ws-menu__tile" style={{ width: 30, height: 30, flex: 'none' }}>
-                        <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={30} rounded />
+                      {/* 26, matching .ws-menu__tile — a smaller mark leaves the row's width to the
+                          name + tag + slug, which is what was being squeezed out. */}
+                      <span aria-hidden="true" className="ws-menu__tile" style={{ width: 26, height: 26, flex: 'none' }}>
+                        <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={26} rounded />
                       </span>
                       <span className="menu__item-t">
                         <span className="ws-menu__name">{w.name}</span>
