@@ -6195,6 +6195,13 @@ def _enrich_external_metric(result, owned=None):
 def _prev_reading_value(slot):
     """The most recent stored value for a slot, or None. Used so a snapshot can report MOVEMENT."""
     snaps = [x for x in (slot.get("snapshots") or []) if isinstance(x, dict)]
+    # Prefer the last reading that was actually MEASURED. A hold carries the previous value forward,
+    # so anchoring on one lets a single noisy sample (a window that caught one failed checkout and
+    # no successes -> 100%) reproduce its delta on every later reading, forever.
+    for x in reversed(snaps):
+        v = x.get("value")
+        if isinstance(v, (int, float)) and x.get("measured") is not False:
+            return v
     for x in reversed(snaps):
         v = x.get("value")
         if isinstance(v, (int, float)):
@@ -6268,6 +6275,16 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_
         "capped": bool((res.get("numerator") or {}).get("capped")
                        or (res.get("denominator") or {}).get("capped")),
     }
+    # NO MEASURABLE VALUE. recompute returns value=None whenever the denominator is 0, and every
+    # branch below is gated on isinstance(val, (int, float)) — so such a snapshot landed with no
+    # status, no trend and no delta, invisible in the chart but still counted by the header. Hold
+    # flat instead, which is also the honest reading: nothing was measurable in this window.
+    if snap["value"] is None:
+        return _hold_flat(metric, window, source, baseline_val, prev_val, "no_new_data",
+                          "nothing measurable landed in this window — the line holds at its "
+                          "last reading",
+                          observed={"numerator": snap.get("numerator"),
+                                    "denominator": snap.get("denominator")})
     val = snap["value"]
     lower_better = str(metric.get("direction") or "").strip().lower() == "lower_better"
     # SAMPLE FLOOR. A rate over a handful of events is not a measurement of anything. Publishing it

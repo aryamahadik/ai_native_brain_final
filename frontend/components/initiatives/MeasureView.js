@@ -215,7 +215,7 @@ function Sparkline({ values, color, format, labels, summary = null, w = 320, h =
   );
 }
 
-function Spark({ baseline, snapshots, metric }) {
+function Spark({ baseline, snapshots, metric, stroke }) {
   const raw = (snapshots || []).filter((s) => typeof s.value === 'number');
   const bval = typeof baseline?.value === 'number' ? baseline.value
     : (typeof baseline === 'number' ? baseline : null);
@@ -232,8 +232,9 @@ function Spark({ baseline, snapshots, metric }) {
   const values = pts.map((p) => p.value);
   const disp = (v) => (pct ? `${(v * 100).toFixed(1)}%` : `${v}`);
   const labels = pts.map((_, i) => (i === 0 ? 'baseline' : i === pts.length - 1 ? 'latest' : `reading ${i + 1}`));
-  const good = true;
-  const col = good ? 'var(--success)' : 'var(--danger)';
+  // The card owns the verdict; the line must agree with the tag beside it. Hardcoded green meant
+  // a regressing metric drew a green line under a red "regressing" label.
+  const col = stroke || 'var(--text-3)';
   // a SHORT hover summary of the metric — name · formula · a one-line meta (type · N · integrations · window)
   const N = metric?.suitability?.sample_size;
   const win = fmtWindow(metric?.window);
@@ -251,14 +252,32 @@ function OutcomeGraphCard({ active, baseline, measure }) {
   const snaps = measure.snapshots || [];
   const last = snaps[snaps.length - 1];
   const d = last && last.delta_from_baseline;
-  const good = typeof d === 'number' ? (lower ? d < 0 : d > 0) : true;
-  const col = good ? 'var(--success)' : 'var(--danger)';
-  const deltaDisp = typeof d === 'number'
+  /* The verdict is THREE-way and the backend already computed it, direction-aware. This used to be
+     a two-way boolean (`good = lower ? d < 0 : d > 0`), so EQUALITY LOST: a reading that moved
+     nothing scored `good = false` and rendered as a red "regressing" chip. That is how "no new
+     data" reached the screen as a regression even after the reading itself was fixed — the server
+     was sending `trend_vs_baseline: 'flat'` and `measured: false`, and nothing here read them. */
+  const verdict = !last ? null
+    : last.measured === false ? 'holding'
+      : last.trend_vs_baseline || (typeof d === 'number'
+        ? (d === 0 ? 'flat' : (((d < 0) === lower) ? 'improving' : 'worsening'))
+        : null);
+  const VCOL = { improving: 'var(--success)', worsening: 'var(--danger)' };
+  const col = VCOL[verdict] || 'var(--text-3)';
+  const VLABEL = { improving: 'improving', worsening: 'regressing', flat: 'no change' };
+  const holdLabel = last && last.status === 'insufficient_data' ? 'not enough data' : 'no new data';
+  const tagLabel = verdict === 'holding' ? holdLabel : VLABEL[verdict];
+  // A hold measured nothing, so a delta against the baseline is not a result — showing it is what
+  // made an unmeasured reading look like movement.
+  const deltaDisp = (verdict !== 'holding' && typeof d === 'number')
     ? `${d > 0 ? '+' : ''}${pct ? `${(d * 100).toFixed(1)}%` : d}`
     : null;
 
   const shipDate = (baseline.locked_at || '').slice(0, 10);
-  const curDisp = (last && last.value_display) || baseline.value_display || '';
+  // With no reading at all there is no "latest" — printing the baseline on BOTH sides of the arrow
+  // asserts a measurement that never happened, right beside the card's own "no readings" state.
+  const hasReading = !!last && typeof last.value === 'number';
+  const curDisp = hasReading ? (last.value_display || '') : '';
   return (
     <div className="lgraph">
       <div className="lgraph__top">
@@ -272,16 +291,18 @@ function OutcomeGraphCard({ active, baseline, measure }) {
       </div>
 
       <div className="lgraph__chart">
-        <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} />
+        <Spark baseline={baseline.value} snapshots={measure.snapshots} metric={active} stroke={col} />
       </div>
 
       <div className="lgraph__foot">
         <span className="lgraph__base">
-          {baseline.value_display || ''} <Icon name="arrowR" size={11} /> <b className="strong">{curDisp}</b>
+          {hasReading
+            ? <>{baseline.value_display || ''} <Icon name="arrowR" size={11} /> <b className="strong">{curDisp}</b></>
+            : <>baseline <b className="strong">{baseline.value_display || ''}</b></>}
         </span>
-        {last && (
+        {tagLabel && (
           <span className="lgraph__tag" style={{ color: col }}>
-            <span className="dot" style={{ background: col }} />{good ? 'improving' : 'regressing'}
+            <span className="dot" style={{ background: col }} />{tagLabel}
           </span>
         )}
       </div>
@@ -423,7 +444,10 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
     for (const sn of (s.snapshots || [])) { if (sn && sn.at && sn.at > acc) acc = sn.at; }
     return acc;
   }, '');
-  const readingCount = slots.reduce((n, s) => n + ((s.snapshots || []).length), 0);
+  // Count the same population the cards PLOT. Counting every stored snapshot while Spark filters
+  // to numeric values is what let the header say "8 readings" over cards showing none.
+  const readingCount = slots.reduce(
+    (n, s) => n + ((s.snapshots || []).filter((x) => x && typeof x.value === 'number').length), 0);
   const relTime = (iso) => {
     if (!iso) return '';
     const secs = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
