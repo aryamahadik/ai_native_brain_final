@@ -672,20 +672,49 @@
 .auic .aui-src-tile-domain { display: block; font-size: 10.5px; color: var(--aui-muted-foreground); }
 
 /* ── the "N sources" strip under an answer ───────────────────────────────── */
+/* One compact object: a tight stack of site marks, the count, and a chevron that says it opens
+   something. The marks are small and only barely overlapped — at 16px with -6px overlap they
+   collided into an unreadable smear, which is what made this look unfinished. Four marks max,
+   then "+N": past four, more circles carry no information. */
 .auic .aui-sources-strip {
-  display: inline-flex; align-items: center; gap: 8px; margin-top: 10px;
-  padding: 4px 11px 4px 6px; border: 1px solid var(--aui-border); border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 9px;
+  margin-top: 12px; padding: 5px 8px 5px 7px;
+  border: 1px solid var(--aui-border); border-radius: 999px;
   background: none; cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
 }
-.auic .aui-sources-strip:hover { background: var(--aui-accent); }
+.auic .aui-sources-strip:hover {
+  background: var(--aui-accent);
+  border-color: color-mix(in oklab, var(--aui-border), var(--aui-foreground) 22%);
+}
 .auic .aui-sources-stack { display: inline-flex; align-items: center; }
 .auic .aui-sources-stack-item {
-  display: inline-flex; margin-right: -6px;
-  border-radius: 999px; padding: 2px; background: var(--aui-background);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; margin-right: -4px;
+  border-radius: 999px; background: var(--aui-background);
   box-shadow: 0 0 0 1px var(--aui-border);
+  transition: margin-right 140ms ease;
 }
 .auic .aui-sources-stack-item:last-child { margin-right: 0; }
-.auic .aui-sources-count { font-size: 12px; font-weight: 550; color: var(--aui-muted-foreground); }
+/* fan the marks apart slightly on hover — each site becomes individually legible */
+.auic .aui-sources-strip:hover .aui-sources-stack-item { margin-right: -1px; }
+.auic .aui-sources-strip:hover .aui-sources-stack-item:last-child { margin-right: 0; }
+.auic .aui-sources-more {
+  font-size: 9.5px; font-weight: 650; letter-spacing: -0.02em;
+  color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums;
+}
+.auic .aui-sources-count {
+  font-size: 12.5px; font-weight: 550; line-height: 1;
+  color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums;
+  transition: color 140ms ease;
+}
+.auic .aui-sources-strip:hover .aui-sources-count { color: var(--aui-foreground); }
+.auic .aui-sources-chev {
+  width: 13px; height: 13px; margin-left: -3px; flex: none;
+  color: var(--aui-muted-foreground); opacity: .65;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+.auic .aui-sources-strip:hover .aui-sources-chev { opacity: 1; transform: translateX(1px); }
 
 /* ── inline citation pill ────────────────────────────────────────────────── */
 /* NOTE it carries its OWN background/border rather than a text colour: --aui-primary and

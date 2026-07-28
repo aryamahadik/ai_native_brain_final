@@ -7,6 +7,11 @@ code; the DB only stores which plan an account is on. Change a limit = edit here
 UNLIMITED = None
 
 
+# One rule for annual pricing, stated once. Mirrors the marketing site's
+# "Annual prepay saves 15% on every tier".
+ANNUAL_DISCOUNT = 0.15
+
+
 class Plan:
     def __init__(self, key, name, **kw):
         self.key = key
@@ -36,9 +41,29 @@ class Plan:
         self.billable = kw.get("billable", True)              # internal/test plan is not billed
         self.selectable = kw.get("selectable", True)          # internal is not user-selectable
         self.highlight = kw.get("highlight", False)           # "most popular" in the picker
+        # Annual prepay. Derived, never hand-entered per plan: the marketing site states one rule
+        # ("Annual prepay saves 15% on every tier") and duplicating that as a number on each plan
+        # is how the site and the product drift apart. Override per plan only if a tier ever
+        # genuinely differs.
+        self.annual_discount = kw.get("annual_discount", ANNUAL_DISCOUNT)
 
     def limit(self, key):
         return getattr(self, key, None)
+
+    @property
+    def annual_fee(self):
+        """What a year costs when prepaid. 0 stays 0 (free/internal tiers)."""
+        if not self.platform_fee:
+            return 0
+        return int(round(self.platform_fee * 12 * (1 - self.annual_discount)))
+
+    @property
+    def annual_monthly_equiv(self):
+        """The per-month figure to SHOW on the annual toggle — what the year works out to per
+        month, which is the number a buyer compares against the monthly price."""
+        if not self.platform_fee:
+            return 0
+        return int(round(self.annual_fee / 12))
 
     def to_public(self):
         """Shape for the frontend plan picker + Plan & usage pane."""
@@ -60,6 +85,9 @@ class Plan:
             "sso": self.sso,
             "sla": self.sla, "support": self.support, "csm": self.csm,
             "billable": self.billable, "selectable": self.selectable, "highlight": self.highlight,
+            "annual_fee": self.annual_fee,
+            "annual_monthly_equiv": self.annual_monthly_equiv,
+            "annual_discount": self.annual_discount,
         }
 
 

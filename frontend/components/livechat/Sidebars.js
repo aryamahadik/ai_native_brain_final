@@ -192,14 +192,26 @@ export default function ChatNav({
       .sort((a, b) => b.ts - a.ts);
     const dms = hit.filter((x) => x.row.kind !== 'group');
     const groups = hit.filter((x) => x.row.kind === 'group');
-    const out = [];
-    if (dms.length) out.push({ id: 'dm', label: 'Direct messages', items: dms, add: true });
-    if (groups.length) out.push({ id: 'group', label: 'Groups', items: groups, add: true });
-    return out;
+    // ALWAYS both sections, even when empty. Slack and Discord keep Channels / DMs / Groups as
+    // fixed places you navigate to; hiding a heading because it happens to have nothing in it
+    // turns the rail into a list that reshuffles itself, and leaves a new workspace with a bare
+    // "No conversations yet." and no clue that groups exist at all. An empty section carries its
+    // own one-line hint and its own add button instead.
+    return [
+      { id: 'dm', label: 'Direct messages', items: dms, add: true,
+        empty: 'No direct messages yet' },
+      { id: 'group', label: 'Groups', items: groups, add: true,
+        empty: 'No group chats yet' },
+    ];
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [rooms, previews, rosterMap, me, ql]);
 
-  const nothing = !channelGroups.length && !roomGroups.length;
+  // Channels get the same treatment — one always-present section, so the rail has a stable shape.
+  const channelSections = channelGroups.length
+    ? channelGroups
+    : [{ id: '', label: 'Channels', items: [], empty: isAdmin ? 'No channels yet' : 'No channels you can see' }];
+  // Only a SEARCH can legitimately empty the rail now; otherwise the sections speak for themselves.
+  const nothing = ql && !channelGroups.length && !roomGroups.some((g) => g.items.length);
 
   return (
     <div className="subnav subnav--lc lc-inbox" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -253,7 +265,7 @@ export default function ChatNav({
           </div>
         )}
 
-        {channelGroups.map((g) => (
+        {channelSections.map((g) => (
           <React.Fragment key={`cat-${g.id}`}>
             <div className="lc-inbox__group">
               <span>{g.label}</span>
@@ -266,7 +278,9 @@ export default function ChatNav({
                 </button>
               )}
             </div>
-            {g.items.map(({ row }) => ChannelRow(row))}
+            {g.items.length
+              ? g.items.map(({ row }) => ChannelRow(row))
+              : !ql && <div className="lc-inbox__ghost">{g.empty}</div>}
           </React.Fragment>
         ))}
 
@@ -274,12 +288,16 @@ export default function ChatNav({
           <React.Fragment key={`room-${g.id}`}>
             <div className="lc-inbox__group">
               <span>{g.label}</span>
-              <button type="button" className="lc-inbox__group-add" title="New message"
-                aria-label="New message" onClick={onNewConversation}>
+              <button type="button" className="lc-inbox__group-add"
+                title={g.id === 'group' ? 'New group chat' : 'New direct message'}
+                aria-label={g.id === 'group' ? 'New group chat' : 'New direct message'}
+                onClick={onNewConversation}>
                 <Icon name="plus" size={13} />
               </button>
             </div>
-            {g.items.map(({ row }) => RoomRow(row))}
+            {g.items.length
+              ? g.items.map(({ row }) => RoomRow(row))
+              : !ql && <div className="lc-inbox__ghost">{g.empty}</div>}
           </React.Fragment>
         ))}
 

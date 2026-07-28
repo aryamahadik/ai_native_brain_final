@@ -8,6 +8,7 @@
    which sites an answer used was two clicks deep inside the collapsed "N tool calls" group. */
 
 import { useMemo, type FC } from "react";
+import { ChevronRightIcon } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import { usePanel, type PanelSource } from "@/components/aichat/panel-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
@@ -50,23 +51,33 @@ export const MessageSources: FC = () => {
     if (s.domain && !domains.includes(s.domain)) domains.push(s.domain);
   }
 
+  // Up to four marks, then a "+N" counter — a stack of eight overlapping favicons stops reading
+  // as anything. The full list is one click away in the panel.
+  const shown = domains.slice(0, 4);
+  const rest = domains.length - shown.length;
+
   return (
     <button
       type="button"
       className="aui-sources-strip"
       onClick={() => usePanel.getState().openSources(sources)}
+      title={domains.join(" · ")}
       aria-label={`Show the ${sources.length} sources used for this answer`}
     >
       <span className="aui-sources-stack">
-        {domains.slice(0, 5).map((d) => (
+        {shown.map((d) => (
           <span key={d} className="aui-sources-stack-item">
-            <Favicon domain={d} size={16} />
+            <Favicon domain={d} size={14} />
           </span>
         ))}
+        {rest > 0 && (
+          <span className="aui-sources-stack-item aui-sources-more">+{rest}</span>
+        )}
       </span>
       <span className="aui-sources-count">
         {sources.length} source{sources.length === 1 ? "" : "s"}
       </span>
+      <ChevronRightIcon className="aui-sources-chev" aria-hidden />
     </button>
   );
 };

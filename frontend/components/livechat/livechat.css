@@ -1124,3 +1124,12 @@
   border-radius: 15px; background: var(--fill); border: 1px solid var(--hairline);
   color: var(--text-3);
 }
+
+/* Empty-section hint. The rail keeps Channels / Direct messages / Groups as three FIXED places
+   (Slack and Discord both do), so a section with nothing in it says so quietly rather than
+   disappearing and reshuffling the rail under the cursor. */
+.lc-inbox__ghost {
+  padding: 6px 10px 10px;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}

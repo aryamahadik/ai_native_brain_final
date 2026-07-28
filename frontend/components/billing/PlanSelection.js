@@ -13,6 +13,10 @@ import './billing.css';
 export default function PlanSelection({ user, onSelected, onLogout, currentPlan, title, subtitle, onClose }) {
   const [plans, setPlans] = useState(null);
   const [busy, setBusy] = useState('');
+  // Monthly ↔ annual. Display-only for now — the backend records the plan, not a cycle, and
+  // inventing a cycle it does not store would be a lie on the receipt. The saving is real and
+  // derived server-side (billing/plans.py ANNUAL_DISCOUNT), not restated here.
+  const [cycle, setCycle] = useState('monthly');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -32,6 +36,12 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
       setBusy('');
     }
   }
+
+  const annual = cycle === 'annual';
+  // The discount comes from the server (one rule, one place — billing/plans.py). Fall back to the
+  // published 15% only if an older payload has no field, rather than hardcoding a second source.
+  const savePct = Math.round(((plans || []).find((p) => p.annual_discount != null)?.annual_discount ?? 0.15) * 100);
+  const shownPrice = (p) => (annual && p.annual_monthly_equiv ? p.annual_monthly_equiv : (p.platform_fee || 0));
 
   return (
     <div
@@ -72,6 +82,27 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         <div className="faint mono" style={{ textAlign: 'center', marginTop: 40, fontSize: 'var(--t-sm)' }}>Loading plans…</div>
       ) : (
         <div className="bill-plans" style={{ maxWidth: onClose ? 'none' : 1160, width: '100%', margin: '28px auto 0' }}>
+          <div className="bill-cycle">
+            <div className="bill-cycle__seg" role="radiogroup" aria-label="Billing cycle">
+              {[['monthly', 'Monthly'], ['annual', 'Annual']].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={cycle === id}
+                  className={'bill-cycle__opt' + (cycle === id ? ' is-on' : '')}
+                  onClick={() => setCycle(id)}
+                >
+                  {label}
+                  {id === 'annual' && savePct ? <span className="bill-cycle__save">Save {savePct}%</span> : null}
+                </button>
+              ))}
+            </div>
+            {annual && (
+              <span className="bill-cycle__note">Annual prepay saves {savePct}% on every tier.</span>
+            )}
+          </div>
+
           <div className="bill-plans__row">
             {plans.map((p) => {
               const isCurrent = currentPlan && currentPlan === p.key;
@@ -90,9 +121,16 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
                   <div className="bill-plans__head">
                     <div className="bill-plans__name"><span>{p.name}</span><span className="bill-plans__orbit" aria-hidden="true" /></div>
                     <div className="bill-plans__price">
-                      <span className="bill-plans__price-num">${(p.platform_fee || 0).toLocaleString()}</span>
+                      <span className="bill-plans__price-cur">$</span>
+                      <span className="bill-plans__price-num">{shownPrice(p).toLocaleString()}</span>
                       <span className="bill-plans__price-unit">/ mo</span>
                     </div>
+                    <div className="bill-plans__billed">
+                      {annual && p.annual_fee
+                        ? <>billed ${p.annual_fee.toLocaleString()} yearly</>
+                        : 'billed monthly'}
+                    </div>
+                    {p.blurb && <p className="bill-plans__blurb">{p.blurb}</p>}
                   </div>
 
                   <ul className="bill-plans__specs">
