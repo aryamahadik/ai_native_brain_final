@@ -17,7 +17,7 @@
   unchanged.
 */
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useId } from 'react';
 import {
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading,
   setMeasureInterval, MEASURE_INTERVALS,
@@ -181,6 +181,7 @@ function Sparkline({ values, color, format, labels, summary = null, w = 320, h =
   const pts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
   const data = values.map((v, i) => ({ x: coords[i].x / w, y: coords[i].y / h, v: format(v, i), l: labels[i] }));
   const ref = useRef(null);
+  const gid = useId().replace(/:/g, '');            // unique per card; ids must not collide in one page
   const [hover, setHover] = useState(null);
   function move(clientX) {
     const el = ref.current; if (!el) return;
@@ -194,14 +195,30 @@ function Sparkline({ values, color, format, labels, summary = null, w = 320, h =
   const left = p ? `${p.x * 100}%` : '0';
   // keep the tip on-screen: flip its horizontal anchor near the edges
   const anchor = p ? (p.x > 0.72 ? 'end' : p.x < 0.28 ? 'start' : 'mid') : 'mid';
+  // A point near the TOP of the chart has no room above it — the tip would escape the card, which
+  // is exactly what a falling metric does at its baseline (the highest value, i.e. y near 0).
+  const vpos = p && p.y < 0.42 ? 'below' : 'above';
   return (
     <div ref={ref} className={`spark${hover != null ? ' spark--on' : ''}`} onMouseMove={(e) => move(e.clientX)} onMouseLeave={() => setHover(null)}>
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none">
-        <polyline points={pts} stroke={color} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+      {/* preserveAspectRatio="none" + a FIXED css height stops the chart scaling its own height with
+          the card. The svg was `height:auto` over a 320x78 viewBox, so on the full-width north-star
+          card (~1940px) it resolved to ~473px tall — and the stroke scaled with it, rendering a
+          1.5px line at ~9px. `non-scaling-stroke` keeps the line exactly 1.5px at any width, which
+          is the whole point of a sparkline: the SHAPE stretches, the ink does not. */}
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.16" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <polygon points={`0,${h} ${pts} ${w},${h}`} fill={`url(#${gid})`} />
+        <polyline points={pts} stroke={color} strokeWidth={1.5} strokeLinecap="round"
+                  strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="spark__cross" style={{ left }} />
       <span className="spark__dot" style={{ left, top: p ? `${p.y * 100}%` : 0, background: color }} />
-      <span className={`spark__tip spark__tip--${anchor}`} style={{ left, top: p ? `${p.y * 100}%` : 0 }}>
+      <span className={`spark__tip spark__tip--${anchor} spark__tip--${vpos}`} style={{ left, top: p ? `${p.y * 100}%` : 0 }}>
         {p && (
           <>
             <span className="spark__tip-head"><b>{p.v}</b><span>{p.l}</span></span>

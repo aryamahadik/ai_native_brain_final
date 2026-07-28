@@ -1203,7 +1203,11 @@ body[data-rz-drag="1"] .split__rail{ transition:none; }
 .lgraph__metric{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .lgraph__from{ font-size:var(--t-xs); color:var(--text-3); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .lgraph__delta{ font-family:var(--mono); font-size:var(--t-sm); font-weight:500; flex:none; }
-.lgraph__chart svg{ width:100%; height:auto; display:block; }
+/* A sparkline's height is a DESIGN choice, not a function of the card's width. `height:auto` over a
+   320x78 viewBox made the full-width north-star card render a ~473px-tall chart with a ~9px stroke.
+   Fixed height + preserveAspectRatio="none" keeps every card's chart the same, readable band. */
+.lgraph__chart svg{ width:100%; height:104px; display:block; }
+.lgraph--hero .lgraph__chart svg{ height:132px; }
 .lgraph__chart{ position:relative; }
 /* interactive line hover: crosshair + on-line dot + tooltip that track the nearest reading */
 .spark{ position:relative; cursor:crosshair; }
@@ -1215,6 +1219,13 @@ body[data-rz-drag="1"] .split__rail{ transition:none; }
 .spark__tip{ transform:translate(-50%,calc(-100% - 9px)); background:var(--text-strong); color:var(--bg); padding:7px 9px; border-radius:0; white-space:normal; text-align:left; display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:max-content; max-width:230px; z-index:6; box-shadow:0 6px 18px rgba(0,0,0,.22); }
 .spark__tip--start{ transform:translate(-8px,calc(-100% - 9px)); }
 .spark__tip--end{ transform:translate(calc(-100% + 8px),calc(-100% - 9px)); }
+/* Flip BELOW the point when it sits high in the chart — above it there is no room and the tip
+   escapes the card. Written after the horizontal variants so it wins the transform. */
+.spark__tip--below{ transform:translate(-50%,9px); }
+.spark__tip--start.spark__tip--below{ transform:translate(-8px,9px); }
+.spark__tip--end.spark__tip--below{ transform:translate(calc(-100% + 8px),9px); }
+/* The formula can be a 20-event sum; let it wrap to a few lines instead of a wall of text. */
+.spark__tip-f{ display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; opacity:.8; }
 .spark__tip-head{ display:flex; align-items:baseline; gap:6px; }
 .spark__tip b{ font-family:var(--mono); font-weight:600; font-size:var(--t-sm); }
 .spark__tip-head span{ font-size:9px; text-transform:uppercase; letter-spacing:.04em; opacity:.65; }
