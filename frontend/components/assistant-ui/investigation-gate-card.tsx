@@ -61,7 +61,16 @@ type GateResult = {
   /** carried so the COMMITTED transcript card can re-open the live panel after the dock is gone */
   scrape_id?: string | null;
   seeds?: string[];
+  /** The scrape is RUNNING and the investigation has not been dispatched yet. Committed the moment
+   *  the scrape starts, so the gate's tool call is never result-less again — see the note on
+   *  `startExternal`. The committed card resumes the watch from this. */
+  watching?: boolean;
 };
+
+/* Dispatched-once guard, keyed by scrape id. The committed card re-mounts every time its thread is
+   opened, and each mount would otherwise fire another investigation for the same scrape. Module
+   scope (not state) precisely because it must survive that remount. */
+const DISPATCHED = new Set<string>();
 
 /* The row of REAL website logos for the sites a scrape is touching, plus an explicit
    "open the live panel" affordance. Two jobs in one control:
@@ -367,7 +376,18 @@ export function InvestigationGateForm({
       setSid(started.scrape_id ?? null);
       setSeeds(seeds);
       openScrape(q, started.scrape_id ?? null, seeds);
-      await watchThenInvestigate(started.scrape_id ?? null, seeds);
+      /* COMMIT NOW, WATCH FROM THE PERSISTED CARD.
+         The gate's tool call had no result until the whole flow finished, and `pending = !result`
+         is what re-docks the form. So leaving the thread mid-scrape and coming back re-asked "also
+         pull in external web data?" — a question already answered, for a scrape already running.
+         Committing here ends that: the tool call has a result from the moment the scrape starts,
+         the dock closes, and the COMMITTED card owns the watch. That card re-mounts every time the
+         thread is opened, so the watch RESUMES instead of dying with the form — which is also why
+         switching away no longer strands the run. */
+      addResult({
+        choice: "external", external: true, watching: true,
+        scrape_query: q, scrape_id: started.scrape_id ?? null, seeds,
+      });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Scrape setup failed";
       stopHere(`${msg} — nothing was scraped.`, []);
@@ -451,6 +471,100 @@ export function InvestigationGateForm({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/* THE RESUMING WATCH — rendered by the COMMITTED card while its scrape is still running.
+   This is the piece that makes a scrape survive leaving the conversation. The watch used to live in
+   the dock FORM, which unmounts the moment you switch threads: the run kept going server-side but
+   nothing was waiting for it, and because the tool call still had no result the form re-docked and
+   asked "also pull in external web data?" all over again. Now the result is committed as soon as
+   the scrape starts and this component owns the wait. It re-mounts every time the thread is opened,
+   so it simply picks the watch back up — and it polls by scrape_id, so two conversations watching
+   two different runs never see each other's. */
+function ExternalWatch({
+  query, scrapeQuery, scrapeId, seeds,
+}: {
+  query: string; scrapeQuery: string; scrapeId: string; seeds: string[];
+}) {
+  const aui = useAui();
+  const [phase, setPhase] = useState<"scraping" | "ingesting" | "launching">("scraping");
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    // Already dispatched in this session (a remount, or the other tab) → show the done state and
+    // do not fire a second investigation for the same scrape.
+    if (DISPATCHED.has(scrapeId)) { setPhase("launching"); return () => { alive.current = false; }; }
+
+    (async () => {
+      const t0 = Date.now();
+      let forcedIngest = false;
+      let lost = 0;
+      while (Date.now() - t0 < MAX_WAIT_MS) {
+        await sleep(POLL_MS);
+        if (!alive.current) return;                 // left the thread — the run continues, we stop watching
+        let st: Record<string, unknown> = {};
+        try {
+          st = await fetch(
+            `${API_BASE}/api/webscrape/status?scrape_id=${encodeURIComponent(scrapeId)}`,
+          ).then((r) => r.json());
+        } catch { continue; }
+        if (!alive.current) return;
+        const status = String(st.status || "");
+        if (status === "stopped") return;           // the user stopped it; nothing to investigate
+        const kg = (st.kg_ingest || {}) as Record<string, unknown>;
+        const kgStatus = String(kg.status || "");
+        if (!status || status === "idle") {
+          lost += 1;
+          if (lost >= 3) break;                     // server can no longer attribute it to us
+          continue;
+        }
+        lost = 0;
+        const terminal = status !== "running";
+        if (terminal && !forcedIngest) {
+          forcedIngest = true;
+          setPhase("ingesting");
+          try {
+            await fetch(`${API_BASE}/api/webscrape/ingest?scrape_id=${encodeURIComponent(scrapeId)}`,
+                        { method: "POST" });
+          } catch { /* best-effort */ }
+        }
+        if (terminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
+      }
+      if (!alive.current || DISPATCHED.has(scrapeId)) return;
+      DISPATCHED.add(scrapeId);
+      setPhase("launching");
+      try {
+        aui.thread().append({
+          content: [{ type: "text", text: `:command[Investigation]{name=investigation-run-ext} ${query}` }],
+          runConfig: aui.composer().getState().runConfig,
+          metadata: { custom: { hidden: true } },
+        });
+      } catch { /* the card still records what happened */ }
+    })();
+
+    return () => { alive.current = false; };
+  }, [scrapeId, query, aui]);
+
+  const label = phase === "ingesting"
+    ? "Adding what people are saying into your knowledge graph…"
+    : phase === "launching" ? "Starting the investigation…"
+      : "Scraping the web — I'll investigate the moment it lands…";
+
+  return (
+    <div className="aui-scrape-card aui-scrape-card--extdone">
+      <div className="aui-scrape-head">
+        <GlobeIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          External web data · <b>{scrapeQuery || query}</b>
+        </span>
+      </div>
+      <div className="aui-inv-gate-wait">
+        <LoaderIcon className="size-3.5 animate-spin" /> {label}
+      </div>
+      <ScrapeSourcesRow seeds={seeds} query={scrapeQuery || query} scrapeId={scrapeId} />
     </div>
   );
 }
@@ -558,6 +672,16 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
     }
     // `--extdone` is a BLOCK card (not the flex row `--done` uses) so the sources row can sit
     // under the summary line rather than being squeezed onto it.
+    if (result.watching && result.scrape_id) {
+      return (
+        <ExternalWatch
+          query={query}
+          scrapeQuery={result.scrape_query || query}
+          scrapeId={result.scrape_id}
+          seeds={result.seeds ?? []}
+        />
+      );
+    }
     return (
       <div className="aui-scrape-card aui-scrape-card--extdone">
         <div className="aui-scrape-head">

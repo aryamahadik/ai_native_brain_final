@@ -20706,16 +20706,19 @@ def _webscrape_kg_tick(final=False, explicit=False, job=None):
     only when additional items arrive.  The child re-reads the complete file and deduplicates on its
     stable source hash, so a page written while a worker is running is never lost or duplicated.
     """
+    # `job` addresses ONE run — the gate ingests the scrape IT started, which with several
+    # finishing at once is not necessarily the newest. Omitted it means the newest, as before.
+    job = job if isinstance(job, dict) else _WEBSCRAPE
     if not (SCRAPE_TO_KG or explicit):
         return _scrape_kg_public_status()
-    sid = _WEBSCRAPE.get("id")
-    out = _WEBSCRAPE.get("output")
+    sid = job.get("id")
+    out = job.get("output")
     if not sid or not out:
         return _scrape_kg_public_status()
-    sync = _WEBSCRAPE.get("kg_sync") or {}
+    sync = job.get("kg_sync") or {}
     if sync.get("scrape_id") != sid:
         sync = _new_scrape_kg_sync(sid)
-        _WEBSCRAPE["kg_sync"] = sync
+        job["kg_sync"] = sync
     # A user-cancelled ingest must not be resurrected by the next status poll (every poll ticks).
     # `_new_scrape_kg_sync` above clears this for a NEW scrape id, so the next scrape is unaffected;
     # `explicit=True` (the manual /api/webscrape/ingest route) deliberately overrides it.
@@ -20735,7 +20738,7 @@ def _webscrape_kg_tick(final=False, explicit=False, job=None):
             sync["queued"] = True
         return _scrape_kg_public_status()
     if not item_count:
-        sync["status"] = "pending" if _WEBSCRAPE.get("status") == "running" else "idle"
+        sync["status"] = "pending" if job.get("status") == "running" else "idle"
         sync["updated_at"] = now_iso()
         return _scrape_kg_public_status()
     if not needs_pass:
@@ -20756,13 +20759,13 @@ def _webscrape_kg_tick(final=False, explicit=False, job=None):
         status_file.unlink(missing_ok=True)
     except Exception:
         pass
-    kg_db = _kg_db_for_workspace(_WEBSCRAPE.get("workspace"))
+    kg_db = _kg_db_for_workspace(job.get("workspace"))
     proc = _spawn_scrape_ingest(kg_db, PROJECT_ROOT / out, sid,
-                                (_WEBSCRAPE.get("query") or "").strip(), status_file)
+                                (job.get("query") or "").strip(), status_file)
     if proc:
         sync.update({"status": "mapping", "pid": proc.pid, "scheduled_items": item_count,
                      "queued": False, "last_error": None, "updated_at": now_iso(), "kg_db": kg_db})
-        _WEBSCRAPE["kg_ingest_done_id"] = sid
+        job["kg_ingest_done_id"] = sid
         # A detached scraper can outlive a server restart; persist the worker PID/receipt path too so
         # the restored coordinator observes it instead of accidentally starting a concurrent pass.
         if SCRAPE_DETACHED:
@@ -21971,22 +21974,27 @@ def webscrape_stop(request: Request, scrape_id: str | None = None, thread_id: st
 
 
 @app.post("/api/webscrape/ingest")
-def webscrape_ingest(request: Request):
-    """Join the CURRENT completed scrape's items into THIS workspace's knowledge graph, skipping dedup
-    (they go straight into signal_clean → the incremental chain builds nodes/edges). Owner-gated; runs
-    detached. Works regardless of the SCRAPE_TO_KG auto-fire flag — this is the explicit trigger."""
-    if not _scrape_owned_by_caller(request):   # SEC-006
+def webscrape_ingest(request: Request, scrape_id: str | None = None, thread_id: str | None = None):
+    """Join a completed scrape's items into THIS workspace's knowledge graph, skipping dedup (they go
+    straight into signal_clean → the incremental chain builds nodes/edges). Owner-gated; runs
+    detached. Works regardless of the SCRAPE_TO_KG auto-fire flag — this is the explicit trigger.
+
+    `scrape_id`/`thread_id` name WHICH run to ingest. Required now that several can be finishing at
+    once: the investigation gate calls this for the scrape IT started, and without an id it would
+    have ingested whichever finished most recently — the other conversation's pages."""
+    _job = _scrape_resolve(request, scrape_id, thread_id)
+    if not _scrape_owned_by_caller(request, _job):   # SEC-006
         return {"ok": False, "error": "no_active_scrape"}
     _webscrape_reconcile()
-    if _WEBSCRAPE.get("status") not in ("done", "stopped"):
-        return {"ok": False, "error": "scrape_not_finished", "status": _WEBSCRAPE.get("status")}
-    out = _WEBSCRAPE.get("output")
+    if (_job or {}).get("status") not in ("done", "stopped"):
+        return {"ok": False, "error": "scrape_not_finished", "status": (_job or {}).get("status")}
+    out = (_job or {}).get("output")
     items = _webscrape_items()
     if not out or not items:
         return {"ok": False, "error": "no_items"}
-    kg_ingest = _webscrape_kg_tick(final=True, explicit=True)
+    kg_ingest = _webscrape_kg_tick(final=True, explicit=True, job=_job)
     return {"ok": kg_ingest.get("status") != "error", "status": kg_ingest.get("status"),
-            "item_count": len(items), "kg_db": (_WEBSCRAPE.get("kg_sync") or {}).get("kg_db"),
+            "item_count": len(items), "kg_db": ((_job or {}).get("kg_sync") or {}).get("kg_db"),
             "kg_ingest": kg_ingest}
 
 
