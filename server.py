@@ -18,6 +18,7 @@ rebuilt. The investigation route above is preserved and ready to wire to the new
 Run:  .venv/bin/python server.py
 """
 
+import math
 import os
 import re
 import json
@@ -6243,6 +6244,58 @@ def _prev_reading_value(slot):
 # which is exactly what produced "100%, regressing" next to "0%, improving" on sibling metrics.
 # Below the floor the reading HOLDS the previous value (a flat line) and records what it actually saw.
 MEASURE_MIN_SAMPLE = int(os.environ.get("MEASURE_MIN_SAMPLE", "20"))
+# Two-sided confidence level for every rate interval. 0.95 is the published convention across the
+# experimentation platforms (Statsig, Eppo, Optimizely) and is what a PM expects "95% confident" to mean.
+MEASURE_CI_Z = float(os.environ.get("MEASURE_CI_Z", "1.959963985"))
+# The smallest change worth telling a human about, in absolute rate points. A statistically real
+# 0.2-point move on a failure rate is not news; shouting about it trains people to ignore the card.
+MEASURE_MDE = float(os.environ.get("MEASURE_MDE", "0.02"))
+
+
+def _wilson(k, n, z=None):
+    """Wilson SCORE interval for a proportion. Returns (lo, hi) or None.
+
+    Deliberately NOT the textbook Wald interval (p +- z*sqrt(p(1-p)/n)). Wald's width collapses to
+    ZERO at p=0 and p=1 — precisely our failing case, where a window caught one failure and no
+    successes and the rate was 100%. Wald would call that 100% +- 0 and declare a catastrophe;
+    Wilson gives [0.21, 1.0] and the honest answer is 'we cannot tell yet'. Wilson also stays inside
+    [0,1] and needs no continuity fudge, which is why it is the interval production systems use for
+    small-n proportions."""
+    z = MEASURE_CI_Z if z is None else z
+    try:
+        k, n = float(k), float(n)
+    except Exception:                                                     # noqa: BLE001
+        return None
+    if n <= 0 or k < 0 or k > n:
+        return None
+    p = k / n
+    d = 1.0 + (z * z) / n
+    centre = (p + (z * z) / (2 * n)) / d
+    half = (z / d) * math.sqrt(p * (1 - p) / n + (z * z) / (4 * n * n))
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def _diff_inconclusive(k1, n1, k2, n2):
+    """True when the CHANGE between two rates cannot be distinguished from no change.
+
+    Newcombe's hybrid-score method: build a Wilson interval for each side, then combine them for the
+    difference. It is the standard small-sample method and it degrades gracefully at 0% and 100%,
+    where a normal-approximation difference interval is meaningless. If the resulting interval spans
+    zero the honest verdict is INCONCLUSIVE — not 'improving' and not 'regressing'."""
+    a, b = _wilson(k1, n1), _wilson(k2, n2)
+    if not a or not b:
+        return True, None
+    # A HARD SAMPLE GATE IN FRONT OF THE ARITHMETIC. Newcombe is correct but degenerates at p=1: the
+    # Wilson upper bound is exactly 1.0 there, so the upper half-width collapses and comparing 1/1
+    # against 1/2 comes out "conclusive". Verified: it returns [-1.39, -0.09], excluding zero. No
+    # method should conclude a difference from two observations, so refuse below the floor rather
+    # than trusting a formula outside the range it behaves in.
+    if min(n1, n2) < MEASURE_MIN_SAMPLE:
+        return True, None
+    p1, p2 = k1 / n1, k2 / n2
+    lo = (p2 - p1) - math.sqrt((p1 - a[0]) ** 2 + (b[1] - p2) ** 2)
+    hi = (p2 - p1) + math.sqrt((a[1] - p1) ** 2 + (p2 - b[0]) ** 2)
+    return (lo <= 0.0 <= hi), (round(lo, 4), round(hi, 4))
 
 
 def _hold_flat(metric, window, source, baseline_val, prev_val, status, detail, observed=None):
@@ -6275,7 +6328,8 @@ def _hold_flat(metric, window, source, baseline_val, prev_val, status, detail, o
     return snap
 
 
-def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_sec=0, prev_val=None):
+def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_sec=0, prev_val=None,
+                            baseline_counts=None):
     """Build one growth-series snapshot from a recompute result (shared by internal + external slots).
 
     `interval_sec` sets the idempotency-key RESOLUTION. It used to be hardcoded to the hour, and
@@ -6318,17 +6372,45 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_
     # moves the growth line by tens of points on pure sampling noise, which is how "no new data"
     # became "+27.9% regressing". Below the floor, hold the last value flat and keep what was seen.
     if metric.get("type") in ("rate", "percentage", "ratio") and isinstance(val, (int, float)):
-        _sample = snap.get("denominator")
-        if _sample is None:
-            _sample = snap.get("numerator")
+        _num, _den = snap.get("numerator"), snap.get("denominator")
+        _sample = _den if _den is not None else _num
+        _obs = {"value": val, "value_display": snap.get("value_display"),
+                "numerator": _num, "denominator": _den}
+        # ── THE DENOMINATOR MUST BE A VALID POPULATION, NOT THE NUMERATOR'S OWN ROWS ──
+        # Our rate is failures / (failures + successes). That is only a rate while BOTH sides are
+        # present. When the window contains failures and no successes the denominator collapses onto
+        # the numerator and the answer is 100% by arithmetic, not by anything happening in the
+        # product — which is exactly the "+27.9% REGRESSING" that was reported. Google SRE states the
+        # rule as good_events / VALID_events where valid is counted independently of the outcome, and
+        # Eppo enforces it structurally. We cannot restructure a locked metric, so we detect the
+        # degenerate shape and refuse to publish it.
+        _num_vals = set((metric.get("numerator") or {}).get("events") or [])
+        _den_vals = set((metric.get("denominator") or {}).get("events") or [])
+        _complement = _den_vals - _num_vals
+        if _complement and isinstance(_num, int) and isinstance(_den, int) and _den == _num:
+            return _hold_flat(
+                metric, window, source, baseline_val, prev_val, "degenerate_denominator",
+                "every record in this window was on the numerator side — none of "
+                f"{', '.join(sorted(_complement))} appeared, so the denominator collapsed onto the "
+                "numerator and the rate would read 100% by arithmetic rather than by anything that "
+                "happened. Holding the last reading.", observed=_obs)
+        # ── AN INTERVAL, NOT A POINT ──
+        if isinstance(_num, int) and isinstance(_den, int) and _den > 0:
+            ci = _wilson(_num, _den)
+            if ci:
+                snap["ci"] = [round(ci[0], 4), round(ci[1], 4)]
+                snap["ci_level"] = 0.95
+                snap["ci_width"] = round(ci[1] - ci[0], 4)
         if isinstance(_sample, int) and _sample < MEASURE_MIN_SAMPLE:
+            _ci = snap.get("ci")
+            _band = (f"; at n={_sample} the 95% interval is "
+                     f"{round(_ci[0]*100,1)}%-{round(_ci[1]*100,1)}%, which spans most of the range"
+                     if _ci else "")
             return _hold_flat(
                 metric, window, source, baseline_val, prev_val, "insufficient_data",
                 f"only {_sample} observation{'s' if _sample != 1 else ''} in this window "
-                f"(need {MEASURE_MIN_SAMPLE}) — holding the last reading rather than reporting "
-                f"a rate this small a sample cannot support",
-                observed={"value": val, "value_display": snap.get("value_display"),
-                          "numerator": snap.get("numerator"), "denominator": snap.get("denominator")})
+                f"(need {MEASURE_MIN_SAMPLE}){_band} — holding the last reading rather than "
+                f"reporting a rate this small a sample cannot support", observed=_obs)
     if isinstance(val, (int, float)) and isinstance(baseline_val, (int, float)):
         snap["delta_from_baseline"] = round(val - baseline_val, 4)
     # MOVEMENT SINCE THE PREVIOUS READING — the honest three-way answer.
@@ -6346,6 +6428,28 @@ def _build_reading_snapshot(metric, res, window, source, baseline_val, interval_
         db = round(val - baseline_val, 6)
         snap["trend_vs_baseline"] = "flat" if db == 0 else (
             "improving" if ((db < 0) == lower_better) else "worsening")
+        # ── A MOVE MUST CLEAR BOTH BARS BEFORE IT IS CALLED A MOVE ──
+        # STATISTICAL: does the interval for the CHANGE exclude zero? Newcombe's hybrid-score method
+        # over the two Wilson intervals, which is the standard small-sample approach and stays sane
+        # at 0% and 100% where a normal-approximation difference interval is not.
+        # PRACTICAL: is it bigger than MEASURE_MDE? A statistically real 0.2-point move on a failure
+        # rate is not news, and shouting about it teaches people to ignore the card.
+        # Failing either bar is INCONCLUSIVE — a distinct state, not a quiet 'improving'.
+        if metric.get("type") in ("rate", "percentage", "ratio") and db != 0:
+            bn = baseline_counts or {}
+            k1, n1 = bn.get("numerator"), bn.get("denominator")
+            k2, n2 = snap.get("numerator"), snap.get("denominator")
+            spans_zero, ci = (None, None)
+            if all(isinstance(x, int) for x in (k1, n1, k2, n2)) and n1 > 0 and n2 > 0:
+                spans_zero, ci = _diff_inconclusive(k1, n1, k2, n2)
+                snap["change_ci"] = ci
+            if spans_zero or abs(db) < MEASURE_MDE:
+                snap["trend_vs_baseline"] = "inconclusive"
+                snap["inconclusive_because"] = (
+                    "the change is smaller than the "
+                    f"{round(MEASURE_MDE * 100, 1)}-point threshold worth acting on"
+                    if (spans_zero is not True and abs(db) < MEASURE_MDE) else
+                    "the confidence interval for the change still includes 'no change'")
     return snap
 
 
@@ -6519,8 +6623,13 @@ def _take_measure_reading(iid, kg_db, req):
                 continue
             s = _slot
             base = (s.get("baseline") or {}).get("value")
-            snap = _build_reading_snapshot(b["metric"], r, b["window"], b["_source"], base,
-                                           interval_sec=_ivl_sec, prev_val=_prev_reading_value(s))
+            _bl = s.get("baseline") or {}
+            snap = _build_reading_snapshot(
+                b["metric"], r, b["window"], b["_source"], base,
+                interval_sec=_ivl_sec, prev_val=_prev_reading_value(s),
+                # the frozen baseline's OWN counts — the difference interval needs both sides
+                baseline_counts={"numerator": _bl.get("numerator_count"),
+                                 "denominator": _bl.get("denominator_count")})
             try:
                 initiatives.add_measure_snapshot(iid, snap, slot_id=b["id"])
                 # INBOX: the north-star MOVED. The `launch` template renders metric/delta/good and

@@ -264,9 +264,24 @@ function OutcomeGraphCard({ active, baseline, measure }) {
         : null);
   const VCOL = { improving: 'var(--success)', worsening: 'var(--danger)' };
   const col = VCOL[verdict] || 'var(--text-3)';
-  const VLABEL = { improving: 'improving', worsening: 'regressing', flat: 'no change' };
-  const holdLabel = last && last.status === 'insufficient_data' ? 'not enough data' : 'no new data';
+  const VLABEL = {
+    improving: 'improving', worsening: 'regressing', flat: 'no change',
+    // A move that clears neither the confidence interval nor the practical threshold is its OWN
+    // state. Collapsing it into improving/regressing is how noise gets reported as a result.
+    inconclusive: 'not conclusive yet',
+  };
+  const HOLD_LABEL = {
+    insufficient_data: 'not enough data',
+    degenerate_denominator: 'incomplete population',
+    stale_data: 'data has stopped',
+    no_new_data: 'no new data',
+  };
+  const holdLabel = (last && HOLD_LABEL[last.status]) || 'no new data';
   const tagLabel = verdict === 'holding' ? holdLabel : VLABEL[verdict];
+  // The receipt for the tag — why it says what it says. The server already wrote the sentence.
+  const tagWhy = last && (last.status_detail || last.inconclusive_because) || '';
+  const ciDisp = last && Array.isArray(last.ci) && pct
+    ? `95% CI ${(last.ci[0] * 100).toFixed(1)}–${(last.ci[1] * 100).toFixed(1)}%` : '';
   // A hold measured nothing, so a delta against the baseline is not a result — showing it is what
   // made an unmeasured reading look like movement.
   const deltaDisp = (verdict !== 'holding' && typeof d === 'number')
@@ -299,9 +314,10 @@ function OutcomeGraphCard({ active, baseline, measure }) {
           {hasReading
             ? <>{baseline.value_display || ''} <Icon name="arrowR" size={11} /> <b className="strong">{curDisp}</b></>
             : <>baseline <b className="strong">{baseline.value_display || ''}</b></>}
+          {ciDisp && <span className="faint" style={{ marginLeft: 6 }}>{ciDisp}</span>}
         </span>
         {tagLabel && (
-          <span className="lgraph__tag" style={{ color: col }}>
+          <span className="lgraph__tag" style={{ color: col }} title={tagWhy || undefined}>
             <span className="dot" style={{ background: col }} />{tagLabel}
           </span>
         )}
