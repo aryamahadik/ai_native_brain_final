@@ -362,14 +362,18 @@ check("G10 READ_EXTERNAL_DATA still means something: widen to the whole corpus",
       'READ_EXTERNAL_DATA") == "1"' in tools_py and 'READ_EXTERNAL_DATA") == "1"' in read("brain/read/investigate_all.py"))
 check("G10 the default scan must be ON-TOPIC (a crawl made for another question is skipped)",
       "def is_relevant" in ext and "require_relevance" in ext)
+# Asserted on the CALL, not its exact argument list — the row filter later gained a `min_rows`
+# override (the external METRIC counts matched rows rather than admitting a corpus, so the
+# admission floor could only discard real mentions there). Pinning the full string made a correct
+# change look like the row filter had been removed.
 check("G10 …filtered per ROW, so a mixed crawl contributes only its relevant rows",
-      "def relevant_rows" in ext and "rows = relevant_rows(rows, query, focus_terms)" in ext)
+      "def relevant_rows" in ext and "rows = relevant_rows(rows, query, focus_terms" in ext)
 check("G10 …the query's own words are never crowded out by hypothesis jargon",
       "extra.sort(key=len, reverse=True)" in ext and "the question itself" in ext)
 check("G10 …and a plural in the query still matches the singular in the text",
       'endswith("es")' in ext and 'endswith("s")' in ext)
 check("G10 an un-drained scrape falls back BEFORE the relevance filter (never 'off topic' by accident)",
-      ext.index("rows = _fetch_rows(None)") < ext.index("rows = relevant_rows(rows, query, focus_terms)"))
+      ext.index("rows = _fetch_rows(None)") < ext.index("rows = relevant_rows(rows, query, focus_terms"))
 
 # The relevance filter is pure — run it on the EXACT corpus shape the user reported.
 _ens: dict = {"re": re, "json": __import__("json"), "os": __import__("os")}
