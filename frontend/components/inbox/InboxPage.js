@@ -35,7 +35,7 @@ const TYPES = {
   digest:      { icon: 'inbox',    label: 'Digest',      tint: 'neutral', cat: 'digest' },
   // A PLATFORM announcement from the Vernais team — not workspace activity, which is why it gets
   // its own category and its own hero rather than falling through to the generic bell.
-  announcement: { icon: 'spark',   label: 'Announcement', tint: 'accent', cat: 'announcement' },
+  announcement: { icon: 'bell',    label: 'Announcement', tint: 'accent', cat: 'announcement' },
   notice:      { icon: 'bell',     label: 'Notice',      tint: 'neutral', cat: 'other' },
 };
 
@@ -62,7 +62,7 @@ function categoryOf(kind) {
 
 const VIEW_FILTERS = [
   { id: 'all', label: 'All', icon: 'inbox' },
-  { id: 'unread', label: 'Unread', icon: 'spark', accent: true },
+  { id: 'unread', label: 'Unread', icon: 'dot', accent: true },
   { id: 'archived', label: 'Archived', icon: 'archive' },
 ];
 
@@ -79,7 +79,7 @@ const CAT_FILTERS = [
   { id: 'launch', label: 'Launches', icon: 'rocket' },
   { id: 'integration', label: 'Integrations', icon: 'plug' },
   { id: 'digest', label: 'Digests', icon: 'inbox' },
-  { id: 'announcement', label: 'Announcements', icon: 'spark' },
+  { id: 'announcement', label: 'Announcements', icon: 'bell' },
   // `other` is where every unrecognised kind lands (`notice` did, and still does). It had no
   // filter chip, so such a row was in the list but unreachable by any category filter.
   { id: 'other', label: 'Other', icon: 'bell' },

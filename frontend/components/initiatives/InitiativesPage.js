@@ -234,7 +234,7 @@ const lifecycleMeta = (status) => LIFECYCLE_META[status] || LIFECYCLE_META.in_pr
 const STAGE_ICON = {
   identify: "target",
   validate: "share",
-  decide: "spark",
+  decide: "ai",
   act: "rocket",
   measure: "chart",
 };
@@ -360,7 +360,7 @@ const IC_MAP = {
   star: "star",
   dot: "dot",
   back: "chevLeft",
-  spark: "spark",
+  spark: "ai",
   fit: "target",
   minus: "x",
   arrowR: "arrowR",

@@ -751,7 +751,7 @@ function RichSec({ eyebrow, value, onChange, onBlur, placeholder, action, busy =
    the backend worker emits (act/api_routes `_append_event`): started · evidence · searching ·
    located · waiting · complete · failed. */
 const LOG_STEP = {
-  started: { icon: 'spark', tone: 'run', title: 'Started' },
+  started: { icon: 'bolt', tone: 'run', title: 'Started' },
   evidence: { icon: 'target', tone: 'run', title: 'Grounded the focus areas' },
   searching: { icon: 'search', tone: 'run', title: 'Searching the repository' },
   located: { icon: 'node', tone: 'run', title: 'Located code references' },
@@ -1155,7 +1155,7 @@ function DevMaster({ t, busy, refreshing, merge, verify, scan, refresh, onSkip, 
   // (they're in the details Stage dropdown, so no duplication).
   const sec = [];
   if (verifying) {
-    sec.push({ label: refreshing ? 'Scanning…' : 'Scan Sentry now', icon: 'spark', onClick: scan });
+    sec.push({ label: refreshing ? 'Scanning…' : 'Scan Sentry now', icon: 'refresh', onClick: scan });
     sec.push({ label: 'Report a bug', icon: 'flag', onClick: () => verify({ qa_result: 'fail' }) });
   }
 

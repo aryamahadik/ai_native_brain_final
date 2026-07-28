@@ -743,6 +743,14 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # A deterministic post-check can lower the model's label; repair the visible prose as well so
     # users never see “High confidence” next to a medium/low case-file badge.
     narrative = _align_narrative_confidence(narrative, confidence)
+    # HOUSE STYLE — commas, not dashes. Deterministic rather than a prompt rule, because this
+    # project measured that negated instructions are the shape models comply with least (§0ba).
+    # Code spans are preserved; see brain/textstyle.py.
+    try:
+        from brain.textstyle import strip_dashes as _sd
+        narrative = _sd(narrative)
+    except Exception:                                                 # noqa: BLE001
+        pass
 
     # ── the One-Brain contract — every widget/memory consumer reads THIS ───────────
     case_file = casefile.build(narrative, trailer, r8, valid_refs, confidence, verdict_source)

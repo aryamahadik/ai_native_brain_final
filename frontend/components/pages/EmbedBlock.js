@@ -133,7 +133,7 @@ export default function EmbedBlock({ block, onChange, locked = false }) {
           <span className="pgp-trigger__title">Link {article} {kl}</span>
           <span className="pgp-trigger__hint">Embed a live reference to {article} {kl}</span>
         </span>
-        <span className="pgp-trigger__cta"><Icon name="plus" size={13} /></span>
+        <span className="pgp-trigger__cta"><Icon name="link" size={13} /></span>
       </button>
       {dropdown}
     </>

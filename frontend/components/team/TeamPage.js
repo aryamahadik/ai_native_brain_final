@@ -190,7 +190,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
      already computed above; wiring them makes the filter list complete. */
   const railFilters = [
     { key: 'all', label: 'All members', icon: 'users', count: memberCount },
-    { key: 'max', label: 'Max seat', icon: 'spark', count: maxCount },
+    { key: 'max', label: 'Max seat', icon: 'star', count: maxCount },
     { key: 'power', label: 'Power seat', icon: 'layers', count: powerCount },
     { key: 'pending', label: 'Pending invites', icon: 'mail', count: pendingCount },
   ];
@@ -514,7 +514,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
         {seatTypes.map((s) => (
           <label key={s.key} className="choice choice--radio">
             <input type="radio" name={name} value={s.key} checked={value === s.key} onChange={() => onPick(s.key)} />
-            <span className="choice__i"><Icon name={s.key === 'power' ? 'layers' : 'spark'} size={16} /></span>
+            <span className="choice__i"><Icon name={s.key === 'power' ? 'layers' : 'star'} size={16} /></span>
             <span className="choice__b">
               <span className="choice__t">{s.label}</span>
               <span className="choice__d">{seatDesc(s)}</span>

@@ -219,7 +219,7 @@ function Card({ it, onOpen }) {
         </div>
         {conn
           ? <span className="ig-tick" title="Connected"><Icon name="check" size={13} /></span>
-          : <span className="ig-plus" title="Not connected">+</span>}
+          : <span className="ig-plus" title="Not connected"><Icon name="minus" size={13} /></span>}
       </div>
       <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.5, marginBottom: 12, minHeight: 38 }}>
         {it.description || `${it.stream_count} streams available.`}

@@ -483,7 +483,7 @@ function MI({ k }) {
   return <Icon name={ICON_MAP[k] || 'dots'} size={13} />;
 }
 const ICON_MAP = {
-  chevron: 'chevRight', info: 'help', edit: 'edit', type: 'refresh', ai: 'spark', filter: 'filter', sort: 'arrowUp',
+  chevron: 'chevRight', info: 'help', edit: 'edit', type: 'refresh', ai: 'ai', filter: 'filter', sort: 'arrowUp',
   group: 'grid', calc: 'chart', freeze: 'flag', hide: 'eye', wrap: 'move', insLeft: 'arrowR', insRight: 'arrowR',
   dup: 'copy', trash: 'trash', search: 'search', settings: 'settings', bolt: 'bolt', plus: 'plus',
 };

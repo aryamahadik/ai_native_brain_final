@@ -12,7 +12,7 @@ const xs = { fontSize: 'var(--t-xs)' };
 
 // Monochrome line icons + neutral tones (orange discipline: the feed is ink/neutral).
 const CATEGORY_ACTIONS = {
-  'initiative.created':        { label: 'Created initiative', icon: 'spark', tone: 'muted' },
+  'initiative.created':        { label: 'Created initiative', icon: 'flag', tone: 'muted' },
   'initiative.deleted':        { label: 'Deleted initiative', icon: 'trash', tone: 'danger' },
   'initiative.signal_deleted': { label: 'Deleted a signal', icon: 'x', tone: 'warn' },
   'initiative.chat_signal':    { label: 'Marked chat signal', icon: 'inbox', tone: 'muted' },

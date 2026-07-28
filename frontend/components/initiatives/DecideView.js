@@ -563,7 +563,7 @@ function ProposedNewBlock({ sol, open, onToggle, onOpenDetail, onAccept, onRejec
           </label>
         )}
         <span className="hyprow__rank" onClick={onToggle} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
-          {sol.is_current ? <Icon name="star" size={14} /> : <Icon name="plus" size={14} />}
+          {sol.is_current ? <Icon name="star" size={14} /> : <Icon name="dot" size={14} />}
         </span>
         <div className="hyprow__main" onClick={() => onOpenDetail(sol)} role="button" tabIndex={0} style={{ cursor: 'pointer' }}>
           <div className="hyprow__t">New solution · {sol.statement}</div>

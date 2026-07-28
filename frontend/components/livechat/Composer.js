@@ -372,7 +372,7 @@ export default function Composer({
             hint, then emoji, then send — five different jobs interleaved in one strip, which is
             what made it read as cluttered. */}
         <div className="composer__bar lc-cbar">
-          <button className="lc-cbtn" title="Attach a file" aria-label="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="plus" size={17} /></button>
+          <button className="lc-cbtn" title="Attach a file" aria-label="Attach a file" onClick={() => fileRef.current && fileRef.current.click()} disabled={disabled}><Icon name="attach" size={17} /></button>
           <input ref={fileRef} type="file" multiple hidden onChange={onFiles} />
           <button className="lc-cbtn" title="Mention someone" aria-label="Mention someone" disabled={disabled} onClick={() => {
             const el = taRef.current;

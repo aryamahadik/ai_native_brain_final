@@ -580,7 +580,7 @@ function Launcher({ iid, cock, onStarted, canEdit = true }) {
           <>
             <h2 className="h2">Plan the chosen solution</h2>
             <div className="card card--fill card--pad col gap1" style={{ textAlign: 'left', width: '100%' }}>
-              <span className="row gap1 faint mono" style={{ alignItems: 'center', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.05em' }}><Ic k="spark" size={12} /> Chosen solution</span>
+              <span className="row gap1 faint mono" style={{ alignItems: 'center', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.05em' }}><Ic k="ai" size={12} /> Chosen solution</span>
               <p style={{ fontSize: 'var(--t-sm)' }}>{sol.statement}</p>
               {sol.detail && <p className="faint" style={{ fontSize: 'var(--t-xs)' }}>{sol.detail}</p>}
             </div>

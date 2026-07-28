@@ -25,7 +25,7 @@ export default function SelectionBar({
       ) : null}
       {onPaste ? (
         <Button size="sm" variant="ghost" disabled={!clipCount || busy} onClick={onPaste} title="Paste (⌘V)">
-          <Icon name="plus" size={13} />Paste{clipCount ? ` ${clipCount}` : ''}
+          <Icon name="copy" size={13} />Paste{clipCount ? ` ${clipCount}` : ''}
         </Button>
       ) : null}
       {extra}

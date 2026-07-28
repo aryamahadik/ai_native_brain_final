@@ -61,7 +61,7 @@ const dueOf = (t) => fmtDate(t.due || (t.sched && t.sched.ends_at) || t.done_day
 const PRI_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
 
 // column header icon per universal phase (mirrors the My Tasks / Initiatives kanban icon chips).
-const PHASE_ICON = { todo: 'clock', progress: 'spark', review: 'search', done: 'check' };
+const PHASE_ICON = { todo: 'clock', progress: 'bolt', review: 'search', done: 'check' };
 
 /* `scopeOf`/`boardKey` make the board's SCOPE injectable so a cross-initiative board (My tasks) can
    reuse this component verbatim. Act passes neither, and the defaults reproduce its own rule exactly

@@ -139,7 +139,7 @@ function NotionPage({ iid, file, onDelete }) {
       </header>
       {(ap.updated || fr.summary) && (
         <div className="ai-statement row gap2" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
-          <Icon name={ap.updated ? 'arrowUp' : 'spark'} size={14} />
+          <Icon name={ap.updated ? 'arrowUp' : 'ai'} size={14} />
           <div>
             <b>{ap.updated ? 'This file updated the initiative' : (fr.relevant ? 'Relevant to this initiative' : 'Filed for reference')}</b>
             {(ap.summary || fr.summary) && <p style={{ fontSize: 'var(--t-sm)' }}>{ap.summary || fr.summary}</p>}
@@ -192,7 +192,7 @@ function UpdateNotice({ applied, fileName, onDismiss }) {
   if (!applied) return null;
   return (
     <div className="ai-statement row gap2" role="status" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
-      <Icon name={applied.updated ? 'arrowUp' : 'spark'} size={16} />
+      <Icon name={applied.updated ? 'arrowUp' : 'ai'} size={16} />
       <div style={{ flex: 1 }}>
         <b>{applied.updated ? `"${fileName}" updated this initiative` : `"${fileName}" added — no change needed`}</b>
         {applied.summary && <p style={{ fontSize: 'var(--t-sm)' }}>{applied.summary}</p>}
