@@ -112,7 +112,7 @@ function PersonAvatar({ person, size = 32 }) {
 function SystemAvatar({ size = 32 }) {
   return (
     <span className="nmedal nmedal--neutral nmedal--xs" style={{ width: size, height: size }}>
-      <Icon name="spark" size={Math.round(size * 0.55)} />
+      <Icon name="ai" size={Math.round(size * 0.55)} />
     </span>
   );
 }
@@ -558,7 +558,7 @@ function AnnouncementHero({ n }) {
     <div className={`card card--pad nhero nhero--ann nhero--${tone}`}>
       <div className="row between" style={{ marginBottom: 8, alignItems: 'center' }}>
         <span className="row gap1" style={{ alignItems: 'center' }}>
-          <span className="nann__mark" aria-hidden="true"><Icon name="spark" size={13} /></span>
+          <span className="nann__mark" aria-hidden="true"><Icon name="ai" size={13} /></span>
           <span className="eyebrow">FROM VERNAIS</span>
         </span>
         <span className={`nann__badge nann__badge--${tone}`}>{badge}</span>

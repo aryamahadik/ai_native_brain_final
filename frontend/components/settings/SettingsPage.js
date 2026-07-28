@@ -17,7 +17,8 @@ import { WorkspaceLogo, isPhotoLogo } from '@/lib/workspaceLogos';
 import '@/components/settings/settings.css';
 import { confirmDialog } from '@/lib/notify';
 import { NOTIF_SETTINGS, getNotifPrefs, setNotifPref, desktopPermission, requestDesktopPermission } from '@/lib/notifications';
-import { PRESENCE_OPTIONS } from '@/lib/presence';
+import { PRESENCE_OPTIONS, getPresence, setPresence, onPresence } from '@/lib/presence';
+import { getRailFixed, setRailFixed } from '@/lib/railPrefs';
 import { ACCENT_COLORS, DEFAULT_ACCENT, applyAccent, getStoredAccent } from '@/components/settings/accent';
 import {
   Button, IconButton, Chip, SegmentedControl, Switch, Select, Modal,
@@ -678,7 +679,7 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             <span style={ART_BOX} className="set-photo__avatar">
               <Avatar id={avOpen ? avStaged : user.avatar} seed={user.email || user.name} size={48} rounded={false} />
             </span>
-            <Button variant="ghost" icon="spark" aria-expanded={avOpen}
+            <Button variant="ghost" icon="smile" aria-expanded={avOpen}
               onClick={() => { setAvStaged(user.avatar || ''); setAvOpen((o) => !o); }}>
               {avOpen ? 'Close' : 'Change avatar'}
             </Button>
@@ -695,11 +696,18 @@ function ProfilePane({ user, activeWorkspace, applyPayload, notify, onLogout }) 
             />
           </div>
           {avOpen && (
-            <div style={{ marginTop: 14 }}>
-              <IdentityGrid kind="avatar" value={avStaged} seed={user.email || user.name}
-                onSelect={setAvStaged} tile={56} />
+            /* The grid is 100 tiles. Rendered at full height it pushed "Save avatar" far below the
+               fold — you picked a face and then had to hunt for the button. The grid now SCROLLS
+               inside a fixed-height well and the action bar is pinned under it, so the choice and
+               the confirmation are always on screen together. */
+            <div className="set-avpick">
+              <div className="set-avpick__scroll">
+                <IdentityGrid kind="avatar" value={avStaged} seed={user.email || user.name}
+                  onSelect={setAvStaged} tile={56} />
+              </div>
               {avDirty && (
-                <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                <div className="set-avpick__bar">
+                  <span className="faint" style={{ fontSize: 'var(--t-xs)' }}>Avatar selected</span>
                   <Button variant="accent" disabled={avBusy} onClick={saveAvatar}>
                     {avBusy ? 'Saving…' : 'Save avatar'}
                   </Button>
@@ -1031,25 +1039,56 @@ function NotificationsPane({ notify }) {
         ))}
       </Section>
 
-      <Section title="Your status controls notifications">
-        <p className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 10 }}>
-          Set your status from your profile avatar in the sidebar. It overrides everything above:
-        </p>
-        {PRESENCE_OPTIONS.map((s) => (
-          <Row key={s.id} label={(
-            <span className="row gap2" style={{ alignItems: 'center' }}>
-              <span style={{ fontSize: 15, lineHeight: 1 }}>{s.emoji}</span>
-              {s.label}
-            </span>
-          )} help={s.desc}>
-            <span className="faint set-note">{POLICY_LABEL[s.notify]}</span>
-          </Row>
-        ))}
-      </Section>
+      <StatusSection />
     </Pane>
   );
 }
 const POLICY_LABEL = { all: 'All alerts', mentions: 'Mentions & DMs', urgent: 'Urgent only', none: 'Muted' };
+
+/* YOUR STATUS — settable here, not just described.
+   This listed the five statuses and told the user to go and set them somewhere else, which is a
+   strange thing for a settings page to do: it is the one screen whose whole job is changing
+   settings, and status is the control that OVERRIDES every switch above it. Each row is now a
+   radio that writes through `setPresence`, the same store the sidebar avatar menu uses — so the
+   two surfaces cannot disagree, and `onPresence` keeps this in sync when it is changed there. */
+function StatusSection() {
+  const [current, setCurrent] = useState('online');
+  useEffect(() => {
+    setCurrent(getPresence());
+    return onPresence((id) => setCurrent(id));
+  }, []);
+  return (
+    <Section title="Your status">
+      <p className="faint" style={{ fontSize: 'var(--t-xs)', marginBottom: 10 }}>
+        Your status overrides every switch above. It is the same status as the one on your avatar
+        in the sidebar.
+      </p>
+      <div className="set-status" role="radiogroup" aria-label="Your status">
+        {PRESENCE_OPTIONS.map((s) => {
+          const on = current === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              className={'set-status__opt' + (on ? ' set-status__opt--on' : '')}
+              onClick={() => { setPresence(s.id); setCurrent(s.id); }}
+            >
+              <span className="set-status__dot" style={{ background: s.color }} aria-hidden="true" />
+              <span className="set-status__body">
+                <span className="set-status__t">{s.label}</span>
+                <span className="set-status__d">{s.desc}</span>
+              </span>
+              <span className="set-status__policy">{POLICY_LABEL[s.notify]}</span>
+              {on && <Icon name="check" size={15} />}
+            </button>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
 
 /* ── Workspace general ───────────────────────────────────────────────────────── */
 function WorkspacePane({ session, applyPayload, notify, onSwitchWorkspace, onAddWorkspace, onDeleteWorkspace, onLeaveWorkspace }) {
@@ -1537,6 +1576,16 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
 }
 
 /* ── Appearance ────────────────────────────────────────────────────────────── */
+/* The two palettes, as LITERAL hex — a preview must paint the theme you are not currently in, so
+   it cannot use tokens (those always resolve to the ACTIVE theme). Values mirror tokens.css:
+   `:root` for light and the dark block for dark. If the palette is retuned, retune these. */
+const THEME_PREVIEWS = [
+  { id: 'light', label: 'Light', bg: '#ffffff', rail: '#f7f6f5', card: '#ffffff',
+    frame: '#e7e3de', line: '#d8d3cc', accent: '#ff6300' },
+  { id: 'dark', label: 'Dark', bg: '#100f0e', rail: '#1a1815', card: '#1c1a17',
+    frame: '#322e29', line: '#3d3833', accent: '#ff6300' },
+];
+
 function AppearancePane({ theme, setTheme, notify }) {
   const [collapsedDefault, setCollapsedDefault] = useState(false);
   useEffect(() => { try { setCollapsedDefault(localStorage.getItem('masterCollapsed') === '1'); } catch { /* ignore */ } }, []);
@@ -1544,6 +1593,16 @@ function AppearancePane({ theme, setTheme, notify }) {
     setCollapsedDefault(v);
     try { localStorage.setItem('masterCollapsed', v ? '1' : '0'); } catch { /* ignore */ }
     notify('Preference saved — applies on next reload.');
+  };
+
+  // Rail width lock. Unlike the collapse pref this applies IMMEDIATELY — the pref module
+  // broadcasts and MasterPanel re-reads, so the handle goes inert as soon as the switch flips.
+  const [railLocked, setRailLocked] = useState(false);
+  useEffect(() => { setRailLocked(getRailFixed()); }, []);
+  const lockRail = (v) => {
+    setRailLocked(v);
+    setRailFixed(v);
+    notify(v ? 'Sidebar width locked.' : 'Sidebar width unlocked — drag its edge to resize.');
   };
 
   // Accent color — frontend-only, wired to the same mechanism as theme (a CSS custom
@@ -1562,12 +1621,41 @@ function AppearancePane({ theme, setTheme, notify }) {
     <Pane>
       <PaneHeader eyebrow="Preferences" title="Appearance" />
       <Section title="Theme" desc="Switch between the warm light and dark palettes.">
-        <SegmentedControl box value={theme}
-          onChange={(v) => setTheme?.(v)}
-          options={[
-            { value: 'light', label: 'Light', icon: 'sun' },
-            { value: 'dark', label: 'Dark', icon: 'moon' },
-          ]} />
+        {/* PREVIEW CARDS, not a segmented control. A two-word toggle asks the user to remember what
+            each palette looks like; a card SHOWS it — the rail, the surface, the accent — so the
+            choice is made by looking rather than by guessing. Each preview is a handful of divs
+            painted with that palette's LITERAL hex values, deliberately not tokens: the whole point
+            is to render the palette you are NOT currently in. */}
+        <div className="set-themes" role="radiogroup" aria-label="Theme">
+          {THEME_PREVIEWS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={theme === t.id}
+              className={'set-theme' + (theme === t.id ? ' set-theme--on' : '')}
+              onClick={() => setTheme?.(t.id)}
+            >
+              <span className="set-theme__art" style={{ background: t.bg, borderColor: t.frame }} aria-hidden="true">
+                <span className="set-theme__rail" style={{ background: t.rail, borderColor: t.frame }}>
+                  <span className="set-theme__dot" style={{ background: t.accent }} />
+                  <span className="set-theme__line" style={{ background: t.line }} />
+                  <span className="set-theme__line" style={{ background: t.line, width: '58%' }} />
+                  <span className="set-theme__line" style={{ background: t.line, width: '72%' }} />
+                </span>
+                <span className="set-theme__body">
+                  <span className="set-theme__bar" style={{ background: t.line, width: '54%' }} />
+                  <span className="set-theme__card" style={{ background: t.card, borderColor: t.frame }} />
+                  <span className="set-theme__card" style={{ background: t.card, borderColor: t.frame }} />
+                </span>
+              </span>
+              <span className="set-theme__foot">
+                <span className="set-theme__name">{t.label}</span>
+                {theme === t.id && <Icon name="check" size={14} />}
+              </span>
+            </button>
+          ))}
+        </div>
       </Section>
 
       <Section title="Accent color"
@@ -1599,6 +1687,10 @@ function AppearancePane({ theme, setTheme, notify }) {
       <Section title="Layout">
         <Row label="Collapse the sidebar by default" help="Start with a compact navigation rail. Applies on the next reload.">
           <Switch checked={collapsedDefault} onChange={setCollapse} />
+        </Row>
+        <Row label="Lock the sidebar width"
+             help="Keep the navigation rail at its standard width. The drag handle is disabled while this is on.">
+          <Switch checked={railLocked} onChange={lockRail} />
         </Row>
       </Section>
     </Pane>

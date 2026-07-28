@@ -764,7 +764,17 @@ def list_messages(scope, parent_id, thread_id="", before=None, since=None,
             f"SELECT FROM lc_messages WHERE {where} ORDER BY seq DESC LIMIT {limit}", params, target)
         rows = list(reversed(rows))
     reactions = _reactions_for([r.get("id") for r in rows], target)
-    return [_shape_message(r, reactions) for r in rows]
+    msgs = [_shape_message(r, reactions) for r in rows]
+    # LIVE AVATARS. `author_avatar` is snapshotted into the message at send time, so scrolling back
+    # through history showed whatever avatar each person had on the day they typed. The frontend
+    # already prefers the live roster where it has one (MessageItem), but the roster only covers
+    # CURRENT members and not every surface — resolving here fixes the payload itself, once.
+    try:
+        from auth import avatars as _av
+        _av.refresh_flat(msgs, "author_id", "author_avatar")
+    except Exception as _e:                                           # noqa: BLE001
+        print("[livechat] avatar refresh skipped:", _e)
+    return msgs
 
 
 def get_message(mid, target=None):

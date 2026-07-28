@@ -1184,7 +1184,7 @@ export default function DecideView({ iid, initiative, onGoToAct, canEdit = true,
       )}
 
       {sols.length === 0 ? (
-        <EmptyState icon="spark" title="No solutions yet">
+        <EmptyState icon="ai" title="No solutions yet">
           {data.note || "This initiative didn't generate default solutions — run a deeper investigation, or mark chat/meeting signals as evidence in Validate → Correlations and proceed to Decide."}
         </EmptyState>
       ) : (

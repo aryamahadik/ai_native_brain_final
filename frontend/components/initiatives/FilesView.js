@@ -105,7 +105,7 @@ function FreshBadge({ freshness, applied, compact }) {
     return <Chip mono accent><Icon name="arrowUp" size={11} /> Updated initiative</Chip>;
   }
   if (freshness?.relevant === false) return <Chip mono>Not relevant</Chip>;
-  if (freshness?.fresh) return <Chip mono accent><Icon name="spark" size={11} /> Fresh evidence</Chip>;
+  if (freshness?.fresh) return <Chip mono accent><Icon name="ai" size={11} /> Fresh evidence</Chip>;
   if (freshness?.relevant) return <Chip mono>Relevant</Chip>;
   return compact ? null : <Chip mono>Filed</Chip>;
 }

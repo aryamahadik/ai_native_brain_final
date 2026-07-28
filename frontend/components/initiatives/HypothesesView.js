@@ -1567,7 +1567,7 @@ function HypList({ hyps, onOpen, search = "" }) {
         )}
       </div>
       {hyps.length === 0 ? (
-        <EmptyState icon="spark" title="No hypotheses yet">
+        <EmptyState icon="ai" title="No hypotheses yet">
           Run a &quot;why&quot; investigation in chat and generate this initiative from the results
           to populate hypotheses.
         </EmptyState>

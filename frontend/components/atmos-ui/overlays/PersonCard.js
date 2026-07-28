@@ -72,7 +72,7 @@ function PersonCardPopover({ anchor, anchorRect, member, close, zoom = 1, toast 
           ))}
         </div>
         <div className="pcard__foot">
-          <Button size="sm" variant="accent" icon="spark" className="grow" onClick={() => { close && close(); toast && toast('Message ' + (m.name || '').split(' ')[0], { kind: 'accent' }); }}>Message</Button>
+          <Button size="sm" variant="accent" icon="ai" className="grow" onClick={() => { close && close(); toast && toast('Message ' + (m.name || '').split(' ')[0], { kind: 'accent' }); }}>Message</Button>
           <IconButton size="sm" variant="ghost" icon="mail" title="Copy email" onClick={() => { try { navigator.clipboard.writeText(email); } catch {} close && close(); toast && toast('Email copied', { kind: 'success' }); }} />
         </div>
       </div>

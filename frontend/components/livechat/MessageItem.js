@@ -327,7 +327,7 @@ function SignalTags({ tags }) {
       <button type="button" className={`lc-sigfold__btn${open ? ' is-open' : ''}`}
         aria-expanded={open} onClick={() => setOpen((o) => !o)}
         title={open ? 'Hide attached signals' : 'Show attached signals'}>
-        <Icon name="spark" size={12} />
+        <Icon name="ai" size={12} />
         <span>{list.length} signal{list.length === 1 ? '' : 's'}</span>
         <Icon name="chevron" size={11} />
       </button>

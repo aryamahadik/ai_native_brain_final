@@ -7,7 +7,13 @@ import React from 'react';
 
 export const ATMOS_ICONS = {
   /* nav */
-  spark: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6"/><path d="M12 9a3 3 0 0 0 3 3 3 3 0 0 0-3 3 3 3 0 0 0-3-3 3 3 0 0 0 3-3z"/>',
+  /* `spark` WAS four line segments in a cross (M12 3v6 M12 15v6 M3 12h6 M15 12h6) with a small
+     diamond between them. At button size the diamond disappears and what is left is a PLUS — which
+     is why "Fill with AI" and every other AI affordance rendered with a + next to it. Every call
+     site has been moved to `ai`; this is kept as an ALIAS of that same sparkle so a reference this
+     sweep missed, or one built from a dynamic string, still renders an AI mark rather than
+     re-introducing the plus. Do not restore the cross. */
+  spark: '<path d="M12 3c.55 5 3.45 7.9 9 9-5.55 1.1-8.45 4-9 9-.55-5-3.45-7.9-9-9 5.55-1.1 8.45-4 9-9z"/><path d="M19 3.2c.14 1.25.66 1.78 1.9 1.95-1.24.17-1.76.7-1.9 1.95-.14-1.25-.66-1.78-1.9-1.95 1.24-.17 1.76-.7 1.9-1.95z"/>',
   // AI mark — the universal 4-point "sparkle" (concave star, reads as AI, NOT a plus) with a small companion star
   ai: '<path d="M12 3c.55 5 3.45 7.9 9 9-5.55 1.1-8.45 4-9 9-.55-5-3.45-7.9-9-9 5.55-1.1 8.45-4 9-9z"/><path d="M19 3.2c.14 1.25.66 1.78 1.9 1.95-1.24.17-1.76.7-1.9 1.95-.14-1.25-.66-1.78-1.9-1.95 1.24-.17 1.76-.7 1.9-1.95z"/>',
   home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',

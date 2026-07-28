@@ -207,7 +207,7 @@ export default function InitiativeNavPreview() {
                     <span className="iv-idps-mi"><span className="iv-idps-ml">When</span> Starting with the v2.2.1v release on May 16, 2026</span>
                     <span className="iv-idps-mi"><span className="iv-idps-ml">Impact</span> Checkout abandonment, reducing successful checkouts and revenue</span>
                   </div>
-                  <div className="iv-idps-foot"><Icon name="spark" size={11} /> Synthesized from <b>96</b> signals across <b>12</b> sources</div>
+                  <div className="iv-idps-foot"><Icon name="ai" size={11} /> Synthesized from <b>96</b> signals across <b>12</b> sources</div>
                 </section>
                 <div style={{ height: 14 }} />
                 <div className="detail-hero iv-hero">

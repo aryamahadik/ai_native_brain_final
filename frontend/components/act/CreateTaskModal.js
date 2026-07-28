@@ -362,7 +362,7 @@ export default function CreateTaskModal({
         {/* Overview · AI — a Generate button drafts a grounded overview from the title/type. */}
         <div className="ntm-f">
           <span className="ntm-k row between">Overview · AI
-            <button type="button" className="ntm-ai" onClick={genOverview}><Icon name="spark" size={12} />Generate</button>
+            <button type="button" className="ntm-ai" onClick={genOverview}><Icon name="ai" size={12} />Generate</button>
           </span>
           <textarea
             className="input ntm-ta"

@@ -137,9 +137,17 @@ def set_name(uid, name):
 
 
 def set_avatar(uid, avatar):
-    """Set the user's cartoon-avatar id (a short string like 'a42'). Schemaless column."""
+    """Set the user's cartoon-avatar id (a short string like 'a42'). Schemaless column.
+
+    THE canonical write — every surface resolves against this at read time (auth/avatars.py), so
+    the cache is dropped here or the change would take up to TTL_SEC to appear."""
     db.ac("UPDATE users SET avatar=:av, updated_at=:ts WHERE id=:id",
           {"av": avatar, "ts": now_iso(), "id": uid})
+    try:
+        from . import avatars as _av
+        _av.invalidate(uid)
+    except Exception:                                                 # noqa: BLE001
+        pass
 
 
 def set_title(uid, title):

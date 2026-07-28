@@ -278,19 +278,41 @@ async function isAuthed(req: Request): Promise<boolean> {
 /* ── message helpers ─────────────────────────────────────────────────────────── */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Typewriter-stream a finished string as text-delta chunks paced over a few SECONDS so
-// the part stays `status:"running"` across many render frames and assistant-ui's
-// useSmooth engages (a fast burst lands as one tick → the part is seen `complete` → it
-// POPS with no writing animation). Adaptive: chunk size scales with length to hit a
-// steady ~5s total regardless of answer size. `writer` is the UIMessage stream writer.
+/* Typewriter-stream a finished string so the answer WRITES instead of popping in. The part has to
+   stay `status:"running"` across many frames or assistant-ui sees it complete on arrival and skips
+   the animation entirely.
+
+   CADENCE IS THE WHOLE PROBLEM. This used to emit 340 chunks at 14ms. 14ms is SHORTER than a
+   display frame (16.7ms), so chunks did not map onto frames: a frame would land one chunk, then
+   two, then one — visibly uneven — and every single chunk re-renders the message, which re-parses
+   the ENTIRE markdown string and re-runs syntax highlighting. On a multi-thousand-character
+   investigation answer that is ~340 full re-parses in five seconds, which is what read as
+   flickering and stuttering the page.
+
+   So: fewer, larger, frame-aligned chunks. ~24 chunks/second (one per ~2.5 frames) keeps the
+   writing unmistakably animated while cutting re-renders by ~2.7x, and each chunk now lands on
+   its own frame instead of racing the compositor. Total duration is unchanged.
+
+   Chunks also break on WORD boundaries — a chunk that split mid-word made the last word visibly
+   mutate as it completed, which is its own kind of flicker. */
+const TYPE_INTERVAL_MS = 42;     // ~24 writes/sec — comfortably longer than one 16.7ms frame
+const TYPE_TARGET_MS = 4800;     // total typing time, independent of answer length
 /* eslint-disable @typescript-eslint/no-explicit-any */
 async function typeOut(writer: { write: (chunk: any) => void }, id: string, text: string) {
   writer.write({ type: "text-start", id });
-  const TICKS = 340; // ~340 frames × ~14ms ≈ 4.8s of typing for any length
-  const step = Math.max(3, Math.ceil(text.length / TICKS));
-  for (let i = 0; i < text.length; i += step) {
-    writer.write({ type: "text-delta", id, delta: text.slice(i, i + step) });
-    await sleep(14);
+  const ticks = Math.max(1, Math.round(TYPE_TARGET_MS / TYPE_INTERVAL_MS));
+  const step = Math.max(4, Math.ceil(text.length / ticks));
+  let i = 0;
+  while (i < text.length) {
+    let end = Math.min(text.length, i + step);
+    if (end < text.length) {
+      // extend to the next word boundary (bounded, so one long token can't swallow a whole chunk)
+      const limit = Math.min(text.length, end + 24);
+      while (end < limit && !/\s/.test(text[end])) end += 1;
+    }
+    writer.write({ type: "text-delta", id, delta: text.slice(i, end) });
+    i = end;
+    if (i < text.length) await sleep(TYPE_INTERVAL_MS);
   }
   writer.write({ type: "text-end", id });
 }

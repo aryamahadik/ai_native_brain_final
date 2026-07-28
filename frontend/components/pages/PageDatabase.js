@@ -891,7 +891,7 @@ export default function PageDatabase({ block, onChange, locked = false }) {
             {tool === 'props' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><PropsMenu props={props} hidden={hidden} onToggle={(id) => { const cur = props.find((x) => x.id === id); if (!cur) return; if (!cur.hidden && visibleProps.length <= 1) return; patchProp(id, { hidden: !cur.hidden }); }} /></Floating> : null}
           </div>
           <div style={{ position: 'relative' }}>
-            <Button size="sm" variant="ghost" icon="spark" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
+            <Button size="sm" variant="ghost" icon="ai" onClick={(e) => { setToolAnchor(e.currentTarget); setTool(tool === 'gen' ? null : 'gen'); }}>Fill with AI</Button>
             {tool === 'gen' ? <Floating anchorEl={toolAnchor} onClose={() => setTool(null)}><GenAiMenu hasData={rows.length > 0} onRun={runGenerate} onClose={() => setTool(null)} anchorEl={toolAnchor} /></Floating> : null}
           </div>
           <Button size="sm" variant="ghost" icon="plus" onClick={() => addRow()}>New</Button>
@@ -987,7 +987,7 @@ function GenAiMenu({ hasData = false, onRun, onClose, anchorEl }) {
   return (
     <div ref={cardRef} style={{ width: 352, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="row gap1" style={{ alignItems: 'center' }}>
-        <Icon name="spark" size={13} />
+        <Icon name="ai" size={13} />
         <span className="strong" style={{ fontSize: 'var(--t-sm)' }}>{title}</span>
       </div>
       {/* `.pg-ai-ta` (pages.css) undoes `.input`'s 32px control height — a rows={3} textarea was
@@ -1003,7 +1003,7 @@ function GenAiMenu({ hasData = false, onRun, onClose, anchorEl }) {
           (Both states of this line went — it is one element; the user only ever sees one of them.) */}
       <div className="row gap2" style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button size="sm" variant="accent" className="pg-ai-cta" icon="spark" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>
+        <Button size="sm" variant="accent" className="pg-ai-cta" icon="ai" disabled={!canRun} onClick={submit}>{hasData ? 'Update' : 'Generate'}</Button>
       </div>
     </div>
   );

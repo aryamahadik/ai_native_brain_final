@@ -396,7 +396,7 @@ export default function Composer({
             title="Attach this message to an initiative as a signal"
             aria-haspopup="listbox" aria-expanded={tagModal} aria-label="Capture as signal"
             disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
-            <Icon name="spark" size={16} />
+            <Icon name="ai" size={16} />
           </button>
           <button className="lc-csend" title="Send message (Enter)" aria-label="Send message"
             onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}>
@@ -436,7 +436,7 @@ export default function Composer({
                 gave no account of itself — you had to already know that "capture as signal" means
                 "file this message against an initiative for the AI to reason over". */}
             <div className="lc-sig__head">
-              <span className="lc-sig__head-ic"><Icon name="spark" size={14} /></span>
+              <span className="lc-sig__head-ic"><Icon name="ai" size={14} /></span>
               <span className="lc-sig__head-tx">
                 <b>Capture as signal</b>
                 <span>File this message against an initiative</span>

@@ -2507,6 +2507,13 @@ def register(app):
                                           "label": r.get("target_label") or ""}})
         except Exception:
             events = []
+        # Same live-avatar resolve as activity/store.recent — this is a SECOND, independent reader
+        # of the same rows, so it needs it too or the task activity log keeps showing stale faces.
+        try:
+            from auth import avatars as _av
+            _av.refresh_people(events, keys=("actor",))
+        except Exception:                                             # noqa: BLE001
+            pass
         return {"ok": True, "events": events}
 
     # ── workflow list for the initiative ──────────────────────────────────────────

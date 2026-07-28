@@ -69,3 +69,71 @@
 }
 .set-up__size{ font:400 var(--t-2xs)/1.3 var(--mono); color:var(--text-3); }
 .set-up__actions{ margin-left:auto; display:flex; align-items:center; gap:var(--s2); }
+
+/* ── Your status (Notifications pane) ─────────────────────────────────────────
+   Settable rows, not a legend. Each is a radio; the active one is accent-framed. */
+.set-status { display: flex; flex-direction: column; gap: 4px; }
+.set-status__opt {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 9px 11px; border: 1px solid var(--hairline); border-radius: var(--r);
+  background: transparent; cursor: pointer; color: inherit;
+  transition: background var(--d1), border-color var(--d1);
+}
+.set-status__opt:hover { background: var(--hover); border-color: var(--frame); }
+.set-status__opt--on { border-color: var(--accent-line); background: var(--accent-weak); }
+.set-status__opt--on .set-status__t { color: var(--text-strong); font-weight: 600; }
+.set-status__opt > svg { flex: none; color: var(--accent); margin-left: 2px; }
+.set-status__dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.set-status__body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.set-status__t { font-size: var(--t-sm); color: var(--text); }
+.set-status__d { font-size: var(--t-xs); color: var(--text-3); }
+.set-status__policy {
+  flex: none; font-family: var(--mono); font-size: var(--t-2xs); color: var(--text-3);
+  border: 1px solid var(--hairline); border-radius: 5px; padding: 2px 6px; white-space: nowrap;
+}
+
+/* ── Theme preview cards (Appearance) ─────────────────────────────────────────
+   A miniature of the app painted in each palette's literal colours, so the choice is made by
+   looking. The inner marks are inline-styled from THEME_PREVIEWS — the card must render the
+   palette you are NOT in, which rules out tokens. */
+.set-themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 420px; }
+.set-theme {
+  display: flex; flex-direction: column; gap: 8px; padding: 0; background: transparent;
+  border: 0; cursor: pointer; text-align: left; color: inherit;
+}
+.set-theme__art {
+  display: flex; gap: 5px; height: 88px; padding: 6px; overflow: hidden;
+  border: 1px solid; border-radius: var(--r); box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.06));
+  transition: box-shadow var(--d1), transform var(--d1);
+}
+.set-theme:hover .set-theme__art { transform: translateY(-1px); }
+.set-theme--on .set-theme__art { outline: 2px solid var(--accent); outline-offset: 2px; }
+.set-theme__rail {
+  width: 34%; border-radius: 5px; border: 1px solid; padding: 6px 5px;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.set-theme__dot { width: 10px; height: 10px; border-radius: 3px; flex: none; margin-bottom: 2px; }
+.set-theme__line { height: 4px; border-radius: 2px; width: 82%; }
+.set-theme__body { flex: 1; display: flex; flex-direction: column; gap: 5px; padding: 6px 4px 0 2px; }
+.set-theme__bar { height: 5px; border-radius: 3px; }
+.set-theme__card { flex: 1; border-radius: 5px; border: 1px solid; }
+.set-theme__foot { display: flex; align-items: center; gap: 6px; }
+.set-theme__foot svg { color: var(--accent); }
+.set-theme__name { font-size: var(--t-sm); font-weight: 550; color: var(--text); }
+.set-theme--on .set-theme__name { color: var(--text-strong); font-weight: 600; }
+
+/* ── Avatar picker well ───────────────────────────────────────────────────────
+   100 tiles is taller than the viewport, which buried the Save button under the fold. Scroll the
+   GRID, pin the action bar: choice and confirmation stay on screen together. */
+.set-avpick {
+  margin-top: 14px; border: 1px solid var(--hairline); border-radius: var(--r);
+  background: var(--fill); overflow: hidden;
+}
+.set-avpick__scroll {
+  max-height: 320px; overflow-y: auto; overscroll-behavior: contain; padding: 12px;
+}
+.set-avpick__bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-top: 1px solid var(--hairline); background: var(--bg-elev);
+  position: sticky; bottom: 0;
+}

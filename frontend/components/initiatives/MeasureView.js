@@ -23,7 +23,7 @@ import {
   setMeasureInterval, MEASURE_INTERVALS,
 } from '@/lib/initiativesApi';
 import { toast, confirmDialog } from '@/lib/notify';
-import { Button, Chip, EmptyState, Icon } from '@/components/atmos-ui';
+import { Button, Chip, EmptyState, Icon, Select } from '@/components/atmos-ui';
 import { DataLink, hasDataFilter } from './dataLink';
 
 const xs = { fontSize: 'var(--t-xs)' };
@@ -468,21 +468,24 @@ export default function MeasureView({ iid, data, onInitiativeUpdated, can = () =
                   old world. The select is deliberately plain and quiet; it is a setting, not an
                   action, and should not compete with "Take a reading". */}
               {monitoring && (
-                <label className="row gap1" style={{ alignItems: 'center' }}
+                /* atmos-ui Select, NOT a native <select>. A native one renders its list with OS
+                   chrome — it ignores the app's theme entirely, and inside the shell's
+                   `.app{zoom}` its popup lands in the wrong place. The project bans it for
+                   exactly this reason (see atmos-ui/primitives/Select.js); this was the one
+                   place still using one. */
+                <span className="row gap1" style={{ alignItems: 'center' }}
                   title="How often the locked metrics are automatically re-read">
-                  <Icon name="clock" size={13} />
-                  <select
+                  <Select
+                    sm
+                    icon="clock"
                     className="ms-cadence"
                     value={cadence}
-                    disabled={busy === 'interval'}
-                    onChange={(e) => changeCadence(e.target.value)}
+                    options={MEASURE_INTERVALS.map((o) => ({ value: o.id, label: o.label }))}
+                    onChange={changeCadence}
                     aria-label="Reading cadence"
-                  >
-                    {MEASURE_INTERVALS.map((o) => (
-                      <option key={o.id} value={o.id}>{o.label}</option>
-                    ))}
-                  </select>
-                </label>
+                    disabled={busy === 'interval'}
+                  />
+                </span>
               )}
               {/* The manual button stays available even on a timer — a PM who just shipped wants
                   a reading NOW, not at the next tick. */}

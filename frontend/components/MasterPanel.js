@@ -7,6 +7,7 @@ import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
 import StatusDot from '@/components/StatusDot';
 import { useResizable, ResizeHandle } from '@/lib/useResizable';
+import { getRailFixed, onRailFixed, RAIL_STANDARD_WIDTH } from '@/lib/railPrefs';
 import { createPortal } from 'react-dom';
 import ExpressionPicker from '@/components/livechat/ExpressionPicker';
 import { confirmDialog } from '@/lib/notify';
@@ -62,10 +63,14 @@ export const NAV_LABELS = Object.fromEntries(
   NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
 );
 
-// Minimum width of the workspace drop-up, in the zoom-cancelled space the menu is positioned in.
-// Sized so a workspace row fits its logo, name, CREATED/JOINED tag and full slug without
-// ellipsis at the widths these actually run to.
-const WS_MENU_MIN = 288;
+// The workspace drop-up is FLUSH WITH THE RAIL — same left edge, same width, never overhanging
+// into the content area. An earlier cut widened it to 288px to stop the slugs truncating; that
+// fixed the truncation and introduced two worse problems (it overlapped the section content, and
+// on the routes where `.subnav` outranks `.side` its overhang was unclickable). The right lever
+// was the other one the design allows: shrink what is INSIDE the row — smaller mark, smaller
+// type — until the name, the CREATED/JOINED tag and the full slug all fit the rail's width.
+// Kept only as a floor for a pathologically narrow rail, well under the real collapsed width.
+const WS_MENU_MIN = 180;
 
 export default function MasterPanel({
   activeSection,
@@ -197,15 +202,24 @@ export default function MasterPanel({
   // default (`.side` in app.css) so a fresh profile is byte-identical to before; the floor keeps
   // the longest nav label ("Integrations") on one line and the ceiling stops the rail eating the
   // content column. Inert while collapsed — that state is a fixed 64px icon rail.
+  // LOCK THE WIDTH — Settings → Appearance → Layout. When on, the rail sits at the standard width
+  // and the drag handle is inert (useResizable's own `enabled` flag hides it and ignores pointers),
+  // so the rail cannot be resized at all. Live, not on-reload: the pref module broadcasts.
+  const [railFixed, setRailFixed] = useState(false);
+  useEffect(() => {
+    setRailFixed(getRailFixed());
+    return onRailFixed(setRailFixed);
+  }, []);
   const rail = useResizable({
-    storageKey: 'master-rail', side: 'left', defaultWidth: 216, min: 180, max: 360,
-    enabled: !collapsed, label: 'Resize the navigation rail',
+    storageKey: 'master-rail', side: 'left', defaultWidth: RAIL_STANDARD_WIDTH, min: 180, max: 360,
+    enabled: !collapsed && !railFixed, label: 'Resize the navigation rail',
   });
 
   // Collapse is normally driven by an ancestor `.app[data-collapsed="1"]` selector (app3 shell); this
   // component owns its own root, so the same widths/visibility are applied inline when collapsed —
   // same visual contract, self-contained.
-  const railStyle = collapsed ? { width: 64 } : { width: rail.width };
+  const railStyle = collapsed ? { width: 64 }
+    : { width: railFixed ? RAIL_STANDARD_WIDTH : rail.width };
 
   return (
     <nav className="side" aria-label="Primary" data-collapsed={collapsed ? '1' : '0'}
@@ -277,12 +291,9 @@ export default function MasterPanel({
                 // Align the drop-UP FLUSH with the master panel — 8px inset each side, panel width, exactly
                 // like the status menu — and anchor its BOTTOM just above the switcher card. /_zoom cancels
                 // the ambient .app re-zoom so it lands pixel-true on any viewport.
-                // WIDTH IS NOT THE RAIL'S WIDTH. Pinning the drop-up to the panel looked tidy but the
-                // master rail is narrow (narrower still on the collapsed rail), so every row inside
-                // truncated — workspace slugs rendered as "y…" and even "Create or join workspace" was
-                // clipped. A floating drop-up has no reason to inherit its trigger's width: it now takes
-                // the panel width as a FLOOR, opens to at least WS_MENU_MIN, and is clamped to the
-                // viewport so it can never run off the right edge. Left stays flush with the panel.
+                // Width tracks the PANEL, so the menu sits exactly over the rail — 8px inset each
+                // side, same as the status menu. It is clamped to the viewport as a backstop and
+                // floored at WS_MENU_MIN so a very narrow rail still yields a usable menu.
                 const _vw = window.innerWidth / _zoom;
                 const _left = Math.round((a.left + 8) / _zoom);
                 const _w = Math.max(Math.round((a.width - 16) / _zoom), WS_MENU_MIN);
@@ -325,7 +336,7 @@ export default function MasterPanel({
                   ? { position: 'fixed', bottom: wsPos.bottom, left: wsPos.left, width: wsPos.width, zIndex: 'var(--z-modal)', zoom: _zoom }
                   : { position: 'absolute', bottom: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 'var(--z-modal)' }}>
               <div className="ws-menu__head">Switch workspace</div>
-              <div className="menu__list" style={{ maxHeight: 300 }}>
+              <div className="menu__list" style={{ maxHeight: 232 }}>
                 {workspaces.length === 0 && (
                   <div className="faint" style={{ padding: '10px 11px' }}>No workspaces yet.</div>
                 )}
@@ -342,8 +353,8 @@ export default function MasterPanel({
                     >
                       {/* 26, matching .ws-menu__tile — a smaller mark leaves the row's width to the
                           name + tag + slug, which is what was being squeezed out. */}
-                      <span aria-hidden="true" className="ws-menu__tile" style={{ width: 26, height: 26, flex: 'none' }}>
-                        <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={26} rounded />
+                      <span aria-hidden="true" className="ws-menu__tile" style={{ width: 22, height: 22, flex: 'none' }}>
+                        <WorkspaceLogo id={w.logo} seed={w.slug || w.name} size={22} rounded />
                       </span>
                       <span className="menu__item-t">
                         <span className="ws-menu__name">{w.name}</span>
