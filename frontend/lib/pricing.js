@@ -1,5 +1,9 @@
-/* Pricing visibility — the product half of the same switch that governs the marketing site
-   (vernais_website/src/pages/pricing/initPricing.ts).
+/* Pricing visibility for the PRODUCT.
+
+   The marketing site does the same thing a simpler way — its prices are static markup, so the
+   text there just says "Coming soon" (vernais_website/src/pages/pricing/pricing.markup.html) with
+   no flag to forget on a deploy. Here the prices come from the billing API and are rendered
+   conditionally, so a flag is the natural fit.
 
    While everything is free to try, a currency figure anywhere in the app reads as a bill the
    account owes. So every price is replaced by "Coming soon" and nothing else changes: plans,
@@ -15,5 +19,3 @@ export const PRICING_VISIBLE = _raw === '1' || _raw === 'true' || _raw === 'on' 
 
 /** What stands in for a price while pricing is hidden. */
 export const PRICE_SOON = 'Coming soon';
-
-export default PRICING_VISIBLE;

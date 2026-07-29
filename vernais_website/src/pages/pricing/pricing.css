@@ -196,7 +196,6 @@
   font-family:var(--mono);font-weight:500;font-size:clamp(26px,3vw,32px);
   letter-spacing:-1px;color:var(--mine-shaft);line-height:1;
 }
-.pricing-root .pricing-price-unit {font-family:var(--mono);font-size:11.5px;letter-spacing:0;color:var(--muted-41)}
 .pricing-root .pricing-tier-tag {
   margin-top:14px;font-family:var(--sans);font-size:13.5px;line-height:19px;
   letter-spacing:-.12px;color:var(--muted-59);
@@ -410,44 +409,16 @@
 
 /* --- Price typography: sans + tabular figures (mono spaced the commas weirdly) --- */
 .pricing-root .pricing-price { align-items: baseline; gap: 3px; flex-wrap: nowrap; margin-top: 16px; }
-.pricing-root .pricing-price-cur {
-  font-family: var(--sans); font-weight: 600; font-size: clamp(20px,2vw,26px);
-  letter-spacing: -.01em; color: var(--mine-shaft); line-height: 1;
-}
 .pricing-root .pricing-price-fig {
   font-family: var(--sans); font-weight: 600; font-size: clamp(38px,3.6vw,50px);
   letter-spacing: -.03em; line-height: 1; color: var(--mine-shaft);
   font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
-}
-.pricing-root .pricing-price-unit {
-  font-family: var(--sans); font-size: 13px; letter-spacing: -.1px; color: var(--muted-41);
-  align-self: flex-end; margin: 0 0 4px 2px;
 }
 .pricing-root .pricing-price-note {
   font-family: var(--sans); font-size: 12.5px; letter-spacing: -.1px; color: var(--muted-41);
   margin-top: 10px; min-height: 16px;
 }
 
-/* --- Billing toggle --- */
-.pricing-root .pricing-billing-toggle { display: flex; align-items: center; gap: 14px; margin: 0 0 40px; flex-wrap: wrap; }
-.pricing-root .pricing-toggle {
-  display: inline-flex; align-items: center; gap: 4px; padding: 5px;
-  border: 1px solid var(--hairline); border-radius: 160px; background: #fff;
-}
-.pricing-root .pricing-toggle-btn {
-  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 22px;
-  border: 0; border-radius: 160px; background: transparent; cursor: pointer;
-  font-family: var(--sans); font-size: 14px; font-weight: 500; letter-spacing: -.1px;
-  color: var(--muted-59); transition: background .2s var(--ease), color .2s var(--ease);
-}
-.pricing-root .pricing-toggle-btn:hover { color: var(--mine-shaft); }
-.pricing-root .pricing-toggle-btn.is-active { background: var(--mine-shaft); color: #fff; }
-.pricing-root .pricing-toggle-save {
-  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 160px;
-  background: rgba(91,155,213,.16); color: #3f7fb8; font-size: 11px; font-weight: 600; letter-spacing: 0;
-}
-.pricing-root .pricing-toggle-btn.is-active .pricing-toggle-save { background: rgba(255,255,255,.22); color: #fff; }
-.pricing-root .pricing-billing-caption { font-family: var(--sans); font-size: 13.5px; color: var(--muted-59); }
 
 /* --- Tier cards: separated, rounded (was a cramped connected-border grid) --- */
 .pricing-root .pricing-tier-grid {
@@ -475,9 +446,8 @@
 .pricing-root .pricing-tier--featured::after { display: none; }
 .pricing-root .pricing-tier--featured .pricing-tier-top { border-bottom-color: rgba(255,255,255,.24); }
 .pricing-root .pricing-tier--featured .pricing-tier-name,
-.pricing-root .pricing-tier--featured .pricing-price-cur,
-.pricing-root .pricing-tier--featured .pricing-price-fig { color: #fff; }
-.pricing-root .pricing-tier--featured .pricing-price-unit,
+.pricing-root .pricing-tier--featured .pricing-price-fig,
+.pricing-root .pricing-tier--featured .pricing-price-soon { color: #fff; }
 .pricing-root .pricing-tier--featured .pricing-price-note,
 .pricing-root .pricing-tier--featured .pricing-tier-tag { color: rgba(255,255,255,.82); }
 .pricing-root .pricing-tier--featured .pricing-tier-list li { color: rgba(255,255,255,.94); }
@@ -498,10 +468,9 @@
   border-color: transparent; color: #fff;
   box-shadow: 0 26px 60px -18px rgba(63,127,184,.5);
 }
-.pricing-root .pricing-seat-card--max .pricing-price-cur,
 .pricing-root .pricing-seat-card--max .pricing-price-fig,
+.pricing-root .pricing-seat-card--max .pricing-price-soon,
 .pricing-root .pricing-seat-card--max .pricing-h3 { color: #fff; }
-.pricing-root .pricing-seat-card--max .pricing-price-unit { color: rgba(255,255,255,.8); }
 .pricing-root .pricing-seat-card--max .pricing-seat-desc,
 .pricing-root .pricing-seat-card--max .pricing-tier-list li { color: rgba(255,255,255,.94); }
 .pricing-root .pricing-seat-card--max .pricing-seat-desc b,
@@ -563,7 +532,6 @@
   .pricing-root .pricing-tier-grid { grid-template-columns: 1fr; }
   .pricing-root .pricing-tier { padding: 26px 22px; }
   .pricing-root .pricing-tier-tag { min-height: 0; }
-  .pricing-root .pricing-billing-toggle { margin-bottom: 28px; }
 }
 
 /* ============================================================= */
@@ -731,4 +699,4 @@
   color: var(--muted-41);
   white-space: nowrap;
 }
-.pricing-root--no-price .pricing-price { min-height: 0; }
+
