@@ -237,15 +237,35 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
      large call never clips the people at the end of the strip. */
   height: calc(100%
     - var(--mtg-strip-rows, 1) * (var(--mtg-strip-h) + var(--mtg-gap, 8px)));
-  min-height: 25%;
+  /* NO FLOOR. `min-height:25%` here re-created the very overflow this calc exists to prevent: once
+     the strip wanted more than 75% the two disagreed, the sum exceeded the box, and the surplus was
+     clipped away. The stage's share is guaranteed by STRIP_MAX_SHARE in useTileLayout instead —
+     capped there, the arithmetic can never exceed 100%. */
+  min-height: 0;
   border-radius: 16px;
 }
 /* A lone participant has no filmstrip, so the stage takes the whole room. */
 .mtg-overlay .mtg-grid--speaker > .mtg-tile--focus:only-child { height: 100%; }
 /* The identity art is sized for a gallery cell; on the stage it reads as a speck. */
 .mtg-overlay .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-fallback { font-size: clamp(44px, 7vh, 96px); }
-/* The filmstrip scrolls rather than wrapping into a second row that would eat the stage. */
-.mtg-overlay .mtg-grid--speaker { overflow: hidden; }
+/* The strip SCROLLS when it needs more rows than the stage will surrender. This was
+   `overflow:hidden`, which did not "scroll" anything — it DELETED the surplus, so in a small window
+   with many people the last rows of the filmstrip simply were not there, with no scrollbar and no
+   sign anyone was missing. Vertical because the stage tile is a full-width flex line: the strip
+   wraps beneath it, so the overflow is on the block axis. `overflow-x:hidden` keeps the stage's
+   100% basis from ever producing a sideways scrollbar. */
+.mtg-overlay .mtg-grid--speaker {
+  overflow-x: hidden; overflow-y: auto;
+  scrollbar-width: thin; overscroll-behavior: contain;
+}
+
+/* "Hide self view" — hidden, NOT unmounted (removing a tile detaches its track and the [track]
+   effect never re-runs to repair it). Everything that sizes the layout counts `shownTiles`, so the
+   grid closes up instead of leaving a hole where the self-view was.
+   (0,3,0), matching the sibling `.mtg-grid > .mtg-tile` rules: at (0,2,0) it TIED with
+   `.mtg-overlay .mtg-tile{display:flex}` and lost on source order — the same cascade trap that
+   broke speaker mode. Do not lower it. */
+.mtg-overlay .mtg-grid > .mtg-tile--hidden { display: none; }
 @media (max-width: 720px) {
   .mtg-overlay .mtg-grid--speaker { --mtg-strip-w: 118px; --mtg-strip-h: 68px; }
 }
@@ -457,7 +477,13 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
    on ONE row and shed their labels, then scroll, so the bar height is constant and every control —
    including the layout picker — remains reachable at any width. */
 .mtg-overlay .mtg-ctlgroup {
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: center;
+  /* `safe center`, NOT `center`. A centred flex line that OVERFLOWS spills off BOTH ends, and
+     scrollLeft cannot go negative — so the leading overflow is unreachable forever. Measured at a
+     460px window: 65px of the Mute button sat left of the scroll origin with no way to reach it,
+     which is the opposite of what the comment above promises. `safe` falls back to start-alignment
+     the moment the line overflows, so everything stays scrollable-to. */
+  justify-content: safe center;
   flex-wrap: nowrap; gap: 2px; min-width: 0;
   overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none; -ms-overflow-style: none;
@@ -475,8 +501,14 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 }
 .mtg-overlay .mtg-control--active .mtg-control__sub { color: var(--accent); }
 .mtg-overlay .mtg-ctlactions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.mtg-overlay .mtg-ctlactions--left { margin-left: 0; margin-right: auto; min-width: 80px; }
-.mtg-overlay .mtg-ctlbar .mtg-ctlgroup { flex: 1; justify-content: center; }
+/* `min-width:80px` RESERVES space, and a participant without `can_record` renders this container
+   EMPTY (the Transcript control is `{canRecord && …}`) — so on the narrowest windows it was holding
+   80px of the scarcest real estate for nothing. `min-width:0` lets it collapse when it has no
+   children while still sitting opposite the right-hand actions when it does. */
+.mtg-overlay .mtg-ctlactions--left { margin-left: 0; margin-right: auto; min-width: 0; }
+/* `safe center` — see the .mtg-ctlgroup note above. This (0,3,0) rule outranks it, so BOTH must say
+   `safe` or the centred-overflow bug survives here. */
+.mtg-overlay .mtg-ctlbar .mtg-ctlgroup { flex: 1; justify-content: safe center; }
 .mtg-overlay .mtg-control {
   position: relative;
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -572,10 +604,24 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay--min .mtg-reactions,
 .mtg-overlay--min .mtg-banner { display: none; }
 .mtg-overlay--min .mtg-stage { padding: 0; }
-/* PiP shows the FIRST tile only — the others stay mounted (hidden) so tracks survive the restore */
-.mtg-overlay--min .mtg-grid { grid-template-columns: 1fr !important; gap: 0; }
-.mtg-overlay--min .mtg-grid > *:not(:first-child) { display: none; }
+/* PiP shows ONE tile, full-bleed. The others stay mounted (hidden) so tracks survive the restore.
+   This used to say `grid-template-columns: 1fr` — a no-op since the grid became flex — and picked
+   `:first-child`, which is DOM order. Speaker mode places the stage tile with `order`, so DOM-first
+   is a FILMSTRIP tile: minimising a speaker-view call put a thumbnail on the PiP and left the rest
+   of the window empty (the flex basis/height still sized for a strip cell).
+   So: show the FOCUSED tile, and fall back to the first only when nothing is focused (grid mode,
+   where no tile carries the class). */
+.mtg-overlay--min .mtg-grid { gap: 0; align-content: stretch; }
+.mtg-overlay--min .mtg-grid > .mtg-tile { display: none; }
+.mtg-overlay--min .mtg-grid > .mtg-tile--focus,
+.mtg-overlay--min .mtg-grid:not(:has(> .mtg-tile--focus)) > .mtg-tile:first-child {
+  display: block; order: 0;
+  flex: 0 0 100%; width: 100%; height: 100%; min-height: 0; min-width: 0;
+}
 .mtg-overlay--min .mtg-tile { border: 0; border-radius: 0; }
+/* The stage glyph is sized for a full window (clamp(44px,7vh,96px)) and overflows a ~280px PiP.
+   Matched at (0,4,0) and placed later so it wins that tie on source order. */
+.mtg-overlay--min .mtg-grid > .mtg-tile .mtg-tile-fallback { font-size: 30px; }
 
 /* ── resize handles ───────────────────────────────────────────────────────── */
 .mtg-rz { position: absolute; z-index: 6; touch-action: none; }

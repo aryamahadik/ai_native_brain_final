@@ -102,6 +102,30 @@ export function AtmosProvider({ children, density: densityProp = 1 }) {
     if (host) host.style.setProperty('--zoom', String(density));
   }, [host, density]);
 
+  /* FOLLOW NATIVE FULLSCREEN.
+     While an element is fullscreen the browser paints only that element's subtree (the top layer)
+     and hides the rest of the document. The overlay host lives on <body>, OUTSIDE any fullscreen
+     element — so every Menu, Select and Toast rendered through it became invisible: the trigger
+     depressed, the overlay mounted, and nothing appeared. (Found on the meeting window's Layout
+     picker, which fullscreens `.mtg-room`; it is not specific to that surface.)
+     Moving the host INTO the fullscreen element puts it back in the top layer. React portals hold a
+     node reference, not a position, so the mounted subtree moves with it and nothing remounts.
+     No-op until something actually goes fullscreen. */
+  useEffect(() => {
+    if (!host) return undefined;
+    const reparent = () => {
+      const target = document.fullscreenElement || document.body;
+      if (host.parentNode !== target) target.appendChild(host);
+    };
+    reparent();
+    document.addEventListener('fullscreenchange', reparent);
+    return () => {
+      document.removeEventListener('fullscreenchange', reparent);
+      // never leave the host stranded inside an element that is about to disappear
+      if (host.parentNode && host.parentNode !== document.body) document.body.appendChild(host);
+    };
+  }, [host]);
+
   const removeOverlay = useCallback((id) => {
     setOverlays((list) => list.filter((o) => o.id !== id));
   }, []);
