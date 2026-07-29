@@ -12,12 +12,15 @@
  * yet. Flip the variable back to restore; nothing is deleted and no markup is duplicated, so the
  * real figures cannot drift away from the ones the app bills on while they are hidden.
  *
- * Defaults to VISIBLE: a marketing page that silently hides its own prices because an env var was
- * forgotten is a worse failure than one that shows them.
+ * DEFAULTS TO HIDDEN while the product is free to try. I first defaulted this to visible on the
+ * reasoning that a page which hides its prices because a variable was forgotten is worse than one
+ * that shows them — but that argument only holds once prices are the intended state. They are not
+ * yet, and a default that has to be remembered on every deploy is the one that actually gets
+ * forgotten. Set VITE_PRICING_VISIBLE=1 to put the real figures back.
  */
 export function pricingVisible(): boolean {
-  const v = String(import.meta.env.VITE_PRICING_VISIBLE ?? '1').trim().toLowerCase();
-  return !(v === '0' || v === 'false' || v === 'off' || v === 'no');
+  const v = String(import.meta.env.VITE_PRICING_VISIBLE ?? '0').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'on' || v === 'yes';
 }
 
 /** Swap every price for "Coming soon" and remove the monthly/annual control. */

@@ -118,13 +118,11 @@ fi
 # ── 4. marketing site — Vite static (vernais_website/) ───────────────────────
 if needs_build '^vernais_website/' "$REPO/vernais_website/dist"; then
   say "Marketing site (vernais_website/) → npm install + vite build…"
-  # PRICES ON THE MARKETING PAGE. Export PRICING_VISIBLE=0 before running this to publish the
-  # pricing page with "Coming soon" in place of every figure (and no monthly/annual toggle) — for
-  # while the product is free to try. Set it back to 1 and redeploy to restore the real prices;
-  # nothing is deleted, so they cannot drift from what the app bills on while they are hidden.
-  # Defaults to 1: a page that silently hides its prices because a variable was forgotten is worse
-  # than one that shows them.
-  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' VITE_PRICING_VISIBLE='${PRICING_VISIBLE:-1}' npm run build )"
+  # PRICES ON THE MARKETING PAGE. HIDDEN BY DEFAULT while the product is free to try: the page
+  # publishes "Coming soon" in place of every figure, with no monthly/annual toggle. Export
+  # PRICING_VISIBLE=1 to publish the real prices again. Nothing is deleted, so the figures cannot
+  # drift from what the app bills on while they are hidden.
+  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' VITE_PRICING_VISIBLE='${PRICING_VISIBLE:-0}' npm run build )"
   ok "Marketing site rebuilt (Caddy serves vernais_website/dist — no restart needed)."
 fi
 
