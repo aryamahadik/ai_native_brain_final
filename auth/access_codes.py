@@ -155,6 +155,11 @@ def list_codes(*, limit=200, offset=0):
         "created_at": r.get("created_at"), "expires_at": r.get("expires_at"),
         "used_by_email": r.get("used_by_email"), "redeemed_at": r.get("redeemed_at"),
         "redeemed": bool(r.get("used")),
+        # WHICH KIND OF INVITE THIS IS. The serializer is an explicit allow-list — which is right,
+        # it is what keeps code_hash out — so a new column is invisible until it is named here. The
+        # admin list badges and the Trial/Official filters read this; without it every code renders
+        # as "Official" and a free-plan invite is indistinguishable from a paid one once minted.
+        "grant_plan": r.get("grant_plan") or "",
     } for r in rows[:lim]]
     return {"codes": codes, "has_more": has_more}
 

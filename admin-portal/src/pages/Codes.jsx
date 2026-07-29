@@ -27,6 +27,8 @@ const FILTERS = [
   { value: 'used', label: 'Redeemed' },
   { value: 'revoked', label: 'Revoked' },
   { value: 'expired', label: 'Expired' },
+  { value: 'trial', label: 'Trial codes' },
+  { value: 'official', label: 'Official codes' },
 ]
 
 export default function Codes({ can, toast }) {
@@ -48,9 +50,11 @@ export default function Codes({ can, toast }) {
   }
 
   const counts = useMemo(() => {
-    const c = { all: 0, active: 0, used: 0, revoked: 0, expired: 0 }
+    const c = { all: 0, active: 0, used: 0, revoked: 0, expired: 0, trial: 0, official: 0 }
     ;(list || []).forEach((row) => {
       c.all++
+      if (row.grant_plan) c.trial++
+      else c.official++
       if (isExpired(row)) c.expired++
       else c[row.status] = (c[row.status] || 0) + 1
     })
@@ -60,6 +64,10 @@ export default function Codes({ can, toast }) {
   const rows = (list || []).filter((c) => {
     if (filter === 'all') return true
     if (filter === 'expired') return isExpired(c)
+    // The two KIND filters cut across status on purpose: "show me every trial code" is the question
+    // you ask when you want to know what free plans are outstanding, redeemed or not.
+    if (filter === 'trial') return !!c.grant_plan
+    if (filter === 'official') return !c.grant_plan
     return c.status === filter && !isExpired(c)
   })
 
@@ -103,6 +111,11 @@ export default function Codes({ can, toast }) {
                     <div className="row between wrap gap8">
                       <div className="row gap8">
                         <Badge tone={expired ? 'warn' : st.tone} icon="key">{expired ? 'Expired' : st.label}</Badge>
+                        {/* Once minted the two kinds are indistinguishable, and sending the wrong
+                            one hands out a free plan (or asks a trial user to pay). Say which it is. */}
+                        {c.grant_plan
+                          ? <Badge tone="accent" icon="gift">Trial · {c.grant_plan}</Badge>
+                          : <Badge icon="creditcard">Official</Badge>}
                         {c.email ? <Badge icon="mail">{c.email}</Badge> : <Badge>Anyone</Badge>}
                       </div>
                       <div className="row gap8">
@@ -146,6 +159,22 @@ function GenerateModal({ onClose, toast, onSaved }) {
   const [days, setDays] = useState('7')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('') // the raw code, once generated
+  /* '' = an OFFICIAL code: the recipient chooses and pays for a plan.
+     A plan key = a TRIAL code: redeeming it assigns that plan, so the picker never appears. */
+  const [grant, setGrant] = useState('')
+  const [plans, setPlans] = useState([])
+
+  /* Read the REAL catalog rather than hardcoding a list — the plans are admin-editable on the Plans
+     page, so a hardcoded option would keep offering a plan that had been renamed or retired. Only
+     `selectable` plans are offered: `internal` is unlimited and exists for testing, and handing it
+     to a trial user would give them more than a paying customer. */
+  useEffect(() => {
+    let live = true
+    api.plans()
+      .then((r) => { if (live) setPlans((r.plans || []).filter((p) => p.selectable)) })
+      .catch(() => { /* the official-code path does not need the catalog */ })
+    return () => { live = false }
+  }, [])
 
   const generate = async () => {
     setBusy(true)
@@ -154,6 +183,7 @@ function GenerateModal({ onClose, toast, onSaved }) {
         label: label.trim() || undefined,
         email: email.trim() || undefined,
         ttl_days: Number(days) || 7,
+        grant_plan: grant || undefined,
       })
       setCode(r.code)
       onSaved(r)
@@ -191,7 +221,18 @@ function GenerateModal({ onClose, toast, onSaved }) {
             { value: '1', label: '1 day' }, { value: '3', label: '3 days' },
             { value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }]} /></div>
       </div>
-      <p className="muted">Bind to an email to require that exact address at verification. Leave blank to let anyone with the code through.</p>
+      <div className="field">
+        <label>Code type</label>
+        <Select value={grant} onChange={setGrant} options={[
+          { value: '', label: 'Official — they choose and pay for a plan' },
+          ...plans.map((p) => ({ value: p.key, label: `Trial — starts on ${p.name}, no plan screen` })),
+        ]} />
+      </div>
+      <p className="muted">
+        {grant
+          ? `Redeeming this puts the account straight onto ${(plans.find((p) => p.key === grant) || {}).name || grant} — they never see the plan picker. On a work-email domain, the first person to redeem one establishes that company and owns it; colleagues afterwards join as members on that plan.`
+          : 'Bind to an email to require that exact address at verification. Leave blank to let anyone with the code through.'}
+      </p>
     </Modal>
   )
 }
