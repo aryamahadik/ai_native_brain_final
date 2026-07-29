@@ -6,6 +6,7 @@ import { back as navBack } from '@/lib/navStack';
 import workspaceApi from '@/lib/workspaceApi';
 import codebaseApi from '@/lib/codebaseApi';
 import billingApi from '@/lib/billingApi';
+import { PRICING_VISIBLE, PRICE_SOON } from '@/lib/pricing';
 import PlanSelection from '@/components/billing/PlanSelection';
 import PermissionEditor from '@/components/iam/PermissionEditor';
 import '@/components/iam/permissions.css';
@@ -1484,7 +1485,10 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
     return (
       <Pane>
         <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Vernais you're using." />
-        <PlanCard badge="CURRENT PLAN" name="Vernais · Self-hosted" price="$0"
+        {/* "$0" is honest here (billing is off, nothing is owed) but it is still a currency
+            figure, so with prices hidden it says the same thing without one. NOT "Coming soon" —
+            a self-hosted deployment has no price coming. */}
+        <PlanCard badge="CURRENT PLAN" name="Vernais · Self-hosted" price={PRICING_VISIBLE ? '$0' : 'Free'}
           desc="Billing is disabled on this deployment — all features are unlimited and unmetered." />
       </Pane>
     );
@@ -1530,8 +1534,8 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
         name={bypass ? 'Internal · unlimited (test)' : (plan ? `Vernais · ${plan.name}` : 'No plan selected')}
         // No figure at all on a trial. "Free" beside a "/ trial" unit still reads as a price line,
         // and any number here reads as something owed. Just say what it is.
-        price={trial ? 'Free trial' : bypass ? 'Free' : `$${(plan?.platform_fee || 0).toLocaleString()}`}
-        cycle={trial || bypass ? '' : '/ month'}
+        price={trial ? 'Free trial' : bypass ? 'Free' : PRICING_VISIBLE ? `$${(plan?.platform_fee || 0).toLocaleString()}` : PRICE_SOON}
+        cycle={trial || bypass || !PRICING_VISIBLE ? '' : '/ month'}
         desc={bypass
           ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
           : trial
@@ -1557,9 +1561,9 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
           <Row label="Web scraping"><span className="mono set-val">{plan.scraping === 'unlimited' ? 'Unlimited' : 'Pay-as-you-go'}</span></Row>
           <Row label="Custom integrations"><span className="mono set-val">{plan.custom_integrations ? 'Included' : 'Enterprise only'}</span></Row>
           <Row label="SSO / SCIM"><span className="mono set-val">{plan.sso ? 'Included' : 'Enterprise only'}</span></Row>
-          <Row label="Signal overage"><span className="mono set-val">{plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
+          <Row label="Signal overage"><span className="mono set-val">{!PRICING_VISIBLE ? PRICE_SOON : plan.signal_overage_per_m ? `$${plan.signal_overage_per_m} / million` : 'Negotiated'}</span></Row>
           <Row label="Storage included"><span className="mono set-val">{plan.storage_included_gb == null ? 'Unlimited' : `${plan.storage_included_gb.toLocaleString()} GB`}</span></Row>
-          <Row label="Storage overage"><span className="mono set-val">{plan.storage_overage_per_gb ? `$${plan.storage_overage_per_gb} / GB` : 'No overage charge'}</span></Row>
+          <Row label="Storage overage"><span className="mono set-val">{!PRICING_VISIBLE ? PRICE_SOON : plan.storage_overage_per_gb ? `$${plan.storage_overage_per_gb} / GB` : 'No overage charge'}</span></Row>
           <Row label="Support"><span className="mono set-val">{plan.support} · SLA {plan.sla}</span></Row>
         </Section>
       )}

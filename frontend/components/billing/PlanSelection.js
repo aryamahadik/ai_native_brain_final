@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AtmosphorLogo } from '../AtmosphorLogo';
 import { Button } from '@/components/atmos-ui';
 import billingApi from '@/lib/billingApi';
+import { PRICING_VISIBLE, PRICE_SOON } from '@/lib/pricing';
 import './billing.css';
 
 // Post-login plan picker (the gate shown when an account hasn't chosen a plan). MOCK checkout — no
@@ -25,15 +26,18 @@ const PLAN_ART = {
 function planBullets(p) {
   const n = (v) => (v == null ? null : v.toLocaleString());
   const out = [];
+  // The included CAPACITY is the plan's real shape and stays visible; only the overage RATE is a
+  // price, so it is the only part the flag removes.
+  const overage = (clause) => (PRICING_VISIBLE ? clause : '');
   out.push(p.max_seats == null ? 'Unlimited seats' : `${p.max_seats === 1 ? '1 seat' : `Up to ${n(p.max_seats)} seats`}`);
   if (p.signals_per_day != null) {
-    out.push(`${n(p.signals_per_day)} signals/day${p.signal_overage_per_m ? ` · $${p.signal_overage_per_m}/M overage` : ''}`);
+    out.push(`${n(p.signals_per_day)} signals/day${p.signal_overage_per_m ? overage(` · $${p.signal_overage_per_m}/M overage`) : ''}`);
   } else {
     out.push('Signal volume set in your contract');
   }
   out.push(p.storage_included_gb == null
     ? 'Unlimited storage'
-    : `${n(p.storage_included_gb)} GB storage${p.storage_overage_per_gb ? ` · $${p.storage_overage_per_gb}/GB overage` : ' · no overage charge'}`);
+    : `${n(p.storage_included_gb)} GB storage${p.storage_overage_per_gb ? overage(` · $${p.storage_overage_per_gb}/GB overage`) : overage(' · no overage charge')}`);
   if (p.sla) out.push(`${p.sla} SLA`);
   if (p.support) out.push(p.support);
   if (p.sso) out.push('SSO / SCIM');
@@ -112,6 +116,10 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
         <div className="faint mono" style={{ textAlign: 'center', marginTop: 40, fontSize: 'var(--t-sm)' }}>Loading plans…</div>
       ) : (
         <div className="bill-plans" style={{ maxWidth: onClose ? 'none' : 1160, width: '100%', margin: '28px auto 0' }}>
+          {/* Monthly ↔ annual only ever changes which PRICE is shown, so with prices hidden it is a
+              control that visibly does nothing. Hide the whole strip (the "Save N%" chips are a
+              discount, i.e. pricing too) rather than leave a dead toggle. */}
+          {PRICING_VISIBLE && (
           <div className="bill-cycle">
             <div className="bill-cycle__seg" role="radiogroup" aria-label="Billing cycle">
               {[['monthly', 'Monthly'], ['annual', 'Annual']].map(([id, label]) => (
@@ -132,6 +140,7 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
               <span className="bill-cycle__note">Annual prepay saves {savePct}% on every tier.</span>
             )}
           </div>
+          )}
 
           <div className="vp-plans__grid">
             {plans.map((p) => {
@@ -151,16 +160,24 @@ export default function PlanSelection({ user, onSelected, onLogout, currentPlan,
 
                     <div className="vp-tier__top">
                       <span className="vp-tier__name">{p.name}</span>
-                      <div className="vp-price">
-                        <span className="vp-price__cur">$</span>
-                        <span className="vp-price__fig">{price.toLocaleString()}</span>
-                        <span className="vp-price__unit">/ mo</span>
-                      </div>
-                      <p className="vp-price__note">
-                        {annual && p.annual_fee
-                          ? <>billed ${p.annual_fee.toLocaleString()} yearly · save {savePct}%</>
-                          : 'billed monthly'}
-                      </p>
+                      {PRICING_VISIBLE ? (
+                        <>
+                          <div className="vp-price">
+                            <span className="vp-price__cur">$</span>
+                            <span className="vp-price__fig">{price.toLocaleString()}</span>
+                            <span className="vp-price__unit">/ mo</span>
+                          </div>
+                          <p className="vp-price__note">
+                            {annual && p.annual_fee
+                              ? <>billed ${p.annual_fee.toLocaleString()} yearly · save {savePct}%</>
+                              : 'billed monthly'}
+                          </p>
+                        </>
+                      ) : (
+                        <div className="vp-price">
+                          <span className="vp-price__soon">{PRICE_SOON}</span>
+                        </div>
+                      )}
                       {p.blurb && <p className="vp-tier__tag">{p.blurb}</p>}
                     </div>
 

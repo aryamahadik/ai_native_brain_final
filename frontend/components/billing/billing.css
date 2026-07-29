@@ -223,6 +223,13 @@
   color: var(--text-strong); font-variant-numeric: tabular-nums;
 }
 .vp-price__unit { font-size: 12px; color: var(--text-3); margin-left: 4px; }
+/* Stands in for the figure while pricing is hidden — deliberately NOT the 38px tabular face, which
+   is sized for numerals and would wrap on two words. Mirrors .pricing-price-soon on the site. */
+.vp-price__soon {
+  font-family: var(--mono); font-size: 15px; letter-spacing: -.01em;
+  color: var(--text-3); white-space: nowrap;
+}
+.vp-cell.is-featured .vp-price__soon { color: var(--on-accent); }
 .vp-price__note { margin: 9px 0 0; font-size: var(--t-xs); color: var(--text-3); }
 .vp-tier__tag { margin: 13px 0 0; font-size: 13.5px; line-height: 1.42; color: var(--text-2); }
 

@@ -104,7 +104,10 @@ if needs_build '^frontend/' "$REPO/frontend/.next"; then
   # removed directory means Next finds no `cache/` and every production build is a COLD build —
   # a big, avoidable regression in deploy time that the staging change would otherwise introduce.
   run "mkdir -p '$REPO/frontend/.next-build' && [ -d '$REPO/frontend/.next/cache' ] && cp -a '$REPO/frontend/.next/cache' '$REPO/frontend/.next-build/cache' || true"
-  run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' NEXT_DIST_DIR='.next-build' npm run build )"
+  # PRICING_VISIBLE governs the PRODUCT and the marketing site together (one switch, two builds) —
+  # while everything is free to try, every price reads "Coming soon". Both are compile-time, so a
+  # change only takes effect on the next build.
+  run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' NEXT_PUBLIC_PRICING_VISIBLE='${PRICING_VISIBLE:-0}' NEXT_DIST_DIR='.next-build' npm run build )"
   say "Swapping in the new build (keeping the previous build's chunks for open tabs)…"
   run "rm -rf '$REPO/frontend/.next-old'"
   run "[ -d '$REPO/frontend/.next' ] && mv '$REPO/frontend/.next' '$REPO/frontend/.next-old' || true"
