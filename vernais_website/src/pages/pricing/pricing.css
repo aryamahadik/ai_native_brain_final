@@ -718,3 +718,17 @@
 
 /* full-viewport hero: fill the screen below the 56px sticky nav */
 .pricing-root .pricing-hero { min-height: 100vh; display: flex; align-items: center; }
+
+
+/* ── PRICES OFF (VITE_PRICING_VISIBLE=0) ──────────────────────────────────────
+   "Coming soon" takes the slot the figure had, so the cards keep their rhythm and nothing below
+   shifts. It is deliberately quieter than a price was — this is an absence of information, and
+   styling it like a headline number would draw the eye to the one thing the page cannot answer. */
+.pricing-root .pricing-price-soon {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: -.01em;
+  color: var(--muted-41);
+  white-space: nowrap;
+}
+.pricing-root--no-price .pricing-price { min-height: 0; }
