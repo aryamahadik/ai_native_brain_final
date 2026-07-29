@@ -52,6 +52,20 @@ ok("G1.5 _post still raises RuntimeError on failure (ArcadeError subclasses it)"
    issubclass(__import__("brain.arcade", fromlist=["ArcadeError"]).ArcadeError, RuntimeError))
 
 
+# G1.7-8 · the workspace clone must not create-then-drop the signal_clean indexes.
+# The global atmos carries 28 of them and ArcadeDB's DROP INDEX costs ~1.2s each, so creating them
+# only to drop them again was a MEASURED 33.7s of the 35.9s provisioning cost.
+wsrc = re.sub(r'"""[\s\S]*?"""', "", read(REPO, "auth", "workspaces.py"))
+wsrc = re.sub(r"^\s*#.*$", "", wsrc, flags=re.M)
+ok("G1.7 the clone is told to skip signal_clean indexes",
+   "no_index_types" in wsrc and "signal_clean" in wsrc,
+   "_provision_blank_dbs must pass no_index_types")
+ok("G1.8 clone_schema honours no_index_types",
+   "no_index_types" in body and "if name in no_index:" in body)
+ok("G1.9 the no-index assertion still runs (cheap now, and it is the real guarantee)",
+   "_assert_no_signal_clean_index" in wsrc)
+
+
 # ── G2 · the timeline series is always long enough to draw ───────────────────────────────────
 # Re-implement the bucketing from server.py by EXECUTING the real function's source, so the gate
 # tracks the shipped code rather than a copy of it.

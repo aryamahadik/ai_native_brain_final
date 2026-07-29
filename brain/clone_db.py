@@ -66,7 +66,16 @@ def get_properties(db, type_name):
     return [(p["name"], p.get("type", "STRING")) for p in props]
 
 
-def clone_schema(source, target, only=None):
+def clone_schema(source, target, only=None, no_index_types=()):
+    """Recreate `source`'s schema in `target`, blank.
+
+    `no_index_types` names types whose indexes must NOT be reproduced. Creating an index and then
+    dropping it is not free: ArcadeDB's DROP INDEX cost ~1.2s each, so the 28 indexes the global
+    atmos carries on `signal_clean` cost a MEASURED 33.7s to create-then-drop — the dominant cost of
+    provisioning a workspace, by far. Skipping them reaches the identical end state (CLAUDE.md §0h:
+    signal_clean must carry NO index) without the round trip.
+    """
+    no_index = set(no_index_types or ())
     types = get_types(source)
     if only:
         types = [t for t in types if t[0] in set(only)]
@@ -88,6 +97,8 @@ def clone_schema(source, target, only=None):
             except Exception:
                 pass
         # indexes
+        if name in no_index:
+            continue
         for idx in get_indexes(source, name):
             cols = ", ".join(f"`{p}`" for p in idx.get("properties", []))
             uniq = "UNIQUE" if idx.get("unique") else "NOTUNIQUE"

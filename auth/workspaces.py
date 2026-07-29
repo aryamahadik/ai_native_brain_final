@@ -53,11 +53,17 @@ def _provision_blank_dbs(db_name, kg_db_name):
     """Create both DBs (if absent) and clone the global schema into them, blank (no data)."""
     db.create_database(db_name)
     db.create_database(kg_db_name)
-    clone_db.clone_schema(GLOBAL_DB, db_name)
-    clone_db.clone_schema(GLOBAL_KG_DB, kg_db_name)
-    # CLAUDE.md §0h hard rule: signal_clean must have NO index. atmos has none, so the clone is
-    # safe — assert it (defensive; a stray index would corrupt counts).
+    # CLAUDE.md §0h hard rule: signal_clean must carry NO index (a composite one returned WRONG
+    # counts). The comment here used to claim "atmos has none, so the clone is safe" — that is STALE:
+    # the global atmos now carries 28 indexes on signal_clean, so the clone dutifully created all 28
+    # and the guard below dropped them again, one DROP INDEX at a time. MEASURED at 33.7s — 94% of
+    # the entire 35.9s provisioning cost, for work whose only outcome was to undo itself.
+    # Don't create them. The end state is identical and the guard stays as a cheap assertion.
+    _NO_INDEX = ("signal_clean",)
+    clone_db.clone_schema(GLOBAL_DB, db_name, no_index_types=_NO_INDEX)
+    clone_db.clone_schema(GLOBAL_KG_DB, kg_db_name, no_index_types=_NO_INDEX)
     _assert_no_signal_clean_index(db_name)
+    _assert_no_signal_clean_index(kg_db_name)
 
 
 def _assert_no_signal_clean_index(db_name):
