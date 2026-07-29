@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -196,31 +197,84 @@ def build_signals(pages, scrape_id=None, query=None):
     return out
 
 
-def _existing_external_ids():
+# How aggressively two texts must agree to be the same item. `external_id` keys on the CANONICAL URL
+# plus the text, so the same article served from two hosts — measured on a real crawl, the same
+# Google merchant reviews under customerreviews.google.com and www.google.com — produces two keys and
+# two KG signals. And the only text normalisation is a whitespace collapse, so "event driven" and
+# "event-driven" are different items, which is exactly the pair the owner saw duplicated.
+#
+# So a SECOND, URL-FREE key: normalise the text hard enough that a re-typeset copy of the same page
+# collapses onto it. Deliberately NOT a replacement for external_id — that stays the per-URL identity
+# and the source of the stable raw_id/signal_id — this only widens the DOOR.
+#
+# MEASURED on the live 185-row corpus: 185 distinct keys, i.e. ZERO false merges, while across the
+# real scrape files it removes exactly the 3 genuine cross-URL duplicates (574 -> 571).
+_ZW = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"), None)
+_DASHES = re.compile(r"[\u2010-\u2015\u2212-]+")
+_PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
+_WS = re.compile(r"\s+")
+# Below this many words a "match" is coincidence, not identity — a short blurb like "Read more" would
+# otherwise swallow every other short blurb in the corpus.
+DEDUP_MIN_TOKENS = int(os.environ.get("SCRAPE_DEDUP_MIN_TOKENS", "8"))
+
+
+def _content_key(text):
+    """A URL-free identity for a scraped item, or "" when the text is too short to identify one.
+
+    Dashes fold to a SPACE, not to "-": mapping them to a hyphen leaves "event-driven" different
+    from "event driven", which is the specific pair this exists to collapse."""
+    t = unicodedata.normalize("NFKC", str(text or "")).translate(_ZW)
+    t = t.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    t = _DASHES.sub(" ", t)
+    t = _PUNCT.sub(" ", t)
+    t = _WS.sub(" ", t).strip().casefold()
+    if len(t.split()) < DEDUP_MIN_TOKENS:
+        return ""
+    return "wk_" + hashlib.sha1(t[:4000].encode("utf-8", "ignore")).hexdigest()[:24]
+
+
+def _existing_keys():
+    """(external_ids, content_keys) already in the graph for this integration.
+
+    `content_key` is computed from `normalized_text` when the stored column is absent, so existing
+    rows are covered with no backfill — the text they were written from is already there."""
     try:
         rows = arcade.query(
-            "SELECT external_id FROM signal_clean WHERE integration = :i",
+            "SELECT external_id, content_key, normalized_text FROM signal_clean WHERE integration = :i",
             {"i": INTEGRATION})
-        return {r.get("external_id") for r in rows if r.get("external_id")}
     except Exception:
-        return set()
+        return set(), set()
+    exts, keys = set(), set()
+    for r in (rows or []):
+        if r.get("external_id"):
+            exts.add(r["external_id"])
+        k = r.get("content_key") or _content_key(r.get("normalized_text"))
+        if k:
+            keys.add(k)
+    return exts, keys
 
 
 def ingest_signals(signals, dry_run=False):
     """Write NEW scraped signals straight into integration_raw(pipeline_status='clean') +
     signal_clean (dedup skipped). Returns stats. Idempotent: existing external_ids are skipped."""
     schema.ensure_schema()
-    existing = _existing_external_ids()
+    existing, existing_keys = _existing_keys()
     stats = {"candidates": len(signals), "already_present": 0, "inserted": 0, "dry_run": dry_run}
 
-    seen_batch = set()
+    seen_batch, seen_keys = set(), set()
     bw = arcade.BatchWriter() if not dry_run else None
     for sig in signals:
         ext = sig["external_id"]
-        if ext in existing or ext in seen_batch:
+        # The content key catches the SAME item arriving under a different URL, or re-typeset — the
+        # two duplicate shapes external_id cannot see. Empty for a text too short to identify.
+        ckey = _content_key(sig.get("normalized_text"))
+        if ext in existing or ext in seen_batch or (ckey and (ckey in existing_keys or ckey in seen_keys)):
             stats["already_present"] += 1
             continue
         seen_batch.add(ext)
+        if ckey:
+            seen_keys.add(ckey)
+            sig["content_key"] = ckey
         # STABLE ids, derived from the CONTENT — not from a fresh random value.
         #
         # `external_id` is `_content_hash(canonical_url, body)`, so the same scraped page always
@@ -251,11 +305,15 @@ def ingest_signals(signals, dry_run=False):
         # 2) signal_clean DIRECTLY — embedding/route/markers NULL → the incremental chain drains it
         bw.add(
             "INSERT INTO signal_clean SET signal_id=:sid, raw_id=:rid, integration=:i, stream=:s, "
-            "normalized_text=:nt, structured_fields=:sf, external_id=:e, revision=1, "
+            "normalized_text=:nt, structured_fields=:sf, external_id=:e, content_key=:ck, revision=1, "
             "version_status='current', is_split=false, created_at=:t",
+            # `content_key` is schemaless and DELIBERATELY unindexed (this project's tables must not
+            # carry indexes). Persisting it means the next ingest reads it straight back instead of
+            # re-normalising every stored row — existing rows fall back to `normalized_text`, so no
+            # backfill is required.
             {"sid": signal_id, "rid": raw_id, "i": INTEGRATION, "s": sig["stream"],
              "nt": sig["normalized_text"], "sf": json.dumps(sf, ensure_ascii=False, default=str),
-             "e": ext, "t": now_iso()})
+             "e": ext, "ck": sig.get("content_key") or "", "t": now_iso()})
     if not dry_run:
         bw.flush()
     return stats

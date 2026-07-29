@@ -519,12 +519,14 @@ export function InvestigationGateForm({
    so it simply picks the watch back up — and it polls by scrape_id, so two conversations watching
    two different runs never see each other's. */
 function ExternalWatch({
-  query, scrapeQuery, scrapeId, seeds,
+  query, scrapeQuery, scrapeId, seeds, onSettled,
 }: {
   query: string; scrapeQuery: string; scrapeId: string; seeds: string[];
+  onSettled?: () => void;
 }) {
   const aui = useAui();
-  const [phase, setPhase] = useState<"scraping" | "ingesting" | "launching">("scraping");
+  const [phase, setPhase] =
+    useState<"scraping" | "ingesting" | "launching" | "gaveup">("scraping");
   const alive = useRef(true);
 
   useEffect(() => {
@@ -537,6 +539,14 @@ function ExternalWatch({
       const t0 = Date.now();
       let forcedIngest = false;
       let lost = 0;
+      /* ONLY A LANDED SCRAPE MAY DISPATCH. The loop used to fall through to the dispatch from every
+         exit, including two that mean "I have no evidence the data arrived": the server losing track
+         of the scrape (idle x3, ~7.5s after mount), and the ten-minute timeout. A forgotten scrape id
+         returns idle from the fail-closed ownership check, so a stale card opened in a fresh browser
+         profile would launch a full investigation seconds after mount with nothing clicked. "I waited
+         ten minutes" and "the server can no longer attribute this" are not "the data landed", and they
+         are exactly the states where an automatic, expensive dispatch is least justified. */
+      let landed = false;
       while (Date.now() - t0 < MAX_WAIT_MS) {
         await sleep(POLL_MS);
         if (!alive.current) return;                 // left the thread — the run continues, we stop watching
@@ -553,7 +563,10 @@ function ExternalWatch({
         const kgStatus = String(kg.status || "");
         if (!status || status === "idle") {
           lost += 1;
-          if (lost >= 3) break;                     // server can no longer attribute it to us
+          if (lost >= 3) {                          // server can no longer attribute it to us
+            if (alive.current) setPhase("gaveup");  // …so say so; never investigate on a guess
+            return;
+          }
           continue;
         }
         lost = 0;
@@ -566,12 +579,25 @@ function ExternalWatch({
                         { method: "POST" });
           } catch { /* best-effort */ }
         }
-        if (terminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
+        if (terminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) {
+          landed = true;
+          break;
+        }
+      }
+      if (!landed) {                                // the while-condition expired: ten minutes, no data
+        if (alive.current) setPhase("gaveup");
+        return;
       }
       // Marked BEFORE the append, so a reload mid-dispatch cannot double-fire.
       if (!alive.current || alreadyDispatched(scrapeId)) return;
       markDispatched(scrapeId);
       setPhase("launching");
+      /* Clear the flag that makes this card re-mount its watcher. `watching` was written once at
+         scrape start and never cleared, so the committed card spawned a fresh poll on every thread
+         open, navigation and reload — forever. ORDER IS LOAD-BEARING: assistant-ui's tool-output
+         write mutates only the LAST message, and this card stops being last the instant the append
+         below lands, so committing afterwards writes to the wrong message and is silently lost. */
+      try { onSettled?.(); } catch { /* the dispatch still proceeds */ }
       try {
         aui.thread().append({
           content: [{ type: "text", text: `:command[Investigation]{name=investigation-run-ext} ${query}` }],
@@ -584,10 +610,16 @@ function ExternalWatch({
     return () => { alive.current = false; };
   }, [scrapeId, query, aui]);
 
-  const label = phase === "ingesting"
-    ? "Adding what people are saying into your knowledge graph…"
-    : phase === "launching" ? "Starting the investigation…"
-      : "Scraping the web — I'll investigate the moment it lands…";
+  /* A silent give-up used to leave "I'll investigate the moment it lands…" spinning forever, which
+     is worse than the old behaviour: it promises something that is no longer going to happen. Say
+     what actually happened instead. */
+  const gaveUp = phase === "gaveup";
+  const label = gaveUp
+    ? "Lost track of this scrape, so I did not start an investigation on a guess."
+    : phase === "ingesting"
+      ? "Adding what people are saying into your knowledge graph…"
+      : phase === "launching" ? "Starting the investigation…"
+        : "Scraping the web — I'll investigate the moment it lands…";
 
   return (
     <div className="aui-scrape-card aui-scrape-card--extdone">
@@ -598,7 +630,7 @@ function ExternalWatch({
         </span>
       </div>
       <div className="aui-inv-gate-wait">
-        <LoaderIcon className="size-3.5 animate-spin" /> {label}
+        {gaveUp ? null : <LoaderIcon className="size-3.5 animate-spin" />} {label}
       </div>
       <ScrapeSourcesRow seeds={seeds} query={scrapeQuery || query} scrapeId={scrapeId} />
     </div>
@@ -715,6 +747,8 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
           scrapeQuery={result.scrape_query || query}
           scrapeId={result.scrape_id}
           seeds={result.seeds ?? []}
+          // retire the watcher on the RESULT, so a reload does not spawn a fresh poll forever
+          onSettled={() => commit({ ...result, watching: false })}
         />
       );
     }
