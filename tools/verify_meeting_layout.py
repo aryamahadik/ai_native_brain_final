@@ -36,26 +36,48 @@ def sect(t):
 
 
 sect("L  speaker mode must actually win the cascade")
-check("L meeting.css really does set the grid at ancestor specificity",
-      ".mtg-overlay .mtg-grid {" in MEET and "display: grid" in MEET,
-      "(this is what a bare .mtg-grid--speaker lost to)")
-check("L every speaker rule is scoped to .mtg-overlay so it can win",
-      ".mtg-overlay .mtg-grid--speaker{" in CAL
-      and CAL.count(".mtg-overlay .mtg-grid--speaker") >= 4,
-      "(a bare .mtg-grid--speaker is 0,1,0 and silently does nothing)")
-check("L no UNSCOPED speaker selector is left behind",
-      not re.search(r"^\.mtg-grid--speaker", CAL, re.M),
-      "(one would look right and never apply)")
+
+# WHAT ACTUALLY DECIDES THIS. Both sheets declare the container at the SAME specificity (0,2,0):
+#     .mtg-overlay .mtg-grid          { display:grid }
+#     .mtg-overlay .mtg-grid--speaker { display:flex }
+# Equal specificity is settled by SOURCE ORDER, and MeetingRoom.js imports calendar.css and THEN
+# meeting.css. So scoping the speaker rules to `.mtg-overlay` is necessary but NOT sufficient — put
+# them in calendar.css and the later sheet still wins and speaker mode still never renders. The rule
+# that has to hold is ORDER, not file, so that is what this asserts.
+_JS_ORDER = JS.index("import './calendar.css'"), JS.index("import './meeting.css'")
+check("L meeting.css is imported AFTER calendar.css", _JS_ORDER[0] < _JS_ORDER[1],
+      "(this is what makes source order decide)")
+check("L the grid container is declared at ancestor specificity",
+      ".mtg-overlay .mtg-grid {" in MEET)
+_speak_in_meet = ".mtg-overlay .mtg-grid--speaker" in MEET
+check("L the speaker rules live in the LATER sheet", _speak_in_meet,
+      "(equal specificity + earlier sheet = silently no effect)")
+check("L …and come AFTER the grid rule inside it",
+      _speak_in_meet
+      and MEET.index(".mtg-overlay .mtg-grid {") < MEET.index(".mtg-overlay .mtg-grid--speaker"))
+check("L every speaker rule carries the .mtg-overlay ancestor",
+      not re.search(r"^\.mtg-grid--speaker", MEET, re.M)
+      and not re.search(r"^\.mtg-grid--speaker", CAL, re.M),
+      "(a bare .mtg-grid--speaker is 0,1,0 and loses outright)")
+check("L calendar.css no longer declares a competing speaker layout",
+      ".mtg-overlay .mtg-grid--speaker{" not in CAL.replace(" ", ""),
+      "(two sheets fighting over one container is the bug itself)")
+
+# The BASIS is the invariant — 100% is what forces the wrap that creates the strip row. Whether it
+# grows or shrinks is a tuning choice (0 0 is tighter than 1 1), so do not pin it.
 check("L the stage uses a 100% basis, which is what forces the filmstrip to wrap",
-      "flex:1 1 100%" in CAL.replace(" ", "").replace("flex:11100%", "flex:1 1 100%")
-      or "flex:1 1 100%" in CAL)
-check("L the filmstrip is ordered AFTER the stage", "order:2" in CAL and "order:1" in CAL)
+      re.search(r"flex:\s*\d\s+\d\s+100%", MEET) is not None)
+check("L the stage yields room for EVERY filmstrip row, not just one",
+      "--mtg-strip-rows" in MEET, "(a large call must not clip the people at the end of the strip)")
+check("L the filmstrip is ordered AFTER the stage",
+      "order: 2" in MEET and "order: 1" in MEET)
 check("L the stage leaves exactly the filmstrip's height",
-      "height:calc(100% - var(--mtg-strip-h" in CAL)
-check("L a lone participant gets the whole room", ":only-child{ height:100%; }" in CAL)
+      "--mtg-strip-h" in MEET and "calc(100%" in MEET)
+check("L a lone participant gets the whole room", ":only-child { height: 100%; }" in MEET)
 check("L the identity art is scaled up on the stage",
-      "--focus .mtg-tile-fallback{ font-size:clamp(" in CAL,
+      "--focus .mtg-tile-fallback { font-size: clamp(" in MEET,
       "(a grid-cell-sized avatar reads as a speck on a full stage)")
+
 
 sect("D  the DOM must not change between layouts")
 check("D one container, switched by a modifier class",
@@ -75,8 +97,10 @@ check("B the groups space their own buttons", ".mtg-ctlbar > *{" in CAL and "gap
 
 sect("A  the layout model itself")
 check("A three explicit modes plus auto", "'auto'" in JS and "'grid'" in JS and "'speaker'" in JS)
-check("A auto follows the room: a shared screen takes the stage",
-      "layout === 'auto' ? (firstScreen ? 'speaker' : 'grid')" in JS.replace("\n", " "))
+check("A a shared screen ALWAYS takes the stage, ahead of every other rule",
+      re.search(r"stageMode\s*=\s*firstScreen\s*\?\s*'speaker'", JS) is not None)
+check("A auto otherwise follows the room size",
+      "layout === 'auto' ?" in JS and "tiles.length > 2" in JS)
 check("A a pin overrides the mode", "pinned ? 'speaker'" in JS.replace("\n", " "))
 check("A a pin cannot outlive its tile",
       "if (pinned && !tiles.some((t) => t.id === pinned)) setPinned(null);" in JS,

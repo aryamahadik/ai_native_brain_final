@@ -610,6 +610,38 @@ def _kg_signal_meta(ids):
     return out
 
 
+def _kg_nodes_present(ids):
+    """Which of these ids exist as kg_nodes VERTICES.
+
+    `_kg_signal_meta` resolves against `signal_clean`, which proves a row is a real SIGNAL but NOT
+    that it is resident in the graph. A scraped page is inserted straight into signal_clean with its
+    routing markers NULL and becomes a vertex only once the incremental chain has drained it — and a
+    page the scope filter quarantined never will. "View records" counts kg_nodes, so a cluster that
+    counts non-resident ids promises rows the Data section cannot show: that is the 161-vs-122 gap.
+
+    Workspace-scoped and fail-closed exactly like `_kg_signal_meta`, and chunked the same way so it
+    stays safe on a table this project forbids indexing."""
+    ids = [str(i) for i in (ids or []) if i]
+    if not ids:
+        return set()
+    tgt = _active_kg_db()
+    if not tgt:
+        return set()                      # fail closed — never read the global KG cross-tenant
+    present = set()
+    for i in range(0, len(ids), 200):
+        chunk = ids[i:i + 200]
+        inlist = ", ".join("'" + str(c).replace("'", "") + "'" for c in chunk)
+        try:
+            rows = arcade.query_on(tgt, f"SELECT node_id FROM kg_nodes WHERE node_id IN [{inlist}]", None)
+        except Exception as e:                                            # noqa: BLE001
+            print("[initiatives] kg node presence check failed:", e)
+            return set(ids)               # unknown → keep every id rather than silently shrinking
+        for r in (rows or []):
+            if r.get("node_id"):
+                present.add(str(r["node_id"]))
+    return present
+
+
 def signal_meta(ids):
     """PUBLIC: {signal_id: {integration, stream, label}} from the ACTIVE workspace KG.
 
@@ -702,8 +734,11 @@ def derive_identify(result, thread_id=None):
                 m = meta.get(nid)
                 if not m:                      # not a real signal (entity/topic id, or evicted) → drop
                     continue
+                # ...and the DOMAIN, which the sibling call below already passes. Dropping it here
+                # meant a scraped signal that arrived on the AGENTIC path (the default) reached the
+                # cluster with no site, so its legend could only ever show the generic globe.
                 _add(nid, ec_label.get(nid) or m.get("label"), m.get("integration"), m.get("stream"),
-                     "", ec_time.get(nid) or "")
+                     "", ec_time.get(nid) or "", m.get("domain") or "")
     if not signals:
         # FALLBACK only when the investigation surfaced NO relevant subgraph signals (a sparse case) — then use
         # the scoped records so the Identify view isn't empty. (A healthy investigation always has survivors.)
@@ -727,10 +762,23 @@ def derive_identify(result, thread_id=None):
     if isinstance(_ext, dict):
         _ext_ids = [str(x) for x in (_ext.get("_node_ids") or []) if x]
     if _ext_ids:
-        _ext_meta = _kg_signal_meta(_ext_ids[:2000])
-        for nid in _ext_ids[:2000]:
+        _ext_ids = _ext_ids[:2000]
+        _ext_meta = _kg_signal_meta(_ext_ids)
+        # RESIDENCY, not just signal-hood. `_kg_signal_meta` proves a row is a real signal; it does
+        # NOT prove the row is in the GRAPH. A scraped page lands in signal_clean with its routing
+        # markers NULL and becomes a vertex only once the incremental chain drains it — and one the
+        # scope filter quarantined never will. "View records" counts kg_nodes, so admitting a
+        # non-resident id makes a cluster promise records the Data section cannot show: that is the
+        # "RECORDS 161" that opens on 122.
+        # Deliberately applied to the SCRAPED ids only. Every other signal here came out of the KG
+        # in the first place, so the check would be a no-op for them and a needless query — and
+        # narrowing the blast radius is the point: no other initiative path changes.
+        _ext_resident = _kg_nodes_present(_ext_ids)
+        for nid in _ext_ids:
             m = _ext_meta.get(nid)
             if not m:                          # never became a KG signal (quarantined / not drained)
+                continue
+            if nid not in _ext_resident:       # a signal, but not yet (or never) a graph record
                 continue
             _add(nid, m.get("label"), m.get("integration"), m.get("stream"), "", "", m.get("domain") or "")
     signals_total = len(signals)

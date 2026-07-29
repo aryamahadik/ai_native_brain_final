@@ -460,8 +460,15 @@ check("G11 the separate 'What people are saying online' Overview panel is GONE",
       "<ExternalSignals" not in _ipage and "import ExternalSignals" not in _ipage)
 check("G11 scraped signals join the SAME unified set the Identify clusters are built from",
       '_ext.get("_node_ids")' in store and "_kg_signal_meta(_ext_ids" in store)
+# Asserted as a PROPERTY, not an expression: the scraped ids are bounded and resolved through the
+# same metadata resolver. Pinning the exact call let a pure refactor (slice first, then resolve)
+# read as "the resolver was removed" — the second time this file has done that.
 check("G11 …resolved through the same metadata resolver (which also proves they are real signals)",
-      re.search(r"_ext_meta = _kg_signal_meta\(_ext_ids\[:2000\]\)", store) is not None)
+      "_ext_meta = _kg_signal_meta(_ext_ids" in store and "_ext_ids[:2000]" in store)
+check("G11 …and only ids that are RESIDENT in the graph are counted",
+      "_kg_nodes_present(_ext_ids)" in store and "not in _ext_resident" in store,
+      "(signal-hood is not graph residency; counting a non-resident id promises records "
+      "the Data section cannot show)")
 check("G11 …and deduped against evidence the investigation already surfaced",
       "`_add` dedupes" in store or "_add` dedupes" in store)
 

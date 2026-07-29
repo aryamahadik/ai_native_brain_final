@@ -4476,12 +4476,26 @@ def _cluster_dict(title, members):
     _reindex_clusters once the list is ordered."""
     cap = int(os.environ.get("INITIATIVE_CLUSTER_IDS_CAP", "5000"))
     ids = [str(m.get("id")) for m in members if m.get("id")]
-    cnt = {}
+    cnt, doms = {}, {}
     for m in members:
         it = m.get("integration")
         if it:
             cnt[it] = cnt.get(it, 0) + 1
+            # A scraped source is not ONE source. Every crawled row carries integration='web_scrape',
+            # so counting by integration alone collapses a dozen sites into a single row and a single
+            # generic globe. The site each row came from is already resolved onto it as `domain`;
+            # carrying it here is what lets the cluster legend show the real favicons, through the
+            # branch that already ships in InitiativesPage. Same {domain,total} shape and same cap as
+            # the working precedent in initiatives/store.py, so the frontend needs no change.
+            d = str(m.get("domain") or "").strip()
+            if d:
+                doms[d] = doms.get(d, 0) + 1
     mix = [{"integration": k, "count": v} for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:8]]
+    if doms:
+        _dm = [{"domain": d, "total": n} for d, n in sorted(doms.items(), key=lambda kv: -kv[1])[:24]]
+        for _row in mix:
+            if _row["integration"] == "web_scrape":
+                _row["domains"] = _dm
     return {"title": title, "count": len(members), "source_mix": mix, "sample": members[:5],
             "signal_ids": ids[:cap], "ids_total": len(ids), "ids_capped": len(ids) > cap}
 
@@ -7521,7 +7535,12 @@ def _hypothesis_external_evidence(statement, payload, cap=6):
             "ref": f"W{len(out) + 1}",
             "claim": text[:320],
             "label": (dom or "web mention")[:120],
-            "node_id": q.get("node_id") or None,
+            # The quote dict carries no `node_id` (the ids go to a separate list), so this was
+            # unconditionally None — and the stat built from this same list deep-links via
+            # `kgSignalIds`, which DROPS empty ids. A count of 9 would open a Data view of 3.
+            # Carrying the signal id also makes the row genuinely ordinary: it opens its KG record
+            # like a jira or sentry row instead of being a look-alike that cannot be inspected.
+            "node_id": q.get("node_id") or q.get("signal_id") or None,
             "time": q.get("date") or "",
             "integration": "web_scrape",
             "stream": str(q.get("type") or "mention")[:60],
@@ -7976,10 +7995,21 @@ def _evidence_catalog_for(it):
     at the new run.
     """
     frozen = it.get("evidence_catalog") if isinstance(it.get("evidence_catalog"), dict) else {}
+    # The frozen catalog covers CITED refs only. Scraped rows reach the writer as PROSE and never
+    # earn an [F#] (see `_hypothesis_external_evidence`), so they ride on the initiative row itself
+    # as `external_signals`. Returning a bare {} here handed that pass an empty payload, and its
+    # first statement returns on a missing `external_signals` — so it could never render a row, on
+    # any initiative, ever. Every initiative created by current code HAS a frozen catalog, so the
+    # branch was unreachable rather than rare. (Born dead: the frozen-branch commit predates the
+    # web-evidence commit by ~14h and the later one never touched this function.)
+    ext = it.get("external_signals") if isinstance(it.get("external_signals"), dict) else {}
     if frozen:
-        return frozen, {}
+        return frozen, ({"external_signals": ext} if ext else {})
     payload = _investigation_payload(it)
-    return _build_evidence_catalog(payload), payload
+    catalog = _build_evidence_catalog(payload)        # built from the UNMODIFIED payload
+    if ext and not payload.get("external_signals"):
+        payload = {**payload, "external_signals": ext}
+    return catalog, payload
 
 
 def _build_initiative_cards(payload, result):

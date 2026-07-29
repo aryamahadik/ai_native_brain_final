@@ -373,6 +373,9 @@ def external_scan(query, focus_terms=None, window=None, max_quotes=12, scrape_id
             "quote": text[:300],
             "url": url,
             "domain": f.get("source_domain") or _host(url),
+            # the row's signal id, so a quote can deep-link to its own KG record like every other
+            # evidence row (the ids otherwise live only in a separate, non-index-aligned list)
+            "signal_id": r.get("signal_id"),
             "sentiment": senti,
             "rating": f.get("rating"),
             "date": f.get("date"),
