@@ -174,6 +174,11 @@ export const PAGES: PageDef[] = [
   },
 
   // ---- Company (footer only) ----
+  // TEMPORARILY HIDDEN (2026-07-29): the "Founding team" page is commented out so it does NOT
+  // appear on the site or in the footer. Nothing is deleted — the page component, CSS and markup
+  // all remain under src/pages/team/. To bring it back later, simply UNCOMMENT the PageDef below
+  // (that re-registers the /team route AND the footer "Founding team" link automatically).
+  /*
   {
     path: '/team',
     label: 'Founding team',
@@ -183,6 +188,7 @@ export const PAGES: PageDef[] = [
       'Meet the two founders behind Vernais, Jay Patil and Arya Mahadik, product people building the tool they wanted, where every number has a receipt.',
     Component: page(() => import('./team/TeamPage'), 'TeamPage'),
   },
+  */
   {
     path: '/contact',
     label: 'Contact',
