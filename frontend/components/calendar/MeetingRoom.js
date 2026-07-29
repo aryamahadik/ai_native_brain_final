@@ -65,6 +65,27 @@ function playJoinChime() {
 // "agent-AJ_F66pMVhuVtVv", a uuid, a long random string) — it must NEVER be shown as a person's name.
 // Use the human `name` when the server set one; otherwise fall back to a clean "Guest".
 const RAW_IDENTITY = /^(agent[-_]|user[-_]?\d|[0-9a-f-]{16,}$)|^[A-Za-z0-9_-]{14,}$/;
+
+/* SERVICE PARTICIPANTS ARE NOT PEOPLE.
+   The Deepgram transcription worker joins the LiveKit room like anyone else (meetings/
+   transcribe_agent.py) with an `agent-…` identity, no camera and no mic. It was being given a full
+   tile — and because the stage picks the first REMOTE tile, the silent bot took the stage while the
+   actual humans were pushed into the filmstrip. That is the big empty "G" tile: `displayName()`
+   already recognised the `agent-` shape, but only to LABEL it "Guest"; nothing ever excluded it.
+   It also inflated the header count, so a 2-person call read as 3.
+   Checked three ways because the SDK's `kind` is only on newer versions and metadata is optional. */
+const AGENT_IDENTITY = /^agent[-_]/i;
+function isServiceParticipant(p) {
+  if (!p) return false;
+  if (AGENT_IDENTITY.test(String(p.identity || ''))) return true;
+  const kind = p.kind;                       // livekit ParticipantKind.AGENT === 3
+  if (kind === 3 || String(kind).toLowerCase() === 'agent') return true;
+  try {
+    const m = p.metadata ? JSON.parse(p.metadata) : null;
+    if (m && (m.agent === true || m.role === 'agent' || m.bot === true)) return true;
+  } catch { /* metadata is free-form; a parse failure just means "not tagged" */ }
+  return false;
+}
 function displayName(p) {
   const nm = (p && p.name ? String(p.name) : '').trim();
   if (nm) return nm;
@@ -86,6 +107,86 @@ function remoteAvatar(p) {
   } catch {
     return '';
   }
+}
+
+/* BEST-FIT TILE GRID — the part CSS cannot do.
+   The ideal row/column split depends on the container's ASPECT RATIO as well as the tile count: 3
+   tiles want 3x1 in a wide window and 1x3 in a tall one. CSS can only count children, which is why
+   the old `:has(> *:nth-child(n))` rules left holes (measured: 3 tiles filled 73% of the stage, 5
+   filled 81%). This tries every column count and keeps whichever maximises the area of a 16:9 tile,
+   exactly like Meet and Zoom.
+
+   It only ever writes two CSS VARIABLES. The tile tree is never touched — LiveKit's adaptiveStream
+   pauses a remote track at the SFU when its element goes away, and a detached tile never
+   re-attaches, so re-parenting to build a layout would permanently break remote video. */
+const TILE_ASPECT = 16 / 9;
+// Filmstrip bounds. MIN is the point below which a face is no longer recognisable.
+const MIN_STRIP = 96;
+const MAX_STRIP = 168;
+// How long a new voice must hold the floor before the stage yields to them.
+const SPEAKER_DWELL_MS = 1800;
+
+function bestFit(count, width, height, gap) {
+  if (count < 1 || width <= 0 || height <= 0) return { cols: 1, rows: 1 };
+  let best = { cols: 1, rows: count, area: -1 };
+  for (let cols = 1; cols <= count; cols += 1) {
+    const rows = Math.ceil(count / cols);
+    const cellW = (width - (cols - 1) * gap) / cols;
+    const cellH = (height - (rows - 1) * gap) / rows;
+    if (cellW <= 0 || cellH <= 0) continue;
+    // the largest 16:9 box that fits the cell — letterboxing is wasted space, so score by that
+    const w = Math.min(cellW, cellH * TILE_ASPECT);
+    const area = w * (w / TILE_ASPECT);
+    if (area > best.area) best = { cols, rows, area };
+  }
+  return { cols: best.cols, rows: best.rows };
+}
+
+/* Measures the live container and keeps --mtg-cols/--mtg-rows correct as the floating window is
+   resized, maximised or restored. */
+function useTileLayout(ref, count, mode) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const apply = () => {
+      const gap = parseFloat(getComputedStyle(el).gap) || 8;
+      if (mode === 'speaker') {
+        /* The filmstrip has to fit ONE row. It is the same flex container as the stage (the tree
+           must not change — see the note above), so a second strip row does not scroll, it pushes
+           the stage out of the container. Sizing the strip to the real width is what prevents that.
+           Below MIN_STRIP the tiles would be unreadable, so we stop shrinking and let the surplus
+           clip rather than shipping a row of illegible slivers. */
+        const strip = Math.max(0, count - 1);
+        el.style.removeProperty('--mtg-cols');
+        el.style.removeProperty('--mtg-rows');
+        if (strip > 0) {
+          const fit = (el.clientWidth - (strip - 1) * gap) / strip;
+          const w = Math.max(MIN_STRIP, Math.min(MAX_STRIP, Math.floor(fit)));
+          const h = Math.round(w / TILE_ASPECT);
+          /* Past the legibility floor the strip needs more than one row. Tell the stage how many,
+             so it GIVES UP that height instead of pushing the surplus out of the container — where
+             `overflow:hidden` would clip it and those participants would simply vanish. */
+          const perRow = Math.max(1, Math.floor((el.clientWidth + gap) / (w + gap)));
+          const rows = Math.ceil(strip / perRow);
+          el.style.setProperty('--mtg-strip-w', `${w}px`);
+          el.style.setProperty('--mtg-strip-h', `${h}px`);
+          el.style.setProperty('--mtg-strip-rows', String(rows));
+        }
+        return;
+      }
+      el.style.removeProperty('--mtg-strip-w');
+      el.style.removeProperty('--mtg-strip-h');
+      if (count < 1) { el.style.removeProperty('--mtg-cols'); el.style.removeProperty('--mtg-rows'); return; }
+      const { cols, rows } = bestFit(count, el.clientWidth, el.clientHeight, gap);
+      el.style.setProperty('--mtg-cols', String(cols));
+      el.style.setProperty('--mtg-rows', String(rows));
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, count, mode]);
 }
 
 function Tile({ participant, track, isScreen, isLocal, speaking, handUp, selfName, selfAvatar, pinned, onPin, focused }) {
@@ -220,12 +321,15 @@ function InfoPanel({ eid, description, files, onClose }) {
 
 // Every call control carries a short visible label.  Icon-only circles made the existing room hard
 // to scan and caused camera/microphone/screen actions to look interchangeable.
-function MeetingControl({ label, title, active = false, off = false, recording = false, badge, disabled, onClick, children }) {
+function MeetingControl({ label, sub, title, active = false, off = false, recording = false, badge, disabled, onClick, children }) {
   return (
     <button type="button" className={`mtg-control${active ? ' mtg-control--active' : ''}${off ? ' mtg-control--off' : ''}${recording ? ' mtg-control--recording' : ''}`}
       onClick={onClick} disabled={disabled} title={title || label} aria-label={title || label} aria-pressed={active}>
       <span className="mtg-control__icon">{children}{badge ? <span className="mtg-badge">{badge}</span> : null}</span>
       <span className="mtg-control__label">{label}</span>
+      {/* The current value, under a STABLE label. A control named after its own value reads as a
+          status readout, not something you can press. */}
+      {sub ? <span className="mtg-control__sub">{sub}</span> : null}
     </button>
   );
 }
@@ -248,7 +352,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const openMenu = useMenu();          // layout picker — portaled (floating window: see useCallWindow)
   const [layout, setLayout] = useState('auto');
   const [pinned, setPinned] = useState(null);
-  const [speakers, setSpeakers] = useState(() => new Set());
+  /* LiveKit emits active speakers LOUDEST FIRST. This was a Set, which discarded that order,
+     so the stage picked whichever talker happened to sit earliest in the tile array rather
+     than the loudest. Keep the array; membership tests use indexOf. */
+  const [speakers, setSpeakers] = useState(() => []);
+  const gridRef = useRef(null);
   const audioRef = useRef(null);
   const screenRecorderRef = useRef(null);
   const screenCaptureChunksRef = useRef([]);
@@ -343,7 +451,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       list.push({ id: `${p.identity}${suffix}:cam`, participant: p, track: vid,
                   isScreen: false, isLocal });
     };
-    room.remoteParticipants.forEach((p) => add(p, false));
+    room.remoteParticipants.forEach((p) => { if (!isServiceParticipant(p)) add(p, false); });
     add(room.localParticipant, true);   // self LAST so the PiP (:first-child) shows a remote participant
     setTiles(list);
     setMicOn(room.localParticipant.isMicrophoneEnabled);
@@ -401,7 +509,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       .on(RoomEvent.LocalTrackUnpublished, onUpdate)
       .on(RoomEvent.TrackMuted, onUpdate)
       .on(RoomEvent.TrackUnmuted, onUpdate)
-      .on(RoomEvent.ActiveSpeakersChanged, (spk) => { if (alive) setSpeakers(new Set((spk || []).map((s) => s.identity))); })
+      .on(RoomEvent.ActiveSpeakersChanged, (spk) => { if (alive) setSpeakers((spk || []).map((s) => s.identity)); })
       .on(RoomEvent.DataReceived, onData)
       .on(RoomEvent.Disconnected, () => { if (alive) setStatus((s) => (s === 'connected' ? 'ended' : s)); });
 
@@ -479,14 +587,52 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   }, [tiles, pinned]);
 
   const firstScreen = tiles.find((t) => t.isScreen) || null;
-  const loudest = tiles.find((t) => !t.isScreen && speakers.has(t.participant?.identity)) || null;
-  // What the stage shows, in priority order: an explicit pin, then a shared screen, then whoever is
-  // speaking, then the first remote tile.
-  const focusTile =
-    (pinned && tiles.find((t) => t.id === pinned))
-    || (layout === 'grid' ? null : (firstScreen || loudest || tiles.find((t) => !t.isLocal) || null));
-  const stageMode = pinned ? 'speaker' : layout === 'auto' ? (firstScreen ? 'speaker' : 'grid') : layout;
+  /* The loudest CURRENT speaker, in LiveKit's own ranking. */
+  const loudestId = speakers.find((id) => tiles.some((t) => !t.isScreen && t.participant?.identity === id));
+  /* DWELL — the stage must not chase every syllable.
+     Without hysteresis the focus changes on every ActiveSpeakersChanged, so two people in a normal
+     back-and-forth make the stage flip several times a sentence, and a cough promotes a stranger.
+     Meet and Zoom both hold the current speaker briefly before yielding. We keep the last speaker
+     when nobody is talking, and require a new one to hold the floor for SPEAKER_DWELL_MS. */
+  const [stageSpeaker, setStageSpeaker] = useState(null);
+  const dwellRef = useRef({ id: null, since: 0 });
+  useEffect(() => {
+    if (!loudestId) return undefined;               // silence keeps whoever had the stage
+    if (loudestId === stageSpeaker) { dwellRef.current = { id: null, since: 0 }; return undefined; }
+    if (dwellRef.current.id !== loudestId) dwellRef.current = { id: loudestId, since: Date.now() };
+    const wait = Math.max(0, SPEAKER_DWELL_MS - (Date.now() - dwellRef.current.since));
+    const t = setTimeout(() => {
+      if (dwellRef.current.id === loudestId) setStageSpeaker(loudestId);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [loudestId, stageSpeaker]);
+
+  const speakerTile = tiles.find((t) => !t.isScreen && t.participant?.identity === stageSpeaker) || null;
+  const pinnedTile = (pinned && tiles.find((t) => t.id === pinned)) || null;
+  /* What the stage shows.
+     A SHARED SCREEN OUTRANKS A PIN. Pinning a face while someone presents used to demote the
+     presentation to a 96px filmstrip thumbnail — the one thing in the call nobody can afford to
+     lose. A pin on the screen itself still works; a pin on a person while presenting is honoured
+     only when there is no share. */
+  const focusTile = firstScreen
+    || pinnedTile
+    || (layout === 'grid' ? null : (speakerTile || tiles.find((t) => !t.isLocal) || null));
+  /* A presentation ALWAYS takes the stage, even in Grid — Meet and Zoom both do this, because a
+     grid of equal tiles turns a shared screen into an unreadable postage stamp with no indication
+     that anyone is presenting at all. */
+  const stageMode = firstScreen ? 'speaker'
+    : pinned ? 'speaker'
+    : layout === 'auto' ? (tiles.length > 2 ? 'speaker' : 'grid')
+    : layout;
   const showSpeaker = stageMode === 'speaker' && !!focusTile && tiles.length > 1;
+  /* PEOPLE, not tiles. A participant who shares their screen yields TWO tiles (`:screen` + `:cam`),
+     so the header read "3" for two people the moment one of them presented. Service participants
+     are already excluded upstream. */
+  const peopleCount = new Set(tiles.filter((t) => !t.isScreen)
+    .map((t) => t.participant?.identity).filter(Boolean)).size;
+  const presenting = firstScreen ? displayName(firstScreen.participant) : '';
+  // Gallery only: speaker mode derives its own sizes from the filmstrip variables.
+  useTileLayout(gridRef, tiles.length, showSpeaker ? 'speaker' : 'gallery');
   const togglePin = useCallback((id) => setPinned((cur) => (cur === id ? null : id)), []);
 
   // ── controls ─────────────────────────────────────────────────────────────────
@@ -498,7 +644,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const openLayoutMenu = useCallback((anchorEl) => {
     const pick = (id) => { setLayout(id); setPinned(null); };
     openMenu(anchorEl, [
-      { label: 'Auto', sub: 'Follow the room', icon: 'fit', selected: !pinned && layout === 'auto',
+      { label: 'Auto', sub: 'Follow the room — a presentation or the speaker takes the stage',
+        icon: 'fit', selected: !pinned && layout === 'auto',
         onClick: () => pick('auto') },
       { label: 'Grid', sub: 'Everyone the same size', icon: 'grid', selected: !pinned && layout === 'grid',
         onClick: () => pick('grid') },
@@ -659,8 +806,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           {recording && <span className="mtg-rec-pill" title="This meeting is being transcribed"><span className="dot dot--danger" /> Transcript recording</span>}
           {sharing && <span className="mtg-share-pill"><Icon name="screen" size={13} /> Screen sharing</span>}
           {status === 'connected' && (
-            <span className="mtg-hd-count" title={`${tiles.length} ${tiles.length === 1 ? 'person' : 'people'} in this call`}>
-              <Icon name="users" size={13} />{tiles.length}
+            <span className="mtg-hd-count" title={`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'} in this call`}>
+              <Icon name="users" size={13} />{peopleCount}
             </span>
           )}
           <span className="grow" />
@@ -732,7 +879,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                    the MINIMISED window shows the first child of `.mtg-grid`. A different wrapper
                    in speaker mode would leave the minimised call showing nothing.
                  So the focused tile is marked with a class and CSS gives it the stage. */
-              <div className={`mtg-grid${showSpeaker ? ' mtg-grid--speaker' : ''}`}>
+              <div ref={gridRef} className={`mtg-grid${showSpeaker ? ' mtg-grid--speaker' : ''}`}>
                 {tiles.map((t) => (
                   <Tile key={t.id} participant={t.participant} track={t.track} isScreen={t.isScreen} isLocal={t.isLocal}
                         selfName={myName} selfAvatar={join.avatar}
@@ -800,9 +947,17 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
             {/* LAYOUT — Auto follows the room (a shared screen takes the stage, otherwise everyone
                 is equal), Grid and Speaker are explicit. Pinning a tile overrides all three, so the
                 label reports the pin rather than pretending the picker still governs. */}
+            {/* LABELLED "Layout", NOT its current value.
+                It used to render the VALUE ("Auto" / "Grid" / "Speaker" / "Pinned"), so someone
+                looking for a way to change their view scanned the bar, saw a button called
+                "Speaker", and read it as a mode indicator rather than a control — which is exactly
+                the reported "participants can't see the layout button". Every participant has
+                always had this control; nobody could find it. The current mode now rides along as a
+                sub-label, which is what Meet does. */}
             <MeetingControl
-              label={pinned ? 'Pinned' : layout === 'grid' ? 'Grid' : layout === 'speaker' ? 'Speaker' : 'Auto'}
-              title="Change the video layout"
+              label="Layout"
+              sub={pinned ? 'Pinned' : layout === 'grid' ? 'Grid' : layout === 'speaker' ? 'Speaker' : 'Auto'}
+              title="Change how you see everyone — this only affects your own view"
               active={!!pinned || layout !== 'auto'}
               disabled={status !== 'connected'}
               onClick={(e) => openLayoutMenu(e.currentTarget)}

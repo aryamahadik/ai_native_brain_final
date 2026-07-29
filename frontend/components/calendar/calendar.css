@@ -821,40 +821,20 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
    `.mtg-overlay--min .mtg-grid > *:not(:first-child)` means the MINIMISED window renders the first
    child of this exact container. Both break if the tree changes. So the stage is produced with
    `order` + a full-width basis on the focused tile, and wrapping puts the rest underneath. */
-/* SPEAKER LAYOUT — one stage tile with a filmstrip beneath, the Zoom/Meet shape.
+/* SPEAKER / GALLERY LAYOUT MOVED TO meeting.css.
 
-   SPECIFICITY IS THE WHOLE BUG. meeting.css sets `.mtg-overlay .mtg-grid{display:grid}` at (0,2,0)
-   and this block used to be a bare `.mtg-grid--speaker` at (0,1,0) — so `display:flex` LOST, the
-   container stayed a CSS grid, `order`/`flex-basis` on the children were inert, and speaker mode
-   never actually rendered no matter what the picker or a pin said. The room just stayed an equal
-   two-column grid with one oddly tall cell. Matching the ancestor selector is what makes it apply.
+   It lived here and it could never work. MeetingRoom.js imports calendar.css and THEN meeting.css,
+   and both declared the container at the same specificity (0,2,0):
+       calendar.css  .mtg-overlay .mtg-grid--speaker { display:flex }
+       meeting.css   .mtg-overlay .mtg-grid          { display:grid }
+   Equal specificity is decided by source order, so the LATER sheet won and the container stayed a
+   CSS grid. `order` and `flex-basis` on the children were inert while `width:100%` and the focus
+   tile's `height:calc(...)` still applied — which is why speaker mode rendered as scattered tiles
+   with 70% of the stage empty (measured: 22-30% fill).
 
-   Still ONE container and the SAME DOM order, which is load-bearing twice over: `adaptiveStream`
-   pauses a remote track at the SFU the moment its element goes away (and a detached tile never
-   re-attaches), and `.mtg-overlay--min .mtg-grid > *:not(:first-child)` means the MINIMISED window
-   renders this container's first child. Re-parenting tiles to build a stage would break both. */
-.mtg-overlay .mtg-grid--speaker{
-  display:flex; flex-wrap:wrap; align-content:flex-start;
-  gap:var(--mtg-strip-gap,10px); overflow:hidden;
-}
-/* the filmstrip: fixed, uniform, and AFTER the stage in visual order */
-.mtg-overlay .mtg-grid--speaker > .mtg-tile{
-  flex:0 0 auto; order:2;
-  width:var(--mtg-strip-w,168px); height:var(--mtg-strip-h,96px);
-  min-height:0; border-radius:11px;
-}
-/* the stage: a 100% basis is what forces the wrap that CREATES the strip row */
-.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus{
-  order:1; flex:1 1 100%; width:100%; min-height:0; border-radius:16px;
-  height:calc(100% - var(--mtg-strip-h,96px) - var(--mtg-strip-gap,10px));
-}
-/* A lone participant has no filmstrip, so the stage takes the whole room. */
-.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus:only-child{ height:100%; }
-/* The identity art is sized for a grid cell; on the stage it reads as a speck. */
-.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-fallback{ font-size:clamp(44px,7vh,96px); }
-@media (max-width:720px){
-  .mtg-overlay .mtg-grid--speaker{ --mtg-strip-w:118px; --mtg-strip-h:68px; --mtg-strip-gap:8px; }
-}
+   An earlier fix raised this block to (0,2,0) to "match the ancestor selector", but matching only
+   TIES; a tie still loses to the later stylesheet. The real fix is single ownership: meeting.css
+   owns the meeting window, so it owns the layout. Do not re-add layout rules here. */
 
 /* PIN — hover-revealed, but permanently visible once pinned: on a touch device a hover-only
    control could set a pin that can never be undone. */

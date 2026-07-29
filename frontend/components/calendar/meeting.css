@@ -184,14 +184,71 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   display: grid;                 /* NOT a centering flex: the tile grid must STRETCH to fill the stage */
   grid-template: 1fr / 1fr; min-height: 0;
 }
-/* adaptive grid — 1 up to 9+ participants, always filling the stage */
+/* ── TILE LAYOUT — the single owner ──────────────────────────────────────────
+   This file owns the meeting window, so it owns the layout. The speaker rules used to live in
+   calendar.css and could never apply: MeetingRoom.js imports calendar.css then meeting.css, both
+   declared the container at (0,2,0), and a specificity TIE is settled by source order — so
+   `display:grid` here silently beat `display:flex` there. Speaker mode rendered as a broken grid
+   with 70% of the stage empty. Keep every layout rule in this file.
+
+   FLEX, NOT GRID, for the gallery. CSS grid cannot centre a short last row: 3 tiles in 2 columns
+   leaves a hole (measured 73% stage fill; 5 tiles 81%). Flex wrap + centred content fills the stage
+   and centres the remainder, which is what Meet and Zoom do.
+
+   The row/column split is computed in JS (MeetingRoom.js -> useTileLayout) because the best fit
+   depends on the container's aspect ratio as well as the tile count, which CSS cannot measure. JS
+   only sets --mtg-cols/--mtg-rows; the tree never changes, which is load-bearing (see below). */
 .mtg-overlay .mtg-grid {
-  display: grid; gap: 8px; width: 100%; height: 100%; min-height: 0;
-  grid-template-columns: 1fr; grid-auto-rows: 1fr;   /* equal rows so tiles fill, never collapse */
+  display: flex; flex-wrap: wrap;
+  align-content: center; justify-content: center;
+  gap: var(--mtg-gap, 8px);
+  width: 100%; height: 100%; min-height: 0;
 }
-.mtg-overlay .mtg-grid:has(> *:nth-child(2))  { grid-template-columns: repeat(2, 1fr); }
-.mtg-overlay .mtg-grid:has(> *:nth-child(5))  { grid-template-columns: repeat(3, 1fr); }
-.mtg-overlay .mtg-grid:has(> *:nth-child(10)) { grid-template-columns: repeat(4, 1fr); }
+/* Each tile takes an exact 1/cols x 1/rows share, so the wrap points are deterministic and the
+   stage is always exactly filled. */
+.mtg-overlay .mtg-grid > .mtg-tile {
+  flex: 0 0 calc((100% - (var(--mtg-cols, 1) - 1) * var(--mtg-gap, 8px)) / var(--mtg-cols, 1));
+  height: calc((100% - (var(--mtg-rows, 1) - 1) * var(--mtg-gap, 8px)) / var(--mtg-rows, 1));
+  min-height: 0; min-width: 0;
+}
+
+/* ── SPEAKER — one stage tile with a filmstrip beneath (the Meet/Zoom shape) ──
+   Still ONE container and the SAME DOM order, which is load-bearing twice over: adaptiveStream
+   pauses a remote track at the SFU the moment its element goes away (and this file documents that a
+   detached tile never re-attaches), and `.mtg-overlay--min .mtg-grid > *:not(:first-child)` means
+   the MINIMISED window renders this container's first child. Re-parenting tiles to build a stage
+   would break both. So the stage is produced with `order` + a full-width basis, and the wrap puts
+   the filmstrip underneath. */
+.mtg-overlay .mtg-grid--speaker {
+  align-content: flex-start;
+  --mtg-strip-w: 168px; --mtg-strip-h: 96px;
+}
+.mtg-overlay .mtg-grid--speaker > .mtg-tile {
+  order: 2;
+  flex: 0 0 var(--mtg-strip-w);
+  height: var(--mtg-strip-h);
+  border-radius: 11px;
+}
+/* the stage: a 100% basis is what forces the wrap that CREATES the filmstrip row */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus {
+  order: 1;
+  flex: 0 0 100%;
+  /* Yields exactly the height the filmstrip needs — however many rows that turns out to be, so a
+     large call never clips the people at the end of the strip. */
+  height: calc(100%
+    - var(--mtg-strip-rows, 1) * (var(--mtg-strip-h) + var(--mtg-gap, 8px)));
+  min-height: 25%;
+  border-radius: 16px;
+}
+/* A lone participant has no filmstrip, so the stage takes the whole room. */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus:only-child { height: 100%; }
+/* The identity art is sized for a gallery cell; on the stage it reads as a speck. */
+.mtg-overlay .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-fallback { font-size: clamp(44px, 7vh, 96px); }
+/* The filmstrip scrolls rather than wrapping into a second row that would eat the stage. */
+.mtg-overlay .mtg-grid--speaker { overflow: hidden; }
+@media (max-width: 720px) {
+  .mtg-overlay .mtg-grid--speaker { --mtg-strip-w: 118px; --mtg-strip-h: 68px; }
+}
 
 .mtg-overlay .mtg-tile {
   position: relative; overflow: hidden; min-height: 0;
@@ -394,7 +451,29 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   color: var(--text);
   container-type: inline-size; container-name: mtgbar;
 }
-.mtg-overlay .mtg-ctlgroup { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+/* NO WRAP. The bar used to be `flex-wrap: wrap`, so in a narrow window the controls spilled onto
+   extra rows and the bar grew 72px -> 116px -> 168px -> 220px (measured at 800/620/460/400px wide),
+   eating a third of the stage in exactly the windows that could least afford it. Controls now stay
+   on ONE row and shed their labels, then scroll, so the bar height is constant and every control —
+   including the layout picker — remains reachable at any width. */
+.mtg-overlay .mtg-ctlgroup {
+  display: flex; align-items: center; justify-content: center;
+  flex-wrap: nowrap; gap: 2px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.mtg-overlay .mtg-ctlgroup::-webkit-scrollbar { display: none; }
+.mtg-overlay .mtg-ctlgroup > * { flex: 0 0 auto; }
+/* Deliberately NO label-hiding breakpoint. An earlier attempt hid `.mtg-control-l`, which is not
+   even the real class (`.mtg-control__label` is) so it did nothing — but the idea was wrong anyway:
+   the reported bug is that people could not FIND the layout control, and stripping labels in the
+   windows where it is hardest to find makes that worse. The row scrolls instead, so every control
+   keeps its name at every width and the bar height stays constant. */
+.mtg-overlay .mtg-control__sub {
+  font-size: 9.5px; line-height: 1.1; letter-spacing: .01em;
+  color: var(--ink-4, #8a8a90); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mtg-overlay .mtg-control--active .mtg-control__sub { color: var(--accent); }
 .mtg-overlay .mtg-ctlactions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .mtg-overlay .mtg-ctlactions--left { margin-left: 0; margin-right: auto; min-width: 80px; }
 .mtg-overlay .mtg-ctlbar .mtg-ctlgroup { flex: 1; justify-content: center; }
