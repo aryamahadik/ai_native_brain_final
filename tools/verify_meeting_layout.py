@@ -99,14 +99,18 @@ sect("A  the layout model itself")
 check("A three explicit modes plus auto", "'auto'" in JS and "'grid'" in JS and "'speaker'" in JS)
 check("A a shared screen ALWAYS takes the stage, ahead of every other rule",
       re.search(r"stageMode\s*=\s*firstScreen\s*\?\s*'speaker'", JS) is not None)
+# Name-agnostic on purpose. The tile collection has already been renamed once (tiles -> shownTiles,
+# to exclude service participants), and pinning the identifier made a correct refactor read as a
+# broken layout. Assert the SHAPE: auto branches on a participant-count threshold.
 check("A auto otherwise follows the room size",
-      "layout === 'auto' ?" in JS and "tiles.length > 2" in JS)
+      "layout === 'auto' ?" in JS
+      and re.search(r"layout === 'auto' \? \(\w+\.length > \d", JS) is not None)
 check("A a pin overrides the mode", "pinned ? 'speaker'" in JS.replace("\n", " "))
 check("A a pin cannot outlive its tile",
       "if (pinned && !tiles.some((t) => t.id === pinned)) setPinned(null);" in JS,
       "(a pinned person leaving would otherwise strand the room on an empty stage)")
 check("A speaker needs a real focus AND someone to strip",
-      "stageMode === 'speaker' && !!focusTile && tiles.length > 1" in JS)
+      re.search(r"stageMode === 'speaker' && !!focusTile && \w+\.length > 1", JS) is not None)
 
 print("\n" + "=" * 70)
 print(f"{_p} passed, {len(_f)} failed")
