@@ -71,6 +71,41 @@ type GateResult = {
    opened, and each mount would otherwise fire another investigation for the same scrape. Module
    scope (not state) precisely because it must survive that remount. */
 const DISPATCHED = new Set<string>();
+/* ...and a DURABLE copy of it. The in-memory Set dies with the page, and the committed card
+   re-mounts and re-polls on every reload, thread switch and section navigation — so after a reload
+   the guard was empty, the watch resumed, saw the scrape already finished, and dispatched the
+   investigation AGAIN. Nothing was clicked. An investigation is minutes of model work, so a guard
+   that forgets is not a guard; it has to outlive the page.
+
+   Keyed by scrape id, so a genuinely NEW scrape (new id) still investigates, and a user who
+   explicitly re-runs is unaffected — this only suppresses the AUTOMATIC dispatch for a scrape that
+   already produced one. Bounded so it cannot grow without limit. */
+const DISPATCH_KEY = "atmos.scrapeInvestigated";
+
+function dispatchedIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DISPATCH_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function alreadyDispatched(id: string): boolean {
+  return DISPATCHED.has(id) || dispatchedIds().includes(id);
+}
+
+function markDispatched(id: string): void {
+  DISPATCHED.add(id);
+  try {
+    const next = dispatchedIds().filter((x) => x !== id);
+    next.push(id);
+    window.localStorage.setItem(DISPATCH_KEY, JSON.stringify(next.slice(-200)));
+  } catch {
+    /* private mode / quota — the in-memory Set still covers this page */
+  }
+}
 
 /* The row of REAL website logos for the sites a scrape is touching, plus an explicit
    "open the live panel" affordance. Two jobs in one control:
@@ -496,7 +531,7 @@ function ExternalWatch({
     alive.current = true;
     // Already dispatched in this session (a remount, or the other tab) → show the done state and
     // do not fire a second investigation for the same scrape.
-    if (DISPATCHED.has(scrapeId)) { setPhase("launching"); return () => { alive.current = false; }; }
+    if (alreadyDispatched(scrapeId)) { setPhase("launching"); return () => { alive.current = false; }; }
 
     (async () => {
       const t0 = Date.now();
@@ -533,8 +568,9 @@ function ExternalWatch({
         }
         if (terminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
       }
-      if (!alive.current || DISPATCHED.has(scrapeId)) return;
-      DISPATCHED.add(scrapeId);
+      // Marked BEFORE the append, so a reload mid-dispatch cannot double-fire.
+      if (!alive.current || alreadyDispatched(scrapeId)) return;
+      markDispatched(scrapeId);
       setPhase("launching");
       try {
         aui.thread().append({
