@@ -1429,6 +1429,14 @@ function UsageCap({ label, used, limit, unit }) {
 
 /* Hero plan card — app3 `.bill__plan` (flush-boxed plan header). */
 function PlanCard({ badge, name, desc, price, cycle = '/ month', children }) {
+  // `bill__price-v` is a 30px MONO TABULAR face, built for "$2,199" — a word set in it reads as a
+  // malformed number. Words get the display face instead.
+  const isWord = !/\d/.test(String(price ?? ''));
+  // An array of `false`s is TRUTHY, so `{children && …}` still rendered an empty, padded footer
+  // once every button inside it was conditioned away.
+  // Not React.Children — `React` is not imported in this module (only the named hooks are), so it
+  // would be a runtime ReferenceError that compiles perfectly.
+  const hasFoot = (Array.isArray(children) ? children : [children]).some(Boolean);
   return (
     <div className="bill__plan bill__box bill__box--flush">
       <div className="bill__plan-head">
@@ -1438,11 +1446,11 @@ function PlanCard({ badge, name, desc, price, cycle = '/ month', children }) {
           <p className="bill__tagline">{desc}</p>
         </div>
         <div className="bill__plan-price">
-          <span className="bill__price-v">{price}</span>
-          <span className="bill__price-u">{cycle}</span>
+          <span className="bill__price-v" style={isWord ? { fontFamily: 'var(--font-display)', letterSpacing: '-.02em', whiteSpace: 'nowrap' } : undefined}>{price}</span>
+          {cycle ? <span className="bill__price-u">{cycle}</span> : null}
         </div>
       </div>
-      {children && <div className="bill__plan-foot">{children}</div>}
+      {hasFoot && <div className="bill__plan-foot">{children}</div>}
     </div>
   );
 }
@@ -1520,8 +1528,10 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
       <PlanCard
         badge={bypass ? 'TESTING ACCOUNT' : trial ? 'FREE TRIAL' : 'CURRENT PLAN'}
         name={bypass ? 'Internal · unlimited (test)' : (plan ? `Vernais · ${plan.name}` : 'No plan selected')}
-        price={bypass || trial ? 'Free' : `$${(plan?.platform_fee || 0).toLocaleString()}`}
-        cycle={trial ? 'trial' : (bypass ? '' : '/ month')}
+        // No figure at all on a trial. "Free" beside a "/ trial" unit still reads as a price line,
+        // and any number here reads as something owed. Just say what it is.
+        price={trial ? 'Free trial' : bypass ? 'Free' : `$${(plan?.platform_fee || 0).toLocaleString()}`}
+        cycle={trial || bypass ? '' : '/ month'}
         desc={bypass
           ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
           : trial
@@ -1532,9 +1542,6 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
         )}
         {!bypass && !trial && !canManageBilling && (
           <span className="faint set-note">Only an owner or admin can change the plan.</span>
-        )}
-        {trial && canManageBilling && (
-          <Button variant="ghost" onClick={() => setShowPicker(true)}>See plans</Button>
         )}
       </PlanCard>
 
