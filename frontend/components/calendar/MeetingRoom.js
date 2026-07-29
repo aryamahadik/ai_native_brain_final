@@ -480,19 +480,21 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       p.trackPublications.forEach((pub) => {
         if (!pub.track) return;
         if (pub.source === Track.Source.ScreenShare) {
-          /* THE BLACK-FRAME FIX. When a screen share stops — whether via our Share button or the
-             browser's own "Stop sharing" bar — LiveKit unpublishes the track, but for a tick the
-             publication can still hang off the participant with a DEAD MediaStreamTrack
-             (readyState === 'ended'). Pushing a tile for it attaches a stopped track, which paints a
-             frozen black frame; because the tile id (`identity:screen`) still exists, neither the
-             pin-cleanup effect nor `firstScreen` clears it, so the stage stays black until some
-             unrelated rebuild (the user toggling their camera) finally runs after the publication is
-             gone. Treating an ended track as already-absent makes the screen tile disappear the
-             instant sharing stops. Only screens need this — a camera MUTES (stays live) and its
-             off-state is driven by isCameraEnabled + the avatar placeholder, so leave it untouched. */
+          /* THE BLACK-FRAME FIX. When a screen share stops (our Share button OR the browser's own
+             "Stop sharing" bar), the publication can hang off the participant for a tick with a track
+             that is no longer being presented — and LiveKit does NOT reliably stop the underlying
+             MediaStreamTrack on unpublish, so its readyState can still read 'live'. A tile built from
+             it paints a frozen black frame that stays on the stage (firstScreen keeps promoting it,
+             and its tile id still exists so nothing clears it) until an unrelated rebuild — the user
+             toggling their camera — finally runs. So DON'T trust the track; gate on LiveKit's own
+             authoritative "is a share active" signal, which flips the instant sharing stops:
+               · local  → localParticipant.isScreenShareEnabled (false immediately on stop)
+               · remote → the publication is actually subscribed with a live track
+             (the readyState==='ended' check stays as a belt-and-suspenders for a genuinely dead track). */
           const mst = pub.track.mediaStreamTrack;
-          if (mst && mst.readyState === 'ended') return;
-          screen = pub.track;
+          const dead = mst && mst.readyState === 'ended';
+          const active = isLocal ? p.isScreenShareEnabled : (pub.isSubscribed !== false);
+          if (!dead && active) screen = pub.track;
         } else if (pub.source === Track.Source.Camera) {
           vid = pub.track;
         }

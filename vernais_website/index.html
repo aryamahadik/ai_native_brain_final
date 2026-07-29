@@ -21,6 +21,19 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <!-- Google tag (gtag.js) — GA4. send_page_view:false because this is a
+         client-routed SPA: page_view is sent per route change from
+         src/lib/gtag.ts (see usePageviews) so views are counted once and
+         in-app navigations are tracked. -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-82QL7B0GG2"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag('js', new Date());
+      gtag('config', 'G-82QL7B0GG2', { send_page_view: false });
+    </script>
   </head>
   <body>
     <div id="root"></div>

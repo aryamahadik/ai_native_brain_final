@@ -3,6 +3,7 @@ import { Routes, Route } from 'react-router-dom';
 import { PAGES } from '@/pages/registry';
 import { useSpaLinks } from '@/lib/useSpaLinks';
 import { useScrollToTop } from '@/lib/useScrollToTop';
+import { usePageviews } from '@/lib/usePageviews';
 import { RouteFallback } from '@/components/RouteFallback/RouteFallback';
 import { RouteHead } from '@/components/RouteHead/RouteHead';
 
@@ -19,6 +20,7 @@ const NotFoundPage = lazy(() =>
 export function AppRoutes() {
   useSpaLinks();
   useScrollToTop();
+  usePageviews();
 
   return (
     <>
