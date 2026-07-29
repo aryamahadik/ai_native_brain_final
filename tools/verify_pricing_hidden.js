@@ -159,21 +159,48 @@ const txt = (h) => h.replace(/<[^>]+>/g, ' ');
   }
 }
 
-/* ---------- G5 · both builds receive the switch, and it defaults to hidden ---------- */
+/* ---------- G5 · the app build receives the switch, defaulting to hidden ---------- */
 {
   const sh = fs.readFileSync(path.join(REPO, 'deploy', 'deploy.sh'), 'utf8')
     .split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
   ok('G5.1 the app build gets the flag', /NEXT_PUBLIC_PRICING_VISIBLE='\$\{PRICING_VISIBLE:-0\}'/.test(sh));
-  ok('G5.2 the site build gets the flag', /VITE_PRICING_VISIBLE='\$\{PRICING_VISIBLE:-0\}'/.test(sh));
-  ok('G5.3 one switch drives both', (sh.match(/\$\{PRICING_VISIBLE:-0\}/g) || []).length === 2);
 }
 
-/* ---------- G6 · the marketing site agrees on the default ---------- */
+/* ---------- G6 · the marketing page ships NO currency figure ----------
+   The site has no build flag: the prices were replaced in the markup itself, which is the whole
+   point (nothing to remember to export, nothing to get wrong on a deploy). So assert the SHIPPED
+   TEXT, not a switch. */
 {
-  const site = fs.readFileSync(
-    path.join(REPO, 'vernais_website', 'src', 'pages', 'pricing', 'initPricing.ts'), 'utf8');
-  ok('G6.1 site defaults to hidden', /VITE_PRICING_VISIBLE\s*\?\?\s*'0'/.test(site));
-  ok('G6.2 site says the same words', site.includes('Coming soon'));
+  const dir = path.join(REPO, 'vernais_website', 'src', 'pages', 'pricing');
+  const markup = fs.readFileSync(path.join(dir, 'pricing.markup.html'), 'utf8');
+  // Strip tags FIRST. The markup splits a price across spans — <span>$</span><span>299</span> —
+  // so a regex run over the raw HTML never sees "$299" and would pass with the price on screen.
+  // (Caught by mutation-testing this very gate: re-inserting a price did not fail it.)
+  const asText = markup.replace(/<[^>]+>/g, '');
+  const money = asText.match(/\$\s*[\d][\d,.]*/g) || [];
+  ok('G6.1 no currency figure in the pricing markup', money.length === 0, JSON.stringify(money));
+  ok('G6.1b no bare "$" anywhere in the visible text', !asText.includes('$'));
+  ok('G6.2 every price slot says "Coming soon"',
+    (markup.match(/pricing-price-soon/g) || []).length >= 5,
+    `${(markup.match(/pricing-price-soon/g) || []).length}`);
+  ok('G6.3 the monthly/annual toggle is gone', !markup.includes('pricing-billing-toggle'));
+  ok('G6.4 Enterprise still reads "Custom"', markup.includes('>Custom<'));
+  // The capacity is the reason to read the page and must survive the price removal.
+  for (const keep of ['seat &middot; 1 Max included', 'seats &middot; 1 Max included', 'GB</b> storage', 'signals/mo', 'SLA'])
+    ok(`G6.5 capacity kept: ${keep}`, markup.includes(keep));
+  // And the built bundle must agree with the source.
+  const distDir = path.join(REPO, 'vernais_website', 'dist', 'assets');
+  if (fs.existsSync(distDir)) {
+    const f = fs.readdirSync(distDir).filter((n) => n.startsWith('PricingPage-') && n.endsWith('.js'))
+      .map((n) => ({ n, t: fs.statSync(path.join(distDir, n)).mtimeMs }))
+      .sort((a, b) => b.t - a.t)[0];
+    if (f) {
+      const built = fs.readFileSync(path.join(distDir, f.n), 'utf8');
+      const bm = built.match(/\$[\s]*[\d][\d,.]*/g) || [];
+      ok('G6.6 the BUILT pricing bundle has no currency figure', bm.length === 0, JSON.stringify(bm));
+      ok('G6.7 the BUILT bundle says "Coming soon"', built.includes('Coming soon'));
+    }
+  }
 }
 
 console.log(fails.length

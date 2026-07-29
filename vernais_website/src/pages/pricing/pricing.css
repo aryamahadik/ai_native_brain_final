@@ -720,7 +720,7 @@
 .pricing-root .pricing-hero { min-height: 100vh; display: flex; align-items: center; }
 
 
-/* ── PRICES OFF (VITE_PRICING_VISIBLE=0) ──────────────────────────────────────
+/* ── PRICES HIDDEN (figures replaced with "Coming soon" in pricing.markup.html) ───────────────────────────────────────
    "Coming soon" takes the slot the figure had, so the cards keep their rhythm and nothing below
    shifts. It is deliberately quieter than a price was — this is an absence of information, and
    styling it like a headline number would draw the eye to the one thing the page cannot answer. */

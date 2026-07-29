@@ -104,9 +104,8 @@ if needs_build '^frontend/' "$REPO/frontend/.next"; then
   # removed directory means Next finds no `cache/` and every production build is a COLD build —
   # a big, avoidable regression in deploy time that the staging change would otherwise introduce.
   run "mkdir -p '$REPO/frontend/.next-build' && [ -d '$REPO/frontend/.next/cache' ] && cp -a '$REPO/frontend/.next/cache' '$REPO/frontend/.next-build/cache' || true"
-  # PRICING_VISIBLE governs the PRODUCT and the marketing site together (one switch, two builds) —
-  # while everything is free to try, every price reads "Coming soon". Both are compile-time, so a
-  # change only takes effect on the next build.
+  # PRICING_VISIBLE hides every price IN THE APP while everything is free to try (the marketing
+  # site does the same thing in its own markup). Compile-time, so it lands on the next build.
   run "( cd '$REPO/frontend' && npm install && NEXT_PUBLIC_API_BASE='$APP_URL' NEXT_PUBLIC_PRICING_VISIBLE='${PRICING_VISIBLE:-0}' NEXT_DIST_DIR='.next-build' npm run build )"
   say "Swapping in the new build (keeping the previous build's chunks for open tabs)…"
   run "rm -rf '$REPO/frontend/.next-old'"
@@ -121,11 +120,10 @@ fi
 # ── 4. marketing site — Vite static (vernais_website/) ───────────────────────
 if needs_build '^vernais_website/' "$REPO/vernais_website/dist"; then
   say "Marketing site (vernais_website/) → npm install + vite build…"
-  # PRICES ON THE MARKETING PAGE. HIDDEN BY DEFAULT while the product is free to try: the page
-  # publishes "Coming soon" in place of every figure, with no monthly/annual toggle. Export
-  # PRICING_VISIBLE=1 to publish the real prices again. Nothing is deleted, so the figures cannot
-  # drift from what the app bills on while they are hidden.
-  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' VITE_PRICING_VISIBLE='${PRICING_VISIBLE:-0}' npm run build )"
+  # PRICES: the marketing page publishes "Coming soon" in place of every figure. That lives in the
+  # markup itself (src/pages/pricing/pricing.markup.html), not behind a build flag, so there is
+  # nothing to remember to export here. Revert that file to publish the real prices again.
+  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build )"
   ok "Marketing site rebuilt (Caddy serves vernais_website/dist — no restart needed)."
 fi
 
