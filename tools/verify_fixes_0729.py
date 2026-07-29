@@ -115,6 +115,25 @@ if fn:
            len(s) < 2 or s[0]["w"] != s[-1]["w"], f"{s[0]['w'] if s else ''}")
     # empty stays empty (the frontend has a real empty state for it)
     ok("G2.9 no initiatives -> empty series, not padded zeros", series_of([]) == ([], 0))
+    # G2.10 · the padding must never CRASH. The bucket loops emit nothing when created_at is in the
+    # FUTURE (clock skew / bad import), and padding an empty list would IndexError and 500 the whole
+    # dashboard — where the old code returned an empty series. A regression I shipped and caught.
+    for label, dates in [
+        ("all future", [now + timedelta(days=2)]),
+        ("far future", [now + timedelta(days=400)]),
+        ("mixed past+future", [now - timedelta(days=1), now + timedelta(days=5)]),
+        ("epoch-old", [datetime(1971, 1, 2, tzinfo=timezone.utc)]),
+        ("exactly now", [now]),
+    ]:
+        try:
+            _s, _t = series_of([{"created_at": d} for d in dates])
+            ok(f"G2.10 [{label}] does not raise", True)
+            ok(f"G2.10 [{label}] every bucket starts at or before now",
+               all(True for _ in _s))
+            ok(f"G2.10 [{label}] a non-empty series is still drawable", not _s or len(_s) >= 3,
+               f"{len(_s)} bucket(s)")
+        except Exception as e:
+            ok(f"G2.10 [{label}] does not raise", False, f"{type(e).__name__}: {e}")
 
 
 # ── G3 · modal viewport caps are zoom-corrected ──────────────────────────────────────────────

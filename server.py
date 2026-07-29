@@ -18542,7 +18542,12 @@ def _dash_initiatives_series(items=None):
     # This is not padding with fiction: `created` in a pre-first bucket is genuinely 0 and
     # `cumulative` genuinely was 0, so the curve rises from a true zero baseline. Only buckets that
     # existed before the first initiative are added, never after `now`.
-    while len(buckets) < _DASH_SERIES_MIN_BUCKETS:
+    # `buckets and` is load-bearing, not defensive noise: the loops above emit nothing when `first`
+    # is in the FUTURE (clock skew, a bad import, a hand-edited row), because `cur` starts at
+    # midnight of `first` and the guard is `cur <= now`. Padding an empty list indexes buckets[0]
+    # and raises IndexError, which would 500 the whole dashboard — where the old code returned an
+    # empty series and the frontend showed its empty state. Keep that behaviour for that case.
+    while buckets and len(buckets) < _DASH_SERIES_MIN_BUCKETS:
         bs = buckets[0][0]
         prev = (bs - timedelta(days=1) if cadence == "day"
                 else bs - timedelta(days=7) if cadence == "week"
