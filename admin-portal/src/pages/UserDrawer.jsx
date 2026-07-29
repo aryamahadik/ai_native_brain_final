@@ -38,6 +38,9 @@ export default function UserDrawer({ id, can, toast, onClose, onChanged, onOpenU
             <div className="grow" >
               <div className="row gap8 wrap" >
                 <PlanBadge plan={d.subscription.plan} />
+                {/* A trial holds a REAL plan, so the plan badge alone cannot tell you who is
+                    paying. Without this the two are indistinguishable in the admin. */}
+                {d.subscription.status === 'trialing' && <Badge tone="accent" icon="gift">Free trial</Badge>}
                 {u.is_admin && <Badge tone="accent" icon="shield">{u.admin_role || 'admin'}</Badge>}
                 {u.email_verified ? <Badge tone="ok" icon="check">Verified</Badge> : <Badge tone="warn">Unverified</Badge>}
                 <Badge icon="key">{titleCase(u.auth_provider)}</Badge>
@@ -557,13 +560,31 @@ function PlanModal({ d, id, toast, apply, onClose }) {
     { value: 'internal', label: 'Internal · unlimited (test)' },
   ]
   const statusOpts = [{ value: 'active', label: 'Active' }, { value: 'trialing', label: 'Trialing' }, { value: 'past_due', label: 'Past due' }, { value: 'canceled', label: 'Canceled' }]
+  /* "Free trial" is Build + trialing. That is two fields and a piece of folklore, so an admin
+     converting someone had to already know the recipe — and setting one without the other gives
+     either a paid Build or a trial of whatever plan happened to be selected. One click sets both. */
+  const toTrial = () => { setPlan('build'); setStatus('trialing') }
+  const isTrial = plan === 'build' && status === 'trialing' 
   const [busy, save] = useSave(async () => {
     apply(await api.setPlan(id, { plan, status, trial_days: Number(trial) || null, reason })); toast.ok(`Plan set to ${plan}`)
   }, toast, onClose)
   return (
     <Modal title="Change plan" sub="Assigns the plan directly (mock checkout — no charge)." onClose={onClose}
       footer={<FormFooter onClose={onClose} onSave={save} busy={busy} label="Apply plan" />}>
-      <div className="field"><label>Plan</label><Select value={plan} onChange={setPlan} options={planOpts} /></div>
+      <div className="field">
+        <label>Plan</label>
+        <Select value={plan} onChange={setPlan} options={planOpts} />
+      </div>
+      <div className="row gap8 wrap" style={{ marginBottom: 14 }}>
+        <button type="button" className={`chip ${isTrial ? 'on' : ''}`} onClick={toTrial}>
+          Convert to free trial
+        </button>
+        <span className="muted" style={{ fontSize: 12 }}>
+          {isTrial
+            ? 'Build capacity, no price shown, no plan picker — they keep everything they have.'
+            : 'Sets Build + trialing in one step.'}
+        </span>
+      </div>
       <div className="grid-2" >
         <div className="field"><label>Subscription status</label><Select value={status} onChange={setStatus} options={statusOpts} /></div>
         <div className="field"><label>Trial days (optional)</label><input className="input" type="number" min={0} value={trial} onChange={(e) => setTrial(e.target.value)} /></div>
