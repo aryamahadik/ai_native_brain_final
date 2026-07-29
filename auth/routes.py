@@ -752,7 +752,8 @@ def access_verify_code(req: VerifyCodeReq, request: Request, ctx=Depends(deps.re
     if user.get("code_verified"):   # already authorized → no-op, just return the current session
         return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
     ip, ua = _client(request)
-    ok, err = acodes.redeem_for_user(req.code, user_id=user["id"], user_email=user.get("email"), ip=ip, ua=ua)
+    ok, err, grant = acodes.redeem_for_user(req.code, user_id=user["id"],
+                                            user_email=user.get("email"), ip=ip, ua=ua)
     if not ok:
         # RECOVER, don't strand: a concurrent double-submit (another request already verified this
         # account) or a prior partial failure (the code was consumed for THIS user but the flag write
@@ -766,6 +767,17 @@ def access_verify_code(req: VerifyCodeReq, request: Request, ctx=Depends(deps.re
             return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
         return _err(400, err or "This access code is invalid, expired, or already used.")
     store.set_code_verified(user["id"])
+    # A TRIAL code grants its plan here, AFTER the single-use consume has already won its race — so
+    # a grant that fails can never cost someone their code. Best-effort by design: the account is
+    # authorized either way, and it simply falls through to the plan picker if the grant did not
+    # apply (a company member, or a colleague who established the domain first).
+    if grant:
+        try:
+            _ok, _why = acodes.apply_grant_plan(user["id"], grant)
+            print(f"[auth] access code grant {grant!r} for {user['id']}: "
+                  f"{'applied' if _ok else 'not applied — ' + str(_why)}")
+        except Exception as _e:                                           # noqa: BLE001
+            print("[auth] access code grant failed:", _e)
     return JSONResponse(_session_payload(ctx["user_id"], ctx.get("workspace_id")))
 
 

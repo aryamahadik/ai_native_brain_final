@@ -1264,6 +1264,11 @@ class AccessCodeReq(BaseModel):
     email: str | None = None
     ttl_days: int | None = None
     label: str | None = None
+    # "" / None → an ordinary invite: the recipient picks a plan.
+    # A plan key (e.g. "build") → a TRIAL invite: redeeming it assigns that plan, so the picker
+    # never appears. The account holds a REAL subscription, which is why nothing downstream needs
+    # to know it arrived via a code.
+    grant_plan: str | None = None
 
 
 @router.get("/api/admin/access-codes")
@@ -1275,10 +1280,13 @@ def list_access_codes(admin=Depends(deps.require_perm("manage_access_codes"))):
 def create_access_code(req: AccessCodeReq, request: Request,
                        admin=Depends(deps.require_perm("manage_access_codes")), _rl=_ADMIN_MUTATE_RL):
     ttl = int(req.ttl_days) * 24 * 3600 if req.ttl_days else None
-    raw, row = acodes.generate_code(admin, email=req.email, ttl_seconds=ttl, label=req.label)
+    raw, row = acodes.generate_code(admin, email=req.email, ttl_seconds=ttl, label=req.label,
+                                    grant_plan=getattr(req, "grant_plan", None))
     _audit(admin, request, "access.code_generated", category="platform", target_type="access_code",
            target_id=row["id"], title="Generated an access code",
-           detail=f"email={row.get('email') or 'anyone'}")   # records the id/email, NEVER the raw code
+           detail=(f"email={row.get('email') or 'anyone'}"
+                   + (f" · grants {row['grant_plan']}" if row.get("grant_plan") else "")))
+    # records the id/email/grant, NEVER the raw code
     return {"ok": True, "code": raw, "id": row["id"], **acodes.list_codes()}
 
 

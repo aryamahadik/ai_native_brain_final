@@ -29,9 +29,15 @@ def _mint_code():
     return f"{raw[0:4]}-{raw[4:8]}-{raw[8:12]}"
 
 
-def generate_code(admin, *, email=None, ttl_seconds=None, label=None):
+def generate_code(admin, *, email=None, ttl_seconds=None, label=None, grant_plan=None):
     """Mint + store a single-use code; return (raw_code, summary). The RAW code is returned to the admin
-    (the intended distributor) — it only authorizes ONE email to activate its account, nothing more."""
+    (the intended distributor) — it only authorizes ONE email to activate its account, nothing more.
+
+    `grant_plan` makes it a TRIAL code: redeeming it assigns that plan, so the plan picker never
+    appears. Deliberately a GRANT and not a bypass — the account ends up holding a real subscription,
+    so every downstream limit check, the usage pane and the billing screen all behave normally. A
+    "skip the picker" flag would instead create a class of plan-less-but-allowed accounts that every
+    one of those surfaces would have to special-case forever."""
     raw = _mint_code()
     cid = store._uuid()
     email_n = sec.normalize_email(email) if email else None
@@ -39,29 +45,33 @@ def generate_code(admin, *, email=None, ttl_seconds=None, label=None):
     exp = store._now() + ttl
     db.ac(
         "INSERT INTO access_codes SET id=:id, code_hash=:ch, label=:lb, email=:em, status=:cst, "
-        "used=false, created_by=:cb, created_by_email=:cbe, created_at=:ca, expires_at=:exp",
+        "grant_plan=:gp, used=false, created_by=:cb, created_by_email=:cbe, created_at=:ca, expires_at=:exp",
         {"id": cid, "ch": sec.sha256_hex(raw), "lb": label or None, "em": email_n, "cst": "active",
+         "gp": (str(grant_plan).strip().lower() if grant_plan else ""),
          "cb": admin.get("id"), "cbe": admin.get("email") or "", "ca": store.now_iso(), "exp": exp},
     )
-    return raw, {"id": cid, "email": email_n, "label": label or None, "expires_at": exp}
+    return raw, {"id": cid, "email": email_n, "label": label or None, "expires_at": exp,
+                 "grant_plan": (str(grant_plan).strip().lower() if grant_plan else "")}
 
 
 def redeem_for_user(code, *, user_id, user_email, ip=None, ua=None):
     """Redeem a single-use code to authorize a SIGNED-IN user's email. Atomically consumes the code
-    (only the request that flips used false→true wins → replay-safe). Returns (ok: bool, error: str|None).
-    Does NOT set users.code_verified — the caller does that after this returns ok."""
+    (only the request that flips used false→true wins → replay-safe).
+    Returns (ok: bool, error: str|None, grant_plan: str) — the plan this code grants, or "".
+    Does NOT set users.code_verified and does NOT apply the grant — the caller does both, so the
+    single-use consume stays one atomic step with nothing else riding on it."""
     code = (code or "").strip().upper()
     if not code:
-        return False, "Enter your access code."
+        return False, "Enter your access code.", ""
     th = sec.sha256_hex(code)
     rows = db.aq("SELECT FROM access_codes WHERE code_hash=:th LIMIT 1", {"th": th}) or []
     row = rows[0] if rows else None
     if not row or row.get("used") or row.get("status") != "active":
-        return False, "This access code is invalid or has already been used."
+        return False, "This access code is invalid or has already been used.", ""
     if float(row.get("expires_at") or 0) < store._now():
-        return False, "This access code has expired."
+        return False, "This access code has expired.", ""
     if row.get("email") and sec.normalize_email(user_email) != row["email"]:
-        return False, "This code was issued for a different email address."
+        return False, "This code was issued for a different email address.", ""
     res = db.ac(
         "UPDATE access_codes SET used=true, status=:cst, used_by_user_id=:uid, used_by_email=:em, "
         "redeemed_at=:g, used_ip=:ip, used_ua=:ua "
@@ -70,8 +80,52 @@ def redeem_for_user(code, *, user_id, user_email, ip=None, ua=None):
          "ip": ip or "", "ua": (ua or "")[:300], "th": th},
     )
     if store._affected(res) < 1:   # lost the single-use race
-        return False, "This access code has already been used."
-    return True, None
+        return False, "This access code has already been used.", ""
+    return True, None, str(row.get("grant_plan") or "").strip().lower()
+
+
+def apply_grant_plan(user_id, plan_key):
+    """Assign the plan an access code granted. Returns (ok, detail).
+
+    THE COMPANY RULE IS THE SAME ONE, DELIBERATELY. On a corporate domain the company record is
+    created by whoever COMMITS TO A PLAN FIRST — that is what `select_plan` does when it sees a
+    `company_candidate`, and it is where `established_via='first_plan_purchase'` comes from. A code
+    that grants a plan IS that commitment, so it must establish the company the same way; letting it
+    assign a plan without claiming the domain would leave a paid-up account that is nobody's company,
+    and the next colleague to pick a plan would silently become the owner instead.
+
+    A company MEMBER is not given their own plan. That is not a limitation to route around — members
+    ride the owner's plan by design (`company_member` never sees the picker), so granting them a
+    personal one would create a second billing principal inside one company. The redemption still
+    succeeds; the grant simply does not apply, and says so.
+    """
+    from auth import store as _store
+    from billing import store as _bstore
+    from billing import plans as _plans
+    key = str(plan_key or "").strip().lower()
+    if not key:
+        return False, ""
+    plan = _plans.get(key)
+    if plan is None:
+        return False, f"unknown plan {key!r}"
+    state = _store.company_account_state(user_id)
+    kind = state.get("kind")
+    if kind == "company_member":
+        return False, "rides the company owner's plan"
+    if kind == "verification_required":
+        return False, "work email not verified yet"
+    account_id = user_id
+    if kind == "company_candidate":
+        try:
+            company = _store.claim_company_for_verified_user(user_id)
+        except Exception as e:                                            # noqa: BLE001
+            return False, f"could not establish the company: {type(e).__name__}"
+        if not company or company.get("owner_id") != user_id:
+            # A verified colleague won the race and owns the domain — they are the billing
+            # principal now, so this account is a member and must not get its own plan.
+            return False, "another colleague established this company first"
+    _bstore.set_plan(account_id, key, status="active")
+    return True, key
 
 
 def consumed_by_user(code, user_id):
