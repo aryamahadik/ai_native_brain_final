@@ -7239,6 +7239,13 @@ def _freeze_evidence_catalog(result):
             row["stream"] = m["stream"]
         if m.get("label") and not row.get("label"):
             row["label"] = m["label"][:120]
+        # THE SOURCE SITE. signal_meta already resolves it (initiatives.store._sf_domain reads the
+        # scraped row's provenance receipt), and HypothesesView keys its site-logo branch on
+        # `item.domain` — but the domain was never copied onto the row here, so that branch could
+        # not fire even when the evidence WAS a scraped page. Empty for every other integration by
+        # design: a Jira issue's "site" is Jira, which is the brand logo the row already shows.
+        if m.get("domain"):
+            row["domain"] = m["domain"]
         integ, stream, slug = _parse_integration_fields(row.get("integration"), row.get("stream"),
                                                         row.get("integration"))
         row["integration"], row["stream"], row["integration_slug"] = integ, stream, slug
