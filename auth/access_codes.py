@@ -124,7 +124,12 @@ def apply_grant_plan(user_id, plan_key):
             # A verified colleague won the race and owns the domain — they are the billing
             # principal now, so this account is a member and must not get its own plan.
             return False, "another colleague established this company first"
-    _bstore.set_plan(account_id, key, status="active")
+    # status="trialing", not "active". Nothing in the codebase gates on subscription status today,
+    # so this is inert to every limit check and entitlement — the account holds a real Build plan
+    # with Build's capacity. It exists so the billing pane can say "Free trial" instead of quoting a
+    # price the person was never asked to pay, and so you can tell a granted plan from a purchased
+    # one later without guessing from the audit log.
+    _bstore.set_plan(account_id, key, status="trialing")
     return True, key
 
 

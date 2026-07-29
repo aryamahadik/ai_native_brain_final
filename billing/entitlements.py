@@ -342,9 +342,14 @@ def entitlements_payload(user_id, fresh=False):
     bypass = bool(user and is_bypass(account_id))
     plan = plan_for(account_id)
     usage = usage_for(account_id, fresh=fresh)
+    # A TRIAL plan is a real plan with a real capacity — it just was not bought. The pane needs to
+    # know so it can show the limits without quoting a price nobody agreed to.
+    _sub = bstore.get_subscription(account_id)
+    _trialing = bool(_sub and str(_sub.get("status") or "").lower() == "trialing")
     out = {
         "enabled": True,
         "bypass": bypass,
+        "trial": _trialing and not company_member,
         "needs_plan": (plan is None) and not bypass and _owns_or_brand_new(user_id) and not company_member,
         "plan": (plan.to_public() if plan and not company_member else None),
         "usage": (usage if not company_member else None),

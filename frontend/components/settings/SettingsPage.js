@@ -1460,6 +1460,8 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
 
   const enabled = summary?.enabled ?? billing.enabled;
   const bypass = summary?.bypass ?? billing.bypass;
+  // Granted via a trial access code: a real plan, real capacity, no price.
+  const trial = summary?.trial ?? billing.trial ?? false;
   const plan = summary?.plan || billing.plan || null;
   const usage = summary?.usage || billing.usage || {};
   const canManageBilling = !!summary?.can_manage_billing;
@@ -1512,18 +1514,27 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
     <Pane>
       <PaneHeader eyebrow="Workspace" title="Plan & usage" desc="Your plan and how much of Vernais you're using." />
 
+      {/* A TRIAL account holds a REAL plan with that plan's real capacity — it simply was not
+          bought. So the meters below are unchanged and honest, and only the PRICE changes: quoting
+          $2,199/month to someone who was handed a code reads as a bill they owe. */}
       <PlanCard
-        badge={bypass ? 'TESTING ACCOUNT' : 'CURRENT PLAN'}
+        badge={bypass ? 'TESTING ACCOUNT' : trial ? 'FREE TRIAL' : 'CURRENT PLAN'}
         name={bypass ? 'Internal · unlimited (test)' : (plan ? `Vernais · ${plan.name}` : 'No plan selected')}
-        price={`$${(plan?.platform_fee || 0).toLocaleString()}`}
+        price={bypass || trial ? 'Free' : `$${(plan?.platform_fee || 0).toLocaleString()}`}
+        cycle={trial ? 'trial' : (bypass ? '' : '/ month')}
         desc={bypass
           ? 'This account bypasses billing — every limit is waived and nothing is metered or charged.'
-          : (plan ? (plan.blurb || 'Your current plan.') : 'Choose a plan to start using Vernais.')}>
-        {!bypass && canManageBilling && (
+          : trial
+            ? `You're on a free trial of ${plan?.name || 'Vernais'} — the full plan, nothing to pay. The limits below are the ones that apply.`
+            : (plan ? (plan.blurb || 'Your current plan.') : 'Choose a plan to start using Vernais.')}>
+        {!bypass && !trial && canManageBilling && (
           <Button variant="primary" onClick={() => setShowPicker(true)}>{plan ? 'Change plan' : 'Choose a plan'}</Button>
         )}
-        {!bypass && !canManageBilling && (
+        {!bypass && !trial && !canManageBilling && (
           <span className="faint set-note">Only an owner or admin can change the plan.</span>
+        )}
+        {trial && canManageBilling && (
+          <Button variant="ghost" onClick={() => setShowPicker(true)}>See plans</Button>
         )}
       </PlanCard>
 
