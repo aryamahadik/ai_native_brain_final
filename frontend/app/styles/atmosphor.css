@@ -470,10 +470,12 @@ input,select,textarea{font-family:inherit;}
   border-radius:var(--r-xl); box-shadow:var(--shadow-modal); opacity:0; animation:modal-in var(--d3) var(--spring) forwards;
   /* taller/vertically-longer popups for comfortable forms */
   min-height:min(400px, calc((100vh - 96px) / var(--zoom,1))); display:flex; flex-direction:column;
-  /* Nothing may exceed the true viewport. Variants make __body the scroller, so tall content
-     scrolls INSIDE the dialog instead of pushing the dialog off the screen. */
-  max-height:calc((100dvh - 32px) / var(--zoom,1));
 }
+/* DELIBERATELY NO `max-height` on the base. Capping the shell is only safe when the body is the
+   scroller, and the base `.modal__body` sets no `overflow` (so it defaults to visible) while
+   `.modal--wide` explicitly sets `overflow:visible; max-height:none`. A base cap would therefore
+   make tall content spill OUTSIDE the frame rather than scroll inside it. Each variant that needs a
+   height cap declares its own alongside a scrolling body — see --seats and --add-integration. */
 .modal__body{ flex:1; }
 @keyframes modal-in{to{opacity:1; transform:translate(-50%,-50%);}}
 .modal__head{padding:var(--s4) var(--s5) var(--s3); display:flex; align-items:flex-start; justify-content:space-between; gap:12px;}

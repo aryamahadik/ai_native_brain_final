@@ -129,6 +129,24 @@ for rel, sel_names in [
         ok(f"G3.2 {sel} caps are zoom-corrected", len(raws) > 0 and divided >= len(raws),
            f"{len(raws)} viewport unit(s), {divided} divided by --zoom")
 
+# G3.6 · a modal that CAPS its height must give its body a scroller, or tall content spills
+# outside the frame instead of scrolling inside it. (I shipped a base cap without this and it would
+# have broken .modal--wide, whose body is explicitly overflow:visible / max-height:none.)
+_atmos = strip_comments_css(read(FE, "app", "styles", "atmosphor.css"))
+_views = strip_comments_css(read(FE, "app", "styles", "views.css"))
+_base = _atmos[_atmos.find(".modal{"):_atmos.find("}", _atmos.find(".modal{")) + 1]
+ok("G3.6 the .modal BASE declares no max-height", "max-height" not in _base,
+   "the base body has no overflow, and --wide sets overflow:visible — a base cap makes it spill")
+for sel in (".modal--seats", ".modal--add-integration"):
+    _r = _views[_views.find(sel + "{"):_views.find("}", _views.find(sel + "{")) + 1]
+    if "max-height" not in _r:
+        continue
+    _body = _views[_views.find(sel + " .modal__body"):]
+    _body = _body[:_body.find("}") + 1]
+    ok(f"G3.7 {sel} caps its height AND scrolls somewhere inside",
+       "overflow:auto" in _body.replace(" ", "") or "overflow:hidden" in _body.replace(" ", ""),
+       f"body rule: {_body.strip()[:90]}")
+
 settings = read(FE, "components", "settings", "SettingsPage.js")
 picker = settings[settings.find("{showPicker && ("):]
 picker = picker[:picker.find("<PlanSelection")]
