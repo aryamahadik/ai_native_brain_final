@@ -141,6 +141,15 @@ def select_plan(req: SelectPlanReq, ctx=Depends(deps.require_user)):
     account_id, state, denied = _plan_account_for(ctx)
     if denied:
         return denied
+    # A FREE TRIAL IS NOT SELF-SERVICE. The trial pane hides the Change-plan button, but hiding a
+    # button is not a control: this endpoint was still open, so a trial account could move ITSELF
+    # onto another plan — including downgrading out of the capacity it was given, which is the one
+    # thing a granted trial must not allow. A trial is ended by an admin (Change plan → Active), not
+    # by the person holding it.
+    _sub = bstore.get_subscription(account_id)
+    if _sub and str(_sub.get("status") or "").lower() == "trialing":
+        return _err(403, "You're on a free trial — your plan is managed for you. "
+                         "Contact us to move onto a paid plan.")
     if state.get("kind") == "company_candidate":
         # This is the company-establishment commit: work-email proof was completed earlier, but
         # the global domain record is created only as this first selectable plan is purchased.
