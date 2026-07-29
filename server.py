@@ -2687,8 +2687,16 @@ def _enrich_inbox_items(items):
             nm = _name_from_text(it.get("title")) or (_name_from_text(it.get("body")) if it.get("kind") == "meeting_live" else "")
             if nm:
                 actor = resolve_by_name(nm) or {"id": "", "name": nm, "email": "", "avatar": ""}
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        # A task notification's hero shows the ASSIGNEE avatar from a snapshot in meta — resolve it to
+        # the assignee's CURRENT avatar (their id is carried in meta) so it never shows a stale face.
+        aid = meta.get("assignee_id")
+        if aid:
+            fresh = resolve_user(aid)
+            if fresh and fresh.get("avatar"):
+                meta = {**meta, "assignee_avatar": fresh["avatar"]}
         out.append({**it, "actor": actor, "meeting": mc, "joinable": bool(mc and mc.get("joinable")),
-                    "meta": it.get("meta") if isinstance(it.get("meta"), dict) else {}})
+                    "meta": meta})
     return out
 
 
@@ -3790,6 +3798,7 @@ def get_initiative_ep(iid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
+    _refresh_person_avatars([it])               # owner/reporter avatars stay live (not stale-on-change), like the list
     it["is_owner"] = _is_initiative_owner(it)   # gate the per-row delete in the cluster table (owner/reporter/admin)
     it["is_admin"] = _is_platform_admin()       # god-mode: drives the admin override controls in the UI
     # IS THIS SNAPSHOT STILL PINNED TO THE GRAPH THAT BUILT IT? Reported ONCE, here, so a re-minted

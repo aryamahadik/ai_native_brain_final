@@ -932,6 +932,9 @@ def _notify_task_created(iid, it, task):
                 body=str(task.get("overview") or task.get("description") or "")[:280],
                 dedup_key=f"task:{task.get('id')}",
                 meta={"assignee": who.get("name") or "Unassigned",
+                      # carry the assignee's id so the inbox can resolve their CURRENT avatar at read
+                      # time (the snapshot below goes stale if they later change it).
+                      "assignee_id": who.get("id") or "",
                       "assignee_avatar": who.get("avatar") or "",
                       "status": task.get("status") or "todo",
                       "due": task.get("due") or "",
@@ -2555,6 +2558,10 @@ def register(app):
         if not (me or {}).get("id"):
             return {"ok": False, "error": "forbidden"}
         fresh = store.toggle_comment_reaction(cid, req.emoji, me)
+        # Resolve the author + every reactor to their CURRENT avatar (the write only refreshed the
+        # caller's own), so the returned comment never carries a stale face.
+        if fresh:
+            store._fresh_avatars([fresh], keys=("author",))
         return {"ok": bool(fresh), "comment": fresh}
 
     # ── people / scheduling ───────────────────────────────────────────────────────

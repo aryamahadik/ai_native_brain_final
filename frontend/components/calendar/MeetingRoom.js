@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react
 import { createPortal } from 'react-dom';
 import './calendar.css';
 import './meeting.css';                 // loaded AFTER calendar.css — owns the redesigned window chrome
-import { Room, RoomEvent, Track } from 'livekit-client';
+import { Room, RoomEvent, Track, ParticipantKind } from 'livekit-client';
 import { IconButton, Icon, useMenu } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
@@ -78,8 +78,10 @@ const AGENT_IDENTITY = /^agent[-_]/i;
 function isServiceParticipant(p) {
   if (!p) return false;
   if (AGENT_IDENTITY.test(String(p.identity || ''))) return true;
-  const kind = p.kind;                       // livekit ParticipantKind.AGENT === 3
-  if (kind === 3 || String(kind).toLowerCase() === 'agent') return true;
+  /* `p.kind` is the numeric ParticipantKind enum (never a string). AGENT is 4 — the old code
+     tested `=== 3`, which is SIP, so it never actually matched an agent (the `agent-` identity
+     regex above was carrying the whole load), and the `String(kind)==='agent'` branch was dead. */
+  if (p.kind === ParticipantKind.AGENT) return true;
   try {
     const m = p.metadata ? JSON.parse(p.metadata) : null;
     if (m && (m.agent === true || m.role === 'agent' || m.bot === true)) return true;
@@ -391,8 +393,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [captions, setCaptions] = useState([]);            // recent {key, name, text}
   const [showCaptions, setShowCaptions] = useState(true);
   const [reactOpen, setReactOpen] = useState(false);
+  const [reactAnchor, setReactAnchor] = useState(null);   // trigger rect — the popover is portaled, so it needs coords
   const [reactSearch, setReactSearch] = useState('');
   const [reactCat, setReactCat] = useState('');
+  const overlayRef = useRef(null);                        // portal target for the reactions popover (a body-level, unzoomed node)
+  const reactPopRef = useRef(null);
   const [recording, setRecording] = useState(!!join.recording);
   const recordedEverRef = useRef(!!join.recording);
   const transcriberRef = useRef(null);
@@ -402,6 +407,13 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const browserCaptions = join.browser_captions !== false;
   const myId = join.identity;
   const myName = join.name || 'You';
+  // Refs the long-lived room-event handlers read WITHOUT being in their dependency array (the connect
+  // effect binds once and would otherwise close over the first render's state). Kept in sync below.
+  const handUpRef = useRef(false);
+  const chatOpenRef = useRef(false);
+  // A full LiveKit reconnect tears down and re-adds every remote participant; surface it so the UI
+  // shows "Reconnecting…" instead of an empty room, and so the pin can be preserved across it.
+  const [reconnecting, setReconnecting] = useState(false);
 
   // what was written when the meeting was SCHEDULED — the agenda + any attached files. Surfaced in-call
   // behind the "Details" control so people don't have to leave the room to find them.
@@ -431,11 +443,20 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     catch { /* not connected yet */ }
   }, []);
 
+  // Every reaction schedules its own auto-expiry; track the ids so a Leave/unmount within 3.6s of a
+  // reaction doesn't fire setReactions against an unmounted tree (React's "state update on unmounted
+  // component" warning). Cleared in a dedicated unmount effect below.
+  const reactionTimersRef = useRef([]);
   const pushReaction = useCallback((emoji, name) => {
     const key = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setReactions((rs) => [...rs, { key, emoji, name }].slice(-12));
-    setTimeout(() => setReactions((rs) => rs.filter((x) => x.key !== key)), 3600);
+    const id = setTimeout(() => {
+      setReactions((rs) => rs.filter((x) => x.key !== key));
+      reactionTimersRef.current = reactionTimersRef.current.filter((t) => t !== id);
+    }, 3600);
+    reactionTimersRef.current.push(id);
   }, []);
+  useEffect(() => () => { reactionTimersRef.current.forEach(clearTimeout); reactionTimersRef.current = []; }, []);
   const pushCaption = useCallback((name, text) => {
     const key = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setCaptions((cs) => [...cs, { key, name, text }].slice(-5));
@@ -458,8 +479,23 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       let vid = null, screen = null;
       p.trackPublications.forEach((pub) => {
         if (!pub.track) return;
-        if (pub.source === Track.Source.ScreenShare) screen = pub.track;
-        else if (pub.source === Track.Source.Camera) vid = pub.track;
+        if (pub.source === Track.Source.ScreenShare) {
+          /* THE BLACK-FRAME FIX. When a screen share stops — whether via our Share button or the
+             browser's own "Stop sharing" bar — LiveKit unpublishes the track, but for a tick the
+             publication can still hang off the participant with a DEAD MediaStreamTrack
+             (readyState === 'ended'). Pushing a tile for it attaches a stopped track, which paints a
+             frozen black frame; because the tile id (`identity:screen`) still exists, neither the
+             pin-cleanup effect nor `firstScreen` clears it, so the stage stays black until some
+             unrelated rebuild (the user toggling their camera) finally runs after the publication is
+             gone. Treating an ended track as already-absent makes the screen tile disappear the
+             instant sharing stops. Only screens need this — a camera MUTES (stays live) and its
+             off-state is driven by isCameraEnabled + the avatar placeholder, so leave it untouched. */
+          const mst = pub.track.mediaStreamTrack;
+          if (mst && mst.readyState === 'ended') return;
+          screen = pub.track;
+        } else if (pub.source === Track.Source.Camera) {
+          vid = pub.track;
+        }
       });
       const suffix = isLocal ? ':l' : '';
       if (screen) {
@@ -496,11 +532,23 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     const onAudio = (track) => {
       if (track.kind !== 'audio') return;
       try {
+        // If teardown has begun (alive=false, or React already nulled audioRef during unmount), do
+        // NOT append — a post-unmount TrackSubscribed would otherwise fall back to document.body and
+        // leave a live <audio autoplay> node with nothing left to remove it.
+        if (!alive || !audioRef.current) return;
         const el = track.attach();          // livekit creates a dedicated element
         el.autoplay = true;
         el.style.display = 'none';
-        (audioRef.current?.parentNode || document.body).appendChild(el);
+        (audioRef.current.parentNode || document.body).appendChild(el);
       } catch { /* ignore */ }
+    };
+    /* Detach on unsubscribe — TrackUnsubscribed used to only rebuild, never removing the <audio>
+       element onAudio appended, so a participant leaving (or a resubscribe) orphaned a hidden audio
+       node in the DOM and could double up a live participant's audio. detach() removes every element
+       LiveKit bound to this track; we drop them from the document. */
+    const offAudio = (track) => {
+      if (track.kind !== 'audio') return;
+      try { track.detach().forEach((el) => el.remove()); } catch { /* ignore */ }
     };
     const onData = (payload, participant, _kind, topic) => {
       if (!alive) return;
@@ -511,7 +559,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       if (topic === CHAT_TOPIC && msg.text) {
         const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setMessages((ms) => [...ms, { id: `${idn}_${Date.now()}`, name: who, text: String(msg.text).slice(0, 2000), time, self: false }]);
-        setChatOpen((open) => { if (!open) setUnread((u) => u + 1); return open; });
+        // Read the OPEN state from a ref, not by calling setChatOpen with a side-effecting updater — an
+        // impure updater double-fires under React StrictMode (dev) and over-counts unread.
+        if (!chatOpenRef.current) setUnread((u) => u + 1);
       } else if (topic === REACT_TOPIC && msg.emoji) {
         pushReaction(String(msg.emoji).slice(0, 8), who);
       } else if (topic === HAND_TOPIC) {
@@ -524,17 +574,33 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       }
     };
 
+    // A new participant missed any hand-raise / recording state broadcast before they joined (LiveKit
+    // data messages only reach peers connected at send time). Replay MY current state to them so a
+    // late joiner sees my raised hand — mirrors how `recording` is seeded from the join payload.
+    const onParticipantJoin = () => {
+      if (!alive) return;
+      if (handUpRef.current) publish(HAND_TOPIC, { raised: true }, true);
+      onUpdate();
+    };
     room
-      .on(RoomEvent.ParticipantConnected, onUpdate)
-      .on(RoomEvent.ParticipantDisconnected, (p) => { setHands((hs) => { const n = new Set(hs); n.delete(p?.identity); return n; }); onUpdate(); })
+      .on(RoomEvent.ParticipantConnected, onParticipantJoin)
+      .on(RoomEvent.ParticipantDisconnected, (p) => { if (alive) setHands((hs) => { const n = new Set(hs); n.delete(p?.identity); return n; }); onUpdate(); })
       .on(RoomEvent.TrackSubscribed, (t) => { onAudio(t); onUpdate(); })
-      .on(RoomEvent.TrackUnsubscribed, onUpdate)
+      .on(RoomEvent.TrackUnsubscribed, (t) => { offAudio(t); onUpdate(); })
+      // A failed subscribe leaves a camera tile that is pixel-identical to a mute and never repaints;
+      // rebuild so it tracks the SDK's retry/state instead of freezing until an unrelated event.
+      .on(RoomEvent.TrackSubscriptionFailed, onUpdate)
       .on(RoomEvent.LocalTrackPublished, onUpdate)
       .on(RoomEvent.LocalTrackUnpublished, onUpdate)
       .on(RoomEvent.TrackMuted, onUpdate)
       .on(RoomEvent.TrackUnmuted, onUpdate)
       .on(RoomEvent.ActiveSpeakersChanged, (spk) => { if (alive) setSpeakers((spk || []).map((s) => s.identity)); })
       .on(RoomEvent.DataReceived, onData)
+      // A FULL reconnect unwinds every remote participant (they briefly leave the tile list) then
+      // rejoins with the SAME identities. Surface the interim state and let the pin survive it (the
+      // pin-cleanup effect is guarded on `reconnecting`).
+      .on(RoomEvent.Reconnecting, () => { if (alive) setReconnecting(true); })
+      .on(RoomEvent.Reconnected, () => { if (alive) { setReconnecting(false); onUpdate(); if (handUpRef.current) publish(HAND_TOPIC, { raised: true }, true); } })
       .on(RoomEvent.Disconnected, () => { if (alive) setStatus((s) => (s === 'connected' ? 'ended' : s)); });
 
     (async () => {
@@ -547,7 +613,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         const wantMic = prefs ? prefs.micOn !== false : true;
         const wantCam = prefs ? prefs.camOn !== false : true;
         try { await room.localParticipant.setMicrophoneEnabled(wantMic, prefs?.micId ? { deviceId: prefs.micId } : undefined); } catch { /* denied */ }
+        if (!alive) return;
         try { await room.localParticipant.setCameraEnabled(wantCam, prefs?.camId ? { deviceId: prefs.camId } : undefined); } catch { /* denied */ }
+        if (!alive) return;
         // the green room's SPEAKER pick (only offered where setSinkId exists — see MeetingPreJoin)
         if (prefs?.spkId) { try { await room.switchActiveDevice('audiooutput', prefs.spkId); } catch { /* output switching refused */ } }
         if (alive) rebuild(room);
@@ -605,10 +673,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   }, [status, recording, showCaptions, browserCaptions, eid, myName, publish, pushCaption]);
 
   /* A pin must not outlive its tile — a pinned participant leaving, or stopping their share, would
-     otherwise leave the stage empty with no way back except un-pinning something invisible. */
+     otherwise leave the stage empty with no way back except un-pinning something invisible.
+     EXCEPT during a full reconnect: LiveKit briefly removes every remote participant then re-adds
+     them with the SAME tile ids, so clearing the pin here would drop it spuriously. Skip while
+     reconnecting; when it finishes, the same-id tile reappears and the still-set pin re-resolves. */
   useEffect(() => {
+    if (reconnecting) return;
     if (pinned && !tiles.some((t) => t.id === pinned)) setPinned(null);
-  }, [tiles, pinned]);
+  }, [tiles, pinned, reconnecting]);
 
   /* SELF-VIEW — hidden by CSS, never removed from the tree (unmounting detaches the track and the
      [track] effect will not re-run to repair it). Only my CAMERA tile is hideable: my shared SCREEN
@@ -717,9 +789,15 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     try {
       await r.localParticipant.setScreenShareEnabled(v);
       setSharing(v);
+      /* Rebuild NOW, off the resolved promise, instead of waiting for the LocalTrackUnpublished
+         event. On stop, the publication is already gone here, so the stale screen tile is dropped
+         immediately and the stage reverts to faces the same frame — no dependence on event timing
+         (the browser-native "Stop sharing" path is covered by the ended-track guard in `add`). */
+      rebuild(r);
     } catch (e) {
       // The browser owns display-capture permission; do not leave the UI claiming the share started.
       setSharing(!!r.localParticipant.isScreenShareEnabled);
+      rebuild(r);
       toast(e?.message || 'Screen sharing was not granted by your browser.', { type: 'error' });
     }
   };
@@ -786,16 +864,37 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     publish(CHAT_TOPIC, { text }, true);
     setDraft('');
   };
-  const toggleChat = () => { setChatOpen((o) => { if (!o) setUnread(0); return !o; }); };
+  useEffect(() => { chatOpenRef.current = chatOpen; }, [chatOpen]);
+  /* Opening Chat closes Info — mirroring the Details handler, which already closes Chat. Without this
+     the two panels' state desynced: opening Chat over Info hid the InfoPanel (render gate is
+     `infoOpen && !chatOpen`) but left the Details button lit with `active={infoOpen}`, and closing
+     Chat then re-revealed Info unexpectedly. */
+  const toggleChat = () => { setChatOpen((o) => { if (!o) { setUnread(0); setInfoOpen(false); } return !o; }); };
 
   const handUp = hands.has(myId);
+  useEffect(() => { handUpRef.current = handUp; }, [handUp]);
+  const closeReact = useCallback(() => { setReactOpen(false); setReactAnchor(null); }, []);
+  /* Dismiss the reactions popover on an outside click or Escape — it had neither, so it could only be
+     closed by picking an emoji or toggling the button again. Listeners live only while it's open. */
+  useEffect(() => {
+    if (!reactOpen) return undefined;
+    const onDown = (e) => {
+      if (reactPopRef.current && reactPopRef.current.contains(e.target)) return;   // inside the popover
+      if (e.target.closest && e.target.closest('.mtg-react-wrap')) return;         // the toggle button itself
+      closeReact();
+    };
+    const onKey = (e) => { if (e.key === 'Escape') closeReact(); };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); };
+  }, [reactOpen, closeReact]);
   const toggleHand = () => {
     const v = !handUp;
     setHands((hs) => { const n = new Set(hs); if (v) n.add(myId); else n.delete(myId); return n; });
     publish(HAND_TOPIC, { raised: v }, true);
   };
 
-  const react = (emoji) => { pushReaction(emoji, myName); publish(REACT_TOPIC, { emoji }, false); setReactOpen(false); };
+  const react = (emoji) => { pushReaction(emoji, myName); publish(REACT_TOPIC, { emoji }, false); closeReact(); };
 
   const toggleRecording = async () => {
     if (!canRecord) return;
@@ -852,6 +951,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   // `.atmos-ui` re-establishes the design tokens outside the app subtree.
   return createPortal(
     <div
+      ref={overlayRef}
       className={`atmos-ui mtg-overlay${minimized ? ' mtg-overlay--min' : ''}${expanded ? ' mtg-overlay--max' : ''}`}
       role="dialog" aria-modal={expanded ? 'true' : 'false'} aria-label="Meeting"
     >
@@ -895,7 +995,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
 
         <div className="mtg-body">
           <div className="mtg-stage">
-            {status === 'connected' && overtime && !otDismissed && (
+            {/* A full LiveKit reconnect empties the room for a moment; say so instead of showing an
+                empty stage. Takes precedence over the overtime nudge. */}
+            {reconnecting && (
+              <div className="mtg-banner" role="status">
+                <span>Reconnecting…</span>
+              </div>
+            )}
+            {status === 'connected' && !reconnecting && overtime && !otDismissed && (
               <div className="mtg-banner" role="status">
                 <span>⏰ Scheduled time is up — wrap up or keep going.</span>
                 <button type="button" className="mtg-banner-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss"><Icon name="x" size={13} /></button>
@@ -1020,9 +1127,33 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               onClick={(e) => openLayoutMenu(e.currentTarget)}
             ><Icon name="grid" size={17} /></MeetingControl>
             <div className="mtg-react-wrap">
-              <MeetingControl label="React" active={reactOpen} onClick={() => setReactOpen((o) => !o)} disabled={status !== 'connected'}><Icon name="star" size={17} /></MeetingControl>
-            {reactOpen && (
-              <div className="cal-pop mtg-react-pop" onClick={(e) => e.stopPropagation()}>
+              <MeetingControl label="React" active={reactOpen}
+                onClick={(e) => {
+                  if (reactOpen) { closeReact(); return; }
+                  /* Capture the trigger rect: the popover is PORTALED out of this scrolling control
+                     row (which clips overflow), so it positions itself from these coords instead of
+                     `position:absolute` relative to a clipped ancestor. */
+                  const btn = e.currentTarget.closest('.mtg-react-wrap') || e.currentTarget;
+                  setReactAnchor(btn.getBoundingClientRect());
+                  setReactOpen(true);
+                }}
+                disabled={status !== 'connected'}><Icon name="star" size={17} /></MeetingControl>
+            </div>
+            {/* PORTALED to the meeting overlay root (a body-level, UN-zoomed node — see useCallWindow),
+                so it escapes .mtg-ctlgroup's overflow clip AND .mtg-room's transform while keeping the
+                .mtg-overlay CSS scope. Positioned fixed from the trigger rect; pointer-events:auto in
+                case the base overlay layer is passthrough. */}
+            {reactOpen && reactAnchor && overlayRef.current && createPortal(
+              <div ref={reactPopRef} className="cal-pop mtg-react-pop mtg-react-pop--portal"
+                style={{
+                  position: 'fixed',
+                  left: reactAnchor.left + reactAnchor.width / 2,
+                  bottom: window.innerHeight - reactAnchor.top + 8,
+                  transform: 'translateX(-50%)',
+                  pointerEvents: 'auto',
+                  zIndex: 50,
+                }}
+                onClick={(e) => e.stopPropagation()}>
                 <div className="mtg-react-search">
                   <input className="mtg-react-input" placeholder="Search emoji…" value={reactSearch} onChange={(e) => setReactSearch(e.target.value)} autoFocus />
                 </div>
@@ -1048,9 +1179,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                     </div>
                   </>
                 )}
-              </div>
+              </div>,
+              overlayRef.current,
             )}
-            </div>
             <MeetingControl label="Hand" title={handUp ? 'Lower your hand' : 'Raise your hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
             <MeetingControl label="Captions" title={showCaptions ? 'Turn captions off' : 'Turn captions on'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
             <MeetingControl label="Chat" badge={unread > 0 ? (unread > 9 ? '9+' : unread) : null} active={chatOpen} onClick={toggleChat} disabled={status !== 'connected'}><Icon name="mail" size={16} /></MeetingControl>

@@ -899,6 +899,18 @@ def save_blocks(pid, blocks, rev=None, target=None, system=False):
         return {"ok": True, "rev": new_rev, "blocks": clean, "updated_at": now, "pruned_comments": pruned}
 
 
+def _fresh_authors(rows):
+    """Resolve each comment/revision `author` avatar to the CURRENT `users.avatar` at READ time, so
+    the history and discussion never show the face an author had when they wrote it (auth/avatars.py).
+    Best-effort — never raises; an unresolvable id keeps its stored snapshot."""
+    try:
+        from auth import avatars as _av
+        _av.refresh_people(rows, keys=("author",))
+    except Exception:                                                # noqa: BLE001
+        pass
+    return rows
+
+
 def _shape_revision(r, with_blocks=False):
     out = {"id": r.get("id"), "page_id": r.get("page_id"), "rev": _int(r.get("rev")),
            "author": r.get("author") if isinstance(r.get("author"), dict) else {},
@@ -918,7 +930,7 @@ def list_revisions(pid, target=None, limit=200):
         rows = _arcade(f"SELECT id, page_id, rev, author, size_bytes, block_count, created_at, updated_at "
                        f"FROM {_REVISIONS} WHERE page_id=:id ORDER BY rev DESC LIMIT {int(limit)}",
                        {"id": pid}, target)             # NOTE: no `blocks` — metadata only
-        return [_shape_revision(r) for r in rows]
+        return _fresh_authors([_shape_revision(r) for r in rows])
     except Exception as e:
         print("[pages] list_revisions failed:", e)
         return []
@@ -1014,7 +1026,7 @@ def list_comments(pid, target=None):
         if prows and not _can_see(prows[0]):
             return []
         rows = _arcade(f"SELECT FROM {_COMMENTS} WHERE page_id=:id ORDER BY created_at ASC LIMIT 1000", {"id": pid}, target)
-        return [_shape_comment(r) for r in rows]
+        return _fresh_authors([_shape_comment(r) for r in rows])
     except Exception as e:
         print("[pages] list_comments failed:", e)
         return []

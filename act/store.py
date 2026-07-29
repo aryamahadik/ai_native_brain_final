@@ -177,6 +177,34 @@ def norm_person(p):
             "avatar": p.get("avatar") or ""}
 
 
+def _fresh_avatars(rows, keys=("assignee", "reporter", "author")):
+    """Resolve every embedded person's avatar to the CURRENT `users.avatar` at READ time, so a task
+    or comment never renders the avatar its assignee/reporter/author had WHEN THE ROW WAS WRITTEN.
+    Act stamps a person's avatar onto the task/comment (owner_fields/norm_person), which then goes
+    stale the moment that user changes their avatar — this is the read-side fix (auth/avatars.py),
+    correct by construction and applied at the store's serialization boundary so every route,
+    the dashboard and My-tasks all show the live face. Best-effort: never raises, and an id that
+    can't be resolved keeps its stored snapshot (better than blanking a face)."""
+    try:
+        from auth import avatars as _av
+        _av.refresh_people(rows, keys=keys)
+        # `reaction_people` is a {user_id: {id,name,avatar}} MAP on a comment, not a standard person
+        # key, so refresh_people can't reach it — resolve those avatars by id directly.
+        maps = [r["reaction_people"] for r in (rows if isinstance(rows, (list, tuple)) else [rows])
+                if isinstance(r, dict) and isinstance(r.get("reaction_people"), dict)]
+        if maps:
+            ids = {str(uid) for m in maps for uid in m.keys() if uid}
+            live = _av.avatars_for(ids) if ids else {}
+            for m in maps:
+                for uid, person in m.items():
+                    fresh = live.get(str(uid))
+                    if fresh and isinstance(person, dict):
+                        person["avatar"] = fresh
+    except Exception:                                                # noqa: BLE001
+        pass
+    return rows
+
+
 # ── reading the initiative (the Decide handoff: the CHOSEN SOLUTION) ──────────────
 def read_initiative(iid, target=None):
     """Read the initiative doc fields Act needs (READ-ONLY; never written except the stage flip).
@@ -567,8 +595,8 @@ def _empty_sched():
 def list_tasks(iid, target=None):
     target = ensure_schema(target)
     try:
-        return _arcade(f"SELECT FROM {T_TASKS} WHERE initiative_id=:id ORDER BY position ASC",
-                       {"id": iid}, target)
+        return _fresh_avatars(_arcade(f"SELECT FROM {T_TASKS} WHERE initiative_id=:id ORDER BY position ASC",
+                                      {"id": iid}, target))
     except Exception as e:
         print("[act] list_tasks failed:", e)
         return []
@@ -582,7 +610,7 @@ def list_workspace_tasks(target=None):
     autostate task_ref match + Triage. No index → scan+cap."""
     target = ensure_schema(target)
     try:
-        return _arcade(f"SELECT FROM {T_TASKS} LIMIT {_WS_TASK_CAP}", None, target)
+        return _fresh_avatars(_arcade(f"SELECT FROM {T_TASKS} LIMIT {_WS_TASK_CAP}", None, target))
     except Exception as e:
         print("[act] list_workspace_tasks failed:", e)
         return []
@@ -592,7 +620,7 @@ def get_task(tid, target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {T_TASKS} WHERE id=:id LIMIT 1", {"id": tid}, target)
-        return rows[0] if rows else None
+        return _fresh_avatars(rows)[0] if rows else None
     except Exception as e:
         print("[act] get_task failed:", e)
         return None
@@ -856,7 +884,8 @@ def remove_solution_tasks(iid, sol_ids, target=None):
 def list_comments(tid, target=None):
     target = ensure_schema(target)
     try:
-        return _arcade(f"SELECT FROM {T_COMMENTS} WHERE task_id=:id ORDER BY seq ASC", {"id": tid}, target)
+        return _fresh_avatars(_arcade(f"SELECT FROM {T_COMMENTS} WHERE task_id=:id ORDER BY seq ASC", {"id": tid}, target),
+                              keys=("author",))
     except Exception as e:
         print("[act] list_comments failed:", e)
         return []

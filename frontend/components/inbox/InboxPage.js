@@ -14,6 +14,7 @@ import {
 } from '@/components/atmos-ui';
 import SectionFilter from '@/components/common/SectionFilter';
 import { Avatar as RealAvatar } from '@/lib/avatars';
+import { PlatformAvatar } from '@/components/AtmosphorLogo';
 import { InboxBackground, INBOX_BG_IDS, inboxBgName, getStoredInboxBg, storeInboxBg, inboxBgFor } from '@/lib/inboxBackgrounds';
 import './inbox.css';
 
@@ -133,6 +134,9 @@ function SystemAvatar({ size = 32 }) {
 }
 
 function ActorAvatar({ n, size = 32 }) {
+  // A PLATFORM message (announcement / digest / notice) is FROM THE PRODUCT — it shows the Vernais ·
+  // Atmosphor brand mark, never a person avatar and never the generic system glyph.
+  if (isPlatform(n.kind)) return <PlatformAvatar size={size} />;
   if (isSystem(n.kind)) return <SystemAvatar size={size} />;
   if (hasPerson(n.actor)) return <PersonAvatar person={n.actor} size={size} />;
   return <SystemAvatar size={size} />;
@@ -145,7 +149,11 @@ function LeadVisual({ n, size = 36 }) {
   const m = n.meta || {};
   let core = null;
   let badged = true;
-  if (t.cat === 'integration' && (m.tool || n.title)) {
+  if (isPlatform(n.kind)) {
+    // FROM VERNAIS · ATMOSPHOR — the brand mark, not a seeded person face (the announcement bug).
+    core = <PlatformAvatar size={size} />;
+    badged = false;
+  } else if (t.cat === 'integration' && (m.tool || n.title)) {
     core = <span className="nxi-logo"><BrandLogo name={m.tool || n.title} size={Math.round(size * 0.55)} /></span>;
   } else if (!isSystem(n.kind) && hasPerson(n.actor)) {
     core = <PersonAvatar person={n.actor} size={size} />;
@@ -573,7 +581,7 @@ function AnnouncementHero({ n }) {
     <div className={`card card--pad nhero nhero--ann nhero--${tone}`}>
       <div className="row between" style={{ marginBottom: 8, alignItems: 'center' }}>
         <span className="row gap1" style={{ alignItems: 'center' }}>
-          <span className="nann__mark" aria-hidden="true"><Icon name="ai" size={13} /></span>
+          <PlatformAvatar size={22} style={{ marginRight: 2 }} />
           <span className="eyebrow">FROM VERNAIS</span>
         </span>
         <span className={`nann__badge nann__badge--${tone}`}>{badge}</span>

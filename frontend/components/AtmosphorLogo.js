@@ -35,4 +35,45 @@ export function AtmosphorMark({ size = 28, className = '' }) {
   );
 }
 
+// Brand "avatar" chip for PLATFORM messages (admin announcements, digests, notices) — the
+// Vernais · Atmosphor logo MARK only (no wordmark), sat on a light plate so the navy mark reads in
+// BOTH light and dark themes. Used wherever a person avatar would otherwise be shown for a message
+// that comes FROM THE PRODUCT, not a person — so an announcement never renders a random seeded face.
+// Self-contained inline styles (no CSS chunk, no new asset), rounded to match the app's avatar tiles.
+export function PlatformAvatar({ size = 32, className = '', style, title = 'Vernais · Atmosphor' }) {
+  return (
+    <span
+      className={`brand-avatar ${className}`.trim()}
+      role="img"
+      aria-label={title}
+      title={title}
+      style={{
+        width: size,
+        height: size,
+        flex: 'none',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: Math.round(size * 0.28),
+        background: '#ffffff',
+        boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.08)',
+        overflow: 'hidden',
+        ...style,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: Math.round(size * 0.64),
+          height: Math.round(size * 0.64),
+          backgroundImage: 'url(/vernais-mark.png)',
+          backgroundSize: 'contain',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat',
+        }}
+      />
+    </span>
+  );
+}
+
 export default AtmosphorLogo;

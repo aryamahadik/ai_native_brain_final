@@ -273,6 +273,23 @@ def _shape(r):
     }
 
 
+def _fresh_people(events):
+    """Resolve the organizer + every guest's avatar to the CURRENT `users.avatar` at READ time, so a
+    calendar event never shows the face someone had when the event was created (auth/avatars.py).
+    The organizer is a nested `{id,...}` person; guests are a flat list keyed on `user_id`. Batched
+    (one lookup per shape), best-effort — never raises, unresolvable ids keep their snapshot."""
+    rows = events if isinstance(events, (list, tuple)) else [events]
+    try:
+        from auth import avatars as _av
+        _av.refresh_people(rows, keys=("organizer",))
+        guests = [g for ev in rows if isinstance(ev, dict)
+                  for g in (ev.get("guests") or []) if isinstance(g, dict)]
+        _av.refresh_flat(guests, "user_id", "avatar")
+    except Exception:                                                # noqa: BLE001
+        pass
+    return events
+
+
 def _meet_code():
     a = uuid.uuid4().hex
     return f"https://meet.google.com/{a[:3]}-{a[3:7]}-{a[7:10]}"
@@ -300,7 +317,7 @@ def list_events(target=None):
         out = [ev for ev in (_shape(r) for r in rows) if _can_see(ev)]
         if not CALENDAR_SHOW_TASK_EVENTS:
             out = [ev for ev in out if not (ev.get("from_task") or "").strip()]
-        return out
+        return _fresh_people(out)
     except Exception as e:
         print("[calevents] list failed:", e)
         return []
@@ -310,7 +327,7 @@ def get_event(eid, target=None):
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} WHERE id=:id LIMIT 1", {"id": eid}, target)
-        return _shape(rows[0]) if rows else None
+        return _fresh_people(_shape(rows[0])) if rows else None
     except Exception as e:
         print("[calevents] get failed:", e)
         return None

@@ -8,6 +8,12 @@ import {
 } from '@/components/atmos-ui';
 import GlobalSearch from '@/components/common/GlobalSearch';
 import UserAvatar from '@/components/UserAvatar';
+import { PlatformAvatar } from '@/components/AtmosphorLogo';
+
+// PLATFORM notifications (admin announcements / digests / notices) are FROM THE PRODUCT, not a
+// person — they carry the platform sender name ("Vernais · Atmosphor") with no avatar, so feeding
+// that name into a seeded avatar produced a random face. They show the brand mark instead.
+const PLATFORM_KINDS = new Set(['announcement', 'digest', 'notice']);
 
 // ── Stage-mix bar tint: ONE accent (the top / most-important stage) + neutral for the rest,
 //    matching app3's Overview "Where time goes" (accent first bar, --fill-2 otherwise). No raw hex. ──
@@ -342,10 +348,13 @@ function InboxCard({ items, unread, q, setQ, loading, onAll }) {
       ) : filtered.length ? (
         <div>
           {filtered.map((a) => {
+            const isPlatform = PLATFORM_KINDS.has(a.kind);
             const actor = a.actor && (a.actor.id || a.actor.name) ? a.actor : null;
             return (
               <div className="actfeed__row" key={a.id} style={{ alignItems: 'flex-start', gap: 10, opacity: a.read ? 0.72 : 1 }}>
-                {actor ? (
+                {isPlatform ? (
+                  <PlatformAvatar size={26} />
+                ) : actor ? (
                   <UserAvatar user={actor} size={26} showStatus={false} avatarStyle={{ flex: 'none' }} />
                 ) : (
                   <span className="dkpi__ico" style={{ width: 26, height: 26, flex: 'none' }}><Icon name="bell" size={13} /></span>
