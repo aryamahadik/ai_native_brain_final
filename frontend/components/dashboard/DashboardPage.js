@@ -619,7 +619,15 @@ function niceTicks(max, targetCount = 5) {
 function monotonePath(pts) {
   const n = pts.length;
   if (n === 0) return '';
-  if (n === 1) return `M ${pts[0][0]} ${pts[0][1]}`;
+  // ONE point cannot be a curve, but it must still be VISIBLE. A bare `M x y` draws nothing at all
+  // — no line and (once fed to areaPath) no area either — so the card rendered as an empty 200px
+  // box with a single dot in it. Draw a short flat mark through the point instead. The backend now
+  // pads the series to a minimum bucket count so this should not be reached in practice; it stays
+  // because a chart that silently renders NOTHING for valid data is a bug on its own.
+  if (n === 1) {
+    const [x, y] = pts[0];
+    return `M ${(x - 16).toFixed(2)} ${y.toFixed(2)} L ${(x + 16).toFixed(2)} ${y.toFixed(2)}`;
+  }
   if (n === 2) return `M ${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)} L ${pts[1][0].toFixed(2)} ${pts[1][1].toFixed(2)}`;
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
@@ -726,8 +734,12 @@ function TimelineChart({ data, variant }) {
   const pts = data.map((d, i) => [xAt(i), yAt(val(d))]);
   const baselineY = PAD_T + ih;
   const linePath = monotonePath(pts);
+  // The area closes the line down to the baseline, so it must close at the LINE's real extent. At
+  // n===1 monotonePath widens the point into a 32px flat mark, and using pts[0]/pts[n-1] (the same
+  // x twice) would collapse the fill to a zero-width sliver.
+  const [axL, axR] = n === 1 ? [pts[0][0] - 16, pts[0][0] + 16] : [pts[0]?.[0], pts[n - 1]?.[0]];
   const areaPath = pts.length
-    ? `${linePath} L ${pts[n - 1][0].toFixed(2)} ${baselineY} L ${pts[0][0].toFixed(2)} ${baselineY} Z`
+    ? `${linePath} L ${axR.toFixed(2)} ${baselineY} L ${axL.toFixed(2)} ${baselineY} Z`
     : '';
   const barW = Math.max(5, Math.min(26, step * 0.5));
 

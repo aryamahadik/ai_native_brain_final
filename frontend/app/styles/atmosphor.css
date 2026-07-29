@@ -453,12 +453,26 @@ input,select,textarea{font-family:inherit;}
 /* drawer scrim must sit BELOW the drawer (was inheriting --z-modal 500 > drawer 450, which blurred the panel) */
 .scrim--drawer{z-index:calc(var(--z-drawer) - 5);}
 @keyframes scrim-in{to{opacity:1;}}
+/* ZOOM-CORRECTED VIEWPORT CAPS. Every modal renders under a `zoom` — the shell's `.app{zoom}`, or
+   the atmos-ui Modal's own inline `style={{zoom}}` when it portals to the overlay host — and
+   viewport units are NOT divided by zoom, so a raw `100vh` renders `100vh * zoom` tall. That was
+   harmless while zoom was 0.8 (it only left a gap, which is what `--vh100` exists to fix), but
+   AtmosProvider.computeAutoZoom now returns 1.0 to 1.25, so on any monitor wider than 1200px a raw
+   cap OVERSHOOTS the screen and the dialog runs off the top and bottom edges, taking its header and
+   close button with it.
+   Dividing by `--zoom` at the point of use is the house pattern (act/PlanTable.js already does it)
+   and is exact in both directions. `--zoom` is set on <html> by AppShell, so it inherits
+   everywhere, inside the shell and inside a portal alike. At zoom 1 every expression below is an
+   identity, so nothing changes on a <=1200px screen. */
 .modal{
   position:fixed; left:50%; top:50%; transform:translate(-50%,-48%); z-index:var(--z-modal);
-  width:min(560px,calc(100vw - 48px)); background:var(--over); border:1.5px solid var(--frame);
+  width:min(560px,calc((100vw - 48px) / var(--zoom,1))); background:var(--over); border:1.5px solid var(--frame);
   border-radius:var(--r-xl); box-shadow:var(--shadow-modal); opacity:0; animation:modal-in var(--d3) var(--spring) forwards;
   /* taller/vertically-longer popups for comfortable forms */
-  min-height:min(400px, calc(100vh - 96px)); display:flex; flex-direction:column;
+  min-height:min(400px, calc((100vh - 96px) / var(--zoom,1))); display:flex; flex-direction:column;
+  /* Nothing may exceed the true viewport. Variants make __body the scroller, so tall content
+     scrolls INSIDE the dialog instead of pushing the dialog off the screen. */
+  max-height:calc((100dvh - 32px) / var(--zoom,1));
 }
 .modal__body{ flex:1; }
 @keyframes modal-in{to{opacity:1; transform:translate(-50%,-50%);}}

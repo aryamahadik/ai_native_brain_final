@@ -18474,6 +18474,12 @@ def _dash_throughput(rng):
 
 _MON_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+# Fewest buckets the initiative timeline will emit. A one-bucket series cannot draw a line (see
+# _dash_initiatives_series), so a brand-new workspace needs a zero lead-in to chart at all. 7 gives
+# a week of context at the daily cadence without inventing anything: the pre-first buckets are
+# genuinely 0 created / 0 cumulative.
+_DASH_SERIES_MIN_BUCKETS = int(os.environ.get("DASH_SERIES_MIN_BUCKETS", "7") or "7")
+
 
 def _dash_initiatives_series(items=None):
     """REAL initiative-creation timeline over the ACTUAL data span (earliest created →
@@ -18495,26 +18501,53 @@ def _dash_initiatives_series(items=None):
     first = dates[0]
     span_days = max(1, (now - first).days)
 
+    def _day_label(d):
+        return f"{_MON_ABBR[d.month - 1]} {d.day}"
+
+    def _month_label(d):
+        return f"{_MON_ABBR[d.month - 1]} {str(d.year)[2:]}"
+
+    def _month_add(d, k):
+        m = d.month - 1 + k
+        return datetime(d.year + m // 12, m % 12 + 1, 1, tzinfo=timezone.utc)
+
     buckets = []   # (start, end_excl, label)
     if span_days <= 21:
+        cadence, label = "day", _day_label
         cur = datetime(first.year, first.month, first.day, tzinfo=timezone.utc)
         while cur <= now and len(buckets) < 45:
             nxt = cur + timedelta(days=1)
-            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {cur.day}"))
+            buckets.append((cur, nxt, label(cur)))
             cur = nxt
     elif span_days <= 168:
+        cadence, label = "week", _day_label
         cur = datetime(first.year, first.month, first.day, tzinfo=timezone.utc)
         while cur <= now and len(buckets) < 45:
             nxt = cur + timedelta(days=7)
-            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {cur.day}"))
+            buckets.append((cur, nxt, label(cur)))
             cur = nxt
     else:
+        cadence, label = "month", _month_label
         cur = datetime(first.year, first.month, 1, tzinfo=timezone.utc)
         while cur <= now and len(buckets) < 45:
-            nxt = (datetime(cur.year + 1, 1, 1, tzinfo=timezone.utc) if cur.month == 12
-                   else datetime(cur.year, cur.month + 1, 1, tzinfo=timezone.utc))
-            buckets.append((cur, nxt, f"{_MON_ABBR[cur.month - 1]} {str(cur.year)[2:]}"))
+            nxt = _month_add(cur, 1)
+            buckets.append((cur, nxt, label(cur)))
             cur = nxt
+
+    # LEAD-IN so a young workspace still gets a CHART. A span under two days produces exactly ONE
+    # bucket, and one point cannot be a line: the frontend's monotonePath returns a bare "M x y",
+    # so the area and the line both vanish and all that renders is a single dot floating in an empty
+    # 200px box (and the span label reads "Jul 29 - Jul 29"). That is what "the dashboard line is
+    # messed up" was. Pad BACKWARDS to _DASH_SERIES_MIN_BUCKETS.
+    # This is not padding with fiction: `created` in a pre-first bucket is genuinely 0 and
+    # `cumulative` genuinely was 0, so the curve rises from a true zero baseline. Only buckets that
+    # existed before the first initiative are added, never after `now`.
+    while len(buckets) < _DASH_SERIES_MIN_BUCKETS:
+        bs = buckets[0][0]
+        prev = (bs - timedelta(days=1) if cadence == "day"
+                else bs - timedelta(days=7) if cadence == "week"
+                else _month_add(bs, -1))
+        buckets.insert(0, (prev, bs, label(prev)))
 
     out, cum = [], 0
     for (bs, be, lbl) in buckets:

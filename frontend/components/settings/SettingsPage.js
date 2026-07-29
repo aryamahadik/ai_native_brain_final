@@ -1575,10 +1575,15 @@ function BillingPane({ session, activeWorkspaceId, onNavigate, applyPayload }) {
       {showPicker && (
         <>
           <div className="scrim" onClick={() => setShowPicker(false)} />
+          {/* Caps divide by --zoom. This sits inside `.app{zoom}`, which AtmosProvider now drives
+              to 1.0-1.25, and viewport units ignore zoom — so `calc(100vh - 48px)` rendered ~22%
+              TALLER than the screen on a wide monitor and the dialog ran off both the top and the
+              bottom, cutting off "Change your plan" and the tier buttons. Same correction as the
+              .modal base in atmosphor.css; an identity at zoom 1. */}
           <div style={{
             position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
-            zIndex: 'var(--z-modal)', width: 'min(1200px,calc(100vw - 48px))',
-            maxHeight: 'calc(100vh - 48px)', overflow: 'auto',
+            zIndex: 'var(--z-modal)', width: 'min(1200px,calc((100vw - 48px) / var(--zoom,1)))',
+            maxHeight: 'calc((100dvh - 48px) / var(--zoom,1))', overflow: 'auto',
             background: 'var(--over)', border: '1.5px solid var(--frame)',
             borderRadius: 'var(--r-lg)', boxShadow: 'var(--shadow-modal)', padding: '32px',
           }}>

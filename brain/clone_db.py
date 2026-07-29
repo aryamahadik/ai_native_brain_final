@@ -14,25 +14,32 @@ import argparse
 import json
 import time
 
-import httpx
-
-from . import config
+from . import arcade
 
 BATCH = 500
 
 
 def _post(db, kind, sql, params=None):
-    body = {"command": sql, "language": "sql"}
-    if params:
-        body["params"] = params
-    url = f"{config.ARCADE_URL}/api/v1/{kind}/{db}"
-    r = httpx.post(url, json=body, auth=config.ARCADE_AUTH, timeout=120)
-    if r.status_code >= 400:
-        raise RuntimeError(f"{kind} {db} HTTP {r.status_code}: {r.text[:300]}\nSQL: {sql[:200]}")
-    j = r.json()
-    if isinstance(j, dict) and j.get("error"):
-        raise RuntimeError(f"{db} error: {j.get('error')}: {j.get('detail','')}\nSQL: {sql[:200]}")
-    return j.get("result", []) if isinstance(j, dict) else []
+    """One statement against `db`, over the POOLED keep-alive client.
+
+    This used to be a bare `httpx.post`, which opens and tears down a TCP connection PER CALL.
+    That is invisible at one call and ruinous here, because cloning a schema is ~1,100 SERIAL
+    statements: two `SELECT FROM schema:types` probes plus, for every type, a properties query, an
+    indexes query, a CREATE TYPE, one CREATE PROPERTY per property and one CREATE INDEX per index.
+
+    MEASURED against the live DB: 45.9 ms/call bare vs 3.3 ms/call pooled (14x), and a real
+    `clone_schema('atmos', ...)` went 20.4s -> 3.3s (6.1x) producing a byte-identical schema —
+    68 types, 208 properties, 198 indexes. Workspace creation clones TWO databases synchronously
+    inside the request the browser is waiting on, so that was ~30s of pure handshake in the
+    critical path of "create my first workspace".
+
+    Same trap, and the same fix, as the nine packages in CLAUDE.md §0as; this module was missed
+    then. `arcade.ArcadeError` subclasses RuntimeError, so the raise contract here is unchanged and
+    clone_schema's per-statement `except Exception` guards still behave identically. The pooled
+    client also brings the transient-conflict retry (§0az) along for free.
+    """
+    fn = arcade.query_on if kind == "query" else arcade.command_on
+    return fn(db, sql, params)
 
 
 def q(db, sql, params=None):
