@@ -48,7 +48,7 @@ BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_lis
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
                "table", "image", "bookmark", "database", "embed",
                "equation", "table_of_contents", "subpage", "synced", "columns",
-               "initiative_view", "storage_file")
+               "initiative_view", "storage_file", "spreadsheet")
 _DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select",
                   "formula", "created_time", "last_edited_time", "email", "phone")
 _EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch", "meeting")
@@ -276,6 +276,18 @@ def _clean_block(b):
             out["size_bytes"] = max(0, int(b.get("size_bytes") or 0))
         except (TypeError, ValueError):
             out["size_bytes"] = 0
+    elif t == "spreadsheet":
+        # A full Univer workbook. The block holds ONLY the reference + display chrome — the workbook
+        # itself lives in `page_sheets` (pages/sheets.py explains why: revisions, the Yjs relay, and
+        # the page-open payload would each carry the whole blob otherwise).
+        out["sheet_id"] = str(b.get("sheet_id") or "")[:80]
+        out["title"] = str(b.get("title") or "")[:200]
+        try:
+            h = int(b.get("height"))
+            if 200 <= h <= 1600:
+                out["height"] = h
+        except (TypeError, ValueError):
+            pass
     elif t == "divider":
         pass
     elif t == "equation":
@@ -533,12 +545,27 @@ def duplicate_page(pid, parent_id=None, target=None, _depth=0):
         return None
     blocks = src.get("blocks") if isinstance(src.get("blocks"), list) else []
     if blocks:
+        # A spreadsheet block's `sheet_id` is a REFERENCE to a row in `page_sheets`. Copying it
+        # verbatim would leave the copy and the original editing ONE workbook — so clone the
+        # workbooks first and remap through the returned {old: new} map. (Lazy import: pages.sheets
+        # imports this module, so a top-level import here would be circular.)
+        sheet_map = {}
+        if any(isinstance(b, dict) and b.get("type") == "spreadsheet" and b.get("sheet_id") for b in blocks):
+            try:
+                from . import sheets as _sheets
+                sheet_map = _sheets.clone_for_page(pid, copy["id"], target=target)
+            except Exception as e:                            # never fail a duplicate over a sheet
+                print("[pages] sheet clone failed:", e)
         fresh = []
         for b in blocks:
             if not isinstance(b, dict):
                 continue
             nb = dict(b)
             nb["id"] = f"b_{uuid.uuid4().hex[:12]}"
+            if nb.get("type") == "spreadsheet":
+                # No clone (or a failed one) → drop the dangling reference rather than point the copy
+                # at the original's live workbook. The block renders its "sheet unavailable" state.
+                nb["sheet_id"] = sheet_map.get(nb.get("sheet_id") or "", "")
             fresh.append(nb)
         if fresh:
             save_blocks(copy["id"], fresh, rev=None, target=target, system=True)
@@ -993,6 +1020,13 @@ def delete_page(pid, target=None):
         _arcade(f"DELETE FROM {_BLOCKS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
         _arcade(f"DELETE FROM {_COMMENTS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
         _arcade(f"DELETE FROM {_REVISIONS} WHERE page_id IN :ids", {"ids": ids}, target, kind="command")
+        # Workbooks live in their own doc type (pages/sheets.py) so they must be cascaded explicitly —
+        # otherwise a deleted page leaves multi-MB orphans behind. Best-effort: never fail the delete.
+        try:
+            from . import sheets as _sheets       # lazy: pages.sheets imports this module
+            _sheets.delete_for_pages(ids, target=target)
+        except Exception as e:
+            print("[pages] sheet cascade failed:", e)
         return True
     except Exception as e:
         print("[pages] delete failed:", e)

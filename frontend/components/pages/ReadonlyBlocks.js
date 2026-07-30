@@ -99,6 +99,18 @@ export default function ReadonlyBlocks({ blocks, diffStatus }) {
         </span>
       </div>
     ) : null;
+    // a spreadsheet block: the workbook lives in its own row (pages/sheets.py) and this renderer is
+    // used for version DIFFS and read-only previews, where booting a full Univer instance per block
+    // would be both heavy and wrong. Show the sheet as a labeled card so the page never looks empty.
+    else if (t === 'spreadsheet') node = (
+      <div key={i} className="card card--fill row gap2" style={{ margin: '6px 0', padding: 10 }}>
+        <span aria-hidden="true" style={{ fontSize: 'var(--t-sm)' }}>𝚺</span>
+        <span style={{ fontSize: 'var(--t-sm)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {b.title || 'Spreadsheet'}
+        </span>
+        <span className="faint" style={{ fontSize: 'var(--t-xs)', marginLeft: 'auto' }}>Open the page to edit</span>
+      </div>
+    );
     else if (t === 'table') {
       node = (
         <div key={i} style={{ overflowX: 'auto', margin: '10px 0' }}>

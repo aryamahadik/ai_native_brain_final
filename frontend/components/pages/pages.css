@@ -712,3 +712,84 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
    the stacking comes from the portal root's `zIndex` prop. Call sites that put `.menu` ON the
    wrapper (rather than inside it) are unaffected — this only matches a CHILD. */
 .pg-float > .menu { position: static; max-height: inherit; }
+
+/* ── SPREADSHEET block (Univer) ───────────────────────────────────────────────────────────────
+   The shell around a real spreadsheet embedded in a page. Univer paints its OWN chrome (toolbar,
+   formula bar, sheet tabs) inside `.pg-sheet-canvas` and ships its own stylesheet, so nothing here
+   reaches inside it — this styles only the frame, the header strip and the states.
+
+   `--pg-sheet-h` is set inline from `block.height` and mutated directly during a resize drag (no
+   React re-render per pointermove — a re-render would restart the Univer canvas layout mid-drag). */
+.pg-sheet{
+  --pg-sheet-h: 460px;
+  margin: 8px 0; border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: var(--canvas); overflow: hidden; position: relative;
+}
+.pg-sheet-bar{
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 5px 8px 5px 10px; border-bottom: 1px solid var(--hairline);
+  background: var(--fill); font-size: var(--t-xs);
+}
+.pg-sheet-ico{ display: flex; flex: none; color: var(--text-3); }
+.pg-sheet-title{
+  border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: var(--r-sm);
+  font: inherit; font-weight: 500; color: var(--text); cursor: pointer; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch;
+}
+.pg-sheet-title:hover:not(:disabled){ background: var(--fill-2); }
+.pg-sheet-title:disabled{ cursor: default; }
+.pg-sheet-title-in{
+  font: inherit; font-weight: 500; color: var(--text); background: var(--canvas);
+  border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 1px 5px; min-width: 0; max-width: 40ch;
+}
+.pg-sheet-tag{
+  flex: none; font-size: var(--t-2xs); color: var(--text-3);
+  border: 1px solid var(--hairline); border-radius: var(--r-sm); padding: 1px 6px;
+}
+.pg-sheet-state{ flex: none; font-size: var(--t-2xs); color: var(--text-3); }
+.pg-sheet-state--saving, .pg-sheet-state--dirty{ color: var(--text-3); }
+.pg-sheet-state--saved{ color: var(--text-3); opacity: .8; }
+/* the two states that mean "your edit may not be on the server" must not read as ambient chrome */
+.pg-sheet-state--error, .pg-sheet-state--conflict{ color: var(--accent); font-weight: 500; }
+.pg-sheet-btn{
+  flex: none; display: flex; align-items: center; justify-content: center;
+  width: 24px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--text-3); cursor: pointer;
+}
+.pg-sheet-btn:hover{ background: var(--fill-2); color: var(--text); }
+.pg-sheet-body{ height: var(--pg-sheet-h); position: relative; }
+/* Univer measures its container, so the host must have a real box before it boots. */
+.pg-sheet-canvas{ width: 100%; height: 100%; }
+.pg-sheet-load, .pg-sheet-fail{
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  height: 100%; padding: 20px; text-align: center;
+  font-size: var(--t-sm); color: var(--text-3);
+}
+.pg-sheet-fail{ color: var(--text-2); }
+.pg-sheet-spin{
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 2px solid var(--hairline); border-top-color: var(--text-3);
+  animation: pg-sheet-spin .7s linear infinite;
+}
+@keyframes pg-sheet-spin{ to { transform: rotate(360deg); } }
+/* the drag handle for the block's height (mirrors the image/table resize affordance) */
+.pg-sheet-grip{
+  height: 7px; cursor: ns-resize; background: transparent;
+  border-top: 1px solid transparent; transition: border-color var(--d1, .12s) var(--ease, ease);
+}
+.pg-sheet-grip:hover, .pg-sheet-grip:active{ border-top-color: var(--accent); }
+
+/* FULLSCREEN. Deliberately a CSS box change on the SAME element — re-parenting a mounted Univer
+   container into a portal would tear down its renderer and lose whatever is in the debounce window. */
+.pg-sheet--full{
+  /* `position:fixed` with NO inset — SheetBlock computes left/top/width/height from the section's
+     real rect, divided by the ancestor zoom. A plain `inset:0` here painted 1.125x the viewport
+     (fixed coordinates are interpreted in the ZOOMED space) and covered the master panel. */
+  /* Above the section chrome (the Pages rail is `will-change:transform`, so it forms its own
+     stacking context and painted OVER a z-index:90 sheet, hiding its left ~280px) but deliberately
+     BELOW --z-drop/--z-modal/--z-toast, so a dropdown, dialog or toast still lands on top. */
+  position: fixed; z-index: calc(var(--z-sticky, 200) + 5); margin: 0; border: 0; border-radius: 0;
+  display: flex; flex-direction: column; background: var(--canvas);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.pg-sheet--full .pg-sheet-body{ flex: 1 1 auto; height: auto; min-height: 0; }

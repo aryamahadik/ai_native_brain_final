@@ -23,14 +23,20 @@ export function pageAssetUrl(url) {
   return `${API_BASE}${u}`;
 }
 
-async function call(path, { method = 'GET', body = null } = {}) {
+async function call(path, { method = 'GET', body = null, keepalive = false } = {}) {
   let res;
+  const payload = body ? JSON.stringify(body) : undefined;
+  // `keepalive` lets a request outlive the page (the sheet's last-second autosave on tab close).
+  // The spec caps a keepalive body at 64 KB and REJECTS a larger one, so a big workbook falls back
+  // to a normal request — which still completes on a visibilitychange, just not on a hard close.
+  const ka = keepalive && payload !== undefined && payload.length <= 60000;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       credentials: 'include',
+      keepalive: ka || undefined,
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      body: payload,
     });
   } catch {
     throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
@@ -222,4 +228,41 @@ export async function unfurlUrl(url) {
   } catch { return null; }
 }
 
-export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage, tagPageToInitiatives, unfurlUrl };
+/* ── SPREADSHEET blocks (Univer workbooks) ────────────────────────────────────────────────────────
+   The workbook is NOT part of the block array — the block carries only `sheet_id` and these calls
+   move the bytes (pages/sheets.py explains why: page revisions, the Yjs relay and the page-open
+   payload would otherwise each carry a multi-MB blob). Every call is gated server-side on the
+   PARENT page's permissions, so there is no client-side permission logic to keep in sync. */
+
+// Mint a workbook for `pid`. Returns {id, page_id, title, workbook, rev}. The caller writes `id`
+// onto the block as `sheet_id` — that reference is what makes the sheet reachable at all.
+export async function createSheet(pid, { title = '', workbook = null } = {}) {
+  const d = await call(`/api/pages/${encodeURIComponent(pid)}/sheets`, { method: 'POST', body: { title, workbook } });
+  if (!d?.ok) throw new Error(d?.error === 'too_many_sheets' ? 'This page already has the maximum number of sheets.' : (d?.error || 'Could not create the sheet'));
+  return d.sheet;
+}
+
+// Load one workbook: {id, page_id, title, workbook, rev, can_edit}. `null` when it no longer exists
+// (a dangling block reference — the block renders its "unavailable" state rather than an error).
+export async function getSheet(sid) {
+  const d = await call(`/api/pages/sheets/${encodeURIComponent(sid)}`);
+  if (!d?.ok) {
+    if (d?.error === 'not_found') return null;
+    throw new Error(d?.error || 'Could not load the sheet');
+  }
+  return d.sheet;
+}
+
+// Autosave one workbook. `rev` is the optimistic-concurrency token (same contract as saveBlocks):
+// a stale token comes back as {conflict:true, rev, workbook} instead of clobbering a newer edit.
+export async function saveSheet(sid, workbook, { rev = null, title = null, keepalive = false } = {}) {
+  return call(`/api/pages/sheets/${encodeURIComponent(sid)}`, { method: 'POST', body: { workbook, rev, title }, keepalive });
+}
+
+export async function renameSheet(sid, title) {
+  const d = await call(`/api/pages/sheets/${encodeURIComponent(sid)}/rename`, { method: 'POST', body: { title } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not rename the sheet');
+  return d;
+}
+
+export default { listPages, createPage, getPage, updatePageMeta, saveBlocks, deletePage, tagPageToInitiatives, unfurlUrl, createSheet, getSheet, saveSheet, renameSheet };

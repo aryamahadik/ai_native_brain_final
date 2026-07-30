@@ -69,6 +69,7 @@ import meetings  # in-app LiveKit video meetings layered on calendar events (tok
 import initiatives  # per-workspace Initiative entities (created from a completed investigation)
 import reports as _reports  # premium persisted Initiative Report (auto-built on create; regenerable; PDF export)
 import pages as pages_store  # per-workspace user-authored Notion-like pages (block tree in ArcadeDB)
+from pages import sheets as pages_store_sheets  # Univer workbooks behind the `spreadsheet` block (own doc type)
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
 
 # ── Models ───────────────────────────────────────────────────────────────────
@@ -3591,6 +3592,17 @@ class PageMetaUpdate(BaseModel):
 class BlocksSave(BaseModel):
     blocks: list = []
     rev: int | None = None          # optimistic-concurrency token (reject a stale full-array save)
+
+
+class SheetCreate(BaseModel):
+    title: str | None = None
+    workbook: dict | None = None    # optional seed snapshot (a template); omitted → a blank workbook
+
+
+class SheetSave(BaseModel):
+    workbook: dict = {}             # the Univer IWorkbookData snapshot (fWorkbook.save())
+    rev: int | None = None          # optimistic-concurrency token, same contract as BlocksSave.rev
+    title: str | None = None
 
 
 class PageTagInitiatives(BaseModel):
@@ -12518,6 +12530,62 @@ def save_page_blocks_ep(pid: str, req: BlocksSave):
     if res.get("ok"):
         _record_public_page_edit(page)
     return res
+
+
+# ── SPREADSHEET blocks (Univer workbooks) ────────────────────────────────────────────────────────
+# The workbook is deliberately NOT part of the block array — see pages/sheets.py for why (revisions,
+# the Yjs relay and the page-open payload would each carry the multi-MB blob). The block holds a
+# `sheet_id`; these routes are the only way to reach the bytes, and every one of them gates on the
+# PARENT PAGE's permissions inside the store. The literal `sheets/{sid}` paths are registered before
+# `{pid}/sheets` so the literal segment always wins the match (same shape as /api/pages/db/*).
+@app.get("/api/pages/sheets/{sid}")
+def get_page_sheet_ep(sid: str):
+    try:
+        sh = pages_store_sheets.get_sheet(sid)
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    if sh is None:
+        return {"ok": False, "error": "not_found"}
+    if sh.get("error"):
+        return {"ok": False, "error": sh["error"]}
+    return {"ok": True, "sheet": sh}
+
+
+@app.post("/api/pages/sheets/{sid}")
+def save_page_sheet_ep(sid: str, req: SheetSave):
+    """Autosave target for one workbook. POST not PUT (the hardened CORS has no PUT — §0z).
+    Returns {ok, rev} or {conflict, rev, workbook} on a stale optimistic-concurrency token."""
+    try:
+        res = pages_store_sheets.save_sheet(sid, req.workbook or {}, rev=req.rev, title=req.title)
+    except Exception as e:                                    # noqa: BLE001
+        print("save page sheet failed:", e)
+        return _err(e)
+    return res
+
+
+@app.post("/api/pages/sheets/{sid}/rename")
+def rename_page_sheet_ep(sid: str, req: SheetCreate):
+    try:
+        return pages_store_sheets.rename_sheet(sid, req.title or "")
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+
+
+@app.post("/api/pages/{pid}/sheets")
+def create_page_sheet_ep(pid: str, req: SheetCreate):
+    """Mint a workbook for this page. The caller writes the returned id onto the block as `sheet_id`."""
+    page = pages_store.get_page(pid)
+    if page is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    try:
+        sh = pages_store_sheets.create_sheet(pid, title=req.title or "", workbook=req.workbook)
+    except Exception as e:                                    # noqa: BLE001
+        return _err(e)
+    if sh is None:
+        return {"ok": False, "error": "not_found"}
+    if sh.get("error"):
+        return {"ok": False, "error": sh["error"]}
+    return {"ok": True, "sheet": sh}
 
 
 @app.get("/api/pages/{pid}/history")

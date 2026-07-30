@@ -19,6 +19,7 @@ import PageDatabase from './PageDatabase';
 import EmbedBlock from './EmbedBlock';
 import InitiativeView from './InitiativeView';
 import StorageFileBlock from './StorageFileBlock';
+import SheetBlock from './SheetBlock';
 import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
@@ -109,6 +110,9 @@ function aiBlockText(block) {
   if (block.type === 'image') return block.caption || '';
   if (block.type === 'embed' || block.type === 'initiative_view') return block.label || '';
   if (block.type === 'storage_file') return block.name || '';
+  // The workbook lives outside the block (pages/sheets.py), so only its label is reachable here —
+  // the AI context gets the sheet's NAME, never fabricated cell values.
+  if (block.type === 'spreadsheet') return block.title ? `Spreadsheet: ${block.title}` : 'Spreadsheet';
   return '';
 }
 function pageAiText(blocks, limit = 24000) {
@@ -303,6 +307,7 @@ const TYPES = [
   { type: 'subpage', label: 'Sub-page', hint: 'A nested page inside this one', icon: '📑' },
   { type: 'database', label: 'Table', hint: 'Database — properties, views, filters, formulas', icon: '🗃' },
   { type: 'table', label: 'Simple grid', hint: 'Lightweight rows & columns — no properties', icon: '▦' },
+  { type: 'spreadsheet', label: 'Spreadsheet', hint: 'A real spreadsheet — formulas, formatting, multiple tabs', icon: '𝚺' },
   { type: 'table_of_contents', label: 'Table of contents', hint: 'Auto-linked from your headings', icon: '☰' },
   { type: 'equation', label: 'Equation', hint: 'Math / LaTeX block', icon: 'ƒ' },
   { type: 'image', label: 'Image', hint: 'Embed by URL', icon: '🖼' },
@@ -378,7 +383,7 @@ function summaryEnd(arr) {
   while (i < arr.length && (arr[i].ai === 'page_summary' || (i === 0 && arr[i].type === 'callout' && arr[i].icon === '📝'))) i += 1;
   return i;
 }
-const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage'];
+const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage', 'spreadsheet'];
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
@@ -421,6 +426,9 @@ const NONTEXT_TURN = {
   image: ['bookmark', 'paragraph'], bookmark: ['image', 'paragraph'],
   equation: ['code', 'paragraph'], divider: ['paragraph'], table_of_contents: ['paragraph'],
   storage_file: ['paragraph'], embed: ['paragraph'], initiative_view: ['paragraph'], subpage: ['paragraph'],
+  // Deliberately NOT table/database: those hold their data on the block, a spreadsheet holds it in
+  // its own workbook row, so any "convert" between them would be a lossy re-import, not a turn.
+  spreadsheet: ['paragraph'],
 };
 function TURN_MENU(type) {
   const meta = TYPES.find((x) => x.type === type) || null;
@@ -733,7 +741,7 @@ function DotGrid({ size = 11 }) {
 // "AI is working" = <AiDotField> (a wave of tiny dots spread over the box being changed). The old
 // labelled pill that lived here is gone — see AiDotField.js.
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate }) {
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate, pid }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const [menuRect, setMenuRect] = useState(null);   // fixed-position anchor for the block menu (escapes column/gutter clipping)
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
@@ -743,6 +751,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'embed') body = <EmbedBlock block={block} onChange={locked ? undefined : onChange} locked={locked} />;
   else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={locked ? undefined : onChange} locked={locked} />;
   else if (block.type === 'storage_file') body = <StorageFileBlock block={block} onChange={locked ? undefined : onChange} onNavigate={onNavigate} locked={locked} />;
+  else if (block.type === 'spreadsheet') body = <SheetBlock block={block} pid={pid} onChange={onChange} locked={locked} />;
   else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
   else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} locked={locked} />;
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
@@ -834,6 +843,19 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
 
 const ICONS = ['💡', '⚠️', '✅', '📌', 'ℹ️', '🔥', '⭐', '❓', '📝', '🚀'];
 const nextIcon = (cur) => ICONS[(ICONS.indexOf(cur) + 1) % ICONS.length];
+
+/* Is this keystroke happening inside an embedded spreadsheet?
+   The page's ⌘Z / ⌘+ / ⌘− bindings are CAPTURE-phase on window/document, so they fire BEFORE the
+   spreadsheet ever sees the key — which would make ⌘Z undo the page's block array while the user
+   is undoing a cell edit, and ⌘+ zoom the page instead of the grid. The child cannot defend itself
+   (a bubble-phase stopPropagation is too late for capture, and a capture-phase one would break
+   Univer's OWN shortcuts), so the guard belongs here, on the handlers that would hijack.
+   `[class*="univer"]` is checked too because Univer PORTALS its cell editor and menus to <body>,
+   outside `.pg-sheet` — activeElement is then not a descendant of the block at all. */
+function inEmbeddedSheet(e) {
+  const hit = (el) => !!(el && el.closest && (el.closest('.pg-sheet') || el.closest('[class*="univer"]')));
+  return hit(e && e.target) || hit(typeof document !== 'undefined' ? document.activeElement : null);
+}
 
 
 function SlashMenu({ state, onPick, onClose }) {
@@ -1071,6 +1093,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   useEffect(() => {
     const onKey = (e) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (inEmbeddedSheet(e)) return;      // the grid owns its own zoom
       const k = e.key;
       if (k === '=' || k === '+') { e.preventDefault(); stepZoom(1); }
       else if (k === '-' || k === '_') { e.preventDefault(); stepZoom(-1); }
@@ -1092,6 +1115,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const revRef = useRef(0);
   const blockEls = useRef(new Map());
   const focusAfter = useRef(null);
+  const pickAfter = useRef(null);   // block id whose type-picker the gutter "+" should open once it paints
   const saveTimer = useRef(null);
   const pendingBlocks = useRef(null);
   const saveRetry = useRef(0);     // consecutive transient-save failures → exponential backoff (survives the dev-reload race)
@@ -1157,6 +1181,15 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       const { id, caret } = focusAfter.current; const el = blockEls.current.get(id);
       if (el) { el.focus(); setCaret(el, caret != null ? caret : (el.textContent || '').length); }
       focusAfter.current = null;
+    }
+    // The gutter "+" inserts an empty paragraph and then opens the block-type picker on it (Notion's
+    // behaviour, and what the picker is FOR — before this, "+" left you an empty line and you still
+    // had to know to type "/"). It has to happen here, after the paint: the new block has no DOM
+    // node — and therefore no rect to anchor the popover to — until it has rendered.
+    if (pickAfter.current) {
+      const id = pickAfter.current; const el = blockEls.current.get(id);
+      pickAfter.current = null;
+      if (el) setSlash({ id, el, q: '', rect: el.getBoundingClientRect() });
     }
   });
   const registerEl = useCallback((id, el) => { if (el) blockEls.current.set(id, el); else blockEls.current.delete(id); }, []);
@@ -1353,6 +1386,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       const isUndo = k === 'z' && !e.shiftKey;
       const isRedo = (k === 'z' && e.shiftKey) || (e.ctrlKey && k === 'y');
       if (!isUndo && !isRedo) return;
+      // inside a spreadsheet, ⌘Z means "undo my cell edit" — Univer owns its own history stack
+      if (inEmbeddedSheet(e)) return;
       // viewing a past version → the editable blocks are unmounted, so an undo would mutate a document
       // the user cannot see. (`blocksRef.current` is null then, which the guard below would wave through.)
       if (histDiff) return;
@@ -1516,8 +1551,15 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
   }, [commit, locked]);
 
+  // NOTE (React 18 StrictMode): every id below is minted BEFORE commit(), never inside the updater.
+  // A setState updater must be PURE — StrictMode invokes it TWICE in dev and keeps only one result,
+  // so `uid()` inside it produced two different ids while `focusAfter`/`pickAfter` kept the DISCARDED
+  // one. The ref then pointed at a block that never rendered: the caret silently failed to move after
+  // Enter / "+" / duplicate in dev. Proven from the console — add logged b_way7… then b_2n6l…, and
+  // the effect looked up b_2n6l… against a map holding b_way7….
   const onEnter = useCallback((id, before, after) => {
     if (locked) return;
+    const nid = uid();
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const cur = prev[i];
       const listy = ['bulleted_list_item', 'numbered_list_item', 'to_do'].includes(cur.type);
@@ -1527,9 +1569,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (cur.type === 'toggle') {
         // Enter inside a toggle creates its first CHILD (a paragraph indented one level) — this is the
         // collapsible content under the toggle heading. Subsequent children stay at that depth.
-        nb = { id: uid(), type: 'paragraph', text: after, depth: (cur.depth || 0) + 1 };
+        nb = { id: nid, type: 'paragraph', text: after, depth: (cur.depth || 0) + 1 };
       } else {
-        nb = { id: uid(), type: listy ? cur.type : 'paragraph', text: after, depth: cur.depth };
+        nb = { id: nid, type: listy ? cur.type : 'paragraph', text: after, depth: cur.depth };
         if (nb.type === 'to_do') nb.checked = false;
       }
       // auto-expand a collapsed toggle when adding its first child, else the child is in the hidden set →
@@ -1598,6 +1640,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         if (arg === 'table_of_contents') return { id: b.id, type: 'table_of_contents' };
         if (arg === 'divider') return { id: b.id, type: 'divider' };
         if (arg === 'image' || arg === 'bookmark') return { id: b.id, type: arg, url: '' };
+        // No sheet_id yet — SheetBlock mints the workbook on mount and writes the reference back.
+        if (arg === 'spreadsheet') return { id: b.id, type: 'spreadsheet', sheet_id: '', title: '' };
         const nb = { id: b.id, type: arg, text: b.text || '', depth: b.depth };
         if (b.color) nb.color = b.color; if (b.bg) nb.bg = b.bg; if (b.align) nb.align = b.align;   // carry formatting across a text→text turn
         if (arg === 'to_do') nb.checked = false; if (arg === 'toggle') nb.collapsed = false;
@@ -1607,11 +1651,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (!isNonText(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.textContent || '').length); }, 0);
       return;
     }
+    const nid = uid();          // minted OUTSIDE the updater — see the StrictMode note on onEnter
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev];
       if (action === 'delete') { if (arr.length <= 1) return [{ id: uid(), type: 'paragraph', text: '' }]; const fid = (arr[i - 1] || arr[i + 1] || {}).id; if (fid) focusAfter.current = { id: fid, caret: null }; return arr.filter((b) => b.id !== id); }
-      if (action === 'duplicate') { const copy = { ...arr[i], id: uid() }; arr.splice(i + 1, 0, copy); focusAfter.current = { id: copy.id, caret: null }; return arr; }
-      if (action === 'add') { const nb = { id: uid(), type: 'paragraph', text: '', depth: arr[i].depth }; arr.splice(i + 1, 0, nb); focusAfter.current = { id: nb.id, caret: 0 }; return arr; }
+      if (action === 'duplicate') { const copy = { ...arr[i], id: nid }; arr.splice(i + 1, 0, copy); focusAfter.current = { id: copy.id, caret: null }; return arr; }
+      if (action === 'add') { const nb = { id: nid, type: 'paragraph', text: '', depth: arr[i].depth }; arr.splice(i + 1, 0, nb); focusAfter.current = { id: nb.id, caret: 0 }; pickAfter.current = nb.id; return arr; }
       if (action === 'up' && i > 0) { [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; return arr; }
       if (action === 'down' && i < arr.length - 1) { [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]]; return arr; }
       return arr;
@@ -1631,7 +1676,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     onAction(id, 'turn', type);
     if (isNonText(type)) {
       // for non-text inserts, drop a fresh paragraph after so the user can keep typing
-      commit((prev) => { const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev]; const para = { id: uid(), type: 'paragraph', text: '' }; arr.splice(i + 1, 0, para); focusAfter.current = { id: para.id, caret: 0 }; return arr; });
+      const pid2 = uid();
+      commit((prev) => { const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev]; const para = { id: pid2, type: 'paragraph', text: '' }; arr.splice(i + 1, 0, para); focusAfter.current = { id: para.id, caret: 0 }; return arr; });
     } else {
       setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
     }
@@ -2341,7 +2387,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
                           onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
-                          headings={headings} onJump={onJump} onAi={onAi} onAiGen={openAiGen} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} />
+                          headings={headings} onJump={onJump} onAi={onAi} onAiGen={openAiGen} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} pid={pid} />
                       </div>
                     );
                   })}

@@ -161,7 +161,12 @@ input,select,textarea{font-family:inherit;}
 :where(:not(.auic, .auic *))::-webkit-scrollbar{width:10px; height:10px;}
 :where(:not(.auic, .auic *))::-webkit-scrollbar-thumb{background:var(--border); border-radius:999px; border:3px solid var(--bg);}
 :where(:not(.auic, .auic *))::-webkit-scrollbar-thumb:hover{background:var(--frame);}
-*:where(:not(.auic, .auic *)){scrollbar-width:thin; scrollbar-color:var(--border) transparent;}
+/* `html, html *` (specificity 0,0,1) rather than a bare `*` (0,0,0) — the matched set is IDENTICAL,
+   only the weight changes. Univer's stylesheet (loaded with the Pages spreadsheet block) ships a
+   bare `*{scrollbar-color:initial;scrollbar-width:initial}`; at equal 0,0,0 the LATER sheet wins, and
+   Univer's arrives from a dynamic chunk — so mounting one sheet would have reset every scrollbar in
+   the app to the browser default. Class-based overrides (`scrollbar-width:none`, 0,1,0) still win. */
+html, html *:where(:not(.auic, .auic *)){scrollbar-width:thin; scrollbar-color:var(--border) transparent;}
 
 /* ------------------------------------------------------------- type helpers - */
 .display{font-size:var(--t-display); font-weight:500; letter-spacing:-.04em; line-height:1.04; color:var(--text-strong);}

@@ -1,5 +1,6 @@
 """pages — user-authored Notion-like pages (block tree stored in ArcadeDB, per-workspace)."""
 from . import ai_table  # noqa: F401  — "Fill with AI" prompt build + strict response validation
+from . import sheets  # noqa: F401  — the Univer workbook store behind the `spreadsheet` block
 from .store import (  # noqa: F401
     BLOCK_TYPES,
     ensure_schema,

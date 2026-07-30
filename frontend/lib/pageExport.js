@@ -152,6 +152,10 @@ export function blocksToMarkdown(blocks, { title, icon } = {}) {
       case 'bookmark': out.push(`[${b.title || b.url || ''}](${b.url || ''})`, ''); break;
       case 'subpage': out.push(`- ${b.icon ? b.icon + ' ' : ''}${b.label || 'Untitled'}`); break;
       case 'storage_file': out.push(`- 📎 ${b.name || 'File'}`); break;
+      // The workbook is a separate document (pages/sheets.py) and these exporters are synchronous
+      // over the block array, so the cells are genuinely not reachable here. Emit a NAMED marker
+      // rather than nothing — an export that silently drops a sheet reads as lost data.
+      case 'spreadsheet': out.push(`- 𝚺 ${b.title || 'Spreadsheet'} *(spreadsheet — open the page to view)*`, ''); break;
       case 'embed': case 'initiative_view': if (b.label) out.push(`> ${b.label}`, ''); break;
       case 'table': out.push(...tableMd(b.header, b.rows), ''); break;
       case 'database': out.push(...databaseMd(b), ''); break;
@@ -411,6 +415,7 @@ function blockHtml(b, headings) {
     case 'table_of_contents': return tocHtml(headings);
     case 'subpage': return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›');
     case 'storage_file': return storageCard(b);
+    case 'spreadsheet': return refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', '');
     case 'embed': return embedCard(b);
     case 'initiative_view': return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '');
     case 'paragraph': default:

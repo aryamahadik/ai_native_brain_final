@@ -19,6 +19,8 @@
     "@base-ui/react": "^1.6.0",
     "@dicebear/collection": "^9.4.2",
     "@dicebear/core": "^9.4.2",
+    "@univerjs/preset-sheets-core": "^0.25.1",
+    "@univerjs/presets": "^0.25.1",
     "ai": "^7.0.35",
     "assistant-stream": "^0.3.26",
     "class-variance-authority": "^0.7.1",
