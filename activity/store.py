@@ -338,14 +338,15 @@ def recent(*, limit=50, offset=0, category=None, q=None, target=None, viewer=Non
         window = vis[offset:offset + limit + 1]
         has_more = len(window) > limit
         events = [_shape(r) for r in window[:limit]]
-        # LIVE AVATARS. `actor_avatar` is a snapshot taken when the event was written, so an actor
-        # who has since changed their avatar showed their OLD face on every historical row. Resolve
-        # from `users` on the way out — one batched, cached lookup for the whole page.
+        # LIVE NAME + AVATAR. Both are snapshots taken when the event was written, so an actor who
+        # has since renamed or changed their avatar showed their OLD identity on every historical
+        # row. Resolve from `users` on the way out — one batched, cached lookup for the whole page.
+        # `actor` is a NESTED person dict, so refresh_people rewrites both fields.
         try:
             from auth import avatars as _av
             _av.refresh_people(events, keys=("actor",))
         except Exception as _e:                                       # noqa: BLE001
-            print("[activity] avatar refresh skipped:", _e)
+            print("[activity] identity refresh skipped:", _e)
     except Exception as e:
         print("[activity] recent failed:", e)
         has_more = False

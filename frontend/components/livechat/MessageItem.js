@@ -95,6 +95,13 @@ export default function MessageItem({
   const mentionsMe = !msg.deleted && ((msg.mentions || []).includes(me) || msg.mention_everyone);
 
   const userMap = rosterMap;
+  // LIVE NAME, snapshot as fallback — the same rule the avatar already followed one line below.
+  // `author_name` is frozen into the message at send time, so a rename left every earlier message
+  // showing the old name. The backend now refreshes it when listing history, but a message arriving
+  // over the WEBSOCKET carries the sender's snapshot and never passes through that path, so the
+  // roster has to win here too. Falls back to the snapshot for a former member the roster no longer
+  // lists, which is better than "Someone".
+  const authorName = (rosterMap[msg.author_id] || {}).name || msg.author_name;
   let body = msg.content;
   if (msg.e2ee) body = (decrypted != null) ? decrypted : null;
 
@@ -166,9 +173,9 @@ export default function MessageItem({
         <div className="lc__gutter"><span className="lc__gtime">{fmtTime(msg.created_at)}</span></div>
       ) : (
         <div className="lc__gutter person-row" onClick={() => onOpenProfile && onOpenProfile(msg.author_id)} style={{ cursor: 'pointer' }}>
-          <Avatar name={msg.author_name} id={msg.author_id} userId={msg.author_id}
+          <Avatar name={authorName} id={msg.author_id} userId={msg.author_id}
             avatar={(rosterMap[msg.author_id] || {}).avatar || msg.author_avatar}
-            seed={(rosterMap[msg.author_id] || {}).email || msg.author_name} size={34} />
+            seed={(rosterMap[msg.author_id] || {}).email || authorName} size={34} />
         </div>
       )}
 
@@ -207,7 +214,7 @@ export default function MessageItem({
         {!grouped && (
           <div className="lc__mwho">
             <span className="lc__mname person-row" style={{ color: colorFor(msg.author_id || msg.author_name), cursor: 'pointer' }}
-              onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{msg.author_name || 'Someone'}</span>
+              onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{authorName || 'Someone'}</span>
             <span className="lc__mtime" title={fmtFull(msg.created_at)}>{fmtTime(msg.created_at)}</span>
             {msg.e2ee && <span className="faint" title="End-to-end encrypted"><Icon name="lock" size={12} /></span>}
           </div>

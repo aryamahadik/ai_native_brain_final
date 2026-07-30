@@ -46,7 +46,13 @@ TTL_SEC = int(os.environ.get("AVATAR_CACHE_TTL", "60"))
 MAX_ENTRIES = 5000
 
 _lock = threading.Lock()
-_cache: dict[str, tuple[float, str]] = {}      # user_id -> (expires_at, avatar)
+# user_id -> (expires_at, {"name": str, "avatar": str}).
+# NAME rides along with avatar because it is the SAME bug, the same source of truth (`users`), the
+# same batched query and the same call sites — `users.name` is snapshotted onto lc_messages,
+# activity_events, page comments, act tasks, initiative owners and calendar organizers exactly like
+# the avatar was, so renaming yourself in Settings only changed rows written afterwards. Resolving
+# both in one pass means no call site had to change and no extra query is issued.
+_cache: dict[str, tuple[float, dict]] = {}
 
 # The keys a person-shaped dict is stored under across the codebase. Used by `refresh_payload`.
 PERSON_KEYS = (
@@ -57,6 +63,14 @@ PERSON_KEYS = (
 
 def _now() -> float:
     return time.time()
+
+
+def _initials(name):
+    """Byte-identical to initiatives/store.py and act/store.py `_initials`, so refreshing a name
+    produces exactly the initials that package would have written itself."""
+    parts = (name or "?").strip().split()
+    s = ((parts[0][:1] if parts else "") + (parts[1][:1] if len(parts) > 1 else "")).upper()
+    return s or "?"
 
 
 def _cached(ids):
@@ -82,8 +96,8 @@ def _store(found: dict):
             _cache[k] = (exp, v)
 
 
-def avatars_for(ids) -> dict:
-    """{user_id: avatar} for the ids that resolve. Missing/unknown ids are simply absent.
+def people_for(ids) -> dict:
+    """{user_id: {"name": str, "avatar": str}} for the ids that resolve. Unknown ids are absent.
 
     Never raises — a failed lookup returns what was cached (possibly nothing), and callers then
     leave the payload's own snapshot in place.
@@ -97,11 +111,14 @@ def avatars_for(ids) -> dict:
     try:
         from . import db as _db
         lit = ",".join("'" + str(m).replace("'", "") + "'" for m in missing)
-        rows = _db.aq(f"SELECT id, avatar FROM users WHERE id IN [{lit}]") or []
-        found = {str(r.get("id")): (r.get("avatar") or "") for r in rows if r.get("id")}
-        # Cache the MISSES too (as ""), or a deleted user re-queries on every single request.
+        rows = _db.aq(f"SELECT id, name, avatar FROM users WHERE id IN [{lit}]") or []
+        found = {
+            str(r.get("id")): {"name": (r.get("name") or ""), "avatar": (r.get("avatar") or "")}
+            for r in rows if r.get("id")
+        }
+        # Cache the MISSES too (as empty), or a deleted user re-queries on every single request.
         for m in missing:
-            found.setdefault(str(m), "")
+            found.setdefault(str(m), {"name": "", "avatar": ""})
         _store(found)
         known.update(found)
     except Exception as e:                                            # noqa: BLE001
@@ -109,12 +126,19 @@ def avatars_for(ids) -> dict:
     return known
 
 
+def avatars_for(ids) -> dict:
+    """{user_id: avatar}. Kept as-is for callers that only want the face (act/store.py resolves a
+    few avatars by id directly). Derived from `people_for`, so it shares the one query and cache."""
+    return {k: v.get("avatar", "") for k, v in people_for(ids).items()}
+
+
 def refresh_people(objs, keys=PERSON_KEYS):
-    """Rewrite `avatar` on every person-shaped dict found under `keys`, in place. Returns `objs`.
+    """Rewrite `name` AND `avatar` on every person-shaped dict under `keys`, in place. Returns objs.
 
     Two passes so the whole payload costs ONE query: collect every id first, resolve them together,
-    then write back. Only overwrites when the user actually resolves — an id we cannot find keeps
-    whatever the row stored, which is strictly better than blanking a face.
+    then write back. Only overwrites when the user actually resolves AND the live value is non-empty
+    — an id we cannot find (a free-text owner, a deleted account, a non-user id) keeps whatever the
+    row stored, which is strictly better than blanking a name or a face.
     """
     rows = objs if isinstance(objs, (list, tuple)) else [objs]
 
@@ -133,42 +157,58 @@ def refresh_people(objs, keys=PERSON_KEYS):
     ids = {str(p["id"]) for row in rows for p in _people(row)}
     if not ids:
         return objs
-    live = avatars_for(ids)
+    live = people_for(ids)
     if not live:
         return objs
     for row in rows:
         for p in _people(row):
             fresh = live.get(str(p["id"]))
-            if fresh:
-                p["avatar"] = fresh
+            if not fresh:
+                continue
+            if fresh.get("avatar"):
+                p["avatar"] = fresh["avatar"]
+            # Only when the person dict ALREADY carries a name. Adding one where the shape never had
+            # it could change a payload some caller keys off, and there is nothing to go stale.
+            if fresh.get("name") and "name" in p:
+                p["name"] = fresh["name"]
+                # `initials` is DERIVED from the name (initiatives._owner_fields, act.owner_fields
+                # both snapshot it), so leaving it behind would render the old initials in the
+                # no-avatar fallback chip beside the new name. Recompute rather than resolve.
+                if "initials" in p:
+                    p["initials"] = _initials(fresh["name"])
     return objs
 
 
-def refresh_flat(rows, id_key, avatar_key):
-    """The same, for rows that carry a person FLAT (`actor_id` + `actor_avatar`) rather than nested.
+def refresh_flat(rows, id_key, avatar_key=None, name_key=None):
+    """The same, for rows that carry a person FLAT (`actor_id` + `actor_name` + `actor_avatar`).
 
     activity_events and lc_messages both store it this way, so they cannot go through
-    `refresh_people`.
+    `refresh_people`. `avatar_key` stays the second positional argument for the existing callers;
+    pass `name_key` to refresh the name column alongside it.
     """
     items = rows if isinstance(rows, (list, tuple)) else [rows]
     ids = {str(r.get(id_key)) for r in items if isinstance(r, dict) and r.get(id_key)}
     if not ids:
         return rows
-    live = avatars_for(ids)
+    live = people_for(ids)
     if not live:
         return rows
     for r in items:
         if not isinstance(r, dict):
             continue
         fresh = live.get(str(r.get(id_key) or ""))
-        if fresh:
-            r[avatar_key] = fresh
+        if not fresh:
+            continue
+        if avatar_key and fresh.get("avatar"):
+            r[avatar_key] = fresh["avatar"]
+        if name_key and fresh.get("name"):
+            r[name_key] = fresh["name"]
     return rows
 
 
 def invalidate(user_id=None):
-    """Drop cached avatars so a change is visible immediately rather than within TTL_SEC.
-    Called by the avatar write paths."""
+    """Drop the cached name+avatar so a change is visible immediately rather than within TTL_SEC.
+    Called by BOTH write paths — auth.store.set_avatar and auth.store.set_name."""
     with _lock:
         if user_id:
             _cache.pop(str(user_id), None)

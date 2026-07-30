@@ -285,7 +285,10 @@ export default function Composer({
       {replyTo && (
         <div className="lc-replybar">
           <Icon name="reply" size={14} style={{ transform: 'scaleX(-1)', flex: 'none' }} />
-          <span className="lc-replybar__who">Replying to <b className="strong">{replyTo.author_name}</b></span>
+          <span className="lc-replybar__who">Replying to <b className="strong">
+            {/* live roster first, snapshot as fallback — a rename must not leave the reply bar
+                addressing the name someone used to have */}
+            {((rosterMap || {})[replyTo.author_id] || {}).name || replyTo.author_name}</b></span>
           {replyQuote && <QuotedText text={replyQuote} className="lc-replybar__q" />}
           <IconButton variant="ghost" size="sm" title="Cancel reply" icon={<Icon name="x" size={15} />} onClick={onCancelReply} />
         </div>

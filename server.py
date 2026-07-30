@@ -3610,34 +3610,19 @@ class PageTagInitiatives(BaseModel):
 
 
 def _refresh_person_avatars(rows, keys=("owner", "reporter")):
-    """Overwrite each row's person-object avatar (owner/reporter/…) with the user's LIVE avatar from atmos_auth —
-    the avatar stored on the doc goes stale when the user changes it. Fail-open per id; never raises. (Same idea
-    as initiatives/launches.py _live_owner_avatars, but covers multiple person keys in the API layer.)"""
-    ids = set()
-    for r in rows or []:
-        for k in keys:
-            p = r.get(k) if isinstance(r, dict) else None
-            if isinstance(p, dict) and p.get("id"):
-                ids.add(p["id"])
-    if not ids:
-        return
+    """Resolve each row's person object (owner/reporter/…) to the user's LIVE identity at read time.
+
+    Now a thin delegate to `auth.avatars`, which is the one implementation of this. Two reasons it
+    could not stay local: it refreshed ONLY the avatar, so a renamed owner kept the old NAME (and the
+    old `initials`) on every initiative row, header, Launches roll-up and Reports PDF; and it issued
+    one `get_user_by_id` per distinct id — an N+1 that the shared resolver replaces with a single
+    batched, process-cached lookup. Signature unchanged, so both call sites are untouched. Still
+    fail-open: an unresolvable id keeps whatever the document stored."""
     try:
-        from auth import store as _astore
-    except Exception:                                                    # noqa: BLE001
-        return
-    live = {}
-    for uid in ids:
-        try:
-            u = _astore.get_user_by_id(uid)
-            if u and u.get("avatar"):
-                live[uid] = u["avatar"]
-        except Exception:                                                # noqa: BLE001
-            continue
-    for r in rows or []:
-        for k in keys:
-            p = r.get(k) if isinstance(r, dict) else None
-            if isinstance(p, dict) and p.get("id") in live:
-                p["avatar"] = live[p["id"]]
+        from auth import avatars as _av
+        _av.refresh_people(rows or [], keys=keys)
+    except Exception as _e:                                              # noqa: BLE001
+        print(f"[initiatives] identity refresh skipped: {type(_e).__name__}: {_e}")
 
 
 @app.get("/api/initiatives")

@@ -284,7 +284,7 @@ def _fresh_people(events):
         _av.refresh_people(rows, keys=("organizer",))
         guests = [g for ev in rows if isinstance(ev, dict)
                   for g in (ev.get("guests") or []) if isinstance(g, dict)]
-        _av.refresh_flat(guests, "user_id", "avatar")
+        _av.refresh_flat(guests, "user_id", "avatar", name_key="name")
     except Exception:                                                # noqa: BLE001
         pass
     return events

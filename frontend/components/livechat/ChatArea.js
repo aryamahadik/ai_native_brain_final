@@ -226,7 +226,9 @@ export default function ChatArea({
     }
     // the preview clamps to ONE line in the UI and "Show more" expands it, so the full message
     // has to travel with it — the old 160-char cut made "more" reveal a truncated quote
-    return { author: rt.author_name || ru.name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 1200) };
+    // roster FIRST for the name, matching `avatar` on this same line — it was the other way round,
+    // so a reply preview kept quoting the name the author had when they wrote it.
+    return { author: ru.name || rt.author_name || 'Someone', authorId: rt.author_id, avatar: ru.avatar || rt.author_avatar, text: text.slice(0, 1200) };
   };
 
   let matchCount = 0;

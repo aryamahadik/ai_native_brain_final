@@ -752,15 +752,16 @@ def list_messages(scope, parent_id, thread_id="", before=None, since=None,
         rows = list(reversed(rows))
     reactions = _reactions_for([r.get("id") for r in rows], target)
     msgs = [_shape_message(r, reactions) for r in rows]
-    # LIVE AVATARS. `author_avatar` is snapshotted into the message at send time, so scrolling back
-    # through history showed whatever avatar each person had on the day they typed. The frontend
-    # already prefers the live roster where it has one (MessageItem), but the roster only covers
-    # CURRENT members and not every surface — resolving here fixes the payload itself, once.
+    # LIVE NAME + AVATAR. Both are snapshotted into the message at send time, so scrolling back
+    # through history showed whatever name and avatar each person had on the day they typed — a
+    # rename in Settings changed nothing you had already said. The frontend prefers the live roster
+    # where it has one (MessageItem), but the roster only covers CURRENT members and not every
+    # surface, so resolving here fixes the payload itself, once, for every consumer.
     try:
         from auth import avatars as _av
-        _av.refresh_flat(msgs, "author_id", "author_avatar")
+        _av.refresh_flat(msgs, "author_id", "author_avatar", name_key="author_name")
     except Exception as _e:                                           # noqa: BLE001
-        print("[livechat] avatar refresh skipped:", _e)
+        print("[livechat] identity refresh skipped:", _e)
     return msgs
 
 

@@ -142,6 +142,16 @@ def recent(*, limit=50, offset=0, category=None, q=None, target_id=None, actor_i
                      {**params, "skip": offset, "lim": limit + 1}) or []
         has_more = len(rows) > limit
         events = [_shape(r) for r in rows[:limit]]
+        # LIVE NAME + AVATAR. `actor_name`/`actor_avatar` are snapshots taken when the action was
+        # recorded, so an admin who has since renamed showed their OLD identity on every historical
+        # row. This refreshes only the DISPLAY on the way out — the append-only stored row is
+        # untouched, so the SOC 2 posture is unchanged. Same call activity/store.py makes for the
+        # identically-shaped workspace feed; this module was simply never wired to it.
+        try:
+            from auth import avatars as _av
+            _av.refresh_people(events, keys=("actor",))
+        except Exception as _e:                                       # noqa: BLE001
+            print("[admin.audit] identity refresh skipped:", _e)
     except Exception as e:
         print("[admin.audit] recent failed:", e)
     try:

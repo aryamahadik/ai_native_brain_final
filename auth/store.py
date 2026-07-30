@@ -132,8 +132,16 @@ def clear_password(uid):
 
 
 def set_name(uid, name):
+    """THE canonical write for a display name. Every surface resolves against it at read time
+    (auth/avatars.py), so the cache is dropped here — exactly like set_avatar — or the rename would
+    take up to TTL_SEC to appear on historical rows."""
     db.ac("UPDATE users SET name=:name, updated_at=:ts WHERE id=:id",
           {"name": name, "ts": now_iso(), "id": uid})
+    try:
+        from . import avatars as _av
+        _av.invalidate(uid)
+    except Exception:                                                 # noqa: BLE001
+        pass
 
 
 def set_avatar(uid, avatar):

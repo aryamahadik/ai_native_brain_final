@@ -189,17 +189,25 @@ def _fresh_avatars(rows, keys=("assignee", "reporter", "author")):
         from auth import avatars as _av
         _av.refresh_people(rows, keys=keys)
         # `reaction_people` is a {user_id: {id,name,avatar}} MAP on a comment, not a standard person
-        # key, so refresh_people can't reach it — resolve those avatars by id directly.
+        # key, so refresh_people can't reach it — resolve by id directly. `people_for` (not the
+        # avatar-only `avatars_for`) because the NAME goes stale here too: this map is what names the
+        # reactors in the chip's hover title, and it is only rewritten when that same person toggles
+        # a reaction again. Same query, same cache — avatars_for is derived from people_for.
         maps = [r["reaction_people"] for r in (rows if isinstance(rows, (list, tuple)) else [rows])
                 if isinstance(r, dict) and isinstance(r.get("reaction_people"), dict)]
         if maps:
             ids = {str(uid) for m in maps for uid in m.keys() if uid}
-            live = _av.avatars_for(ids) if ids else {}
+            live = _av.people_for(ids) if ids else {}
             for m in maps:
                 for uid, person in m.items():
                     fresh = live.get(str(uid))
-                    if fresh and isinstance(person, dict):
-                        person["avatar"] = fresh
+                    if not fresh or not isinstance(person, dict):
+                        continue
+                    # non-empty only, so an unresolvable or avatar-less user keeps its snapshot
+                    if fresh.get("avatar"):
+                        person["avatar"] = fresh["avatar"]
+                    if fresh.get("name"):
+                        person["name"] = fresh["name"]
     except Exception:                                                # noqa: BLE001
         pass
     return rows
