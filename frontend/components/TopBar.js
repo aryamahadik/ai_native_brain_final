@@ -152,6 +152,12 @@ export default function TopBar({
         })}
       </div>
 
+      {/* LEFT SECTION SLOT — the mirror of `#atmos-topbar-slot` at the other end of the bar: a
+          section can portal its OWN control in here, directly after the breadcrumb. Empty for every
+          section that doesn't use it, and `.topbar__slot:empty` collapses, so the bar is
+          byte-identical wherever nothing is portalled in. */}
+      <div className="topbar__slot topbar__slot--left" id="atmos-topbar-left-slot" />
+
       {/* The "Back to X" button is GONE. It duplicated the breadcrumb it sat next to — the trail
           already names every ancestor and each one is clickable, which is strictly more capable
           (you can jump to ANY level, not just one step up). `shellNav.back` is still accepted by

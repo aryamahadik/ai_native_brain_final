@@ -1,0 +1,71 @@
+# Apache Superset for the in-app BI Dashboard.
+#
+#   docker compose -f deploy/superset/docker-compose.superset.yml up -d
+#
+# Three containers, all bound to 127.0.0.1:
+#   superset      the BI app itself (:8088)
+#   superset-db   Superset's OWN metadata store (dashboards, charts, users).  NOT customer data —
+#                 the customer data stays in ArcadeDB and is read live over `arcadedb://`.
+#   superset-cache  redis for query results + the async cache.
+#
+# ArcadeDB is NOT part of this file: it already runs as its own container. Superset reaches it at
+# host.docker.internal:5432 (the Postgres wire protocol enabled in ../docker-compose.yml).
+services:
+  superset-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD:-superset}
+    volumes:
+      - superset_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  superset-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - superset_cache_data:/data
+
+  superset:
+    build:
+      context: ../..                       # repo root, so arcadedb_sqlalchemy/ is in context
+      dockerfile: deploy/superset/Dockerfile
+    image: atmos/superset:4.1.1-arcadedb
+    restart: unless-stopped
+    depends_on:
+      superset-db:
+        condition: service_healthy
+    ports:
+      # BOTH families on purpose. `localhost` resolves to ::1 (IPv6) FIRST on macOS/modern Linux,
+      # and a Docker port published only as 127.0.0.1 listens on IPv4 ONLY — so a browser opening
+      # http://localhost:8088 gets ERR_CONNECTION_REFUSED while curl "works" (it falls back to
+      # IPv4, which is why this hid from testing). Publishing ::1 as well makes `localhost` resolve
+      # correctly whichever family the client picks.
+      - "127.0.0.1:8088:8088"
+      - "[::1]:8088:8088"
+    environment:
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      SUPERSET_METADATA_URI: postgresql+psycopg2://superset:${SUPERSET_DB_PASSWORD:-superset}@superset-db:5432/superset
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-atmos-superset-dev-secret-change-me}
+      SUPERSET_GUEST_TOKEN_SECRET: ${SUPERSET_GUEST_TOKEN_SECRET:-atmos-superset-dev-secret-change-me}
+      SUPERSET_APP_ORIGINS: ${SUPERSET_APP_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      REDIS_HOST: superset-cache
+    extra_hosts:
+      # ArcadeDB runs on the HOST, not in this compose project.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./entrypoint.sh:/app/docker/atmos-entrypoint.sh:ro
+      - superset_home:/app/superset_home
+    command: ["/app/docker/atmos-entrypoint.sh"]
+
+volumes:
+  superset_db_data:
+  superset_cache_data:
+  superset_home:

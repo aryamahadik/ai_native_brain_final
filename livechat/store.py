@@ -58,7 +58,15 @@ _TYPES = ("lc_categories", "lc_channels", "lc_rooms", "lc_messages",
           "lc_hidden",
           # lc_meta: small per-workspace facts. Nothing writes it today — it only holds the
           # legacy 'seeded' marker from when a default channel was auto-created at bootstrap.
-          "lc_meta")
+          "lc_meta",
+          # lc_agent_runs: one row per @Vernais invocation. Claimed at INGRESS (before any work) so a
+          # duplicate dispatch for the same source message attaches instead of running the agent twice,
+          # and so a run interrupted by a process restart can be swept and reported rather than leaving
+          # its placeholder stuck on "Thinking…" forever.
+          "lc_agent_runs",
+          # lc_agent_summaries: the rolling per-channel brief the agent reads instead of the whole
+          # channel. Regenerated on a cadence OFF the request path — see livechat/agent_summary.py.
+          "lc_agent_summaries")
 
 _MSG_CAP = 80          # default page size for a channel/room scroll
 _LIST_CAP = 5000       # safety cap on scans
@@ -640,9 +648,28 @@ def _touch_parent(scope, parent_id, target):
 
 
 # ── messages ──────────────────────────────────────────────────────────────────
-def create_message(data, target=None):
+def create_message(data, target=None, *, author=None):
+    """`author` — post as someone OTHER than the request's active user.
+
+    THIS KWARG IS LOAD-BEARING FOR THE @Vernais AGENT and cannot be replaced by passing
+    `data["author_id"]`. The author line below reads
+
+        me.get("id") or data.get("author_id") or "system"
+
+    and `or` short-circuits, so `data["author_id"]` is honoured ONLY when the contextvar holds no user.
+    The agent job MUST bind `auth.context.set_active(...)` for the whole run (that contextvar is what
+    routes every read to the right workspace DB, and a daemon thread inherits nothing), so `me` is
+    always populated — and always the ASKER. Without this parameter the agent's reply posts under the
+    name of the human who asked it.
+
+    Passing an explicit `author` is also safer than temporarily swapping the contextvar around the
+    write: while swapped, `memory.active_user_id()` would resolve to the agent too, silently
+    misattributing memory writes. This codebase has already been burned twice by contextvar identity
+    bleeding (the `_AGENT_TURN` process-global, and the identity jailbreak), so the identity is passed
+    explicitly rather than ambiently.
+    """
     target = ensure_schema(target)
-    me = active_user()
+    me = (author if isinstance(author, dict) and author.get("id") else None) or active_user()
     scope = data.get("scope") if data.get("scope") in ("channel", "room") else "channel"
     parent_id = data.get("parent_id") or ""
     kind = data.get("kind") if data.get("kind") in ("text", "gif", "sticker", "system") else "text"
@@ -680,6 +707,20 @@ def create_message(data, target=None):
         "sticker": _norm_sticker(data.get("sticker")),
         "embeds": data.get("embeds") if isinstance(data.get("embeds"), list) else [],
         "pinned": False, "edited": False, "deleted": False,
+        # AGENT FIELDS. Present on every row (not conditionally) so `_shape_message`'s fixed whitelist
+        # always has something to read and the frontend never sees an undefined it has to guard.
+        # is_agent    — render the brand mark + "AI" chip instead of a human avatar.
+        # agent_status — thinking | done | stopped | error | interrupted ("" for a human message).
+        # agent_steps  — the tool trace, coalesced; written on the final update, not per step.
+        "is_agent": bool(data.get("is_agent")),
+        "agent_status": str(data.get("agent_status") or ""),
+        "agent_steps": data.get("agent_steps") if isinstance(data.get("agent_steps"), list) else [],
+        # `card` — an interactive agent proposal (initiative capture). Stored as an ENCRYPTED JSON
+        # STRING, not a raw dict: its contents are titles and rationales derived from message text, and
+        # `encrypt_plaintext_backfill` exists precisely so this table holds no readable message text.
+        # Written on every row (empty string when absent) so `_shape_message`'s whitelist always reads
+        # something and the client never has to guard an undefined.
+        "card": _encode_card(data.get("card")),
         "created_at": _now(), "updated_at": _now(), "seq": _seq(),
     }
     _arcade("INSERT INTO lc_messages CONTENT :doc", {"doc": doc}, target, kind="command")
@@ -1058,6 +1099,12 @@ def _shape_message(r, reactions_map):
         "embeds": r.get("embeds") or [],
         "pinned": bool(r.get("pinned")), "edited": bool(r.get("edited")),
         "deleted": bool(r.get("deleted")),
+        # AGENT FIELDS — this dict is a FIXED WHITELIST, so a field absent here never reaches the
+        # client no matter what the row holds. Adding them is required, not cosmetic.
+        "is_agent": bool(r.get("is_agent")),
+        "agent_status": r.get("agent_status") or "",
+        "agent_steps": r.get("agent_steps") or [],
+        "card": _decode_card(r.get("card")),
         "reactions": (reactions_map or {}).get(rid, []),
         "created_at": r.get("created_at"), "updated_at": r.get("updated_at"),
         "seq": r.get("seq") or 0,
@@ -1258,5 +1305,247 @@ def roster(target=None):
             "id": u.get("id"), "name": u.get("name") or (u.get("email") or "").split("@")[0],
             "email": u.get("email") or "", "avatar": u.get("avatar") or "",
             "role": m.get("role") or "member", "tag": m.get("tag") or "",
+            # `is_agent` rides along so the composer's mention autocomplete, the member list and the DM
+            # sidebar can all render the brand mark instead of a seeded human cartoon face.
+            "is_agent": bool(u.get("is_agent")),
         })
     return out
+
+
+# ── @Vernais agent: interactive cards ─────────────────────────────────────────
+def _encode_card(card):
+    """Serialise an agent card to an encrypted JSON string. '' when there is no card.
+
+    Encrypted for the same reason message bodies are: a proposal card holds titles, rationales and
+    quoted snippets DERIVED from message text, so storing it raw would put readable conversation text
+    back into a table whose whole invariant is that it holds none.
+    """
+    if not card:
+        return ""
+    try:
+        return crypto.encrypt(json.dumps(card)[:20000])
+    except Exception as e:                                    # noqa: BLE001
+        print("[livechat] card encode failed:", e)
+        return ""
+
+
+def _decode_card(raw):
+    """Inverse of `_encode_card`. Returns None on anything unreadable — a corrupt card must degrade to
+    'no card' (the message still renders) rather than raise inside `_shape_message`, which every read
+    path funnels through."""
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        return json.loads(crypto.decrypt(raw))
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def set_card(mid, card, target=None):
+    """Replace a message's card wholesale (used to commit/cancel it). Returns the shaped message."""
+    target = ensure_schema(target)
+    if not _raw_message(mid, target):
+        return None
+    _arcade("UPDATE lc_messages SET card=:p_card, updated_at=:p_up WHERE id=:id",
+            {"p_card": _encode_card(card), "p_up": _now(), "id": mid}, target, kind="command")
+    return get_message(mid, target)
+
+
+# ── @Vernais agent: message updates, run claims, rolling briefs ───────────────
+# Everything below serves livechat/agent.py. It lives here because it is ordinary lc_* persistence and
+# must follow the same discipline as the rest of this module: INSERT CONTENT, neutral `:p_*` parameter
+# names (a placeholder literally called `:name` before a comma misparses in ArcadeDB, and `:desc`
+# collides with the DESC keyword), and NO indexes on any lc_* type.
+
+def update_agent_message(mid, content=None, status=None, steps=None, card=None, target=None):
+    """Update the agent's own message in place — the progressive-disclosure path.
+
+    `edit_message` is deliberately NOT reused: it stamps `edited=true` (the agent streaming its own
+    answer is not a human editing a message) and it cannot carry `agent_status`/`agent_steps`.
+
+    Only the fields actually passed are written, so a status-only tick never rewrites the body.
+    """
+    target = ensure_schema(target)
+    row = _raw_message(mid, target)
+    if not row:
+        return None
+    sets, params = [], {"id": mid, "p_up": _now()}
+    if content is not None:
+        # Same at-rest encryption as any other message. An agent reply is not exempt.
+        params["p_c"] = row.get("content") if row.get("e2ee") else crypto.encrypt(str(content)[:8000])
+        sets.append("content=:p_c")
+    if status is not None:
+        params["p_st"] = str(status)[:32]
+        sets.append("agent_status=:p_st")
+    if steps is not None:
+        params["p_sp"] = list(steps)[:60]
+        sets.append("agent_steps=:p_sp")
+    if card is not None:
+        params["p_card"] = _encode_card(card)
+        sets.append("card=:p_card")
+    if not sets:
+        return get_message(mid, target)
+    _arcade(f"UPDATE lc_messages SET {', '.join(sets)}, updated_at=:p_up WHERE id=:id",
+            params, target, kind="command")
+    return get_message(mid, target)
+
+
+def claim_agent_run(source_message_id, scope, parent_id, thread_id, asker_id, target=None):
+    """Claim the right to run the agent for ONE source message. Returns the run row, or None if a run
+    for that message already exists.
+
+    This is the duplicate-dispatch guard. We are not behind Slack's retrying Events API, but there are
+    two real duplicate sources anyway: a client reconnect refetch, and two people mentioning the agent
+    in the same breath. Claiming BEFORE any work means the second dispatch finds the claim and drops
+    instead of paying for a second LLM run and posting a second reply.
+
+    NOTE ON THE RACE: ArcadeDB UPSERT needs a unique index and lc_* types deliberately have none, so
+    this is a check-then-insert, not an atomic claim. The window is microseconds and the caller is a
+    single in-process daemon-thread dispatcher, so a genuine double-claim needs two simultaneous HTTP
+    sends of the same message id — which cannot happen, because ids are minted server-side per send.
+    """
+    target = ensure_schema(target)
+    try:
+        existing = _arcade("SELECT FROM lc_agent_runs WHERE source_message_id=:m LIMIT 1",
+                           {"m": source_message_id}, target)
+        if existing:
+            return None
+    except Exception as e:                                    # noqa: BLE001
+        print("[livechat] agent run claim check failed:", e)
+    doc = {
+        "id": f"agr_{uuid.uuid4().hex[:16]}",
+        "source_message_id": source_message_id,
+        "scope": scope, "parent_id": parent_id, "thread_id": thread_id or "",
+        "asker_id": asker_id or "",
+        "agent_message_id": "",
+        "status": "running", "hop": 1,
+        "tools": [], "model": "", "error": "",
+        "created_at": _now(), "updated_at": _now(), "seq": _seq(),
+    }
+    _arcade("INSERT INTO lc_agent_runs CONTENT :doc", {"doc": doc}, target, kind="command")
+    return doc
+
+
+def set_agent_run(run_id, target=None, **fields):
+    """Patch a run row. Accepts agent_message_id / status / tools / model / error / latency_ms."""
+    if not run_id or not fields:
+        return
+    target = ensure_schema(target)
+    allowed = {"agent_message_id": "p_amid", "status": "p_status", "tools": "p_tools",
+               "model": "p_model", "error": "p_err", "latency_ms": "p_lat"}
+    sets, params = [], {"id": run_id, "p_up": _now()}
+    for k, v in fields.items():
+        if k in allowed:
+            params[allowed[k]] = v
+            sets.append(f"{k}=:{allowed[k]}")
+    if not sets:
+        return
+    try:
+        _arcade(f"UPDATE lc_agent_runs SET {', '.join(sets)}, updated_at=:p_up WHERE id=:id",
+                params, target, kind="command")
+    except Exception as e:                                    # noqa: BLE001
+        print("[livechat] agent run update failed:", e)
+
+
+def sweep_interrupted_runs(target=None, cap=200):
+    """Mark still-`running` runs as `interrupted` and fix their stuck placeholder.
+
+    Called once at startup. The live server runs with `reload=True` watching the whole repo, so ANY
+    file save — a frontend edit included — bounces the backend mid-turn. That kills the agent's daemon
+    thread and leaves its placeholder message reading "Thinking…" forever, with no thread left alive to
+    ever correct it. This is the only thing that can clean that up.
+    """
+    target = ensure_schema(target)
+    try:
+        rows = _arcade("SELECT FROM lc_agent_runs WHERE status='running' LIMIT :cap",
+                       {"cap": int(cap)}, target) or []
+    except Exception:                                         # noqa: BLE001
+        return 0
+    n = 0
+    for r in rows:
+        try:
+            set_agent_run(r.get("id"), target=target, status="interrupted",
+                          error="server restarted mid-run")
+            mid = r.get("agent_message_id")
+            if mid:
+                update_agent_message(
+                    mid,
+                    content="_That run was interrupted by a server restart. Mention me again and "
+                            "I'll pick it back up._",
+                    status="interrupted", target=target)
+            n += 1
+        except Exception as e:                                # noqa: BLE001
+            print("[livechat] sweep run failed:", e)
+    if n:
+        print(f"[livechat] swept {n} interrupted agent run(s) in {target}")
+    return n
+
+
+def get_agent_summary(scope, parent_id, target=None):
+    """The rolling brief for one conversation, or None."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade("SELECT FROM lc_agent_summaries WHERE scope=:s AND parent_id=:p "
+                       "ORDER BY up_to_seq DESC LIMIT 1", {"s": scope, "p": parent_id}, target)
+    except Exception:                                         # noqa: BLE001
+        return None
+    if not rows:
+        return None
+    r = rows[0]
+    return {"text": crypto.decrypt(r.get("text") or ""), "up_to_seq": r.get("up_to_seq") or 0,
+            "msg_count": r.get("msg_count") or 0, "updated_at": r.get("updated_at")}
+
+
+def put_agent_summary(scope, parent_id, text, up_to_seq, msg_count, model="", target=None):
+    """Replace the brief for one conversation. Encrypted at rest like message content — a channel
+    summary is a condensation of message text and must not be the one plaintext copy in the DB."""
+    target = ensure_schema(target)
+    try:
+        _arcade("DELETE FROM lc_agent_summaries WHERE scope=:s AND parent_id=:p",
+                {"s": scope, "p": parent_id}, target, kind="command")
+    except Exception:                                         # noqa: BLE001
+        pass
+    doc = {"id": f"ags_{uuid.uuid4().hex[:12]}", "scope": scope, "parent_id": parent_id,
+           "text": crypto.encrypt(str(text or "")[:6000]), "up_to_seq": int(up_to_seq or 0),
+           "msg_count": int(msg_count or 0), "model": model or "",
+           "created_at": _now(), "updated_at": _now()}
+    _arcade("INSERT INTO lc_agent_summaries CONTENT :doc", {"doc": doc}, target, kind="command")
+    return True
+
+
+def count_messages_since(scope, parent_id, seq, target=None):
+    """How many messages have landed past `seq` — the summary staleness trigger."""
+    target = ensure_schema(target)
+    try:
+        rows = _arcade("SELECT count(*) AS c FROM lc_messages WHERE scope=:s AND parent_id=:p "
+                       "AND seq>:q", {"s": scope, "p": parent_id, "q": int(seq or 0)}, target)
+        return int((rows[0].get("c") if rows else 0) or 0)
+    except Exception:                                         # noqa: BLE001
+        return 0
+
+
+def all_messages_for_context(scope, parent_id, limit=4000, target=None, *, user_id=None):
+    """Every readable message in one conversation, oldest→newest, for the agent's retrieval index.
+
+    Deliberately separate from `search_messages`: that one substring-matches and caps at 4000 rows with
+    NO signal that it truncated. This returns the rows and its own `capped` flag so the caller can say
+    so rather than silently answering from a slice.
+    """
+    target = ensure_schema(target)
+    limit = max(1, min(int(limit or 4000), 20000))
+    params = {"s": scope, "p": parent_id}
+    where = "scope=:s AND parent_id=:p AND (deleted IS NULL OR deleted=false)"
+    cs = cleared_seq_for(scope, parent_id, user_id, target) if user_id else 0
+    if cs > 0:
+        where += " AND seq>:cs"
+        params["cs"] = cs
+    rows = _arcade(f"SELECT FROM lc_messages WHERE {where} ORDER BY seq ASC LIMIT {limit + 1}",
+                   params, target) or []
+    capped = len(rows) > limit
+    rows = rows[:limit]
+    out = []
+    for r in rows:
+        if r.get("e2ee"):
+            continue                                          # server cannot read these, by design
+        out.append(_shape_message(r, {}))
+    return out, capped

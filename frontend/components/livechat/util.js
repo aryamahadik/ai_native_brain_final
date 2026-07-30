@@ -7,6 +7,7 @@ import { fileUrl } from '@/lib/livechatApi';
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
 import Icon from './icons';
+import { AgentAvatar, isAgentId, agentName } from './agentBrand';
 
 // deterministic avatar color from a string id/name
 const AVATAR_COLORS = ['#5865f2', '#3ba55d', '#faa61a', '#ed4245', '#9b59b6', '#1abc9c',
@@ -50,7 +51,16 @@ export function presDotClass(status) {
 // applyRealtimeStatus). `status` forces a fixed one. The badge is rendered as a SIBLING of the
 // `.avatar` box (which is overflow:hidden) inside a positioned wrapper, so the corner dot isn't
 // clipped. Groups/channels get no dot.
-export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId, group, dotRing }) {
+export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId, group, dotRing, isAgent }) {
+  // @Vernais SHORT-CIRCUIT. Handled inside the ONE shared Avatar rather than branched at each of the
+  // ~22 call sites, so every surface (message row, member list, mention autocomplete, mention chip,
+  // quoted reply, DM sidebar, typing row, compose modals) shows the brand mark and it is impossible for
+  // one to be missed and fall back to a random human cartoon face.
+  // `isAgent` is only needed where the `id` is a CONVERSATION id rather than a user id (a DM header /
+  // DM sidebar row), where the caller resolves the peer itself.
+  if (isAgent || isAgentId(id) || isAgentId(userId)) {
+    return <AgentAvatar size={size} title={name || agentName()} />;
+  }
   const bg = colorFor(id || name);
   // soft-corner "squircle" — a rounded SQUARE, not a circle, everywhere in live chat.
   // ~28% of the edge reads as Notion/Slack's tile; clamped so a tiny 16px mention avatar

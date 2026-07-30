@@ -24,6 +24,12 @@ async function call(path, { method = 'GET', body = null } = {}) {
 
 // ── bootstrap / roster ──────────────────────────────────────────────────────
 export const bootstrap = () => call('/api/livechat/bootstrap');
+
+// ── @Vernais interactive cards ──────────────────────────────────────────────
+// `keys` are only the items the human ticked; the SERVER re-reads those items from the stored card,
+// so this request cannot introduce a proposal the agent never made.
+export const cardAction = (mid, action, keys = []) =>
+  call(`/api/livechat/messages/${mid}/card`, { method: 'POST', body: { action, keys } });
 export const getRoster = () => call('/api/livechat/roster').then((d) => d.roster || []);
 
 // ── channels + categories ────────────────────────────────────────────────────
@@ -173,6 +179,7 @@ const _fileBase = () => {
 export const fileUrl = (path) => (path && path.startsWith('/api/') ? `${_fileBase()}${path}` : path);
 
 export default {
+  cardAction,
   bootstrap, getRoster, listChannels, createChannel, updateChannel, deleteChannel,
   hideChannel, unhideChannel,
   createCategory, updateCategory, deleteCategory, openDM, createGroup, listRooms,

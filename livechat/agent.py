@@ -1,0 +1,496 @@
+"""@Vernais in Wire — the orchestrator. Mention → ack → agent loop → streamed answer → memory.
+
+THE SHAPE, AND WHY IT IS A DAEMON THREAD AND NOT A SUBPROCESS
+`realtime.publish` broadcasts through a module-global event loop and an in-process connection Manager,
+so it works ONLY from inside the uvicorn process that owns the WebSocket. A subprocess — the pattern
+`deep_investigate` / `investigate_all` / `kg_worker` all use — physically cannot push a frame into a
+channel. So the agent runs in-process on a daemon thread and RPCs out to the resident kg_worker for the
+heavy KG reads, exactly as `agentloop/tools_kg.py` already does. This one fact is also why
+`deep_investigate` is not in the tool belt: its progress could never reach the channel.
+
+CONTEXTVARS DO NOT PROPAGATE INTO A THREAD.
+`store._active_db()` reads the `auth.context` contextvar; a bare thread inherits nothing and would
+resolve the GLOBAL `atmos` database — a cross-tenant read. The proven recipe (used by the act poller and
+documented on the meeting-finalise thread) is: snapshot db/kg/workspace/user on the REQUEST thread, then
+`set_active(...)` at the top of the worker and `reset_active()` in a `finally`. That is what `_run` does.
+
+STATE LIVES IN THE MESSAGE ROW, NOT IN AN EVENT.
+`_publish` is fire-and-forget and a full connection queue silently kills the socket, so a websocket
+frame is never a delivery guarantee. Every phase of a run is therefore persisted onto the agent's own
+message (`agent_status`, `agent_steps`, content) and broadcast as a `message_update`. A client that
+reloads, reconnects, or joins from a second device sees the true state because it re-reads the row.
+
+Flags: LC_AGENT_ENABLED (master, default 1) · LC_AGENT_LOOP (run the model at all, default 1) ·
+LC_AGENT_MAX_SEC / _MAX_TURNS · LC_AGENT_AUTHZ (asker-permission enforcement, default 1).
+"""
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+
+from . import agent_identity as ident
+from . import agent_context, store
+
+try:
+    from auth import context as actx
+except Exception:                                             # noqa: BLE001
+    actx = None
+
+# ── budgets ───────────────────────────────────────────────────────────────────
+# NESTING IS ASSERTED, NOT ASSUMED. This codebase has FIVE documented instances of an inner cap that
+# could not fit inside its outer cap, every one of which failed silently — by discarding finished work or
+# by producing a plausible zero. So: the loop's wall clock must leave room for the final DB write, and
+# the per-model HTTP timeout must fit inside the loop's clock or one slow model eats the whole budget.
+MAX_SEC = float(os.environ.get("LC_AGENT_MAX_SEC", "150"))
+MAX_TURNS = int(os.environ.get("LC_AGENT_MAX_TURNS", "8"))
+FINAL_WRITE_RESERVE = 15.0
+LOOP_MAX_SEC = max(30.0, MAX_SEC - FINAL_WRITE_RESERVE)
+STEP_COALESCE_SEC = float(os.environ.get("LC_AGENT_STEP_COALESCE_SEC", "0.6"))
+MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
+
+
+def _check_budget_nesting():
+    """Warn loudly at import if an operator override inverts the nesting."""
+    try:
+        from webtool import config as wcfg
+        model_to = float(getattr(wcfg, "MODEL_TIMEOUT", 120))
+    except Exception:                                         # noqa: BLE001
+        model_to = 120.0
+    if LOOP_MAX_SEC >= MAX_SEC:
+        print(f"[lc-agent] ⚠ BUDGET NESTING INVERTED: loop {LOOP_MAX_SEC}s >= outer {MAX_SEC}s — the "
+              f"final write has no runway and a finished answer can be discarded.")
+    if model_to > LOOP_MAX_SEC:
+        print(f"[lc-agent] ⚠ MODEL_TIMEOUT ({model_to}s) exceeds the loop budget ({LOOP_MAX_SEC}s) — a "
+              f"single slow model turn can consume the entire run. Lower one of them.")
+
+
+_check_budget_nesting()
+
+# The CURRENT turn's scope, for the two Wire tools. A ContextVar so concurrent runs on different
+# threads cannot read each other's scope (a plain module global is what made `_AGENT_TURN` leak).
+try:
+    from contextvars import ContextVar
+    _TURN = ContextVar("lc_agent_turn", default=None)
+except Exception:                                             # noqa: BLE001
+    _TURN = None
+
+_bound = False
+_publish_fn = None
+
+
+def bind(publish_fn):
+    """Install the livechat broadcaster (api_routes owns it) and wire the Wire tools."""
+    global _bound, _publish_fn
+    _publish_fn = publish_fn
+    if _bound:
+        return
+    try:
+        import agentloop.tools_lc as _tlc
+        _tlc.bind(lambda: (_TURN.get() if _TURN else None))
+        _bound = True
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] tool bind failed: {type(e).__name__}: {e}")
+
+
+def _publish(recips, payload):
+    try:
+        if _publish_fn:
+            _publish_fn(recips, payload)
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] publish failed: {type(e).__name__}: {e}")
+
+
+# ── tool belt ─────────────────────────────────────────────────────────────────
+def _tool_names():
+    """The Wire belt: READ-ONLY, and deliberately much smaller than the chat lane's 39.
+
+    A taggable agent in a shared channel already holds all three of {untrusted input, private data,
+    external communication}, so the belt is trimmed for BLAST RADIUS, not for speed (tool count was
+    measured to be irrelevant to latency: 5 tools 2.38s vs 35 tools 2.27s).
+
+    Excluded on purpose, each for a concrete reason:
+      deep_investigate  — spawns a subprocess whose progress cannot reach a channel (see the header),
+                          and its 900s ceiling is not a chat interaction.
+      show_widget /     — pure event emitters; Wire has no renderer for them.
+      ask_user_input
+      conversation_search / recent_chats — these read the AI-CHAT tables, so a channel agent using them
+                          would surface the asker's PRIVATE chat history into a shared room.
+      write_artifact / read_artifact / investigation_read / web_scrape_* / code tools — all bound to the
+                          chat lane's process-global turn stamp, and none has a meaning here.
+      memory_write      — writes facts through a path that bypasses the identity-assertion guard; an
+                          unguarded write door drivable in plain English by any channel member is not
+                          acceptable.
+    """
+    import agentloop
+    reg = agentloop.registry
+    names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
+             "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup",
+             "kg_who_is", "search_docs", "read_doc", "platform_lookup",
+             "search_integration_registry", "memory_search",
+             "lc_read_thread", "lc_search_channel", "propose_initiatives"]
+    try:
+        import webtool
+        if webtool.web_enabled():
+            names += ["web_search", "read_page"]
+    except Exception:                                         # noqa: BLE001
+        pass
+    return [n for n in names if reg.has(n)]
+
+
+# ── permissions ───────────────────────────────────────────────────────────────
+def _asker_can_use(asker_id, workspace_id):
+    """Gate the run on the ASKER's own entitlements, before any model call.
+
+    Runs FIRST, because a permission refusal delivered after eight seconds of "Thinking…" reads as a
+    crash. Fails CLOSED on an unexpected error: no permission answer means no run.
+    """
+    if os.environ.get("LC_AGENT_AUTHZ", "1") != "1":
+        return True, ""
+    try:
+        from iam import authz
+        perms = authz.effective_for_member(asker_id, workspace_id) or set()
+        if "chat.use" not in perms:
+            return False, ("AI features aren't enabled on your seat, so I can't answer here. An admin "
+                           "can change that in Settings → Members.")
+        if "data.view" not in perms:
+            return False, ("You don't have data access in this workspace, so I can't look anything up "
+                           "for you.")
+        return True, ""
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] authz check failed (failing closed): {type(e).__name__}: {e}")
+        return False, "I couldn't verify your access just now, so I've stopped rather than guess."
+
+
+# ── outbound-link neutralisation ──────────────────────────────────────────────
+# The cheapest control that breaks the exfiltration leg of the trifecta. Both the Slack AI incident and
+# EchoLeak exfiltrated through a RENDERED link the model was steered into emitting. An agent-authored
+# URL to an arbitrary host has no legitimate use in a workspace answer, so it is defanged rather than
+# emitted; the text stays readable so nothing is silently swallowed.
+_URL_RX = re.compile(r"\bhttps?://([A-Za-z0-9.\-]+)(/[^\s)\]]*)?", re.IGNORECASE)
+_ALLOW_HOSTS = tuple(h.strip().lower() for h in os.environ.get(
+    "LC_AGENT_URL_ALLOW", "atmosphor.com,vernais.com,app.vernais.com,localhost").split(",") if h.strip())
+
+
+def _neutralize_links(text):
+    def _sub(m):
+        host = (m.group(1) or "").lower()
+        if any(host == a or host.endswith("." + a) for a in _ALLOW_HOSTS):
+            return m.group(0)
+        return f"`{m.group(0)}`"        # inert code span — visible, not clickable, not auto-fetched
+    return _URL_RX.sub(_sub, text or "")
+
+
+# ── the dispatcher ────────────────────────────────────────────────────────────
+def maybe_dispatch(msg, req, *, scope, parent_id, recips, db, kg_db, workspace_id, asker, channel_name):
+    """Called from `lc_send` AFTER the human's message is on every screen. Returns True if dispatched.
+
+    Every guard here is a separate, independent reason not to run, and they are all cheap:
+    """
+    if not ident.enabled():
+        return False
+    content = (req.content or "") if req else ""
+    # 1. E2EE — the server holds ciphertext only; there is nothing to read and nothing to answer.
+    if getattr(req, "e2ee", False):
+        return False
+    if not content.strip():
+        return False
+    # 2. @everyone must NEVER summon the agent. It expands to every recipient, so without this an
+    #    @everyone in a busy workspace fires an LLM run on someone else's behalf.
+    if getattr(req, "mention_everyone", False) and not ident.mentions_agent(content, None):
+        return False
+    # 3. Was the agent actually addressed? (id path OR hand-typed handle — see mentions_agent.)
+    if not ident.mentions_agent(content, getattr(req, "mentions", None)):
+        return False
+    # 4. THE AGENT NEVER REPLIES TO ITSELF. First of three independent loop guards.
+    author_id = str((msg or {}).get("author_id") or "")
+    agent_uid = ident.agent_user_id()
+    if not agent_uid or author_id == str(agent_uid):
+        return False
+
+    # 5. One run per source message (reconnect refetch / double mention).
+    run = store.claim_agent_run((msg or {}).get("id"), scope, parent_id,
+                                (msg or {}).get("thread_id") or "", (asker or {}).get("id"), target=db)
+    if not run:
+        return False
+
+    threading.Thread(
+        target=_run, daemon=True,
+        kwargs=dict(run=run, request=ident.strip_mention(content) or content,
+                    scope=scope, parent_id=parent_id,
+                    thread_id=(msg or {}).get("thread_id") or "",
+                    source_message_id=(msg or {}).get("id"),
+                    recips=recips, db=db, kg_db=kg_db, workspace_id=workspace_id,
+                    asker=dict(asker or {}), channel_name=channel_name),
+    ).start()
+    return True
+
+
+# ── the run ───────────────────────────────────────────────────────────────────
+def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips, db, kg_db,
+         workspace_id, asker, channel_name):
+    t0 = time.time()
+    started = False
+    if actx:
+        # The whole reason this is passed explicitly: a daemon thread inherits NO contextvars, so without
+        # this every read below would hit the global `atmos` DB instead of this workspace's.
+        actx.set_active(db, kg_db, workspace_id, user=asker)
+        started = True
+    # ONE dict, shared by the ContextVar and every local read. It MUST be the same object: the Wire
+    # tools mutate it (propose_initiatives stashes its card on it), and building a second dict later
+    # meant the tool wrote to one and the reply-writer read the other — a card that was correctly
+    # built and then silently dropped.
+    turn = {"scope": scope, "parent_id": parent_id, "thread_id": thread_id,
+            "asker_id": (asker or {}).get("id"), "db": db,
+            "source_message_id": source_message_id}
+    token = _TURN.set(turn) if _TURN else None
+    author = ident.agent_author()
+    placeholder = None
+    steps, shown, last_push = [], [], 0.0
+    stopped = False
+
+    try:
+        # ── permission gate FIRST (before the ack, before any model call) ─────
+        ok, why = _asker_can_use((asker or {}).get("id"), workspace_id)
+        if not ok:
+            placeholder = _post(scope, parent_id, thread_id, why, author, recips,
+                                status="error", db=db)
+            store.set_agent_run(run["id"], target=db, status="refused",
+                                agent_message_id=(placeholder or {}).get("id"), error="authz")
+            return
+
+        # ── ack, immediately: a persisted row, not just an event ──────────────
+        placeholder = _post(scope, parent_id, thread_id, "_Looking into that…_", author, recips,
+                            status="thinking", db=db)
+        if not placeholder:
+            store.set_agent_run(run["id"], target=db, status="error", error="could not post placeholder")
+            return
+        mid = placeholder["id"]
+        store.set_agent_run(run["id"], target=db, agent_message_id=mid)
+        _typing(recips, scope, parent_id, author)
+
+        if os.environ.get("LC_AGENT_LOOP", "1") != "1":
+            _finish(mid, "_The agent loop is disabled on this deployment._", recips, scope, parent_id,
+                    db=db, status="done", steps=[])
+            store.set_agent_run(run["id"], target=db, status="done")
+            return
+
+        # ── context ──────────────────────────────────────────────────────────
+        ctx = turn
+        built = agent_context.assemble(ctx, request)
+        spec, model_key = _spec()
+        import agentloop
+        from agentloop import prompts
+        # BIND THE KG TOOLS TO THE RESIDENT WORKER. Without this every kg_* call returns a
+        # [TOOL ERROR] and the model — correctly — reports that the data worker is unreachable,
+        # which reads like an infrastructure outage when it is actually an unbound tool.
+        # `_ensure_agent_bound` is lazy and idempotent (the chat lane calls it per turn), and it
+        # installs `want_db_fn=_active_kg_db_name`, which resolves from the contextvar THIS thread
+        # already set — so the worker's per-RPC guard still rejects a wrong-workspace worker.
+        _ensure_kg_tools_bound()
+
+        system = prompts.assemble(lane="livechat")
+        convo = built["text"]
+        who = agent_context.who_block(asker, channel_name, scope)
+        msgs = [{"role": "system", "content": system}]
+        if convo:
+            msgs.append({"role": "system", "content": convo})
+        msgs.append({"role": "system", "content": who})
+        msgs.append({"role": "user", "content": request})
+        print(f"[lc-agent] run {run['id'][:12]} model={model_key} ctx={built['tokens']}tok "
+              f"layers={built['stats'].get('order')} tools={len(_tool_names())}", flush=True)
+
+        # ── the loop ─────────────────────────────────────────────────────────
+        cancel = _cancel_for(mid, workspace_id)
+        answer_parts, errored, exhausted = [], False, False
+        for ev in agentloop.run(spec, msgs, tool_names=_tool_names(), trace=[],
+                                cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC):
+            et = ev.get("type")
+            if et == "step":
+                st = ev.get("step") or {}
+                steps.append({"kind": st.get("kind") or "tool",
+                              "title": str(st.get("title") or "")[:120],
+                              "detail": str(st.get("detail") or "")[:160]})
+                # Coalesce: the loop emits steps far faster than a channel should be written to, and the
+                # realtime queue is bounded at 2000 with a full queue KILLING the connection.
+                now = time.time()
+                if now - last_push >= STEP_COALESCE_SEC:
+                    last_push = now
+                    shown = steps[-MAX_STEPS_SHOWN:]
+                    _publish(recips, {"type": "agent_step", "scope": scope, "parent_id": parent_id,
+                                      "message_id": mid, "steps": shown, "state": "running"})
+            elif et == "content":
+                # The loop emits content as {"type":"content","delta":…} — NOT "data". Reading the
+                # wrong key silently produces an empty answer and the "nothing grounded" fallback,
+                # which looks exactly like a model failure. `data` is accepted as a defensive
+                # alternative, and G11 pins the key against the loop's real emit sites.
+                answer_parts.append(ev.get("delta") or ev.get("data") or "")
+            elif et == "exhausted":
+                # NOT content. The loop gave up; that must not read like an answer.
+                exhausted = True
+            elif et == "error":
+                errored = True
+            # `reasoning` deltas are deliberately DROPPED — hundreds per turn, and a channel is not an
+            # SSE pane. They would flood the bounded queue and kill sockets.
+            if cancel():
+                stopped = True
+                break
+
+        answer = "".join(answer_parts).strip()
+        if stopped:
+            body = (answer + "\n\n_Stopped._") if answer else "_Stopped._"
+            _finish(mid, body, recips, scope, parent_id, db=db, status="stopped", steps=steps)
+            store.set_agent_run(run["id"], target=db, status="stopped", tools=[s["title"] for s in steps])
+            return
+        if not answer:
+            body = ("I couldn't get a clean answer to that one. Try asking it a slightly different way, "
+                    "or narrow it to a specific tool or time window."
+                    if exhausted or errored else
+                    "I don't have anything grounded to say about that here.")
+            _finish(mid, body, recips, scope, parent_id, db=db, status="error", steps=steps)
+            store.set_agent_run(run["id"], target=db, status="empty",
+                                tools=[s["title"] for s in steps], model=model_key)
+            return
+
+        # A tool may have stashed an interactive card on the turn scope (propose_initiatives). It
+        # rides out on the SAME final message update, so the card and the prose land together and a
+        # client that missed the websocket frame still gets both from the row.
+        _card = turn.get("_card")
+        _finish(mid, _neutralize_links(answer), recips, scope, parent_id, db=db, status="done",
+                steps=steps, card=_card)
+        store.set_agent_run(run["id"], target=db, status="done", model=model_key,
+                            tools=[s["title"] for s in steps],
+                            latency_ms=int((time.time() - t0) * 1000))
+
+        # ── memory: only from a turn that actually completed ──────────────────
+        # A cut-off or errored turn's "facts" are the least trustworthy thing in the system, and a
+        # distilled half-sentence would be recalled into every later turn as if it were knowledge.
+        try:
+            import memory
+            memory.remember_turn(f"lc:{parent_id}", request, answer)
+        except Exception as e:                                # noqa: BLE001
+            print(f"[lc-agent] memory write skipped: {type(e).__name__}")
+        _audit(scope, parent_id, asker, model_key, steps, t0, workspace_id, db)
+
+    except Exception as e:                                    # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        try:
+            if placeholder:
+                _finish(placeholder["id"], f"_Something went wrong on my side ({type(e).__name__})._",
+                        recips, scope, parent_id, db=db, status="error", steps=steps)
+            store.set_agent_run(run["id"], target=db, status="error", error=f"{type(e).__name__}: {e}")
+        except Exception:                                     # noqa: BLE001
+            pass
+    finally:
+        if token is not None and _TURN:
+            try:
+                _TURN.reset(token)
+            except Exception:                                 # noqa: BLE001
+                pass
+        if started and actx:
+            try:
+                actx.reset_active()
+            except Exception:                                 # noqa: BLE001
+                pass
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+def _ensure_kg_tools_bound():
+    """Reuse the server's own tool binding rather than duplicating it.
+
+    `server._ensure_agent_bound()` is what wires `agentloop.tools_kg` to the resident kg_worker
+    resolver (and the docs/platform tools with it). It is idempotent behind a module flag, so calling
+    it here is free after the first time — and calling it is REQUIRED, because in a process where no
+    chat turn has happened yet nothing else ever does.
+    """
+    try:
+        import server
+        server._ensure_agent_bound()
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] KG tool bind failed: {type(e).__name__}: {e}")
+
+
+def _spec():
+    """The model spec, from the server's own catalogue so Wire tracks the chat lane's models."""
+    try:
+        import server
+        key = os.environ.get("LC_AGENT_MODEL") or server.DEFAULT_CHAT_MODEL
+        spec = dict(server.CHAT_MODELS.get(key) or {})
+        if spec:
+            return spec, key
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] spec lookup failed: {type(e).__name__}: {e}")
+    return {"provider": "fireworks", "id": os.environ.get(
+        "FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash"),
+        "max_tokens": 8192}, "fallback"
+
+
+def _cancel_for(mid, workspace_id):
+    """A STOP is scoped to the agent's own MESSAGE, not the thread — five people can mention the agent
+    in one thread and each run must be independently stoppable.
+
+    ⚠️ We do NOT branch on the shared cancel Event's `is_set()` after the loop. `cancel.clear()` only
+    pops the registry slot and never resets the Event, so a cleanup call leaves it permanently set —
+    the exact bug that silently killed the dashboard fallback for weeks. `stopped` is tracked locally
+    from the in-loop check instead.
+    """
+    try:
+        from webtool import cancel as _c
+        ev = _c.register(mid, workspace_id)
+        return lambda: bool(ev and ev.is_set())
+    except Exception:                                         # noqa: BLE001
+        return lambda: False
+
+
+def _post(scope, parent_id, thread_id, body, author, recips, *, status, db):
+    try:
+        msg = store.create_message({
+            "scope": scope, "parent_id": parent_id, "thread_id": thread_id or "",
+            "content": body, "is_agent": True, "agent_status": status,
+        }, target=db, author=author)
+        _publish(recips, {"type": "message", "message": msg, "nonce": ""})
+        return msg
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] could not post: {type(e).__name__}: {e}")
+        return None
+
+
+def _finish(mid, body, recips, scope, parent_id, *, db, status, steps, card=None):
+    try:
+        msg = store.update_agent_message(mid, content=body, status=status,
+                                         steps=(steps or [])[-MAX_STEPS_SHOWN:], card=card, target=db)
+        if msg:
+            _publish(recips, {"type": "message_update", "message": msg})
+        _publish(recips, {"type": "agent_step", "scope": scope, "parent_id": parent_id,
+                          "message_id": mid, "steps": (steps or [])[-MAX_STEPS_SHOWN:],
+                          "state": status})
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] finish failed: {type(e).__name__}: {e}")
+
+
+def _typing(recips, scope, parent_id, author):
+    """Reuse the EXISTING typing event — the UI already renders a typing row with the author's avatar
+    and animated dots, so the agent's "thinking" state costs zero new frontend code and is ephemeral
+    (nothing persisted, auto-pruned client-side)."""
+    _publish(recips, {"type": "typing", "scope": scope, "parent_id": parent_id,
+                      "user": {"id": (author or {}).get("id"), "name": (author or {}).get("name")}})
+
+
+def _audit(scope, parent_id, asker, model, steps, t0, workspace_id, db):
+    """One activity row per run, logging the ASKER as the actor — never the agent. Deliberately records
+    WHICH tools ran and how long, and deliberately does NOT record message bodies: an audit log that
+    quotes content is a second plaintext copy of an encrypted store."""
+    try:
+        import activity
+        activity.record(
+            "livechat_agent_run", category="livechat",
+            title=f"Asked {ident.AGENT_NAME} in {'#' + parent_id if scope == 'channel' else 'a DM'}",
+            detail=f"{len(steps)} tool step(s) · {model}",
+            actor=asker, workspace_id=workspace_id, db=db,
+            meta={"scope": scope, "parent_id": parent_id, "model": model,
+                  "tools": [s.get("title") for s in steps][:20],
+                  "latency_ms": int((time.time() - t0) * 1000)})
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] audit skipped: {type(e).__name__}")

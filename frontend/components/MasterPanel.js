@@ -58,10 +58,16 @@ export const NAV_GROUPS = [
   ] },
 ];
 
+// Routes reachable WITHOUT a rail item (opened from inside another section) still need a
+// breadcrumb label, or TopBar falls back to capitalising the slug — which rendered "bi" as "Bi".
+const OFF_RAIL_LABELS = { bi: 'BI Dashboard' };
+
 // id → label, so app/page.js can title the placeholder for unbuilt sections.
-export const NAV_LABELS = Object.fromEntries(
-  NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))
-);
+// Rail items win over the off-rail fallbacks if an id ever appears in both.
+export const NAV_LABELS = {
+  ...OFF_RAIL_LABELS,
+  ...Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label]))),
+};
 
 // The workspace drop-up is FLUSH WITH THE RAIL — same left edge, same width, never overhanging
 // into the content area. An earlier cut widened it to 288px to stop the slugs truncating; that

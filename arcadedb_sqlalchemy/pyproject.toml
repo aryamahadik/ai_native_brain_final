@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arcadedb-sqlalchemy"
+version = "0.1.0"
+description = "SQLAlchemy dialect for ArcadeDB over the PostgreSQL wire protocol (pg8000)"
+requires-python = ">=3.9"
+dependencies = ["sqlalchemy>=1.4", "pg8000>=1.30"]
+
+# The entry point is what lets Superset resolve an `arcadedb://` URI without importing us first.
+[project.entry-points."sqlalchemy.dialects"]
+arcadedb = "arcadedb_sqlalchemy.dialect:ArcadeDBDialect"
+"arcadedb.arcadedb" = "arcadedb_sqlalchemy.dialect:ArcadeDBDialect"
+
+[tool.setuptools]
+packages = ["arcadedb_sqlalchemy"]
+package-dir = { "arcadedb_sqlalchemy" = "." }

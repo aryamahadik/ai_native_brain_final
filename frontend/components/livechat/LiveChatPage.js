@@ -16,6 +16,7 @@ import ComposeView from './ComposeView';
 import DetailsRail from './DetailsRail';
 import { CreateChannelModal, ForwardModal } from './modals';
 import { roomTitle, roomPeerId } from './util';
+import { setAgent } from './agentBrand';
 import { toast } from '@/lib/notify';
 import * as e2ee from '@/lib/e2ee';
 import { getPresence, onPresence, coarsePresence, applyRealtimeStatus } from '@/lib/presence';
@@ -48,6 +49,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
   const [previews, setPreviews] = useState({});
   const [presence, setPresence] = useState({});
   const [typing, setTyping] = useState({});        // viewId -> {uid -> {name, ts}}
+  const [agentSteps, setAgentSteps] = useState({}); // agent message_id -> live tool steps (ephemeral)
   const [myStatus, setMyStatus] = useState(() => (typeof window !== 'undefined' ? getPresence() : 'online'));
   const [railOpen, setRailOpen] = useState(() => {
     if (typeof window === 'undefined') return true;
@@ -161,6 +163,11 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
         if (dead) return;
         if (!b) throw (lastErr || new Error('Could not load chat'));
         setBoot(b);
+        // @Vernais's user id is per-deployment (a real auth row), so it is recorded from the bootstrap
+        // payload rather than hardcoded. Doing it HERE means the shared Avatar can brand every surface
+        // — message rows, member list, mention autocomplete, mention chips, DM rows — with no
+        // per-call-site change.
+        try { setAgent(b.agent); } catch { /* non-fatal: falls back to human rendering */ }
         setPresence(presenceMapFrom(b.presence));
         setPreviews(b.previews || {});
         // pick a default view: first channel (a workspace may have none — stay on the empty state)
@@ -196,6 +203,20 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
     }));
     offs.push(s.on('reaction', (m) => { if (sameView(m)) setMessages((ms) => ms.map((x) => x.id === m.message_id ? { ...x, reactions: m.reactions } : x)); }));
     offs.push(s.on('typing', (m) => onTypingEvent(m)));
+    // @Vernais live tool steps. EPHEMERAL by design — coalesced server-side and never persisted per
+    // step, because a 12-tool run would otherwise write 12 rows and re-broadcast a whole message body
+    // each time. The authoritative copy lands on the message row in the final `message_update`, so
+    // losing these frames costs nothing but the live animation. An unregistered event type is a silent
+    // no-op in the socket's dispatcher, so an older client simply ignores this.
+    offs.push(s.on('agent_step', (m) => {
+      if (!m || !m.message_id) return;
+      setAgentSteps((prev) => (
+        (m.state && m.state !== 'running')
+          // terminal: drop the live override so the row's own persisted agent_steps take over
+          ? (() => { const n = { ...prev }; delete n[m.message_id]; return n; })()
+          : { ...prev, [m.message_id]: m.steps || [] }
+      ));
+    }));
     offs.push(s.on('read', (m) => { setUnread((u) => ({ ...u, [`${m.scope}:${m.parent_id}`]: { ...(u[`${m.scope}:${m.parent_id}`] || {}), unread: 0, mentions: 0 } })); }));
     // channel_new is also the RESURRECT signal (a post in a channel I hid, or an explicit
     // un-hide) — so it clears the local hide flag before re-adding the row.
@@ -718,6 +739,7 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
            header spans the full width and the rail opens BELOW it — not beside it full-height. */
         <ChatArea view={view} messages={messages} me={me} rosterMap={rosterMap} presence={presence}
           isAdmin={isAdmin} typingUsers={typingUsers} e2eeMap={e2eeMap} roster={boot.roster}
+          agentSteps={agentSteps}
           channels={channels} initiatives={initiatives} hasMore={hasMore} loadingMore={loadingMore}
           newFromSeq={view.newFromSeq || 0}
           onSend={onSend} onTyping={onTyping} onReact={onReact} onUnreact={onUnreact} onEdit={onEdit}

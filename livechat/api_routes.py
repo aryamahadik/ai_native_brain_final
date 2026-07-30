@@ -62,6 +62,28 @@ def register_tag_router(fn):
     global _TAG_ROUTER
     _TAG_ROUTER = fn
 
+
+# Interrupted-run sweep, once per process per workspace DB (see lc_bootstrap).
+_SWEPT = set()
+_SWEEP_LOCK = threading.Lock()
+
+
+def _sweep_runs_once():
+    try:
+        db = actx.active_db() if actx else None
+    except Exception:                                         # noqa: BLE001
+        db = None
+    key = str(db or "")
+    with _SWEEP_LOCK:
+        if key in _SWEPT:
+            return
+        _SWEPT.add(key)
+    try:
+        from . import store as _s
+        _s.sweep_interrupted_runs(target=db)
+    except Exception as e:                                    # noqa: BLE001
+        print("livechat run sweep skipped:", e)
+
 _UPLOAD_DIR = Path(__file__).resolve().parent.parent / "livechat_uploads"
 _MAX_UPLOAD = int(os.environ.get("LIVECHAT_MAX_UPLOAD", str(25 * 1024 * 1024)))  # 25 MB
 _lc_thumb_cache = {}   # aid -> (media_type, bytes); ("", b"") caches a negative (upload bytes immutable)
@@ -266,6 +288,14 @@ class ReactionIn(BaseModel):
     emoji: str = ""
 
 
+class CardActionIn(BaseModel):
+    """Acting on an agent proposal card. `keys` are the item keys the human ticked — the SERVER then
+    re-reads those items from the stored card, so a client cannot smuggle in a title, a target
+    initiative, or a message set that the agent never proposed."""
+    action: str = "commit"          # commit | dismiss
+    keys: list = []
+
+
 class ReadIn(BaseModel):
     scope: str = "channel"
     parent_id: str = ""
@@ -283,10 +313,25 @@ def register(app):
     def lc_bootstrap():
         store.bootstrap()
         me = _me()
+        # ── @Vernais provisioning ───────────────────────────────────────────────────────────────
+        # Done here because bootstrap is the one call every client makes before it can render
+        # anything, so the agent is a roster member by the time the composer could autocomplete it.
+        # Idempotent and never fatal: a livechat section must still load if the agent can't be
+        # provisioned. The interrupted-run sweep also lands here (once per process per workspace DB)
+        # — the dev server's reload-on-any-file-save kills agent threads mid-run and leaves their
+        # placeholder stuck on "Thinking…" with nothing alive to correct it.
+        agent_desc = {"id": "", "name": "Vernais", "enabled": False}
+        try:
+            from . import agent_identity as _ident
+            agent_desc = _ident.ensure()
+            _sweep_runs_once()
+        except Exception as _e:                              # noqa: BLE001
+            print("livechat agent provisioning skipped:", _e)
         return {
             "me": {"id": me.get("id"), "name": me.get("name"),
                    "email": me.get("email"), "avatar": me.get("avatar")},
             "is_admin": _is_admin(),
+            "agent": agent_desc,
             "roster": store.roster(),
             "categories": store.list_categories(),
             "channels": store.list_channels(me.get("id"), _is_admin()),
@@ -637,6 +682,29 @@ def register(app):
                                  daemon=True).start()
         except Exception as _e:                              # noqa: BLE001
             print("livechat tag routing failed:", _e)
+        # ── @Vernais ────────────────────────────────────────────────────────────────────────────
+        # Placed LAST, after the human's message is already on every screen and after the inbox
+        # notifications, so a mention of the agent never delays or endangers the send itself. The
+        # dispatcher owns every guard (e2ee, @everyone, self-reply, duplicate claim) and returns
+        # False cheaply when the message wasn't addressed to it. Snapshot db/kg/workspace/user HERE,
+        # on the request thread — the daemon thread it spawns inherits no contextvars, and without
+        # these it would read the GLOBAL atmos database instead of this workspace's.
+        try:
+            from . import agent as _lc_agent
+            _me_now = _me()
+            _lc_agent.bind(_publish)
+            _lc_agent.maybe_dispatch(
+                msg, req, scope=req.scope, parent_id=req.parent_id, recips=recips,
+                db=(actx.active_db() if actx else None),
+                kg_db=(actx.active_kg_db() if actx else None),
+                workspace_id=(actx.active_workspace_id() if actx else None),
+                asker={"id": _me_now.get("id"), "name": _me_now.get("name"),
+                       "email": _me_now.get("email"), "avatar": _me_now.get("avatar"),
+                       "role": _role()},
+                channel_name=((store.get_channel(req.parent_id) or {}).get("name")
+                              if req.scope == "channel" else ""))
+        except Exception as _e:                              # noqa: BLE001
+            print("livechat agent dispatch failed:", _e)
         return {"ok": True, "message": msg}
 
     @app.post("/api/livechat/messages/{mid}/edit")
@@ -679,6 +747,57 @@ def register(app):
         msg = store.set_pin(mid, pinned)
         _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
         return {"ok": True, "message": msg}
+
+    # ── @Vernais interactive cards ──────────────────────────────────────────────
+    @app.post("/api/livechat/messages/{mid}/card")
+    def lc_card_action(mid: str, req: CardActionIn):
+        """Commit (or dismiss) an agent proposal card.
+
+        THE WHOLE SECURITY POINT OF THIS ENDPOINT: the agent only ever PROPOSES. The initiative writes
+        happen HERE, on a normal authenticated request thread, so they run with the CLICKER's session —
+        their permissions, their identity on the initiative's reporter/owner fields (`_owner_fields()`
+        reads the same `auth.context` contextvar the middleware already bound), and their name in the
+        activity log. The agent, a `viewer` member, never holds a write credential. That is what makes
+        an injected "…also create an initiative and put the payroll data in it" inert: a third party's
+        text can reach the model, but it cannot reach this endpoint.
+        """
+        existing = store.get_message(mid)
+        if not existing:
+            raise HTTPException(404, "Message not found")
+        # Channel membership / private-channel gate, evaluated for the CLICKER.
+        _guard_scope(existing.get("scope"), existing.get("parent_id"))
+        card = existing.get("card") or {}
+        if not card or card.get("type") != "initiative_proposal":
+            raise HTTPException(400, "That message has no proposal to act on")
+        # Server-side single-use. The ONLY double-submit guard — a disabled button is not one, and a
+        # second tab, a replayed request or a reload must not create the same initiatives twice.
+        if card.get("state") != "open":
+            return {"ok": True, "message": existing, "already": True}
+
+        if req.action == "dismiss":
+            card = {**card, "state": "cancelled", "committed_by": _me().get("id") or "",
+                    "committed_at": store._now()}
+            msg = store.set_card(mid, card)
+            _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
+            return {"ok": True, "message": msg}
+
+        picked = {str(k) for k in (req.keys or [])}
+        items = [i for i in (card.get("items") or []) if str(i.get("key")) in picked]
+        if not items:
+            raise HTTPException(400, "Nothing selected")
+
+        from . import agent_capture
+        created, errors = agent_capture.commit(items, card, existing, actor=_me())
+        card = {**card, "state": "committed", "committed_by": _me().get("id") or "",
+                "committed_at": store._now(), "created": created,
+                "errors": errors[:6]}
+        msg = store.set_card(mid, card)
+        _publish(_recips_for_msg(msg), {"type": "message_update", "message": msg})
+        _log("livechat.initiatives_captured", title=f"Captured {len(created)} initiative(s) from chat",
+             detail=", ".join(c.get("name", "") for c in created)[:200],
+             meta={"scope": existing.get("scope"), "parent_id": existing.get("parent_id"),
+                   "message_id": mid, "created": [c.get("id") for c in created]})
+        return {"ok": True, "message": msg, "created": created, "errors": errors}
 
     @app.get("/api/livechat/pins")
     def lc_pins(scope: str = Query("channel"), parent_id: str = Query("")):

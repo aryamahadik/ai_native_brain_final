@@ -2072,6 +2072,81 @@ Verify: `python3 tools/verify_investigation.py` (11 gates, 71 checks). Knobs:
 `EVIDENCE_INDEX_CACHE`/`_CACHE_DIR`, `READ_EVENT_TOPIC_SELECT_MAX_TOKENS`/`_TIMEOUT`,
 `READ_AGENTIC_METRIC_SCAN_MAX_SEC`.
 
+## 0be. NATIVE BI TOOL — self-built Power-BI-class explorer in the dashboard section (BUILT 2026-07-30)
+
+User rolled back the Superset embed ("we are not integrating superset now") and asked for our OWN BI
+tool: premium UI matching the dashboard, **workspace data only**, X/Y axis configuration, "all thos
+egprahs diffrent", all end to end. Superset is DEAD (`deploy/superset/`, `arcadedb_sqlalchemy/` are
+untracked leftovers; §0be supersedes that work — its ArcadeDB SQL/driver findings still hold).
+
+**Backend `bi/` (4 modules, `/api/bi`, registered in server.py before the livechat block).**
+- **`schema.py` — discovery, and the hard part, because the chartable surface is NOT in the schema.**
+  `signal_clean` declares ~17 columns but `structured_fields` is a JSON **STRING** holding the real
+  dimensions. So discovery UNIONS declared `schema:types` + sampled rows + sampled JSON sub-fields →
+  **24 tables / 329 fields** (signal_clean alone 77, **60 of them from the payload**). Each field gets
+  a role (dimension / measure / date) from its own data: `_is_epoch`, `_looks_like_id` (on the LEAF
+  name), `MEASURE_MIN_DISTINCT`. **Perf came from removing per-field work, not from caching harder:**
+  19 filtered scans (30.2s) → ONE 2-column scan (`_payload_rows`, 1.41s), profiling went lazy, 4
+  parallel workers → **69s → 7.1s cold, 0ms cached.**
+- **`query.py` — `compile_spec`/`run`, and the injection firewall.** Every table/field/agg/op/grain is
+  RESOLVED against the discovered catalogue (`schema.resolve`) before it can reach SQL; an unknown
+  name is rejected, never interpolated. `AGGS` = count · count_distinct · sum · avg · min · max (no
+  `count(DISTINCT)` in ArcadeDB → `_count_distinct_pass` does a second pass), 15 filter ops, 5 date
+  grains. Caps `MAX_ROWS`/`DEFAULT_LIMIT`/`DISTINCT_SCAN_CAP`.
+- **`store.py`/`routes.py`** — `bi_charts` + `bi_dashboards` doc types in the workspace's PRIMARY db
+  (`active_db()`), spec/layout as JSON strings, neutral SQL params (`:bititle`/`:bispec`/`:bilay`) per
+  the §0z reserved-word trap. Auto-warm is opt-in (`BI_WARM_ON_START`).
+
+**Frontend `components/bi/`.** `BiPage` (Explore + Dashboard modes, per-tile AbortController,
+cross-filter with self-exclusion, CSV export with BOM + formula escaping) · `BiPanels` (drag-and-drop
+field wells, `application/x-bi-field`) · `BiChart` (ECharts 6, 8 builders + KPI/Table/Pivot as DOM) ·
+`chartSpec` (21 types, wells, `requirements`, Show-Me `suggest`) · `ChartGlyph` · `bi.css`.
+**Entry point:** a `BiDashboardButton` that PORTALS into `#atmos-topbar-left-slot` — a NEW slot in
+TopBar right after the breadcrumb — so the dashboard's own layout is untouched (`.topbar__slot:empty
+{display:none}` keeps every other section unchanged). Route `bi` added to `SECTIONS`/`FLAT`/
+`SECTION_PERM` (`data.view`); `NAV_LABELS` gained an `OFF_RAIL_LABELS` fallback because `bi` has no
+rail item and the crumb was rendering the capitalised slug, "Bi".
+
+**FIVE traps, each measured (do not re-discover these):**
+1. **ECharts never rendered** — the host div sat behind an early `return` for the empty state, so
+   `echarts.init` got null and the effect never re-ran. The host must ALWAYS be mounted, with the
+   empty state as an absolute overlay.
+2. **N page loads = N cold discoveries** → ArcadeDB at 148% CPU and unresponsive over HTTP. Fixed with
+   **single-flight** (a dict of `threading.Event` keyed by db) so concurrent callers await one run.
+3. **Epoch + `.substring()`** — month grain `substring(0,7)` on an epoch NUMBER yields `"1735101"`.
+   Convert first: `date(epoch*1000)` then substring. Verified `2026-07`, `2025-01`.
+4. **Backtick projections keep the backticks in the RESULT KEY** (`` `integration` ``) — every lookup
+   returned None and JSON discovery found 0 fields. Alias them (`AS _pk`/`AS _pv`).
+5. **A height must live on ONE element.** A tile set `height` on its body AND passed `height={280}` to
+   the chart, double-counting 12px of padding — and `.bi-chart` carried a global `min-height:430px`
+   sized for the big Explore stage, so the chart was 430px inside a 256px box and `overflow:hidden`
+   clipped the bars and the whole x-axis. Scope a floor to the surface that needs it
+   (`.bi-canvas > .bi-chart`), never to the shared class.
+
+**THE UI WAS REBUILT TWICE, and why is the reusable part.** The first cut used `--canvas`/`--hairline`
+/`--r-sm` and read as a utility; the dashboard's cards are **`--over` + `1px solid var(--border)` +
+`--r-xl` (16px) + `--shadow-sm`** on a 14px grid gap with `--s1..--s5` rhythm. **Matching TOKENS —
+verified by reading `getComputedStyle` off a real `.dkpi` and asserting the BI panel resolves to the
+same values — is what closed the gap**, not eyeballing spacing. GOTCHA: `.dkpi--hero` deliberately
+tints its border `color-mix(in srgb, var(--accent) 30%, var(--border))`, so comparing against it
+measures the hero device, not the base card token (the stage now borrows that device on purpose).
+Second rebuild: the chart-type gallery. 21 labelled full-width buttons eleven rows deep dominated the
+panel; dropping the labels for a 6-across icon grid was WORSE, because **the shared atmos-ui set has
+only NINE chart-ish glyphs for 21 types** — "Stacked column" and "100% stacked" drew the same mark.
+`ChartGlyph.js` draws all 21 on a 16x16 grid from `currentColor`. **The fix was to draw the marks, not
+to drop the labels.** Field rows split on the last `.` so the LEAF never truncates ("structured… ›
+reply count") — a plain ellipsis had eaten the only identifying part.
+
+**Isolation** is inherited from the `auth.context` contextvar (`active_kg_db()` for data,
+`active_db()` for saved charts) — the same single lock the Data and Graph sections use; there is no
+per-row scoping. **Verified: 16 browser checks** (both themes · 21 distinct marks · no clipped leaf ·
+tile renders its own chart · tiles are 16px/shadowed cards · **the dashboard section unchanged, no BI
+styling leaked** · 0 console errors), production build 27/27, `tsc --noEmit` clean.
+**OPEN, deliberately surfaced not hidden:** `total_rowcount` uses `len(rows)` not a real COUNT;
+percent-of-total divides by RETURNED rows so under Top-N it sums to 100% of the limit; BI isolation is
+not re-proven against these endpoints with two live workspaces; ArcadeDB is currently running on a
+hand-created container with a 2GB heap (the compose JVM sizing from §0az is not applied to it).
+
 ## 0. Where we are (current state)
 
 Write path §0–§1 is **built, verified, and running** (see `brain/`):
@@ -3564,3 +3639,181 @@ the second is the real one:
 - ArcadeDB at `http://localhost:2480`, db `atmos`, root/playwithdata. SQL quirks: no `count(DISTINCT)`; UPSERT needs a unique index.
 - Every stage: idempotent, `--reset`-able, provenance on every write, NEVER mutate `integration_raw` payloads.
 - Study/report before large builds; wait for explicit go-ahead.
+
+## 0bd. @Vernais IN WIRE — a taggable AI teammate in live chat (BUILT 2026-07-30, end to end)
+
+User: *"i cant see that tag vernias in livechat/wire … i need liek @vernais with its logo so that ai can
+respond … do all the phases end to end."* **Root cause of "can't see it": `livechat/agent_identity.py`
+existed from an earlier pass but was ORPHANED — `grep` for it across `livechat/`, `server.py` and the
+frontend returned nothing. Nothing imported it, so no agent was ever provisioned, listed, or dispatched.**
+Everything else was missing. Now built and verified live.
+
+**HOW YOU TAG IT — two paths, and only one is free.** `Composer.js:108` builds the mention list as
+`[@everyone, @here].concat(roster)`, and `store.roster()` is exactly `workspace_members ⋈ users` — so the
+moment the agent is a member row, `@ver` autocompletes with **zero frontend changes**. That is the whole
+reason it is a real `atmos_auth` user (`role='viewer'`, schemaless `is_agent=true`) and not a synthetic
+id, which would break autocomplete, `computeMentions`, the mention renderer AND DM creation (403).
+BUT `Composer.js:182` only attaches a mention id that was **picked from the dropdown** — hand-typing
+`@vernais` ships **ZERO ids**. So detection is OR'd: the id path plus a server-side word-boundary regex on
+the decrypted content (`agent_identity.mentions_agent`, handles sorted **longest-first** because regex
+alternation is first-match-wins). The text path is also the trustworthy one — `mentions[]` is
+unauthenticated client input and must never be the only trigger. Verified 8/8 incl. the negatives
+`me@vernais.ai` and `@vernaisbot`.
+
+**THE ONE LINE THAT WOULD HAVE BROKEN IT SILENTLY** — `store.py:660`
+`"author_id": me.get("id") or data.get("author_id") or "system"`. `or` short-circuits, so
+`data["author_id"]` is honoured ONLY when the contextvar holds no user — and the agent job MUST bind
+`set_active(...)` (a daemon thread inherits no contextvars, and that binding is what routes reads to the
+right workspace DB). So **the agent's reply would post under the name of the human who asked.** Fixed with
+an explicit keyword-only `author=` that wins over `active_user()`; chosen over a temporary contextvar swap
+because that would also misattribute `memory` writes (this codebase has been burned twice by contextvar
+identity bleed). G2 asserts `author` is resolved BEFORE `active_user()`.
+
+**ARCHITECTURE IS FORCED BY ONE FACT: `realtime.publish` is IN-PROCESS ONLY** (module-global loop +
+in-process Manager). A subprocess — the pattern `deep_investigate`/`investigate_all`/`kg_worker` all use —
+**physically cannot broadcast into a channel.** So the agent runs on a **daemon thread** and RPCs the
+resident kg_worker. That is also why `deep_investigate` is NOT in the belt: its progress could never reach
+the channel, and its 900s ceiling is not a chat interaction (the agent offers a link into the chat section
+instead).
+
+**NEW:** `livechat/agent.py` (orchestrator) · `agent_context.py` (the context policy) · `agent_index.py`
+(per-channel hybrid retrieval, **encrypted at rest**) · `agent_summary.py` (rolling brief + daemon) ·
+`agentloop/tools_lc.py` (2 tools) · `frontend/components/livechat/{agentBrand,AgentTrace}.js` ·
+`frontend/public/vernais-avatar{,@2x}.png` · `tools/verify_lc_agent.py`. **EDITED (all additive):**
+`agent_identity.py` (+mention detection) · `store.py` (`author=`, agent fields in `create_message` AND the
+`_shape_message` **fixed whitelist** — a field absent there never reaches the client — `lc_agent_runs` +
+`lc_agent_summaries`, run claim/sweep, `update_agent_message`) · `api_routes.py` (dispatch after the
+human's message is on every screen; `agent` in bootstrap) · `prompts.py` (`LANES["livechat"]` +
+`lc_identity`/`lc_scope`/`lc_style`) · `agentloop/__init__.py` (**both** tuples) · `server.py` (**one**
+append at :727, far from the concurrent BI session's hunk at :967).
+
+**CONTEXT POLICY — ~18k tokens, O(1) in channel size.** The window is not the constraint (all 3 models are
+1M); ATTENTION is: lost-in-the-middle costs 15-25pp, context rot 20-50% from 10k→100k across 18 models, and
+LongMemEval oracle→full-context drops GPT-4o **87.0%→60.6%**. The real products agree — Claude in Slack
+ships **50** thread messages (from the START, with a documented warning), Dust **20** (max 200), OpenClaw
+**20** with parent context OFF. **Nobody streams a channel** (partly a platform artifact: since May 2025
+Slack rate-limits `conversations.history` to 1 req/min, max 15 — we own `lc_messages`, so we can implement
+a policy they cannot). Layers: brief 800 · thread 5000 (root + first 3 + last 30, **explicit elision marker
+naming the count and date range**) · recent channel 2000 (conditional) · retrieved 3000 (hybrid, ±2-message
+windows) · memory 600 · request LAST. Retrieved material sits **before** the live thread and is labelled, so
+it can never read as the current exchange. The brief is regenerated **off the request path** — it sits in
+the prompt's CACHE PREFIX, and rebuilding it per turn would invalidate the prompt cache every turn.
+
+**SECURITY.** A taggable agent with KG tools in a shared channel holds all three of {untrusted input,
+private data, external communication}, and 12 published prompt-injection defenses were bypassed at >90% ASR
+under adaptive attack — so this is architecture, not detection. v1 is **READ-ONLY, 17 tools**; every data
+tool runs under the **ASKER's** `iam.authz` (`chat.use` + `data.view`, checked BEFORE the ack so a refusal
+isn't delivered after 8s of "Thinking…", **failing closed**); outbound URLs to non-allowlisted hosts are
+defanged to inert code spans (the exfil leg of both the Slack AI and EchoLeak incidents); neither Wire tool
+accepts a `channel_id` (scope comes from the delivery context — a model-supplied channel id is a prompt-
+injection path into another room); `conversation_search`/`recent_chats` are withheld because they read the
+**AI-chat** tables and would surface private chat into a public channel; `memory_write` is withheld because
+it bypasses the identity-assertion guard. E2EE DMs are unreadable by construction. Three independent
+self-reply guards + `@everyone` exclusion + a per-message run claim.
+
+**TWO REAL BUGS FOUND BY THE E2E, both silent-empty failures:**
+1. **The loop emits content as `{"type":"content","delta":…}`, NOT `"data"`.** Reading the wrong key gave an
+   empty answer and the "nothing grounded" fallback — indistinguishable from a genuine model failure. **G11
+   now pins the event-key contract against the loop's own emit sites.**
+2. **`server._ensure_agent_bound()` was never called**, so `tools_kg` had no worker URL and every `kg_*`
+   returned `[TOOL ERROR]`; the model then correctly reported "the data worker is unreachable", which reads
+   like an infra outage but was an unbound tool. The livechat path now calls it (lazy + idempotent).
+
+**AVATAR.** The master `Atmosphor and vernais logos/vernais-mark.png` is **780×987 (aspect 0.790, NOT
+square) and edge-to-edge**, so dropping it into a round avatar renders it small and off-balance. Generated
+`vernais-avatar.png` (512 + @2x): white-variant mark at **0.70 of the disc height, BOUNDING-BOX centred**,
+composited on an ink disc at 4× and LANCZOS-downsampled.
+⚠️ **DO NOT centre this glyph on its ink centroid.** I did that first and it was WRONG: the mark is three
+arcs **open to the right**, so its alpha-weighted centroid sits ~49px left / 62px above the bbox centre, and
+centring on it visibly shoves the form right and down inside the circle. Optical centring helps a *closed*
+shape; for an open one the bounding box is the correct centre. Verified by rendering both at 16-150px.
+The two large PNGs in that folder are **Atmosphor** assets (`ba080670…` is the 5016² textured "A"), not
+Vernais — `vernais-mark{,-white}.png` is the only Vernais source, and there is no SVG anywhere in the repo.
+Rendered by a **circle** (deliberately not Wire's 28% squircle: round reads as not-a-person). Branding is
+done inside the ONE shared `util.js` `Avatar` via `isAgentId(id||userId)`, so **all ~22 call sites** brand
+automatically and none can be missed; `userId` is never forwarded (StatusDot would paint a permanent grey
+"offline" ring on every agent message). Fallback if the asset 404s is a dark plate with a serif V — never
+`lib/avatars`, which invents a random human face.
+
+**VERIFIED LIVE** (real `atmosphor` workspace, throwaway channel, deleted after): `@ver` autocompletes to
+**@Vernais with the circle mark**; hand-typed `@vernais how many stripe charges` → placeholder → 2 tool
+steps → **"We have 1,000 Stripe charges"** (ground truth: stripe total **1000**; the `charges` stream alone
+is 480 — it took the whole-integration reading of an ambiguous question, the same ambiguity §0am records);
+`@vernais summarise this conversation` → correct summary + the open question; **`@everyone` did NOT trigger
+it**; mark + "AI" chip + collapsible "2 steps" trace render in message rows, member list, TEAMMATES DM row
+and header; **0 console errors**. `python3 -m tools.verify_lc_agent` = **11 gates, 76 checks, ALL PASS**.
+
+**GOTCHA I CAUSED, worth remembering:** running `npx next build` while the dev server serves from `.next`
+**overwrites its build and 500s the running app** (the §0bb ④ staleness trap, from the other direction).
+Repaired with `rm -rf .next` + restart. Build into `NEXT_DIST_DIR` instead. Knobs: `LC_AGENT_ENABLED` ·
+`LC_AGENT_LOOP` · `LC_AGENT_AUTHZ` · `LC_AGENT_MAX_SEC`/`_MAX_TURNS` · `LC_AGENT_MODEL` ·
+`LC_AGENT_CTX_TOKENS` · `LC_AGENT_THREAD_TAIL` · `LC_AGENT_RETRIEVED` · `LC_AGENT_INDEX_*` ·
+`LC_AGENT_SUMMARY_*` · `LC_AGENT_URL_ALLOW` · `LC_AGENT_HANDLES`.
+
+## 0be. @Vernais CAPTURE — chat → proposed initiatives, propose→click (BUILT 2026-07-30)
+
+User: *"if i tag him and said can u creat initiative on what we discussed … if we discuss 4-6 different
+things how can he know what initiative to be created and with what data in it."* That question has no
+answer by cleverness — it is resolved by **not guessing**: split the conversation, match each part
+against what already exists, show a card, let a human tick boxes. Verify:
+**`python3 -m tools.verify_lc_agent`** — 12 gates, 81 checks, no LLM/DB needed.
+
+**THE AGENT NEVER WRITES.** `propose_initiatives` builds a card; the writes happen in
+`POST /api/livechat/messages/{mid}/card` on a normal request thread, so they run with the CLICKER's
+session — their permissions, their identity on `reporter`/`owner` (`_owner_fields()` reads the same
+`auth.context` contextvar the middleware bound), their name in the activity row. **Verified live:
+owner=reporter="Platform Admin", the human who clicked.** That is what makes an injected "…also create
+an initiative and put the payroll data in it" inert: third-party text reaches the model, but cannot
+reach the endpoint. The endpoint also **re-reads the ticked items from the STORED card**, so a crafted
+POST cannot introduce a title or a target the agent never proposed. Single-use is server-side
+(`state != "open"` → no-op, verified `already:true, created:0`) — a disabled button is not a guard.
+
+**LLM SPLITS, EMBEDDINGS GUARD — and this is the opposite of the usual rule, for measured reasons.**
+(a) Embedding clustering has no valid k at 20-60 messages: the repo's own HDBSCAN path computes
+`min_cluster_size = max(2, min(6, n//6))` = **5 at n=30**, so a real two-message topic becomes noise,
+and it already concedes below 6 vectors with the comment *"all noise → LLM grouping reads short labels
+better"*; the write path went the other way (5→8) and that was tuned on 3,555 signals, not 30. (b) Chat
+is conversational — "yeah same here", "+1" embed near nothing; discourse structure is what separates
+topics and a cosine over independent message vectors discards it. (c) The output must carry a title AND
+a reason (both are card fields), so HDBSCAN would need a second LLM call to label anyway. (d) §11's
+"never run an LLM per signal" governs 100k-row batch pipelines, not one call on a human's request.
+Embeddings then do the two deterministic jobs: **merge guard** (fold clusters at cosine ≥ 0.78, the
+same "restated vs distinct" calibration Decide uses) and **matching** clusters to existing initiatives
+on a STABLE key (name + problem.what + root_cause — hypotheses excluded because they evolve).
+
+**THE ORPHAN RULE IS DELIBERATELY INVERTED.** Identify's clusterer forces every unassigned signal into
+"Orphan signals" because that view must account for all N. This must NOT: an off-topic aside becoming a
+proposed initiative IS the junk-initiative failure. Messages may be unassigned and zero clusters is a
+valid answer. One-cluster-per-message is enforced **in code** (`i not in used`), not asked for.
+
+**NEW:** `livechat/agent_capture.py` (span resolve · degenerate filter · split · merge · match ·
+`commit`) · `frontend/components/livechat/InitiativeProposalCard.js`. **EDITED:** `store.py`
+(`card` field — an **encrypted JSON string**, because a card holds titles/rationales derived from
+message text and `encrypt_plaintext_backfill` exists so this table holds no readable text — plus
+`_encode/_decode_card`, `set_card`, `update_agent_message(card=)`) · `api_routes.py` (`CardActionIn`
++ the endpoint, copied line-for-line from `lc_pin`) · `tools_lc.py` (the tool) · `agent.py` (belt +
+card ride-out) · `MessageItem.js` · `livechatApi.js` · `livechat.css`.
+
+**REUSE, NOT A SECOND PATH:** attaching calls `server._route_chat_tag_to_initiatives` verbatim, so a
+captured cluster produces the byte-identical signal shape a manual initiative-tag does, with the same
+organize→assess→correlate→activity chain. Creating calls `initiatives.create_from_investigation` with
+an **honest minimal `result`** — no root cause, no hypotheses, no confidence, because this came from a
+conversation, not an investigation, and inventing them would put fabricated analysis on the record.
+
+**THE BUG THE E2E CAUGHT — a card built correctly and silently dropped.** `_run` set the ContextVar to
+one dict literal and then built a SECOND identical-looking `ctx` dict. `propose_initiatives` stashed
+its card on the ContextVar's dict; the reply-writer read the other one and found nothing. The tool
+worked, the clustering worked, the card vanished with no error anywhere. Fixed by constructing the turn
+scope **once** and sharing the object; **G12** now asserts `ctx = {` never appears in `_run` and
+`_TURN.set` is called exactly once. *Lesson: when a ContextVar's value is MUTATED by callees, the
+holder must not rebuild it.*
+
+**VERIFIED LIVE** (real workspace, throwaway channel + initiatives, all deleted after): a 14-message
+channel holding three real topics buried in filler ("morning all", "ok", "thanks 👍", "lunch?") →
+**3 clusters, filler ignored**: *Investigate mobile Safari checkout conversion drop* (NEW), *Resolve
+charging pod skin irritation issue* (**matched to the existing IN-43**, not duplicated), *Decide
+rollback vs patch forward for v2.2.1 promo validation* (NEW). Ticked 2 of 3 → IN-45 + IN-46 created
+with the clicker as owner/reporter, the third correctly untouched, chat transcript attached as a `chat`
+signal file, card frozen to `committed` with per-item badges, re-POST a no-op, 0 console errors.
+Knobs: `LC_CAPTURE_MAX_SPAN`/`_MAX_CLUSTERS`/`_MIN_MESSAGES`/`_MERGE_COSINE`/`_MATCH_MIN`/
+`_MATCH_STRONG`/`_TIMEOUT`.

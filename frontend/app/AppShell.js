@@ -13,6 +13,7 @@ import DashboardPage from '@/components/dashboard/DashboardPage';
 import IntegrationsPage from '@/components/IntegrationsPage';
 import TeamPage from '@/components/team/TeamPage';
 import ActivityLog from '@/components/activity/ActivityLog';
+import BiPage from '@/components/bi/BiPage';
 import ProductsPage from '@/components/products/ProductsPage';
 import InitiativesPage from '@/components/initiatives/InitiativesPage';
 import MyTasksPage from '@/components/tasks/MyTasksPage';
@@ -544,6 +545,9 @@ export default function AppShell() {
     pages: 'pages.use', calendar: 'calendar.use', data: 'data.view', reports: 'reports.view',
     team: 'team.view_members', activity: 'activity.view', integrations: 'integrations.manage',
     storage: 'storage.view_own', billing: 'billing.view_own', settings: 'settings.personal', help: 'help.view',
+    // BI reads this workspace's own data, so it is gated by the same permission the Data
+    // section uses. Reached from the Dashboard's BI button — no master-rail entry.
+    bi: 'data.view',
   };
   // A section is blocked when the verified caller lacks its gate permission. While verification is
   // in progress the full workspace is replaced by the access gate below.
@@ -1082,6 +1086,8 @@ export default function AppShell() {
     else if (activeSection === 'integrations') content = <IntegrationsPage theme={theme} onToggleTheme={toggleTheme} deepLink={integrationsDeepLink} onConsumeDeepLink={() => setIntegrationsDeepLink(null)} onOpenChange={reportOpen} onSubChange={setDetailSub} />;
     else if (activeSection === 'team') content = <TeamPage onUpgrade={() => setActiveSection('billing')} can={can} />;
     else if (activeSection === 'activity') content = <ActivityLog />;
+    // BI — native charts + dashboards over this workspace's live graph (components/bi/)
+    else if (activeSection === 'bi') content = <BiPage onNavigate={navigateTo} />;
     else if (activeSection === 'products') content = (
       <ProductsPage
         workspaceId={activeWorkspaceId}

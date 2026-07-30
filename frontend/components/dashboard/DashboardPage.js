@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { getDashboard } from '@/lib/dashboardApi';
 import { toast } from '@/lib/notify';
 import {
@@ -9,6 +10,24 @@ import {
 import GlobalSearch from '@/components/common/GlobalSearch';
 import UserAvatar from '@/components/UserAvatar';
 import { PlatformAvatar } from '@/components/AtmosphorLogo';
+
+/* The BI entry point. Portalled into the breadcrumb bar's LEFT slot (#atmos-topbar-left-slot) the
+   same way GlobalSearch and SectionFilter portal into the right slot — portalling rather than
+   rendering inline is what puts it in the BAR instead of inside the page body. The slot only exists
+   once TopBar has mounted, so it is resolved in an effect: a render-time getElementById would be
+   null on the first pass and the button would never appear. */
+function BiDashboardButton({ onOpen }) {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => { setSlot(document.getElementById('atmos-topbar-left-slot')); }, []);
+  if (!slot) return null;
+  return createPortal(
+    <Button size="sm" variant="ghost" onClick={onOpen} title="Charts and dashboards on your live data">
+      <Icon name="chart" size={15} />
+      BI Dashboard
+    </Button>,
+    slot,
+  );
+}
 
 // PLATFORM notifications (admin announcements / digests / notices) are FROM THE PRODUCT, not a
 // person — they carry the platform sender name ("Vernais · Atmosphor") with no avatar, so feeding
@@ -102,6 +121,7 @@ export default function DashboardPage({ user, onNavigate, onOpenInitiative, onOp
       {/* Universal search — the dashboard is the app's front door, so its breadcrumb-bar search
           spans EVERY entity rather than filtering this one page. */}
       <GlobalSearch onOpenEntity={onOpenEntity} onNavigate={onNavigate} />
+      <BiDashboardButton onOpen={() => onNavigate && onNavigate('bi')} />
       {/* ── Header ── */}
       <div className="phead">
         <div className="phead__title">

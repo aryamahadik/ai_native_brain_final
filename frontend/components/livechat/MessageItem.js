@@ -6,6 +6,9 @@ import { emojiByName, QUICK_REACTIONS } from './emojiData';
 import { stickerById } from './stickers';
 import { Avatar, DocThumb, QuotedText, fmtTime, fmtFull, colorFor } from './util';
 import Icon from './icons';
+import { isAgentId, AgentChip } from './agentBrand';
+import AgentTrace from './AgentTrace';
+import InitiativeProposalCard from './InitiativeProposalCard';
 import ExpressionPicker from './ExpressionPicker';
 import { Button } from '@/components/atmos-ui';
 import { fileUrl } from '@/lib/livechatApi';
@@ -58,6 +61,7 @@ const mentionAvatar = (userId, um, k) => (
 export default function MessageItem({
   msg, grouped, me, rosterMap, isAdmin, decrypted, replyPreview, highlight = '',
   onReact, onUnreact, onReply, onEdit, onDelete, onPin, onForward, onJumpTo, onOpenImage, onOpenProfile,
+  liveSteps,
 }) {
   const [editing, setEditing] = useState(false);
   const [editVal, setEditVal] = useState('');
@@ -102,6 +106,9 @@ export default function MessageItem({
   // roster has to win here too. Falls back to the snapshot for a former member the roster no longer
   // lists, which is better than "Someone".
   const authorName = (rosterMap[msg.author_id] || {}).name || msg.author_name;
+  // Trust the message's own `is_agent` first (it is set server-side at write time and survives a
+  // roster miss), then fall back to matching the bootstrap-supplied agent id.
+  const isAgentMsg = !!msg.is_agent || isAgentId(msg.author_id);
   let body = msg.content;
   if (msg.e2ee) body = (decrypted != null) ? decrypted : null;
 
@@ -213,12 +220,19 @@ export default function MessageItem({
         )}
         {!grouped && (
           <div className="lc__mwho">
-            <span className="lc__mname person-row" style={{ color: colorFor(msg.author_id || msg.author_name), cursor: 'pointer' }}
+            <span className="lc__mname person-row" style={{ color: isAgentMsg ? 'var(--ink)' : colorFor(msg.author_id || msg.author_name), cursor: 'pointer' }}
               onClick={() => onOpenProfile && onOpenProfile(msg.author_id)}>{authorName || 'Someone'}</span>
+            {/* Authorship must never be ambiguous — every platform's own agent guidance requires that
+                a reader can tell at a glance they are not talking to a person. */}
+            {isAgentMsg && <AgentChip />}
             <span className="lc__mtime" title={fmtFull(msg.created_at)}>{fmtTime(msg.created_at)}</span>
             {msg.e2ee && <span className="faint" title="End-to-end encrypted"><Icon name="lock" size={12} /></span>}
           </div>
         )}
+        {/* The agent's live tool trace. Rendered from the MESSAGE ROW (agent_steps), not from the
+            websocket frame, so a reload or a second device shows the true state — `_publish` is
+            fire-and-forget and a frame is never a delivery guarantee. */}
+        {isAgentMsg && <AgentTrace status={msg.agent_status} steps={liveSteps || msg.agent_steps} /> }
 
         {editing ? (
           <div className="lc-edit">
@@ -252,6 +266,11 @@ export default function MessageItem({
             {msg.e2ee && body == null && (
               <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>🔒 Encrypted message — your device can't read it.</div>
             )}
+
+            {/* An agent proposal (initiative capture). Rendered from the MESSAGE ROW, so its
+                actionable/committed state is the server's, not this component's — a second tab or a
+                reload shows the same thing. */}
+            {msg.card && <InitiativeProposalCard card={msg.card} messageId={msg.id} />}
 
             {/* gif */}
             {msg.gif && msg.gif.url && (

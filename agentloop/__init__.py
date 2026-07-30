@@ -24,10 +24,12 @@ def register_builtin_tools():
     if _REGISTERED:
         return
     _REGISTERED = True
+    # ⚠️ The module must appear in BOTH tuples — adding it to only the import and not the loop
+    # registers nothing, silently.
     from . import (tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge,
-                   tools_scrape, tools_code, tools_investigation, tools_docs)
+                   tools_scrape, tools_code, tools_investigation, tools_docs, tools_lc)
     for mod in (tools_web, tools_chat, tools_kg, tools_artifacts, tools_knowledge,
-                tools_scrape, tools_code, tools_investigation, tools_docs):
+                tools_scrape, tools_code, tools_investigation, tools_docs, tools_lc):
         try:
             mod.register_all()
         except Exception as e:              # noqa: BLE001 — never let a tool-registration error break import

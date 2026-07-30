@@ -406,6 +406,9 @@ body[data-rz-drag="1"] .split__rail{ transition:none; }
 }
 /* Right-hand section slot — collapses to nothing when the section provides no control. */
 .topbar__slot{ display:flex; align-items:center; gap:8px; flex:none; min-width:0; }
+/* An EMPTY slot must take no space: the bar has a `gap`, so an empty flex child would still
+   push the breadcrumb over. Only matters for the left slot, which most sections leave empty. */
+.topbar__slot:empty{ display:none; }
 /* A section control that lives in the bar (Initiatives' search). Proportioned like the reference:
    a real 38px field, not a cramped inline input, with the bar tall enough (66px) that it is
    visually CENTRED rather than pinned to the top edge of the window. */

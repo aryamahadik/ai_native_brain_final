@@ -724,6 +724,15 @@ def _start_meeting_scheduler():
         _act_poller.start()
     except Exception as e:
         print("[act-sentry-poll] start failed:", e)
+    # @Vernais's rolling channel briefs: the ~800-token standing summary the Wire agent reads instead of
+    # a channel's whole history. Regenerated on a cadence and NEVER on a mention — it sits in the agent
+    # prompt's CACHE PREFIX, so rebuilding it per turn would invalidate the prompt cache on every turn.
+    # Only summarises conversations that have actually invoked the agent.
+    try:
+        from livechat import agent_summary as _lc_summary
+        _lc_summary.start()
+    except Exception as e:
+        print("[lc-summary] start failed:", e)
     # the Measure continuous-monitoring clock: after Ship (stage=measure) it auto-reads every locked
     # initiative's North-Star + supporting + external metrics over time so the growth trend fills in.
     try:
@@ -964,6 +973,21 @@ try:
     print("ingest API routes registered (global-pinned)")
 except Exception as _e:
     print("ingest API routes NOT registered:", _e)
+
+# BI — a NATIVE business-intelligence engine (charts + dashboards) over the workspace's LIVE graph.
+# No external BI service and no copy of the data: bi/schema.py discovers what is chartable in the
+# active workspace (including the JSON payload fields), bi/query.py compiles a chart definition into
+# ArcadeDB SQL with identifiers taken from that schema rather than the request, and saved charts live
+# in the workspace's own database. Workspace-scoped through the same auth contextvar as everything
+# else, so there is no workspace parameter a caller could get wrong.
+try:
+    from bi import routes as _bi_routes
+    _bi_routes.register(app)
+    print("BI API routes registered (native engine)")
+except Exception as _e:
+    import traceback as _tb_bi
+    _tb_bi.print_exc()
+    print("BI API routes NOT registered:", _e)
 
 # Live chat — Discord-style real-time team chat (per-workspace channels/DMs/groups over WebSockets,
 # at-rest encrypted, opt-in E2EE for DMs). Workspace-scoped via the same auth contextvar; the WS

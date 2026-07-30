@@ -1133,3 +1133,166 @@
   font-size: var(--t-xs);
   color: var(--text-3);
 }
+
+/* ── @Vernais agent ────────────────────────────────────────────────────────────
+   All colour comes from the platform design tokens via color-mix, so the agent
+   tracks the app in light AND dark instead of pinning its own greys. */
+.lc-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  margin-left: 1px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--canvas), var(--accent) 14%);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--canvas), var(--accent) 26%);
+  flex: none;
+}
+
+.lc-agent-trace { margin: 2px 0 5px; }
+
+.lc-agent-trace__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--canvas), var(--ink) 5%);
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+  max-width: 100%;
+}
+.lc-agent-trace__head:hover { background: color-mix(in oklab, var(--canvas), var(--ink) 9%); }
+
+.lc-agent-trace__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lc-agent-trace__chev { display: inline-flex; transition: transform .15s ease; opacity: .7; }
+.lc-agent-trace__chev.is-open { transform: rotate(180deg); }
+
+/* The "thinking" pip. A ring rather than a spinner glyph so it costs no icon and reads at 11px. */
+.lc-agent-trace__spin {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in oklab, var(--canvas), var(--accent) 30%);
+  border-top-color: var(--accent);
+  animation: lc-agent-spin .7s linear infinite;
+}
+@keyframes lc-agent-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .lc-agent-trace__spin { animation-duration: 2.4s; }
+}
+
+.lc-agent-trace__list {
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0 0 0 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-left: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 11%);
+}
+.lc-agent-trace__list li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-left: 8px;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  min-width: 0;
+}
+.lc-agent-trace__ico { flex: none; opacity: .65; transform: translateY(1px); }
+.lc-agent-trace__t { color: var(--text-2); }
+.lc-agent-trace__d {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: .8;
+}
+
+/* An agent mention chip is round, matching its avatar, so it reads as not-a-person inline too. */
+.lc-mention--agent { border-radius: 999px; }
+
+/* ── @Vernais proposal card ────────────────────────────────────────────────── */
+.lc-prop {
+  margin: 8px 0 4px;
+  border: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 12%);
+  border-radius: var(--r-md, 10px);
+  background: color-mix(in oklab, var(--canvas), var(--ink) 3%);
+  overflow: hidden;
+  max-width: 560px;
+}
+.lc-prop--done { opacity: .82; }
+
+.lc-prop__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border-bottom: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 9%);
+  color: var(--text-2);
+}
+.lc-prop__title { font-size: var(--t-sm); font-weight: 600; }
+.lc-prop__span {
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+
+.lc-prop__list { list-style: none; margin: 0; padding: 4px 0; }
+.lc-prop__list li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 7px 11px;
+}
+.lc-prop__list li + li { border-top: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 6%); }
+.lc-prop__list input[type="checkbox"] { margin-top: 3px; flex: none; accent-color: var(--accent); }
+.lc-prop__mark { flex: none; margin-top: 2px; color: var(--text-3); }
+.lc-prop__list li.is-done .lc-prop__mark { color: var(--ok, #3ba55d); }
+.lc-prop__list li.is-failed .lc-prop__mark { color: var(--danger, #ed4245); }
+
+.lc-prop__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lc-prop__name { font-size: var(--t-sm); font-weight: 600; color: var(--ink); }
+.lc-prop__why { font-size: var(--t-xs); color: var(--text-2); line-height: 1.45; }
+.lc-prop__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  margin-top: 1px;
+}
+.lc-prop__tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--canvas), var(--ink) 8%);
+  color: var(--text-2);
+}
+.lc-prop__tag--new { color: var(--accent); background: color-mix(in oklab, var(--canvas), var(--accent) 12%); }
+.lc-prop__tag--err { color: var(--danger, #ed4245); background: color-mix(in oklab, var(--canvas), #ed4245 12%); }
+
+.lc-prop__foot {
+  display: flex;
+  gap: 7px;
+  padding: 9px 11px;
+  border-top: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 9%);
+}

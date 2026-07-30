@@ -19,6 +19,7 @@ export default function ChatArea({
   onSend, onTyping, onReact, onUnreact, onEdit, onDelete, onPin, onForward,
   onLoadMore, onOpenImage, onOpenProfile, onToggleRail, railOpen, onJumpTo,
   onDeleteConversation, onDeleteChannelForEveryone,
+  agentSteps = {},
   rail = null,
 }) {
   const scrollRef = useRef(null);
@@ -400,7 +401,8 @@ export default function ChatArea({
                 highlight={searching ? searchQ.trim() : ''}
                 onReact={onReact} onUnreact={onUnreact} onReply={setReplyTo} onEdit={onEdit}
                 onDelete={onDelete} onPin={onPin} onForward={onForward} onJumpTo={onJumpTo}
-                onOpenImage={onOpenImage} onOpenProfile={onOpenProfile} />
+                onOpenImage={onOpenImage} onOpenProfile={onOpenProfile}
+                liveSteps={agentSteps[m.id]} />
             </div>
           );
         })}
