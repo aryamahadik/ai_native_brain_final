@@ -45,6 +45,10 @@ UNIT_CHARS = int(os.environ.get("RAG_UNIT_CHARS", "500"))
 # An anchor matching more than this share of the corpus is a hub, not a subject.
 HUB_SHARE = float(os.environ.get("RAG_HUB_SHARE", "0.12"))
 HUB_MIN_ABS = int(os.environ.get("RAG_HUB_MIN_ABS", "40"))
+# Encoder quality is the largest single lever in the retrieval literature (13.3pp in one
+# controlled re-run). We had assumed a stronger encoder needed a GPU we do not have; it is one
+# API call on a key already in use. Unset = the local 768-d EmbeddingGemma, unchanged.
+REMOTE_EMBED = os.environ.get("RAG_EMBED_MODEL", "").strip()
 
 
 def norm(s: str) -> str:
@@ -94,6 +98,46 @@ def surface_tokens(text: str) -> set[str]:
         if len(parts) > 1:
             out.update(parts)
             out.update(stem(p) for p in parts)
+    return out
+
+
+def _local_embed(texts):
+    from ... import embedder
+    return embedder.embed(texts)
+
+
+_REMOTE_CACHE: dict[str, list] = {}
+
+
+def _remote_embed(texts):
+    """Fireworks embeddings. Falls back to the local encoder on any failure — a retrieval
+    upgrade must never become a way for retrieval to stop working."""
+    import hashlib as _h
+    import os as _os
+    out, miss, midx = [None] * len(texts), [], []
+    for i, t in enumerate(texts):
+        k = _h.sha1((REMOTE_EMBED + "|" + str(t)).encode("utf-8", "ignore")).hexdigest()
+        if k in _REMOTE_CACHE:
+            out[i] = _REMOTE_CACHE[k]
+        else:
+            miss.append(t)
+            midx.append((i, k))
+    if miss:
+        try:
+            import httpx
+            r = httpx.post("https://api.fireworks.ai/inference/v1/embeddings",
+                           headers={"Authorization": f"Bearer {_os.environ['FIREWORKS_API_KEY']}"},
+                           json={"model": REMOTE_EMBED, "input": miss}, timeout=120)
+            if r.status_code != 200:
+                raise RuntimeError(r.status_code)
+            got = [d["embedding"] for d in r.json()["data"]]
+            if len(got) != len(miss):
+                raise RuntimeError("length mismatch")
+            for (i, k), v in zip(midx, got):
+                _REMOTE_CACHE[k] = v
+                out[i] = v
+        except Exception:
+            return _local_embed(texts)
     return out
 
 
@@ -194,11 +238,11 @@ class Corpus:
             except Exception:
                 self._bm25 = None
         if dense:
-            from ... import embedder
             rows = []
+            enc = _remote_embed if REMOTE_EMBED else _local_embed
             for i in range(0, len(self.units), EMBED_BATCH):
                 chunk = [u.text[:UNIT_CHARS] for u in self.units[i:i + EMBED_BATCH]]
-                rows.append(np.asarray(embedder.embed(chunk), dtype="float32"))
+                rows.append(np.asarray(enc(chunk), dtype="float32"))
             if rows:
                 m = np.vstack(rows)
                 nrm = np.linalg.norm(m, axis=1, keepdims=True)
@@ -209,8 +253,8 @@ class Corpus:
     # ------------------------------------------------------------- retrieve
 
     def embed_query(self, q: str) -> np.ndarray:
-        from ... import embedder
-        v = np.asarray(embedder.embed([str(q)[:UNIT_CHARS]])[0], dtype="float32")
+        enc = _remote_embed if REMOTE_EMBED else _local_embed
+        v = np.asarray(enc([str(q)[:UNIT_CHARS]])[0], dtype="float32")
         return v / (np.linalg.norm(v) or 1.0)
 
     def dense_rank(self, q, k=100) -> list[str]:

@@ -30,6 +30,15 @@ VOTES = int(os.environ.get("RAG_MCQ_VOTES", "3"))
 # that the ceiling may be the reader rather than the pack, and the literature agrees: swapping
 # the EXTRACTOR measured "statistically unchanged" while swapping the ANSWER model measured
 # +2.08. Overridable so it can be swept without touching any other code path.
+# REASONING EFFORT WAS PINNED TO "none" ON EVERY BENCHMARK RUN, which quietly capped the exact
+# cells we were losing. Probed on deepseek-v4-pro with a real supersession+interval question
+# ("class moved Mar 28 -> Apr 4, potluck Mar 15, how many days now?"): effort=none produced a
+# rambling non-answer, medium and max both produced the correct "20". §0bj measured a reasoning
+# BUDGET as worth +0 on a different provider and a different task shape, and I carried that
+# conclusion across without re-testing it here — the four cells that need supersession, date
+# arithmetic, contradiction and cross-session joins are precisely the ones that cannot be done
+# without thinking tokens.
+_EFFORT = os.environ.get("RAG_ANSWER_EFFORT", "none").strip() or "none"
 _MODEL = os.environ.get("RAG_ANSWER_MODEL", "").strip()
 _CHAIN = [_MODEL] if _MODEL else None
 
@@ -241,7 +250,7 @@ def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=N
         [{"role": "system", "content": sys},
          {"role": "user", "content": f"{evidence}\n\nQUESTION: {question}\n\nANSWER:"}],
         max_tokens=int(max_tokens or (MAX_TOKENS + 500 if working else MAX_TOKENS)), timeout=TIMEOUT,
-        temperature=0.0, seed=seed, reasoning_effort="none", chain=_CHAIN) or ""
+        temperature=0.0, seed=seed, reasoning_effort=_EFFORT, chain=_CHAIN) or ""
     return _strip_notes(raw) if working else raw
 
 
@@ -295,7 +304,7 @@ def answer_mcq(question, options, evidence, *, votes=None, seed=7, max_tokens=No
                 [{"role": "system", "content": _MCQ}, {"role": "user", "content": user}],
                 max_tokens=int(max_tokens or MAX_TOKENS), timeout=TIMEOUT,
                 temperature=0.0 if i == 0 else 0.35, seed=seed + i * 101,
-                reasoning_effort="none", chain=_CHAIN) or ""
+                reasoning_effort=_EFFORT, chain=_CHAIN) or ""
         except Exception:
             continue
         first = first or r
