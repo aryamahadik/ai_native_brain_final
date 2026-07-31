@@ -24,6 +24,15 @@ MAX_TOKENS = int(os.environ.get("RAG_ANSWER_MAX_TOKENS", "900"))
 TIMEOUT = float(os.environ.get("RAG_ANSWER_TIMEOUT", "90"))
 VOTES = int(os.environ.get("RAG_MCQ_VOTES", "3"))
 
+# THE ANSWER MODEL IS THE LARGEST UNTESTED VARIABLE IN THIS WHOLE SYSTEM.
+# Everything measured so far ran on one model — the FLASH tier of one family — while three
+# consecutive mechanism changes came back flat. A flat mechanism result is exactly the signal
+# that the ceiling may be the reader rather than the pack, and the literature agrees: swapping
+# the EXTRACTOR measured "statistically unchanged" while swapping the ANSWER model measured
+# +2.08. Overridable so it can be swept without touching any other code path.
+_MODEL = os.environ.get("RAG_ANSWER_MODEL", "").strip()
+_CHAIN = [_MODEL] if _MODEL else None
+
 _BASE = """You answer from an excerpt pack drawn out of a long history. Every excerpt is tagged
 with its position (#N) and, where known, its session and time. Positions are ordered: a HIGHER
 number happened LATER. That ordering is evidence, not decoration.
@@ -223,7 +232,7 @@ def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=N
         [{"role": "system", "content": sys},
          {"role": "user", "content": f"{evidence}\n\nQUESTION: {question}\n\nANSWER:"}],
         max_tokens=int(max_tokens or (MAX_TOKENS + 500 if working else MAX_TOKENS)), timeout=TIMEOUT,
-        temperature=0.0, seed=seed, reasoning_effort="none") or ""
+        temperature=0.0, seed=seed, reasoning_effort="none", chain=_CHAIN) or ""
     return _strip_notes(raw) if working else raw
 
 
@@ -277,7 +286,7 @@ def answer_mcq(question, options, evidence, *, votes=None, seed=7, max_tokens=No
                 [{"role": "system", "content": _MCQ}, {"role": "user", "content": user}],
                 max_tokens=int(max_tokens or MAX_TOKENS), timeout=TIMEOUT,
                 temperature=0.0 if i == 0 else 0.35, seed=seed + i * 101,
-                reasoning_effort="none") or ""
+                reasoning_effort="none", chain=_CHAIN) or ""
         except Exception:
             continue
         first = first or r

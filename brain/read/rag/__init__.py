@@ -17,11 +17,11 @@ inside unrelated code, which is a miserable way to learn it. So the query-planni
 `planner.py` (a better name for it anyway) and the strategy module is exported as
 `rag.strategies`, leaving `rag.analyze` and `rag.ask` free to be the callable API.
 """
-from . import answer, engine, frame, ledger, planner   # noqa: F401
+from . import answer, engine, frame, ledger, planner, rerank   # noqa: F401
 from . import retrieve as strategies           # noqa: F401
 from .planner import EXHAUSTIVE, INTENTS, analyze   # noqa: F401
 from .corpus import Corpus, Unit               # noqa: F401
 from .engine import ask                        # noqa: F401
 
 __all__ = ["Corpus", "Unit", "analyze", "ask", "engine", "frame", "planner",
-           "strategies", "answer", "ledger", "INTENTS", "EXHAUSTIVE"]
+           "strategies", "answer", "ledger", "rerank", "INTENTS", "EXHAUSTIVE"]

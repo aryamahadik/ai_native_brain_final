@@ -428,8 +428,22 @@ def build(corpus, ordinals, *, anchors=(), intent="point", report=None, char_bud
     body_ords = ordinals
     dropped_for_focus = 0
     if len(ordinals) > max_evidence and question is not None:
-        sims = corpus.dense_scores(question)
-        body_ords = sorted(sorted(ordinals, key=lambda o: -float(sims[o]))[:max_evidence])
+        # A CROSS-ENCODER PICKS THE SURVIVORS WHEN ONE IS AVAILABLE.
+        # Cutting by dense cosine re-uses the retriever's own score to judge the retriever's own
+        # output, which adds no information. A cross-encoder reads query and passage together —
+        # a different judgement, and the standard tool for this exact step. Fail-open: if it is
+        # off or unreachable, this falls straight back to the cosine cut.
+        picked = None
+        try:
+            from . import rerank as _rr
+            picked = _rr.order(question, ordinals, lambda o: corpus.units[o].text)
+        except Exception:
+            picked = None
+        if picked is not None:
+            body_ords = sorted(picked[:max_evidence])
+        else:
+            sims = corpus.dense_scores(question)
+            body_ords = sorted(sorted(ordinals, key=lambda o: -float(sims[o]))[:max_evidence])
         dropped_for_focus = len(ordinals) - len(body_ords)
     elif len(ordinals) > max_evidence:
         body_ords = ordinals[:max_evidence]
