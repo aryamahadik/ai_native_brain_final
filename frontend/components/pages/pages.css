@@ -444,10 +444,20 @@
 
 /* item 3 — inline-mark markers (** * ` ~~ [ ]( )) are kept in the DOM (so caret offsets stay 1:1 with
    the raw string) but rendered ZERO-WIDTH, so **bold** / *italic* / `code` render styled WITHOUT the
-   stars/backticks ever showing. */
-.doc-editable .pg-mk { font-size: 0; letter-spacing: 0; }
-.doc-editable s { text-decoration: line-through; }
-.doc-editable .pg-lnk { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: text; }
+   stars/backticks ever showing.
+
+   SCOPED TO WHAT `renderInto` PRODUCES, NOT TO ONE CALL SITE. These were keyed on `.doc-editable`,
+   which is applied in exactly ONE place (PageEditor's EditableText island) — while `renderInto` also
+   runs in every TABLE cell and every DATABASE cell, through `MentionCell`, which carries
+   `className="input"`. So a cell rendered its markers at full size: `**GLM-5.2**` came out bold with
+   the asterisks STILL VISIBLE, `~~strike~~` kept its tildes, and a link was styled like plain text.
+   That hit anything typed by hand as much as anything written by the AI.
+
+   `.pg-mk` and `.pg-lnk` are emitted by `renderInto` and by nothing else in the app, so keying on the
+   class itself is exact — there is no surface that wants a visible marker. */
+.pg-mk { font-size: 0; letter-spacing: 0; }
+.pg-lnk { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: text; }
+.doc-editable s, .pg-editor-pad .input s, .pg-editor-pad td s { text-decoration: line-through; }
 
 /* item 15 — NO blue focus box on ANY editing surface in Pages (contentEditable islands, DB/table cells,
    inputs, the title). Scoped to editing surfaces so buttons keep their keyboard-focus affordance. */

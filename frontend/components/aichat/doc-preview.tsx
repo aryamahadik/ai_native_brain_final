@@ -335,16 +335,26 @@ function BlockView({ b }: { b: PreviewBlock }) {
     const header = b.header || [];
     const rows = b.rows || [];
     const cols = Math.max(header.length, ...rows.map((r) => r.length), 1);
+    // Cells carry inline MARKERS like every other block's text, and the Pages editor renders them
+    // (MentionCell → renderInto). So the preview has to as well, or a bold cell would read
+    // `**GLM-5.2**` here and bold on the created page — and this preview's whole promise is that it
+    // shows what export will write.
     return (
       <div className="aui-art-tablewrap pgp-tablewrap">
         <table className="aui-art-table">
           <thead>
-            <tr>{Array.from({ length: cols }, (_, i) => <th key={i}>{header[i] ?? ""}</th>)}</tr>
+            <tr>
+              {Array.from({ length: cols }, (_, i) => (
+                <th key={i}><Inline text={header[i] ?? ""} /></th>
+              ))}
+            </tr>
           </thead>
           <tbody>
             {rows.map((r, ri) => (
               <tr key={ri}>
-                {Array.from({ length: cols }, (_, i) => <td key={i}>{r[i] ?? ""}</td>)}
+                {Array.from({ length: cols }, (_, i) => (
+                  <td key={i}><Inline text={r[i] ?? ""} /></td>
+                ))}
               </tr>
             ))}
           </tbody>

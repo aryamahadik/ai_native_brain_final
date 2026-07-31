@@ -6,19 +6,30 @@
  * revisions as they like and there is never anything to clean up. Each revision is a fresh
  * `draft_page` call, so each gets its own card, and the newest one owns the side panel.
  *
- * WHY EXPORT IS A DISPATCHED TURN RATHER THAN A DIRECT FETCH. `backend-thread-adapter`'s
- * `update()` is a deliberate no-op, so a result committed with `addResult` alone never reaches the
- * database — the card would re-render as "not exported yet" after a reload, next to a page that
- * very much exists. Dispatching a hidden turn makes the model call `export_page`, whose tool result
- * is an ordinary persisted message part. The outcome survives a reload because it is part of the
- * conversation, which is also where it belongs.
+ * EXPORT RUNS ON THIS CARD, IN PLACE — one control, one state, one place to look.
+ *
+ * It first dispatched a hidden turn for the model to act on, which read badly: the button sat at
+ * the top of the message and the model's confirmation card landed at the BOTTOM, under the prose
+ * and two reasoning blocks, with both spinning at once. One click, two progress indicators, a
+ * screen apart.
+ *
+ * The reason that indirection existed was persistence — `backend-thread-adapter.update()` is a
+ * deliberate no-op, so a result committed with `addResult` never reaches the database and the card
+ * would forget on reload. That is solved properly instead: the SERVER records which draft produced
+ * which page, so `findExportedPage(toolCallId)` re-derives the truth on every mount, and the same
+ * key makes the export idempotent — a double-click, a retry, or the user separately typing
+ * "export it" all resolve to the one page.
  */
 
 import { useEffect, useRef, useState, type FC } from "react";
-import { useAui, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon } from "lucide-react";
 
 import { usePanel, type DraftBlock } from "@/components/aichat/panel-store";
+import { exportPageDraft, findExportedPage } from "@/lib/chatFiles";
+import { cn } from "@/lib/utils";
+
+type ExportedPage = { id: string; title?: string; icon?: string };
 
 type DraftResult = {
   ok?: boolean;
@@ -68,10 +79,11 @@ function summarise(blocks: DraftBlock[]): string {
 export const PageDraftCard: ToolCallMessagePartComponent = ({ toolCallId, result, status }) => {
   const r = (result ?? {}) as DraftResult;
   const blocks = r.blocks ?? [];
-  const aui = useAui();
   const openDraft = usePanel((s) => s.openPageDraft);
-  const openId = usePanel((s) => s.pageDraftId);
   const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [page, setPage] = useState<ExportedPage | null>(null);
+  const [checking, setChecking] = useState(true);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -79,6 +91,30 @@ export const PageDraftCard: ToolCallMessagePartComponent = ({ toolCallId, result
       alive.current = false;
     };
   }, []);
+
+  /* Did this exact draft already produce a page? Asked on every mount, because that is the ONLY
+     durable record: `backend-thread-adapter.update()` is a no-op, so a result this card committed
+     locally never reaches the database, and after a reload the card would otherwise offer to
+     export a page that already exists. */
+  useEffect(() => {
+    if (!toolCallId) {
+      setChecking(false);
+      return undefined;
+    }
+    let ok = true;
+    findExportedPage(toolCallId)
+      .then((p) => {
+        if (!ok) return;
+        if (p) setPage(p);
+        setChecking(false);
+      })
+      .catch(() => {
+        if (ok) setChecking(false);
+      });
+    return () => {
+      ok = false;
+    };
+  }, [toolCallId]);
 
   /* Open the preview automatically the FIRST time this draft resolves — the whole point is to see
      it — but only ever for this card. Guarded on `pageDraftId` so re-rendering an OLD card (a
@@ -109,32 +145,58 @@ export const PageDraftCard: ToolCallMessagePartComponent = ({ toolCallId, result
     );
   }
 
-  const isOpen = openId === toolCallId;
-  const exportIt = () => {
-    if (!alive.current || sent) return;
+  /* EXPORT HAPPENS IN PLACE, on this card.
+     It used to dispatch a hidden turn so the model would call `export_page` — which persisted
+     nicely but read terribly: the button sat at the top of the message, the model's confirmation
+     card landed at the BOTTOM below the prose and two reasoning blocks, and both spun at once, so
+     one click produced two progress indicators a screen apart. A commit belongs where the button
+     is. The state survives a reload because the SERVER remembers which draft produced which page
+     (`/api/pages/exported/{draft_id}`) — not because the card kept a local flag, which the history
+     adapter's no-op `update()` would have thrown away. */
+  const exportIt = async () => {
+    if (!alive.current || sent || page) return;
     setSent(true);
+    setErr(null);
     try {
-      aui.thread().append({
-        content: [{ type: "text", text: "Export that page to Pages now." }],
-        runConfig: aui.composer().getState().runConfig,
-        metadata: { custom: { hidden: true } },
+      const d = await exportPageDraft({
+        draft_id: toolCallId,
+        title: r.title || "Untitled",
+        icon: r.icon || "",
+        markdown: r.markdown || "",
       });
+      if (!alive.current) return;
+      if (d?.ok && d.page?.id) setPage(d.page);
+      else setErr(d?.error || "Couldn’t create the page.");
     } catch {
-      setSent(false);   // append unavailable — let them try again rather than freeze the button
+      if (alive.current) setErr("Couldn’t reach the server.");
+    } finally {
+      if (alive.current) setSent(false);
     }
   };
 
   return (
-    <div className="aui-pgcard">
-      <FileTextIcon className="size-3.5 aui-pgcard-ico" />
+    <div className={cn("aui-pgcard", page && "aui-pgcard--done")}>
+      {page ? (
+        <CheckIcon className="size-3.5 aui-pgcard-ico" />
+      ) : (
+        <FileTextIcon className="size-3.5 aui-pgcard-ico" />
+      )}
       <div className="aui-pgcard-main">
         <div className="aui-pgcard-title">
           {r.icon ? <span aria-hidden="true">{r.icon} </span> : null}
           {r.title || "Untitled"}
         </div>
         <div className="aui-pgcard-sub">
-          Draft · {blocks.length} block{blocks.length === 1 ? "" : "s"}
-          {summarise(blocks) ? ` · ${summarise(blocks)}` : ""}
+          {err ? (
+            <span className="aui-pgcard-errtext">{err}</span>
+          ) : page ? (
+            "Created in Pages"
+          ) : (
+            <>
+              Draft · {blocks.length} block{blocks.length === 1 ? "" : "s"}
+              {summarise(blocks) ? ` · ${summarise(blocks)}` : ""}
+            </>
+          )}
         </div>
       </div>
       <button
@@ -144,12 +206,26 @@ export const PageDraftCard: ToolCallMessagePartComponent = ({ toolCallId, result
           openDraft({ id: toolCallId, title: r.title || "Untitled", icon: r.icon, blocks })
         }
       >
-        {isOpen ? "Preview" : "Preview"}
+        Preview
       </button>
-      <button type="button" className="aui-pgcard-btn aui-pgcard-btn--go" onClick={exportIt} disabled={sent}>
-        {sent ? <Loader2Icon className="size-3 animate-spin" /> : null}
-        {sent ? "Exporting…" : "Export to Pages"}
-      </button>
+      {page ? (
+        <a
+          className="aui-pgcard-btn aui-pgcard-btn--go"
+          href={`/?section=pages&page=${encodeURIComponent(page.id)}`}
+        >
+          Open page <ExternalLinkIcon className="size-3" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="aui-pgcard-btn aui-pgcard-btn--go"
+          onClick={exportIt}
+          disabled={sent || checking}
+        >
+          {sent ? <Loader2Icon className="size-3 animate-spin" /> : null}
+          {sent ? "Creating…" : err ? "Try again" : "Export to Pages"}
+        </button>
+      )}
     </div>
   );
 };

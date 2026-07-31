@@ -4587,7 +4587,21 @@ plainly that these are documents, not graph records, so synthesis cites them by 
 nodes) would make them citable AND fix ③'s ceiling, but it needs the write-path pipeline (models, minutes) and
 `run_incremental`'s concurrency lock — not an interactive-latency operation.
 
-**⑤ THE PICKER rides on the EXISTING gate card.** The composer dock is a STRICT SINGLETON — a second docked
+**⑤ THE PICKER rides on the EXISTING gate card — and the STAMP IS NOT THE SOURCE OF TRUTH.**
+First cut matched files on `content_ref` alone and therefore only ever showed a file attached to the CURRENT
+turn: the user tagged `/investigation` in a thread that plainly had an earlier screenshot and was offered
+nothing. VERIFIED root cause in live data — `fil_6c3a10…` is referenced by a message in conversation
+`af555d5b-…` while its own `content_ref` still reads `chat_thread:__LOCALID_0pUpqTZ`, so the stamp had lost a
+file the conversation obviously owned (② stops NEW pollution and binds on append; it cannot repair rows
+written before it). Fix: `_thread_chat_attachments` UNIONS two sources — the thread's own USER MESSAGES
+(authoritative, reload-proof, stamp-independent; the id is recovered from the preview URL inside the persisted
+render payload, the same carrier `artifactFromParts` uses) and the `content_ref` stamp (catches a file
+uploaded whose message has not been persisted yet). Either source failing degrades to the other; a `__LOCALID_`
+is rejected outright. **Files on the CURRENT turn are PRE-TICKED**: `route.ts::withoutAttachments` rewrites each
+envelope to `[attached: <name>]` before the query reaches the card, so the query text names exactly what the
+user just attached — older files stay unticked, which is the actual question. **11/11 + 8/8 tests.**
+
+**⑤b THE PICKER rides on the EXISTING gate card.** The composer dock is a STRICT SINGLETON — a second docked
 question for the same turn silently evicts the first — so "include a file you uploaded earlier?" is a section
 ON the external-data card, not a card of its own. `GET /api/chat/threads/{tid}/files` (bounded scan; **no
 index** — `storage_items` is index-free by project rule, §0h) lists them; a filed chat TRANSCRIPT is excluded
@@ -4626,16 +4640,37 @@ is why `pages/ai_table.py` exists), equation (katex CSS is imported NOWHERE), ta
 - ⚠️ **`display:"standalone"` IS INERT here** — full width comes from `cotGroupBy` returning `[]`
   (`base.tsx`), and **the memoKey must be bumped** (`atmos-cot-groupby-v4-inv-gate` → `v5-page-draft`) or the
   group tree is served stale and the card stays buried in the collapsed "N tool calls" group, Export invisible.
-- **Export is a DISPATCHED hidden turn, not a direct fetch**: `backend-thread-adapter.update()` is a no-op, so
-  a result committed with `addResult` alone never reaches the DB and the card would re-render as "not
-  exported" next to a page that exists. As a tool result it is an ordinary persisted message part.
+- **EXPORT RUNS ON THE CARD, IN PLACE.** It first dispatched a hidden turn for the model to act on, and that
+  read badly: the button sat at the top of the message while the model's confirmation card landed at the
+  BOTTOM under the prose and two reasoning blocks, **both spinning at once** — one click, two progress
+  indicators a screen apart. The indirection existed only for persistence (`backend-thread-adapter.update()`
+  is a no-op, so an `addResult` never reaches the DB and the card would forget on reload). Solved properly
+  instead: **the page records the draft it came from** (`pages.source_draft_id`, a schemaless property like
+  `workspaces.description`), so `GET /api/pages/exported/{draft_id}` re-derives the truth on every mount AND
+  the same key makes export **IDEMPOTENT** — a double-click, a retry, or the user separately typing "export
+  it" all resolve to the ONE page. The typed path converges because `route.ts::lastDraftPageId(messages)`
+  recovers the last `tool-draft_page` call id from the UIMessage parts (`ToolUIPart` is `` type:
+  `tool-${NAME}` ``, verified against the installed `ai` d.ts) and passes it as `draft_id`. Verified on the
+  live DB: 2 exports of one draft → 1 page, second returns `already:true`. `lastDraftPageId` 10/10.
+- ⚠️ **THE `**bold**` IN TABLE CELLS WAS A PRE-EXISTING PAGES BUG, not an authoring one.** An exported
+  page showed `**GLM-5.2**` with the asterisks VISIBLE inside table cells while the paragraphs above
+  rendered bold correctly. Root cause: `pages.css` scoped the marker-hiding rules to `.doc-editable`,
+  which is applied in **exactly one place** (`PageEditor.js:564`, the `EditableText` island) — while
+  `renderInto`, which PRODUCES the `.pg-mk` marker spans, also runs in every TABLE cell and every
+  DATABASE cell via `MentionCell` (`className="input"`, no `.doc-editable`). So markers rendered at
+  full size there, `~~strike~~` kept its tildes, and links were unstyled — for anything typed by hand
+  as much as anything the AI wrote. Fixed by scoping the rules to what `renderInto` EMITS
+  (`.pg-mk` / `.pg-lnk`, emitted by nothing else in the app) instead of to one call site. Block text
+  KEEPS its markers — that is the editor's own in-block format (`inlineText.js`), verified round-trip.
+  The chat preview's table cells now render inline marks too, or preview and page would disagree.
 - **Route order is load-bearing**: `/api/pages/draft|export` MUST register above `POST /api/pages/{pid}` or
   `pid` binds to the literal string.
 
 **VERIFIED.** Preview 36/36 · authoring→validator 36/37 (the one "failure" was a bad assertion of mine — the
 guide contains "JSON" inside *"never write block types or JSON"*) · thread-files helper 8/8 (incl. transcript
 exclusion + contained DB failure) · doc resolver/budget/cache-key 22/22 · `:files[…]` through the REAL
-`parseCommand` 12/12 · **live-DB page round trip: 16 blocks, every type survived** (⚠️ from `[!WARNING]`,
+`parseCommand` 12/12 · thread-file UNION resolver 11/11 (incl. the real polluted row now found) ·
+pre-selection matcher 8/8 · **live-DB page round trip: 16 blocks, every type survived** (⚠️ from `[!WARNING]`,
 toggle, task flags, code language + exact body, table rows, depths 0/1/2, inline markers, unique ids, page
 deleted after) · both new SQL shapes (`IN :p_ids`, multi-SET `UPDATE` with neutral params) proven on live
 ArcadeDB · **`python3 -m tools.verify_investigation` 73/73** · `tsc --noEmit` + `py_compile` + a module-scope

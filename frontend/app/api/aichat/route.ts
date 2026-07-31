@@ -467,7 +467,25 @@ function parseCommand(
 // mistake that makes citation panels full of pages the model never read).
 export type SourceHit = { title?: string; url?: string; snippet?: string; domain?: string };
 
-function makeTools(cookie: string, sink: SourceHit[]) {
+/* The id of the most recent `draft_page` tool call in this conversation.
+
+   THE EXPORT MUST CONVERGE ON ONE PAGE. The card exports directly (idempotent on its own
+   tool-call id), but a user can also just TYPE "export it" — and that path had no draft id, so it
+   would mint a SECOND page for a draft already exported by the button. Recovering the id here
+   makes both routes hit the same server-side idempotency key, so whichever happens second returns
+   the page that already exists. */
+function lastDraftPageId(messages: unknown[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const parts = (messages[i] as { parts?: unknown[] })?.parts ?? [];
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j] as { type?: string; toolCallId?: string };
+      if (p?.type === "tool-draft_page" && p.toolCallId) return p.toolCallId;
+    }
+  }
+  return "";
+}
+
+function makeTools(cookie: string, sink: SourceHit[], draftId = "") {
   return {
     lookup_integration_data: tool({
       description:
@@ -839,7 +857,14 @@ function makeTools(cookie: string, sink: SourceHit[]) {
       execute: async (input) => {
         const d = await backendJson(cookie, "/api/pages/export", {
           method: "POST",
-          body: { title: input.title, icon: input.icon || "", markdown: input.markdown },
+          body: {
+            title: input.title,
+            icon: input.icon || "",
+            markdown: input.markdown,
+            // ties this to the draft the card is showing, so clicking Export and *saying*
+            // "export it" can never produce two copies of the same page
+            ...(draftId ? { draft_id: draftId } : {}),
+          },
         });
         const pg = (d.page ?? {}) as Record<string, unknown>;
         return {
@@ -1130,7 +1155,7 @@ const ROUTER_GUIDE = [
   "· NO NARRATION BETWEEN TOOLS: never write message text like 'Let me search…', 'Now let me read…', 'I'll check a source' between or before tool calls — that fragments the activity timeline. Call the tools silently (your private reasoning is fine), and put ALL prose into the SINGLE final answer at the very end.",
   "· The ONLY web exception is the USER'S OWN identity/account and their private workspace data: never web-search to answer \"who am I\", their role/employer, or anything that lives in their connected tools (a page someone published about themselves is not verification — use the account details and the data tools). This does NOT extend to anyone else: a question about ANY other named person, company or entity is an ordinary external question → web_search it. And if the user says don't search the web, honor that and answer from your own knowledge.",
   "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
-  "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. Call export_page ONLY when they explicitly ask for it ('export', 'create it', 'save it'), passing the same title/icon/markdown as the draft they approved.",
+  "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. The draft card carries its own **Export to Pages** button, so tell them they can click it — that is the normal way to create the page, and you do NOT need to do anything for it. Call export_page ONLY if they ask you in words ('export it', 'create the page', 'save it'), passing the same title/icon/markdown as the draft they approved.",
   "· WHAT A PAGE CAN CONTAIN: headings, paragraphs, bullets (nestable), numbered lists, task checkboxes, quotes, callouts, collapsible toggles, code blocks, dividers and tables — expressed as markdown (see the draft_page schema). You CANNOT create images, file attachments, links to other pages, embedded databases, spreadsheets or slide decks: those all point at something that must already exist, and inventing one produces a broken block. If the user asks for one, say plainly which part you can't build and offer the closest thing you can (e.g. a table instead of a spreadsheet).",
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
   "GROUNDING: any number or record about the workspace MUST come from a tool result this turn, and any current/external claim from a web result. If a tool returns nothing, say so — never invent data.",
@@ -1837,7 +1862,7 @@ export async function POST(req: Request) {
     // sanitizeForModel: text parts only. An attachment's extracted text is already among them; its
     // `file`/`image` part would be rejected by the provider (see the function's own comment).
     messages: await convertToModelMessages(sanitizeForModel(messages) as typeof messages),
-    tools: guardToolErrors(makeTools(cookie, sourceSink)),
+    tools: guardToolErrors(makeTools(cookie, sourceSink, lastDraftPageId(messages))),
     stopWhen: stepCountIs(MAX_STEPS),
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps

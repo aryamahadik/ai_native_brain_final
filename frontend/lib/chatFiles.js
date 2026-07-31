@@ -71,6 +71,38 @@ export async function deleteChatAttachment(id) {
   } catch { /* the row is orphaned in Storage at worst */ }
 }
 
+/* ── AI-DRAFTED PAGES ─────────────────────────────────────────────────────────────────────────
+   The export runs from the CARD, not by dispatching a turn for the model to act on, so the button
+   and its outcome stay in one place. Its durable memory lives on the SERVER (a page records the
+   draft it came from) rather than in the tool result — the chat history adapter's `update()` is a
+   no-op, so a locally-committed result would vanish on reload and the card would offer to export
+   a page that already exists. */
+
+/** Has this draft already been exported? Returns the page, or null. */
+export async function findExportedPage(draftId) {
+  if (!draftId) return null;
+  try {
+    const r = await fetch(`${API_BASE}/api/pages/exported/${encodeURIComponent(draftId)}`);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return d?.ok && d.page?.id ? d.page : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Create the real page from an approved draft. Idempotent on `draft_id` server-side, so a
+ *  double-click or a retry returns the page that already exists instead of a duplicate. */
+export async function exportPageDraft({ draft_id, title, icon, markdown }) {
+  const r = await fetch(`${API_BASE}/api/pages/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ draft_id, title, icon, markdown }),
+  });
+  if (!r.ok) return { ok: false, error: `export failed (${r.status})` };
+  return r.json();
+}
+
 /** The files the user attached in a given thread — what the investigation gate's "include an
  *  earlier file?" picker lists. Metadata only; never bytes or extracted text. Returns [] on any
  *  failure: this is an enhancement to the gate, never a reason for it not to work. */

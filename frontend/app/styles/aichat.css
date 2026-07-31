@@ -757,6 +757,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .auic .aui-pgcard-sub { font-size: 11px; color: var(--aui-muted-foreground); line-height: 1.45; margin-top: 1px; }
+.auic .aui-pgcard-errtext { color: #e5484d; }
 .auic .aui-pgcard-btn {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 10px; border: 1px solid var(--aui-border); border-radius: 7px;

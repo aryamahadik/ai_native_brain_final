@@ -230,11 +230,30 @@ export function InvestigationGateForm({
   const [files, setFiles] = useState<ThreadFile[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   useEffect(() => {
-    if (!threadId) return undefined;
+    // `threadId` falls back to the runtime's LOCAL handle for the scrape calls; that is never a
+    // real thread id, so there is nothing to look up and the request would be pure waste.
+    if (!threadId || threadId.startsWith("__LOCALID_")) return undefined;
     let ok = true;
     listThreadFiles(threadId)
       .then((f) => {
-        if (ok) setFiles(f);
+        if (!ok) return;
+        setFiles(f);
+        /* PRE-TICK THE FILES ON THIS VERY TURN. `route.ts::withoutAttachments` rewrites each
+           attachment envelope to `[attached: <name>]` before the query reaches us, so the query
+           text names exactly the files the user attached to the message that opened this gate.
+           They plainly meant those for this investigation — asking them to tick a box they just
+           filled in is friction. Older files in the thread stay unticked, which is the actual
+           question being asked. */
+        const named = [...query.matchAll(/\[attached:\s*([^\]]+)\]/g)].map((m) => m[1]!.trim());
+        if (!named.length) return;
+        const hit = new Set<string>(
+          f
+            .filter((x: ThreadFile) =>
+              named.some((n) => n && x.name.startsWith(n.replace(/\.{3}$/, ""))),
+            )
+            .map((x: ThreadFile) => x.id),
+        );
+        if (hit.size) setPicked(hit);
       })
       .catch(() => {
         /* no picker; the gate still works */
@@ -242,7 +261,7 @@ export function InvestigationGateForm({
     return () => {
       ok = false;
     };
-  }, [threadId]);
+  }, [threadId, query]);
   const toggleFile = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -508,8 +527,11 @@ export function InvestigationGateForm({
       {!expanded && files.length > 0 && (
         <div className="aui-gate-files">
           <p className="aui-inv-gate-q aui-gate-files-q">
-            You uploaded {files.length === 1 ? "a file" : `${files.length} files`} in this chat —
-            include {files.length === 1 ? "it" : "any of them"} in the investigation?
+            {picked.size > 0 && picked.size === files.length
+              ? files.length === 1
+                ? "Reading this file as part of the investigation:"
+                : "Reading these files as part of the investigation:"
+              : `You uploaded ${files.length === 1 ? "a file" : `${files.length} files`} in this chat — include ${files.length === 1 ? "it" : "any of them"} in the investigation?`}
           </p>
           <ul className="aui-gate-filelist">
             {files.map((f) => {

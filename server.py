@@ -12548,6 +12548,12 @@ class PageExportReq(BaseModel):
     title: str = ""
     icon: str = ""
     parent_id: str | None = None
+    # The draft this page came from (the `draft_page` tool-call id). Two jobs, both about the card
+    # being honest after the fact: exporting the SAME draft twice returns the page that already
+    # exists instead of silently minting a duplicate, and the card can ask "was this one already
+    # exported?" on mount — which is how its "Created · Open page" state survives a reload, given
+    # that the history adapter's `update()` is a no-op and a locally-held result never persists.
+    draft_id: str | None = None
 
 
 def _page_draft(req) -> dict:
@@ -12572,6 +12578,36 @@ def page_draft_ep(req: PageDraftReq):
         return _err(e)
 
 
+def _page_for_draft(draft_id):
+    """The page a given draft was already exported to, if any. Workspace-scoped by `arcade_query`.
+
+    `source_draft_id` is a schemaless property written after creation — the same pattern
+    `workspaces.description` / `role_permissions` use — so this needs no schema change and no index
+    (pages is a small per-workspace collection; §0h's no-index rule applies here too).
+    """
+    did = (draft_id or "").strip()
+    if not did:
+        return None
+    try:
+        rows = arcade_query(
+            "SELECT id, title, icon FROM pages WHERE source_draft_id = :p_did "
+            "AND (archived IS NULL OR archived = false) LIMIT 1",
+            {"p_did": did},
+        ) or []
+    except Exception as e:                                    # noqa: BLE001
+        print("[pages] draft lookup failed:", e)
+        return None
+    return rows[0] if rows else None
+
+
+@app.get("/api/pages/exported/{draft_id}")
+def page_exported_ep(draft_id: str):
+    """Has this draft already been exported? Lets the chat card render "Created · Open page"
+    truthfully after a reload instead of offering an Export button for a page that exists."""
+    pg = _page_for_draft(draft_id)
+    return {"ok": bool(pg), "page": pg or None}
+
+
 @app.post("/api/pages/export")
 def page_export_ep(req: PageExportReq):
     """Create a REAL page from an approved draft. Runs as the caller, in their active workspace
@@ -12583,6 +12619,11 @@ def page_export_ep(req: PageExportReq):
     Deleting it is strictly better than shipping that.
     """
     try:
+        # IDEMPOTENT ON THE DRAFT. Without this, a double-click, a retry after a dropped response,
+        # or a card that re-mounted and re-fired would each mint another copy of the same page.
+        _existing = _page_for_draft(req.draft_id)
+        if _existing:
+            return {"ok": True, "already": True, "page": _existing}
         draft = _page_draft(req)
         blocks = draft["blocks"]
         pg = pages_store.create_page(title=draft["title"], icon=draft["icon"],
@@ -12597,6 +12638,14 @@ def page_export_ep(req: PageExportReq):
             return {"ok": False, "error": (res or {}).get("error") or "could not write the page"}
         pg["blocks"] = res.get("blocks") or blocks
         pg["rev"] = res.get("rev")
+        if (req.draft_id or "").strip():
+            # Written AFTER the seed succeeded, so a page that failed to fill can never be
+            # mistaken for a completed export by the idempotency check above.
+            try:
+                arcade_command("UPDATE pages SET source_draft_id = :p_did WHERE id = :p_id",
+                               {"p_did": req.draft_id.strip()[:64], "p_id": pid})
+            except Exception as _e:                           # noqa: BLE001 — the page is real
+                print("[pages] draft stamp failed:", _e)      # either way; only re-export is at risk
     except Exception as e:                                    # noqa: BLE001
         print("page export failed:", e)
         return _err(e)
@@ -15124,21 +15173,75 @@ CHAT_THREAD_FILES_MAX = int(os.environ.get("CHAT_THREAD_FILES_MAX", "40"))
 CHAT_THREAD_FILES_SWEEP = int(os.environ.get("CHAT_THREAD_FILES_SWEEP", "8"))
 
 
-def _thread_chat_attachments(thread_id, limit=None):
-    """Every chat attachment uploaded in a thread, newest first.
+_STORAGE_ID_RX = re.compile(r"/api/storage/item/([^/\"'\\?#]{1,64})/")
 
-    A BOUNDED SCAN, deliberately: `storage_items` carries no index by project rule (§0h — a composite
+
+def _thread_attachment_ids_from_messages(tid, cap):
+    """Storage ids referenced by a thread's OWN USER MESSAGES.
+
+    THE AUTHORITATIVE SOURCE, and the reason this exists: the upload-time `content_ref` stamp is
+    NOT reliable. A file is uploaded the moment it is picked, which is routinely before the thread
+    has been persisted, so there is no id to stamp — and older rows were stamped with the runtime's
+    `__LOCALID_…` handle (VERIFIED in live data: `fil_6c3a10…` is referenced by a message in
+    conversation `af555d5b-…` while its own `content_ref` still reads `chat_thread:__LOCALID_…`).
+    Matching only on the stamp therefore LOST files that are plainly part of the conversation,
+    which is exactly the "it didn't offer my earlier file" bug.
+
+    A message, by contrast, cannot lie about which thread it is in. The id is recovered from the
+    preview URL inside the persisted render payload — the same carrier `artifactFromParts` uses on
+    the client, and the one thing that cannot change without breaking previews themselves.
+
+    USER rows only: attachments ride on user turns, and an assistant row can hold a whole
+    investigation result, which is expensive to drag back for nothing.
+    """
+    try:
+        rows = arcade_query(
+            "SELECT investigation, attachments FROM chat_messages "
+            "WHERE conversation_id = :p_cid AND role = 'user' ORDER BY created_at DESC LIMIT :p_lim",
+            {"p_cid": tid, "p_lim": max(cap * 5, 50)},
+        ) or []
+    except Exception as e:                                    # noqa: BLE001
+        print("[chat] thread message scan failed:", e)
+        return []
+    ids, seen = [], set()
+    for r in rows:
+        try:
+            blob = json.dumps(r, default=str)
+        except Exception:                                     # noqa: BLE001
+            continue
+        for m in _STORAGE_ID_RX.finditer(blob):
+            i = m.group(1)
+            if i not in seen:
+                seen.add(i)
+                ids.append(i)
+        if len(ids) >= cap:
+            break
+    return ids
+
+
+def _thread_chat_attachments(thread_id, limit=None):
+    """Every chat attachment belonging to a thread, newest first.
+
+    TWO SOURCES, UNIONED, because neither alone is complete:
+      · the thread's own MESSAGES — authoritative, survives a reload, and immune to a missing or
+        stale `content_ref` stamp (see `_thread_attachment_ids_from_messages`);
+      · the `content_ref` stamp — catches a file that has been uploaded but whose message has not
+        been persisted yet, which is the live composer case.
+
+    A BOUNDED SCAN either way: `storage_items` carries no index by project rule (§0h — a composite
     index on a LIKE/IN shape once returned counts that were flat wrong), and `store.list_items`
-    filters on folder/source/kind only, so `content_ref` is not reachable through it. `content_ref`
-    is an EXACT equality on a short string, which is the cheap shape for a scan.
+    cannot filter on `content_ref` at all.
 
     Only `source='chat'` rows, only in the caller's active workspace DB — so this can never surface
     an initiative/report/page file, nor another workspace's.
     """
     tid = (thread_id or "").strip()
-    if not tid:
+    # A `__LOCALID_…` is the runtime's own handle, never a thread id — it can only ever match the
+    # polluted rows this function exists to work around.
+    if not tid or tid.startswith("__LOCALID_"):
         return []
     cap = int(limit or CHAT_THREAD_FILES_MAX)
+    rows = []
     try:
         rows = arcade_query(
             "SELECT id, name, ext, mime, size_bytes, has_content, preview, created_at, meta "
@@ -15148,9 +15251,24 @@ def _thread_chat_attachments(thread_id, limit=None):
         ) or []
     except Exception as e:                                    # noqa: BLE001
         print("[chat] thread attachment scan failed:", e)
-        return []
-    out = []
+    have = {r.get("id") for r in rows}
+    extra = [i for i in _thread_attachment_ids_from_messages(tid, cap) if i not in have]
+    if extra:
+        try:
+            rows += arcade_query(
+                "SELECT id, name, ext, mime, size_bytes, has_content, preview, created_at, meta "
+                "FROM storage_items WHERE id IN :p_ids AND source = 'chat' "
+                "AND (deleted IS NULL OR deleted = false) ORDER BY seq DESC",
+                {"p_ids": extra[:cap]},
+            ) or []
+        except Exception as e:                                # noqa: BLE001
+            print("[chat] thread attachment fetch failed:", e)
+    out, seen_ids = [], set()
     for r in rows:
+        # Two queries feed this list; a row reachable both ways must be offered once.
+        if r.get("id") in seen_ids or len(out) >= cap:
+            continue
+        seen_ids.add(r.get("id"))
         meta = r.get("meta")
         if isinstance(meta, str):
             try:
