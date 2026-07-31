@@ -21,12 +21,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import {
-  GlobeIcon, LoaderIcon, PanelRightOpenIcon, PlayIcon, SearchIcon, SparklesIcon, XIcon,
+  CheckIcon, GlobeIcon, LoaderIcon, PaperclipIcon, PanelRightOpenIcon, PlayIcon, SearchIcon,
+  SparklesIcon, XIcon,
 } from "lucide-react";
 import { usePanel } from "@/components/aichat/panel-store";
 import { useDockQuestion } from "@/components/aichat/dock-question-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
+import { listThreadFiles } from "@/lib/chatFiles";
+
+/** One file the user attached in this thread (GET /api/chat/threads/{tid}/files). */
+type ThreadFile = { id: string; name: string; ext?: string; mime?: string; kind?: string; chars?: number };
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -215,6 +220,40 @@ export function InvestigationGateForm({
   // too, long after this form has unmounted.
   const [sid, setSid] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<string[]>([]);
+  /* ── FILES THE USER ALREADY UPLOADED IN THIS THREAD ────────────────────────────────────────
+     Offered here, on the SAME card as the external-data question, and not on a card of its own:
+     the composer dock is a strict singleton (`dock-question-store`), so a second question opened
+     for the same turn would silently EVICT this one and the user would answer neither.
+
+     Fetched once per mount. An empty list (or a failure) renders nothing at all — a thread with no
+     attachments must not grow an empty section, and this is an enhancement, never a blocker. */
+  const [files, setFiles] = useState<ThreadFile[]>([]);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!threadId) return undefined;
+    let ok = true;
+    listThreadFiles(threadId)
+      .then((f) => {
+        if (ok) setFiles(f);
+      })
+      .catch(() => {
+        /* no picker; the gate still works */
+      });
+    return () => {
+      ok = false;
+    };
+  }, [threadId]);
+  const toggleFile = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // Order follows the LIST the user is looking at, not Set insertion order, so the documents reach
+  // the investigator in the order they appear on screen.
+  const pickedIds = () => files.filter((f) => picked.has(f.id)).map((f) => f.id);
+
   const fired = useRef(false);
   // The scrape watcher is a plain async loop, so it OUTLIVES this component: switching threads
   // unmounts the form but the loop keeps polling and then calls `aui.thread().append(...)`, which
@@ -243,9 +282,14 @@ export function InvestigationGateForm({
     // starting one in someone else's thread is not.
     if (!alive.current) return;
     const name = external ? "investigation-run-ext" : "investigation-run";
+    // The chosen documents ride along as a second directive (see route.ts FILES_DIRECTIVE). The
+    // backend reads their text BEFORE the graph and folds them into the result-cache key, so the
+    // same question with a different document set is genuinely a different run.
+    const ids = pickedIds();
+    const filesPart = ids.length ? `:files[${ids.join(",")}] ` : "";
     try {
       aui.thread().append({
-        content: [{ type: "text", text: `:command[Investigation]{name=${name}} ${query}` }],
+        content: [{ type: "text", text: `:command[Investigation]{name=${name}} ${filesPart}${query}` }],
         runConfig: aui.composer().getState().runConfig,
         metadata: { custom: { hidden: true } },
       });
@@ -457,6 +501,42 @@ export function InvestigationGateForm({
         <SparklesIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">Investigate · <b>{query}</b></span>
       </div>
+
+      {/* The files already in this conversation. Shown ABOVE the web question because it is the
+          cheaper, more certain source: the user put these here themselves. Rendered only when the
+          thread actually has some. */}
+      {!expanded && files.length > 0 && (
+        <div className="aui-gate-files">
+          <p className="aui-inv-gate-q aui-gate-files-q">
+            You uploaded {files.length === 1 ? "a file" : `${files.length} files`} in this chat —
+            include {files.length === 1 ? "it" : "any of them"} in the investigation?
+          </p>
+          <ul className="aui-gate-filelist">
+            {files.map((f) => {
+              const on = picked.has(f.id);
+              return (
+                <li key={f.id}>
+                  <button
+                    type="button"
+                    className={cn("aui-gate-file", on && "aui-gate-file--on")}
+                    onClick={() => toggleFile(f.id)}
+                    aria-pressed={on}
+                  >
+                    <span className={cn("aui-gate-file-box", on && "aui-gate-file-box--on")} aria-hidden="true">
+                      {on ? <CheckIcon className="size-2.5" /> : null}
+                    </span>
+                    <PaperclipIcon className="size-3 shrink-0 opacity-60" />
+                    <span className="aui-gate-file-name">{f.name}</span>
+                    {f.chars ? (
+                      <span className="aui-gate-file-meta">{f.chars.toLocaleString()} chars</span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {!expanded ? (
         <>

@@ -63,10 +63,18 @@ function useBackendChatThreadRuntime() {
   // that. Read the remote id the same way the history adapter does, and fall back to "" (the
   // endpoint treats an unknown thread as "no initiative", which is the correct behaviour for a
   // brand-new conversation).
+  // …and `remoteId` IS NOT ENOUGH ON ITS OWN. Reading it before the thread has been persisted
+  // yields the runtime's own `__LOCALID_…` handle rather than undefined, so the guard above passed
+  // it straight through: VERIFIED against live data — every chat attachment row in ws_atmosphor was
+  // stamped `chat_thread:__LOCALID_0pUpqTZ`, rows written the same day. A local handle is not a
+  // thread id anywhere else in the system, so it made those files permanently unfindable by thread
+  // (and silently skipped the initiative routing this comment describes). Reject it explicitly;
+  // `backend-thread-adapter.append()` binds the real id the moment the thread is persisted.
   const threadIdRef = useRef<() => string>(() => "");
   threadIdRef.current = () => {
     try {
-      return (aui.threadListItem.source ? aui.threadListItem().getState().remoteId : "") || "";
+      const id = (aui.threadListItem.source ? aui.threadListItem().getState().remoteId : "") || "";
+      return id.startsWith("__LOCALID_") ? "" : id;
     } catch {
       return "";   // the thread item is not mounted yet — no initiative to route to anyway
     }

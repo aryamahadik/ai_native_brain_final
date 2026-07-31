@@ -4521,3 +4521,122 @@ contradiction. **The gains are conversation-shaped and do not transfer.** n=54 i
 equivalence aligner — our rubric-judged number is the wrong instrument); running mem0's open harness
 to learn whether our 52.4 and their 64.1 are even the same measurement (the single
 highest-information action left); LongBench v2 at all 503.
+
+## 0bo. AI-CHAT ATTACHMENTS — preview for every file type · files→initiative · docs-before-KG · AI-authored PAGES (2026-07-31)
+
+Four asks in one pass: fix the broken artifact preview and make it work for EVERY file type; make files
+attached alongside an `/investigation` tag land on the resulting INITIATIVE, classified like livechat/pages
+signals; have the AI ask "you uploaded these earlier — include any?"; and let the AI AUTHOR a page with real
+blocks, preview it, revise it on feedback, and export it. Mapped first with two workflows (10 + 7 readers and
+a critic each); the critic's headline finding rewrote the page design.
+
+**① THE BROKEN IMAGE WAS TWO INDEPENDENT BUGS, and neither was where it looked.**
+- **`storage/store.py:299`** — `content_b64` is dropped when it exceeds the cap, but `has_content` was
+  computed from the PRE-cap argument. A row could advertise `has_content:true` with an EMPTY blob;
+  `chat_attachment_get` copies that flag to `has_bytes`, the panel emits an `<img>`, and `storage_download`
+  (having no bytes) falls through to its *"serve the text preview"* branch → **HTTP 200 `text/plain`** →
+  broken image. Both now derive from one `_kept_b64`.
+- **`.heic/.heif/.avif/.tif`** — `_IMAGE_EXT` (chat_artifacts) calls them images so the panel drew an `<img>`,
+  while `_IMG_EXT_MIME` (api_routes) DELIBERATELY omits them ("no target browser decodes heic"). Guaranteed
+  broken tile on a perfectly good file. `lib/chatFiles.inlineRenderMode()` now MIRRORS the server's
+  `_inline_mode` client-side (same order: svg/html hard-block → safe mime → image ext → media → text-ish), and
+  the panel uses the server-rendered **`/thumbnail`** raster when the answer is "not as itself", plus an
+  `onError` fallback. ⚠️ The mirror must stay in sync with `storage/api_routes.py:157-191`.
+- **"every file type" was an UNBUILT BRANCH, not a bug**: `kind === "text"` — the extractor's UNIVERSAL
+  fallback — fell off the end of `side-panel.tsx`'s if-chain with **no document element at all**, silently
+  covering every .txt/.md/.csv/.json/.log, all source code, `.svg`, archives, `.epub`, `.ipynb`. NEW
+  `components/aichat/doc-preview.tsx`: CSV/TSV → a real table (a real RFC4180-ish parser: a quoted field may
+  contain the delimiter, a newline or `""`), markdown → rendered, code → line-number gutter (non-selectable,
+  so copying yields the code), and an honest reason for `.svg`/`.html` (attachment-only by design, SEC-019).
+  Reads the RAW bytes when the server serves them as text, so you see the whole file rather than the
+  60k-truncated `search_text`. **36/36 unit tests against the real source.**
+
+**② THE THREAD STAMP WAS POLLUTED — verified in live data, not inferred.** Every chat attachment row in
+`ws_atmosphor` carried `content_ref='chat_thread:__LOCALID_0pUpqTZ'` on rows written the SAME DAY. The client
+deliberately read `remoteId`, but that returns the runtime's LOCAL handle before a thread is persisted, so the
+guard never fired — and a file with no usable thread stamp is unfindable by thread, which is what the picker
+AND the initiative routing both scope on. Fixed at both ends: the client rejects `__LOCALID_`, and
+`backend-thread-adapter.append()` (the first moment `initialize()` guarantees a real id) carries the artifact
+ids — scraped from the SERIALISED entry via the storage URL, not a structural walk, because the encoded shape
+has already moved once — to `_bind_chat_attachments`. It only ever fills a BLANK stamp (a file already owned by
+a real thread is never re-pointed; ids come from the client) and `source='chat'` is in the WHERE.
+
+**③ FILES → INITIATIVE: the existing bridge runs the WRONG WAY.** `chat_artifacts.py:353` fires
+`INITIATIVE_ROUTER` at UPLOAD time and only if `find_by_thread` already returns something — but the real order
+is attach → investigate → create, so at upload time there is no initiative and the bridge is a **no-op**. Added
+the reverse sweep at creation (`_sweep_thread_files_into_initiative`), reusing `_process_initiative_file`
+VERBATIM so a swept file gets the identical classification a Files-tab upload does (`_classify_signal_v3` →
+statement/solution/yapping × related/unrelated). Called DIRECTLY, never through the HTTP endpoint, which takes
+the shared 10-per-60s `extract` bucket and would 429 on the 11th file. ⚠️ **HONEST CEILING: `derive_identify`
+runs INSIDE creation and `clusters`/`source_mix`/`signals_total` are PERSISTED columns, so a swept file can
+only reach the read-time `signal_clusters`, never the frozen HDBSCAN clusters** — the same limit any file
+uploaded a minute after creation has. Knobs `CHAT_THREAD_FILES_MAX`(40)/`_SWEEP`(8).
+
+**④ DOCS BEFORE THE KG.** `InvestigateReq` gained `attachment_ids`; `_attached_docs` resolves them
+workspace-scoped and `source='chat'`-scoped (**load-bearing** — the ids come from the client, so without it
+this reads any workspace file by id), and `_attached_docs_block` writes them at the FRONT of the context file.
+Ordering holds BY CONSTRUCTION, not by asking: `controller._run_body` puts the context ahead of the query, so
+the model reads the documents before it can call a single tool (§0ba measured that it does not reliably choose
+a tool it should). **THE CACHE FIX IS THE LOAD-BEARING PART:** `_lookup_inv_cache(query, kg_sig)` keys on a
+signature of the GRAPH, so the same question with a DIFFERENT document attached would have replayed the first
+run's answer — a confidently wrong result from a cache that was right about the only input it knew about. The
+doc set is now hashed into the signature. Truncation is DECLARED per document, never silent. The block states
+plainly that these are documents, not graph records, so synthesis cites them by filename instead of minting a
+`[F#]` that `tools.py:2512`'s closed-vocabulary filter would strip anyway. Knobs `READ_INV_DOC_CHARS`(24000),
+`READ_INV_DOCS_TOTAL_CHARS`(60000). **NOT DONE (honest):** true in-band ingest (docs → `signal_clean` → KG
+nodes) would make them citable AND fix ③'s ceiling, but it needs the write-path pipeline (models, minutes) and
+`run_incremental`'s concurrency lock — not an interactive-latency operation.
+
+**⑤ THE PICKER rides on the EXISTING gate card.** The composer dock is a STRICT SINGLETON — a second docked
+question for the same turn silently evicts the first — so "include a file you uploaded earlier?" is a section
+ON the external-data card, not a card of its own. `GET /api/chat/threads/{tid}/files` (bounded scan; **no
+index** — `storage_items` is index-free by project rule, §0h) lists them; a filed chat TRANSCRIPT is excluded
+(it is also `source='chat'` but the user never uploaded it). The selection rides the dispatched turn as a
+SECOND directive `:files[id,…]` — deliberately not more `{name=…}` payload, which `parseCommand` lower-cases
+and slugifies to resolve the mode and would mangle a storage id.
+
+**⑥ AI-AUTHORED PAGES — markdown, NOT a JSON block schema, and that is the whole design.**
+`pages/store.py::_clean_block` coerces an unknown `type` to `"paragraph"` and then keeps only `text` — so a
+model writing `"heading1"` instead of `"heading_1"`, or `"todo"` instead of `"to_do"`, ships a page of EMPTY
+PARAGRAPHS with no error anywhere, and a `database` whose `rows[].cells` are keyed by column NAME instead of
+column ID loses every cell the same way (`:206-208`). Asking a model for JSON blocks puts that one token away
+at all times. So the model writes MARKDOWN and NEW `pages/authoring.py` derives the type in code — there is no
+type string to misspell. It DELEGATES to the production-tested `initiatives.files.markdown_to_blocks` and only
+pre-passes what that does not cover (task items, callouts, toggles, and list NESTING, which it flattens),
+flushing the buffer at every special line so removing one can never fuse the paragraphs either side of it; a
+fence is opaque, so `- [ ]` inside code stays code. **Authorable (13):** paragraph · heading_1-3 · bulleted ·
+numbered · to_do · toggle · quote · callout · code · divider · table, with `depth` nesting and inline
+`**bold**`/`` `code` ``/links (the editor's own in-block format — `inlineText.js`). **NOT authorable, and not
+a limit trying harder would lift:** spreadsheet (a block with `sheet_id:""` **MINTS a `page_sheets` row on
+render** — a draft would write to the database), storage_file, subpage, embed, initiative_view, image,
+bookmark, database (its prop-id/option-id/cell-id graph is the easiest thing in the schema to corrupt — that
+is why `pages/ai_table.py` exists), equation (katex CSS is imported NOWHERE), table_of_contents/columns/synced
+(whole-array-derived, or dead types with no renderer).
+- **Flow:** `draft_page` (WRITES NOTHING) → `POST /api/pages/draft` → blocks normalized through the REAL
+  validator → live preview in a new `PanelKind:"page"` → revise by asking (the model re-sends the WHOLE
+  markdown) → `export_page` → `POST /api/pages/export`. **Preview and export share ONE converter**, so what
+  the user approves is byte-identical to what lands. Export ROLLS BACK a failed seed: `create_page` performs
+  no authorization at all while `save_blocks` gates hard, so the seed can fail after the page exists and
+  leave a permanently empty page.
+- **A third static renderer, deliberately** (`doc-preview.BlocksPreview`): `PageEditor` mounts imperative DOM,
+  focus refs and network calls (and can mint a sheet); `ReadonlyBlocks` is app-tokened and inside `.auic` the
+  chat's scoped preflight (`.auic ol,ul{list-style:none}`, `.auic h1..h6{font-size:inherit}`) strips its
+  bullets, numbers and heading sizes — it would render, wrongly. An unauthorable type renders as a NAMED
+  placeholder, never dropped.
+- ⚠️ **`display:"standalone"` IS INERT here** — full width comes from `cotGroupBy` returning `[]`
+  (`base.tsx`), and **the memoKey must be bumped** (`atmos-cot-groupby-v4-inv-gate` → `v5-page-draft`) or the
+  group tree is served stale and the card stays buried in the collapsed "N tool calls" group, Export invisible.
+- **Export is a DISPATCHED hidden turn, not a direct fetch**: `backend-thread-adapter.update()` is a no-op, so
+  a result committed with `addResult` alone never reaches the DB and the card would re-render as "not
+  exported" next to a page that exists. As a tool result it is an ordinary persisted message part.
+- **Route order is load-bearing**: `/api/pages/draft|export` MUST register above `POST /api/pages/{pid}` or
+  `pid` binds to the literal string.
+
+**VERIFIED.** Preview 36/36 · authoring→validator 36/37 (the one "failure" was a bad assertion of mine — the
+guide contains "JSON" inside *"never write block types or JSON"*) · thread-files helper 8/8 (incl. transcript
+exclusion + contained DB failure) · doc resolver/budget/cache-key 22/22 · `:files[…]` through the REAL
+`parseCommand` 12/12 · **live-DB page round trip: 16 blocks, every type survived** (⚠️ from `[!WARNING]`,
+toggle, task flags, code language + exact body, table rows, depths 0/1/2, inline markers, unique ids, page
+deleted after) · both new SQL shapes (`IN :p_ids`, multi-SET `UPDATE` with neutral params) proven on live
+ArcadeDB · **`python3 -m tools.verify_investigation` 73/73** · `tsc --noEmit` + `py_compile` + a module-scope
+name check clean. Nothing touched `brain/read/rag/`.

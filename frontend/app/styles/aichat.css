@@ -650,6 +650,59 @@
 .auic .aui-art-dl { border-color: var(--aui-border); color: var(--aui-muted-foreground); text-decoration: none; }
 .auic .aui-art-dl:hover { background: var(--aui-accent); color: var(--aui-foreground); }
 
+/* ── the document body for non-media files ────────────────────────────────────────────────────
+   These fill the SAME `.aui-art-stage` as an <img>/<iframe>, so they must scroll INSIDE it rather
+   than grow: the stage is a fixed-height, user-resizable box and "What the AI read" has to stay
+   reachable below it. `align-items/justify-content: center` on the stage centres a small image —
+   for a document we want the top-left, hence `align-self/justify-self: stretch` on each. */
+.auic .aui-art-doc,
+.auic .aui-art-code,
+.auic .aui-art-tablewrap {
+  align-self: stretch; justify-self: stretch;
+  width: 100%; height: 100%; overflow: auto;
+  background: var(--aui-background);
+  text-align: left;
+}
+.auic .aui-art-doc { padding: 12px 14px; font-size: 12.5px; }
+
+/* Code: a non-selectable gutter beside the source, so copying the pane yields the code and not
+   "1  import os". Both columns share one scroll container to keep the numbers aligned with their
+   lines during a horizontal scroll. */
+.auic .aui-art-code { display: flex; align-items: flex-start; gap: 0; }
+.auic .aui-art-code-gut {
+  display: flex; flex-direction: column; flex: none;
+  position: sticky; left: 0; z-index: 1;
+  padding: 9px 8px 9px 10px; border-right: 1px solid var(--aui-border);
+  background: var(--aui-muted); color: var(--aui-muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.55; text-align: right;
+  font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none;
+}
+.auic .aui-art-code-src {
+  margin: 0; padding: 9px 12px; flex: 1 1 auto; min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.55; color: var(--aui-foreground);
+  white-space: pre; tab-size: 2;
+}
+
+/* csv/tsv as a real table. `white-space: nowrap` + the wrapper's horizontal scroll keeps columns
+   readable instead of letting one long cell wrap the whole grid into unreadable stripes. */
+.auic .aui-art-table { border-collapse: separate; border-spacing: 0; font-size: 11.5px; width: max-content; min-width: 100%; }
+.auic .aui-art-table th,
+.auic .aui-art-table td {
+  padding: 5px 10px; border-bottom: 1px solid var(--aui-border); border-right: 1px solid var(--aui-border);
+  text-align: left; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+  color: var(--aui-foreground);
+}
+.auic .aui-art-table th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--aui-muted); color: var(--aui-muted-foreground);
+  font-weight: 650; font-size: 10.5px; letter-spacing: .03em; text-transform: uppercase;
+}
+.auic .aui-art-table tr:last-child td { border-bottom: 0; }
+.auic .aui-art-table th:last-child,
+.auic .aui-art-table td:last-child { border-right: 0; }
+
 /* The extracted text — what the model actually received, verbatim. Monospace and `pre-wrap` because
    it is frequently source code, where indentation is the meaning; `break-word` keeps a minified line
    or a long URL from forcing the whole rail to scroll sideways. */
@@ -659,6 +712,123 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px; line-height: 1.55; color: var(--aui-foreground);
   white-space: pre-wrap; word-break: break-word; tab-size: 2;
+}
+
+/* ── "include a file you already uploaded?" (on the investigation gate card) ────────────────────
+   Lives on the SAME card as the external-data question because the composer dock is a strict
+   singleton — a second docked question for one turn would evict this one silently. */
+.auic .aui-gate-files { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--aui-border); }
+.auic .aui-gate-files-q { margin-bottom: 6px; }
+.auic .aui-gate-filelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.auic .aui-gate-file {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0;
+  padding: 5px 8px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--aui-foreground); font-size: 11.5px;
+  text-align: left; cursor: pointer;
+}
+.auic .aui-gate-file:hover { background: var(--aui-muted); }
+.auic .aui-gate-file--on { border-color: color-mix(in oklab, var(--aui-primary) 45%, var(--aui-border)); background: var(--aui-muted); }
+.auic .aui-gate-file-box {
+  flex: none; width: 13px; height: 13px; border-radius: 3.5px;
+  border: 1.5px solid var(--aui-border); display: flex; align-items: center; justify-content: center;
+  color: transparent;
+}
+.auic .aui-gate-file-box--on {
+  background: var(--aui-primary); border-color: var(--aui-primary); color: var(--aui-primary-foreground);
+}
+.auic .aui-gate-file-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auic .aui-gate-file-meta { flex: none; font-size: 10.5px; color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums; }
+
+/* ── DRAFTED-PAGE CARD (the transcript row for draft_page / export_page) ───────────────────────
+   Ungrouped and full-width by way of `cotGroupBy` (base.tsx) — it carries the Export action, so
+   it must never be buried inside the collapsed "N tool calls" group. */
+.auic .aui-pgcard {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 8px 0; padding: 10px 12px;
+  border: 1px solid var(--aui-border); border-radius: 10px; background: var(--aui-background);
+}
+.auic .aui-pgcard--err { border-color: color-mix(in oklab, #e5484d 45%, var(--aui-border)); }
+.auic .aui-pgcard--done { border-color: color-mix(in oklab, var(--aui-primary) 40%, var(--aui-border)); }
+.auic .aui-pgcard-ico { flex: none; color: var(--aui-muted-foreground); }
+.auic .aui-pgcard--done .aui-pgcard-ico { color: var(--aui-primary); }
+.auic .aui-pgcard-main { min-width: 0; flex: 1 1 190px; }
+.auic .aui-pgcard-title {
+  font-size: 12.5px; font-weight: 620; color: var(--aui-foreground); line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auic .aui-pgcard-sub { font-size: 11px; color: var(--aui-muted-foreground); line-height: 1.45; margin-top: 1px; }
+.auic .aui-pgcard-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border: 1px solid var(--aui-border); border-radius: 7px;
+  background: transparent; color: var(--aui-foreground);
+  font-size: 11.5px; font-weight: 560; cursor: pointer; text-decoration: none;
+}
+.auic .aui-pgcard-btn:hover { background: var(--aui-muted); }
+.auic .aui-pgcard-btn--go {
+  background: var(--aui-primary); border-color: var(--aui-primary); color: var(--aui-primary-foreground);
+}
+.auic .aui-pgcard-btn--go:hover { filter: brightness(1.06); background: var(--aui-primary); }
+.auic .aui-pgcard-btn:disabled { opacity: .6; cursor: default; }
+
+/* ── DRAFTED PAGE (kind="page") ────────────────────────────────────────────────────────────────
+   A preview of a page the AI wrote but has NOT created. Styled with the chat's own `--aui-*`
+   tokens rather than the app's page tokens: this renders inside `.auic`, whose scoped preflight
+   (`.auic * { margin:0; padding:0 }`, `.auic ol,.auic ul { list-style:none }`, `.auic h1..h6 {
+   font-size:inherit }`) strips bare elements — so every size, marker and space here is explicit.
+   That is also why the bullets/checkboxes are drawn as their own spans instead of list markers. */
+.auic .pgp { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 10px; text-align: left; }
+.auic .pgp-head { display: flex; align-items: center; gap: 9px; margin: 2px 0 10px; }
+.auic .pgp-icon { font-size: 22px; line-height: 1; }
+.auic .pgp-title { font-size: 21px; font-weight: 680; line-height: 1.25; color: var(--aui-foreground); }
+
+.auic .pgp-h1 { font-size: 17px; font-weight: 660; line-height: 1.35; margin: 14px 0 3px; color: var(--aui-foreground); }
+.auic .pgp-h2 { font-size: 15px; font-weight: 640; line-height: 1.35; margin: 12px 0 3px; color: var(--aui-foreground); }
+.auic .pgp-h3 { font-size: 13.5px; font-weight: 620; line-height: 1.35; margin: 10px 0 2px; color: var(--aui-foreground); }
+.auic .pgp-p { font-size: 12.5px; line-height: 1.6; margin: 4px 0; color: var(--aui-foreground); }
+.auic .pgp-spacer { height: 8px; }
+.auic .pgp-hr { border: 0; border-top: 1px solid var(--aui-border); margin: 12px 0; }
+
+.auic .pgp-li { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.6; margin: 2px 0; color: var(--aui-foreground); }
+.auic .pgp-bullet { flex: none; width: 14px; text-align: center; color: var(--aui-muted-foreground); }
+.auic .pgp-num { font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.auic .pgp-check {
+  flex: none; width: 13px; height: 13px; margin-top: 3px; border-radius: 3px;
+  border: 1.5px solid var(--aui-border); display: flex; align-items: center; justify-content: center;
+  font-size: 9px; line-height: 1; color: transparent;
+}
+.auic .pgp-check--on { background: var(--aui-primary); border-color: var(--aui-primary); color: var(--aui-primary-foreground); }
+.auic .pgp-done { text-decoration: line-through; color: var(--aui-muted-foreground); }
+
+.auic .pgp-toggle { font-size: 12.5px; line-height: 1.6; margin: 2px 0; color: var(--aui-foreground); }
+.auic .pgp-toggle > summary { cursor: default; list-style: none; }
+.auic .pgp-toggle > summary::-webkit-details-marker { display: none; }
+.auic .pgp-toggle > summary::before { content: "▾"; display: inline-block; width: 14px; color: var(--aui-muted-foreground); }
+
+.auic .pgp-quote {
+  border-inline-start: 2px solid var(--aui-border); padding-inline-start: 10px;
+  margin: 6px 0; font-size: 12.5px; line-height: 1.6; color: var(--aui-muted-foreground);
+}
+.auic .pgp-callout {
+  display: flex; gap: 9px; align-items: flex-start; margin: 8px 0; padding: 9px 11px;
+  border: 1px solid var(--aui-border); border-radius: 8px; background: var(--aui-muted);
+  font-size: 12.5px; line-height: 1.6; color: var(--aui-foreground);
+}
+.auic .pgp-callout-ico { flex: none; font-size: 14px; line-height: 1.3; }
+
+.auic .pgp-code { margin: 8px 0; border: 1px solid var(--aui-border); border-radius: 8px; overflow: hidden; }
+.auic .pgp-code-lang {
+  padding: 4px 10px; background: var(--aui-muted); color: var(--aui-muted-foreground);
+  font-size: 10px; letter-spacing: .04em; text-transform: lowercase; border-bottom: 1px solid var(--aui-border);
+}
+.auic .pgp-code > pre {
+  margin: 0; padding: 9px 11px; overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.55; color: var(--aui-foreground); white-space: pre; tab-size: 2;
+}
+.auic .pgp-tablewrap { height: auto; max-height: none; margin: 8px 0; border: 1px solid var(--aui-border); border-radius: 8px; }
+.auic .pgp-unknown {
+  margin: 6px 0; padding: 7px 10px; border: 1px dashed var(--aui-border); border-radius: 7px;
+  font-size: 11px; color: var(--aui-muted-foreground); text-transform: capitalize;
 }
 
 .auic .aui-scrape-log {

@@ -71,11 +71,86 @@ export async function deleteChatAttachment(id) {
   } catch { /* the row is orphaned in Storage at worst */ }
 }
 
+/** The files the user attached in a given thread — what the investigation gate's "include an
+ *  earlier file?" picker lists. Metadata only; never bytes or extracted text. Returns [] on any
+ *  failure: this is an enhancement to the gate, never a reason for it not to work. */
+export async function listThreadFiles(threadId) {
+  if (!threadId) return [];
+  try {
+    const r = await fetch(
+      `${API_BASE}/api/chat/threads/${encodeURIComponent(threadId)}/files`,
+    );
+    if (!r.ok) return [];
+    const d = await r.json();
+    return Array.isArray(d?.files) ? d.files : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Preview URLs for an uploaded attachment (see the storage routes noted at the top). */
 export function artifactUrls(id) {
   const b = `${fileBase()}/api/storage/item/${encodeURIComponent(id)}`;
   return { raw: `${b}/download?inline=1`, download: `${b}/download`, office: `${b}/preview`,
            officeStatus: `${b}/preview/status`, thumb: `${b}/thumbnail` };
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   HOW THE RAW URL WILL ACTUALLY BE SERVED — a client mirror of
+   `storage/api_routes.py::_inline_mode`, and the reason previews break.
+
+   The panel decided WHAT to draw (`kind`, from the extension) while the server independently
+   decided WHETHER it would serve those bytes inline (from the mime + name). When the two
+   disagree the browser gets a 200 it cannot render:
+
+     • .heic/.heif/.avif/.tif — `_IMAGE_EXT` (chat_artifacts.py) calls them images so the panel
+       emitted an <img>, but `_IMG_EXT_MIME` (api_routes.py) DELIBERATELY omits them because no
+       target browser decodes them. Result: `Content-Disposition: attachment` → a broken image.
+       The bytes are fine; the answer is the server-rendered raster at `/thumbnail`.
+     • .svg / .html — attachment-only BY DESIGN (SEC-019 stored-XSS). Never work around it.
+
+   Returns 'self' (renders as its own type) | 'text' (served re-typed as text/plain) | 'none'
+   (comes back as a download; do not point an <img>/<iframe> at it).
+   Mirrors the server's ORDER exactly — svg/html hard-block, safe mime, image extension, media,
+   then text-ish. Keep in sync with api_routes.py:157-191. */
+const _INLINE_SAFE_MIME = new Set([
+  'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp',
+  'image/bmp', 'image/x-icon', 'image/vnd.microsoft.icon', 'application/pdf',
+]);
+const _INLINE_IMG_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico'];
+const _INLINE_TEXT_MIME = new Set([
+  'text/plain', 'text/markdown', 'text/x-markdown', 'text/csv', 'text/tab-separated-values',
+  'application/json', 'text/json', 'application/x-ndjson',
+  'application/x-yaml', 'application/yaml', 'text/yaml', 'text/x-yaml',
+  'text/javascript', 'application/javascript', 'text/css',
+  'text/x-python', 'application/xml', 'text/xml', 'text/x-log',
+]);
+const _INLINE_TEXT_EXT = ['.txt', '.md', '.csv', '.tsv', '.json', '.log', '.yaml', '.yml',
+  '.xml', '.js', '.py', '.css', '.ini', '.conf', '.sql', '.sh'];
+
+export function inlineRenderMode(name = '', mime = '') {
+  const m = String(mime || '').split(';')[0].trim().toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (m === 'image/svg+xml' || m.startsWith('text/html')
+      || /\.(html|htm|xhtml|svg)$/.test(n)) return 'none';
+  if (_INLINE_SAFE_MIME.has(m)) return 'self';
+  if (_INLINE_IMG_EXT.some((s) => n.endsWith(s))) return 'self';
+  if (m.startsWith('video/') || m.startsWith('audio/')) return 'self';
+  if (_INLINE_TEXT_MIME.has(m) || _INLINE_TEXT_EXT.some((s) => n.endsWith(s))) return 'text';
+  return 'none';
+}
+
+/* Extensions whose PREVIEW is a real table rather than a wall of text. Kept separate from
+   FILE_KINDS' badge categories: `.xlsx` is also a 'sheet' badge but is an Office binary that
+   goes through the LibreOffice→PDF path, not this one. */
+const _DELIMITED = { csv: ',', tsv: '\t' };
+export function delimiterFor(ext) {
+  return _DELIMITED[String(ext || '').toLowerCase()] || '';
+}
+
+/** Extensions previewed as RENDERED markdown rather than as source. */
+export function isMarkdownExt(ext) {
+  return ['md', 'markdown', 'mdown', 'mkd'].includes(String(ext || '').toLowerCase());
 }
 
 // Extension → [badge label, category]. Category drives the badge tint (code/doc/sheet/image/

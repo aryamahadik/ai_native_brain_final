@@ -1183,6 +1183,10 @@ class MessageCreate(BaseModel):
     # attachment chips for a user turn ([{name, chars}]) — stored in the `attachments` column so the
     # file chip re-renders on reload (the extracted text itself is sent to the model in-turn, not stored)
     attachments: list | None = None
+    # Storage ids of the artifacts this message references, so the server can bind them to THIS
+    # thread. A file is uploaded when it is PICKED — routinely before the thread exists — so the
+    # upload itself often cannot know the thread id. See `_bind_chat_attachments`.
+    attachment_ids: list[str] | None = None
 
 
 class DeleteMessagesReq(BaseModel):
@@ -1354,6 +1358,68 @@ def thread_messages(tid: str):
         return []
 
 
+def _bind_chat_attachments(tid: str, ids) -> int:
+    """Stamp this thread's id onto the chat attachments the message references. Returns how many
+    rows were re-bound. NEVER raises — a persist must not fail because a backfill did.
+
+    WHY THIS EXISTS. `/api/chat/attachment` stamps `content_ref='chat_thread:<id>'` at UPLOAD time,
+    but a file is uploaded the moment it is picked — normally before the thread has ever been
+    persisted, so there is no id to stamp yet. (Worse, the client used to pass the runtime's
+    `__LOCALID_…` handle: VERIFIED, every chat attachment row in ws_atmosphor carried one.) A file
+    with no usable thread stamp is unfindable by thread, which is exactly what the "attach a file
+    you uploaded earlier" picker and the chat→initiative routing both scope on.
+
+    ONLY ever fills a BLANK or placeholder stamp. A row already bound to a real thread is left
+    alone: ids arrive from the client, so re-pointing an already-bound file would let a crafted
+    request move another conversation's attachment into this one. `source='chat'` in the WHERE is
+    the second half of that guarantee — this can never touch an initiative/report/page file.
+    """
+    try:
+        want = [str(i).strip() for i in (ids or []) if str(i or "").strip()][:24]
+        if not tid or not want:
+            return 0
+        rows = arcade_query(
+            "SELECT id, content_ref, meta FROM storage_items "
+            "WHERE id IN :p_ids AND source = 'chat' AND (deleted IS NULL OR deleted = false)",
+            {"p_ids": want},
+        ) or []
+        n = 0
+        for r in rows:
+            cur = str(r.get("content_ref") or "")
+            bound = cur[len("chat_thread:"):] if cur.startswith("chat_thread:") else ""
+            if bound and not bound.startswith("__LOCALID_"):
+                continue                       # already owned by a real thread — never re-point it
+            meta = r.get("meta")
+            if isinstance(meta, str):
+                try:
+                    meta = json.loads(meta)
+                except Exception:              # noqa: BLE001
+                    meta = {}
+            meta = meta if isinstance(meta, dict) else {}
+            meta["thread_id"] = tid
+            arcade_command(
+                "UPDATE storage_items SET content_ref = :p_ref, meta = :p_meta WHERE id = :p_id",
+                {"p_ref": f"chat_thread:{tid}", "p_meta": json.dumps(meta), "p_id": r.get("id")},
+            )
+            n += 1
+        return n
+    except Exception as e:                     # noqa: BLE001
+        print("[chat] attachment bind failed:", e)
+        return 0
+
+
+@app.get("/api/chat/threads/{tid}/files")
+def thread_files(tid: str):
+    """The files the user attached in THIS thread — what the "attach an earlier file" picker lists.
+
+    `_thread_owned` is the boundary: it is the same gate the thread's own messages use, so this can
+    never enumerate another user's conversation. Returns metadata only, never bytes or text.
+    """
+    if not _thread_owned(tid):
+        return {"ok": False, "files": []}
+    return {"ok": True, "files": _thread_chat_attachments(tid)}
+
+
 @app.post("/api/chat/threads/{tid}/messages")
 def add_message(tid: str, req: MessageCreate):
     """Persist one chat message (user or assistant) to a thread. Open-source / free
@@ -1367,6 +1433,9 @@ def add_message(tid: str, req: MessageCreate):
         mid = save_message(tid, role, req.text or "", investigation=req.render or None,
                            attachments=req.attachments or None)
         touch_thread(tid)
+        # After the message is safely stored (a bind is worthless if the turn itself was lost).
+        if req.attachment_ids:
+            _bind_chat_attachments(tid, req.attachment_ids)
     except Exception as e:
         print("add_message failed:", e)
         return _err(e)
@@ -5352,6 +5421,87 @@ def _ensure_aichat_inv_cache():
         pass
 
 
+# Per-document and total ceilings for the text injected into an investigation. Separate from
+# READ_CONTEXT_MAX_CHARS (which bounds the CONVERSATION context) because a document is the thing
+# the user explicitly asked to be read — it deserves its own budget, and it goes first.
+INV_DOC_CHARS = int(os.environ.get("READ_INV_DOC_CHARS", "24000"))
+INV_DOCS_TOTAL_CHARS = int(os.environ.get("READ_INV_DOCS_TOTAL_CHARS", "60000"))
+
+
+def _attached_docs(ids):
+    """Resolve chat-attachment ids → their extracted text, workspace-scoped and ownership-gated.
+
+    Returns `[{id, name, engine, text, chars, truncated}]` in the caller's requested order. Skips
+    anything that isn't a chat attachment the caller may read — the ids come from the client, so
+    `source='chat'` in the WHERE is load-bearing: without it this would read any file in the
+    workspace by id.
+    """
+    want = [str(i).strip() for i in (ids or []) if str(i or "").strip()][:12]
+    if not want:
+        return []
+    try:
+        rows = arcade_query(
+            "SELECT id, name, search_text, preview, meta, created_by_id, source FROM storage_items "
+            "WHERE id IN :p_ids AND source = 'chat' AND (deleted IS NULL OR deleted = false)",
+            {"p_ids": want},
+        ) or []
+    except Exception as e:                                    # noqa: BLE001
+        print("[investigate] attachment resolve failed:", e)
+        return []
+    by_id = {r.get("id"): r for r in rows}
+    out, budget = [], INV_DOCS_TOTAL_CHARS
+    for i in want:                                            # preserve the user's own order
+        r = by_id.get(i)
+        if not r:
+            continue
+        meta = r.get("meta")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except Exception:                                 # noqa: BLE001
+                meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        text = (r.get("search_text") or r.get("preview") or "").strip()
+        if not text:
+            continue
+        cap = min(INV_DOC_CHARS, max(0, budget))
+        if cap <= 0:
+            break
+        clipped = text[:cap]
+        budget -= len(clipped)
+        out.append({"id": i, "name": r.get("name") or "attachment",
+                    "engine": meta.get("engine") or "", "text": clipped,
+                    "chars": len(text), "truncated": len(clipped) < len(text)})
+    return out
+
+
+def _attached_docs_block(docs):
+    """The documents, rendered for the investigator's context — FIRST, before anything else.
+
+    Ordering is the feature: `controller._run_body` puts the context file ahead of the query, and
+    the model reads that before it can call a single tool, so "read my documents, then go to the
+    graph" holds by construction rather than by asking politely (§0ba measured that the model does
+    not reliably choose a tool it should).
+
+    Truncation is DECLARED, never silent — the same rule every evidence receipt in this codebase
+    follows. And the block says plainly that these are not graph records, so the synthesis cites
+    them by filename instead of minting a `[F#]` the citation filter would strip anyway.
+    """
+    if not docs:
+        return ""
+    parts = ["[ATTACHED DOCUMENTS — the user attached these to THIS investigation. Read them FIRST "
+             "and let them frame what you look for in the graph. They are documents, not graph "
+             "records: refer to them by filename, never with a [F#]/[E#] citation.]"]
+    for d in docs:
+        head = f"<document name=\"{d['name']}\""
+        if d.get("engine"):
+            head += f" extracted_by=\"{d['engine']}\""
+        if d.get("truncated"):
+            head += f" note=\"showing the first {len(d['text']):,} of {d['chars']:,} characters\""
+        parts.append(f"{head}>\n{d['text']}\n</document>")
+    return "\n\n".join(parts) + "\n\n"
+
+
 def _kg_signature():
     """A cheap "same until new data" fingerprint of the ACTIVE workspace KG (nodes-edges-signals) — the
     reproducibility key. An investigation result cached under a query is replayed only while this matches;
@@ -5641,6 +5791,17 @@ def create_initiative_ep(req: InitiativeCreate):
     activity.record("initiative.created", title="Created an initiative", detail=it.get("name") or "",
                     target_type="initiative", target_id=it.get("id"), target_label=it.get("name") or "",
                     meta={"product": it.get("product_name") or "", "signals": it.get("signals")})
+    # The files the user attached in this chat thread belong to the initiative that thread produced.
+    # Best-effort and strictly additive: the initiative is already created and returned either way.
+    # NOTE the ordering consequence, which is real and deliberate — `derive_identify` has already
+    # run inside creation, and `clusters`/`source_mix`/`signals_total` are PERSISTED columns, so a
+    # swept file cannot change them. It lands in `signal_clusters`, which is computed at read time,
+    # exactly like a file uploaded from the Files tab a minute later.
+    if tid:
+        try:
+            _sweep_thread_files_into_initiative(it.get("id"), tid, by=_file_actor())
+        except Exception as _e:                               # noqa: BLE001
+            print("[initiative] chat-file sweep failed:", _e)
     # Auto-generate the premium report (all initiative data end-to-end) — sync deterministic build so
     # it's immediately viewable in Reports (cheap for an empty manual row, full for an investigation),
     # AI narrative enrichment in the background (_report_autobuild's own thread). Both create paths are
@@ -12363,6 +12524,90 @@ def create_page_ep(req: PageCreate):
     return {"ok": True, "page": pg}
 
 
+# ── AI PAGE AUTHORING ────────────────────────────────────────────────────────────────────────────
+# Two endpoints behind the chat's "draft a page → preview → Export to Pages" flow.
+#
+# REGISTERED HERE ON PURPOSE: FastAPI matches in registration order, and `POST /api/pages/{pid}`
+# (the meta update, below) would swallow a literal `/api/pages/draft` registered after it — `pid`
+# would bind to the string "draft". Every literal /api/pages/<word> route lives above that one.
+#
+# THE PREVIEW AND THE EXPORT SHARE ONE CONVERTER, and that is the whole point of splitting them:
+# `/draft` returns exactly the blocks `/export` will write, so what the user approves in the panel
+# is what lands on the page. A second converter on the client would be a second thing to drift.
+class PageDraftReq(BaseModel):
+    markdown: str = ""
+    title: str = ""
+    icon: str = ""
+
+
+class PageExportReq(BaseModel):
+    """Export accepts the MARKDOWN, never the client's blocks. Re-converting server-side means a
+    tampered or stale block array from the browser can't reach `save_blocks`, and it keeps the
+    exported page byte-identical to the previewed draft."""
+    markdown: str = ""
+    title: str = ""
+    icon: str = ""
+    parent_id: str | None = None
+
+
+def _page_draft(req) -> dict:
+    from pages import authoring
+    blocks = authoring.to_page_blocks(req.markdown or "")
+    # Normalize through the REAL validator so the preview shows what the database will hold —
+    # including the block ids, which the preview uses as React keys.
+    blocks = pages_store.normalize_blocks(blocks)
+    title = (req.title or "").strip()[:300] or "Untitled"
+    return {"ok": True, "title": title, "icon": (req.icon or "").strip()[:40], "blocks": blocks,
+            "stats": {"blocks": len(blocks),
+                      "types": sorted({b.get("type") for b in blocks if b.get("type")})}}
+
+
+@app.post("/api/pages/draft")
+def page_draft_ep(req: PageDraftReq):
+    """Convert authored markdown → page blocks. PURE: reads nothing, writes nothing."""
+    try:
+        return _page_draft(req)
+    except Exception as e:                                    # noqa: BLE001
+        print("page draft failed:", e)
+        return _err(e)
+
+
+@app.post("/api/pages/export")
+def page_export_ep(req: PageExportReq):
+    """Create a REAL page from an approved draft. Runs as the caller, in their active workspace
+    (the `auth.context` contextvar), exactly like the Pages section's own create.
+
+    ROLLS BACK ON A FAILED SEED. `create_page` performs no authorization at all while `save_blocks`
+    gates hard on `_can_see`/`locked`/`_can_edit` — two calls, two security postures — so the seed
+    can fail after the page exists and leave a permanently empty page the user never asked for.
+    Deleting it is strictly better than shipping that.
+    """
+    try:
+        draft = _page_draft(req)
+        blocks = draft["blocks"]
+        pg = pages_store.create_page(title=draft["title"], icon=draft["icon"],
+                                     parent_id=req.parent_id or None, visibility="private")
+        pid = pg.get("id")
+        res = pages_store.save_blocks(pid, blocks, rev=None)
+        if not (res or {}).get("ok"):
+            try:
+                pages_store.delete_page(pid)
+            except Exception:                                 # noqa: BLE001
+                pass
+            return {"ok": False, "error": (res or {}).get("error") or "could not write the page"}
+        pg["blocks"] = res.get("blocks") or blocks
+        pg["rev"] = res.get("rev")
+    except Exception as e:                                    # noqa: BLE001
+        print("page export failed:", e)
+        return _err(e)
+    activity.record("page.created", title="Created a page with AI",
+                    detail=pg.get("title") or "Untitled",
+                    target_type="page", target_id=pg.get("id"),
+                    target_label=pg.get("title") or "Untitled",
+                    meta={"blocks": len(blocks), "source": "ai_chat"})
+    return {"ok": True, "page": pg}
+
+
 @app.get("/api/pages/transcript-folder")
 def transcript_folder_ep():
     """Find (or create) the pinned per-workspace Transcript folder."""
@@ -14861,6 +15106,111 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
     return res
 
 
+def _file_actor():
+    """Who to attribute an initiative file to. MUST be called in the REQUEST context: `_me()` reads
+    the auth contextvar, and `_process_initiative_file` runs on a worker thread that inherits none."""
+    u = _me() or {}
+    if not u.get("id"):
+        return None
+    return {"id": u.get("id"), "name": u.get("name") or u.get("email") or "",
+            "email": u.get("email") or "", "avatar": u.get("avatar") or ""}
+
+
+# How many of a thread's files the picker may list, and how many the creation sweep may process.
+# The sweep is the smaller number on purpose: each file runs a full extract + two LLM classify
+# passes, and a chat thread can accumulate dozens of attachments that have nothing to do with the
+# investigation that finally produced an initiative.
+CHAT_THREAD_FILES_MAX = int(os.environ.get("CHAT_THREAD_FILES_MAX", "40"))
+CHAT_THREAD_FILES_SWEEP = int(os.environ.get("CHAT_THREAD_FILES_SWEEP", "8"))
+
+
+def _thread_chat_attachments(thread_id, limit=None):
+    """Every chat attachment uploaded in a thread, newest first.
+
+    A BOUNDED SCAN, deliberately: `storage_items` carries no index by project rule (§0h — a composite
+    index on a LIKE/IN shape once returned counts that were flat wrong), and `store.list_items`
+    filters on folder/source/kind only, so `content_ref` is not reachable through it. `content_ref`
+    is an EXACT equality on a short string, which is the cheap shape for a scan.
+
+    Only `source='chat'` rows, only in the caller's active workspace DB — so this can never surface
+    an initiative/report/page file, nor another workspace's.
+    """
+    tid = (thread_id or "").strip()
+    if not tid:
+        return []
+    cap = int(limit or CHAT_THREAD_FILES_MAX)
+    try:
+        rows = arcade_query(
+            "SELECT id, name, ext, mime, size_bytes, has_content, preview, created_at, meta "
+            "FROM storage_items WHERE source = 'chat' AND content_ref = :p_ref "
+            "AND (deleted IS NULL OR deleted = false) ORDER BY seq DESC LIMIT :p_lim",
+            {"p_ref": f"chat_thread:{tid}", "p_lim": cap},
+        ) or []
+    except Exception as e:                                    # noqa: BLE001
+        print("[chat] thread attachment scan failed:", e)
+        return []
+    out = []
+    for r in rows:
+        meta = r.get("meta")
+        if isinstance(meta, str):
+            try:
+                meta = json.loads(meta)
+            except Exception:                                 # noqa: BLE001
+                meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        # A chat TRANSCRIPT filed by the tag-to-initiative flow is also `source='chat'`, but it is
+        # not something the user uploaded — never offer it back to them as "your file".
+        if not (meta.get("kind") or r.get("ext")):
+            continue
+        out.append({
+            "id": r.get("id"), "name": r.get("name") or "Attachment", "ext": r.get("ext") or "",
+            "mime": r.get("mime") or "", "size_bytes": int(r.get("size_bytes") or 0),
+            "kind": meta.get("kind") or "", "engine": meta.get("engine") or "",
+            "chars": int(meta.get("chars") or 0), "created_at": r.get("created_at") or "",
+            "has_bytes": bool(r.get("has_content")),
+        })
+    return out
+
+
+def _sweep_thread_files_into_initiative(iid, thread_id, by=None, limit=None):
+    """Route the files a user attached in THIS chat thread into the initiative it just produced.
+
+    THE EXISTING BRIDGE RUNS THE WRONG WAY. `_chat_attachment_initiative_router` fires at UPLOAD
+    time and only when `initiatives.find_by_thread` already returns something — but in the flow that
+    matters the order is: attach the files → run the investigation → create the initiative. At
+    upload time there is no initiative, so the bridge is a no-op and the files never arrive. This is
+    the missing reverse sweep, and it runs once, at creation, when the id finally exists.
+
+    Reuses `_process_initiative_file` verbatim, so a swept file is classified by exactly the same
+    pipeline a manual Files-tab upload runs (`_correlate_signal_to_initiative` +
+    `_decide_classify_for_create` → statement / solution / yapping × related / unrelated). Calls it
+    DIRECTLY rather than looping the HTTP endpoint, which shares the 10-per-60s `extract` bucket and
+    would 429 on the 11th file.
+    """
+    files = _thread_chat_attachments(thread_id, limit=limit or CHAT_THREAD_FILES_SWEEP)
+    if not files:
+        return []
+    import storage as _storage
+    import base64 as _b64
+    done = []
+    for f in files:
+        if not f.get("has_bytes"):
+            continue        # nothing to re-extract from; the text alone is not this pipeline's input
+        try:
+            c = _storage.store.get_content(f["id"]) or {}
+            raw = _b64.b64decode(c.get("content_b64") or "")
+            if not raw:
+                continue
+            upd = _process_initiative_file(iid, f["name"], raw, None, by)
+            if upd.get("ok"):
+                done.append({"file_id": (upd.get("file") or {}).get("id"), "name": f["name"]})
+        except Exception as e:                                # noqa: BLE001 — one bad file must not
+            print("[initiative] sweep of", f.get("name"), "failed:", e)   # sink the others
+    if done:
+        print(f"[initiative] swept {len(done)} chat file(s) into {iid}")
+    return done
+
+
 async def _chat_attachment_initiative_router(request, thread_id, filename, data, extracted):
     """The chat-attachment → initiative bridge for `chat_artifacts`.
 
@@ -14876,13 +15226,9 @@ async def _chat_attachment_initiative_router(request, thread_id, filename, data,
     it = await run_in_threadpool(initiatives.find_by_thread, (thread_id or "").strip())
     if not (it and it.get("id")):
         return None
-    # Attribute the file to whoever attached it. `_me()` reads the auth contextvar, so it MUST be
-    # resolved here in the request context — `_process_initiative_file` runs on a worker thread and a
-    # fresh thread inherits no contextvars.
-    _cu = _me() or {}
-    _cby = ({"id": _cu.get("id"), "name": _cu.get("name") or _cu.get("email") or "",
-             "email": _cu.get("email") or "", "avatar": _cu.get("avatar") or ""}
-            if _cu.get("id") else None)
+    # Attribute the file to whoever attached it — resolved HERE, in the request context (see
+    # `_file_actor`), because the processor runs on a worker thread that inherits no contextvars.
+    _cby = _file_actor()
     upd = await run_in_threadpool(_process_initiative_file, it["id"], filename, data, extracted, _cby)
     if not upd.get("ok"):
         return None
@@ -20273,6 +20619,11 @@ class InvestigateReq(BaseModel):
     query: str
     context: str = ""
     thread_id: str | None = None
+    # Storage ids of chat attachments the user chose to include. Their extracted text is placed
+    # AHEAD of everything else in the run's context (see `_attached_docs_block`), so the
+    # investigator reads the user's own documents before it touches the graph — and it also
+    # changes the result-cache key, because a different document set is a different question.
+    attachment_ids: list[str] | None = None
     # Compatibility field for callers that previously passed the chat-router verdict.
     # This API is now unambiguously a full RJR run, so its value cannot weaken it.
     force_route: str | None = None
@@ -20397,6 +20748,16 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
         # non-deterministic agentic loop (which returns a different answer each time). A sync/brain run
         # flips the signature → a genuine fresh run; `force_fresh` (a "Re-investigate" click) skips it.
         _inv_kg_sig = _kg_signature()
+        # ATTACHED DOCUMENTS ARE PART OF THE QUESTION. Resolve them BEFORE the cache lookup and fold
+        # them into the signature: the KG signature is a function of the GRAPH, so without this,
+        # asking the same question again with a different document attached would replay the first
+        # run's answer — a confidently wrong result, produced by a cache that was right about the
+        # only input it knew to look at.
+        _inv_docs = _attached_docs(req.attachment_ids)
+        if _inv_docs:
+            _inv_kg_sig += "|docs:" + hashlib.sha1(
+                "\n".join(f"{d['id']}:{d['chars']}" for d in _inv_docs).encode("utf-8")
+            ).hexdigest()[:16]
         if req.ephemeral and not req.force_fresh:
             _hit = _lookup_inv_cache(query, _inv_kg_sig)
             if _hit:
@@ -20488,11 +20849,15 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
         except Exception as _e:
             print("frame extract failed:", _e)
         _frame_line = _frame_line + _numbers_line
-        if (req.context or "").strip() or _frame_line:
+        # The documents lead. `--context-file` is read into the user message ahead of the query, so
+        # putting them first is what makes "read my documents before you go into the graph" true.
+        _docs_block = _attached_docs_block(_inv_docs)
+        if (req.context or "").strip() or _frame_line or _docs_block:
             try:
                 fd, ctx_path = tempfile.mkstemp(prefix="atmos_ctx_", suffix=".txt")
                 with os.fdopen(fd, "w", encoding="utf-8") as cf:
-                    cf.write((req.context or "")[:int(os.environ.get("READ_CONTEXT_MAX_CHARS", "32000"))]
+                    cf.write(_docs_block
+                             + (req.context or "")[:int(os.environ.get("READ_CONTEXT_MAX_CHARS", "32000"))]
                              + _frame_line)
                 cmd += ["--context-file", ctx_path]
             except Exception as e:

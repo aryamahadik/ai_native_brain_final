@@ -274,6 +274,10 @@ def register(name, *, source="upload", source_id="", size_bytes=0, mime="", cont
             except Exception:
                 pass
         folder_id = _resolve_folder_path(target, source, folder_path)
+        # Decide ONCE what bytes we keep, so the stored blob and the `has_content` flag can never
+        # disagree (see the note on those two keys below).
+        _kept_b64 = (content_b64 if (isinstance(content_b64, str) and content_b64
+                                     and len(content_b64) <= int(_BLOB_CAP * 1.4)) else "")
         doc = {
             "id": iid,
             "name": (name or "Untitled")[:240],
@@ -296,8 +300,16 @@ def register(name, *, source="upload", source_id="", size_bytes=0, mime="", cont
             "updated_at": _now(),
             "meta": json.dumps(meta or {}),
             # the bytes (base64) ONLY for a direct upload under the cap → enables view + download.
-            "content_b64": (content_b64 if (isinstance(content_b64, str) and len(content_b64) <= int(_BLOB_CAP * 1.4)) else ""),
-            "has_content": bool(content_b64),
+            #
+            # `has_content` MUST be computed from what we actually STORED, not from the argument. It
+            # was `bool(content_b64)` — the pre-cap variable — so a file over the blob cap wrote an
+            # EMPTY blob while advertising `has_content: true`. Everything downstream believes that
+            # flag: `chat_attachment_get` copies it to `has_bytes`, the chat preview panel then emits
+            # an <img>/<iframe> for it, and `storage_download` (having no bytes) falls through to its
+            # "serve the text preview" branch — HTTP 200, `text/plain`, i.e. a BROKEN IMAGE rather
+            # than an honest "no preview kept for this file".
+            "content_b64": _kept_b64,
+            "has_content": bool(_kept_b64),
             # full extracted text of the CONTENT (pdf/docx/…) — what makes search find words
             # INSIDE a document, not just its filename. Capped by the extractor.
             "search_text": (search_text or "")[:60000],

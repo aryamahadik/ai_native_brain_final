@@ -22,6 +22,7 @@ import {
 import { ScrapeConfigCard } from "@/components/assistant-ui/scrape-config-card";
 import { DockedQuestions } from "@/components/aichat/DockedQuestions";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
+import { PageDraftCard, PageExportCard } from "@/components/assistant-ui/page-draft-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
@@ -128,14 +129,19 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // groupPartByType, which this app replaced with cotGroupBy.
     if (name === "web_scrape_config") return [];
     if (name === "investigation_scrape_config") return [];
+    // A drafted page carries the Preview + "Export to Pages" ACTIONS. Buried inside the
+    // collapsed "N tool calls" group they are invisible, and the export is the entire point.
+    if (name === "draft_page" || name === "export_page") return [];
     return ["group-chainOfThought", "group-tool"];
   }
   return [];
 };
 // Stable fingerprint so <GroupedParts> memoizes the group tree on [parts, key].
+// BUMP THIS whenever the routing above changes — the memo is keyed on [parts, key], so an
+// unchanged key serves the OLD group tree and a newly-ungrouped card silently stays buried.
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v4-inv-gate";
+] = "atmos-cot-groupby-v5-page-draft";
 
 /**
  * A collapsible tool-call group whose header keeps animating for as long as
@@ -343,6 +349,17 @@ const WebToolUIs: FC = () => {
   useAssistantToolUI({
     toolName: "investigation_scrape_config",
     render: InvestigationScrapeConfigCard,
+    display: "standalone",
+  });
+  // a page the AI has WRITTEN but not created — preview in the side panel, then Export to Pages
+  useAssistantToolUI({
+    toolName: "draft_page",
+    render: PageDraftCard,
+    display: "standalone",
+  });
+  useAssistantToolUI({
+    toolName: "export_page",
+    render: PageExportCard,
     display: "standalone",
   });
   return null;

@@ -15,7 +15,23 @@ import { create } from "zustand";
 // useAssistantToolUI and a non-React caller needs to be able to fire
 // `usePanel.getState().openScrape(...)` straight from an event handler.
 
-export type PanelKind = "scrape" | "sources" | "record" | "artifact";
+export type PanelKind = "scrape" | "sources" | "record" | "artifact" | "page";
+
+/** One block of a page the AI has DRAFTED but not created — the same shape `pages.store` holds,
+ *  because the draft is normalized through the real validator server-side before it ever reaches
+ *  the panel. So what renders here is exactly what "Export to Pages" will write. */
+export type DraftBlock = {
+  id: string;
+  type: string;
+  text?: string;
+  checked?: boolean;
+  collapsed?: boolean;
+  language?: string;
+  icon?: string;
+  depth?: number;
+  header?: string[];
+  rows?: string[][];
+};
 
 export type PanelSource = {
   url: string;
@@ -45,10 +61,18 @@ type PanelState = {
   /** name + mime carried from the chip, so the header is right before the fetch resolves */
   artifactName: string;
   artifactMime: string;
+  /** the drafted page showing, when the panel is kind="page" */
+  pageTitle: string;
+  pageIcon: string;
+  pageBlocks: DraftBlock[];
+  /** which tool call this draft belongs to — lets a later revision REPLACE the open preview
+   *  instead of stacking a second one the user has to close */
+  pageDraftId: string;
   openScrape: (query: string, scrapeId: string | null, seeds?: string[]) => void;
   openSources: (sources: PanelSource[], activeUrl?: string | null) => void;
   openRecord: (nodeId: string, label?: string) => void;
   openArtifact: (id: string, name?: string, mime?: string) => void;
+  openPageDraft: (d: { id: string; title: string; icon?: string; blocks: DraftBlock[] }) => void;
   close: () => void;
 };
 
@@ -65,6 +89,10 @@ export const usePanel = create<PanelState>((set) => ({
   artifactId: null,
   artifactName: "",
   artifactMime: "",
+  pageTitle: "",
+  pageIcon: "",
+  pageBlocks: [],
+  pageDraftId: "",
   openScrape: (query, scrapeId, seeds = []) =>
     set({ open: true, kind: "scrape", query, scrapeId, seeds }),
   openSources: (sources, activeUrl = null) =>
@@ -73,6 +101,9 @@ export const usePanel = create<PanelState>((set) => ({
     set({ open: true, kind: "record", recordId: nodeId, recordLabel: label }),
   openArtifact: (id, name = "", mime = "") =>
     set({ open: true, kind: "artifact", artifactId: id, artifactName: name, artifactMime: mime }),
+  openPageDraft: (d) =>
+    set({ open: true, kind: "page", pageDraftId: d.id, pageTitle: d.title,
+          pageIcon: d.icon || "", pageBlocks: d.blocks || [] }),
   // Only `open` flips. The payload is kept so the exit animation still has something to
   // render — the panel unmounts on the EXIT_MS timer, not the instant open goes false.
   close: () => set({ open: false }),

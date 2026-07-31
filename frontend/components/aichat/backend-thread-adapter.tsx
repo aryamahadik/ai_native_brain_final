@@ -30,6 +30,33 @@ import { createAssistantStream } from "assistant-stream";
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 const ENVELOPE_KEY = "__aui";
 
+/* Every stored-artifact id referenced anywhere in an encoded message.
+   Deliberately a scan of the SERIALISED entry rather than a walk of `content.attachments[].content`:
+   the encoded shape is the history format's business and has already changed once (attachments live
+   beside `content`, not inside it, and `convertParts` drops `file` parts from the visible content),
+   so a structural walk silently returns [] the next time it moves. The URL is the one thing that
+   cannot change without breaking the previews themselves. Deduped, and capped so a pathological
+   message can never turn one persist into an unbounded write. */
+const ARTIFACT_URL_RE = /\/api\/storage\/item\/([^/"'\\?#]+)\//g;
+function artifactIdsIn(content: unknown, cap = 24): string[] {
+  let s = "";
+  try {
+    s = JSON.stringify(content ?? "");
+  } catch {
+    return [];
+  }
+  const out = new Set<string>();
+  for (const m of s.matchAll(ARTIFACT_URL_RE)) {
+    try {
+      out.add(decodeURIComponent(m[1]!));
+    } catch {
+      out.add(m[1]!);
+    }
+    if (out.size >= cap) break;
+  }
+  return [...out];
+}
+
 type BackendThreadRow = {
   id: string;
   title?: string | null;
@@ -256,6 +283,15 @@ export function useBackendHistoryAdapter(): ThreadHistoryAdapter {
                   role: message.role === "user" ? "user" : "assistant",
                   text: textOf(message.parts),
                   render: { [ENVELOPE_KEY]: fmt.format, entry },
+                  // THE ATTACHMENT BIND. A file is uploaded the moment it is PICKED, which is
+                  // routinely before the thread exists — so the upload could only stamp `""` (see
+                  // demo-runtime-provider). This is the first moment a real thread id is
+                  // guaranteed (`initialize()` mints it), and `entry.content` is the exact payload
+                  // being persisted, so the ids taken from it are precisely this message's files.
+                  // The server re-stamps them; without it a thread's own attachments are
+                  // unfindable by thread, which is what the "attach earlier files" picker and the
+                  // initiative routing both scope on.
+                  attachment_ids: artifactIdsIn(entry.content),
                 }),
               },
             );

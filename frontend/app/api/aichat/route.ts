@@ -421,19 +421,39 @@ function conversationContext(messages: unknown[], cap = 6000): string {
 // `:command[label]{name=id}` — the blue chip the slash commands insert (assistant-ui
 // directive syntax). investigation + ai-webscraping are LANES; web-search forces the
 // web_search tool inside the normal loop; everything else falls through untouched.
+/* Files the gate card asked to include, encoded as a SECOND directive on the dispatched turn:
+   `:command[Investigation]{name=investigation-run} :files[fil_a,fil_b] why are checkouts dropping`
+
+   A separate directive rather than more `{name=…}` payload, because `parseCommand` lower-cases and
+   slugifies that capture to resolve the mode — a storage id smuggled through it would be mangled
+   and would break mode matching. The turn is dispatched `hidden`, so this is never shown. */
+const FILES_DIRECTIVE = /^:files\[([^\]\n]{0,600})\]\s*/u;
+
 function parseCommand(
   text: string,
-): { mode: "investigation" | "investigation-run" | "webscrape" | "websearch"; query: string; externalData?: boolean } | null {
+): {
+  mode: "investigation" | "investigation-run" | "webscrape" | "websearch";
+  query: string;
+  externalData?: boolean;
+  attachmentIds?: string[];
+} | null {
   const m = text.match(/^:command\[([^\]\n]{1,120})\](?:\{name=([^}\n]{1,120})\})?\s*/u);
   if (!m) return null;
   const id = (m[2] || m[1] || "").toLowerCase().replace(/\s+/g, "-");
-  const query = text.slice(m[0].length).trim();
+  let query = text.slice(m[0].length).trim();
+  let attachmentIds: string[] | undefined;
+  const f = query.match(FILES_DIRECTIVE);
+  if (f) {
+    query = query.slice(f[0].length).trim();
+    const ids = (f[1] || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 12);
+    if (ids.length) attachmentIds = ids;
+  }
   // `investigation` = the pre-run GATE (ask about external web data first); `investigation-run`
   // = run the investigation directly (dispatched BY the gate card after the user answers, so it
   // must NOT re-show the gate). `-run-ext` = run WITH external web data (scrape already ingested).
   if (id === "investigation") return { mode: "investigation", query };
-  if (id === "investigation-run") return { mode: "investigation-run", query, externalData: false };
-  if (id === "investigation-run-ext") return { mode: "investigation-run", query, externalData: true };
+  if (id === "investigation-run") return { mode: "investigation-run", query, externalData: false, attachmentIds };
+  if (id === "investigation-run-ext") return { mode: "investigation-run", query, externalData: true, attachmentIds };
   if (id === "ai-webscraping") return { mode: "webscrape", query };
   if (id === "search" || id === "web-search") return { mode: "websearch", query };
   return null;
@@ -751,6 +771,84 @@ function makeTools(cookie: string, sink: SourceHit[]) {
         };
       },
     }),
+
+    /* ── PAGE AUTHORING ──────────────────────────────────────────────────────
+       Two tools, and the split is the safety property: `draft_page` WRITES NOTHING. It converts
+       the model's markdown into real page blocks and hands them back for preview, so a draft can
+       be revised any number of times at zero cost and with nothing to clean up. Only
+       `export_page` creates anything.
+
+       WHY MARKDOWN AND NOT BLOCKS. `pages/store.py::_clean_block` coerces an unknown `type` to
+       "paragraph" and then keeps only `text` — so one misspelled type ("heading1", "todo") ships
+       a page of empty paragraphs with NO error anywhere. Markdown has no type string to
+       misspell: the type is derived from syntax by `pages/authoring.py`. Same reason
+       `pages/ai_table.py` makes the model speak column NAMES while code mints the ids. */
+    draft_page: tool({
+      description:
+        "Write a page and show the user a PREVIEW of it — creates nothing. Use whenever the user " +
+        "asks you to write, draft, put together or 'make a page' for something (a PRD, a plan, " +
+        "notes, a summary, a spec, a checklist). Also use it AGAIN, with the full revised " +
+        "markdown, whenever they ask for a change ('drop that section', 'reword the intro', " +
+        "'add a risks table') — always re-send the WHOLE page, not just the changed part. " +
+        "After calling it, say briefly what you drafted and that they can export it; do NOT " +
+        "paste the page content into the chat, the preview already shows it.",
+      inputSchema: z.object({
+        title: z.string().describe("the page title"),
+        icon: z.string().optional().describe("a single emoji for the page, e.g. 📋"),
+        markdown: z
+          .string()
+          .describe(
+            "the FULL page as markdown. # ## ### headings; - bullets (indent 2 spaces to nest); " +
+              "1. numbered; - [ ] / - [x] tasks; > quote; > [!NOTE] callout (also TIP, WARNING, " +
+              "IMPORTANT, SUCCESS, QUESTION); > [!TOGGLE] collapsible; ``` fenced code; --- divider; " +
+              "| a | b | tables with a |---|---| separator row. Inline **bold**, *italic*, `code`, " +
+              "[label](url). Do NOT invent images, file links, embedded databases, spreadsheets or " +
+              "links to other pages — anything pointing outside the page cannot be created this way.",
+          ),
+      }),
+      execute: async (input) => {
+        const d = await backendJson(cookie, "/api/pages/draft", {
+          method: "POST",
+          body: { title: input.title, icon: input.icon || "", markdown: input.markdown },
+        });
+        // The markdown rides back out on the tool RESULT so `export_page` never has to trust the
+        // model to reproduce it verbatim, and so a reloaded card can still re-open its preview.
+        return {
+          ok: !!d.ok,
+          title: d.title,
+          icon: d.icon,
+          blocks: d.blocks,
+          stats: d.stats,
+          markdown: input.markdown,
+          ...(d.error ? { error: d.error } : {}),
+        };
+      },
+    }),
+
+    export_page: tool({
+      description:
+        "Create the drafted page for real, in the user's Pages section. Call this ONLY after the " +
+        "user explicitly asks for it ('export it', 'create the page', 'save it'). Pass the SAME " +
+        "title/icon/markdown that draft_page was last called with, so what is created is exactly " +
+        "what they previewed. If they have not seen a preview yet, call draft_page first.",
+      inputSchema: z.object({
+        title: z.string(),
+        icon: z.string().optional(),
+        markdown: z.string().describe("the same markdown the approved draft was built from"),
+      }),
+      execute: async (input) => {
+        const d = await backendJson(cookie, "/api/pages/export", {
+          method: "POST",
+          body: { title: input.title, icon: input.icon || "", markdown: input.markdown },
+        });
+        const pg = (d.page ?? {}) as Record<string, unknown>;
+        return {
+          ok: !!d.ok,
+          ...(d.ok ? { page: { id: pg.id, title: pg.title, icon: pg.icon } } : {}),
+          ...(d.error ? { error: d.error } : {}),
+        };
+      },
+    }),
   };
 }
 
@@ -1032,6 +1130,8 @@ const ROUTER_GUIDE = [
   "· NO NARRATION BETWEEN TOOLS: never write message text like 'Let me search…', 'Now let me read…', 'I'll check a source' between or before tool calls — that fragments the activity timeline. Call the tools silently (your private reasoning is fine), and put ALL prose into the SINGLE final answer at the very end.",
   "· The ONLY web exception is the USER'S OWN identity/account and their private workspace data: never web-search to answer \"who am I\", their role/employer, or anything that lives in their connected tools (a page someone published about themselves is not verification — use the account details and the data tools). This does NOT extend to anyone else: a question about ANY other named person, company or entity is an ordinary external question → web_search it. And if the user says don't search the web, honor that and answer from your own knowledge.",
   "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
+  "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. Call export_page ONLY when they explicitly ask for it ('export', 'create it', 'save it'), passing the same title/icon/markdown as the draft they approved.",
+  "· WHAT A PAGE CAN CONTAIN: headings, paragraphs, bullets (nestable), numbered lists, task checkboxes, quotes, callouts, collapsible toggles, code blocks, dividers and tables — expressed as markdown (see the draft_page schema). You CANNOT create images, file attachments, links to other pages, embedded databases, spreadsheets or slide decks: those all point at something that must already exist, and inventing one produces a broken block. If the user asks for one, say plainly which part you can't build and offer the closest thing you can (e.g. a table instead of a spreadsheet).",
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
   "GROUNDING: any number or record about the workspace MUST come from a tool result this turn, and any current/external claim from a web result. If a tool returns nothing, say so — never invent data.",
   "ATTACHED FILES: a `<attachment name=… type=… chars=… extracted_by=…>` block inside a user message IS a file they uploaded — that text is the file's actual contents, already extracted server-side. Treat it as the document itself: read it, quote it, and refer to it by its filename. NEVER tell the user you cannot see or open attachments, and never ask them to re-upload or to paste the contents — you are being given those contents as text.",
@@ -1079,6 +1179,7 @@ function investigationResponse(
   cookie: string,
   externalData = false,
   signal?: AbortSignal,
+  attachmentIds?: string[],
 ) {
   const TOOL = "investigation_step";
   const stream = createUIMessageStream({
@@ -1324,6 +1425,9 @@ function investigationResponse(
             ephemeral: true,
             external_data: externalData,
             context: conversationContext(messages),
+            // The files the user chose on the gate card. Their extracted text is placed AHEAD of
+            // this context server-side, so the investigator reads the documents before the graph.
+            ...(attachmentIds?.length ? { attachment_ids: attachmentIds } : {}),
           }),
           cache: "no-store",
           // tie this backend request to the INCOMING request's abort — the composer's Cancel
@@ -1682,7 +1786,9 @@ export async function POST(req: Request) {
   if (cmd?.mode === "investigation-run") {
     // dispatched by the gate card — run the investigation directly (no gate), optionally WITH the
     // scraped external web data already ingested into the KG.
-    return investigationResponse(messages, cmd.query, cookie, !!cmd.externalData, req.signal);
+    return investigationResponse(
+      messages, cmd.query, cookie, !!cmd.externalData, req.signal, cmd.attachmentIds,
+    );
   }
   if (cmd?.mode === "webscrape") {
     if (!cmd.query) {

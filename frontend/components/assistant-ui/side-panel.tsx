@@ -36,7 +36,19 @@ import { useResizable, ResizeHandle, RAIL_WIDTH_PREFIX } from "@/lib/useResizabl
 import { getGraphNode } from "@/lib/graphApi";
 import { cleanLabel, detailKind } from "@/lib/kgNode";
 import NodeDetailBody from "@/components/data/NodeDetailBody";
-import { artifactUrls, getChatAttachment } from "@/lib/chatFiles";
+import {
+  artifactUrls,
+  getChatAttachment,
+  inlineRenderMode,
+  delimiterFor,
+  isMarkdownExt,
+} from "@/lib/chatFiles";
+import {
+  BlocksPreview,
+  CodePreview,
+  StaticMarkdown,
+  TablePreview,
+} from "@/components/aichat/doc-preview";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -385,6 +397,9 @@ type ArtifactRec = {
   ok?: boolean;
   name?: string;
   mime?: string;
+  /** the extension the SERVER resolved (chat_artifacts `_record`) — trusted over re-splitting
+      the display name, which can be truncated or carry a dot in a folder-ish label */
+  ext?: string;
   kind?: string;
   size_bytes?: number;
   text?: string;
@@ -475,6 +490,56 @@ function ArtifactBody() {
   const name = rec?.name || artifactName || "Attachment";
   const mime = rec?.mime || artifactMime || "";
   const text = rec?.text || "";
+
+  /* ── the DOCUMENT BODY for everything that isn't image/pdf/office/media ──────────────────────
+     Two sources, and the difference matters. The raw bytes are the FILE; `rec.text` is what the
+     extractor produced and is hard-capped at 60,000 chars by `storage.register`. So when the
+     server is willing to serve the bytes as text we fetch them (the whole file, correctly), and
+     otherwise we fall back to the extracted text — which is still the right preview for e.g. an
+     .svg (its source) and costs no extra request. */
+  const ext = useMemo(() => {
+    const n = (rec?.ext || "").toLowerCase();
+    if (n) return n;
+    const b = name.toLowerCase();
+    return b.includes(".") && !b.endsWith(".") ? b.split(".").pop()! : "";
+  }, [rec?.ext, name]);
+  const delim = delimiterFor(ext);
+  const inline = useMemo(() => inlineRenderMode(name, mime), [name, mime]);
+  const [body, setBody] = useState<string | null>(null);
+  const [bodyState, setBodyState] = useState<"idle" | "loading" | "done">("idle");
+
+  const needsBody = !!urls && rec?.has_bytes !== false && !!rec
+    && !["image", "pdf", "office", "video", "audio"].includes(kind);
+
+  useEffect(() => {
+    setBody(null);
+    setBodyState("idle");
+    if (!needsBody || !urls) return undefined;
+    if (inline !== "text") {
+      // The server would send this as a download; don't ask for it. The extracted text is the
+      // best available rendering.
+      if (text) setBody(text);
+      return undefined;
+    }
+    let alive = true;
+    setBodyState("loading");
+    fetch(urls.raw)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((t) => {
+        if (!alive) return;
+        setBody(t);
+        setBodyState("done");
+      })
+      .catch(() => {
+        if (!alive) return;
+        // Network/authz failure on the bytes — the extracted text still renders the file.
+        setBody(text || null);
+        setBodyState("done");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [needsBody, urls, inline, text]);
   const sub = [
     prettyBytes(rec?.size_bytes),
     rec?.chars ? `${rec.chars.toLocaleString()} chars read` : "",
@@ -489,7 +554,25 @@ function ArtifactBody() {
     // disabled). Say which, rather than showing a broken frame.
     doc = null;
   } else if (kind === "image") {
-    doc = <img className="aui-art-img" src={urls.raw} alt={name} />;
+    // `inline === 'self'` means the SERVER will hand these bytes back as their own image type.
+    // When it won't — .heic/.heif/.avif/.tif, which no target browser decodes and which
+    // `_IMG_EXT_MIME` therefore omits on purpose — pointing an <img> at the raw URL yields the
+    // classic broken-image icon on a perfectly good file. The server already rasters those to a
+    // real jpeg/png at /thumbnail; use it. `onError` covers the rest: any other reason the raw
+    // bytes fail to decode falls back to the same raster instead of a broken tile.
+    doc = (
+      <img
+        className="aui-art-img"
+        src={inline === "self" ? urls.raw : urls.thumb}
+        alt={name}
+        onError={(e) => {
+          const el = e.currentTarget;
+          if (el.dataset.fellBack === "1") return;
+          el.dataset.fellBack = "1";
+          el.src = urls.thumb;
+        }}
+      />
+    );
   } else if (kind === "pdf") {
     doc = <iframe className="aui-art-frame" src={urls.raw} title={name} />;
   } else if (kind === "office") {
@@ -509,6 +592,37 @@ function ArtifactBody() {
     doc = <video className="aui-art-frame" src={urls.raw} controls />;
   } else if (kind === "audio") {
     doc = <audio className="aui-art-audio" src={urls.raw} controls />;
+  } else if (body !== null) {
+    // EVERY remaining file — `text` is the extractor's universal fallback kind, so this arm is
+    // .txt/.md/.csv/.tsv/.json/.xml/.log, all source code, .svg, and anything unrecognised. It used
+    // to fall off the end of this chain with no document element at all.
+    doc =
+      delim ? (
+        <TablePreview text={body} delim={delim} />
+      ) : isMarkdownExt(ext) ? (
+        <div className="aui-art-doc">
+          <StaticMarkdown text={body} />
+        </div>
+      ) : (
+        <CodePreview text={body} />
+      );
+  } else if (bodyState === "loading") {
+    doc = (
+      <div className="aui-panel-empty aui-art-msg">
+        <Loader2Icon className="size-3.5 animate-spin" /> Loading preview…
+      </div>
+    );
+  } else {
+    // Honest, and specific about WHY. `.svg`/`.html` are attachment-only by design (SEC-019:
+    // either can carry script that would run in our origin), and an archive or unknown binary has
+    // nothing to render. The extracted text below is still the real answer for those.
+    doc = (
+      <div className="aui-panel-empty aui-art-msg">
+        {["svg", "html", "htm", "xhtml"].includes(ext)
+          ? "This file type isn’t rendered for safety — its text is below."
+          : "No visual preview for this file type — its text is below."}
+      </div>
+    );
   }
 
   return (
@@ -646,11 +760,52 @@ function RecordBody() {
 
 /* One entry per PanelKind. Typed as Record<PanelKind, …> so adding a kind to the union without
    adding its body is a COMPILE error instead of a blank panel. */
+/* THE DRAFTED PAGE. Read-only by construction: `pageBlocks` is plain data the store already holds,
+   and `BlocksPreview` is a pure renderer — no editor, no refs, no fetch, and critically no path
+   that can mint a `page_sheets` row the way a live `SheetBlock` does. "Export to Pages" lives on
+   the CARD in the transcript, not here: the export is a commit, and a commit belongs next to the
+   conversation that produced it, where its result is visible in the message history. */
+function PageDraftBody() {
+  const { pageTitle, pageIcon, pageBlocks } = usePanel();
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title" title={pageTitle}>
+            {pageTitle || "Untitled page"}
+          </div>
+          <div className="aui-panel-sub">
+            <span className="truncate">
+              Draft preview · {pageBlocks.length} block{pageBlocks.length === 1 ? "" : "s"} · not created yet
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <div className="aui-side-panel-body">
+        {pageBlocks.length ? (
+          <BlocksPreview blocks={pageBlocks} title={pageTitle} icon={pageIcon} />
+        ) : (
+          <div className="aui-panel-empty">This draft has no content yet.</div>
+        )}
+      </div>
+    </>
+  );
+}
+
 const PANEL_BODIES: Record<PanelKind, () => React.ReactNode> = {
   scrape: () => <ScrapeBody />,
   sources: () => <SourcesBody />,
   record: () => <RecordBody />,
   artifact: () => <ArtifactBody />,
+  page: () => <PageDraftBody />,
 };
 
 export function SidePanel() {
@@ -704,10 +859,14 @@ export function SidePanel() {
      AN ARTIFACT GETS ITS OWN WIDTH. A source list reads fine at 340px; a PDF page or a
      spreadsheet does not — so the artifact kind persists under a different key with a wider
      default and ceiling, and the two never overwrite each other. */
-  const isArtifact = kind === "artifact";
-  const railCfg = isArtifact
-    ? { storageKey: "chat-side-panel-artifact", defaultWidth: 520, min: 320, max: 900 }
-    : { storageKey: "chat-side-panel", defaultWidth: 340, min: 280, max: 640 };
+  // A DRAFTED PAGE is a document too — it wants the document width, not the source-list width, and
+  // its own key so resizing a page preview does not resize the file previews (and vice versa).
+  const railCfg =
+    kind === "artifact"
+      ? { storageKey: "chat-side-panel-artifact", defaultWidth: 520, min: 320, max: 900 }
+      : kind === "page"
+        ? { storageKey: "chat-side-panel-page", defaultWidth: 560, min: 340, max: 900 }
+        : { storageKey: "chat-side-panel", defaultWidth: 340, min: 280, max: 640 };
   const rail = useResizable({
     ...railCfg, side: "right", label: "Resize the detail panel",
   });
