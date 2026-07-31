@@ -21,6 +21,18 @@ import re
 from collections import Counter
 
 MAX_TOKENS = int(os.environ.get("RAG_ANSWER_MAX_TOKENS", "900"))
+
+# A TOKEN BUDGET THAT DOES NOT ACCOUNT FOR THINKING IS A SILENT EMPTY ANSWER.
+# On Fireworks/DeepSeek `max_tokens` bounds the WHOLE completion, reasoning included (§0bc: a
+# 400-token budget let the model spend all 400 thinking and emit no JSON at all, and the failure
+# was invisible because nothing raised). 900 is ample with effort=none and nowhere near enough
+# with effort=max. The floor scales with the effort actually requested, so turning thinking up
+# cannot silently turn answers off.
+_EFFORT_FLOOR = {"none": 0, "low": 1500, "medium": 3000, "high": 5000, "xhigh": 7000, "max": 9000}
+
+
+def _budget(base, effort):
+    return max(int(base), _EFFORT_FLOOR.get(str(effort or "none").lower(), 0))
 TIMEOUT = float(os.environ.get("RAG_ANSWER_TIMEOUT", "90"))
 VOTES = int(os.environ.get("RAG_MCQ_VOTES", "3"))
 
@@ -249,7 +261,8 @@ def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=N
     raw = llm_core.call_llm_with_fallback(
         [{"role": "system", "content": sys},
          {"role": "user", "content": f"{evidence}\n\nQUESTION: {question}\n\nANSWER:"}],
-        max_tokens=int(max_tokens or (MAX_TOKENS + 500 if working else MAX_TOKENS)), timeout=TIMEOUT,
+        max_tokens=_budget(max_tokens or (MAX_TOKENS + 500 if working else MAX_TOKENS), _EFFORT),
+        timeout=TIMEOUT,
         temperature=0.0, seed=seed, reasoning_effort=_EFFORT, chain=_CHAIN) or ""
     return _strip_notes(raw) if working else raw
 
@@ -302,7 +315,7 @@ def answer_mcq(question, options, evidence, *, votes=None, seed=7, max_tokens=No
         try:
             r = llm_core.call_llm_with_fallback(
                 [{"role": "system", "content": _MCQ}, {"role": "user", "content": user}],
-                max_tokens=int(max_tokens or MAX_TOKENS), timeout=TIMEOUT,
+                max_tokens=_budget(max_tokens or MAX_TOKENS, _EFFORT), timeout=TIMEOUT,
                 temperature=0.0 if i == 0 else 0.35, seed=seed + i * 101,
                 reasoning_effort=_EFFORT, chain=_CHAIN) or ""
         except Exception:
