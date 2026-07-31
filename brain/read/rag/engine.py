@@ -32,13 +32,13 @@ from . import answer as _answer
 from . import frame as _frame
 from . import retrieve as _retrieve
 
-K_POINT = int(os.environ.get("RAG_K_POINT", "30"))
-K_SUMMARIZE = int(os.environ.get("RAG_K_SUMMARIZE", "44"))
-K_MULTIHOP = int(os.environ.get("RAG_K_MULTIHOP", "18"))
+K_POINT = int(os.environ.get("RAG_K_POINT", "320"))
+K_SUMMARIZE = int(os.environ.get("RAG_K_SUMMARIZE", "800"))
+K_MULTIHOP = int(os.environ.get("RAG_K_MULTIHOP", "260"))
 WINDOW_BEFORE = int(os.environ.get("RAG_WINDOW_BEFORE", "1"))
 WINDOW_AFTER = int(os.environ.get("RAG_WINDOW_AFTER", "1"))
 # Cap on the classifier-independent anchor union; above this the anchors are not a subject.
-SAFETY_SWEEP_MAX = int(os.environ.get("RAG_SAFETY_SWEEP_MAX", "400"))
+SAFETY_SWEEP_MAX = int(os.environ.get("RAG_SAFETY_SWEEP_MAX", "2200"))
 # LongBench v2 Fig 4: ~32k retrieved tokens beats a 128k full context by +4.1 points, and we
 # were sitting at ~9k — on the steep part of that curve, paying for the wrong thing.
 K_MCQ = int(os.environ.get("RAG_K_MCQ", "64"))
@@ -83,8 +83,13 @@ def retrieve(corpus, question, plan=None, *, k=None, options=None):
         report.update(rep)
         report["strategy"] = "sweep"
     elif intent == "summarize":
-        ords = _retrieve.cover(corpus, question, k=int(k or K_SUMMARIZE))
-        report["strategy"] = "cover"
+        # Coverage AND the ranked pool. `cover` alone is diverse but narrow, and a summarization
+        # gold set averages 26 ids spread across the whole conversation — measured at 43.4% recall
+        # on MMR alone, and MMR maximises spread, not completeness. Unioning the wide ranked pool
+        # is what turns a representative sample into something approaching the actual span.
+        ords = sorted(set(_retrieve.cover(corpus, question, k=int(k or K_SUMMARIZE)))
+                      | set(_retrieve.rank(corpus, [question, *subs], k=int(k or K_SUMMARIZE))))
+        report["strategy"] = "cover+rank"
     elif intent == "multihop":
         ords = _retrieve.multihop(corpus, question, subs, k=int(k or K_MULTIHOP), anchors=anchors)
         report["strategy"] = "multihop"

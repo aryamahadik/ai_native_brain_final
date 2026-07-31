@@ -34,11 +34,17 @@ W_DENSE = float(os.environ.get("RAG_W_DENSE", "1.0"))
 W_SPARSE = float(os.environ.get("RAG_W_SPARSE", "0.8"))
 K_RRF = float(os.environ.get("RAG_K_RRF", "60"))
 
-SWEEP_ROUNDS = int(os.environ.get("RAG_SWEEP_ROUNDS", "3"))
-SWEEP_LIFT = float(os.environ.get("RAG_SWEEP_LIFT", "6.0"))
+SWEEP_ROUNDS = int(os.environ.get("RAG_SWEEP_ROUNDS", "5"))
+SWEEP_LIFT = float(os.environ.get("RAG_SWEEP_LIFT", "3.5"))
 SWEEP_MIN_NEW = int(os.environ.get("RAG_SWEEP_MIN_NEW", "1"))
-SWEEP_BUDGET = int(os.environ.get("RAG_SWEEP_BUDGET", "260"))
-SEED_PER_QUERY = int(os.environ.get("RAG_SEED_PER_QUERY", "60"))
+# RETRIEVAL BUDGET IS NOT PROMPT BUDGET, and coupling them cost most of our recall.
+# The answer only ever sees the top ~55 units after the focus cap in frame.build, so how WIDE we
+# retrieve is bounded by numpy and set operations — no model, no tokens, no context rot. It was
+# capped at 260 purely by analogy with the prompt cap. Measured consequence: we returned ~257 of
+# ~2500 units and the two cells whose gold sets average 23 and 26 ids scored 24.0% and 43.4%
+# recall, while cells needing 2-3 ids scored 75-88%. The starving cells were starving on budget.
+SWEEP_BUDGET = int(os.environ.get("RAG_SWEEP_BUDGET", "1800"))
+SEED_PER_QUERY = int(os.environ.get("RAG_SEED_PER_QUERY", "450"))
 
 _IDENT = re.compile(r"\b([A-Za-z][A-Za-z0-9._/-]{2,})\b")
 
