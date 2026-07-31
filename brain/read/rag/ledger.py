@@ -136,6 +136,52 @@ def normalize_value(value):
     return "text", " ".join(v.casefold().split()), v
 
 
+# NOT EVERY ATTRIBUTE SUPERSEDES, and treating them alike is a correctness bug rather than a
+# tuning choice. A slot holds one of three kinds of thing:
+#
+#   FUNCTIONAL  single-valued. A new value REPLACES the old one — a schedule, a version, a
+#               duration, an employer, a budget. This is the only kind supersession applies to.
+#   SET         multi-valued. Values ACCUMULATE. "I like cricket" then "I like chess" is two
+#               preferences, not a correction; closing the first would delete a true fact and is
+#               exactly how a memory system starts forgetting things the user still means.
+#   EVENT       occurrences. Every one is real and they never replace each other — this is the
+#               substrate that answers "list every time X happened, in order", so superseding
+#               here would destroy the one cell a ledger is supposed to make easy.
+#
+# Inferred from the attribute string rather than trusted from the extractor: the classification
+# is nearly mechanical, and a deterministic rule cannot drift between windows the way a per-call
+# LLM judgement does. The extractor's own guess is accepted only when the string is unfamiliar.
+_SET_WORDS = re.compile(
+    r"\b(prefer|preference|like|likes|dislike|favou?rite|interest|hobby|hobbies|allerg|avoid|"
+    r"own|owns|use|uses|skill|speaks|language|member|follow|reads|watch|enjoy|want|goal|"
+    r"ingredient|topic|tool|equipment|recipe|dish|cuisine)\w*", re.I)
+_EVENT_WORDS = re.compile(
+    r"\b(attend|visit|went|bought|purchase|shipped|deploy|met|meeting|ran|cook|made|ordered|"
+    r"travel|trip|event|session|occurr|happened|call|class|party|potluck|brunch|dinner|lunch)\w*",
+    re.I)
+_FUNCTIONAL_WORDS = re.compile(
+    r"\b(date|time|duration|schedule|deadline|budget|cost|price|salary|version|status|state|"
+    r"address|location|city|employer|company|job|title|role|team|manager|phone|email|name|"
+    r"target|quota|limit|rate|count|total|current|plan|tier)\w*", re.I)
+
+
+def predicate_kind(attribute, hint=""):
+    """-> 'functional' | 'set' | 'event'. Only 'functional' supersedes."""
+    h = str(hint or "").strip().lower()
+    a = str(attribute or "")
+    # A functional word wins over a set/event word: "favourite restaurant ADDRESS" is a value
+    # that can change, even though "favourite" is set-language.
+    if _FUNCTIONAL_WORDS.search(a):
+        return "functional"
+    if _SET_WORDS.search(a):
+        return "set"
+    if _EVENT_WORDS.search(a):
+        return "event"
+    if h in ("functional", "set", "event"):
+        return h
+    return "functional"
+
+
 def slot_key(subject, attribute):
     """What makes two facts 'about the same thing'. Deliberately coarse.
 
@@ -154,14 +200,15 @@ def slot_key(subject, attribute):
 class Fact:
     __slots__ = ("fid", "subject", "attribute", "value", "kind", "cmp", "display",
                  "polarity", "ordinal", "session", "when", "when_day", "valid_to",
-                 "superseded_by", "conflicts", "text")
+                 "superseded_by", "conflicts", "text", "pkind")
 
     def __init__(self, subject, attribute, value, ordinal, session=None, polarity="asserted",
-                 when=None, text=""):
+                 when=None, text="", pkind=""):
         self.subject = str(subject or "user")
         self.attribute = str(attribute or "")
         self.value = str(value or "")
         self.kind, self.cmp, self.display = normalize_value(self.value)
+        self.pkind = predicate_kind(self.attribute, pkind)
         self.polarity = "negated" if str(polarity).startswith("neg") else "asserted"
         self.ordinal = int(ordinal)
         self.session = session
@@ -187,6 +234,9 @@ class Fact:
         if self.when:
             bits.append(f"date {self.when}")
         tail = ""
+        if self.pkind in ("set", "event"):
+            tail = f"  [{self.pkind.upper()} — accumulates, does not replace]"
+            return f"#{self.ordinal} {' · '.join(bits)}{tail}"
         if self.valid_to is not None:
             tail = f"  [SUPERSEDED at #{self.valid_to}]"
         elif self.polarity == "asserted":
@@ -198,14 +248,14 @@ class Fact:
                 "value": self.value, "kind": self.kind, "polarity": self.polarity,
                 "ordinal": self.ordinal, "session": self.session, "when": self.when,
                 "valid_to": self.valid_to, "superseded_by": self.superseded_by,
-                "conflicts": self.conflicts}
+                "conflicts": self.conflicts, "pkind": self.pkind}
 
 
 _EXTRACT_SYS = """You read a slice of a conversation and record the FACTS it states, so they can
 be looked up later without re-reading the conversation.
 
 Output JSON only: {"facts": [{"turn": <int>, "subject": "...", "attribute": "...",
-"value": "...", "polarity": "asserted"|"negated", "when": "..."}]}
+"value": "...", "polarity": "asserted"|"negated", "when": "...", "kind": "functional"|"set"|"event"}]}
 
   turn       the #N of the turn the fact comes from. Required and must be one shown.
   subject    who or what it is about. Use "user" for the person speaking, else name the thing.
@@ -216,6 +266,10 @@ Output JSON only: {"facts": [{"turn": <int>, "subject": "...", "attribute": "...
   value      the value as stated: a date, a duration, an amount, a name, a status.
   polarity   "negated" when the turn says it is NOT so ("I've never cooked for my family").
   when       any date the fact refers to, if one is stated. Otherwise "".
+  kind       "functional" if the property has ONE value at a time and a new value replaces the
+             old (a schedule, a version, a budget, an address); "set" if values accumulate (a
+             preference, a skill, something they own); "event" if it is an occurrence that
+             happened once (a trip, a purchase, a class they attended).
 
 Record only what the turn actually says. Do not infer, do not carry a value over from another
 turn, and do not record the assistant's suggestions, advice or options as facts — only what is
@@ -294,7 +348,8 @@ class Ledger:
                     continue
                 self.add(Fact(r.get("subject"), r.get("attribute"), r.get("value"),
                               o, session=u.block, polarity=r.get("polarity"),
-                              when=r.get("when"), text=u.text[:300]))
+                              when=r.get("when"), text=u.text[:300],
+                              pkind=r.get("kind") or ""))
         self.resolve()
         return self
 
@@ -325,11 +380,13 @@ class Ledger:
             # #10 marked CURRENT, so the pack asserted two current values for one slot and the
             # stale one came first. Caught by the ledger's own smoke test; it would have been
             # invisible in an aggregate score.
-            for i, a in enumerate(asserted):
-                nxt = next((b for b in asserted[i + 1:] if b.cmp != a.cmp), None)
-                if nxt is not None:
-                    a.valid_to = nxt.ordinal
-                    a.superseded_by = nxt.fid
+            functional = all(f.pkind == "functional" for f in asserted) if asserted else False
+            if functional:
+                for i, a in enumerate(asserted):
+                    nxt = next((b for b in asserted[i + 1:] if b.cmp != a.cmp), None)
+                    if nxt is not None:
+                        a.valid_to = nxt.ordinal
+                        a.superseded_by = nxt.fid
             neg = [f for f in fs if f.polarity == "negated"]
             if neg and asserted:
                 for f in fs:

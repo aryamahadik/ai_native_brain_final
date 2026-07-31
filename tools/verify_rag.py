@@ -187,6 +187,54 @@ check("the table is stripped",
 check("no marker -> full text is kept (safe fallback)",
       _strip_notes("Planetscale.") == "Planetscale.")
 
+# --------------------------------------------------- G6f the fact ledger
+print("\nG6f — write-time resolution: supersession, kinds, dates, conflict")
+from brain.read.rag import ledger as LG
+check("Mar 15 -> Apr 27 is 43 days (gold)",
+      LG.parse_date("April 27")[0] - LG.parse_date("March 15")[0] == 43)
+check("Mar 28 -> Apr 18 is 21 days (gold)",
+      LG.parse_date("April 18")[0] - LG.parse_date("March 28")[0] == 21)
+check("'3 hours' and '3 hrs' normalise equal (a restatement is not a change)",
+      LG.normalize_value("3 hours")[1] == LG.normalize_value("3 hrs")[1])
+check("'2 hours 45 minutes' sums units", LG.normalize_value("2 hours 45 minutes")[1] == 165.0)
+for a, k in (("cooking class date", "functional"), ("meal prep duration", "functional"),
+             ("favourite cuisine", "set"), ("attended potluck", "event")):
+    check(f"kind({a!r}) == {k}", LG.predicate_kind(a) == k, LG.predicate_kind(a))
+
+lg = LG.Ledger()
+for o, v in ((10, "3 hours"), (20, "3 hrs"), (300, "2 hours 45 minutes")):
+    lg.add(LG.Fact("user", "meal prep duration", v, o))
+for o, v in ((10, "italian"), (200, "thai")):
+    lg.add(LG.Fact("user", "favourite cuisine", v, o))
+lg.add(LG.Fact("user", "cooked for family", "yes", 5, polarity="negated"))
+lg.add(LG.Fact("user", "cooked for family", "family of five", 600))
+lg.resolve()
+dur = lg.slots[LG.slot_key("user", "meal prep duration")]
+pref = lg.slots[LG.slot_key("user", "favourite cuisine")]
+check("a functional slot ends with exactly ONE current fact",
+      sum(1 for f in dur if f.current()) == 1, [(f.ordinal, f.valid_to) for f in dur])
+check("the current value is the newest DIFFERENT one",
+      lg.current(LG.slot_key("user", "meal prep duration")).cmp == 165.0)
+check("a restatement run does not leave the oldest fact CURRENT",
+      dur[0].valid_to == 300, [(f.ordinal, f.valid_to) for f in dur])
+check("a SET slot never supersedes", all(f.valid_to is None for f in pref),
+      "'I like cricket' then 'I like chess' is two preferences, not a correction")
+check("assertion + negation is recorded as a conflict", len(lg.conflicts()) == 1)
+check("a conflict is NOT resolved by recency",
+      all(f.valid_to is None for f in lg.slots[LG.slot_key("user", "cooked for family")]),
+      "a contradiction is to report, not an update to apply")
+blk = lg.render(["meal prep", "cuisine"])
+check("the pack RENDERS the resolution flags", "[CURRENT]" in blk and "[SUPERSEDED" in blk,
+      "a flag nobody prints is worth nothing")
+check("set facts are labelled as accumulating", "[SET" in blk)
+
+lg2 = LG.Ledger()
+lg2.add(LG.Fact("user", "potluck date", "March 15", 5, when="March 15"))
+lg2.add(LG.Fact("user", "brunch date", "April 27", 900, when="April 27"))
+lg2.resolve()
+iv = lg2.interval_days(["potluck", "brunch"])
+check("intervals are computed IN CODE", iv and iv[0][2] == 43, iv)
+
 # ------------------------------------------------------------ G7 conflicts
 print("\nG7 — conflict selection must not fire on noise")
 c4 = Corpus("c4")
