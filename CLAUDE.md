@@ -4640,6 +4640,16 @@ is why `pages/ai_table.py` exists), equation (katex CSS is imported NOWHERE), ta
 - ⚠️ **`display:"standalone"` IS INERT here** — full width comes from `cotGroupBy` returning `[]`
   (`base.tsx`), and **the memoKey must be bumped** (`atmos-cot-groupby-v4-inv-gate` → `v5-page-draft`) or the
   group tree is served stale and the card stays buried in the collapsed "N tool calls" group, Export invisible.
+- **THE CARD RENDERS AT THE END OF THE MESSAGE, not where the tool was called.** A tool part renders
+  at its call site, so the card landed mid-answer: the model said "let me draft a page", the card
+  appeared, and then it wrote the summary BELOW it — leaving the Export button sitting above prose
+  that was still telling the user to press it. Fixed with the aggregation shape `MessageSources`
+  already uses in the same file: the inline part renders `null` (`PageDraftCard`) and
+  `<PageDraftFooter/>` draws ONE card after all of the message's text, picking the LAST `draft_page`
+  part (a model that revises within a turn calls it twice; only the newest draft is being offered).
+  Streaming is unaffected — the footer shows "Writing the page…" the moment the tool call appears.
+  `export_page` still renders inline: it only fires on a turn the user opened by typing "export it",
+  so its card is that turn's whole content. Footer selection 9/9.
 - **EXPORT RUNS ON THE CARD, IN PLACE.** It first dispatched a hidden turn for the model to act on, and that
   read badly: the button sat at the top of the message while the model's confirmation card landed at the
   BOTTOM under the prose and two reasoning blocks, **both spinning at once** — one click, two progress

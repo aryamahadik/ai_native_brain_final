@@ -22,7 +22,7 @@ import {
 import { ScrapeConfigCard } from "@/components/assistant-ui/scrape-config-card";
 import { DockedQuestions } from "@/components/aichat/DockedQuestions";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
-import { PageDraftCard, PageExportCard } from "@/components/assistant-ui/page-draft-card";
+import { PageDraftCard, PageDraftFooter, PageExportCard } from "@/components/assistant-ui/page-draft-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
@@ -129,8 +129,12 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // groupPartByType, which this app replaced with cotGroupBy.
     if (name === "web_scrape_config") return [];
     if (name === "investigation_scrape_config") return [];
-    // A drafted page carries the Preview + "Export to Pages" ACTIONS. Buried inside the
-    // collapsed "N tool calls" group they are invisible, and the export is the entire point.
+    // `draft_page` renders NOTHING inline — <PageDraftFooter/> draws its card once, after all of
+    // the message's text (a tool part otherwise renders where it was CALLED, which put the Export
+    // button above prose still telling the user to press it). Ungrouped so the null part adds no
+    // node at all, rather than a phantom entry inside the "N tool calls" collapse.
+    // `export_page` DOES render inline: it only ever fires on a turn the user opened by typing
+    // "export it", so its card is that turn's whole content and belongs where it is.
     if (name === "draft_page" || name === "export_page") return [];
     return ["group-chainOfThought", "group-tool"];
   }
@@ -1029,6 +1033,11 @@ const AssistantMessage: FC = () => {
             }
           }}
         </MessagePrimitive.GroupedParts>
+        {/* The drafted-page card — ONE per message, AFTER all of its text. A tool part renders
+            where it was CALLED, which put the Export button in the middle of the answer, above
+            prose still telling the user to press it. Same aggregation shape as <MessageSources/>
+            below: the inline part renders null (PageDraftCard) and the card is emitted here. */}
+        <PageDraftFooter />
         {/* the Grok-style favicon stack + "N sources" chip, after the timeline AND the
             answer text (both live inside GroupedParts), before the error + action bar */}
         <MessageSources />

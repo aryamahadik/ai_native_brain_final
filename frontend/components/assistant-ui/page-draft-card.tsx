@@ -21,8 +21,8 @@
  * "export it" all resolve to the one page.
  */
 
-import { useEffect, useRef, useState, type FC } from "react";
-import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
+import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon } from "lucide-react";
 
 import { usePanel, type DraftBlock } from "@/components/aichat/panel-store";
@@ -30,6 +30,16 @@ import { exportPageDraft, findExportedPage } from "@/lib/chatFiles";
 import { cn } from "@/lib/utils";
 
 type ExportedPage = { id: string; title?: string; icon?: string };
+
+/* WHERE THE CARD RENDERS. A tool part renders where it was CALLED, which put the card in the middle
+ * of the answer — the model says "let me draft a page", the card appears, then it writes its summary
+ * BELOW the card. So the Export button sat above prose that was still telling you to press it.
+ *
+ * So the inline tool part renders NOTHING and the card is drawn once, after all of the message's
+ * text, by `PageDraftFooter`. Exactly how `MessageSources` already works in this file's sibling:
+ * individual `source` parts render null and one aggregated chip is emitted at the end of the
+ * message. During streaming the footer still shows "Writing the page…" the moment the tool call
+ * appears, so nothing is lost by moving it — it just lands where the answer ends. */
 
 type DraftResult = {
   ok?: boolean;
@@ -76,7 +86,13 @@ function summarise(blocks: DraftBlock[]): string {
   return parts.join(" · ");
 }
 
-export const PageDraftCard: ToolCallMessagePartComponent = ({ toolCallId, result, status }) => {
+type CardProps = {
+  toolCallId: string;
+  result?: unknown;
+  status?: { type?: string };
+};
+
+const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
   const r = (result ?? {}) as DraftResult;
   const blocks = r.blocks ?? [];
   const openDraft = usePanel((s) => s.openPageDraft);
@@ -273,4 +289,28 @@ export const PageExportCard: ToolCallMessagePartComponent = ({ result, status })
   );
 };
 
-export const PageToolUIs: FC = () => null;
+/** The inline tool part — deliberately renders nothing; `PageDraftFooter` draws the card at the end
+ *  of the message instead (see the note above). Still REGISTERED, because without a registration the
+ *  part falls through to `ToolFallback` and shows a raw "Called draft_page tool" box. */
+export const PageDraftCard: ToolCallMessagePartComponent = () => null;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/** The drafted-page card, rendered ONCE per message after all of its text.
+ *  Shows the LATEST draft in the message: a model that revises within one turn calls `draft_page`
+ *  twice, and only the newest draft is the one being offered. */
+export const PageDraftFooter: FC = () => {
+  const parts = useAuiState((s: any) => s.message?.parts);
+  const last = useMemo(() => {
+    const list: any[] = parts ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = list[i];
+      if (p?.type === "tool-call" && p.toolName === "draft_page" && p.toolCallId) return p;
+    }
+    return null;
+  }, [parts]);
+  if (!last) return null;
+  return (
+    <PageDraftBody toolCallId={last.toolCallId} result={last.result} status={last.status} />
+  );
+};
+/* eslint-enable @typescript-eslint/no-explicit-any */
