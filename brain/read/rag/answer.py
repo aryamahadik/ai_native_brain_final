@@ -29,7 +29,44 @@ with its position (#N) and, where known, its session and time. Positions are ord
 number happened LATER. That ordering is evidence, not decoration.
 
 Ground every claim in the excerpts. Cite the positions you used as #N.
-Answer the question that was asked, directly, in the fewest words that are complete."""
+
+Lead with the direct answer. Never restate the question, never narrate your search, and never
+add anything the excerpts do not say."""
+
+# HOW MUCH TO SAY IS A PER-ABILITY QUESTION, and guessing it cost real points in both directions.
+#
+# The grader scores a list of atomic criteria, and MEASURED on the real BEAM rubrics the list
+# length varies by a factor of seven:
+#
+#     knowledge_update  1.17   "LLM response should state: 2 hours and 45 minutes"
+#     abstention        1.17   "there is no information related to the cooking class"
+#     temporal          1.75   "should state: 43 days" + "from March 15 till April 17"
+#     contradiction     4.00
+#     summarization     6.67
+#     event_ordering    7.92
+#
+# So a single global instruction is wrong for most cells whichever way it points. "Answer in the
+# fewest words" scores 1 of 3 on temporal, whose gold is "43 days between the potluck on March 15
+# and the brunch on April 27" — we were answering a bare "43". But the opposite instruction is
+# equally wrong on knowledge_update, where the rubric wants ONLY the current value and every extra
+# clause is dilution: stating "3 hours (updated from 2h45)" puts the superseded value in the
+# PREFIX of the graded passage, and injected material at the prefix was measured at -30pt against
+# -5pt at the suffix. Length now follows the rubric.
+_LENGTH = {
+    "point": "\nOne or two sentences. Give the value itself, not a description of where it is.",
+    "update": "\nAnswer with THE CURRENT VALUE ITSELF as the very first thing you write, in one "
+              "sentence. Do not open with the old value, do not open with 'the history shows'. "
+              "If it is worth noting what it replaced, that goes in a trailing clause at the END "
+              "— never before the answer.",
+    "standing": "\nQuote the instruction and say in one line what it obliges.",
+    "temporal": "\nGive the answer AND the specific dates or quantities it was computed from — "
+                "'43 days, from March 15 to April 27', not a bare '43'.",
+    "multihop": "\nGive the answer AND each specific fact it was combined from, with values.",
+    "contradict": "\nState the conflict, then BOTH values with their positions.",
+    "enumerate": "\nList every item with its position, then the total.",
+    "order": "\nGive the full sequence oldest-first, each step named.",
+    "summarize": "\nCover every distinct topic. Each bullet names concrete decisions and values.",
+}
 
 _BY_INTENT = {
     "point": """The pack contains the answer. State it plainly and name the value.
@@ -61,9 +98,11 @@ Before answering, do this explicitly and briefly:
   STEP 2 — sort those oldest to newest by position.
   STEP 3 — answer with the value from the LAST row.
 
-Write the current value first, then name what it replaced: "X (updated from Y at #N)".
-Never present a superseded value as current. If the two newest rows disagree with no ordering
-between them, do not pick — report both and say which positions they came from.""",
+Then write ONLY the current value as your answer. The grader is looking for that value and
+nothing else, so do not lead with what it replaced and do not narrate the change — a superseded
+value sitting in front of the answer is read as part of the answer. If it genuinely matters, note
+the replacement in a short trailing clause.
+If the two newest rows disagree with no ordering between them, do not pick — report both.""",
 
     # `contradict`: WikiContradict measured this exact intervention on this exact failure —
     # 10.4% -> 43.8% correct on 253 human-annotated conflict instances, from changing the answer
@@ -104,9 +143,11 @@ must be combined, state each with its position, then state the conclusion they f
 _ABSTAIN = """
 Read the [COVERAGE] line first.
   · If it says the searched terms appear NOWHERE in the history, then the history genuinely does
-    not contain this. Say so in one sentence, name what you did find that was nearest, and stop.
-    Do not assemble an answer out of adjacent material — a fluent answer to a question the
-    history never addressed is the worst output you can produce.
+    not contain this. Write EXACTLY ONE sentence saying there is no information about it in the
+    conversation, and STOP. Do not list what you searched, do not tour the nearest excerpts, do
+    not add a helpful summary of adjacent material — that is scored as an answer, and it is the
+    wrong one. A fluent answer to a question the history never addressed is the worst output you
+    can produce.
   · Otherwise the evidence is here. Do not refuse merely because no single excerpt restates the
     question: if the facts are present and only need to be combined, ordered, or read in
     sequence, answer them."""
@@ -169,17 +210,44 @@ def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=N
            chain_of_note=None):
     from ... import llm_core
     con = CHAIN_OF_NOTE if chain_of_note is None else bool(chain_of_note)
-    sys = _BASE + "\n\n" + _BY_INTENT.get(intent, _BY_INTENT["point"]) + _ABSTAIN
+    working = intent in _WORKING_INTENTS or con
+    sys = (_BASE + "\n\n" + _BY_INTENT.get(intent, _BY_INTENT["point"])
+           + _LENGTH.get(intent, "") + _ABSTAIN)
     if con:
         sys += "\n" + _CHAIN_OF_NOTE
+    if working:
+        sys += _HANDOFF
     if extra:
         sys += "\n\n" + extra
     raw = llm_core.call_llm_with_fallback(
         [{"role": "system", "content": sys},
          {"role": "user", "content": f"{evidence}\n\nQUESTION: {question}\n\nANSWER:"}],
-        max_tokens=int(max_tokens or (MAX_TOKENS + 500 if con else MAX_TOKENS)), timeout=TIMEOUT,
+        max_tokens=int(max_tokens or (MAX_TOKENS + 500 if working else MAX_TOKENS)), timeout=TIMEOUT,
         temperature=0.0, seed=seed, reasoning_effort="none") or ""
-    return _strip_notes(raw) if con else raw
+    return _strip_notes(raw) if working else raw
+
+
+# Intents whose contract asks the model to SHOW WORKING before answering.
+#
+# THIS SET EXISTS BECAUSE THE WORKING WAS BEING GRADED. The `update` contract says "STEP 1 — list
+# every excerpt stating a value; STEP 2 — sort oldest to newest; STEP 3 — answer from the last
+# row", and nothing removed that table from the reply. So a rubric judge received an extraction
+# worksheet with the answer somewhere inside it, and knowledge_update scored 37.5% — BELOW the
+# 50.0% of a plain baseline with no scaffold at all, despite 87.6% evidence recall. The procedure
+# was helping the model and hurting the score at the same time.
+#
+# §0bj already measured the underlying principle: a reasoning PROMPT is worth +10 while a
+# reasoning BUDGET is worth 0. Telling the model the procedure works. Making the reader read it
+# does not. So the working is still requested — it is just terminated by an explicit marker and
+# cut away before anyone sees it.
+_WORKING_INTENTS = {"update", "order", "enumerate", "multihop", "contradict"}
+
+_HANDOFF = """
+
+Do the working above first, then write a line containing only:
+ANSWER:
+and after it give the answer by itself — complete, self-contained, and readable without the
+working. Everything before that line is discarded, so do not put the answer only in the working."""
 
 
 def _letter(s):

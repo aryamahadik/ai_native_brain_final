@@ -40,17 +40,36 @@ MAX_EVIDENCE = int(os.environ.get("RAG_MAX_EVIDENCE", "55"))
 # A negation must be within this many chars of the anchor to count as negating IT.
 NEG_WINDOW = int(os.environ.get("RAG_NEG_WINDOW", "90"))
 
-# A value the user might state and later change: version, quantity+unit, quoted literal,
-# CamelCase/dotted identifier, or a capitalised product-ish run.
+# A value the user might state and later change.
+#
+# DATES ARE FIRST BECAUSE THEY WERE MISSING, and that was the single most consequential omission
+# in this file. Measured case: "when is the cooking class with Karen scheduled?" — the class was
+# moved from March 28 to April 4, we answered March 28, and no drift flag fired because nothing
+# here could see a date as a VALUE. Rescheduling is the most ordinary supersession a conversation
+# contains; a change detector blind to dates is blind to most of what changes.
 _VALUE = re.compile(
-    r"""(v?\d+\.\d+(?:\.\d+)*[A-Za-z]*)          # 2.2.1, v6.1.0, 1.4b
+    r"""(?i:\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?
+           (?:,?\s*\d{4})?))                     # March 28 / Apr 4th, 2026
+      | (?i:\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*
+           (?:,?\s*\d{4})?))                     # 28 March
+      | \b(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)      # 2026-04-04, 4/4/26
+      | (?i:\b(\d{1,2}(?::\d{2})?\s?(?:am|pm)))  # 5pm, 5:30 pm
+      | (?i:\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)
+      | (v?\d+\.\d+(?:\.\d+)*[A-Za-z]*)          # 2.2.1, v6.1.0, 1.4b
       | (\d+(?:[.,]\d+)?\s?%)                    # 93%
-      | (\d+(?:[.,]\d+)?\s?(?:ms|s|sec|min|h|hr|hours?|days?|weeks?|months?|years?|k|m|gb|mb|kb|tb))
+      | ([$£€]\s?\d+(?:[.,]\d+)?)                # $3.45
+      | (\d+(?:[.,]\d+)?\s?(?:ms|s|sec|min|mins|minutes?|h|hr|hours?|days?|weeks?|months?|years?|k|m|gb|mb|kb|tb))
       | "([^"]{2,40})"                           # "quoted"
       | '([^']{2,40})'
       | \b([A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]+)+)\b   # CamelCase
       | \b([a-z][a-z0-9]*(?:[._-][a-z0-9]+){1,3})\b  # dotted.or_snake-case
-    """, re.VERBOSE)
+    """, re.VERBOSE)   # NOT global IGNORECASE — see below
+
+# ^ The date alternatives carry their own (?i:...) scope on purpose. A global re.IGNORECASE makes
+# the CamelCase and dotted-identifier alternatives match ordinary lowercase words, so "moved",
+# "deployed", "rescheduled" and "costs" all register as VALUES — and drift then fires on the verb
+# rather than on the thing that changed. Same failure shape as the conflict detector firing on
+# assistant boilerplate: a detector that flags everything tells you nothing.
 
 _NEG = re.compile(
     r"\b(never|not|no longer|isn'?t|aren'?t|wasn'?t|weren'?t|don'?t|doesn'?t|didn'?t|"
@@ -301,11 +320,19 @@ def standing_facts(corpus, cap=None):
 
 
 def build(corpus, ordinals, *, anchors=(), intent="point", report=None, char_budget=48000,
-          question=None, max_evidence=None, standing=True):
+          question=None, max_evidence=None, standing=True, ledger_block=""):
     """Render the evidence pack the answer stage reads. Returns (text, meta)."""
     ordinals = sorted(set(int(o) for o in ordinals))
     max_evidence = int(max_evidence or MAX_EVIDENCE)
     parts: list[str] = []
+
+    # The ledger goes FIRST, above everything. Its facts are already resolved — supersession
+    # closed, contradictions marked, dates normalised — so they are the only part of the pack
+    # that answers rather than evidences. Position matters: injected material at the prefix
+    # was measured at -30pt vs -5pt at the suffix, and the thing we WANT weighted that heavily
+    # is the pre-computed answer, not a stale excerpt.
+    if ledger_block:
+        parts.append(ledger_block)
 
     if report:
         if report.get("truncated"):

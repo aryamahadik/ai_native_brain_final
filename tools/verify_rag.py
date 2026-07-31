@@ -157,6 +157,36 @@ check("partial absence is reported without claiming total absence",
 t_pres, _ = F.build(cab, [0, 1], anchors=["recipes"], intent="point", question="recipes?")
 check("no absence banner when the anchor IS present", "Not found anywhere" not in t_pres)
 
+# ----------------------------------------------- G6d dates are values too
+print("\nG6d — a rescheduling is a value change (dates must be detectable)")
+for txt, want in (("the class is on March 28", "March 28"),
+                  ("moved to April 4th", "April 4th"),
+                  ("rescheduled to 2026-04-04", "2026-04-04"),
+                  ("at 5:30 pm", "5:30 pm"),
+                  ("it costs $3.45", "$3.45")):
+    check(f"value found in {txt!r}", want in F._values(txt), F._values(txt))
+for verb in ("moved to April 4th", "deployed v2.2.1", "rescheduled to 2026-04-04"):
+    vals = [v.lower() for v in F._values(verb)]
+    check(f"no bare verb leaks as a value from {verb!r}",
+          not any(v in ("moved", "deployed", "rescheduled", "costs") for v in vals),
+          "a global IGNORECASE makes the CamelCase branch match lowercase words")
+c6d = corp(["cooking class with Karen is on March 28", "ok",
+            "the cooking class got moved to April 4"])
+check("drift fires on a reschedule",
+      any(f["anchor"] == "cooking class" for f in F.drift(c6d, ["cooking class"])))
+
+# ------------------------------------------------------- G6e working/answer split
+print("\nG6e — emitted working must not reach the reader (it was being GRADED)")
+from brain.read.rag.answer import _WORKING_INTENTS, _strip_notes
+check("scaffolded intents are marked",
+      _WORKING_INTENTS == {"update", "order", "enumerate", "multihop", "contradict"},
+      sorted(_WORKING_INTENTS))
+check("the table is stripped",
+      _strip_notes("STEP 1\n #12 old\n #340 new\nANSWER:\nPlanetscale (from #340).")
+      == "Planetscale (from #340).")
+check("no marker -> full text is kept (safe fallback)",
+      _strip_notes("Planetscale.") == "Planetscale.")
+
 # ------------------------------------------------------------ G7 conflicts
 print("\nG7 — conflict selection must not fire on noise")
 c4 = Corpus("c4")

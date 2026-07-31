@@ -25,6 +25,7 @@ import time
 # namespace, where __init__ also binds `analyze` to the FUNCTION — so which object you get
 # depends on __init__'s line order. That is a landmine, and it is the second time this package
 # has stepped on it (see the note in __init__ about `retrieve`). Names cannot be shadowed.
+from . import ledger as _ledger
 from .planner import EXHAUSTIVE as _EXHAUSTIVE
 from .planner import analyze as _analyze_fn
 from . import answer as _answer
@@ -140,9 +141,25 @@ def ask(corpus, question, *, options=None, plan=None, char_budget=48000, votes=N
                             k=(K_MCQ if options else None))
     t_ret = time.perf_counter()
 
+    # THE LEDGER: facts resolved at write time, so supersession / contradiction / date
+    # arithmetic are looked up rather than reasoned about. Attached to the corpus so a
+    # conversation is only extracted once.
+    lb = ""
+    led = getattr(corpus, "_ledger", None)
+    if led is not None:
+        terms = list(plan["anchors"]) + ([plan["attribute"]] if plan.get("attribute") else [])
+        lb = led.render(terms or [question])
+        if plan["intent"] in ("temporal", "multihop", "point") or "how many days" in str(question).lower():
+            iv = led.interval_days(terms or [question])
+            if iv:
+                lb += ("\n  [INTERVALS COMPUTED IN CODE — use these numbers, do not re-derive]\n"
+                       + "\n".join(f"    {a.attribute} ({a.when}) -> {b.attribute} ({b.when}) = {d} days"
+                                    for a, b, d in iv[:5]))
+
     ev, meta = _frame.build(corpus, ords, anchors=plan["anchors"], intent=plan["intent"],
                             report=report, char_budget=char_budget, question=question,
-                            max_evidence=(MCQ_EVIDENCE if options else None))
+                            max_evidence=(MCQ_EVIDENCE if options else None),
+                            ledger_block=lb)
     if options:
         letter, detail = _answer.answer_mcq(question, options, ev, votes=votes, seed=seed)
         text = detail.get("text", "")
