@@ -36,6 +36,11 @@
   --aui-accent-foreground: #18181b;
   --aui-popover: #ffffff;
   --aui-popover-foreground: #18181b;
+  /* The error colour. It was MISSING while `attachment.tsx` styled every upload-failure state with
+     `border-destructive` / `text-destructive` / `bg-destructive/10` — utilities that resolve to
+     nothing without the token, so a failed attachment rendered in plain body grey and read as a
+     normal chip. #e5484d is the red the panel's own `.aui-panel-err` already uses. */
+  --aui-destructive: #e5484d;
 }
 
 [data-theme="dark"] {
@@ -52,6 +57,8 @@
   --aui-accent-foreground: #fafafa;
   --aui-popover: #18181b;
   --aui-popover-foreground: #fafafa;
+  /* lifted for contrast on the near-black dark surface */
+  --aui-destructive: #ff6369;
 }
 
 /* ---- section shell: the chat card must not double-scroll (the thread owns
@@ -614,6 +621,45 @@
 .auic .aui-panel-note { background: color-mix(in oklab, #f5a524 12%, transparent); color: var(--aui-foreground); }
 .auic .aui-panel-err  { background: color-mix(in oklab, #e5484d 12%, transparent); color: #e5484d; }
 .auic .aui-panel-empty { color: var(--aui-muted-foreground); font-size: 11.5px; padding: 6px 0; }
+
+/* ── ARTIFACT (an attached file, kind="artifact") ─────────────────────────────────────────────────
+   The document rendered as itself, then the exact text the model was given for it. Same tokens and
+   same idiom as every other panel body above — the app's own tokens (--bg/--ink/--over) and the
+   `.split__rail` class must never appear in here: that CSS is unlayered and would beat every
+   Tailwind utility in the chat's own token set. */
+.auic .aui-panel-sec { display: flex; align-items: center; gap: 6px; }
+
+/* The document stage. A fixed-ish height rather than intrinsic: an iframe has no natural size, and
+   a tall PDF would otherwise push "What the AI read" off the bottom of the rail entirely. `resize`
+   lets the reader trade stage height against text height without touching the rail's width. */
+.auic .aui-art-stage {
+  position: relative; height: 46vh; min-height: 200px; max-height: 620px;
+  border: 1px solid var(--aui-border); border-radius: 9px; overflow: hidden;
+  background: var(--aui-muted);
+  display: flex; align-items: center; justify-content: center;
+  resize: vertical;
+}
+.auic .aui-art-frame { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+/* `object-fit: contain` never upscales past the file's own pixels, so a small screenshot stays crisp
+   instead of being blown up and soft. No filter/opacity/blend anywhere in this subtree — those
+   promote the <img> to a composited layer, which Chrome then paints clamped to sRGB (the "the
+   preview washes out the colour" bug the full-screen dialog documents). */
+.auic .aui-art-img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.auic .aui-art-audio { width: 100%; padding: 0 12px; }
+.auic .aui-art-msg { display: flex; align-items: center; gap: 8px; padding: 0 14px; text-align: center; }
+.auic .aui-art-dl { border-color: var(--aui-border); color: var(--aui-muted-foreground); text-decoration: none; }
+.auic .aui-art-dl:hover { background: var(--aui-accent); color: var(--aui-foreground); }
+
+/* The extracted text — what the model actually received, verbatim. Monospace and `pre-wrap` because
+   it is frequently source code, where indentation is the meaning; `break-word` keeps a minified line
+   or a long URL from forcing the whole rail to scroll sideways. */
+.auic .aui-art-text {
+  margin: 0; max-height: 42vh; overflow: auto;
+  border: 1px solid var(--aui-border); border-radius: 8px; padding: 9px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.55; color: var(--aui-foreground);
+  white-space: pre-wrap; word-break: break-word; tab-size: 2;
+}
 
 .auic .aui-scrape-log {
   max-height: 260px; overflow-y: auto;

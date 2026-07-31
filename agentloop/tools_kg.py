@@ -174,6 +174,26 @@ _FILTERS = {
 
 def register_all():
     registry.register(
+        "graph_search",
+        description=(
+            "SEARCH THE KNOWLEDGE GRAPH BY MEANING — your default way to find out what happened, what "
+            "was reported, or what relates to something. Give it a question or a topic in plain words. "
+            "It fuses three retrievers: semantic similarity, literal token match, and one hop across "
+            "real graph edges (so it finds records that never mention your words but are connected to "
+            "ones that do). Returns real records with their source and why each surfaced, in about a "
+            "tenth of a second. Prefer this over guessing filters; use kg_count/kg_breakdown when you "
+            "need an exact NUMBER rather than the records themselves."),
+        parameters={"type": "object",
+                    "properties": {
+                        "query": {"type": "string",
+                                  "description": "What to look for, in plain words."},
+                        "limit": {"type": "integer", "description": "How many records (default 12)."},
+                        "integrations": {"type": "array", "items": {"type": "string"},
+                                         "description": "Optional: restrict to these tools."}},
+                    "required": ["query"]},
+        handler=_make_handler("graph_search"))
+
+    registry.register(
         "kg_sample",
         description=("Return up to N REAL records matching filters, with their actual field keys + "
                      "values. ALWAYS sample before counting/filtering so you use the data's real "

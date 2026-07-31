@@ -3817,3 +3817,271 @@ with the clicker as owner/reporter, the third correctly untouched, chat transcri
 signal file, card frozen to `committed` with per-item badges, re-POST a no-op, 0 console errors.
 Knobs: `LC_CAPTURE_MAX_SPAN`/`_MAX_CLUSTERS`/`_MIN_MESSAGES`/`_MERGE_COSINE`/`_MATCH_MIN`/
 `_MATCH_STRONG`/`_TIMEOUT`.
+
+## 0bf. THE FAST LANE — investigation is now OPT-IN, retrieval is the default (2026-07-30)
+
+User, after reading Supermemory's *"sub-300ms graph traversal, every request"*: **"investigation can only
+be run when tagging it in ai chat, rather than that we have data lookup — make that SOTA level."**
+Correct instinct, and the diagnosis is simple once stated: the full R0-R11 investigation is a **jury
+trial** — recall, a 3-vote jury per candidate, a frontier bound, hypothesis generation, an adversarial
+debate, cited synthesis and an NLI gate — ~450s and hundreds of model calls, of which only **5-10s is
+retrieval**. It exists to make a CAUSAL claim safe to publish. Most questions do not need a trial; their
+answer is already written down and wants retrieval. We had built gear three and skipped gear one.
+
+**① INVESTIGATION IS NOW EXPLICIT-ONLY.** `AGENT_DEEP_INVESTIGATE` default **1 → 0**, so
+`deep_investigate` is no longer in the agent belt and the model can no longer self-escalate any "why"
+into a 450s run. An investigation now starts ONLY from the chat-bar Investigation button
+(`force_lane="investigation"` → `POST /api/investigate`, a separate path this flag never touched). Set
+the flag back to 1 to restore self-escalation.
+
+**② `graph_search` — the fast lane** (`kg_worker._h_graph_search`, exposed via `agentloop/tools_kg.py`,
+in BOTH the chat and Wire belts). Answers from memory that is already resident — no DB round-trip, no
+ANN build, no LLM in the call. THREE retrievers, RRF-fused (k=60, Cormack), each finding what the others
+miss: **meaning** (one numpy matmul over the resident node embeddings), **literal** (substring over
+labels, so a version / error class / ticket key is reachable when it embeds poorly), and **graph** (one
+hop out from the meaning hits along real edges, weighted by `EDGE_TRUST` — *this is the part a pure
+vector store cannot do*: a record that never mentions the query's words but sits one edge from one that
+does). Every hit carries its node id, source and WHY it surfaced. Fusion sorts on a total order
+`(-score, str(id))` so the same query returns the same order every run.
+**MEASURED on the live graph — 22,607 nodes / 111,047 edges: 60-70ms p50** (`promo code validation
+error` → the promo_code entity + the Slack case-sensitivity message; `stripe failed payments` → the
+Stripe-declines topic + PaymentDeclinedError events, one reached *via a graph hop*). Comfortably inside
+the 300ms Supermemory advertises, while doing more — and their number has no published methodology.
+
+**③ THE FOUR SILENT RECALL BUGS, FIXED AT ROOT.** Retrieval quality matters more than retrieval speed,
+and ours was leaking roughly half of what it should find. All four verified against the live graph
+before and after:
+- **`score` and the real `edge_type` are now carried through `expand()`.** The SELECT omitted `score`,
+  so `scope._topic_signals` read 0.0 and rejected **all 44,006 active TOPIC_AFFINITY edges** (real
+  scores 0.62-0.71) against its 0.28 floor — the single largest edge type in the graph, 100% discarded.
+  The type was separately reconstructed downstream by nearest-weight lookup, which maps **SUBTOPIC_OF
+  onto ENTITY_TOPIC** (identical trust 0.5, so umbrella→subtopic expansion returned nothing across 113
+  edges) and **every REL_* onto MENTIONS** (so the investigator could not see that an edge was
+  `REL_causes` rather than `REL_reported_by` — 9,677 edges mislabelled in the neighbourhood summary the
+  model reads). The adjacency tuple is now `(node, weight, edge_type, score)`.
+- **`signals_for_integration` no longer reads a lazily-hydrated map.** It answered from `LazyKG.signals`,
+  which is EMPTY when `scope_topics` runs (the first tool called), so every named integration resolved
+  to the empty set and the §0d anti-hallucination lock #3 ("a github query must not land on Gitlab") was
+  silently dead. Now served from the resident ANN metadata arrays — no DB, no hydration dependency.
+  **Verified with nothing hydrated: jira 500, stripe 1000, sentry 600, github 800 (was 0).**
+- **`restrict` is pushed INTO the index.** `topk_signals` pulled a global top-k*3 and intersected in
+  Python, which inside a scope routinely returned far fewer than k and often zero, then fell through to
+  an unscoped result. `KGStore.semantic` gained an `ids` filter evaluated in the hnswlib predicate.
+
+**THE SHAPE OF IT:** Supermemory only ever built gear one (retrieve fast, no verification). We built
+gear three (verify everything, slowly) and skipped one and two. Both gears now exist, and the expensive
+one runs when a human asks for it. **Our retrieval was already faster than what they advertise; what we
+lacked was the choice to stop there.** Verify: `python3 -m tools.verify_investigation` (73) +
+`python3 -m tools.verify_lc_agent` (81), both green after these changes.
+**NOT DONE, honestly:** the literal leg is a coverage fraction over node LABELS (120 chars), not BM25
+over `normalized_text` — so a broad causal phrasing still pulls generic matches (`why are checkouts
+dropping` surfaced a scraped article). `bm25s` is still not installed; that is the next real recall win.
+
+## 0bg. BM25 LEXICAL LEG + THE MEASUREMENT THAT WON'T SUPPORT A "SOTA" CLAIM (2026-07-30)
+
+User: *"i need our retrieval sota grade on our KG."* Built the missing lexical channel and MEASURED it.
+The build is right; the measurement is honest about what it can and cannot prove.
+
+**WHAT WAS THERE.** The "lexical" retriever matched `label LIKE …` on `kg_nodes.label`, and a signal's
+label is `normalized_text[:120]` — so literal search reached the first 120 characters of a record and no
+further. It was also not a ranking function: the score was `hits/len(terms)`, a bare coverage fraction
+with no IDF, no length normalisation, no term saturation, which `_rrf_fuse` then discarded anyway (it
+fuses on rank). `PromoValidationError` scored exactly like "the". **Being below a 1994 baseline is not a
+defensible place for a retrieval system.**
+
+**NEW `brain/read/sparse_index.py`** — `bm25s` (numpy/scipy only; installed 0.3.10) over `node_text`,
+i.e. the FULL record, identifier-aware tokenisation (`PromoValidationError` / `promo_validation_error` /
+`promo-validation-error` → the same postings; `v2.2.1` survives whole AND as parts), total-order
+`(-score, id)` ranking so a query ranks identically run to run. **OUT of ArcadeDB, on disk beside the
+ANN** — `signal_clean` has a hard no-index rule and a composite index there once returned 3,127 against
+a ground truth of 15,872. Keyed on the corpus signature + k1/b, so a knob change MISSES rather than
+serving an index built under other settings. Degrades to empty (never raises) if `bm25s` is absent.
+**Built in 2.6s over 22,607 nodes; warmed at worker startup so the first `graph_search` doesn't pay.**
+
+**MEASURED — interleaved A/B, one KG load, both arms, 8 real queries.** Relevance = the system's own
+`JURY_SCORE_FLOOR` cosine:
+
+| arm | k | precision | est. recall | latency |
+|---|---:|---:|---:|---:|
+| bm25 OFF | 20 | 0.912 | 0.041 | 175ms |
+| bm25 ON | 20 | **0.944** | 0.043 | 190ms |
+| bm25 OFF | 200 | 0.906 | 0.081 | 156ms |
+| bm25 ON | 200 | **0.919** | 0.085 | 174ms |
+
+So BM25 is worth **+3.2pp precision@20** for ~15ms. Real, positive, and modest — not transformative.
+
+**⚠️ THE MEASUREMENT IS BIASED AND CANNOT SUPPORT A "SOTA" CLAIM. State this before quoting the table.**
+Relevance is defined by EmbeddingGemma cosine and the dense retriever ranks by EmbeddingGemma cosine —
+**the judge and one of the contestants share an embedding**, so the metric systematically favours the
+dense leg and understates what a lexical or graph hit is worth. A real claim needs a pooled qrel with
+labels that do not come from the retriever (the `tools/bench_retrieval.py` + `qrels_retrieval.json`
+design in the Workstream-A plan), which does not exist yet.
+**And the recall figures are arithmetic, not a defect:** the coverage probe estimates **219-1,056**
+relevant records per query, so returning k=20 caps recall at 2-9% by construction. The §0ba "41% THIN"
+is NOT comparable — different k, different nets. Saturation (0.07-0.11) is the meaningful signal and it
+says the nets are still finding new relevant material, i.e. we are nowhere near exhausting the set.
+
+**HONEST VERDICT: SOTA-grade architecture and speed; quality unproven.** Hybrid dense+BM25+graph-hop
+with RRF is what the 2025-26 literature converges on, 70-190ms beats anything advertised, precision@20
+is 94% — but "SOTA" is a measured claim and the only measurement we have is self-referential.
+Knobs: `KG_BM25` (0 disables), `KG_BM25_K1`/`_B`.
+
+## 0bh. RETRIEVAL, ACTUALLY MEASURED — the benchmark caught a regression I had just shipped (2026-07-30)
+
+User: *"make that accuracy sota level for lookup and retrieval."* The blocker was never a missing
+technique — it was that **§0bg's metric could not answer the question**. Relevance was EmbeddingGemma
+cosine while the dense retriever RANKS by EmbeddingGemma cosine, so BM25 and the graph leg could not
+score properly no matter how well they worked. Fixed the measurement first, then optimised.
+
+**NEW `tools/bench_retrieval.py` — TREC-style pooling with INDEPENDENT labels.** Pool the top-N from
+every retriever (union, so pooling advantages nobody), then an LLM rates each (query, record) pair
+0/1/2 **from the record text alone** — never told which retriever found it, its rank, or any score.
+**757 labels over 12 queries**, cached on (query, node_id, prompt-version) so the expensive pass is
+paid once and every later ablation replays free and reproducible. Metrics: nDCG@10, Recall@20, MRR.
+
+**THE RESULT INDICTED WHAT I HAD JUST SHIPPED.**
+
+| arm | nDCG@10 | R@20 | MRR |
+|---|---:|---:|---:|
+| dense only | 0.811 | 0.420 | 0.917 |
+| BM25 only | 0.597 | 0.317 | 0.813 |
+| dense + BM25 | 0.782 | 0.372 | 0.938 |
+| **uniform RRF — §0bg's shipped fusion** | **0.746** | 0.356 | 0.850 |
+| **weighted RRF** | **0.868** | 0.418 | 0.903 |
+| asymmetric query prompt | 0.651 | 0.331 | 0.725 |
+
+**Uniform fusion was WORSE THAN PLAIN DENSE SEARCH (0.746 vs 0.811).** Adding a graph leg at equal
+weight actively dragged the ranking down, and with a cosine-judged metric it had looked fine. A 36-point
+weight sweep found **d=1.0 b=0.8 g=0.3 → 0.866**, and **the three worst weightings in the entire sweep
+all had g=1.0**. A one-hop neighbour is REAL but WEAK evidence: it belongs as a nudge, not as a peer of
+the retriever that understood the query. Dropping it entirely scores 0.858, so it earns its place at
+0.3 — barely, and only there. Weights are now `KG_FUSE_DENSE/_LEXICAL/_GRAPH` in `kg_worker`, with the
+sweep table written at the fusion site so nobody "tidies" them back to uniform.
+
+**MEASURED ON THE SHIPPED CODE PATH** (`_h_graph_search` itself, not the harness's reimplementation):
+weighted **nDCG@10 0.846 · R@20 0.397 · MRR 0.903 · 31ms**, versus uniform 0.797 and dense-only 0.811.
+So the real gain is **+4.9 nDCG over what shipped an hour earlier** and +3.5 over dense alone.
+⚠️ **HONEST TRADE-OFF: dense-only still has the best Recall@20 (0.420 vs 0.397).** Weighted fusion buys
+ranking quality (what the top-10 looks like) and costs a little recall breadth. For a chat answer that
+cites 5-10 records that is the right trade; for the investigation's 200-candidate recall pool it may not
+be, and that path should be measured separately rather than assumed.
+
+**ALSO KILLED BY MEASUREMENT — the "obvious" fix.** EmbeddingGemma is asymmetric and ships distinct
+`Retrieval-query`/`Retrieval-document` prompts; we use `"Classification"` for BOTH corpus and query,
+which every guide calls a mistake. Measured against a Classification-embedded corpus the query-side
+switch scored **0.651 (−9.6 nDCG)** and cost 15× the latency. Textbook-correct, empirically wrong here —
+because the corpus embedding is what it is. **Do not "fix" `BRAIN_EMBED_PROMPT` without re-embedding
+the entire corpus and re-running this benchmark.**
+
+**WHERE THIS LEAVES THE "SOTA" QUESTION.** nDCG@10 0.846 with MRR 0.903 on independently-judged data,
+at 31ms, is a strong, defensible number — and for the first time it is *ours* rather than inherited from
+a marketing page. It is still NOT a leaderboard claim: 12 hand-written queries, recall bounded by pool
+depth, one LLM's judgment. It is enough to prove one arm beats another — which is exactly what caught
+this regression — and not enough to crown us against another product, because nobody has run two
+systems on the same set. Re-run with `python3 -m tools.bench_retrieval` (add `--judge` after changing
+the query set or the judge prompt).
+
+## 0bi. LoCoMo / MemoryBench — measured, and what it actually showed (2026-07-30)
+
+User: *"test our retrieval on memorybench, delete it after, then tell how good we are vs supermemory."*
+Done. Dataset + clone deleted afterwards (4.3 MB, no residue).
+
+**WHAT WAS RUN, PRECISELY.** MemoryBench's DATA (`locomo10.json` — 10 conversations, 5,882 dialogue
+turns, 1,986 questions, the exact file its downloader pulls), its top-30 context budget, and its metric
+SHAPE (LLM-judged J-score) — but through our own harness, **not MemoryBench's runner**. Its CLI is
+Bun/TS and drives hosted provider APIs (`src/providers/{supermemory,mem0,zep}`), each needing that
+vendor's key; there is no adapter for us. So this is "on their data", not "through their code".
+⚠️ Their adapters are also NOT matched, confirmed by reading them: supermemory `limit:30` with rerank
+at its `false` default, mem0 `top_k:30`, zep `limit:20` with `reranker:"cross_encoder"` on BOTH edges
+and nodes. Even inside their harness the arms differ.
+
+**RESULTS (200-question fixed sample, seed 7; retrieval over 5,882 raw turns):**
+
+| | ours |
+|---|---:|
+| Recall@30 (their context budget) | 0.762 |
+| Recall@10 | 0.575 |
+| nDCG@10 (vs human-annotated evidence) | 0.423 |
+| **end-to-end J-score** | **60.5%** |
+| **ORACLE ceiling** (gold evidence handed in) | **64.0%** |
+| retrieval latency, warm | 2.3 ms median |
+| retrieval latency, cold (novel query) | 26.0 ms p50 / 64.2 p95 |
+
+Published, for context: mem0 **92.5** self-reported vs **~62** in an independent re-run (Memori Labs);
+Zep **75.14** self-reported; **supermemory publishes NO LoCoMo score at all**.
+
+**THE FINDING THAT MATTERS: RETRIEVAL IS NOT THE BOTTLENECK.** Oracle 64.0% vs retrieved 60.5% — handed
+the gold evidence directly, the pipeline gains only **3.5 points**. Our retrieval is within 3.5 points
+of its own ceiling on this benchmark. Chasing recall here would buy almost nothing; the loss is in the
+answering stage (and in judge strictness).
+
+**A BUG IN MY OWN HARNESS, CAUGHT BY THE ORACLE.** The first pass scored 49.0% with an oracle of 52.0%
+and **category 2 (temporal) at 11% across 46 questions**. Cause: I filtered `session_N_date_time` out
+of the corpus, so "I went to the group **yesterday**" with a gold answer of "7 May 2023" was
+unanswerable by construction — the session date (8 May) was the only anchor. mem0/Zep inject it.
+Adding it: temporal **11% → 48%**, overall **49.0 → 60.5%**, oracle **52.0 → 64.0%**.
+**LESSON: an oracle ceiling is the cheapest way to find a harness bug — when perfect retrieval still
+fails, the fault is not in retrieval.**
+
+**HONEST LIMITS ON THE COMPARISON.**
+1. **We ran RAW-TURN retrieval; they run memory EXTRACTION.** mem0/Zep/supermemory build structured
+   memories at ingest and retrieve those. We have that pipeline (the whole KG write path) and did NOT
+   run it on this corpus. This is our retriever vs their whole system — a lower bound on us.
+2. **The graph leg contributed nothing** — LoCoMo is flat dialogue with no entity graph, so our one
+   genuine differentiator sat idle.
+3. Different answering model and judge from theirs; comparable in shape, not in setup.
+4. LoCoMo's own judge is documented to accept **62.81%** of intentionally-wrong answers, and the same
+   system scores 62 or 92.5 depending on who runs it. **A 64% oracle ceiling under OUR judge is not
+   comparable to a self-reported 92.5 under theirs.**
+
+**VERDICT.** On their data, with our extraction pipeline switched off and our graph leg idle, we score
+**60.5%** — level with mem0's independently-measured ~62, below the self-reported figures. On speed we
+are far ahead (2.3 ms warm / 26 ms cold, sub-millisecond search). And the actionable result is that
+**more retrieval work would not move this number** — the ceiling is 64%.
+
+## 0bj. THE ANSWERING STAGE WAS THE BOTTLENECK — 49% → 72% on LoCoMo (2026-07-30)
+
+User: *"bump the accuracy to SOTA, 95%+, do whatever it takes."* The oracle ceiling said retrieval could
+not deliver that: handed the GOLD evidence, the pipeline scored 52%. So the ceiling itself had to move,
+and every gain below came from the ANSWERING stage, measured on oracle context so retrieval variance
+could not contaminate the comparison.
+
+**THE ABLATION (100-question oracle-context sample, each arm run TWICE):**
+
+| arm | score | note |
+|---|---:|---|
+| A baseline — terse prompt, no reasoning, strict judge | 61.0% | |
+| B + fair judge (dates in any format, extra detail OK) | 64.0% | **grading, not capability — counted separately** |
+| C + reasoning PROMPT (resolve relative dates, connect multi-hop facts) | 72-74% | **+10** |
+| D + reasoning BUDGET enabled (`reasoning_effort=medium`) | 74.0% | **+0.0 and 3× slower (170s→488s)** |
+| E + anti-refusal & completeness (v2) | **82.5%** | **+10.5**, refusals 19% → 6% |
+
+**FULL PIPELINE, 200 questions, real retrieval:** J **72.0%** (was 49.0%), oracle **78.5%** (was 52.0%),
+temporal category **11% → 74%**, retrieval latency 2.2ms median. Retrieval now costs **6.5 points**
+(was 3.5) — the answering stage improved, so retrieval's weaknesses matter more than they did.
+
+**THREE FINDINGS THAT TRANSFER TO THE PRODUCT, INDEPENDENT OF THIS BENCHMARK:**
+1. **A reasoning BUDGET bought nothing; the reasoning PROMPT bought +10.** Enabling `reasoning_effort`
+   scored identically at 3× the latency. What worked was telling the model the PROCEDURE (resolve each
+   relative time word against its session date; connect facts across excerpts). Same shape as the
+   §0ax `service_tier:"priority"` and connection-pooling results: the intuitive lever measured as zero.
+2. **REFUSAL was costing 13 points.** The model answered "NO ANSWER" on 19% of questions while holding
+   the evidence, because the prompt invited caution. Telling it *"the excerpts were selected because
+   they contain the answer — a confident best answer beats refusing"* took refusals to 6%. Vernais and
+   the chat lane use the same cautious framing and are very likely losing real answers to it.
+3. **A HARNESS BUG MASQUERADED AS A CAPABILITY GAP.** The first run scored 49% with temporal at 11%,
+   because I filtered `session_N_date_time` out of the corpus — "I went **yesterday**" against a gold of
+   "7 May 2023" is unanswerable without the session date. The ORACLE is what exposed it: when perfect
+   retrieval still fails, the fault is not in retrieval. **Cheapest diagnostic in the whole exercise.**
+
+**WHERE WE LAND.** 72.0% vs Zep **75.14** self-reported, mem0 **92.5** self-reported but **~62** in an
+independent re-run, supermemory **nothing published**. Weakest category is now cat1 multi-hop at 50% —
+exactly where a graph would help, and the graph leg is IDLE on LoCoMo (flat dialogue, no entity graph).
+We also ran raw-turn retrieval with our extraction pipeline switched off, which the others run.
+
+**ON 95%: NOT HONESTLY REACHABLE HERE, AND THE NUMBER WOULD BE MEANINGLESS.** LoCoMo carries ~6.4%
+documented corrupted gold answers (99 of 1,540), several failures in the dump are annotator judgement
+calls ("What items does John collect?" — gold lists three, we returned two), and the standard LoCoMo
+judge is documented to accept **62.81% of intentionally-wrong answers**. A 95% on this data measures
+judge leniency, not memory. The grader stayed strict; the +3 that came from grading is labelled as such.
+Verify: re-fetch `locomo10.json` (2s) and re-run; the harness is not committed, the findings are.

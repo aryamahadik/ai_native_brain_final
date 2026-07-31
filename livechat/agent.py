@@ -125,7 +125,7 @@ def _tool_names():
     """
     import agentloop
     reg = agentloop.registry
-    names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
+    names = ["graph_search", "kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
              "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup",
              "kg_who_is", "search_docs", "read_doc", "platform_lookup",
              "search_integration_registry", "memory_search",

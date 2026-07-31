@@ -1136,6 +1136,21 @@ except Exception as _e:
     _tb_iam.print_exc()
     print("storage routes NOT registered:", _e)
 
+# Chat artifacts — the AI chat's file-attachment pipeline (POST /api/chat/attachment + its GET/DELETE).
+# Upload → extract text with PP-OCRv6 medium / MarkItDown / Kreuzberg / raw UTF-8 → keep the bytes in
+# the Storage registry above, so the chat can BOTH feed the text to a text-only model and render the
+# original document in its preview panel. See chat_artifacts.py. Workspace-scoped by the same auth
+# contextvar. register() does no eager work — it only declares routes — so the dev reloader re-running
+# it on every file save costs nothing (cf. the BI_WARM_ON_START note in bi/routes.py).
+try:
+    import chat_artifacts as _chat_artifacts
+    _chat_artifacts.register(app)
+    print("chat artifact routes registered")
+except Exception as _e:
+    import traceback as _tb_ca
+    _tb_ca.print_exc()
+    print("chat artifact routes NOT registered:", _e)
+
 # Chat durability at boot: own the schema + reconstruct any threads orphaned by an out-of-band wipe
 # of the chat_conversations type (rows vanish while chat_messages survive). The list_threads drift
 # guard catches any wipe that happens while the server is already up.
@@ -11126,7 +11141,7 @@ def initiative_mark_solution_cluster_ep(iid: str, req: SolutionClusterMark):
 
 # ── Initiative FILES → attach a file, store it as a NOTION-LIKE PAGE, let it UPDATE the initiative ──
 # The user attaches a file to an initiative (which was created from an investigation). The file is read
-# in FULL (PP-OCRv5 / Kreuzberg), turned into Notion-style blocks (no raw bytes stored), and an LLM judges
+# in FULL (PP-OCRv6 medium / Kreuzberg), turned into Notion-style blocks (no raw bytes stored), and an LLM judges
 # whether it brings FRESH, RELEVANT evidence — if so it UPDATES the initiative it came from (confidence,
 # problem statement, a recorded insight). Conservative + grounded: bounded confidence delta, only on
 # relevant+fresh, every change logged on both the file and the initiative.
@@ -12174,7 +12189,7 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None, by=None):
 
 @app.post("/api/initiatives/{iid}/files")
 async def initiative_upload_file_ep(iid: str, file: UploadFile = File(...)):
-    """Attach a file to an initiative: read it in full (PP-OCRv5/Kreuzberg) → Notion-like page → LLM
+    """Attach a file to an initiative: read it in full (PP-OCRv6 medium/Kreuzberg) → Notion-like page → LLM
     freshness check → update the initiative if the evidence is fresh. Heavy work runs in a threadpool."""
     _ratelimit_heavy("extract", window=60)   # SEC-030/F036: cap heavy OCR/extraction per workspace
     data, _too_big = await _read_upload_capped(file)   # SEC F035: bounded read (no unbounded buffering)
@@ -14370,7 +14385,20 @@ CODE_VERIFY_LOG_ONLY = os.environ.get("CODE_VERIFY_LOG_ONLY", "0") == "1"   # EN
 # in-chat deep_investigate tool: ON when the agent lane is on (so the agent has the FULL toolset —
 # it can chain a root-cause investigation with data/web tools in one turn). Set AGENT_DEEP_INVESTIGATE=0
 # to disable (each call spawns the heavyweight investigate_all subprocess alongside the KG worker).
-AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "1") == "1"
+# DEFAULT OFF (2026-07-30). The full R0-R11 investigation is a JURY TRIAL: recall, then a 3-vote jury per
+# candidate, a frontier bound, hypothesis generation, an adversarial debate, cited synthesis and an NLI
+# gate — ~450s and hundreds of model calls. It exists to make a CAUSAL claim safe to publish, and roughly
+# 5-10s of that is retrieval; the rest is judging, arguing and verifying.
+#
+# It was in the belt on EVERY agent turn, so the model could escalate any "why" to a trial unprompted —
+# and most questions do not need one. Their answer is already written down somewhere and wants retrieval,
+# not adjudication. So the tool is no longer offered by default: an investigation now runs ONLY when the
+# user explicitly asks for one with the chat-bar Investigation button (`force_lane="investigation"` →
+# `POST /api/investigate`, a separate path this flag never touched). Everything else answers from the
+# retrieval tools, which is both faster and honest about what it is.
+#
+# Set AGENT_DEEP_INVESTIGATE=1 to put the tool back in the belt and let the model self-escalate again.
+AGENT_DEEP_INVESTIGATE = os.environ.get("AGENT_DEEP_INVESTIGATE", "0") == "1"
 # Deadline for the in-chat investigation subprocess. Standalone a run is ~270s; under the agent lane the
 # resident KG worker + this subprocess CONTEND (two heavy KG+embedder loads) so it can take ~2×, and a slow/
 # rate-limited synthesis model adds more. At 600s a busy run could be cut off BEFORE `answer_ready` fired →
@@ -14772,7 +14800,7 @@ def chat_prompts():
 
 @app.post("/api/chat/extract")
 async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(default="")):
-    """Extract plain text from an uploaded attachment so the chat model can read it. Engine: PP-OCRv5
+    """Extract plain text from an uploaded attachment so the chat model can read it. Engine: PP-OCRv6 medium
     (images + scanned PDFs, isolated PaddleOCR venv subprocess) → Kreuzberg + Tesseract (CSV/Excel/Office/
     HTML/EPUB/text + digital PDFs). Returns {ok, name, text, chars, tokens, truncated, mime, engine} or
     {ok:False, name, error}. The blocking extraction runs in a threadpool so it doesn't stall the event loop.
@@ -14831,6 +14859,45 @@ async def chat_extract(file: UploadFile = File(...), thread_id: str = Form(defau
             except Exception as e:                            # noqa: BLE001
                 print("chat-attach storage register failed:", e)
     return res
+
+
+async def _chat_attachment_initiative_router(request, thread_id, filename, data, extracted):
+    """The chat-attachment → initiative bridge for `chat_artifacts`.
+
+    A file attached in a thread that produced an initiative is ALSO routed to THAT initiative: read →
+    freshness → apply → filed in its Files section, i.e. the same `updateInitiative` flow a manual
+    upload in the Files tab runs. Lifted out of `/api/chat/extract` (which keeps its own copy) so the
+    new attachment endpoint gets identical behaviour without importing server.py — chat_artifacts
+    holds a HOOK and this installs it.
+
+    Returns the `initiative_update` payload, or None when the thread has no initiative. Never raises:
+    a failure here must leave the attachment itself perfectly usable.
+    """
+    it = await run_in_threadpool(initiatives.find_by_thread, (thread_id or "").strip())
+    if not (it and it.get("id")):
+        return None
+    # Attribute the file to whoever attached it. `_me()` reads the auth contextvar, so it MUST be
+    # resolved here in the request context — `_process_initiative_file` runs on a worker thread and a
+    # fresh thread inherits no contextvars.
+    _cu = _me() or {}
+    _cby = ({"id": _cu.get("id"), "name": _cu.get("name") or _cu.get("email") or "",
+             "email": _cu.get("email") or "", "avatar": _cu.get("avatar") or ""}
+            if _cu.get("id") else None)
+    upd = await run_in_threadpool(_process_initiative_file, it["id"], filename, data, extracted, _cby)
+    if not upd.get("ok"):
+        return None
+    return {"initiative_id": it["id"], "initiative_name": it.get("name") or "",
+            "file_id": (upd.get("file") or {}).get("id"),
+            "applied": upd.get("applied") or {"updated": False}}
+
+
+# Deferred like `_register_chat_tag_router()` above: the chat_artifacts mount runs at IMPORT time,
+# hundreds of lines before `_process_initiative_file` exists, so the hook can only be installed here.
+try:
+    _chat_artifacts.set_initiative_router(_chat_attachment_initiative_router)
+    print("chat attachment → initiative router registered")
+except Exception as _e:                                       # noqa: BLE001 — attachments still work
+    print("chat attachment initiative router NOT registered:", _e)
 
 
 def _stream_openrouter(spec, msgs):
@@ -16937,7 +17004,8 @@ def _agent_tool_names():
     """Which registered tools the agent lane exposes this turn (filtered to what's actually registered)."""
     import agentloop
     reg = agentloop.registry
-    names = ["kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
+    names = ["graph_search",
+             "kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
              "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup", "kg_who_is"]
     if webtool.web_enabled():
         names += ["web_search", "read_page"]

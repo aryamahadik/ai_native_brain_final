@@ -36,6 +36,8 @@ import {
 } from "@/components/ui/dialog";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { usePanel } from "@/components/aichat/panel-store";
+import { artifactFromParts } from "@/components/aichat/backend-attachment-adapter";
 import {
   FileRoot,
   FileIconDisplay,
@@ -127,6 +129,22 @@ const useAttachmentPreview = () => {
     .trim();
   return t ? <FileTextSheet text={t.slice(0, 700)} /> : null;
 };
+
+/* The STORED artifact behind this attachment, if it has one — the id the preview panel opens.
+   Resolved from the attachment's own content parts, which works identically for a pending composer
+   attachment (the adapter's parts) and a reloaded message attachment (the parts the AI-SDK converter
+   rebuilt from the persisted message). Returns null when the bytes were never stored, and the caller
+   then keeps the old image dialog rather than offering a preview that would 404. */
+const useAttachmentArtifact = () =>
+  useAuiState(
+    useShallow((s): { id: string; name: string; mime: string } | null => {
+      const a = s.attachment;
+      return artifactFromParts(a.content as never, {
+        name: a.name,
+        mime: a.contentType ?? a.file?.type ?? "",
+      });
+    }),
+  );
 
 const useFileSrc = (file: File | undefined) => {
   const [src, setSrc] = useState<string | undefined>(undefined);
@@ -320,6 +338,15 @@ const AttachmentUI: FC = () => {
 
   const meta = useAttachmentMeta();
   const preview = useAttachmentPreview();
+  const artifact = useAttachmentArtifact();
+  // Clicking an attachment opens the right-hand ARTIFACT PANEL: the document rendered as itself,
+  // plus the exact text the model was given for it. Only offered once the upload has produced a
+  // stored artifact — while it is still uploading, or if the bytes were never kept, there is nothing
+  // to open and a dead click is worse than none.
+  const openArtifact =
+    artifact && !isUploading
+      ? () => usePanel.getState().openArtifact(artifact.id, artifact.name, artifact.mime)
+      : null;
 
   // NON-IMAGE attachments render as a premium horizontal file chip (the file's own content
   // when it can render, else the mime icon); images keep the thumbnail + preview dialog.
@@ -329,10 +356,25 @@ const AttachmentUI: FC = () => {
         <FileRoot
           variant="muted"
           size="default"
+          {...(openArtifact
+            ? {
+                role: "button",
+                tabIndex: 0,
+                onClick: openArtifact,
+                onKeyDown: (e: React.KeyboardEvent) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openArtifact();
+                  }
+                },
+                title: `Preview ${meta.name}`,
+              }
+            : {})}
           className={cn(
             "max-w-[240px]",
             isError && "border border-destructive",
             isComposer && "pe-8",
+            openArtifact && "hover:bg-accent/50 cursor-pointer transition-colors",
           )}
         >
           {isUploading ? (
@@ -373,6 +415,52 @@ const AttachmentUI: FC = () => {
     );
   }
 
+  const tile = (
+    /* radix has no base-ui `render` prop — `asChild` renders the same div. */
+    <TooltipTrigger asChild>
+      <div
+        className={cn(
+          "aui-attachment-tile bg-muted relative size-14 cursor-pointer overflow-hidden rounded-[calc(var(--composer-radius)-var(--composer-padding))] border transition-opacity hover:opacity-75",
+          isError && "border-destructive",
+        )}
+        role="button"
+        tabIndex={0}
+        {...(openArtifact
+          ? {
+              onClick: openArtifact,
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openArtifact();
+                }
+              },
+            }
+          : {})}
+        aria-label={`${typeLabel} attachment${
+          isError ? ", upload failed" : isUploading ? ", uploading" : ""
+        }`}
+      >
+        <AttachmentThumb />
+        {isUploading && (
+          <div
+            aria-hidden="true"
+            className="aui-attachment-tile-uploading bg-background/60 absolute inset-0 flex items-center justify-center backdrop-blur-[1px]"
+          >
+            <Loader2Icon className="text-muted-foreground size-5 animate-spin" />
+          </div>
+        )}
+        {isError && (
+          <div
+            aria-hidden="true"
+            className="aui-attachment-tile-error bg-destructive/10 absolute inset-0 flex items-center justify-center"
+          >
+            <AlertCircleIcon className="text-destructive size-5" />
+          </div>
+        )}
+      </div>
+    </TooltipTrigger>
+  );
+
   return (
     <TooltipProvider>
       <Tooltip>
@@ -384,44 +472,12 @@ const AttachmentUI: FC = () => {
               "aui-attachment-root-message only:*:first:size-24",
           )}
         >
-          <AttachmentPreviewDialog>
-            {/* radix has no base-ui `render` prop — `asChild` renders the same div. */}
-            <TooltipTrigger asChild>
-              <div
-                className={cn(
-                  "aui-attachment-tile bg-muted relative size-14 cursor-pointer overflow-hidden rounded-[calc(var(--composer-radius)-var(--composer-padding))] border transition-opacity hover:opacity-75",
-                  isError && "border-destructive",
-                )}
-                role="button"
-                tabIndex={0}
-                aria-label={`${typeLabel} attachment${
-                  isError
-                    ? ", upload failed"
-                    : isUploading
-                      ? ", uploading"
-                      : ""
-                }`}
-              >
-                <AttachmentThumb />
-                {isUploading && (
-                  <div
-                    aria-hidden="true"
-                    className="aui-attachment-tile-uploading bg-background/60 absolute inset-0 flex items-center justify-center backdrop-blur-[1px]"
-                  >
-                    <Loader2Icon className="text-muted-foreground size-5 animate-spin" />
-                  </div>
-                )}
-                {isError && (
-                  <div
-                    aria-hidden="true"
-                    className="aui-attachment-tile-error bg-destructive/10 absolute inset-0 flex items-center justify-center"
-                  >
-                    <AlertCircleIcon className="text-destructive size-5" />
-                  </div>
-                )}
-              </div>
-            </TooltipTrigger>
-          </AttachmentPreviewDialog>
+          {/* An image with a stored artifact opens the PANEL, like every other attachment type — one
+              consistent gesture, and the panel also shows what the OCR actually read out of it, which
+              for a screenshot is usually the thing you want to check. The full-screen dialog stays as
+              the fallback for an image with no stored artifact (bytes over the Storage blob cap, or
+              Storage unavailable), where there is nothing for the panel to fetch. */}
+          {openArtifact ? tile : <AttachmentPreviewDialog>{tile}</AttachmentPreviewDialog>}
           {isComposer && <AttachmentRemove />}
         </AttachmentPrimitive.Root>
         <TooltipContent side="top">

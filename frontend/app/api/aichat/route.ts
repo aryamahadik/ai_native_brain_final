@@ -318,15 +318,75 @@ async function typeOut(writer: { write: (chunk: any) => void }, id: string, text
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/* ── ATTACHMENTS ──────────────────────────────────────────────────────────────────────────────────
+   An attachment arrives as TWO parts on the user message (see
+   components/aichat/backend-attachment-adapter.ts): a `text` part holding the server-extracted
+   contents wrapped in `<attachment …>…</attachment>`, and a `file` part whose `data` is a URL to the
+   stored original. The two helpers below are what keep each part where it belongs. */
+
+// `[\s\S]` rather than the `s` flag: this file targets a TS lib without `dotAll` in its regex types,
+// and a lazy match keeps two attachments on one message from being swallowed as a single block.
+const ATTACHMENT_BLOCK = /<attachment\b([^>]*)>[\s\S]*?<\/attachment>/gi;
+const ATTACHMENT_NAME = /name="([^"]*)"/i;
+
+/** Replace each `<attachment …>…</attachment>` block with a short `[attached: name]` marker.
+ *
+ *  Used for the LANE inputs (the investigation query, the conversation background) — never for the
+ *  model's own messages. A 120k-character document pasted into the investigation's query string
+ *  would swamp the actual question and blow the router's budget; the lanes need to know a file came
+ *  along, not to re-read it. */
+function withoutAttachments(text: string): string {
+  return text
+    .replace(ATTACHMENT_BLOCK, (_m, attrs: string) => {
+      const n = ATTACHMENT_NAME.exec(attrs ?? "")?.[1];
+      return n ? `[attached: ${n}]` : "[attached file]";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Strip every non-`text` part from the messages before they reach the model.
+ *
+ *  THIS IS REQUIRED, not defensive tidying. Two independent hard failures live in the parts we drop:
+ *
+ *   · IMAGES. All three models in the chain are text-only — probed live, the providers answer
+ *     HTTP 400 "This model does not support image inputs" (Fireworks deepseek-v4-flash) and HTTP 404
+ *     "No endpoints found that support image input" (both nemotron:free). Neither is retryable, so
+ *     one attached screenshot failed the whole turn. Its OCR'd text is already on the message as a
+ *     `text` part, which is the form the model CAN read.
+ *   · EVERYTHING ELSE. `@ai-sdk/openai-compatible` throws `UnsupportedFunctionalityError` for any
+ *     `application/*` file part that is not exactly `application/pdf`, so a .docx would fail at the
+ *     PROVIDER layer even on a vision model.
+ *
+ *  The dropped parts are not lost — they are how the transcript rebuilds its attachment chips after a
+ *  reload and how the artifact panel finds the file to preview. They simply have no business in a
+ *  model request. */
+function sanitizeForModel(messages: unknown[]): unknown[] {
+  return (messages as { role?: string; parts?: { type?: string }[] }[]).map((m) => {
+    const parts = m?.parts;
+    if (!Array.isArray(parts) || !parts.some((p) => p?.type === "file" || p?.type === "image")) {
+      return m;
+    }
+    const kept = parts.filter((p) => p?.type !== "file" && p?.type !== "image");
+    // A message whose ONLY part was a file would become part-less, which some providers reject as an
+    // empty message. Keep it valid and honest instead.
+    return {
+      ...m,
+      parts: kept.length ? kept : [{ type: "text", text: "[file attached]" }],
+    };
+  });
+}
+
 function lastUserText(messages: unknown[]): string {
   const last = [...(messages as { role?: string; parts?: { type?: string; text?: string }[] }[])]
     .reverse()
     .find((m) => m?.role === "user");
-  return (last?.parts ?? [])
-    .filter((p) => p?.type === "text")
-    .map((p) => p.text ?? "")
-    .join(" ")
-    .trim();
+  return withoutAttachments(
+    (last?.parts ?? [])
+      .filter((p) => p?.type === "text")
+      .map((p) => p.text ?? "")
+      .join(" "),
+  );
 }
 
 /* The prior conversation, formatted for the investigator's `context` (#5 chat-context-as-evidence): the
@@ -339,12 +399,16 @@ function conversationContext(messages: unknown[], cap = 6000): string {
   const lines: string[] = [];
   for (const m of msgs.slice(0, -1)) {
     if (m?.role !== "user" && m?.role !== "assistant") continue;
-    let t = (m.parts ?? [])
-      .filter((p) => p?.type === "text")
-      .map((p) => p.text ?? "")
-      .join(" ")
+    // `withoutAttachments` FIRST: an attached document's full text must not be replayed into every
+    // later turn's background context (it is already on its own message, and the cap below would
+    // otherwise spend the whole 6000-char budget on one file).
+    let t = withoutAttachments(
+      (m.parts ?? [])
+        .filter((p) => p?.type === "text")
+        .map((p) => p.text ?? "")
+        .join(" "),
+    )
       .replace(/^:command\[[^\]]*\](?:\{[^}]*\})?\s*/u, "")
-      .replace(/\s+/g, " ")
       .trim();
     if (!t) continue;
     if (t.length > 800) t = t.slice(0, 800) + "…";
@@ -970,6 +1034,7 @@ const ROUTER_GUIDE = [
   "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
   "GROUNDING: any number or record about the workspace MUST come from a tool result this turn, and any current/external claim from a web result. If a tool returns nothing, say so — never invent data.",
+  "ATTACHED FILES: a `<attachment name=… type=… chars=… extracted_by=…>` block inside a user message IS a file they uploaded — that text is the file's actual contents, already extracted server-side (an image or scanned PDF was read by OCR, an Office document was converted, source code was read byte-for-byte). Treat it as the document itself: read it, quote it, and refer to it by its filename. `extracted_by=\"ppocr\"` means the text came from OCR, so it can contain recognition errors and you should not treat a single odd character as meaningful; anything else was read exactly. If the block says no text could be extracted, say plainly that you could not read the file rather than guessing at its contents. NEVER tell the user you cannot see or open attachments — you are being given their contents as text.",
   "A leading `:command[...]` directive on other commands (e.g. translate) is the user's picked mode — honor it in your answer.",
 ].join("\n");
 
@@ -1662,7 +1727,9 @@ export async function POST(req: Request) {
     ]
       .filter(Boolean)
       .join("\n\n"),
-    messages: await convertToModelMessages(messages),
+    // sanitizeForModel: text parts only. An attachment's extracted text is already among them; its
+    // `file`/`image` part would be rejected by the provider (see the function's own comment).
+    messages: await convertToModelMessages(sanitizeForModel(messages) as typeof messages),
     tools: guardToolErrors(makeTools(cookie, sourceSink)),
     stopWhen: stepCountIs(MAX_STEPS),
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
@@ -1691,11 +1758,24 @@ export async function POST(req: Request) {
     originalMessages: messages as never,
     // If the run errors mid-stream, surface a readable line instead of the raw
     // "network error" (the model may already have streamed useful tool cards above).
+    // The PROVIDER'S OWN message reaches here intact (@ai-sdk/openai-compatible sets
+    // errorToMessage: data => data.error.message). It used to be discarded for anything that wasn't
+    // a network blip, which is how an attached image produced the useless "Something went wrong" —
+    // the real answer, "This model does not support image inputs", existed only in the server
+    // console. Keep the friendly line for a transport hiccup and SAY the reason otherwise, so the
+    // next failure of this class is diagnosable from the UI instead of from a log.
     onError: (error) => {
-      const msg = error instanceof Error ? error.message : String(error);
-      return /network|fetch failed|timeout|ECONNRESET|terminated/i.test(msg)
-        ? "The model connection dropped mid-response — please send that again."
-        : "Something went wrong generating the answer — please try again.";
+      const msg = (error instanceof Error ? error.message : String(error)).trim();
+      if (/network|fetch failed|timeout|ECONNRESET|terminated/i.test(msg)) {
+        return "The model connection dropped mid-response — please send that again.";
+      }
+      // An abort (Stop pressed, or the client simply went away) arrives here with an empty or
+      // AbortError message. That is not a failure and must not be logged as one.
+      if (!msg || /abort/i.test(msg)) {
+        return "Something went wrong generating the answer — please try again.";
+      }
+      console.error("[aichat] run failed:", msg);
+      return `Something went wrong generating the answer — ${msg.slice(0, 300)}`;
     },
     execute: async ({ writer }) => {
       writer.merge(result.toUIMessageStream({ sendReasoning: true, sendFinish: false }));

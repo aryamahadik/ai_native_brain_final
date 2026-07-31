@@ -50,6 +50,10 @@
   --color-accent-foreground: var(--aui-accent-foreground);
   --color-popover: var(--aui-popover);
   --color-popover-foreground: var(--aui-popover-foreground);
+  /* `destructive` was referenced by components (attachment.tsx's upload-error states) but never
+     mapped, so `text-destructive`/`border-destructive`/`bg-destructive/10` emitted no CSS at all and
+     a failed upload was styled identically to a healthy one. */
+  --color-destructive: var(--aui-destructive);
 }
 
 html, body { height: 100%; }

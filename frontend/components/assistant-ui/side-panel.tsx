@@ -1,12 +1,15 @@
 "use client";
 
-/* The chat's ONE right-docked side panel. Three contents share the mount:
-     kind="scrape"  → live scrape detail: status, pages/items scraped, current source,
-                      the log feed, the seed list, and a STOP button.
-     kind="sources" → Grok-style source detail: a tile list plus the selected source's
-                      full title/domain/snippet/URL.
-     kind="record"  → a KG record's full detail (opened from an investigation citation),
-                      reusing the Data section's own NodeDetailBody so it matches exactly.
+/* The chat's ONE right-docked side panel. Four contents share the mount:
+     kind="scrape"   → live scrape detail: status, pages/items scraped, current source,
+                       the log feed, the seed list, and a STOP button.
+     kind="sources"  → Grok-style source detail: a tile list plus the selected source's
+                       full title/domain/snippet/URL.
+     kind="record"   → a KG record's full detail (opened from an investigation citation),
+                       reusing the Data section's own NodeDetailBody so it matches exactly.
+     kind="artifact" → an ATTACHED FILE: the document itself (image / pdf / office / media)
+                       plus the exact text the model was given for it. Opened by clicking an
+                       attachment chip. See ArtifactBody.
 
    RIGHT, not left: the left slot in base.tsx is already the thread-list rail, and Grok /
    ChatGPT / Perplexity all dock sources on the right. One mount = one animation contract.
@@ -17,20 +20,23 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  DownloadIcon,
   ExternalLinkIcon,
+  FileTextIcon,
   GlobeIcon,
   Loader2Icon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
 import { EXIT_MS, reducedMotion } from "@/lib/motion";
-import { usePanel } from "@/components/aichat/panel-store";
+import { usePanel, type PanelKind } from "@/components/aichat/panel-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
-import { useResizable, ResizeHandle } from "@/lib/useResizable";
+import { useResizable, ResizeHandle, RAIL_WIDTH_PREFIX } from "@/lib/useResizable";
 import { getGraphNode } from "@/lib/graphApi";
 import { cleanLabel, detailKind } from "@/lib/kgNode";
 import NodeDetailBody from "@/components/data/NodeDetailBody";
+import { artifactUrls, getChatAttachment } from "@/lib/chatFiles";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -361,6 +367,216 @@ function SourcesBody() {
   );
 }
 
+/* ── ARTIFACT ─────────────────────────────────────────────────────────────────────────────────────
+   An attached file, shown as ITSELF plus the exact text the model was given for it.
+
+   Two panes, and the second one is the point. A preview that only rendered the document would leave
+   the interesting question — "what did the AI actually read from this?" — unanswerable, and for an
+   OCR'd screenshot or a converted spreadsheet that is precisely what you want to check. So the panel
+   shows the file, and then the extracted text with its engine and character count named.
+
+   Nothing here is a new rendering stack. The ladder is ported from `components/storage/FileViewer.js`
+   (the app's real file viewer) but the COMPONENT is not reused: it portals itself into
+   `#atmos-overlay-root`, outside `.auic`, and is styled with the app's own tokens — dropping it in
+   here would drag the app palette into the chat's token set. The bytes come from the storage routes
+   that already serve every other file in the product. */
+
+type ArtifactRec = {
+  ok?: boolean;
+  name?: string;
+  mime?: string;
+  kind?: string;
+  size_bytes?: number;
+  text?: string;
+  chars?: number;
+  engine?: string;
+  has_text?: boolean;
+  has_bytes?: boolean;
+  note?: string;
+  error?: string;
+  /** how much of `chars` this response actually carries — the stored copy is capped shorter */
+  shown_chars?: number;
+  text_truncated?: boolean;
+};
+
+const ENGINE_LABEL: Record<string, string> = {
+  ppocr: "PP-OCRv6 medium (OCR)",
+  markitdown: "MarkItDown",
+  kreuzberg: "Kreuzberg",
+  text: "read as text",
+};
+
+function prettyBytes(n: number | undefined) {
+  const b = Number(n || 0);
+  if (!b) return "";
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(b < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+function ArtifactBody() {
+  const { artifactId, artifactName, artifactMime } = usePanel();
+  const [rec, setRec] = useState<ArtifactRec | null>(null);
+  const [loading, setLoading] = useState(true);
+  // office → converted-PDF readiness: 'probing' | 'ready' | 'unavailable'. Probing FIRST triggers the
+  // disk-cached LibreOffice conversion server-side, so the iframe that follows is a cache hit rather
+  // than a long blank frame. MUST be the dedicated /preview/status route, never a HEAD on /preview —
+  // FastAPI's APIRoute registers only the methods it was given, so a HEAD probe gets a 405.
+  const [office, setOffice] = useState<"probing" | "ready" | "unavailable">("probing");
+  const urls = useMemo(() => (artifactId ? artifactUrls(artifactId) : null), [artifactId]);
+
+  useEffect(() => {
+    let alive = true;
+    setRec(null);
+    setLoading(true);
+    if (!artifactId) {
+      setLoading(false);
+      return undefined;
+    }
+    getChatAttachment(artifactId)
+      .then((d: ArtifactRec) => {
+        if (!alive) return;
+        setRec(d);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setRec({ ok: false, error: "Couldn't load this file." });
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [artifactId]);
+
+  const kind = rec?.kind || "";
+  useEffect(() => {
+    if (kind !== "office" || !artifactId || !urls) {
+      setOffice("probing");
+      return undefined;
+    }
+    let alive = true;
+    setOffice("probing");
+    fetch(urls.officeStatus)
+      .then((r) => (r.ok ? r.json() : { ready: false }))
+      .then((d) => {
+        if (alive) setOffice(d?.ready ? "ready" : "unavailable");
+      })
+      .catch(() => {
+        if (alive) setOffice("unavailable");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [kind, artifactId, urls]);
+
+  const name = rec?.name || artifactName || "Attachment";
+  const mime = rec?.mime || artifactMime || "";
+  const text = rec?.text || "";
+  const sub = [
+    prettyBytes(rec?.size_bytes),
+    rec?.chars ? `${rec.chars.toLocaleString()} chars read` : "",
+    rec?.engine ? ENGINE_LABEL[rec.engine] || rec.engine : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  let doc: React.ReactNode = null;
+  if (!urls || rec?.has_bytes === false) {
+    // The text still exists — only the bytes were not kept (over the Storage blob cap, or Storage
+    // disabled). Say which, rather than showing a broken frame.
+    doc = null;
+  } else if (kind === "image") {
+    doc = <img className="aui-art-img" src={urls.raw} alt={name} />;
+  } else if (kind === "pdf") {
+    doc = <iframe className="aui-art-frame" src={urls.raw} title={name} />;
+  } else if (kind === "office") {
+    doc =
+      office === "ready" ? (
+        <iframe className="aui-art-frame" src={urls.office} title={name} />
+      ) : office === "probing" ? (
+        <div className="aui-panel-empty aui-art-msg">
+          <Loader2Icon className="size-3.5 animate-spin" /> Preparing preview…
+        </div>
+      ) : (
+        <div className="aui-panel-empty aui-art-msg">
+          No rendered preview for this file — its text is below.
+        </div>
+      );
+  } else if (kind === "video") {
+    doc = <video className="aui-art-frame" src={urls.raw} controls />;
+  } else if (kind === "audio") {
+    doc = <audio className="aui-art-audio" src={urls.raw} controls />;
+  }
+
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title" title={name}>
+            {name}
+          </div>
+          <div className="aui-panel-sub">
+            <span className="truncate">{loading ? "Loading…" : sub || mime || "File"}</span>
+          </div>
+        </div>
+        {urls && rec?.has_bytes !== false && (
+          <a
+            className="aui-panel-stop aui-art-dl"
+            href={urls.download}
+            download={name}
+            title="Download the original file"
+          >
+            <DownloadIcon className="size-3" />
+            Download
+          </a>
+        )}
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+
+      <div className="aui-side-panel-body">
+        {rec?.ok === false ? (
+          <div className="aui-panel-err">{rec.error || "Couldn't load this file."}</div>
+        ) : null}
+
+        {doc ? <div className="aui-art-stage">{doc}</div> : null}
+
+        <div className="aui-panel-sec">
+          <FileTextIcon className="size-3" /> What the AI read
+        </div>
+        {loading ? (
+          <div className="aui-panel-empty">Loading…</div>
+        ) : text ? (
+          <>
+            {/* Say so when this is not the whole thing. The panel's promise is "what the AI read",
+                and the stored copy is capped shorter than the extraction the model received — a
+                silently shortened transcript under that heading would be a lie. */}
+            {rec?.text_truncated && (
+              <div className="aui-panel-note">
+                Showing the first {(rec.shown_chars ?? 0).toLocaleString()} of{" "}
+                {(rec.chars ?? 0).toLocaleString()} characters. The model received all of them; only
+                the stored copy shown here is capped.
+              </div>
+            )}
+            <pre className="aui-art-text">{text}</pre>
+          </>
+        ) : (
+          <div className="aui-panel-note">
+            {rec?.note || "No readable text could be extracted from this file."}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function RecordBody() {
   const { recordId, recordLabel } = usePanel();
@@ -426,6 +642,15 @@ function RecordBody() {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/* One entry per PanelKind. Typed as Record<PanelKind, …> so adding a kind to the union without
+   adding its body is a COMPILE error instead of a blank panel. */
+const PANEL_BODIES: Record<PanelKind, () => React.ReactNode> = {
+  scrape: () => <ScrapeBody />,
+  sources: () => <SourcesBody />,
+  record: () => <RecordBody />,
+  artifact: () => <ArtifactBody />,
+};
+
 export function SidePanel() {
   const open = usePanel((s) => s.open);
   const kind = usePanel((s) => s.kind);
@@ -472,11 +697,36 @@ export function SidePanel() {
      domain on one line, the ceiling stops the rail crowding out the thread it annotates
      (the thread column is flex-1 and shrinks to match). `position:relative` is set here rather
      than in aichat.css because the grip pins to this element; the panel already declares
-     `will-change:transform`, so it is a containing block either way and nothing re-stacks. */
+     `will-change:transform`, so it is a containing block either way and nothing re-stacks.
+
+     AN ARTIFACT GETS ITS OWN WIDTH. A source list reads fine at 340px; a PDF page or a
+     spreadsheet does not — so the artifact kind persists under a different key with a wider
+     default and ceiling, and the two never overwrite each other. */
+  const isArtifact = kind === "artifact";
+  const railCfg = isArtifact
+    ? { storageKey: "chat-side-panel-artifact", defaultWidth: 520, min: 320, max: 900 }
+    : { storageKey: "chat-side-panel", defaultWidth: 340, min: 280, max: 640 };
   const rail = useResizable({
-    storageKey: "chat-side-panel", side: "right", defaultWidth: 340, min: 280, max: 640,
-    label: "Resize the detail panel",
+    ...railCfg, side: "right", label: "Resize the detail panel",
   });
+
+  /* The hook's own restore effect applies a stored width when the key changes, but does nothing
+     when the new key has never been dragged — so the first artifact would open at whatever width
+     the sources rail was left at. Apply the kind's default in exactly that case. */
+  const setRailWidth = rail.setWidth;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(RAIL_WIDTH_PREFIX + railCfg.storageKey);
+    } catch {
+      /* private mode — the default is the right answer anyway */
+    }
+    if (stored == null) setRailWidth(railCfg.defaultWidth);
+    // Keyed on the storage key alone: the other config values are derived from it, and depending on
+    // the whole object would re-run on every render (it is a fresh literal each time).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [railCfg.storageKey]);
 
   // Hooks must run on every render, so the early return sits BELOW them.
   if (!mounted || !kind) return null;
@@ -492,7 +742,11 @@ export function SidePanel() {
       aria-labelledby="aui-panel-title"
       /* deliberately NOT aria-modal and no focus trap — the thread stays usable */
     >
-      {kind === "scrape" ? <ScrapeBody /> : kind === "record" ? <RecordBody /> : <SourcesBody />}
+      {/* An explicit map, not a ternary chain. `sources` used to be the FALL-THROUGH arm, so adding a
+          kind and forgetting to extend the chain rendered an empty sources body rather than failing —
+          a silent wrong answer. Every kind now names its own component and an unknown one renders
+          nothing at all, which is visible. */}
+      {PANEL_BODIES[kind]?.() ?? null}
       <ResizeHandle {...rail.handleProps} />
     </aside>
   );

@@ -124,6 +124,17 @@ from . import graph, evidence_tools, lookup_tools  # noqa: E402
 # ── module state (loaded ONCE in main, kept hot) ──────────────────────────────────────────────
 KG = None
 SIG = ""
+# Weighted-RRF fusion weights for graph_search. MEASURED against an independent LLM-judged qrel; see
+# the sweep table at the fusion site. Do not raise KG_FUSE_GRAPH toward 1.0 — every one of the sweep's
+# worst results had the graph leg at full weight.
+W_DENSE = float(os.environ.get("KG_FUSE_DENSE", "1.0"))
+W_LEXICAL = float(os.environ.get("KG_FUSE_LEXICAL", "0.8"))
+W_GRAPH = float(os.environ.get("KG_FUSE_GRAPH", "0.3"))
+# Query-conditioned graph expansion (QAFD-RAG form). alpha/beta are the paper's a=1, b=1/4.
+GRAPH_ALPHA = float(os.environ.get("KG_GRAPH_ALPHA", "1.0"))
+GRAPH_BETA = float(os.environ.get("KG_GRAPH_BETA", "0.25"))
+GRAPH_FANOUT = int(os.environ.get("KG_GRAPH_FANOUT", "25"))
+GRAPH_POOL = int(os.environ.get("KG_GRAPH_POOL", "60"))
 EMBED_READY = False
 _LOCK = threading.Lock()   # serialize tool calls: KG numpy reads / the arcade client / the
                            # field_index cache are not guaranteed thread-safe, and FastAPI runs sync
@@ -456,7 +467,204 @@ def _h_who_is(args):
     return "\n".join(lines), steps, receipt, data
 
 
+def _h_graph_search(args):
+    """THE FAST LANE — real-time graph traversal, no jury, no debate, no LLM in this call.
+
+    This is the "gear one" the product was missing. The full R0-R11 investigation is a jury trial:
+    ~450s and hundreds of model calls to make a CAUSAL claim safe to publish, of which only about
+    5-10s is retrieval. Most questions do not need a trial — their answer is written down somewhere
+    and wants retrieval. This answers those, from memory that is already resident.
+
+    THREE RETRIEVERS, FUSED. Each finds things the others miss, which is the whole point:
+      · MEANING   — cosine over the node embeddings already in RAM (a single numpy matmul; measured
+                    0.75ms over 13.5k nodes, 2.65ms over 50k). No DB round-trip, no ANN build.
+      · LITERAL   — substring over labels, so an exact token (a version, an error class, a ticket key)
+                    is reachable even when it embeds poorly. Cheap and it catches what cosine drops.
+      · GRAPH     — one hop out from the meaning hits, along real edges. THIS is the part a pure
+                    vector store cannot do: a record that never mentions the query's words but sits
+                    one edge away from something that does. Edge trust weights the hop, so a
+                    REFERENCES neighbour outranks a TEMPORAL_NEAR one.
+
+    Fusion is Reciprocal Rank Fusion (k=60, the Cormack constant) over the three RANKINGS, with an
+    explicit id tie-break so the same query returns the same order every run. RRF over RETRIEVERS is
+    the variant the literature supports; RRF over generated query variants is the one that measurably
+    hurts, and is deliberately not done.
+
+    Returns EVIDENCE WITH PROVENANCE — every hit carries its node id, integration, stream and why it
+    surfaced — so the caller can cite it. It states what it found; it never explains why.
+    """
+    import time as _t
+    t0 = _t.perf_counter()
+    q = (args.get("query") or "").strip()
+    k = max(1, min(int(args.get("limit") or 12), 40))
+    integrations = [str(i).lower() for i in (args.get("integrations") or []) if i]
+    if not q:
+        return "[TOOL ERROR] graph_search needs a query.", [], None
+
+    if KG is None:
+        return "[TOOL ERROR] The knowledge graph is not loaded.", [], None
+
+    import numpy as np
+    nodes = KG.nodes
+    # ── 1. MEANING ───────────────────────────────────────────────────────────
+    dense, qv, sim_of = [], None, {}
+    try:
+        from .. import embedder
+        with _LOCK:
+            qv = np.asarray(embedder.embed([q])[0], dtype="float32")
+        nq = float(np.linalg.norm(qv)) or 1.0
+        qv = qv / nq
+        ids, mat = [], []
+        for nid, n in nodes.items():
+            e = n.get("emb")
+            if e is None:
+                continue
+            if integrations and (n.get("integration") or "").lower() not in integrations:
+                continue
+            ids.append(nid)
+            mat.append(e)
+        if mat:
+            M = np.asarray(mat, dtype="float32")
+            nrm = np.linalg.norm(M, axis=1, keepdims=True)
+            nrm[nrm == 0] = 1.0
+            sims = (M / nrm) @ qv
+            # Every node's cosine to the query, kept rather than discarded. The graph leg below needs
+            # exactly this to weight edges by the QUERY, and recomputing it would be the expensive part.
+            sim_of = dict(zip(ids, sims.tolist()))
+            top = np.argsort(-sims)[:max(k * 4, 60)]
+            dense = [(ids[i], float(sims[i])) for i in top]
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[kg_worker] graph_search dense leg unavailable: {type(e).__name__}: {e}", flush=True)
+
+    # ── 2. LITERAL — real BM25 over FULL record text ─────────────────────────
+    # This used to be `hits / len(terms)` over the 120-char label: no IDF, no length normalisation,
+    # so `PromoValidationError` ranked exactly like "the", and anything past character 120 of a
+    # record was unreachable. BM25 over `node_text` fixes both.
+    lex = []
+    try:
+        from . import sparse_index
+        sidx = sparse_index.for_kg(KG, db=_DB_NAME, sig=SIG)
+        if sidx is not None:
+            lex = sidx.search(q, k=max(k * 4, 60))
+            if integrations:
+                lex = [(nid, sc) for nid, sc in lex
+                       if (nodes.get(nid, {}).get("integration") or "").lower() in integrations]
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[kg_worker] graph_search lexical leg degraded: {type(e).__name__}: {e}", flush=True)
+
+    # ── 3. GRAPH — one hop out from the strongest meaning hits ───────────────
+    # WAS: weight = EDGE_TRUST[edge_type] — a NINE-VALUE step function over 111,047 edges (all 44,006
+    # TOPIC_AFFINITY edges scored exactly 0.35) — then sorted (-w, str(node_id)) and truncated at 30.
+    # Inside a trust band that sort is ALPHABETICAL BY NODE ID, and RRF consumes RANK, so this leg fed
+    # the fusion a near-random permutation. That — not "one-hop evidence is weak" — is why the measured
+    # weight sweep drove g down to 0.3 and made g=1.0 the three worst configurations.
+    #
+    # The fix is the 2026 consensus that edge weight must be a function of the QUERY, not of the index:
+    # QAFD-RAG (arXiv 2605.18775, 21 Apr 2026) w(q,u,v)=sim(h_u,h_v)·(a+b·(sim(h_u,h_q)+sim(h_v,h_q)));
+    # QASA (arXiv 2606.30133, 29 Jun 2026) isolates the semantic gate at +7.4 F1 MuSiQue; CatRAG
+    # (arXiv 2602.01965, ACL 2026 Findings) names the failure the "Static Graph Fallacy".
+    # Those papers must APPROXIMATE "is there a real relation here" with sim(h_u,h_v). We do not have to:
+    # we know the relation, its type, its confidence and its extraction score. That is the part of this
+    # graph no public benchmark can measure.
+    from .agentic.kgstore import EDGE_TRUST, _DEFAULT_TRUST
+    # Seed from dense AND lexical. Seeding only from dense made the "independent" third net a
+    # derivative of the first — which also quietly violated the independence assumption the Chapman
+    # estimator in check_coverage relies on. An identifier query's right seed is the BM25 hit.
+    seed_ids = list(dict.fromkeys([nid for nid, _ in dense[:6]] + [nid for nid, _ in lex[:4]]))
+    seed_set = set(seed_ids)
+    reached = {}
+    for sid in seed_ids:
+        qu = max(sim_of.get(sid, 0.0), 0.0)          # how good the seed itself was
+        cand = []
+        for nbr, e in KG.neighbors(sid):
+            if nbr in seed_set:
+                continue
+            if integrations and (nodes.get(nbr, {}).get("integration") or "").lower() not in integrations:
+                continue
+            et = e.get("edge_type") or ""
+            try:
+                conf = max(0.1, min(1.0, float(e.get("confidence") or 1.0)))
+            except Exception:
+                conf = 1.0
+            try:
+                esc = float(e.get("score") or 0.0)
+            except Exception:
+                esc = 0.0
+            prior = EDGE_TRUST.get(et, _DEFAULT_TRUST) * conf * (0.75 + 0.25 * esc)
+            w = prior * (GRAPH_ALPHA + GRAPH_BETA * (qu + max(sim_of.get(nbr, 0.0), 0.0)))
+            cand.append((w, nbr, et))
+        cand.sort(key=lambda x: (-x[0], str(x[1])))
+        for w, nbr, et in cand[:GRAPH_FANOUT]:       # a hub cannot own the leg
+            if w > reached.get(nbr, (0.0, ""))[0]:
+                reached[nbr] = (w, et)
+    graph_rank = sorted(reached.items(), key=lambda x: (-x[1][0], str(x[0])))[:max(k * 2, GRAPH_POOL)]
+
+    # ── FUSE — WEIGHTED Reciprocal Rank Fusion ───────────────────────────────
+    # The weights are MEASURED, not chosen. Against an independent LLM-judged qrel (757 labels over
+    # 12 queries, TREC-style pooling — see tools/bench_retrieval.py), a 36-point weight sweep gave:
+    #
+    #     d=1.0 b=0.8 g=0.3   nDCG@10 0.866   <- shipped
+    #     d=1.0 b=0.8 g=0.2           0.865
+    #     d=1.0 b=0.4 g=0.0           0.858
+    #     d=1.0 b=1.0 g=1.0 (uniform) 0.773
+    #     d=1.0 b=0.0 g=1.0           0.698   <- worst
+    #
+    # UNIFORM RRF WAS WORSE THAN PLAIN DENSE SEARCH (0.773 vs 0.811 for dense alone): fusing an
+    # equally-weighted graph leg actively degraded the ranking. The three worst weightings in the whole
+    # sweep all have g=1.0. A one-hop neighbour is REAL but WEAK evidence — it belongs as a nudge, not
+    # as a peer of the retriever that actually understood the query. Down-weighted it is worth ~+1
+    # nDCG point over dropping it entirely (0.866 vs 0.858), which is why it stays in at 0.3.
+    K = 60.0
+    fused = {}
+    for name, ranking, w in (("dense", dense, W_DENSE),
+                             ("lexical", lex, W_LEXICAL),
+                             ("graph", graph_rank, W_GRAPH)):
+        if w <= 0:
+            continue
+        for rank, (nid, _s) in enumerate(ranking):
+            fused[nid] = fused.get(nid, 0.0) + w / (K + rank + 1)
+    order = sorted(fused.items(), key=lambda x: (-x[1], str(x[0])))[:k]
+
+    dense_ids = {n for n, _ in dense}
+    lex_ids = {n for n, _ in lex}
+    hop_by = {n: m for n, (w, m) in reached.items()}
+
+    lines, rows = [], []
+    for nid, score in order:
+        n = nodes.get(nid) or {}
+        why = []
+        if nid in dense_ids:
+            why.append("meaning")
+        if nid in lex_ids:
+            why.append("literal")
+        if nid in hop_by:
+            why.append(f"1 hop via {hop_by[nid]}")
+        # `node_text` already prefixes "[integration/stream] " for a signal, so adding `src` again
+        # printed it twice. Strip our own prefix when the text already carries one.
+        txt = (KG.node_text(nid, 220) or KG.label(nid) or "").strip()
+        src = "/".join(x for x in (n.get("integration"), n.get("stream")) if x) or n.get("node_type") or "kg"
+        body = txt[len(f"[{src}]"):].strip() if txt.startswith(f"[{src}]") else txt
+        lines.append(f"  • [{src}] {body}   ({', '.join(why)})")
+        rows.append([src, body[:80], ", ".join(why)])
+
+    ms = (_t.perf_counter() - t0) * 1000.0
+    header = (f"{len(order)} result(s) for {q!r} — {len(dense)} by meaning, {len(lex)} literal, "
+              f"{len(graph_rank)} reached by one graph hop; fused. {ms:.0f}ms.")
+    if not order:
+        header = (f"Nothing in the graph matches {q!r}"
+                  + (f" within {', '.join(integrations)}" if integrations else "") + ".")
+    steps = [{"kind": "graph", "title": f"Traversed the graph · {len(order)} hits",
+              "detail": f"{ms:.0f}ms · meaning+literal+1-hop"}]
+    receipt = {"query": q, "returned": len(order), "dense": len(dense), "lexical": len(lex),
+               "graph_hop": len(graph_rank), "ms": round(ms, 1),
+               "integrations": integrations or "all",
+               "node_ids": [nid for nid, _ in order]}
+    data = ({"columns": ["Source", "Record", "Why"], "rows": rows[:30]} if rows else None)
+    return header + ("\n" + "\n".join(lines) if lines else ""), steps, receipt, data
+
+
 _HANDLERS = {
+    "graph_search": _h_graph_search,
     "kg_count": _h_count,
     "kg_breakdown": _h_breakdown,
     "kg_sample": _h_sample,
@@ -583,6 +791,18 @@ def main():
         embedder.embed(["warmup"])            # eager-load EmbeddingGemma so the first semantic query is hot
         EMBED_READY = True
         print("[kg_worker] embedder warm.", flush=True)
+        try:
+            # Build (or load) the BM25 lexical index now, so the FIRST graph_search does not pay for
+            # it. Measured 2.6s over 22,607 nodes; persisted, so a restart on an unchanged graph loads
+            # it instead of rebuilding.
+            import time as _t
+            from . import sparse_index
+            _t0 = _t.perf_counter()
+            _si = sparse_index.for_kg(KG, db=_DB_NAME, sig=SIG)
+            print(f"[kg_worker] BM25 lexical index ready "
+                  f"({len(_si.ids) if _si else 0} docs, {_t.perf_counter()-_t0:.1f}s).", flush=True)
+        except Exception as _e:
+            print(f"[kg_worker] BM25 index unavailable (lexical leg degrades): {_e}", flush=True)
     except Exception as e:
         EMBED_READY = False
         print(f"[kg_worker] embedder warm failed (semantic tools degrade): {e}", flush=True)

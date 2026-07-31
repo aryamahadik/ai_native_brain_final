@@ -7,7 +7,7 @@
    formatFileSize) are reused by the composer attachment chip so composer + message look
    identical. Themed with the --aui-* tokens; light + dark. */
 
-import type { FC, PropsWithChildren, ReactNode } from "react";
+import type { ComponentPropsWithoutRef, FC, PropsWithChildren, ReactNode } from "react";
 import type { FileMessagePartComponent } from "@assistant-ui/react";
 import {
   BracesIcon,
@@ -42,6 +42,13 @@ export function getMimeTypeIcon(mimeType: string | undefined): LucideIcon {
 // decoded byte length of a base64 / data-URL string
 export function getBase64Size(base64: string | undefined): number {
   if (!base64) return 0;
+  /* A file part's `data` is not always base64 any more. The chat's attachment adapter puts an HTTP
+     URL there — pointing at the stored original — precisely so a 5 MB screenshot is not persisted
+     and re-sent as ~6.7 MB of base64 on every turn. Measuring a URL's length as if it were base64
+     produced a confident, entirely fabricated file size on every reloaded chip (a ~90-char URL read
+     as "67 B"). Return 0 instead, which callers already treat as "size unknown" and render as the
+     file's type. */
+  if (/^(https?:|blob:)/i.test(base64)) return 0;
   const b64 = base64.includes(",") ? base64.slice(base64.indexOf(",") + 1) : base64;
   const clean = b64.replace(/=+$/, "");
   const padding = b64.length - clean.length;
@@ -157,12 +164,23 @@ const fileRootVariants = cva(
   },
 );
 
+/* `...rest` is FORWARDED to the div, and that is load-bearing rather than cosmetic: this component
+   used to destructure only {variant,size,className,children} and drop everything else, so a caller
+   passing `onClick` / `role` / `tabIndex` got a chip that silently did nothing. TypeScript does not
+   catch it either — a JSX spread of a non-literal object skips excess-property checking — so the
+   only symptom was a dead click. (The attachment chip's click-to-open-the-artifact-panel was exactly
+   that bug.) */
 export type FileRootProps = PropsWithChildren<
-  VariantProps<typeof fileRootVariants> & { className?: string }
+  VariantProps<typeof fileRootVariants> &
+    Omit<ComponentPropsWithoutRef<"div">, "color"> & { className?: string }
 >;
 
-export const FileRoot: FC<FileRootProps> = ({ variant, size, className, children }) => (
-  <div data-slot="aui_file-root" className={cn(fileRootVariants({ variant, size }), className)}>
+export const FileRoot: FC<FileRootProps> = ({ variant, size, className, children, ...rest }) => (
+  <div
+    data-slot="aui_file-root"
+    className={cn(fileRootVariants({ variant, size }), className)}
+    {...rest}
+  >
     {children}
   </div>
 );

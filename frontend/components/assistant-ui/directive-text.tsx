@@ -203,8 +203,24 @@ const DirectiveTextImpl = createDirectiveText(
   unstable_defaultDirectiveFormatter,
 );
 
+/* An ATTACHMENT ENVELOPE is not message prose and must never be painted into the bubble.
+   An attachment reaches the model as a `text` part — `<attachment name=…>…file contents…</attachment>`
+   — because that is the only shape a text-only model can read (see backend-attachment-adapter.ts).
+   But `AISDKMessageConverter.convertParts` maps EVERY part into `message.content`, so the same text
+   part is also handed to `MessagePrimitive.Parts`: without this guard, attaching a PDF prints the
+   entire extracted document — up to 120,000 characters — inside the user's chat bubble, directly
+   above the attachment chip that already represents it.
+
+   Matched on the WHOLE part (anchored, and the part must be nothing but the envelope) so a message
+   that merely mentions the tag in prose still renders normally. */
+const ATTACHMENT_ONLY = /^\s*<attachment\b[^>]*>[\s\S]*<\/attachment>\s*$/i;
+
 /** `Text` message part component that renders directive syntax as inline chips. */
-export const DirectiveText: TextMessagePartComponent = memo(DirectiveTextImpl);
+export const DirectiveText: TextMessagePartComponent = memo((props) => {
+  if (typeof props.text === "string" && ATTACHMENT_ONLY.test(props.text)) return null;
+  return <DirectiveTextImpl {...props} />;
+});
+DirectiveText.displayName = "DirectiveText";
 
 /* ── LIVE composer chip (C3) ───────────────────────────────────────────────
    `LexicalComposerInput`'s `directiveChip` prop (react-lexical) renders this

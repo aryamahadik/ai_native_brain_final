@@ -2,18 +2,20 @@
 
 import { create } from "zustand";
 
-// Shared open/close state for the chat's ONE right-docked side panel. Three contents share
+// Shared open/close state for the chat's ONE right-docked side panel. Four contents share
 // the mount: the live web-scrape detail (logs / pages / items / stop), the Grok-style
-// source detail, and a KG record detail (opened from an investigation citation — reuses the
+// source detail, a KG record detail (opened from an investigation citation — reuses the
 // Data section's own NodeDetailBody so a citation and a Data-table row show the identical
-// detail). Deliberately NOT persisted (unlike model-store): a live scrape id must not
+// detail), and an ARTIFACT — an attached file, rendered as itself (image / pdf / office /
+// media) alongside the exact text the model was given for it.
+// Deliberately NOT persisted (unlike model-store): a live scrape id must not
 // survive a reload, or a reopened tab would poll a job that is long gone.
 //
 // zustand rather than a React context because tool cards are registered globally via
 // useAssistantToolUI and a non-React caller needs to be able to fire
 // `usePanel.getState().openScrape(...)` straight from an event handler.
 
-export type PanelKind = "scrape" | "sources" | "record";
+export type PanelKind = "scrape" | "sources" | "record" | "artifact";
 
 export type PanelSource = {
   url: string;
@@ -38,9 +40,15 @@ type PanelState = {
   recordId: string | null;
   /** the citation's own label text — shown as the panel title while the fetch resolves */
   recordLabel: string;
+  /** the storage item id of the attachment showing, when the panel is kind="artifact" */
+  artifactId: string | null;
+  /** name + mime carried from the chip, so the header is right before the fetch resolves */
+  artifactName: string;
+  artifactMime: string;
   openScrape: (query: string, scrapeId: string | null, seeds?: string[]) => void;
   openSources: (sources: PanelSource[], activeUrl?: string | null) => void;
   openRecord: (nodeId: string, label?: string) => void;
+  openArtifact: (id: string, name?: string, mime?: string) => void;
   close: () => void;
 };
 
@@ -54,12 +62,17 @@ export const usePanel = create<PanelState>((set) => ({
   activeUrl: null,
   recordId: null,
   recordLabel: "",
+  artifactId: null,
+  artifactName: "",
+  artifactMime: "",
   openScrape: (query, scrapeId, seeds = []) =>
     set({ open: true, kind: "scrape", query, scrapeId, seeds }),
   openSources: (sources, activeUrl = null) =>
     set({ open: true, kind: "sources", sources, activeUrl }),
   openRecord: (nodeId, label = "") =>
     set({ open: true, kind: "record", recordId: nodeId, recordLabel: label }),
+  openArtifact: (id, name = "", mime = "") =>
+    set({ open: true, kind: "artifact", artifactId: id, artifactName: name, artifactMime: mime }),
   // Only `open` flips. The payload is kept so the exit animation still has something to
   // render — the panel unmounts on the EXIT_MS timer, not the instant open goes false.
   close: () => set({ open: false }),

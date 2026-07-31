@@ -3,9 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AssistantRuntimeProvider,
-  CompositeAttachmentAdapter,
-  SimpleImageAttachmentAdapter,
-  SimpleTextAttachmentAdapter,
   useAssistantRuntime,
   useAui,
   useAuiState,
@@ -21,6 +18,8 @@ import {
   useBackendHistoryAdapter,
   useBackendThreadListAdapter,
 } from "@/components/aichat/backend-thread-adapter";
+import { createBackendAttachmentAdapter } from "@/components/aichat/backend-attachment-adapter";
+import { toast } from "@/lib/notify";
 
 // The chat runtime, DB-backed: threads + messages persist to the platform's
 // existing /api/chat/threads backend (see backend-thread-adapter.tsx). This
@@ -49,14 +48,37 @@ function useBackendChatThreadRuntime() {
   );
   const chat = useChat({ id, transport });
   const history = useBackendHistoryAdapter();
-  // Accept images AND text-based files (.txt/.md/.json/.csv…) — the model can read text
-  // files as content; both render through the premium File card / attachment chip.
-  const [attachments] = useState(
-    () =>
-      new CompositeAttachmentAdapter([
-        new SimpleImageAttachmentAdapter(),
-        new SimpleTextAttachmentAdapter(),
-      ]),
+  // EVERY file type. Each pick is uploaded to /api/chat/attachment, which extracts its text
+  // (PP-OCRv6 medium for images and scanned PDFs, MarkItDown for Office, Kreuzberg for the rest,
+  // raw UTF-8 for source code) and keeps the original so the artifact panel can render it back.
+  // See backend-attachment-adapter.ts for why the two library adapters could not work here: their
+  // combined accept list excluded pdf/docx/code, and every model in the chain is text-only, so an
+  // image part is rejected by the provider itself.
+  //
+  // THE THREAD ID MUST BE THE **REMOTE** ONE. `s.threadListItem.id` is the runtime's local handle,
+  // and for a thread that has not been persisted yet that is a `__LOCALID_…` placeholder — the
+  // history adapter is explicit that "the server mints a UUID and the RETURNED id is the remote
+  // identity". The upload's thread_id is what `initiatives.find_by_thread` matches on to route a
+  // file into the initiative a conversation produced, so a local placeholder would silently skip
+  // that. Read the remote id the same way the history adapter does, and fall back to "" (the
+  // endpoint treats an unknown thread as "no initiative", which is the correct behaviour for a
+  // brand-new conversation).
+  const threadIdRef = useRef<() => string>(() => "");
+  threadIdRef.current = () => {
+    try {
+      return (aui.threadListItem.source ? aui.threadListItem().getState().remoteId : "") || "";
+    } catch {
+      return "";   // the thread item is not mounted yet — no initiative to route to anyway
+    }
+  };
+  const [attachments] = useState(() =>
+    createBackendAttachmentAdapter({
+      threadId: () => threadIdRef.current(),
+      // The library's own failure paths are SILENT — the dropzone swallows into console.error and
+      // ComposerAddAttachment neither awaits nor catches — so an unreadable file used to do
+      // literally nothing visible. Say it out loud.
+      onError: (message) => toast(message, { type: "error" }),
+    }),
   );
   const runtime = useAISDKRuntime(chat, { adapters: { history, attachments } });
   transport.setRuntime(runtime);

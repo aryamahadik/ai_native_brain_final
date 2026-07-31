@@ -297,7 +297,7 @@ class KGStore:
         return True
 
     # ── retrieval primitives ─────────────────────────────────────────────────
-    def semantic(self, query_vec, k=200, node_type=None, integrations=None, streams=None):
+    def semantic(self, query_vec, k=200, node_type=None, integrations=None, streams=None, ids=None):
         """Top-k semantically similar nodes. O(log N) with HNSW, no DB round-trip.
 
         `node_type` / `integrations` / `streams` filter INSIDE the index (hnswlib filter
@@ -312,6 +312,10 @@ class KGStore:
         want_t = {node_type} if isinstance(node_type, str) else (set(node_type) if node_type else None)
         want_i = set(integrations) if integrations else None
         want_s = set(streams) if streams else None
+        # `ids` restricts the search to an explicit node set INSIDE the index, so a scoped search
+        # returns a true top-k within that scope. Filtering AFTER a global search ("global top-3k
+        # then intersect") routinely came back empty and silently fell through to an unscoped result.
+        want_n = set(ids) if ids else None
 
         def _ok(pos):
             if want_t and (self._meta_type[pos] if pos < len(self._meta_type) else "") not in want_t:
@@ -319,6 +323,8 @@ class KGStore:
             if want_i and (self._meta_integ[pos] if pos < len(self._meta_integ) else "") not in want_i:
                 return False
             if want_s and (self._meta_stream[pos] if pos < len(self._meta_stream) else "") not in want_s:
+                return False
+            if want_n and (self._ids[pos] if pos < len(self._ids) else None) not in want_n:
                 return False
             return True
 
@@ -442,7 +448,13 @@ class KGStore:
                         et_ors.append("edge_type LIKE :et_relpx")
                     if et_ors:
                         where.append("(" + " OR ".join(et_ors) + ")")
-                sql = ("SELECT edge_type, confidence, outV().node_id AS f, inV().node_id AS t "
+                # `score` and the real `edge_type` are BOTH carried through. They used to be dropped:
+                # the SELECT omitted `score`, so `scope._topic_signals` read 0.0 for every edge and
+                # rejected all 44,006 active TOPIC_AFFINITY edges against its 0.28 floor (their real
+                # scores are 0.62-0.71) — the single largest edge type in the graph, 100% discarded.
+                # And the type was reconstructed downstream by nearest-weight lookup, which maps
+                # SUBTOPIC_OF onto ENTITY_TOPIC (identical trust 0.5) and every REL_* onto MENTIONS.
+                sql = ("SELECT edge_type, confidence, score, outV().node_id AS f, inV().node_id AS t "
                        "FROM kg_edges WHERE " + " AND ".join(where) + f" LIMIT {cap}")
                 try:
                     rows = query_on(self.db, sql, params) or []
@@ -462,16 +474,45 @@ class KGStore:
                     except Exception:
                         conf = 1.0
                     w *= max(0.1, min(1.0, conf))
+                    try:
+                        sc = float(r.get("score") or 0.0)
+                    except Exception:
+                        sc = 0.0
                     for a, b in ((f, t), (t, f)):
                         if a in self._adj_cache:
-                            self._adj_cache[a].append((b, round(w, 4)))
+                            self._adj_cache[a].append((b, round(w, 4), et, sc))
                 for c in chunk:                       # dedup: keep strongest edge per pair
                     best = {}
-                    for nb, w in self._adj_cache.get(c, []):
-                        if w > best.get(nb, 0.0):
-                            best[nb] = w
-                    self._adj_cache[c] = sorted(best.items(), key=lambda x: (-x[1], str(x[0])))
+                    for nb, w, et2, sc2 in self._adj_cache.get(c, []):
+                        if w > best.get(nb, (0.0,))[0]:
+                            best[nb] = (w, et2, sc2)
+                    # Sorted on a TOTAL order — (-weight, id) — so the adjacency is byte-stable run to
+                    # run. Ties resolved by dict insertion order were a real nondeterminism source.
+                    self._adj_cache[c] = sorted(
+                        ((nb, v[0], v[1], v[2]) for nb, v in best.items()),
+                        key=lambda x: (-x[1], str(x[0])))
         return {n: self._adj_cache.get(n, []) for n in ids}
+
+    def signals_for_integration(self, integration):
+        """Every SIGNAL node id for one integration, from the resident ANN metadata.
+
+        O(N) over arrays already in memory — no DB round-trip and, critically, no dependence on what
+        has been hydrated. `LazyKG` answered this from its lazily-populated `signals` map, which is
+        EMPTY when `scope_topics` runs (it is the first tool called), so naming an integration
+        silently scoped to nothing and the "a github query must not land on Gitlab" lock was dead.
+        """
+        if not self.ensure_ann():
+            return set()
+        want = (integration or "").strip().lower()
+        if not want:
+            return set()
+        out = set()
+        for pos, nid in enumerate(self._ids):
+            if (self._meta_type[pos] if pos < len(self._meta_type) else "") != "signal":
+                continue
+            if (self._meta_integ[pos] if pos < len(self._meta_integ) else "").lower() == want:
+                out.add(nid)
+        return out
 
     def degree(self, node_id):
         return len(self._adj_cache.get(node_id, ())) or 1
@@ -517,7 +558,7 @@ class KGStore:
                 p[u] = p.get(u, 0.0) + alpha * ru
                 spread = (1.0 - alpha) * ru
                 r[u] = 0.0
-                for nb, w in nbrs:
+                for nb, w, _et, _sc in nbrs:
                     if len(touched) >= max_touch and nb not in touched:
                         continue
                     share = spread * (w / deg)

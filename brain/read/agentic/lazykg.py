@@ -163,11 +163,16 @@ class LazyKG:
                 slot = self.adj.setdefault(src, [])
                 seen = {self.edges[i][1] for _, i in
                         [(a, b) for a, b in slot]} if slot else set()
-                for nb, w in nbrs:
+                for nb, w, et, sc in nbrs:
                     if nb in seen:
                         continue
-                    self.edges.append({"edge_type": self._edge_type_for(w),
-                                       "confidence": w, "from": src, "to": nb})
+                    # The REAL edge_type and score, straight from the row. These used to be lost:
+                    # `expand` collapsed the type to a trust weight and `_edge_type_for` guessed it
+                    # back by nearest weight — which silently mapped SUBTOPIC_OF onto ENTITY_TOPIC
+                    # (identical trust) and every REL_* onto MENTIONS, and dropped `score` entirely
+                    # so every TOPIC_AFFINITY edge failed its cosine floor at 0.0.
+                    self.edges.append({"edge_type": et or self._edge_type_for(w),
+                                       "confidence": w, "score": sc, "from": src, "to": nb})
                     slot.append((nb, len(self.edges) - 1))
         self._hydrated.update(ids)
         self._g = None                      # invalidate induced graph
@@ -242,7 +247,19 @@ class LazyKG:
         return _g._clean(n.get("label") or nid)
 
     def signals_for_integration(self, integration):
-        if self._sig_by_int is None:
+        """Delegates to the STORE, which answers from resident ANN metadata.
+
+        This used to read `self.signals` — a lazily-populated map that is still EMPTY at the point
+        `scope_topics` (the first tool called) asks the question, so every named integration resolved
+        to the empty set and the named-integration scoping lock silently did nothing.
+        """
+        try:
+            got = self.store.signals_for_integration(integration)
+            if got:
+                return got
+        except Exception as e:                                # noqa: BLE001
+            print(f"[lazykg] signals_for_integration fell back: {type(e).__name__}: {e}")
+        if self._sig_by_int is None:                          # hydrated-only fallback
             self._sig_by_int = {}
             for sid, s in list(self.signals.items()):
                 self._sig_by_int.setdefault((s.get("integration") or "").lower(), set()).add(sid)
@@ -393,14 +410,10 @@ class LazyKG:
     def topk_topics(self, qvec, k=5):
         return self.store.semantic(qvec, k=k, node_type=("topic", "umbrella"))
 
+    # `restrict` is pushed INTO the index rather than applied after a global search — the old
+    # "global top-3k then intersect" returned far fewer than k inside a scope, and often zero.
     def topk_entities(self, qvec, k=10, restrict=None):
-        hits = self.store.semantic(qvec, k=k * (3 if restrict else 1), node_type="entity")
-        if restrict is not None:
-            hits = [h for h in hits if h[0] in restrict]
-        return hits[:k]
+        return self.store.semantic(qvec, k=k, node_type="entity", ids=restrict)[:k]
 
     def topk_signals(self, qvec, k=10, restrict=None):
-        hits = self.store.semantic(qvec, k=k * (3 if restrict else 1), node_type="signal")
-        if restrict is not None:
-            hits = [h for h in hits if h[0] in restrict]
-        return hits[:k]
+        return self.store.semantic(qvec, k=k, node_type="signal", ids=restrict)[:k]

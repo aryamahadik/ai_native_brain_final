@@ -45,7 +45,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 // width is applied BEFORE paint on the client and nothing runs on the server.
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-const STORE_PREFIX = 'atmos_rail_w:';
+/* Exported because a rail that SWAPS storageKey at runtime (the chat side panel does — a document
+   preview wants a different width from a source list) needs to know whether the new key has a stored
+   width before deciding to apply its own default. The restore effect below only applies a value that
+   EXISTS, so without this the panel would silently inherit the previous key's width. */
+export const RAIL_WIDTH_PREFIX = 'atmos_rail_w:';
+const STORE_PREFIX = RAIL_WIDTH_PREFIX;
 
 // keyboard nudge (WAI-ARIA window-splitter pattern — the handle is focusable)
 const STEP = 16;
