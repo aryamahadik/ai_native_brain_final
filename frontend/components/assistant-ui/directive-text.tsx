@@ -204,20 +204,41 @@ const DirectiveTextImpl = createDirectiveText(
 );
 
 /* An ATTACHMENT ENVELOPE is not message prose and must never be painted into the bubble.
+
    An attachment reaches the model as a `text` part — `<attachment name=…>…file contents…</attachment>`
    — because that is the only shape a text-only model can read (see backend-attachment-adapter.ts).
-   But `AISDKMessageConverter.convertParts` maps EVERY part into `message.content`, so the same text
-   part is also handed to `MessagePrimitive.Parts`: without this guard, attaching a PDF prints the
-   entire extracted document — up to 120,000 characters — inside the user's chat bubble, directly
-   above the attachment chip that already represents it.
+   But `AISDKMessageConverter.convertParts` maps EVERY part into `message.content`, so that same text
+   part is also handed to `MessagePrimitive.Parts`. Without this, attaching a file prints its entire
+   extracted contents — a 2,000-character image description, up to 120,000 characters of a PDF —
+   inside the user's own chat bubble, directly above the chip that already represents it.
 
-   Matched on the WHOLE part (anchored, and the part must be nothing but the envelope) so a message
-   that merely mentions the tag in prose still renders normally. */
-const ATTACHMENT_ONLY = /^\s*<attachment\b[^>]*>[\s\S]*<\/attachment>\s*$/i;
+   STRIP, don't all-or-nothing. The first version of this guard required the part to be NOTHING BUT
+   the envelope (`/^\s*<attachment…<\/attachment>\s*$/`) and it leaked in practice: the user's typed
+   question and the envelope can arrive CONCATENATED in a single text part, so the anchored test
+   failed and the whole thing rendered. Removing the envelopes and keeping the remainder is correct
+   for every shape — envelope alone, question + envelope, two attachments in one part — and it is
+   what makes "what is this img?" still show above the chip.
+
+   The unclosed-tail case is deliberate too: a part that opens an envelope and never closes it (a
+   truncated or still-streaming message) would otherwise dump the whole body. */
+const ATTACHMENT_BLOCK = /<attachment\b[^>]*>[\s\S]*?<\/attachment>/gi;
+const ATTACHMENT_UNCLOSED = /<attachment\b[^>]*>[\s\S]*$/i;
+
+/** Remove every attachment envelope from a text part, returning what the user actually wrote.
+ *  Exported for tests — this is pure, and it is the whole decision. */
+export function stripAttachmentEnvelopes(text: string): string {
+  if (!text || !text.includes("<attachment")) return text;
+  return text.replace(ATTACHMENT_BLOCK, "").replace(ATTACHMENT_UNCLOSED, "").trim();
+}
 
 /** `Text` message part component that renders directive syntax as inline chips. */
 export const DirectiveText: TextMessagePartComponent = memo((props) => {
-  if (typeof props.text === "string" && ATTACHMENT_ONLY.test(props.text)) return null;
+  const raw = typeof props.text === "string" ? props.text : "";
+  if (raw.includes("<attachment")) {
+    const cleaned = stripAttachmentEnvelopes(raw);
+    if (!cleaned) return null;                      // the part was only attachment(s)
+    return <DirectiveTextImpl {...props} text={cleaned} />;
+  }
   return <DirectiveTextImpl {...props} />;
 });
 DirectiveText.displayName = "DirectiveText";

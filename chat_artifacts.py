@@ -35,6 +35,7 @@ fails closed for a caller with no active workspace.
 NEVER raises into the request: a file that cannot be parsed still becomes a valid attachment with
 `has_text: false`, because "I attached a photo of a sunset" must not break the turn.
 """
+import asyncio
 import base64
 import os
 
@@ -46,6 +47,30 @@ MAX_BYTES = int(os.environ.get("CHAT_ATTACH_MAX_BYTES", str(25 * 1024 * 1024)))
 # Storage keeps at most this much base64 (see storage.store._BLOB_CAP). A file over it is still
 # attached and still readable by the model — it just has no byte-level preview.
 BLOB_CAP = int(os.environ.get("STORAGE_BLOB_CAP", str(25 * 1024 * 1024)))
+
+# How many extractions may be IN FLIGHT at once, process-wide.
+#
+# `run_in_threadpool` hands work to anyio's DEFAULT thread limiter — 40 slots shared by EVERY sync
+# route in this app — and an extraction can hold its slot for up to CHAT_PPOCR_TIMEOUT (180s) while a
+# PaddleOCR subprocess runs. Nothing else bounds this: the rate limit caps requests per minute, not
+# concurrency, so one person dragging in 40 scanned PDFs could occupy the whole pool and stall every
+# other synchronous endpoint in the product. It is also the wrong resource to spend: each extraction
+# spawns a subprocess that loads OCR models, so running 40 at once is slower than running 4.
+#
+# An asyncio.Semaphore, NOT a threading one: waiters park on the event loop (free) instead of sitting
+# on a pooled thread, so queueing costs no slot at all.
+EXTRACT_CONCURRENCY = max(1, int(os.environ.get("CHAT_ATTACH_CONCURRENCY", "3")))
+_extract_gate: "asyncio.Semaphore | None" = None
+
+
+def _gate():
+    """The concurrency gate, created lazily so it binds to the running loop (a Semaphore built at
+    import time can attach to the wrong loop under reload/test harnesses)."""
+    global _extract_gate
+    if _extract_gate is None:
+        _extract_gate = asyncio.Semaphore(EXTRACT_CONCURRENCY)
+    return _extract_gate
+
 
 # Set by server.py (see `register` there): a chat attachment in a thread that produced an initiative
 # is ALSO routed to that initiative. Kept as a hook rather than an import because the routing lives in
@@ -224,9 +249,43 @@ def register(app):
                     "error": f"file too large ({len(data) // (1024 * 1024)} MB · "
                              f"max {MAX_BYTES // (1024 * 1024)} MB)"}
 
-        res = await run_in_threadpool(chat_files.extract_text, name, data) or {}
+        # OCR and the vision description run CONCURRENTLY for an image: OCR is a CPU-bound subprocess
+        # (tens of seconds) and the description is a network wait (~5s), so overlapping them makes the
+        # upload cost max(a, b) instead of a + b. The mime is guessed from the FILENAME here because
+        # vision only needs it for the data URL, and the authoritative one is derived from `res` below.
+        import chat_vision
+        _pre_mime = _guess_mime(name, ext, None)
+        _wants_vision = _preview_kind(ext, _pre_mime, None) == "image"
+
+        async def _describe():
+            return await chat_vision.describe(data, _pre_mime, name) if _wants_vision else {"ok": False}
+
+        async with _gate():                       # see EXTRACT_CONCURRENCY
+            res, vis = await asyncio.gather(
+                run_in_threadpool(chat_files.extract_text, name, data),
+                _describe(),
+            )
+        res = res or {}
         mime = _guess_mime(name, ext, res)
         kind = _preview_kind(ext, mime, res.get("kind"))
+
+        # FOLD THE DESCRIPTION INTO THE TEXT. Everything downstream — the model, the lanes, Storage
+        # search, the artifact panel — consumes one text field, so an image that OCR found nothing in
+        # now still carries real, readable content instead of being an empty attachment.
+        if vis.get("ok"):
+            merged = chat_vision.merge(vis.get("text") or "", res.get("text") or "")
+            if merged:
+                res = dict(res)
+                res["text"] = merged
+                res["chars"] = len(merged)
+                res["ok"] = True
+                # Name BOTH engines. The adapter puts this in `extracted_by=` and the system prompt
+                # tells the model what each one means, so "vision+ppocr" vs "vision" is the difference
+                # between "some of this is literal characters" and "all of this is a description".
+                res["engine"] = "vision+ppocr" if (res.get("engine") == "ppocr") else "vision"
+                res.pop("error", None)
+        elif _wants_vision and vis.get("error"):
+            print("[chat_artifacts] vision description unavailable:", vis.get("error"))
 
         # KEEP THE BYTES. sync=True because we need the id back in THIS response — the composer must be
         # able to point its preview at a real item before the user sends. `search_text` is what makes

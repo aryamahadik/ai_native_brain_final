@@ -131,10 +131,16 @@ def _ppocr_reason(stderr):
 
 
 def _extract_ppocr(data, suffix):
-    """Run PP-OCR (isolated venv subprocess) on the bytes → (text, error). Never raises. Subprocess
-    isolation keeps PaddlePaddle off the server process and frees its model memory on exit."""
+    """Run PP-OCR (isolated venv subprocess) on the bytes → (text, error, ran). Never raises.
+    Subprocess isolation keeps PaddlePaddle off the server process and frees its model memory on exit.
+
+    `ran` is the third value and it carries real information: True means the OCR engine EXAMINED this
+    image successfully. An empty result with ran=True is a VERDICT ("there is no writing here"), not a
+    failure — and the caller must not let a weaker fallback engine overrule it (see the Tesseract note
+    in `extract_text`). ran=False means we never got an answer: no venv, a crash, a timeout.
+    """
     if not _ppocr_available():
-        return "", "the OCR engine is not installed on this server"
+        return "", "the OCR engine is not installed on this server", False
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(suffix=(suffix or ".png"), delete=False) as f:
@@ -146,15 +152,17 @@ def _extract_ppocr(data, suffix):
                            timeout=_PPOCR_TIMEOUT, env=env)
         text = (r.stdout or "").strip()
         if text:
-            return text, None
+            return text, None, True
         why = _ppocr_reason(r.stderr)
         # An image with no writing in it is the COMMON case here, not a failure — say that, and only
         # name a real error when one actually occurred.
-        return "", (f"OCR failed: {why}" if why else "no text was found in this image")
+        if why:
+            return "", f"OCR failed: {why}", False
+        return "", "no text was found in this image", (r.returncode == 0)
     except subprocess.TimeoutExpired:
-        return "", f"OCR timed out after {_PPOCR_TIMEOUT}s"
+        return "", f"OCR timed out after {_PPOCR_TIMEOUT}s", False
     except Exception as e:                                    # noqa: BLE001 — never break the chat
-        return "", f"{type(e).__name__}: {str(e)[:160]}"
+        return "", f"{type(e).__name__}: {str(e)[:160]}", False
     finally:
         if tmp:
             try:
@@ -244,15 +252,16 @@ def _is_code_like(name, ext):
     base = os.path.basename(name or "").lower()
     if base in _CODE_BASENAMES:
         return True
+    # A REAL DOCUMENT EXTENSION always wins over the stem: `README.pdf` is a PDF, not a readme — and
+    # `.env.pdf` is a PDF too, which is why this is checked BEFORE the dotfile branch below rather
+    # than after it. Anything else ('Dockerfile.prod', 'Makefile.local', '.env.production') is still
+    # judged by its stem, because a suffix nobody recognises is not evidence of a binary format.
+    if ext in _DOC_EXTS:
+        return False
     # A leading-dot config file ('.env.production') has no extension in the meaningful sense — its
     # first segment IS the name.
     if base.startswith("."):
         return ("." + base[1:].split(".")[0]) in _CODE_BASENAMES
-    # A REAL DOCUMENT EXTENSION always wins over the stem: `README.pdf` is a PDF, not a readme.
-    # Anything else ('Dockerfile.prod', 'Makefile.local') is still judged by its stem, because a
-    # suffix nobody recognises is not evidence of a binary format.
-    if ext in _DOC_EXTS:
-        return False
     return base.split(".")[0] in _CODE_BASENAMES
 
 
@@ -297,10 +306,11 @@ def extract_text(filename, data):
     text, mime, engine, err = "", None, None, None
     kind = "other"
 
+    ocr_ran = False                    # did PP-OCR actually examine this image? (see the fallback below)
     if ext in _IMAGE_EXTS:
         # 1a) image → PP-OCR
         kind = "image"
-        ptext, perr = _extract_ppocr(data, suffix)
+        ptext, perr, ocr_ran = _extract_ppocr(data, suffix)
         if ptext:
             text, engine, mime = ptext, "ppocr", "text/plain"
         else:
@@ -337,7 +347,7 @@ def extract_text(filename, data):
             else len(text) * PDF_SCAN_BYTES_PER_CHAR < len(data)
         )
         if not text or _thin:
-            ptext, perr = _extract_ppocr(data, suffix)
+            ptext, perr, _ = _extract_ppocr(data, suffix)
             if ptext and len(ptext) > len(text):
                 text, engine, mime = ptext, "ppocr", "text/plain"
             elif not text:
@@ -364,8 +374,16 @@ def extract_text(filename, data):
             else:
                 err = _e or err
 
-    # 2) universal recovery: anything still empty → Kreuzberg (for an image PP-OCR couldn't read), then plain
-    if not text and ext in _IMAGE_EXTS:
+    # 2) universal recovery: anything still empty → Kreuzberg, then plain UTF-8.
+    #
+    #    NOT WHEN PP-OCR ALREADY ANSWERED. Kreuzberg's image backend is TESSERACT, and on an image
+    #    with no writing in it Tesseract does not return nothing — it returns shapes as words. A real
+    #    photo in this repo produced `"Se Seen\nPet ites"`, which then reached the model as the file's
+    #    contents. PP-OCRv6 correctly returned EMPTY for that same image, so the fallback was not
+    #    rescuing a failure, it was overruling a correct verdict with a guess from a weaker engine.
+    #    `ocr_ran` distinguishes the two: fall back only when PP-OCR never actually got to look
+    #    (missing venv, crash, timeout), which is the case this path was written for.
+    if not text and ext in _IMAGE_EXTS and not ocr_ran:
         ktext, kmime, _ = _extract_kreuzberg(data, suffix)
         if ktext:
             text, engine, mime = ktext, "kreuzberg", (kmime or "text/plain")

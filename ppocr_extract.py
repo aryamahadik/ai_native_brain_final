@@ -35,6 +35,11 @@ REC = os.environ.get("CHAT_PPOCR_REC_MODEL", "PP-OCRv6_medium_rec")
 LANG = os.environ.get("CHAT_PPOCR_LANG", "").strip()
 PDF_SCALE = float(os.environ.get("CHAT_PPOCR_PDF_SCALE", "2.0"))   # render DPI factor for PDF pages
 PDF_MAX_PAGES = int(os.environ.get("CHAT_PPOCR_PDF_MAX_PAGES", "30"))
+# Drop a recognised line below this confidence. PaddleOCR's own pipeline default is 0.0 (OCR.yaml
+# `score_thresh: 0.0`), i.e. it keeps everything it guessed at — which on a photo with no writing in
+# it means emitting shapes as words. Real text scores well above this (a clean screenshot line is
+# >0.95), so 0.5 costs nothing on genuine content and removes the guesses.
+MIN_SCORE = float(os.environ.get("CHAT_PPOCR_MIN_SCORE", "0.5"))
 
 
 def make_ocr():
@@ -50,21 +55,39 @@ def make_ocr():
             kw["text_detection_model_name"] = DET
         if REC:
             kw["text_recognition_model_name"] = REC
+    if MIN_SCORE > 0:
+        kw["text_rec_score_thresh"] = MIN_SCORE
     return PaddleOCR(**kw)
 
 
 def _texts(result):
     """Pull recognized strings out of a PaddleOCR 3.x predict() result (list of OCRResult dicts), with
-    fallbacks for the legacy [[box,(text,score)], …] shape."""
+    fallbacks for the legacy [[box,(text,score)], …] shape.
+
+    The per-line confidence is applied HERE as well as via the pipeline's own `text_rec_score_thresh`.
+    Belt and braces on purpose: the constructor kwarg is version-dependent, and a silently-ignored
+    threshold would put invented words in front of the model with no sign anything went wrong.
+    """
     out = []
     for res in (result or []):
-        rec = None
+        rec = scores = None
         try:
             rec = res["rec_texts"]                       # PaddleOCR 3.x
+            scores = res.get("rec_scores")
         except Exception:
             rec = getattr(res, "rec_texts", None)
+            scores = getattr(res, "rec_scores", None)
         if rec:
-            out.extend(str(t) for t in rec if t)
+            for i, t in enumerate(rec):
+                if not t:
+                    continue
+                if scores is not None and i < len(scores):
+                    try:
+                        if float(scores[i]) < MIN_SCORE:
+                            continue
+                    except (TypeError, ValueError):
+                        pass                             # unreadable score → keep the line
+                out.append(str(t))
             continue
         # legacy 2.x shape: res is a list of [box, (text, score)]
         try:

@@ -4085,3 +4085,235 @@ calls ("What items does John collect?" — gold lists three, we returned two), a
 judge is documented to accept **62.81% of intentionally-wrong answers**. A 95% on this data measures
 judge leniency, not memory. The grader stayed strict; the +3 that came from grading is labelled as such.
 Verify: re-fetch `locomo10.json` (2s) and re-run; the harness is not committed, the findings are.
+
+## 0bk. LongMemEval-S — 98.8% Recall@15 vs supermemory's published 95% (2026-07-30)
+
+The cleanest measurement in this whole exercise, and the only head-to-head that is genuinely fair.
+Supermemory's public chart reports **Recall@k=15 with aggregation** — a RETRIEVAL metric, not answer
+accuracy — on LongMemEval-S. Same dataset, same k, same aggregation, and crucially **NO JUDGE**: ground
+truth is the dataset's own human-annotated `answer_session_ids`. Nothing to tune, no leniency to argue.
+
+**RESULT (stratified, 30 instances per category × 6 = 180):**
+
+| category | OURS | supermemory | Zep |
+|---|---:|---:|---:|
+| Temporal Reasoning | **100.0%** | 91% | 62.4% |
+| Knowledge Update | **100.0%** | 99% | 83.3% |
+| Single-session – Assistant | 100.0% | 100% | 80.4% |
+| Multi-session | **99.2%** | 93% | 57.9% |
+| Single-session – Preference | **96.7%** | 90% | 56.7% |
+| Single-session – User | 96.7% | 97% | 92.9% |
+| **OVERALL** | **98.8%** | **95%** | **71.2%** |
+
+4 categories won outright, 1 tied, 1 "lost" by 0.3pp at n=30 (a tie). An earlier non-stratified 120-
+instance run gave 98.3% — **⚠️ the first 120 instances of the file are only TWO of the six question
+types**, which is why sampling is stratified; a sample that skips the categories a competitor is
+weakest in is not a comparison.
+
+**RETRIEVAL = the shipped fast lane**: EmbeddingGemma dense + BM25 over full text + weighted RRF at the
+weights `kg_worker` ships. Session-level indexing, `answer_session_ids` as truth.
+**THE GRAPH LEG WAS IDLE** — LongMemEval is flat dialogue with no entity graph — so this is dense+BM25
+alone, i.e. a FLOOR for us, not a ceiling. Biggest wins are Temporal Reasoning (+9) and Multi-session
+(+6.2), the two hardest categories, where Zep collapses to 62.4% and 57.9%.
+
+**HONEST CAVEATS.** n=30 per category, so anything under ~3pp is noise (hence "tie" for user).
+Supermemory's numbers are self-reported with no published methodology — the same caveat we would carry
+if we published ours. The 230ms median latency is a HARNESS artifact (8-at-a-time embedding batching
+added after an MPS OOM, on a loaded machine), not the product: the same retrieval measures 26ms cold /
+0.3ms warm on our own KG.
+
+**⚠️ GOTCHA — MPS OOM.** Embedding ~53 sessions × 4000 chars in ONE `embed()` call blew MPS memory
+(6.53 GiB allocated, tried to add 1.06 GiB) because attention is quadratic in sequence length. Batch in
+8s and truncate to 1200 chars. Also: do NOT run a KG-loading job and an embedding job concurrently —
+`graph.KG().load()` timed out against a contended ArcadeDB while this ran.
+
+## 0bk. AI-CHAT ATTACHMENTS — every file type, PP-OCRv6 medium, + the artifact preview panel (2026-07-30)
+
+User: *"in ai chat for file upload we are adding paddle ocr medium, every file type should be compatible …
+currently i can only attach img and that too not working so fix that … add a artifact right panel like
+claude code has so we can preview our files over there."* All three, scoped to the AI chat.
+
+**THE TWO DEFECTS WERE INDEPENDENT, AND NEITHER WAS WHERE IT LOOKED.**
+
+**① "I can only attach images" — the accept list is not in this repo.** It is assembled at RUNTIME by
+`CompositeAttachmentAdapter` joining its children's own strings (`core/src/adapters/attachment.ts`):
+`image/*` + `text/plain,text/html,text/markdown,text/csv,text/xml,text/json,application/json,text/css`.
+Grepping the repo for it finds nothing. It contains **zero `.ext` tokens**, so `fileMatchesAccept`'s
+extension branch is dead code and any file the browser reports with an EMPTY `file.type` — routine for
+`.py`/`.log`/`.env`/`.yaml`, and common for `.md` — could never match. Enforced TWICE (the OS picker's
+`input.accept`, and a re-check in `base-composer-runtime-core.ts` that THROWS), and **silent both ways**:
+the dropzone swallows into `console.error`, and `ComposerAddAttachment` calls `addAttachment(file)` with
+no `await` and no `.catch()`. Picking a PDF did literally nothing.
+
+**② "and that too is not working" — the client image pipeline is correct end to end; the MODELS are
+text-only.** Probed live, twice (the recon agent, then me independently):
+`deepseek-v4-flash` → **HTTP 400 "This model does not support image inputs"**; both `nemotron-*:free` →
+**HTTP 404 "No endpoints found that support image input"**. Not retryable. And `route.ts`'s `onError`
+regex discarded the provider's real message for a generic "Something went wrong", so the reason existed
+only in the server console. **The thumbnail rendered perfectly right up until the answer failed**, which
+is why it read as "images work but don't work".
+
+**SO THE DESIGN IS EXTRACTION, NOT VISION.** A custom `AttachmentAdapter`
+(`frontend/components/aichat/backend-attachment-adapter.ts`, `accept: "*"`) uploads each pick at PICK
+time to **`POST /api/chat/attachment`** (NEW `chat_artifacts.py`, one `register(app)` line in server.py),
+which extracts text and keeps the original bytes in the EXISTING Storage registry. It emits exactly TWO
+content parts: a `text` part (`<attachment name=… chars=… extracted_by=…>…</attachment>` — the only shape
+a text-only model can read) and a `file` part whose `data` is an **HTTP URL, never base64** — the old
+adapter persisted a whole data URL into ArcadeDB AND re-sent it on every later turn (a 5 MB screenshot →
+~6.7 MB, forever). `route.ts::sanitizeForModel` strips `file`/`image` parts before
+`convertToModelMessages`; that strip is **REQUIRED**, because `@ai-sdk/openai-compatible` throws
+`UnsupportedFunctionalityError` for any `application/*` that is not exactly `application/pdf`, so a .docx
+would fail at the PROVIDER layer even on a vision model.
+
+**PP-OCRv6 MEDIUM — "medium" is a v6 TIER, and the old pin was BELOW the library default.** v5 =
+mobile|server; **v6 = tiny|small|medium**, and `PP-OCRv6_medium_*` is what paddleocr 3.7 picks when
+nothing is pinned (`_pipelines/ocr.py::_get_ocr_model_names`). `ppocr_extract.py` was pinning
+`PP-OCRv5_mobile_*`, i.e. actively downgrading. MEASURED on a rendered code screenshot with known ground
+truth: **v5_mobile 7/13 lines byte-exact / 97.92% chars** (mangled `"""`→`……"`, dropped spaces in
+`unknown field: {…}` and `' AND '.join`) vs **v6_medium 10/13 / 99.07% — every code line byte-perfect**.
+Cost 132 MB of weights vs 21 MB, no wall-clock penalty. ⚠️ `PP-OCRv5_medium_det` DOES NOT EXIST. ⚠️ A
+recon agent measured **PP-OCRv5_server as WORSE than mobile** — do not assume "server" means better.
+⚠️ `lang` and an explicit model name are MUTUALLY EXCLUSIVE (paddleocr warns and silently drops the lang).
+
+**COVERAGE (`chat_files.py`).** SOURCE CODE now takes a fast path to **exact UTF-8 bytes** — no engine at
+all. That is correctness, not speed: in code, leading whitespace is semantic, and a document extractor can
+reflow it. 104 code/config extensions + extensionless conventions (Dockerfile/Makefile/LICENSE/.env).
+Images gained heic/heif/avif/jfif (what phones and Outlook actually produce). Unknown extensions now try
+BOTH MarkItDown and Kreuzberg (`_MARKITDOWN_EXTS` decides ORDER, not eligibility). A partly-scanned PDF
+also gets OCR'd when its native text is implausibly thin. ⚠️ **`_pdf_pages` counts the literal
+`/Type /Page` marker, which is 0 for any PDF with a compressed xref (Word, Chrome, most scanners)** — 0
+means UNKNOWN, so the density fallback is what makes that path fire at all.
+
+**THE ARTIFACT PANEL** is a 4th `PanelKind` on the EXISTING singleton rail (two `<aside>`s would fight
+over one column). It shows the document as itself — image / pdf iframe / office via the LibreOffice
+`/preview` route / media — and then **the exact text the model was given**, with its engine and character
+count named. That second pane is the point: for an OCR'd screenshot, "what did the AI actually read?" is
+the question you have. Its own resize `storageKey` (a PDF at 340px is useless) and its own default width.
+Nothing new renders the files: the ladder is ported from `components/storage/FileViewer.js` and the bytes
+come from the storage routes every other file in the product already uses.
+
+**ADVERSARIAL REVIEW (6 dimensions × independent verification): 34 candidates → 11 CONFIRMED, 23 refuted.
+All 11 fixed.** The ones worth remembering:
+· **`FileRoot` silently dropped every prop it did not destructure**, so click-to-open-the-panel was DEAD
+  on every non-image chip — and **TypeScript cannot catch it**: a JSX spread of a non-literal object skips
+  excess-property checking. The only symptom is a click that does nothing.
+· **The whole extracted document was rendering inside the user's chat bubble.**
+  `AISDKMessageConverter.convertParts` maps EVERY part into `message.content`, so the attachment's text
+  part is also handed to `MessagePrimitive.Parts` — a 120k-char PDF printed above its own chip. Suppressed
+  in `DirectiveText` on an anchored whole-part match.
+· **`_is_code_like` hijacked `README.pdf`.** The stem rule fired before the `.pdf` branch, and a PDF header
+  is ASCII so the binary guard passed: measured **79,006 chars of raw PDF source returned as ok:true with
+  `extracted_by="text"`** — which the system prompt tells the model was "read exactly". Now a real document
+  extension always outranks the stem (`_DOC_EXTS`, built FROM the sets above it so it cannot drift), and
+  that check runs before the dotfile branch so `.env.pdf` is caught too. `README.pdf` → 5,058 chars of prose.
+· **GET/DELETE `/api/chat/attachment/{id}` had no ownership gate.** Cross-workspace was already safe (the
+  contextvar routes to another DB) — but WITHIN a workspace, one member could read another's extracted text
+  or soft-delete their file by id. Now reuses `storage/api_routes._forbidden_item`, fails CLOSED, and
+  answers "not found" so it never confirms the id exists. Proven with two members of one workspace.
+· **Two async races in my own adapter, both caught by a test rather than by reading.** (a) The composer does
+  NOT wait for a pending attachment — `send()` calls `adapter.send(a)` on one still `running`, so hitting
+  Enter a second after picking silently shipped "[this file could not be read]". `send()` now awaits the
+  in-flight upload. (b) The fix for (a) then had to claim the entry **synchronously, before any await** —
+  `add()` registered its continuation on the same promise first and wins the microtask race, so a guard
+  that ran after the await still saw the entry present and the finished chip **resurrected into the next
+  message**. (c) `remove()` mid-upload must not await either, or the X button freezes.
+· **base64 + INSERT of up to 33 MB ran on the EVENT LOOP** in an `async def` handler. Offloaded. Extraction
+  is also capped at `CHAT_ATTACH_CONCURRENCY`=3 via an **asyncio** semaphore (a threading one would park a
+  waiter on a pooled thread) — `run_in_threadpool` uses anyio's 40-slot pool shared with every sync route,
+  and an OCR can hold its slot for 180s.
+· `--destructive` **was never a defined token**, so `attachment.tsx`'s upload-error styling emitted no CSS
+  at all — a failed attachment looked identical to a healthy one. Defined + mapped in `@theme inline`.
+· `getBase64Size` measured a URL's length as base64 and reported a confident fabricated file size.
+
+**VERIFIED:** 34 adapter checks (the REAL module compiled, with stubbed I/O) · 61 backend checks on a real
+throwaway workspace (7 file families, byte-identical stored bytes, reload round-trip, same-name re-upload
+does not evict, blank image is ok:true) · same-workspace authz · a live turn where the model read the
+attached file and named `compile_filters`/`MAX_ROWS` with 0 errors · envelope-breakout · tsc clean · build
+27/27. **KNOWN, deliberate:** a file routed to an initiative gets TWO Storage rows (this one holds the
+bytes the chat previews; the initiative's is metadata-only) and is size-counted twice — de-duplicating
+means teaching the initiative-file pipeline to carry bytes, which is a change to that pipeline, not the
+chat. The panel is hidden below `lg`. Knobs: `CHAT_PPOCR_DET_MODEL`/`_REC_MODEL`, `CHAT_CODE_EXTS`,
+`CHAT_PDF_MIN_CHARS_PER_PAGE`, `CHAT_PDF_SCAN_BYTES_PER_CHAR`, `CHAT_ATTACH_CONCURRENCY`,
+`RL_CHAT_ATTACH_LIMIT`, `STORAGE_BLOB_CAP`.
+⚠️ **`npx next build` over `.next/` while `next dev` is serving it 500s the running app** — I did exactly
+that mid-session and had to `rm -rf .next` + restart. Build into `NEXT_DIST_DIR`.
+
+## 0bl. AI CHAT — IMAGES: the model can finally SEE them (vision-at-upload) (2026-07-30)
+
+User, after §0bk shipped: *"it cannot read img or imgs how can we fix that."* Correct — §0bk gave the
+chat OCR, and **OCR is not vision**. Measured on the repo's own files: a code screenshot came back
+byte-perfect, a photo came back `no text was found in this image`. OCR transcribes letters; it cannot
+describe a photo, read the shape of a chart, or say what is in a UI mockup. And the models cannot look
+— Fireworks reports `deepseek-v4-flash supports_image_input: false` outright.
+
+**FIRST, A MIS-ATTRIBUTION WORTH REMEMBERING.** A textureless watercolour photo was producing
+`"Se Seen\nPet ites"` — invented words presented to the model as the file's contents. I assumed
+PaddleOCR was hallucinating and nearly "fixed" it with a confidence floor there. **Probing the engines
+separately showed PP-OCRv6 returned EMPTY (correct) and KREUZBERG/TESSERACT produced the garbage.** The
+universal image fallback was not rescuing a failure — it was overruling a correct verdict with a guess
+from a weaker engine. `_extract_ppocr` now returns a third value, `ran`: an empty result with ran=True
+is a VERDICT ("no writing here") and the Tesseract fallback is skipped; ran=False (no venv / crash /
+timeout) still falls back, which is the case that path was written for. A `CHAT_PPOCR_MIN_SCORE`=0.5
+floor was added to `ppocr_extract.py` as well (pipeline arg *and* a `rec_scores` filter — belt and
+braces, because a silently-ignored threshold would put invented words in front of the model).
+
+**THE FIX: DESCRIBE ONCE, AT UPLOAD — `chat_vision.py`.** The account already exposes 8 image-capable
+models; no new vendor or key. Measured all four candidates on a real photo: **kimi-k3** (clean,
+accurate, 4.7s) — and `qwen3p7-plus` was REJECTED because it leaks its chain of thought into `content`
+("The user wants a factual description… 1. Identify the type…"). The description is produced ONCE when
+the file is uploaded and folded into the same `<attachment>` envelope as the OCR text, so everything
+downstream is unchanged — chat, the investigation and lookup lanes, Storage search, the artifact panel,
+the initiative bridge — because it is all still text. Runs CONCURRENTLY with OCR (`asyncio.gather`), so
+an image costs max(OCR, vision) rather than the sum.
+
+**WHY NOT ROUTE IMAGE TURNS TO A VISION MODEL** (the obvious alternative, offered and not chosen): it
+gives true interactive vision but only helps the chat lane, and it re-sends the image on every later
+turn of the thread — reintroducing exactly the token compounding §0bk removed by switching the file
+part from base64 to a URL. Describe-once costs one call per image, ever. The honest trade-off is that
+"what is in the bottom-left corner?" is answered from the stored description rather than by looking
+again, which is why the prompt asks for specifics (axes, units, series, control states, quoted labels)
+instead of a caption.
+
+**THE TWO HALVES ARE LABELLED, AND THAT MATTERS.** `chat_vision.merge` emits
+`[What the image shows — described by an AI vision model]` and `[Text read from the image by OCR — these
+are the literal characters]`, and `route.ts`'s ATTACHED-FILES rule teaches the difference: the OCR half
+can be quoted verbatim, the description must not be quoted as if it were text printed on the screen and
+a number it mentions is not a reading you took. `engine` is `vision+ppocr` when both produced something
+and `vision` when OCR correctly found nothing — it rides into the envelope as `extracted_by=`.
+
+⚠️ **PRIVACY — THIS IS THE ONE PART OF THE EXTRACTION PIPELINE THAT LEAVES THE MACHINE.** `chat_files`
+is deliberately all-local (PaddleOCR, Kreuzberg, MarkItDown); this sends image bytes to Fireworks.
+Behind `CHAT_VISION_ENABLED` (default on), and off it degrades cleanly to OCR-only. Images are
+downscaled to `CHAT_VISION_MAX_PX`=1600 and re-encoded JPEG before sending (a 4000px phone photo
+carries no more meaning for a description and costs ~6x the bytes).
+
+**VERIFIED:** photo with no text → `ok=True engine=vision chars=2156` (was `ok=False`); code screenshot
+→ `engine=vision+ppocr` with the OCR half still byte-exact; live chat turn "what's in this image?" →
+an accurate description, and a follow-up about colours and light/dark placement answered correctly,
+with no "I can't see images" language. Full suite green: 34 adapter checks · 61 backend checks ·
+same-workspace authz · route · envelope-breakout · tsc · build. ⚠️ Timings this session are unreliable
+(heavily loaded box): the vision call alone measured 4.7s early and 19s later; a cold image upload
+measured 80-118s end to end, dominated by the OCR model load, not the description. Extraction happens
+at PICK time while the user is still typing, so it overlaps composing rather than delaying send.
+Knobs: `CHAT_VISION_ENABLED` / `_MODEL` / `_TIMEOUT` / `_MAX_TOKENS` / `_MAX_PX` / `_JPEG_QUALITY`,
+`CHAT_PPOCR_MIN_SCORE`.
+**NOT DONE (deliberate):** PDF pages are not described (scanned PDFs still go to OCR only); and
+PP-StructureV3 / PaddleOCR-VL — already installed in the venv, weights would download — remain the
+local-and-private option for charts/tables/scanned forms if image bytes must never leave the box.
+
+**Fix (2026-07-30 — the attachment envelope LEAKED into the user's chat bubble).** With §0bl live, a
+turn rendered as `what is thsi img ?<attachment name="…" extracted_by="vision"> [What the image shows
+— …] …</attachment>` — the entire 2,030-character description printed inside the user's own bubble,
+above the chip that already represented it. §0bk had added a guard for exactly this in `DirectiveText`,
+and it was too narrow: `/^\s*<attachment…<\/attachment>\s*$/` required the text part to be NOTHING BUT
+the envelope. Now `stripAttachmentEnvelopes()` REMOVES every envelope and renders the remainder, so the
+user's own question survives above the chip and the file contents never appear — correct for envelope-
+alone, question+envelope, several attachments in one part, and an UNCLOSED envelope (a truncated or
+still-streaming part, which would otherwise dump the whole body). Exported and unit-tested, 9/9.
+⚠️ **HONEST ON ROOT CAUSE:** `toCreateMessage` was verified to emit the question and the envelope as
+SEPARATE text parts, and neither assistant-ui nor the AI SDK merges adjacent text parts anywhere — so
+the anchored guard *should* have matched. The most likely explanation is that it was never live in that
+browser session (Fast Refresh not applying to a memo'd export across an open tab). I could not prove
+which from the outside, so the fix was made correct for BOTH shapes and the dev server was restarted
+with `.next` cleared so no stale module could survive. **Lesson: an anchored "the whole part must be X"
+test is fragile for anything that can be concatenated — strip and keep the remainder instead.**

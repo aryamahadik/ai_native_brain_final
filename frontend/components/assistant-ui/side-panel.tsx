@@ -401,6 +401,8 @@ type ArtifactRec = {
 
 const ENGINE_LABEL: Record<string, string> = {
   ppocr: "PP-OCRv6 medium (OCR)",
+  "vision+ppocr": "AI vision + OCR",
+  vision: "AI vision",
   markitdown: "MarkItDown",
   kreuzberg: "Kreuzberg",
   text: "read as text",

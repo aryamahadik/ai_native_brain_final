@@ -94,15 +94,23 @@ const useAttachmentPreview = () => {
     ),
   );
   const [read, setRead] = useState("");
+  /* `data` is no longer always base64. The chat's attachment adapter puts an HTTP URL there (see
+     backend-attachment-adapter.ts — it is what keeps a 5 MB screenshot out of the message envelope).
+     An IMAGE still renders from it, because `toDataHref` passes an absolute URL through untouched —
+     but TEXT cannot be decoded from a URL synchronously, so treating a URL as content would return
+     null and short-circuit the local-file read below, replacing a text file's little content sheet
+     with a bare mime icon. Distinguish the two rather than assuming base64. */
+  const dataIsUrl = /^(https?:|blob:)/i.test(data);
+  const inlineData = dataIsUrl ? "" : data;
   // An image the runtime did NOT classify as `type:"image"` (a heic/typeless pick, or an adapter
   // that reports "document") still has its bytes right here — render THEM rather than a mime icon.
   // Object URL, so nothing is uploaded and nothing is extracted.
-  const imgFile = file && !data && isImageLike(mimeType, name) ? file : undefined;
+  const imgFile = file && !inlineData && isImageLike(mimeType, name) ? file : undefined;
   const imgSrc = useFileSrc(imgFile);
 
   useEffect(() => {
     setRead("");
-    if (!file || text || data || !isTextLike(mimeType, name)) return undefined;
+    if (!file || text || inlineData || !isTextLike(mimeType, name)) return undefined;
     let alive = true;
     const fr = new FileReader();
     fr.onload = () => {
@@ -117,9 +125,15 @@ const useAttachmentPreview = () => {
     return () => {
       alive = false;
     };
-  }, [file, text, data, mimeType, name]);
+  }, [file, text, inlineData, mimeType, name]);
 
-  if (data) return fileContentNode(data, mimeType, name);
+  // `fileContentNode` returns null when it cannot render (a pdf/office type, or a URL it cannot
+  // decode as text). Only short-circuit on a REAL node — falling through is what lets an image
+  // render from its URL and a text file from the locally-held File.
+  if (data) {
+    const node = fileContentNode(data, mimeType, name);
+    if (node) return node;
+  }
   if (imgSrc) {
     return <img src={imgSrc} alt="" className="size-full object-cover" />;
   }
