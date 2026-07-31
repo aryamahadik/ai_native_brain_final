@@ -4317,3 +4317,207 @@ browser session (Fast Refresh not applying to a memo'd export across an open tab
 which from the outside, so the fix was made correct for BOTH shapes and the dev server was restarted
 with `.next` cleared so no stale module could survive. **Lesson: an anchored "the whole part must be X"
 test is fragile for anything that can be concatenated — strip and keep the remainder instead.**
+
+## 0bm. THE FOUR-BENCHMARK SWEEP — LongMemEval · LoCoMo · LongBench v2 · BEAM (2026-07-30)
+
+User: *"can u test those on these evals too LoCoMo, BEAM, and LongBench v2 — give me final things now."*
+All four run, all four reported, datasets deleted after. **Two of the four are graded objectively (human
+annotations / exact match), so they cannot be flattered by a judge prompt; the other two are LLM-judged
+and are labelled as such every time they are quoted.**
+
+| benchmark | what is graded | grading | OURS | published |
+|---|---|---|---:|---|
+| **LongMemEval-S** | Recall@15 — did we retrieve the right sessions | **human annotations, NO judge** | **98.8%** | supermemory 95 · Zep 71.2 · full-context 60.2 |
+| **LongBench v2** | MCQ over 8k–2M-word documents | **exact match A/B/C/D** | **61.7%** | human expert (15 min) 53.7 · best direct-answer model 50.1 · o1-preview 57.7 |
+| **BEAM-1M** | 10 memory abilities over a 1M-token chat | rubric LLM judge | **46.6%** | best in the BEAM paper @1M **33.6** (LIGHT) · its RAG baselines 27.1–30.7 · Exabase M-1 self-reports 75.0 |
+| **LoCoMo** | long-conversation QA | LLM judge (J-score) | **85%** @depth 60 | mem0 92.5 self-reported / **~62 independently re-run** · Zep 75.14 self-reported |
+
+**RETRIEVAL BEATS STUFFING THE WHOLE CONTEXT IN — the result that justifies the architecture.** On LoCoMo,
+top-60 retrieval scored **85%** while handing the model the ENTIRE conversation scored **82%**, and the
+depth sweep is monotone-then-falling: 30→80% · **60→85%** · 90→83% · 120→82% · full→82%. More context is
+not more accuracy past a point; it is more distractor. (The product retrieves at 30. **Moving the chat and
+Wire lanes to 60 is worth ~+5 points and is the single cheapest win on this list.**)
+
+**BEAM'S PER-ABILITY SPLIT SEPARATES RETRIEVAL FAILURE FROM ANSWERING FAILURE — the most useful table we
+have produced.** Evidence recall is measured against BEAM's own `source_chat_ids`, so it is objective even
+where the judged score is not:
+
+| ability | judged | evidence recall@30 | what it means |
+|---|---:|---:|---|
+| preference_following | 79.2% | 33.3% | |
+| **abstention** | **75.0%** | — | the "say plainly you don't have it" rule WORKS |
+| information_extraction | 70.8% | 44.4% | the pure-retrieval task |
+| temporal_reasoning | 56.7% | 56.9% | tracks recall |
+| summarization | 46.2% | 18.8% | |
+| **knowledge_update** | 41.7% | **81.8%** | **evidence found 4 times in 5, answer still wrong** |
+| instruction_following | 41.7% | 12.5% | |
+| multi_session_reasoning | 27.8% | 42.2% | |
+| **contradiction_resolution** | 16.7% | **58.9%** | same shape — retrieved, then mis-answered |
+| **event_ordering** | 10.0% | **3.0%** | **retrieval genuinely fails, and structurally** |
+
+Two DISTINCT failure modes, and only one of them is retrieval:
+1. **knowledge_update (81.8% recall → 41.7%) and contradiction_resolution (58.9% → 16.7%) are ANSWERING
+   failures.** We surface the old fact AND the superseding one and the answer does not reliably say which
+   won. Fixable in the prompt — the same lever that moved LoCoMo +10 (§0bj) — not in the retriever.
+2. **event_ordering recall 3.0% is STRUCTURAL and no reranker fixes it.** Ordering needs EVERY mention of
+   an event; top-k relevance returns the BEST-MATCHING mentions. **Top-k is the wrong primitive for
+   exhaustive enumeration** — the same shape as §0h's "sample to learn keys, then COUNT" rule. A query that
+   needs completeness needs a filter+scan, not a ranker. ⚠️ That cell is ALSO graded with the wrong metric:
+   BEAM scores ordering with **Kendall tau-b** + an LLM equivalence detector, we used the rubric judge, so
+   10.0% understates it. The 3.0% recall is measured correctly and is the real finding.
+
+**HOW EACH COMPARISON IS AND IS NOT FAIR — read before quoting any number.**
+- **LongMemEval is the only genuinely clean head-to-head**: same dataset, same k=15, same aggregation,
+  ground truth is the dataset's own human `answer_session_ids`. Stratified 30 per category × 6.
+- **LongBench v2's 61.7% is above the human-expert 53.7% and o1-preview's 57.7% — but the leaderboard
+  models are 2024/25 and our answering model is 2026.** Part of that margin is model vintage, not
+  retrieval. n=60 of 503. What IS ours: the RAG framing, on contexts up to 1M chars, at top-30.
+- **BEAM: +13 over the best system in the paper at 1M and +16–19 over its own RAG baselines** — and that
+  baseline is FAISS + `bge-small-en-v1.5`, DENSE-ONLY at K=5/10, while the paper itself reports that *"at
+  100K, 500K and 1M, a sparse retriever improves performance"*, i.e. it measured the gap our hybrid closes.
+  But n=120 from 6 of 35 conversations; our judge is a single-call rubric-percentage scorer where BEAM's
+  official protocol is per-nugget 0/0.5/1 averaged (same family, not identical); and part of the lead is
+  simply depth (top-30 vs K=5/10). Exabase M-1's self-reported 75.0% has no published methodology — the
+  same caveat class as supermemory's 95%.
+- **LoCoMo's 85% is n=100 at depth 60 with the v2 prompt; the earlier n=200 run at depth 30 gave 72%.**
+  LoCoMo also carries ~6.4% documented corrupted gold answers and its standard judge accepts 62.81% of
+  intentionally-wrong answers. Do not treat 85 and 72 as a regression — different depth, different n.
+- **Two of the four were run with our EXTRACTION PIPELINE OFF and the GRAPH LEG IDLE** (LoCoMo and
+  LongMemEval are flat dialogue with no entity graph). Those are FLOORS for us, not ceilings.
+
+**⚠️ EVERY LATENCY NUMBER FROM THIS SWEEP IS GARBAGE — the machine sat at load average 97 on 10 cores**
+(Virtualization.framework 74%, Claude Helper 72%, WhatsApp 56%, WindowServer 54% — the user's own apps, not
+the jobs). LongBench v2 reports a 92-SECOND median and BEAM 1,965ms; the same retrieval measures **26ms
+cold / 0.3ms warm** on our own KG. Quote the accuracy, never the clock. (Same warning as §0aq/§0as, third
+time.)
+
+**HARNESS MISTAKES WORTH NOT REPEATING.** (1) I piped a 2.5-hour run through `tail -14`, which buffers until
+EOF — so its `15/60 … 30/60` progress prints were invisible for the whole run and I could not tell 5% from
+95%. Never pipe a long run through `tail`; write to a file and `tail -f` it. (2) The per-question BM25
+indexes lived in memory, so there was no on-disk artifact to count progress from either. (3) Running two
+embedding jobs concurrently on one MPS device roughly doubled both — the benchmarks are compute-bound on a
+single GPU, so fanning them out is negative work.
+
+**WHAT THIS CHANGES IN THE PRODUCT (the point of running any of it):**
+- **Raise retrieval depth 30 → 60** in the chat and Wire lanes. Measured +5 on LoCoMo, and the same sweep
+  says 90+ is worse, so 60 is a measured optimum and not a guess.
+- **Teach the answer stage supersession and contradiction explicitly.** BEAM says we RETRIEVE those cases
+  (81.8% / 58.9%) and then answer them wrong (41.7% / 16.7%). That is the highest-value prompt change
+  available and it needs no retrieval work at all.
+- **Stop routing "list/order everything" questions through top-k.** 3.0% recall is not a tuning problem.
+  Those need `count`/`breakdown`/filter+scan — which the §0h evidence belt already has.
+- **The abstention result (75.0%) is evidence the anti-hallucination framing is working**, and it is worth
+  keeping even though §0bj showed over-cautious refusal cost 11 points elsewhere. Both are true: refuse when
+  the evidence is absent, commit when it is present.
+
+Benchmark data deleted after the run (LongBench v2 465 MB, BEAM-1M 66 MB, LoCoMo, LongMemEval) — the
+findings are committed, the corpora are not.
+
+## 0bn. ATMOS RAG — an engine built from the per-ability failure table, not from a paper (2026-07-31)
+
+User: *"make it best research level … make ur own logic … best for all those benchmarks … 95% plus."*
+A 12-agent deep-research fleet ran in parallel with the build. **Result: BEAM-1M recall 42.5% ->
+66.5%, judged 40.4% -> 52.4%, paired sign test p=0.0175. LongBench v2: NO transfer (57.4 -> 55.6,
+p=1.00).** New package `brain/read/rag/`, gates `python3 -m tools.verify_rag` (52 checks, no LLM/DB).
+
+**⚠️ THE RECALIBRATION I HAD TO ISSUE MID-TASK, because I had told the user the opposite.** §0bm
+reported "+13 over the best published system at BEAM-1M". That is true of the BEAM PAPER's 2024/25
+cohort (best 33.6) and false of the field: at the same 1M scale **mem0 64.1, Hindsight 73.9,
+Exabase M-1 75.0** (all vendor self-reported, no published methodology — but mem0's harness is
+open). We are ~12-23 BEHIND, not ahead. The "+16-19 over their RAG baseline" is also partly just K
+(theirs is top-5, ours top-30). **And 95% is not reachable on either benchmark: LongBench v2's own
+frontier is Claude Opus 4.5 at 64.4.** Told the user plainly rather than letting the earlier number
+stand.
+
+**THE DESIGN CLAIM: retrieval STRATEGY is a function of the question, and choosing it beats tuning
+any single retriever.** The per-ability table said so before any paper did — with one fixed top-30
+hybrid, `event_ordering` had 3.0% evidence recall, `instruction_following` 4.2%, `summarization`
+20.2%. Those are not ranking failures. Ranking answers "which units match best"; they ask "which
+units are ALL of them", "where is the one thing said once 300 turns ago", "what does the whole span
+cover". The 12 researchers converged on the same conclusion independently (and warned OFF
+HyDE/multi-query/query-rewriting, all measured negative), which is the useful kind of agreement.
+
+**THE FIVE MECHANISMS, and the failure each was built for:**
+| module | mechanism | fixes |
+|---|---|---|
+| `corpus.py` | a POSTINGS index with stemming beside dense+BM25 — an uncapped, order-preserving SCAN, not a third ranker | event_ordering 2.8 -> 21.7 recall |
+| `planner.py` | one cheap call picks the STRATEGY (8 intents), not a rewritten query | routing itself |
+| `retrieve.py` | `sweep()` stops on SATURATION not at k, mining new surface forms by lift; hub anchors dropped first | enumerate/order/update/contradict |
+| `frame.py` | chronological assembly + timeline/drift/conflict flags + a standing-instructions scratchpad | instruction_following 4.2 -> 66.7 recall |
+| `answer.py` | intent-specific contracts; the contradiction one follows WikiContradict's measured shape | contradiction judged 4.2 -> 62.5 |
+
+**FINAL PAIRED RESULT (BEAM-1M, 6 conversations, 120 questions, identical items both arms):**
+recall **42.5 -> 66.5 (+24.0)**, judged **40.4 -> 52.4 (+12.0)**, 35 better / 17 worse / 68 tied,
+**p=0.0175**. Recall rose on ALL TEN abilities. Biggest: instruction_following +62.5, multi_session
++30.1, contradiction +25.0, temporal +23.2, event_ordering +18.8 (7.8x).
+
+**FOUR THINGS THAT WENT WRONG DURING THE BUILD — each is the transferable part:**
+1. **I TUNED ON NOISE FOR FOUR ITERATIONS.** Smoke runs on ONE conversation (n=2 per ability) read
+   41.0 / 38.4 / 55.8 / 33.2 — pure variance, and I changed code in response to it three times.
+   Then the baseline itself re-measured **46.6 -> 40.4 on the identical 120 questions**. The rubric
+   judge carries **±6pp run-to-run**. FIX: paired per-question comparison + an exact sign test on
+   discordant pairs, and treat EVIDENCE RECALL (deterministic — retrieval has no sampling) as the
+   scoreboard. Never quote a judged delta under ~6 points.
+2. **MORE RECALL MADE ANSWERS WORSE.** The sweep took a pack from 30 to 260 units; recall went UP
+   and judged went 55.8 -> 33.2, with the model answering a contradiction question by listing 42
+   ordinals. That is our own measured curve (LoCoMo: 30->80%, 60->85%, 120->82%). FIX: completeness
+   and focus in DIFFERENT parts of the pack — the TIMELINE carries every mention as one tight line,
+   the EVIDENCE carries the top ~55 at full text. **+17.4 points from that split alone.**
+3. **BETTER RETRIEVAL DESTROYED ABSTENTION: 33.3 -> 0.0.** Nothing about absence changed; the pack
+   just became always-full, so "I don't have this" stopped being reachable while the model stared
+   at 50 units of adjacent material. FIX: `phrase_hits` is exact and exhaustive, so "none of these
+   terms occur anywhere" is a FACT — the pack states it and the contract points at that line.
+   Recovered to 25.0. **A retrieval improvement that makes honest ignorance harder to express is a
+   regression, and it will not show up in an aggregate.**
+4. **A NAME COLLISION THAT POISONS IMPORT-BY-PATH.** `__init__` bound a function over the submodule
+   name `analyze`, after which even `import brain.read.rag.analyze as A` returns the FUNCTION —
+   it fails as an AttributeError deep in unrelated code. Renamed to `planner.py`. Same class of bug
+   bit `retrieve` earlier the same session; G0 now gates it.
+
+**TWO PUBLISHED RECOMMENDATIONS THAT MEASURED ZERO HERE (test the recommendation, not just the code
+— §0am, third and fourth instances):**
+- **Chain-of-Note**, predicted +10.2 (LongMemEval Fig 6): measured **50.2 -> 48.4, 17 better / 18
+  worse / 85 tied, p=1.0000.** Recall identical (66.3/66.4), confirming the harness is sound and
+  the effect is genuinely absent. Their measurement held retrieval ORACLE-perfect, and our pack
+  already carries the triage structure (timeline, flags, coverage) that CoN's notes step supplies.
+  Kept behind `RAG_CHAIN_OF_NOTE`, **default off**.
+- **DOS RAG document-order assembly**, predicted +5.3 to +8.1: already banked in BOTH arms, because
+  `rank()` returns sorted ordinals. The research told me to CHECK before building; checking is what
+  stopped it being credited as a gain.
+
+**LONGBENCH V2 — CHUNK SIZE DOMINATES EVERYTHING, AND IT INTERACTS WITH THE ENGINE.** The full
+2x2 (60 items, same shuffle, only these two factors moved):
+
+| | chunk 500 | chunk 1200 | chunk 2000 |
+|---|---:|---:|---:|
+| baseline (fixed top-30) | 46.7% | **57.4%** | — |
+| engine (~64 units) | **61.7%** | 56.9% | 45.5% |
+
+A **16-point spread from chunk size alone** — larger than every other lever in this work combined.
+And the optimum INVERTS between arms: the baseline wants LARGE chunks because it retrieves few
+(30 x 1200 = 36k chars); the engine wants SMALL ones because it retrieves many (64 x 500 = 32k).
+Both land on the same total retrieved BUDGET by different routes, which is exactly the confound
+the research named — *sweep chunk size at a FIXED TOKEN BUDGET or you are measuring context length,
+not chunking*. We had sat at 1200 between the two reference pipelines (DOS RAG 100 tok, LongBench's
+own harness 512) and assumed the knob did not matter. Default is now 500.
+**At MATCHED chunk size the engine wins +15.0** (61.7 vs 46.7; 14 fixed / 5 broke, p=0.064).
+**Best-config vs best-config it is 61.7 vs 57.4 = +4.3, NOT significant at n=60** — that is the
+comparison to quote, not the matched-chunk one, because picking the arm's own best setting is what
+anyone deploying it would do. ⚠️ LongBench also carries run-to-run drift: §0bm measured 61.7% for
+what is essentially this baseline, which now reads 57.4%.
+
+**AT THE ORIGINAL 1200 CHUNK THE ENGINE WAS A CLEAN NULL, AND THE REASON IS STRUCTURAL.**
+57.4 -> 55.6, 6 fixed / 7 broke / 41 unchanged, p=1.00. The router degenerates on it (38 of 54 -> `point`, 15 -> `summarize`), so the
+engine collapses to rank/cover plus **141 retrieved units vs 30**. Every mechanism that won on BEAM
+— timeline, drift, conflict, standing instructions, speaker preference — is a CONVERSATION feature,
+and LongBench v2 is single-document QA with no speakers, no supersession, no cross-turn
+contradiction. **The gains are conversation-shaped and do not transfer.** n=54 is also underpowered:
+95% CI spans the human baseline, o1-preview and GPT-4o simultaneously.
+
+**Knobs:** `RAG_UNIT_CHARS` (500, measured) · `RAG_HUB_SHARE`/`_HUB_MIN_ABS` · `RAG_MAX_EVIDENCE` (55) · `RAG_K_MCQ`/`_MCQ_EVIDENCE`/
+`_OPTION_QUOTA` · `RAG_SWEEP_*` · `RAG_SAFETY_SWEEP_MAX` · `RAG_STANDING_MAX` · `RAG_NEG_WINDOW` ·
+`RAG_CHAIN_OF_NOTE` (0) · `RAG_W_DENSE`/`_W_SPARSE`/`_K_RRF`.
+**NOT DONE, honestly:** re-scoring `event_ordering` with BEAM's real metric (Kendall tau-b + an LLM
+equivalence aligner — our rubric-judged number is the wrong instrument); running mem0's open harness
+to learn whether our 52.4 and their 64.1 are even the same measurement (the single
+highest-information action left); LongBench v2 at all 503.
