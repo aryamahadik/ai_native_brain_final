@@ -334,6 +334,32 @@ def build(corpus, ordinals, *, anchors=(), intent="point", report=None, char_bud
     # answer. So they always run, and only hub anchors are excluded — those produce noise flags
     # rather than signal.
     frame_anchors = [a for a in anchors if not corpus.is_hub(a)] if anchors else []
+
+    # ABSENCE IS A FINDING, AND IT HAS TO BE STATED OR IT IS INVISIBLE.
+    #
+    # Measured regression: making retrieval much more aggressive took abstention from 33.3% to
+    # 0.0%. Nothing about absence changed — what changed is that the pack is now always FULL.
+    # Every question comes back with fifty units of loosely-related material, so "I don't have
+    # this" stops being a reading the model can reach: it is staring at a page of evidence.
+    # Better retrieval made honest ignorance harder to express, which is the opposite of what
+    # better retrieval should do.
+    #
+    # The fix is that a search which ran and found NOTHING is positive evidence, and the pack has
+    # to carry it. `phrase_hits` is exact and exhaustive, so "none of these terms occur anywhere"
+    # is a fact, not a guess — and it is exactly the fact the abstention answer needs.
+    if anchors:
+        missing = [a for a in anchors if not corpus.phrase_hits(a)]
+        if missing and len(missing) == len(anchors):
+            parts.append(
+                "[COVERAGE] NONE of the things asked about appear anywhere in this history: "
+                + ", ".join(f"'{a}'" for a in anchors)
+                + ". The search was exact and exhaustive, so this is positive evidence of "
+                  "ABSENCE, not a retrieval miss. The excerpts below are the nearest available "
+                  "material and probably do not answer the question.")
+        elif missing:
+            parts.append("[COVERAGE] Not found anywhere in this history: "
+                         + ", ".join(f"'{a}'" for a in missing) + ".")
+
     if frame_anchors:
         tl = timeline(corpus, frame_anchors, ordinals) if intent != "point" else {}
         if tl:

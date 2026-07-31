@@ -143,6 +143,20 @@ txt_en, _ = F.build(c3b, [1], anchors=[], intent="enumerate", question="how many
 check("an enumerate pack does NOT carry it", "STANDING INSTRUCTIONS" not in txt_en,
       "a count question does not want a preferences preamble")
 
+# ------------------------------------------------------- G6c absence signal
+print("\nG6c — a search that found nothing must SAY so (abstention)")
+cab = corp(["we talked about recipes", "and about budgets", "and about deadlines"])
+t_abs, _ = F.build(cab, [0, 1], anchors=["quantum tunnelling", "PhD in astrophysics"],
+                   intent="point", question="tell me about my astrophysics PhD")
+check("total absence is stated as positive evidence", "positive evidence of ABSENCE" in t_abs)
+check("the missing terms are named", "quantum tunnelling" in t_abs)
+t_part, _ = F.build(cab, [0, 1], anchors=["recipes", "quantum tunnelling"],
+                    intent="point", question="recipes?")
+check("partial absence is reported without claiming total absence",
+      "Not found anywhere" in t_part and "positive evidence of ABSENCE" not in t_part)
+t_pres, _ = F.build(cab, [0, 1], anchors=["recipes"], intent="point", question="recipes?")
+check("no absence banner when the anchor IS present", "Not found anywhere" not in t_pres)
+
 # ------------------------------------------------------------ G7 conflicts
 print("\nG7 — conflict selection must not fire on noise")
 c4 = Corpus("c4")

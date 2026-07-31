@@ -96,11 +96,20 @@ obliges. If a later excerpt revises it, the later one governs.""",
 must be combined, state each with its position, then state the conclusion they force.""",
 }
 
+# Both halves of this are load-bearing and they pull against each other on purpose.
+# Over-caution measured at 11 points lost (19% refusal with the evidence in hand), and
+# under-caution took abstention from 33.3% to 0.0% once retrieval got aggressive enough that
+# every pack looks full. The resolution is that the two cases are DISTINGUISHABLE from the
+# COVERAGE line, so the instruction points at that line instead of setting a global posture.
 _ABSTAIN = """
-If the pack does not contain the answer, say so plainly and briefly — do not construct a
-plausible one. Say what you DID find that was closest. But do not refuse merely because no single
-excerpt restates the question: if the facts are present and only need to be combined or read in
-order, answer."""
+Read the [COVERAGE] line first.
+  · If it says the searched terms appear NOWHERE in the history, then the history genuinely does
+    not contain this. Say so in one sentence, name what you did find that was nearest, and stop.
+    Do not assemble an answer out of adjacent material — a fluent answer to a question the
+    history never addressed is the worst output you can produce.
+  · Otherwise the evidence is here. Do not refuse merely because no single excerpt restates the
+    question: if the facts are present and only need to be combined, ordered, or read in
+    sequence, answer them."""
 
 _MCQ = """You answer a multiple-choice question from an excerpt pack drawn out of a long document.
 
@@ -117,16 +126,60 @@ to the most likely option. Exactly one option is correct.
 End your reply with the single letter A, B, C or D on its own final line, and nothing after it."""
 
 
-def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=None):
+# CHAIN-OF-NOTE: triage the excerpts OUT LOUD before answering.
+#
+# Measured on LongMemEval with retrieval held PERFECT, so it is purely a reading-strategy
+# effect and cannot be confused with a retrieval gain: GPT-4o NL+Direct 0.862 -> NL+CoN 0.910;
+# Llama-3.1-70B 0.744 -> 0.848. Up to 10.2 absolute points for ~200-500 extra output tokens in
+# the SAME call.
+#
+# One trap worth naming: in the same figure, rendering the evidence as JSON with a DIRECT answer
+# scored 0.822 — WORSE than plain prose. JSON only wins in combination with CoN (0.924). So the
+# structure is not what helps; the explicit triage is. Our pack is prose-shaped, which is the
+# right half of that pair to be on.
+#
+# The published protocol notes every excerpt. At our pack size that is ~55 lines of output before
+# a word of answer, so relevant excerpts get one short line each and the irrelevant ones are
+# dismissed together — keeping the mechanism (say which evidence counts, before using it) without
+# paying for a per-excerpt essay.
+_CHAIN_OF_NOTE = """
+Before answering, write a short NOTES block:
+  NOTES:
+    #<id> — one clause on what this excerpt contributes, and its position/date
+    ... one line per excerpt that actually bears on the question ...
+    ignored: #<id>, #<id>, ...   (the rest, no explanation needed)
+Then write ANSWER: and answer using ONLY the excerpts you marked relevant.
+If two relevant excerpts conflict, the one at the LATER position is the current state — say so
+and name both. Keep the notes terse; the answer is what matters."""
+
+CHAIN_OF_NOTE = os.environ.get("RAG_CHAIN_OF_NOTE", "0") not in ("0", "", "false", "no")
+
+
+def _strip_notes(text):
+    """Return just the answer. The notes are a thinking scaffold, not output for a reader."""
+    t = str(text or "")
+    for marker in ("\nANSWER:", "ANSWER:"):
+        i = t.rfind(marker)
+        if i >= 0:
+            return t[i + len(marker):].strip() or t.strip()
+    return t.strip()
+
+
+def answer(question, evidence, *, intent="point", extra="", seed=7, max_tokens=None,
+           chain_of_note=None):
     from ... import llm_core
+    con = CHAIN_OF_NOTE if chain_of_note is None else bool(chain_of_note)
     sys = _BASE + "\n\n" + _BY_INTENT.get(intent, _BY_INTENT["point"]) + _ABSTAIN
+    if con:
+        sys += "\n" + _CHAIN_OF_NOTE
     if extra:
         sys += "\n\n" + extra
-    return llm_core.call_llm_with_fallback(
+    raw = llm_core.call_llm_with_fallback(
         [{"role": "system", "content": sys},
          {"role": "user", "content": f"{evidence}\n\nQUESTION: {question}\n\nANSWER:"}],
-        max_tokens=int(max_tokens or MAX_TOKENS), timeout=TIMEOUT,
+        max_tokens=int(max_tokens or (MAX_TOKENS + 500 if con else MAX_TOKENS)), timeout=TIMEOUT,
         temperature=0.0, seed=seed, reasoning_effort="none") or ""
+    return _strip_notes(raw) if con else raw
 
 
 def _letter(s):
