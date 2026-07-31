@@ -4647,7 +4647,11 @@ is why `pages/ai_table.py` exists), equation (katex CSS is imported NOWHERE), ta
   already uses in the same file: the inline part renders `null` (`PageDraftCard`) and
   `<PageDraftFooter/>` draws ONE card after all of the message's text, picking the LAST `draft_page`
   part (a model that revises within a turn calls it twice; only the newest draft is being offered).
-  Streaming is unaffected — the footer shows "Writing the page…" the moment the tool call appears.
+  It is also HELD BACK until the message finishes: the footer is structurally last, but while a reply
+  streams "last" keeps moving — the card appeared under the model's first sentence and was pushed
+  down by every new paragraph, so mid-stream it read as sitting in the middle again. The card is the
+  turn's conclusion, so it waits for the turn. Only `running` is suppressed; a stopped or errored
+  message still surrenders the draft it produced. Gate 6/6.
   `export_page` still renders inline: it only fires on a turn the user opened by typing "export it",
   so its card is that turn's whole content. Footer selection 9/9.
 - **EXPORT RUNS ON THE CARD, IN PLACE.** It first dispatched a hidden turn for the model to act on, and that

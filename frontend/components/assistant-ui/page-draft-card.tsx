@@ -300,6 +300,13 @@ export const PageDraftCard: ToolCallMessagePartComponent = () => null;
  *  twice, and only the newest draft is the one being offered. */
 export const PageDraftFooter: FC = () => {
   const parts = useAuiState((s: any) => s.message?.parts);
+  /* HELD BACK UNTIL THE MESSAGE IS DONE. The footer always renders after every part, so the card is
+     structurally last — but while the reply is still streaming, "last" keeps moving: the card
+     appeared under the model's first sentence and then got pushed down by each new paragraph, so
+     mid-stream it read as sitting in the middle of the answer again. The card is the CONCLUSION of
+     the turn, so it waits for the turn. Only `running` is suppressed — a stopped or errored message
+     still shows the draft it managed to produce, rather than silently swallowing it. */
+  const running = useAuiState((s: any) => s.message?.status?.type === "running");
   const last = useMemo(() => {
     const list: any[] = parts ?? [];
     for (let i = list.length - 1; i >= 0; i--) {
@@ -308,7 +315,7 @@ export const PageDraftFooter: FC = () => {
     }
     return null;
   }, [parts]);
-  if (!last) return null;
+  if (!last || running) return null;
   return (
     <PageDraftBody toolCallId={last.toolCallId} result={last.result} status={last.status} />
   );
