@@ -235,6 +235,21 @@ lg2.resolve()
 iv = lg2.interval_days(["potluck", "brunch"])
 check("intervals are computed IN CODE", iv and iv[0][2] == 43, iv)
 
+# ------------------------------------- G6g every prompt table keys on real intents
+print("\nG6g — a directive keyed to a name the router never emits is SILENT")
+from brain.read.rag.answer import _LENGTH, _BY_INTENT, _WORKING_INTENTS
+from brain.read.rag.planner import INTENTS as _INT
+check("_LENGTH has no dead keys", not (set(_LENGTH) - set(_INT)),
+      f"dead: {sorted(set(_LENGTH) - set(_INT))} — cost -16.7 on temporal and -22.1 on preference")
+check("_BY_INTENT has no dead keys", not (set(_BY_INTENT) - set(_INT)),
+      sorted(set(_BY_INTENT) - set(_INT)))
+check("_WORKING_INTENTS has no dead keys", not (_WORKING_INTENTS - set(_INT)),
+      sorted(_WORKING_INTENTS - set(_INT)))
+check("every intent has a length directive", not (set(_INT) - set(_LENGTH)),
+      sorted(set(_INT) - set(_LENGTH)))
+check("every intent has a contract", not (set(_INT) - set(_BY_INTENT)),
+      sorted(set(_INT) - set(_BY_INTENT)))
+
 # ------------------------------------------------------------ G7 conflicts
 print("\nG7 — conflict selection must not fire on noise")
 c4 = Corpus("c4")

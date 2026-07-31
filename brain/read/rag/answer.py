@@ -62,18 +62,27 @@ add anything the excerpts do not say."""
 # PREFIX of the graded passage, and injected material at the prefix was measured at -30pt against
 # -5pt at the suffix. Length now follows the rubric.
 _LENGTH = {
-    "point": "\nOne or two sentences. Give the value itself, not a description of where it is.",
+    # KEYS MUST BE INTENTS, NOT BENCHMARK ABILITY NAMES. The first version of this table keyed
+    # on "temporal" and "contradict" — and "temporal" is not one of the eight intents, so that
+    # entry was dead code while every temporal question fell through to `enumerate` and was told
+    # "list every item with its position, then the total". For "how many days between X and Y"
+    # that is the wrong instruction, and it cost -16.7 on temporal_reasoning; `standing` getting
+    # a one-line directive against a 2.83-criteria rubric cost -22.1 on preference_following.
+    # A directive keyed to a name the router never emits is silent: nothing errors, the cell just
+    # quietly gets someone else's instruction.
+    "point": "\nOne or two sentences: the value itself, plus the specific date, name or quantity "
+             "it rests on. Not a description of where it is.",
     "update": "\nAnswer with THE CURRENT VALUE ITSELF as the very first thing you write, in one "
-              "sentence. Do not open with the old value, do not open with 'the history shows'. "
-              "If it is worth noting what it replaced, that goes in a trailing clause at the END "
-              "— never before the answer.",
-    "standing": "\nQuote the instruction and say in one line what it obliges.",
-    "temporal": "\nGive the answer AND the specific dates or quantities it was computed from — "
-                "'43 days, from March 15 to April 27', not a bare '43'.",
-    "multihop": "\nGive the answer AND each specific fact it was combined from, with values.",
+              "sentence. Do not open with the old value. If what it replaced is worth noting, "
+              "that goes in a trailing clause at the END — never before the answer.",
+    "standing": "\nQuote the instruction, say what it obliges, and name any specifics it "
+                "mentions (amounts, formats, limits). Two or three sentences.",
+    "multihop": "\nGive the answer AND each specific fact it was combined from, with its value.",
     "contradict": "\nState the conflict, then BOTH values with their positions.",
-    "enumerate": "\nList every item with its position, then the total.",
-    "order": "\nGive the full sequence oldest-first, each step named.",
+    "enumerate": "\nIf an [INTERVALS COMPUTED IN CODE] block is present this is a QUANTITY "
+                 "question: give that number and the two dates it came from, and do not list "
+                 "anything. Otherwise list every item with its position, then the total.",
+    "order": "\nGive the full sequence oldest-first, each step named with its date or position.",
     "summarize": "\nCover every distinct topic. Each bullet names concrete decisions and values.",
 }
 
