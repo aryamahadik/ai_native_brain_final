@@ -5362,6 +5362,22 @@ block was twice as wide in the file as on the page, i.e. the export stopped matc
 its RAW rows — the view's filters, sorts, grouping, hidden columns and non-table (board/gallery) views
 are ignored, and formula columns export empty. That is the largest remaining fidelity gap.
 
+**Follow-up (2026-07-31 — an exported PDF was shipping LIVE links).** User: exporting a page with an
+HTML block to PDF "renders the html but its section buttons are clickable". Reproduced by inspecting
+the produced PDF: Chrome turns every `<a href>` inside the artifact into a **clickable link
+annotation** — measured `/Link=2 /URI=4` with the target URL embedded — so an exported *document*
+carried live navigation. `pointer-events:none` does NOT stop this; the annotation comes from the
+href. Fixed by FLATTENING the artifact on the PDF path only (`resolveExtras(..., {staticArtifacts})`
+→ `flattenArtifact`): a small script inside the sandbox copies each link's COMPUTED colour and
+decoration inline and then removes `href`/`target`, on a ladder AND on `beforeprint` (which fires in
+the frame when the parent prints, so links a script added late are still caught). Scripts stay
+ENABLED — many artifacts build their layout in JS and disabling them would export a blank page — and
+the `.html` download is deliberately NOT flattened, because that is a web page rather than a
+snapshot. **Measured on the same fixture: `/Link` 2 → 0, `/URI` 4 → 0, pagination unchanged (3 pages
+both), and the rendering is PIXEL-IDENTICAL** (which is why the computed style is copied first — a
+naive href removal changes `:link` styling). ⚠️ Also measured and worth knowing: a tall artifact does
+NOT clip in print — Chrome paginates iframe content across pages (3 pages for a 1333px frame).
+
 ## 0bu. CHAT ATTACHMENTS — PDF/Excel were dead in the deployed environment, not in the code (2026-07-31)
 
 User: *"ocr in ai chat cannot read pdf or excel … I need ALL document types that GPT and Claude
@@ -5457,3 +5473,82 @@ which MarkItDown genuinely cannot read) now say "Save As DOCX/PPTX" instead of a
 surface is broken independently and needs a licence decision (pypdfium2, already pulled in by
 markitdown, is the permissive replacement). Knobs: `CHAT_SQLITE_MAX_TABLES/_ROWS`, `SKIP_OCR`,
 `ATMOS_VERIFY_VENV`.
+
+## 0bv. ATTACH A CODEX PAGE TO THE AI CHAT — one menu, two sources (BUILT 2026-08-01)
+
+User: *"add a dropdown composer in + attach icon in ai chat so we can also attach our pages … and add a
+button in chat dropdown only attach files and images."* Verify:
+**`python3 -m tools.verify_page_attach`** — 8 gate groups, 69 checks, no LLM/DB/network.
+
+**THE WHOLE DESIGN IS THAT A PAGE BECOMES AN ORDINARY ATTACHMENT.** `POST /api/chat/attach-page`
+renders the page's blocks to markdown and stores it through the SAME `storage_items` row a file
+upload creates — same `source="chat"`, same `_record` shape. So nothing downstream learns that pages
+exist: the `<attachment>` envelope, the composer chip, the side-panel preview, the reload path,
+Storage search and the investigation lane's `_attached_docs` all keep working because what they
+receive is what they have always received. A parallel "page attachment" concept would have meant
+touching every one of those, and every one of them is a place to forget. The preview needed **zero**
+changes — `ext="md"` already routes to `isMarkdownExt` → rendered markdown in the panel.
+
+**NEW `pages/render.py`** — blocks → markdown, agreeing with `frontend/lib/pageExport.js::
+blocksToMarkdown` case for case (the same page is exported both ways; if they disagreed the user
+would be told two different things about one document). `store._page_text` was the wrong starting
+point: it is a casefolded bag of strings for comment-anchor pruning, so a heading, a list item and a
+table cell all arrive as the same anonymous line — and STRUCTURE is exactly what a page has that a
+chat message does not. Three block types keep their content in ANOTHER document and are fetched here
+(`spreadsheet`→`page_sheets`, `html_artifact`→`page_html_artifacts`, `subpage`→its own page row);
+the frontend exporter cannot, being synchronous, which is why it emits a marker instead. Anything
+genuinely not text (image, uploaded file, embed) becomes a NAMED placeholder — a model not told a
+chart exists answers confidently as though the page never had one.
+
+**SECURITY.** The page id comes from the CLIENT, so the endpoint resolves it through
+`store.get_page`, which runs `_can_see` internally and returns None for a private or
+audience-restricted page. The workspace-DB contextvar (§0x) keeps one tenant out of another's data;
+`_can_see` is what handles WITHIN a tenant. `sheets.get_sheet` performs its own check and answers
+`{"error": "forbidden"}` rather than raising, so that shape is treated as "no workbook" and never
+fed to the renderer as data. The picker's list comes from `/api/pages`, already `_can_see`-filtered.
+
+**IT IS A SNAPSHOT, NOT A POINTER.** A page is live and editable; a pointer would let the evidence
+under a finished conversation change silently — the model answers about revision 7, someone edits,
+and the transcript now reads as though it answered about revision 9. `page_rev` records which
+version was read.
+
+**THE CAP IS 60,000, AND THAT NUMBER IS LOAD-BEARING.** `storage.store.register` hard-truncates
+`search_text` at 60,000 (storage/store.py:315), and `search_text` is what a reload AND
+`_attached_docs` re-read. Rendering to `chat_files.MAX_CHARS` (120,000) would have shown the model a
+whole page on the first turn and half a page on every turn after it, with nothing anywhere saying
+so. Capping in the renderer keeps the snapshot self-consistent and DECLARES the truncation in the
+markdown. G5 pins the relationship by parsing the real number out of storage/store.py.
+Subpages inline one level, bounded by a per-attach count (`SUBPAGE_MAX`=12) and a cycle guard — a
+page can link its own ancestor, and depth alone does not stop an index page from pulling in fifty
+children and pushing its own body past the cap.
+
+**FRONTEND.** The `+` is a menu now (`@base-ui/react` via `components/ui/dropdown-menu`): *Files and
+images* → the existing picker, *Pages* → a cmdk `Command` + `Dialog` picker (search, multi-select,
+keyboard, real page icons, empty/loading states) matching the app's own primitives.
+⚠️ **`ComposerPrimitive.AddAttachment` IS the button** — it owns the click and builds the hidden
+`<input type=file>` itself, so it cannot be fired from a menu item. The same few lines run against
+`aui.composer().addAttachment`, which is all `useComposerAddAttachment` does (that hook lives in
+`@assistant-ui/CORE`, a TRANSITIVE dep — importing across that boundary would break on any hoisting
+or version change). A page rides a placeholder `File` carrying `__atmosPage`; the runtime passes the
+File through BY REFERENCE (`adapter.add({ file })`, base-composer-runtime-core.js:211), so the
+adapter forks on that one property and reuses the staged-promise map, the send()-awaits-pending rule
+and the remove() cleanup it already gets right.
+
+**THREE BUGS CAUGHT BY THE GATE, worth remembering:**
+· **`onSelect` type-checks and never fires.** Radix menus use `onSelect`; `@base-ui`'s `MenuItem`
+  takes `onClick`. Because `onSelect` is a REAL React DOM event (text selection), `tsc` accepted it
+  cleanly — the menu would have opened and done nothing. G8 pins `onClick`.
+· **`.strip()` ate the indent.** Leading whitespace is significant in markdown, so a page whose FIRST
+  block was a nested list item had its nesting silently flattened — and only the first line, so every
+  multi-block test passed. Now `.strip("\n").rstrip()`.
+· **`paragraph` was the `else` branch.** A new type added to `BLOCK_TYPES` and forgotten here would
+  have fallen in with paragraph and rendered `text` — and a new block type is exactly the kind that
+  carries its content somewhere other than `text`, so it would have become a blank line. `paragraph`
+  is explicit; the else emits `[unsupported block: <type>]`; G1 fails first.
+  (`columns` and `synced` are declared in `BLOCK_TYPES` but have NO renderer anywhere in the product
+  — they are listed as knowingly-unrendered rather than silently missing.)
+
+**Verified:** 69/69 gate · E2E against the live DB (real page created → 7 blocks saved → rendered
+with select options resolved, checkbox state, nesting, tables, code fence → deleted) · frontend
+`tsc` clean + production build clean · changelog tests 8/8 · all 7 repo gates green. Knobs:
+`PAGES_ATTACH_MAX_CHARS`, `PAGES_ATTACH_SUBPAGE_DEPTH`, `PAGES_ATTACH_SUBPAGE_MAX`.

@@ -420,6 +420,22 @@ ok("…and it still falls back to the card when it could not be fetched",
 ok("the artifact document is built with the app's own policy (CSP + reporter)",
    "buildArtifactSrcDoc" in EXPORT)
 ok("the height listener is clamped", "Math.min(4000" in EXPORT)
+# A PDF is a printed SNAPSHOT. Chrome turns every <a href> inside the artifact into a CLICKABLE LINK
+# ANNOTATION in the produced PDF (measured: /Link=2 /URI=4 before, 0/0 after), so the export shipped
+# a "document" with live navigation inside it.
+ok("the PDF path flattens the artifact", "staticArtifacts: true" in EXPORT)
+ok("…by removing href, which is what actually kills the PDF annotation",
+   'removeAttribute("href")' in EXPORT,
+   "pointer-events does NOT stop it — the annotation comes from the href")
+ok("…after copying the computed style, so it still LOOKS the same",
+   "el.style.color=cs.color" in EXPORT,
+   "verified pixel-identical; a naive href removal changes :link styling")
+ok("…re-running on beforeprint, to catch links a script added late",
+   'addEventListener("beforeprint",flat)' in EXPORT)
+ok("…with scripts still ENABLED (many artifacts build their layout in JS)",
+   "sandbox=\"allow-scripts\"" in EXPORT)
+ok("the .html download is NOT flattened — it is a web page, not a snapshot",
+   EXPORT.count("staticArtifacts: true") == 1)
 ok("…and is only added when there IS an artifact (an ordinary export stays script-free)",
    "artScript" in EXPORT)
 

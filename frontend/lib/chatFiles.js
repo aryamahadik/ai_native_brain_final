@@ -271,3 +271,32 @@ export function fileKind(name, mime) {
   }
   return { label: (name && name.includes('.') && ext) ? ext.toUpperCase() : 'FILE', category: 'default' };
 }
+
+/** Attach a PAGE from the Pages section to the chat.
+ *
+ *  The server renders the page's blocks to markdown and stores it as an ORDINARY chat attachment
+ *  (same Storage row, same record shape), so the caller gets back exactly what an upload returns and
+ *  every consumer downstream — envelope, preview panel, reload, investigation lane — is unchanged.
+ *  It is a SNAPSHOT of the page at this revision, not a live pointer: see the endpoint's docstring. */
+export async function attachChatPage(pageId, threadId = '', { signal } = {}) {
+  const r = await fetch(`${API_BASE}/api/chat/attach-page`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page_id: pageId, thread_id: threadId || '' }),
+    signal,
+  });
+  if (!r.ok) return { ok: false, error: `could not attach this page (${r.status})` };
+  return r.json();
+}
+
+/** Every page the current user may see, for the attach picker. `/api/pages` already filters by the
+ *  store's own `_can_see`, so a private page never reaches the list. */
+export async function listAttachablePages() {
+  try {
+    const r = await fetch(`${API_BASE}/api/pages`);
+    if (!r.ok) return { ok: false, pages: [] };
+    return await r.json();
+  } catch {
+    return { ok: false, pages: [] };
+  }
+}

@@ -2,6 +2,7 @@
 
 import {
   type PropsWithChildren,
+  useCallback,
   useEffect,
   useState,
   type FC,
@@ -11,6 +12,8 @@ import {
   XIcon,
   PlusIcon,
   FileText,
+  FileTextIcon,
+  PaperclipIcon,
   Loader2Icon,
   AlertCircleIcon,
 } from "lucide-react";
@@ -21,6 +24,13 @@ import {
   useAuiState,
   useAui,
 } from "@assistant-ui/react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { PagePicker, type PickablePage } from "@/components/aichat/page-picker";
 import { useShallow } from "zustand/shallow";
 import {
   Tooltip,
@@ -37,7 +47,10 @@ import {
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { usePanel } from "@/components/aichat/panel-store";
-import { artifactFromParts } from "@/components/aichat/backend-attachment-adapter";
+import {
+  artifactFromParts,
+  pageAttachmentFile,
+} from "@/components/aichat/backend-attachment-adapter";
 import {
   FileRoot,
   FileIconDisplay,
@@ -544,21 +557,110 @@ export const ComposerAttachments: FC = () => {
   );
 };
 
+/* The "+" is a MENU now, because there are two different things a person can attach and they come
+ * from two different places: a file from their machine, and a page from this workspace. Opening an
+ * OS file dialog on click made the second one unreachable — there was nowhere to put it.
+ *
+ * The file branch does NOT go through `ComposerPrimitive.AddAttachment`. That primitive IS the
+ * button: it owns the click, builds the hidden <input type=file> itself, and cannot be asked to fire
+ * from a menu item. So the same few lines are performed here against the same public hook
+ * (`useComposerAddAttachment`), which is what the primitive does internally — verified in
+ * @assistant-ui/react/dist/primitives/composer/ComposerAddAttachment.js. `attachmentAccept` is still
+ * read from the composer state, so the adapter's `accept: "*"` keeps the OS dialog unfiltered
+ * exactly as before.
+ *
+ * The page branch mints a placeholder File carrying the page id (`pageAttachmentFile`) and hands it
+ * to the SAME `addAttachment`, so a page and a file share one pipeline from here on. */
 export const ComposerAddAttachment: FC = () => {
-  return (
-    <ComposerPrimitive.AddAttachment
-      render={
-        <TooltipIconButton
-          tooltip="Add Attachment"
-          side="bottom"
-          variant="ghost"
-          size="icon"
-          className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full p-1 text-xs font-semibold"
-          aria-label="Add Attachment"
-        />
+  // `useComposerAddAttachment` lives in @assistant-ui/CORE, which is a TRANSITIVE dependency here —
+  // importing across that boundary would break on any hoisting or version change. Its whole body is
+  // `aui.composer().addAttachment(file)` with `disabled = !composer.isEditing`, so it is called
+  // through the public `useAui` / `useAuiState` this file already uses.
+  const aui = useAui();
+  const composerEditing = useAuiState((s) => s.composer.isEditing);
+  const addAttachment = useCallback((f: File) => aui.composer().addAttachment(f), [aui]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const pickFiles = useCallback(() => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.hidden = true;
+    let accept = "*";
+    try {
+      accept = aui.composer().getState().attachmentAccept || "*";
+    } catch {
+      /* no composer state (unlikely): fall back to accepting everything */
+    }
+    if (accept !== "*") input.accept = accept;
+    document.body.appendChild(input);
+    const cleanup = () => {
+      try {
+        document.body.removeChild(input);
+      } catch {
+        /* already gone */
       }
-    >
-      <PlusIcon className="aui-attachment-add-icon size-4.5 stroke-[1.5px]" />
-    </ComposerPrimitive.AddAttachment>
+    };
+    input.onchange = (e) => {
+      const list = (e.target as HTMLInputElement).files;
+      if (list) for (const f of Array.from(list)) addAttachment(f);
+      cleanup();
+    };
+    // `oncancel` does not fire in every browser; without the guard the stray input leaks into the DOM.
+    input.oncancel = () => {
+      if (!input.files || input.files.length === 0) cleanup();
+    };
+    input.click();
+  }, [addAttachment, aui]);
+
+  const attachPages = useCallback(
+    (pages: PickablePage[]) => {
+      for (const p of pages) addAttachment(pageAttachmentFile(p));
+    },
+    [addAttachment],
+  );
+
+  if (!composerEditing) return null;
+
+  return (
+    <>
+      <DropdownMenu>
+        {/* A PLAIN button, not the TooltipIconButton the old bare "+" used. This menu is
+            @base-ui/react (not Radix), whose Trigger composes through a `render` prop rather than
+            `asChild`, and threading that through a tooltip-wrapped button buys nothing here: the
+            menu items ARE the labels, so a tooltip repeating "Attach" would be noise. The classes
+            are carried over verbatim so the control looks identical to what it replaces. */}
+        <DropdownMenuTrigger
+          className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 flex size-7 items-center justify-center rounded-full p-1 text-xs font-semibold transition-colors"
+          aria-label="Attach a file or a page"
+        >
+          <PlusIcon className="aui-attachment-add-icon size-4.5 stroke-[1.5px]" />
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent align="start" side="top" sideOffset={8} className="w-60">
+          <DropdownMenuItem onClick={pickFiles} className="gap-2.5 py-2">
+            <PaperclipIcon className="size-4 shrink-0 opacity-70" />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm">Files and images</span>
+              <span className="truncate text-xs text-muted-foreground">
+                PDF, Word, Excel, images, code
+              </span>
+            </span>
+          </DropdownMenuItem>
+
+          <DropdownMenuItem onClick={() => setPickerOpen(true)} className="gap-2.5 py-2">
+            <FileTextIcon className="size-4 shrink-0 opacity-70" />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm">Pages</span>
+              <span className="truncate text-xs text-muted-foreground">
+                From your workspace
+              </span>
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <PagePicker open={pickerOpen} onOpenChange={setPickerOpen} onAttach={attachPages} />
+    </>
   );
 };

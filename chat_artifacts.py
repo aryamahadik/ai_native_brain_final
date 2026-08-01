@@ -39,7 +39,7 @@ import asyncio
 import base64
 import os
 
-from fastapi import File, Form, Request, UploadFile
+from fastapi import Body, File, Form, Request, UploadFile
 
 # Upload guard. Deliberately the same numbers the rest of the chat upload path uses, read at call time
 # so an operator's env change applies without editing this file.
@@ -443,3 +443,99 @@ def register(app):
             return {"ok": True, "id": item_id}
         except Exception as e:                               # noqa: BLE001
             return {"ok": False, "id": item_id, "error": str(e)[:160]}
+
+    # ── ATTACH A PAGE ────────────────────────────────────────────────────────────────────────────
+    @app.post("/api/chat/attach-page")
+    async def chat_attach_page(request: Request, body: dict = Body(...)):
+        """Attach one of the workspace's PAGES to the chat, so the model can read it.
+
+        THE WHOLE DESIGN IS THAT THIS PRODUCES AN ORDINARY ATTACHMENT. The page's blocks are rendered
+        to markdown and stored through the SAME Storage row a file upload creates, with the same
+        `source="chat"` and the same `_record` shape. Nothing downstream needs to learn about pages:
+        the <attachment> envelope, the side-panel preview, the reload path, Storage search, and the
+        investigation lane's `_attached_docs` all keep working because what they receive is what they
+        have always received. A parallel "page attachment" concept would have meant touching every
+        one of those, and every one of them is a place to forget.
+
+        IT IS A SNAPSHOT, NOT A POINTER, and that is deliberate. A page is live and editable, so a
+        pointer would let the evidence under a finished conversation change silently — the model
+        answers about revision 7, someone edits, and the transcript now reads as though it answered
+        about revision 9. The stored `rev` records exactly which version was read, and re-attaching
+        gives you the current one.
+        """
+        from starlette.concurrency import run_in_threadpool
+        from pages import render as _prender
+        from pages import store as _pstore
+
+        page_id = str((body or {}).get("page_id") or "").strip()
+        thread_id = str((body or {}).get("thread_id") or "").strip()
+        if not page_id:
+            return {"ok": False, "error": "page_id is required"}
+
+        try:
+            from security.ratelimit import check as _rl_check
+            from auth import context as _ctx
+            who = _ctx.active_workspace_id() or _ctx.active_user() or "anon"
+            _rl_check(f"chat_attach:{who}", int(os.environ.get("RL_CHAT_ATTACH_LIMIT", "30")), 60)
+        except ImportError:
+            pass
+
+        db = _active_db()
+
+        # SECURITY, and it is load-bearing: the id comes from the CLIENT. `store.get_page` runs
+        # `_can_see` internally and returns None for a page this user may not read (private, or
+        # restricted to an audience they are not in), so a guessed or copied id cannot pull another
+        # person's page into a chat that their teammates can then read. The workspace-DB contextvar
+        # (§0x) keeps this inside one tenant; `_can_see` is what handles WITHIN a tenant.
+        page = await run_in_threadpool(_pstore.get_page, page_id, db)
+        if not page:
+            return {"ok": False, "error": "page not found"}
+
+        rendered = await run_in_threadpool(_prender.render_page, page, db)
+        md = rendered.get("markdown") or ""
+        title = (page.get("title") or "Untitled").strip() or "Untitled"
+        name = f"{title}.md"
+        data = md.encode("utf-8")
+
+        # The shape `chat_files.extract_text` returns, so `_record` needs no special case. `engine`
+        # is what the model is shown in `extracted_by=` — naming it "page" tells it this is the
+        # page's own structured content, not a lossy OCR pass or a guess.
+        res = {"ok": bool(md.strip()), "name": name, "text": md, "chars": len(md),
+               "truncated": bool(rendered.get("truncated")), "mime": "text/markdown",
+               "engine": "page", "kind": "page"}
+        if not md.strip():
+            res["error"] = "this page has no readable content yet"
+
+        def _persist():
+            import storage as _storage
+            return _storage.store.register(
+                name, source="chat", size_bytes=len(data), mime="text/markdown",
+                source_id="",                       # every attach is its own artifact (see the upload path)
+                content_ref=f"chat_thread:{thread_id}",
+                preview=md[:600], search_text=md,
+                content_b64=base64.b64encode(data).decode("ascii") if len(data) <= BLOB_CAP else "",
+                sync=True,
+                meta={"thread_id": thread_id, "engine": "page", "chars": len(md), "kind": "page",
+                      "truncated": bool(rendered.get("truncated")),
+                      # the receipt: WHICH page and WHICH revision this snapshot came from
+                      "page_id": page_id, "page_rev": page.get("rev"),
+                      "page_icon": page.get("icon") or "", "page_title": title,
+                      "page_blocks": rendered.get("blocks") or 0},
+            ) or ""
+
+        item_id = ""
+        try:
+            item_id = await run_in_threadpool(_persist)
+            if item_id:
+                import storage as _storage
+                if not await run_in_threadpool(_storage.store.get_meta, item_id, db):
+                    print("[chat_artifacts] page attachment did not persist:", item_id)
+                    item_id = ""
+        except Exception as e:                               # noqa: BLE001 — the text still works
+            print("[chat_artifacts] page attach register failed:", e)
+
+        out = _record(item_id, name, "text/markdown", "md", len(data), res, "page")
+        out["page_id"] = page_id
+        out["page_title"] = title
+        out["page_icon"] = page.get("icon") or ""
+        return out

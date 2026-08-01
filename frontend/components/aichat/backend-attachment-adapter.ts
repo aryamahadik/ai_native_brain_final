@@ -74,6 +74,7 @@ import type {
 } from "@assistant-ui/react";
 import {
   uploadChatAttachment,
+  attachChatPage,
   deleteChatAttachment,
   artifactUrls,
 } from "@/lib/chatFiles";
@@ -102,6 +103,34 @@ export type ChatArtifact = {
 
 /** Mirrors CHAT_ATTACH_MAX_BYTES / UPLOAD_MAX_BYTES on the backend (25 MB). */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/* ── attaching a PAGE ──────────────────────────────────────────────────────────────────────────
+   The composer runtime's only currency is a File — `addAttachment(file)` ends at
+   `adapter.add({ file })`, passing the SAME object through by reference (verified in
+   @assistant-ui/core base-composer-runtime-core.js:211). So a page is carried as a placeholder File
+   with this property hung off it, and the adapter forks on that. The alternative — a second
+   attachment runtime, or teaching the composer a new attachment kind — would mean re-implementing
+   the staged-promise map, the send()-awaits-pending rule and the remove() cleanup that this adapter
+   already gets right, for no gain.                                                                */
+const PAGE_KEY = "__atmosPage";
+
+/** A placeholder File that means "attach this page". Its BYTES are never used — the server renders
+ *  the page from its id — so the body is a one-line human-readable stand-in for anything that logs
+ *  or inspects it, and `size` stays far under every cap. */
+export function pageAttachmentFile(page: { id: string; title?: string; icon?: string }): File {
+  const title = (page.title || "Untitled").trim() || "Untitled";
+  const f = new File([`# ${title}\n\n(attaching this page…)\n`], `${title}.md`, {
+    type: "text/markdown",
+  });
+  Object.defineProperty(f, PAGE_KEY, { value: page.id, enumerable: false, configurable: true });
+  return f;
+}
+
+/** The page id a placeholder File carries, or "" for an ordinary upload. */
+function pageIdOf(file: File): string {
+  const v = (file as unknown as Record<string, unknown>)[PAGE_KEY];
+  return typeof v === "string" ? v : "";
+}
 
 const ID_RE = /\/api\/storage\/item\/([^/]+)\//;
 
@@ -269,12 +298,24 @@ export function createBackendAttachmentAdapter(
       entry.done = (async () => {
         let res: Record<string, unknown>;
         try {
-          res = (await uploadChatAttachment(file, opts.threadId() || "")) as Record<string, unknown>;
+          // A PAGE takes the same road as a file, with one fork. The composer runtime only ever
+          // hands an adapter a File (`adapter.add({ file })` in base-composer-runtime-core), so a
+          // page is announced by riding a tiny placeholder File that carries `__atmosPage`. The
+          // server then RENDERS the page to markdown and stores it as an ordinary chat attachment,
+          // which is why everything after this line — the envelope, the chip, the preview panel,
+          // the reload path, the investigation lane — needs no idea that pages exist.
+          const pageRef = pageIdOf(file);
+          res = pageRef
+            ? ((await attachChatPage(pageRef, opts.threadId() || "")) as Record<string, unknown>)
+            : ((await uploadChatAttachment(file, opts.threadId() || "")) as Record<string, unknown>);
         } catch (e) {
           return { parts: null, artifact: null, message: e instanceof Error ? e.message : String(e) };
         }
         if (!res?.ok) {
-          return { parts: null, artifact: null, message: String(res?.error || "Could not read this file") };
+          return {
+            parts: null, artifact: null,
+            message: String(res?.error || (pageIdOf(file) ? "Could not attach this page" : "Could not read this file")),
+          };
         }
         const artifact: ChatArtifact = {
           id: String(res.id || ""),

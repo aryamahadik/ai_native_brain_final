@@ -163,10 +163,6 @@ export function ChangelogPage() {
           <div className="cl-container cl-hero-inner">
             <p className="cl-eyebrow cl-hero-eyebrow">Changelog</p>
             <h1 className="cl-h1 cl-hero-h1">Everything we ship, as we ship it.</h1>
-            <p className="cl-hero-line">
-              New capabilities, real improvements, and the bugs we fixed. Written for the people who
-              use Vernais, not for the people who built it.
-            </p>
             <dl className="cl-hero-stats">
               <div className="cl-stat">
                 <dt className="cl-stat-k">Releases</dt>

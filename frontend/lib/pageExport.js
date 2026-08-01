@@ -855,13 +855,44 @@ export function blocksToHtml(blocks, { title, icon, cover } = {}, extra) {
 const IMG_INLINE_MAX_BYTES = 4 * 1024 * 1024;   // per image; beyond this the URL is kept
 const IMG_INLINE_MAX_COUNT = 40;                // a photo essay should not become a 200 MB file
 
+/* PRINT/PDF ONLY — flatten the artifact into a SNAPSHOT.
+   Chrome turns every <a href> into a CLICKABLE LINK ANNOTATION in the produced PDF (measured: a
+   /URI action pointing at the artifact's own link), so an exported "document" shipped with live
+   navigation inside it. `pointer-events` does NOT stop that — the annotation comes from the href —
+   so the href has to go.
+   Removing it naively would also change how the link LOOKS, because :link / :any-link selectors
+   stop matching. So the computed colour and decoration are copied INLINE first: the page renders
+   pixel-identically and simply is not clickable any more.
+   Runs on a ladder AND on beforeprint (which fires inside the frame when the parent prints), so it
+   still catches links the artifact's own script added after load. Scripts stay ENABLED — many
+   artifacts build their layout in JS, and disabling them would export a blank page. */
+const ARTIFACT_FLATTEN = '<style>@media print{*{cursor:default!important}}</style>'
+  + '<scr' + 'ipt>(function(){'
+  + 'function flat(){try{'
+  + 'var a=document.querySelectorAll("a[href]");'
+  + 'for(var i=0;i<a.length;i++){var el=a[i];try{var cs=getComputedStyle(el);'
+  + 'el.style.color=cs.color;el.style.textDecoration=cs.textDecoration;el.style.cursor="default";}catch(e){}'
+  + 'el.removeAttribute("href");el.removeAttribute("target");}'
+  + '}catch(e){}}'
+  + 'addEventListener("load",flat);addEventListener("beforeprint",flat);'
+  + '[0,100,300,600].forEach(function(t){setTimeout(flat,t);});'
+  + '})();</scr' + 'ipt>';
+
+/* Appended just before </body> so it is the LAST thing to run — same placement the height reporter
+   uses, and for the same reason. */
+function flattenArtifact(doc) {
+  const d = String(doc || '');
+  const m = d.match(/<\/body\s*>/i);
+  return m ? d.slice(0, m.index) + ARTIFACT_FLATTEN + d.slice(m.index) : d + ARTIFACT_FLATTEN;
+}
+
 // the asset URL behind an "img:" page icon, so it can be inlined with the rest of the pictures
 const iconAssetUrl = (meta) => {
   const ic = (meta && meta.icon) || '';
   return typeof ic === 'string' && ic.startsWith('img:') ? ic.slice(4) : '';
 };
 
-async function resolveExtras(blocks, iconUrl = '') {
+async function resolveExtras(blocks, iconUrl = '', { staticArtifacts = false } = {}) {
   const ids = [...new Set((blocks || [])
     .filter((b) => b && b.type === 'spreadsheet' && b.sheet_id)
     .map((b) => String(b.sheet_id)))];
@@ -931,7 +962,10 @@ async function resolveExtras(blocks, iconUrl = '') {
       await Promise.all(arts.map(async (aid) => {
         try {
           const a = await getHtmlArtifact(aid);
-          if (a && a.html) artifacts[aid] = buildArtifactSrcDoc(a.html);
+          if (a && a.html) {
+            const built = buildArtifactSrcDoc(a.html);
+            artifacts[aid] = staticArtifacts ? flattenArtifact(built) : built;
+          }
         } catch { /* this one stays a card */ }
       }));
     } catch { /* unavailable → every artifact stays a card */ }
@@ -955,7 +989,9 @@ export async function exportPageHtml(blocks, meta) {
 // hidden iframe and print it. HTML file == PDF == on-screen page, because all three share one HTML string.
 export async function exportPagePdf(blocks, meta) {
   try {
-    const extra = await resolveExtras(blocks, iconAssetUrl(meta));
+    // PDF is a printed SNAPSHOT, so the artifact is flattened; the .html download is a web
+    // page and deliberately stays interactive.
+    const extra = await resolveExtras(blocks, iconAssetUrl(meta), { staticArtifacts: true });
     const html = blocksToHtml(blocks, meta || {}, extra);
     const iframe = document.createElement('iframe');
     Object.assign(iframe.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0', visibility: 'hidden' });

@@ -47,6 +47,47 @@ export const KIND_ORDER: ChangeKind[] = ['new', 'improved', 'fixed'];
 
 export const RELEASES: Release[] = [
   {
+    id: '2026-08-01',
+    iso: '2026-08-01',
+    date: 'August 1, 2026',
+    short: 'Aug 1',
+    title: 'Hand it a page, and every file actually opens',
+    summary:
+      'Attach a Codex page to the AI the same way you attach a file, and pick either from one menu. PDFs and spreadsheets, which quietly failed to open on the server, now read everywhere.',
+    items: [
+      {
+        kind: 'new',
+        lead: 'Attach a Codex page',
+        text: 'Pick pages from your workspace and the AI reads them in full, keeping headings, checklists, tables and spreadsheet cells rather than flattening everything into plain text. Search across your pages, tick as many as you need, and each one attaches as a snapshot of the version you chose.',
+      },
+      {
+        kind: 'new',
+        lead: 'One menu for everything you attach',
+        text: 'The plus button now offers files and images, or pages from your workspace. Attached pages open in the side panel exactly like a file, so you can see what the AI was given.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'PDFs and spreadsheets open again',
+        text: 'The document readers were missing from the server, so Word, Excel, PowerPoint and PDF attachments came back empty and the message blamed your file. Every document format now reads on a clean install, and coverage went from 26 of 35 test files to 34.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'No more guessing at a file it could not read',
+        text: 'When an attachment failed, the AI was being asked to describe the file from its name, so a CV it never opened came back summarised. It now says plainly that it could not read the file, and gives the real reason.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'A missing reader is named as a server problem',
+        text: 'A file the server cannot open is reported as a server problem with the fix, not as a broken document. Older Word and PowerPoint files now say which format to save as instead of returning a parser error.',
+      },
+      {
+        kind: 'improved',
+        lead: 'More formats, and faster',
+        text: 'Databases, GIF screenshots and archives read for the first time, and Word, Excel and PowerPoint keep working even if a reader is unavailable. A short PDF that used to spend 31 seconds in image recognition now opens in under a second.',
+      },
+    ],
+  },
+  {
     id: '2026-07-31',
     iso: '2026-07-31',
     date: 'July 31, 2026',
