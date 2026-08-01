@@ -258,8 +258,37 @@ def g9():
           "serper" not in P.INDEPENDENT and "tavily" not in P.INDEPENDENT)
 
 
+# ── G10 · the FREE tier: index families, so agreement means corroboration without paying ─────
+def g10():
+    from webtool import search as S, config as C
+    # duckduckgo/yahoo resell Bing; startpage resells Google. Counting them as separate votes
+    # inflates agreement for a URL ONE index found — and on a commercial query that URL is the SEO
+    # page engineered for it, so an index-blind bonus actively promotes content farms.
+    for eng, fam in (("bing", "bing"), ("duckduckgo", "bing"), ("duckduckgo-direct", "bing"),
+                     ("yahoo", "bing"), ("google", "google"), ("startpage", "google"),
+                     ("mwmbl", "mwmbl"), ("mojeek", "mojeek")):
+        check("G10", f"engine family {eng} -> {fam}", S._engine_family(eng) == fam,
+              S._engine_family(eng))
+    check("G10", "an UNKNOWN engine is assumed independent (safe default)",
+          S._engine_family("some-new-engine") == "some-new-engine")
+    # mwmbl is in the default engine list: MEASURED Jaccard 0.01 with bing (vs duckduckgo's 0.43),
+    # i.e. the only genuinely independent index available for free.
+    check("G10", "mwmbl is enabled by default (free independent index)", "mwmbl" in C.SEARXNG_ENGINES)
+
+    def angles(spec):
+        return [r["url"] for r in S.rrf_fuse([[{"url": u, "title": u, "engine": e}] for u, e in spec])]
+    # At EQUAL angle count, more independent indexes must win.
+    o = angles([("https://A", "bing"), ("https://A", "duckduckgo"),
+                ("https://B", "bing"), ("https://B", "mwmbl")])
+    check("G10", "bing+mwmbl outranks bing+duckduckgo at equal angle count", o[0] == "https://B", str(o))
+    o2 = angles([("https://A", "bing"), ("https://A", "yahoo"), ("https://A", "startpage"),
+                 ("https://B", "bing"), ("https://B", "mwmbl"), ("https://B", "mojeek")])
+    check("G10", "3 independent indexes outrank 2 families at equal angle count",
+          o2[0] == "https://B", str(o2))
+
+
 def main():
-    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9):
+    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

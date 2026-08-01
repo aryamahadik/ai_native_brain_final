@@ -469,6 +469,21 @@ def _norm_engine(name):
     return e.strip()
 
 
+def _engine_family(name):
+    """The INDEX behind an engine, which is what agreement must be counted over.
+
+    Normalising 'duckduckgo-direct' -> 'duckduckgo' was only half the problem: duckduckgo's index is
+    itself largely Bing-derived (MEASURED mean Jaccard 0.43 with bing, 0.67-0.82 on commercial
+    queries), and startpage resells Google. Counting them as separate votes inflates agreement for a
+    URL that one index found — and on a commercial query the thing a single index is most confident
+    about is the SEO page engineered for it, so the bonus was actively promoting content farms.
+    Unknown engines map to themselves, which is the safe default: a new engine is assumed independent
+    until someone measures otherwise, and over-counting a genuinely new index is the milder error.
+    """
+    e = _norm_engine(name)
+    return getattr(config, "ENGINE_FAMILY", {}).get(e, e)
+
+
 def rrf_fuse(result_lists, k=60):
     """Reciprocal Rank Fusion over multiple ranked result lists (model-free, ~0 cost). A URL that
     surfaces across MORE query angles — and from more engines — floats to the top. Returns the
@@ -485,7 +500,8 @@ def rrf_fuse(result_lists, k=60):
             # results "duckduckgo" while our merged direct-DDG source labels them "duckduckgo-direct";
             # treating those as two distinct engines would award a cross-engine AGREEMENT bonus to a URL
             # that only ONE engine ever found. Agreement must mean independent corroboration.
-            eng = _norm_engine(s.get("engine") or "")
+            # Count the INDEX FAMILY, not the engine label — bing and duckduckgo are one index.
+            eng = _engine_family(s.get("engine") or "")
             if eng:
                 engines.setdefault(u, set()).add(eng)
             if u not in by_url:

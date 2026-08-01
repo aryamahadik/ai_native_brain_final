@@ -4850,6 +4850,24 @@ Everything measured here is retrieval/evidence composition — deterministic and
 LLM-judged answer benchmark over ~30 queries has a variance band wide enough to swallow these effects
 (§0bn burned four iterations on judge noise), so it was deliberately not used as the gate.
 
+**⑦ THE FREE TIER IS THE MEASURED TIER — and it got an independent index for free.** Every number
+above was produced with **zero API keys** (`SEARCH_PROVIDERS=''`, `configured()==[]`); the paid layer
+is a further upgrade that is NOT included in any figure here. Probing all 30 SearXNG engines found
+**`mwmbl`** — a volunteer-run OPEN crawler — responding with 25-51 results where google/qwant/
+startpage/brave are CAPTCHA-blocked. Its **overlap with bing is Jaccard 0.01** (1 shared URL in ~40)
+versus DuckDuckGo's **0.43**, so it is the only genuinely independent vote obtainable for free. Added
+to the default engine list; it also tripled raw recall (48 -> 159 URLs over 6 queries). ⚠️ Its index
+is SMALL, so any single mwmbl result is weaker than a Bing one — it earns its place as an INDEPENDENT
+vote and extra ranker candidates, not as a replacement. `yahoo` was probed and REJECTED (7 results
+once, 0 on four consecutive attempts).
+NEW `config.ENGINE_FAMILY` + `search._engine_family`: the RRF agreement bonus now counts **index
+FAMILIES**, not engine names — duckduckgo/yahoo resell Bing, startpage resells Google, so counting
+them separately awarded "corroboration" to a URL ONE index found, and on a commercial query that URL
+is the SEO page. Verified: at equal query-angle count `bing+mwmbl` outranks `bing+duckduckgo`. An
+UNKNOWN engine maps to itself (assumed independent — over-counting a genuinely new index is the
+milder error). NOTE the base RRF score still counts QUERY ANGLES, which is correct by design: being
+found by three different queries is real evidence even if one index answered all three.
+
 **Knobs:** `READ_WEB_SEARCH_PROVIDERS` (+`BRAVE_SEARCH_API_KEY`/`EXA_API_KEY`) · `READ_WEB_QUERY_SHAPE`
 /`_MAX_TERMS`(6)/`_DROP_EVALUATIVE` · `READ_WEB_BUDGET_*` · `READ_WEB_AUTHORITY`/`_WEIGHT`/
 `READ_WEB_FIRST_PARTY_FLOOR` · `READ_WEB_VERIFY`/`_TOL` · `AGENT_WEB_AUTOREAD`(4)/`_READ_CAP`(9000).

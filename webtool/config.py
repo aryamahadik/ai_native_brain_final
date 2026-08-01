@@ -33,8 +33,31 @@ SEARXNG_URL = os.environ.get("READ_WEB_SEARXNG_URL", "http://localhost:8080").rs
 # HONEST LIMIT: google is CAPTCHA-blocked and brave/startpage/qwant are rate-limit "Suspended" on a
 # single residential IP, so in practice 2 of these 7 answer. More engines here cannot fix that; only a
 # paid search API or rotating egress can. See §0bq.
+# MWMBL ADDED 2026-07-31 — the free answer to index independence, and it MEASURED as one.
+# Overlap with bing, mean Jaccard over 4 queries: **0.01** (1 shared URL out of ~40). For comparison
+# DuckDuckGo — the other engine that answers here — overlaps bing at 0.43 (0.67-0.82 on commercial
+# queries) because its index is largely Bing-derived. mwmbl is a volunteer-run OPEN crawler with its
+# own index, so it is the only genuinely independent vote available without paying. It also tripled
+# raw recall in an A/B (48 -> 159 URLs over 6 queries).
+# HONEST: its index is SMALL, so any single mwmbl result is lower quality than a Bing one. That is
+# fine for what it is used for — an INDEPENDENT vote for the agreement bonus, and extra candidates for
+# the authority ranker to choose from. It is not a replacement for bing.
+# `yahoo` was probed and REJECTED: it returned 7 results once and 0 on four consecutive attempts.
 SEARXNG_ENGINES = os.environ.get("READ_WEB_SEARXNG_ENGINES",
-                                 "google,bing,duckduckgo,brave,startpage,mojeek,qwant")
+                                 "google,bing,duckduckgo,brave,startpage,mojeek,qwant,mwmbl")
+
+# WHICH ENGINES ARE ACTUALLY INDEPENDENT OF EACH OTHER. `rrf_fuse` awards an AGREEMENT bonus to a URL
+# found by several engines — but agreement is only evidence when the indexes are separate, and most
+# of these are not. duckduckgo/yahoo resell Bing; startpage resells Google. Two of them agreeing is
+# ONE index speaking twice, and on a commercial query the thing they agree on is the SEO page — so an
+# index-blind bonus actively promotes content farms. Engines are grouped into FAMILIES; the bonus
+# counts distinct families, not distinct engine names.
+ENGINE_FAMILY = {
+    "bing": "bing", "duckduckgo": "bing", "duckduckgo-direct": "bing", "yahoo": "bing",
+    "google": "google", "startpage": "google", "google news": "google",
+    "brave": "brave", "mojeek": "mojeek", "mwmbl": "mwmbl", "marginalia": "marginalia",
+    "qwant": "qwant", "yacy": "yacy", "presearch": "presearch",
+}
 SAFESEARCH = int(os.environ.get("READ_WEB_SAFESEARCH", "1"))       # 0 off · 1 moderate · 2 strict
 SEARCH_LANG = os.environ.get("READ_WEB_LANGUAGE", "en")
 
