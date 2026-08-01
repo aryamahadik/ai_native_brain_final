@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from . import db
 from . import store
+from . import working_hours as _wh
 from . import security as sec
 from . import email as mailer
 from . import workspaces as ws
@@ -240,6 +241,10 @@ class ProfileReq(BaseModel):
     avatar: str | None = None
     title: str | None = None
     bio: str | None = None
+    # Working days + hours: {tz, days:{"0".."6": [[startMin,endMin], ...]}}. Extends the existing
+    # profile route rather than adding one — the response is already the full refreshed session, so
+    # the client gets the saved schedule back in the same round-trip.
+    working_hours: dict | None = None
 
 
 class OnboardReq(BaseModel):
@@ -937,6 +942,12 @@ def update_profile(req: ProfileReq, ctx=Depends(deps.require_user)):
         changed = True
     if req.bio is not None:
         store.set_bio(ctx["user_id"], req.bio.strip()[:400] or None)
+        changed = True
+    if req.working_hours is not None:
+        # NORMALIZED, never stored raw. The browser's shape is not trusted: an inverted range, a
+        # 25th hour or overlapping blocks would each break the complement maths the calendar grid
+        # and the slot suggester both run on. `{}` clears back to the default.
+        store.set_working_hours(ctx["user_id"], _wh.normalize(req.working_hours) or None)
         changed = True
     if not changed:
         return _err(400, "Nothing to update.")

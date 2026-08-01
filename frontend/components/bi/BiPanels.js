@@ -76,35 +76,43 @@ function fieldItem(f, onPick, selected) {
 /* Measures first (that is what a chart usually needs next), separated from dimensions. Capped: the
    menu renders every row into the DOM and filters client-side, and signal_clean alone exposes ~380
    fields — the search box is the real navigation, the cap only bounds the initial paint. */
-function fieldMenuItems(fields, onPick, { limit = 400 } = {}) {
-  const meas = fields.filter((f) => f.role === 'measure');
-  const dims = fields.filter((f) => f.role !== 'measure');
+/* WHAT THIS WELL CAN TAKE — not "every field", which is what made the picker unreadable.
+   The menu took no well argument at all, so `X axis +` and `Y axis +` opened the IDENTICAL list of
+   several hundred fields. Nothing on screen said what either well wanted, so the only way to learn
+   was to pick something and see whether the chart survived.
+   Now each well leads with the fields it is actually for, and the rest is demoted below a separator
+   rather than hidden: a measure well leads with "Count of rows" and the numeric measures, and still
+   allows a dimension underneath as "Count of <field>" — which is legal because `put` already coerces
+   a non-measure to an aggregate. Nothing that used to be possible became impossible; it stopped
+   being the FIRST thing offered. */
+function fieldMenuItems(fields, onPick, { well = null, limit = 400 } = {}) {
+  const accept = (well && well.accept) || null;
+  const fits = (f) => !accept || accept.includes(f.kind);
+  const meas = fields.filter((f) => f.role === 'measure' && fits(f));
+  const dims = fields.filter((f) => f.role !== 'measure' && fits(f));
   const items = [];
-  if (meas.length) items.push(...meas.slice(0, limit).map((f) => fieldItem(f, onPick)));
-  if (meas.length && dims.length) items.push({ sep: true });
+
+  if (well && well.kind === 'measure') {
+    // "how many rows" is the most-wanted measure and is not a field at all, so it is offered first
+    // rather than left to be discovered by dropping a text column onto a value axis.
+    items.push({ label: 'Count of rows', icon: 'hash', onClick: () => onPick({ __count: true }) });
+    if (meas.length) { items.push({ sep: true }); items.push(...meas.slice(0, limit).map((f) => fieldItem(f, onPick))); }
+    if (dims.length) {
+      items.push({ sep: true });
+      items.push(...dims.slice(0, limit).map((f) => ({ ...fieldItem(f, onPick), label: `Count of ${fieldLeaf(f)}` })));
+    }
+    return items;
+  }
+  // a grouping well: dimensions first, numbers still reachable underneath (grouping by a number is
+  // legitimate — a version, a status code, a bucketed count)
   if (dims.length) items.push(...dims.slice(0, limit).map((f) => fieldItem(f, onPick)));
+  if (dims.length && meas.length) items.push({ sep: true });
+  if (meas.length) items.push(...meas.slice(0, limit).map((f) => fieldItem(f, onPick)));
   return items;
 }
 
 /* ── DATA SOURCE: table -> tool -> field ─────────────────────────────────────────────────────── */
-export function DataPanel({ tables, table, onTable, scope, integration, onIntegration,
-  fields, onAdd, query, onQuery }) {
-  const q = (query || '').trim().toLowerCase();
-
-  // `d:` / `m:` prefixes filter by role — the shortcut every BI field list has
-  const { dims, meas } = useMemo(() => {
-    let onlyRole = null;
-    let term = q;
-    if (q.startsWith('d:')) { onlyRole = 'dimension'; term = q.slice(2).trim(); }
-    if (q.startsWith('m:')) { onlyRole = 'measure'; term = q.slice(2).trim(); }
-    const match = (f) => (!term || f.name.toLowerCase().includes(term) || (f.label || '').toLowerCase().includes(term))
-      && (!onlyRole || f.role === onlyRole);
-    return {
-      dims: fields.filter((f) => f.role === 'dimension' && match(f)),
-      meas: fields.filter((f) => f.role === 'measure' && match(f)),
-    };
-  }, [fields, q]);
-
+export function DataPanel({ tables, table, onTable, scope, integration, onIntegration }) {
   const toolOptions = useMemo(() => {
     const vals = scope?.values || [];
     return [
@@ -120,41 +128,6 @@ export function DataPanel({ tables, table, onTable, scope, integration, onIntegr
     ];
   }, [scope]);
 
-  const FieldRow = ({ f }) => (
-    <div
-      className="bi-field"
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData('application/x-bi-field', JSON.stringify(f));
-        e.dataTransfer.effectAllowed = 'copy';
-      }}
-      title={`${f.name}${f.sample ? ` · e.g. ${f.sample}` : ''}${f.distinct ? ` · ${f.distinct}${f.distinct_capped ? '+' : ''} values` : ''}${f.mixed_types ? ' · type varies by tool' : ''}`}
-    >
-      <span className={`bi-field__ico bi-field__ico--${f.kind}`}>
-        <Icon name={KIND_ICON[f.kind] || 'card'} size={12} />
-      </span>
-      {/* A payload field's label is a PATH ("structured fields.reply count") in a narrow panel — so a
-          plain ellipsis ate the only part that identifies the field. Split it: the leaf gets the room
-          and never truncates, the parent path shrinks away first. Full path is in the title. */}
-      <span className="bi-field__nm">
-        {(() => {
-          const label = f.label || f.name || '';
-          const cut = label.lastIndexOf('.');
-          if (cut < 1) return label;
-          return (
-            <>
-              <span className="bi-field__pre">{label.slice(0, cut)}</span>
-              <span className="bi-field__leaf">{label.slice(cut + 1)}</span>
-            </>
-          );
-        })()}
-      </span>
-      {f.source === 'json' ? <span className="bi-field__tag" title="From the JSON payload">meta</span> : null}
-      <button type="button" className="bi-field__add" title="Add to chart"
-        onClick={() => onAdd(f)}><Icon name="plus" size={12} /></button>
-    </div>
-  );
-
   return (
     <div className="bi-data">
       <Select className="bi-dd" width="100%" value={table || ''} onChange={onTable}
@@ -169,49 +142,13 @@ export function DataPanel({ tables, table, onTable, scope, integration, onIntegr
           options={toolOptions} />
       ) : null}
 
-      {/* The second dropdown the ask names explicitly: searchable, and showing only the fields the
-          chosen tool actually publishes. Two deliberate details: `value` stays '' because this is a
-          PICKER, not a selection (it keeps its prompt, and the same field can go into two wells);
-          and it lists the FULL scoped set, not the list below it — the panel's search box narrows
-          the drag list, and having it silently narrow this menu's own search would be baffling. */}
-      <Select className="bi-dd" width="100%" value="" icon="layers"
-        placeholder={integration ? `${getLogo(integration)?.name || integration} fields…` : 'Add a field…'}
-        search searchPlaceholder="Search fields…"
-        options={[...fields.filter((f) => f.role === 'measure'),
-          ...fields.filter((f) => f.role !== 'measure')].slice(0, 400).map((f) => ({
-          value: f.name,
-          label: fieldLeaf(f),
-          sub: f.label || f.name,
-          icon: KIND_ICON[f.kind] || 'card',
-        }))}
-        onChange={(name) => { const f = fields.find((x) => x.name === name); if (f) onAdd(f); }} />
-
-      <div className="bi-search">
-        <Icon name="search" size={12} />
-        <input value={query} onChange={(e) => onQuery(e.target.value)}
-          placeholder="Search fields · d: m:" spellCheck={false} />
-        {query ? <button type="button" onClick={() => onQuery('')}><Icon name="x" size={11} /></button> : null}
-      </div>
-
-      <div className="bi-data__list">
-        {meas.length ? (
-          <>
-            <div className="bi-panel__grp">Measures<span>{meas.length}</span></div>
-            {meas.map((f) => <FieldRow key={f.name} f={f} />)}
-          </>
-        ) : null}
-        {dims.length ? (
-          <>
-            <div className="bi-panel__grp">Dimensions<span>{dims.length}</span></div>
-            {dims.map((f) => <FieldRow key={f.name} f={f} />)}
-          </>
-        ) : null}
-        {!dims.length && !meas.length ? (
-          <div className="bi-panel__none">
-            {integration ? 'No fields for this tool — try All tools' : 'No matching fields'}
-          </div>
-        ) : null}
-      </div>
+      {/* THE FIELD LIST LIVES IN THE WELLS, and only there.
+          This panel used to render the same few hundred fields THREE more times: an "Add a field…"
+          Select, a search box, and a draggable Measures/Dimensions list — on top of the per-well `+`
+          menu, which is a fourth. Two of those had their own search boxes that deliberately did not
+          agree with each other. That is the repetition: one list is a picker, four are a puzzle.
+          What remains here is the SOURCE — which table, which tool — and every field choice happens
+          in the well that will hold it, where the well can say what it accepts. */}
     </div>
   );
 }
@@ -260,18 +197,28 @@ export function FieldWells({ type, wells, setWells, fieldsByName, fields = [], i
   const openMenu = useMenu();
   const specs = wellsFor(type);
 
-  const put = useCallback((wellKey, wellKind, f) => {
+  const put = useCallback((wellKey, wellKind, f0) => {
+    /* "Count of rows" is not a field, so it is resolved to one here: counting ANY non-null column
+       counts the rows, and the query layer only ever accepts a name it can resolve against the
+       discovered schema. The label is overridden so the well reads "Rows" rather than whichever
+       column happened to be first. */
+    let f = f0;
+    if (f0 && f0.__count) {
+      const any = fields.find((x) => x.role !== 'measure') || fields[0];
+      if (!any) return;
+      f = { ...any, label: 'Rows' };
+    }
     setWells((prev) => {
       const cur = prev[wellKey] || [];
       const spec = specs.find((s) => s.key === wellKey && s.kind === wellKind) || { max: 1 };
       if (cur.some((c) => c.field === f.name)) return prev;
       const item = wellKind === 'measure'
-        ? { field: f.name, agg: f.role === 'measure' ? 'sum' : 'count', label: f.label }
+        ? { field: f.name, agg: (f0 && f0.__count) ? 'count' : (f.role === 'measure' ? 'sum' : 'count'), label: f.label }
         : { field: f.name, grain: f.kind === 'date' ? 'day' : undefined, label: f.label };
       const next = spec.max === 1 ? [item] : [...cur, item].slice(0, spec.max || 6);
       return { ...prev, [wellKey]: next };
     });
-  }, [setWells, specs]);
+  }, [setWells, specs, fields]);
 
   const drop = useCallback((wellKey, wellKind, raw) => {
     let f;
@@ -282,7 +229,7 @@ export function FieldWells({ type, wells, setWells, fieldsByName, fields = [], i
   /* The tool -> field pair, INSIDE each well: the picker is already scoped to the chosen tool, so
      "X axis +" offers that tool's own meta fields and nothing else. */
   const pickInto = (e, w) => openMenu(e.currentTarget,
-    fieldMenuItems(fields, (f) => put(w.key, w.kind, f)),
+    fieldMenuItems(fields, (f) => put(w.key, w.kind, f), { well: w }),
     { search: true, placeholder: integration ? `Search ${getLogo(integration)?.name || integration} fields…` : 'Search fields…' });
 
   return (

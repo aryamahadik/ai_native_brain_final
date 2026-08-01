@@ -230,6 +230,12 @@ export default function InlineScheduler({
   const changeEndTime = (hhmm) => { let ne = setTimeOn(end, hhmm); if (ne <= start) ne = new Date(start.getTime() + 900000); onTime(start, ne); };
   const setAllDayFlag = (v) => setAllDay(v);
 
+  /* Working hours per person, derived from the roster this component already receives — rather than
+     threading a new prop down from CalendarPage through CalendarSidebar, two more places that could
+     silently miss it and leave the suggester treating someone's evening as free. */
+  const scheduleById = useMemo(
+    () => new Map((members || []).map((m) => [String(m.id), m.working_hours || null])), [members]);
+
   const attendees = useMemo(() => {
     const list = [];
     if (me) list.push({ id: String(me.id), name: me.name, email: me.email, avatar: me.avatar, color: EVENT_COLORS[0].hex, isMe: true });
@@ -418,7 +424,7 @@ export default function InlineScheduler({
             <div className="cal-sched-sugg">
               {/* no outer label — the white Suggested-times card carries its own header + Refresh */}
               <div className="cal-sched-avail">
-                <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id}
+                <AvailabilityPanel attendees={attendees} allEvents={allEvents} excludeEventId={ev.id} scheduleById={scheduleById}
                   start={start} end={end} onPickSlot={(s, e) => onTime(s, e)} compact />
               </div>
             </div>

@@ -190,3 +190,57 @@ export function expandEvents(events, rangeStart, rangeEnd) {
   }
   return out;
 }
+
+/* ── WORKING HOURS ────────────────────────────────────────────────────────────────────────────────
+   A schedule is {tz, days:{"0".."6": [[startMin,endMin], …]}} where the minutes are on the OWNER's
+   clock (see auth/working_hours.py). The calendar renders in the VIEWER's zone, so painting one
+   person's raw minutes into a shared grid would repeat exactly the bug `eventStart` above exists to
+   fix — a 9am Delhi start is not 9am on a London screen. */
+
+/** Minutes on `tz`'s clock → minutes on the VIEWER's clock, for THIS date.
+ *  Resolved against the date rather than cached, because the offset between two zones changes when
+ *  either one crosses a DST boundary — and they rarely cross on the same day. */
+function shiftMin(mins, tz, onDate) {
+  if (!tz || tz === localTz()) return mins;
+  try {
+    const probe = new Date(onDate.getFullYear(), onDate.getMonth(), onDate.getDate(), 12, 0, 0);
+    const asUTC = new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+    const asZone = new Date(probe.toLocaleString('en-US', { timeZone: tz }));
+    const offsetMin = Math.round((asUTC - asZone) / 60000) - probe.getTimezoneOffset();
+    return mins - offsetMin;
+  } catch { return mins; }
+}
+
+/** The person's WORKING ranges for `date`, in viewer-local minutes, clamped to the day. */
+export function workingRanges(schedule, date) {
+  if (!schedule || !date) return [];
+  const days = schedule.days || {};
+  const raw = days[String(date.getDay())];
+  if (!Array.isArray(raw) || !raw.length) return [];
+  const tz = schedule.tz || '';
+  const out = [];
+  for (const r of raw) {
+    if (!Array.isArray(r) || r.length !== 2) continue;
+    // A shifted range can fall off either end of the day; clamp rather than spill into the
+    // neighbouring column — this drives a background band, not a scheduling decision.
+    const a = Math.max(0, Math.min(1440, shiftMin(Number(r[0]) || 0, tz, date)));
+    const b = Math.max(0, Math.min(1440, shiftMin(Number(r[1]) || 0, tz, date)));
+    if (b > a) out.push([a, b]);
+  }
+  return out.sort((x, y) => x[0] - y[0]);
+}
+
+/** The COMPLEMENT — the non-working bands to hatch. A day with no ranges is hatched end to end,
+ *  which is the honest rendering of "this person does not work that day". */
+export function offHourRanges(schedule, date) {
+  const work = workingRanges(schedule, date);
+  if (!work.length) return [[0, 1440]];
+  const out = [];
+  let at = 0;
+  for (const [a, b] of work) {
+    if (a > at) out.push([at, a]);
+    at = Math.max(at, b);
+  }
+  if (at < 1440) out.push([at, 1440]);
+  return out;
+}

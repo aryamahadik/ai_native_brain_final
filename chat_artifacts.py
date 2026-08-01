@@ -469,6 +469,10 @@ def register(app):
 
         page_id = str((body or {}).get("page_id") or "").strip()
         thread_id = str((body or {}).get("thread_id") or "").strip()
+        # WHICH generated document produced this page, when the attach came from the investigation
+        # picker ticking an AI-written draft. Stored so the picker can tell "the page for that draft"
+        # from "a page someone attached by hand", exactly rather than by matching titles.
+        draft_id = str((body or {}).get("draft_id") or "").strip()[:64]
         if not page_id:
             return {"ok": False, "error": "page_id is required"}
 
@@ -518,7 +522,7 @@ def register(app):
                 meta={"thread_id": thread_id, "engine": "page", "chars": len(md), "kind": "page",
                       "truncated": bool(rendered.get("truncated")),
                       # the receipt: WHICH page and WHICH revision this snapshot came from
-                      "page_id": page_id, "page_rev": page.get("rev"),
+                      "page_id": page_id, "page_rev": page.get("rev"), "draft_id": draft_id,
                       "page_icon": page.get("icon") or "", "page_title": title,
                       "page_blocks": rendered.get("blocks") or 0},
             ) or ""
@@ -538,4 +542,84 @@ def register(app):
         out["page_id"] = page_id
         out["page_title"] = title
         out["page_icon"] = page.get("icon") or ""
+        return out
+
+
+    @app.post("/api/chat/attach-artifact")
+    async def chat_attach_artifact(request: Request, body: dict = Body(...)):
+        """Attach a web page the AI BUILT (`render_html`) to the chat as a readable document.
+
+        WHY THIS IS NOT `attach-page`. A page attach runs the blocks through `pages/render.py`, and
+        that renderer deliberately emits `[interactive web page: <title>]` for an html_artifact and
+        nothing else — inlining the markup there would change every page attach and re-open the
+        boundary that module exists to defend. So the artifact is attached directly: its HTML is run
+        through the SAME extractor an uploaded .html file goes through, which yields the readable
+        text without the markup ever being treated as a document to render.
+
+        Everything else is `attach-page` line for line — the same Storage row, the same `source="chat"`,
+        the same `_record` shape — so the envelope, the preview panel, the reload path and the
+        investigation's `_attached_docs` all keep working with no knowledge that artifacts exist.
+        """
+        from starlette.concurrency import run_in_threadpool
+
+        artifact_id = str((body or {}).get("artifact_id") or "").strip()
+        thread_id = str((body or {}).get("thread_id") or "").strip()
+        draft_id = str((body or {}).get("draft_id") or "").strip()[:64]
+        title_in = str((body or {}).get("title") or "").strip()[:200]
+        if not artifact_id:
+            return {"ok": False, "error": "artifact_id is required"}
+
+        # The same per-workspace `chat_attach` bucket the upload path uses — deliberately not the
+        # shared `extract` one, which initiative and page uploads also spend. Never fatal.
+        try:
+            from security.ratelimit import check as _rl_check
+            from auth import context as _ctx
+            who = _ctx.active_workspace_id() or _ctx.active_user() or "anon"
+            _rl_check(f"chat_attach:{who}", int(os.environ.get("RL_CHAT_ATTACH_LIMIT", "30")), 60)
+        except ImportError:
+            pass
+
+        from pages import html_artifacts as _hart
+        art = await run_in_threadpool(_hart.get, artifact_id)   # workspace-scoped by the active DB
+        if not art or not art.get("html"):
+            return {"ok": False, "error": "that document is no longer available — ask for it again"}
+
+        title = (title_in or art.get("title") or "Untitled").strip()[:200] or "Untitled"
+        name = f"{title}.html"
+        data = str(art["html"]).encode("utf-8")
+
+        import chat_files
+        res = await run_in_threadpool(chat_files.extract_text, name, data)
+        text = res.get("text") or ""
+
+        db = _active_db()
+
+        def _persist():
+            import storage as _storage
+            return _storage.store.register(
+                name, source="chat", size_bytes=len(data), mime="text/html",
+                source_id="",
+                content_ref=f"chat_thread:{thread_id}",
+                preview=text[:600], search_text=text,
+                content_b64=base64.b64encode(data).decode("ascii") if len(data) <= BLOB_CAP else "",
+                sync=True,
+                meta={"thread_id": thread_id, "engine": res.get("engine") or "",
+                      "chars": len(text), "kind": "text",
+                      "truncated": bool(res.get("truncated")),
+                      "artifact_id": artifact_id, "draft_id": draft_id},
+            ) or ""
+
+        item_id = ""
+        try:
+            item_id = await run_in_threadpool(_persist)
+            if item_id:
+                import storage as _storage
+                if not await run_in_threadpool(_storage.store.get_meta, item_id, db):
+                    print("[chat_artifacts] artifact attachment did not persist:", item_id)
+                    item_id = ""
+        except Exception as e:                               # noqa: BLE001 — the text still works
+            print("[chat_artifacts] artifact attach register failed:", e)
+
+        out = _record(item_id, name, "text/html", "html", len(data), res, "text")
+        out["artifact_id"] = artifact_id
         return out

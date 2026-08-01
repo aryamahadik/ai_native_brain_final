@@ -52,6 +52,7 @@ EVICT_GRACE_SEC = float(os.environ.get("PAGES_COLLAB_EVICT_GRACE", "30"))    # k
 #   ↑ so a transient WS drop reconnects to the SAME room (same CRDT lineage). Without a grace, a solo
 #     editor's network blip would evict the room, and the reconnect would re-seed a FRESH lineage into
 #     which the client's persisted doc re-merges → duplicated blocks. See the reconnect note in the header.
+WRITING_DECAY_SEC = float(os.environ.get("PAGES_WRITING_DECAY_SEC", "6"))
 MAX_AWARENESS = int(os.environ.get("PAGES_COLLAB_MAX_AWARENESS", "80"))     # cap presence entries / room
 MAX_UPDATE_BYTES = int(os.environ.get("PAGES_COLLAB_MAX_UPDATE_BYTES", str(512 * 1024)))  # per-frame cap
 MAX_AWARENESS_BYTES = int(os.environ.get("PAGES_COLLAB_MAX_AWARENESS_BYTES", str(64 * 1024)))  # awareness relay cap
@@ -75,7 +76,8 @@ def _color_for(user_id, salt=""):
 class Conn:
     """One WebSocket connection to a room. Its own outbound queue + writer task means two coroutines
     never send to the same socket at once (identical pattern to livechat.realtime.Connection)."""
-    __slots__ = ("ws", "user", "user_id", "queue", "alive", "id", "read_only", "block", "_last_cursor")
+    __slots__ = ("ws", "user", "user_id", "queue", "alive", "id", "read_only", "block",
+                 "_last_cursor", "wrote_at")
 
     _seq = 0
 
@@ -90,6 +92,11 @@ class Conn:
         self.read_only = bool(read_only)
         self.block = None            # the block id the caret is in (presence)
         self._last_cursor = 0.0
+        # WHEN THIS CONNECTION LAST CHANGED THE DOCUMENT. Driven off `update` frames, never off
+        # cursor frames: the client suppresses a cursor frame while the caret stays inside one block
+        # (pagesCollab), so typing a paragraph emits none — a "writing" flag hung off cursors would
+        # go dark exactly while someone was writing hardest.
+        self.wrote_at = 0.0
 
     async def enqueue(self, payload):
         try:
@@ -191,20 +198,26 @@ class Room:
     def presence_payload(self):
         """The room roster — one entry per LIVE connection with its trusted (session-derived) user + the
         block its caret is in + a stable color. The frontend renders avatars + per-block highlights."""
-        seen_users = {}
+        now = time.time()
         users = []
         for c in list(self.conns)[:MAX_AWARENESS]:
             if not c.alive:
                 continue
-            uid = c.user_id or c.id
             users.append({
                 "conn": c.id,
                 "user": {"id": c.user_id, "name": c.user.get("name") or "",
                          "email": c.user.get("email") or "", "avatar": c.user.get("avatar") or ""},
                 "block": c.block,
                 "color": _color_for(c.user_id or c.id),
+                # WRITING vs VIEWING — two different facts, reported separately.
+                # `can_write` is a permission (may this person edit at all); `writing` is an activity
+                # (did they change the document in the last few seconds). A read-only viewer is
+                # can_write:false forever; an editor who is only reading is can_write:true,
+                # writing:false. Collapsing them would put the "typing" treatment on someone who has
+                # not touched the keyboard, which is what made the old ring meaningless.
+                "can_write": not c.read_only,
+                "writing": (not c.read_only) and (now - (c.wrote_at or 0.0) <= WRITING_DECAY_SEC),
             })
-            seen_users[uid] = True
         return {"t": "presence", "users": users}
 
 
@@ -321,8 +334,16 @@ def load_seed(page_id):
         if pg is None:
             return ([], False, False, False)
         vis = pg.get("visibility")
+        # CAN THIS PAGE BE CO-EDITED? Unchanged — public + collab + unlocked, and it is what decides
+        # whether a connection may send `update` frames at all.
         collab_enabled = (vis == "public") and bool(pg.get("collab")) and not bool(pg.get("locked"))
-        return (pg.get("blocks") or [], bool(pg.get("locked")), True, collab_enabled)
+        # MAY THIS CALLER BE IN THE ROOM AT ALL? A separate, weaker question, and the one that was
+        # missing. `get_page` has already enforced `_can_see`, so reaching this line means the caller
+        # is allowed to read the whole page — naming them in the roster exposes nothing new. Without
+        # this the socket was refused outright on a view-only page, which is why a reader's avatar
+        # never appeared: there was no room for them to be in.
+        can_edit = bool(pg.get("can_edit")) and not bool(pg.get("locked"))
+        return (pg.get("blocks") or [], bool(pg.get("locked")), True, collab_enabled, can_edit)
     except Exception as e:                            # pragma: no cover
         print("[pages.collab] load_seed failed:", e)
         return ([], False, False, False)

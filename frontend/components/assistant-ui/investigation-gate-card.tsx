@@ -17,7 +17,7 @@
    record (what a reloaded thread renders) and hands the live form to the dock while it's open.
    It dispatches the follow-up turn via `aui.thread().append(...)` (the app's send-a-turn primitive). */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import {
@@ -28,10 +28,20 @@ import { usePanel } from "@/components/aichat/panel-store";
 import { useDockQuestion } from "@/components/aichat/dock-question-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
 import { cn } from "@/lib/utils";
-import { listThreadFiles } from "@/lib/chatFiles";
+import {
+  attachChatArtifact, attachChatPage, exportPageDraft, findExportedPage, listThreadFiles,
+} from "@/lib/chatFiles";
 
 /** One file the user attached in this thread (GET /api/chat/threads/{tid}/files). */
-type ThreadFile = { id: string; name: string; ext?: string; mime?: string; kind?: string; chars?: number };
+type ThreadFile = {
+  id: string; name: string; ext?: string; mime?: string; kind?: string; chars?: number;
+  /** where an already-stored file came from (server-provided) */
+  page_id?: string; draft_id?: string;
+  /** set only on CLIENT-derived rows: a document the AI wrote in this thread that is not a file YET.
+   *  Ticking one materializes it — see `materializeGenerated`. */
+  generated?: { kind: "page" | "html"; draftId: string; title: string; icon?: string;
+                markdown?: string; artifactId?: string };
+};
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -248,6 +258,96 @@ function useThreadFiles(threadId: string, query: string) {
 
 /** The thread this turn belongs to. `remoteId` is the persisted id the backend knows; the local
  *  handle is the fallback (and is what the file lookup correctly declines to use). */
+/* ── DOCUMENTS THE AI WROTE IN THIS THREAD ───────────────────────────────────────────────────────
+   The picker listed only files the USER uploaded, so a page or a web page the assistant had just
+   written — often the most relevant thing in the conversation — could not be fed to the
+   investigation at all.
+
+   THEY ARE READ FROM THE TRANSCRIPT, not from the server, and that is forced: `draft_page` writes
+   NOTHING by design (its whole safety property is that you can ask for ten revisions and there is
+   never anything to clean up), so there is no row to list. The tool call itself is the only record,
+   and the runtime already holds it — `result.markdown` for a page, `result.artifact_id` for a
+   rendered document.
+
+   NOTHING IS PERSISTED HERE. A draft the user does not tick stays exactly as unwritten as before;
+   only ticking one materializes it (see `materializeGenerated`). */
+function useGeneratedDocs(active: boolean): ThreadFile[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const msgs = useAuiState((s: any) => (active ? s.thread?.messages : undefined));
+  return useMemo(() => {
+    if (!active) return [];
+    const out: ThreadFile[] = [];
+    const seen = new Set<string>();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const m of ((msgs ?? []) as any[])) {
+      if (m?.role !== "assistant") continue;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      for (const p of ((m.parts ?? []) as any[])) {
+        if (p?.type !== "tool-call" || !p.toolCallId || !p.result?.ok) continue;
+        if (seen.has(p.toolCallId)) continue;
+        const title = String(p.result.title || "Untitled");
+        if (p.toolName === "draft_page" && p.result.markdown) {
+          seen.add(p.toolCallId);
+          out.push({
+            id: `gen:${p.toolCallId}`, name: `${title}.md`, ext: "md", mime: "text/markdown",
+            kind: "page", chars: String(p.result.markdown).length,
+            generated: { kind: "page", draftId: p.toolCallId, title,
+                         icon: p.result.icon || "", markdown: String(p.result.markdown) },
+          });
+        } else if (p.toolName === "render_html" && p.result.artifact_id) {
+          seen.add(p.toolCallId);
+          out.push({
+            id: `gen:${p.toolCallId}`, name: `${title}.html`, ext: "html", mime: "text/html",
+            kind: "text", chars: Number(p.result.bytes) || 0,
+            generated: { kind: "html", draftId: p.toolCallId, title,
+                         artifactId: String(p.result.artifact_id) },
+          });
+        }
+      }
+    }
+    // newest first — the thing they just asked for is the thing they mean
+    return out.reverse();
+  }, [active, msgs]);
+}
+
+/** Turn a ticked generated doc into a real, attachable file — and ONLY then.
+ *
+ *  IDEMPOTENT, because the server already keys both halves on the draft's tool-call id: exporting a
+ *  page uses `pages.source_draft_id`, so a second export resolves to the same page, and the attach
+ *  records `draft_id` so a file for that draft can be recognised on the next open. Ticking the same
+ *  draft twice therefore reuses what exists instead of creating a second copy of one document.
+ *
+ *  Returns the storage id to hand the investigation, or "" — a failure here must lose the document,
+ *  never the investigation. */
+async function materializeGenerated(f: ThreadFile, threadId: string): Promise<string> {
+  const g = f.generated;
+  if (!g) return f.id;
+  try {
+    if (g.kind === "html") {
+      const r = await attachChatArtifact({
+        artifact_id: g.artifactId || "", thread_id: threadId, draft_id: g.draftId, title: g.title,
+      });
+      return (r && r.ok && r.id) ? String(r.id) : "";
+    }
+    // A PAGE: create it in Codex first (the user asked for it to be saved), then attach that page.
+    // `findExportedPage` is what makes a re-tick reuse the page the earlier tick created.
+    let pageId = "";
+    const already = await findExportedPage(g.draftId).catch(() => null);
+    if (already && already.id) pageId = String(already.id);
+    if (!pageId) {
+      const ex = await exportPageDraft({
+        draft_id: g.draftId, title: g.title, icon: g.icon || "", markdown: g.markdown || "",
+      });
+      if (ex && ex.ok && ex.page && ex.page.id) pageId = String(ex.page.id);
+    }
+    if (!pageId) return "";
+    const at = await attachChatPage(pageId, threadId, { draftId: g.draftId });
+    return (at && at.ok && at.id) ? String(at.id) : "";
+  } catch {
+    return "";
+  }
+}
+
 function useThreadId(): string {
   return useAuiState((s: any) => {
     const it = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
@@ -308,7 +408,23 @@ export function InvestigationGateForm({
     });
   // Order follows the LIST the user is looking at, not Set insertion order, so the documents reach
   // the investigator in the order they appear on screen.
-  const pickedIds = () => files.filter((f) => picked.has(f.id)).map((f) => f.id);
+  /* THE TICKED DOCUMENTS, as storage ids the investigation can read.
+     A generated doc has no id yet — this is the moment it becomes real: the page is created in Codex
+     and attached, or the rendered document is attached directly. Deliberately at RUN time and only
+     for what was ticked, so `draft_page`'s "writes nothing until you ask" property survives intact
+     for every draft the user left alone.
+     One that fails to materialize is DROPPED, not fatal: losing a document is recoverable, losing
+     the investigation the user just asked for is not. */
+  const pickedIds = async (): Promise<string[]> => {
+    const chosen = files.filter((f) => picked.has(f.id));
+    const out: string[] = [];
+    for (const f of chosen) {
+      if (!f.generated) { out.push(f.id); continue; }
+      const id = await materializeGenerated(f, threadId);
+      if (id) out.push(id);
+    }
+    return out;
+  };
 
   const fired = useRef(false);
   // The scrape watcher is a plain async loop, so it OUTLIVES this component: switching threads
@@ -332,7 +448,7 @@ export function InvestigationGateForm({
   // the bubble that produced this gate, so this dispatch must not render as a visible second copy of
   // it. `metadata.custom.hidden` rides through unchanged (role stays "user") and is read by the
   // transcript renderer (base.tsx `ThreadPrimitive.Messages`) to skip drawing this bubble.
-  const runInvestigation = (external: boolean) => {
+  const runInvestigation = async (external: boolean) => {
     // NEVER dispatch from an unmounted gate — `append` has no thread of its own and would land the
     // turn in whatever conversation is open now. Losing an abandoned investigation is correct;
     // starting one in someone else's thread is not.
@@ -341,7 +457,8 @@ export function InvestigationGateForm({
     // The chosen documents ride along as a second directive (see route.ts FILES_DIRECTIVE). The
     // backend reads their text BEFORE the graph and folds them into the result-cache key, so the
     // same question with a different document set is genuinely a different run.
-    const ids = pickedIds();
+    const ids = await pickedIds();
+    if (!alive.current) return;              // materializing is async — re-check before dispatching
     const filesPart = ids.length ? `:files[${ids.join(",")}] ` : "";
     try {
       aui.thread().append({
@@ -372,7 +489,7 @@ export function InvestigationGateForm({
     if (fired.current) return;
     fired.current = true;
     addResult({ choice: "internal", external: false });
-    runInvestigation(false);
+    void runInvestigation(false);
   };
 
   // YES → wait for the scrape + its KG ingest, then investigate WITH external data.
@@ -443,7 +560,7 @@ export function InvestigationGateForm({
       choice: "external", external: true, scrape_query: scrapeQuery,
       scrape_id: sidLocal ?? null, seeds: seedsLocal ?? [],
     });
-    runInvestigation(true);
+    void runInvestigation(true);
   };
 
   /* ADOPT AN ALREADY-RUNNING SCRAPE instead of silently dropping the external data.
@@ -568,7 +685,7 @@ export function InvestigationGateForm({
               ? files.length === 1
                 ? "Reading this file as part of the investigation:"
                 : "Reading these files as part of the investigation:"
-              : `You uploaded ${files.length === 1 ? "a file" : `${files.length} files`} in this chat — include ${files.length === 1 ? "it" : "any of them"} in the investigation?`}
+              : `${files.length === 1 ? "There is a document" : `There are ${files.length} documents`} in this chat — include ${files.length === 1 ? "it" : "any of them"} in the investigation?`}
           </p>
           <ul className="aui-gate-filelist">
             {files.map((f) => {
@@ -584,9 +701,17 @@ export function InvestigationGateForm({
                     <span className={cn("aui-gate-file-box", on && "aui-gate-file-box--on")} aria-hidden="true">
                       {on ? <CheckIcon className="size-2.5" /> : null}
                     </span>
-                    <PaperclipIcon className="size-3 shrink-0 opacity-60" />
+                    {/* A document the AI wrote is not an upload, and saying so matters: ticking it
+                        also SAVES it to Codex, which is a side effect the user should see coming. */}
+                    {f.generated
+                      ? <SparklesIcon className="size-3 shrink-0 opacity-60" />
+                      : <PaperclipIcon className="size-3 shrink-0 opacity-60" />}
                     <span className="aui-gate-file-name">{f.name}</span>
-                    {f.chars ? (
+                    {f.generated ? (
+                      <span className="aui-gate-file-meta">
+                        {f.generated.kind === "html" ? "built here" : "written here"} · saves to Codex
+                      </span>
+                    ) : f.chars ? (
                       <span className="aui-gate-file-meta">{f.chars.toLocaleString()} chars</span>
                     ) : null}
                   </button>
@@ -845,6 +970,15 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
      `useThreadFiles`), so this can delay the card but never withhold it. */
   const threadId = useThreadId();
   const { files, picked, ready } = useThreadFiles(pending ? threadId : "", query);
+  /* ...plus the documents the AI WROTE in this thread. Merged here rather than inside the fetch
+     because they come from the transcript, not the server — and de-duplicated against the stored
+     files by `draft_id`, so a draft that was already exported and attached appears ONCE, as the real
+     file, not twice as "the file" and "the draft". */
+  const generated = useGeneratedDocs(!!pending);
+  const allFiles = useMemo(() => {
+    const have = new Set(files.map((f) => f.draft_id).filter(Boolean) as string[]);
+    return [...files, ...generated.filter((g) => !have.has(g.generated!.draftId))];
+  }, [files, generated]);
   useEffect(() => {
     if (!pending || !ready) return;
     openAsk({
@@ -854,13 +988,13 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
           key={toolCallId}
           query={query}
           addResult={commit}
-          files={files}
+          files={allFiles}
           initialPicked={picked}
         />
       ),
     });
     return () => closeAsk(toolCallId);
-  }, [pending, ready, files, picked, toolCallId, query, commit, openAsk, closeAsk]);
+  }, [pending, ready, allFiles, picked, toolCallId, query, commit, openAsk, closeAsk]);
 
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
   if (result) {

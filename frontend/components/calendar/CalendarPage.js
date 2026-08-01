@@ -24,7 +24,7 @@ import {
   WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
   startOfDay, addDays, addMonths, startOfWeek, startOfMonth, sameDay,
   dateKey, localISO, fmtTime, fmtTimeRange, fmtMonthYear, expandEvents, parseDT, eventOwnedBy,
-  withInstants, eventStart, eventEnd, organizerTimeLabel,
+  withInstants, eventStart, eventEnd, organizerTimeLabel, offHourRanges,
 } from './calUtils';
 
 const HOUR_PX = 48;
@@ -158,6 +158,11 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [members, setMembers] = useState([]);
+  /* WORKING HOURS, by person. Built from the roster rather than threaded through `addPerson` /
+     `guestsToPeople` — those are two easy places to forget, and a lane whose schedule silently went
+     missing would render as "works around the clock", which is the wrong default in both directions. */
+  const scheduleById = useMemo(
+    () => new Map((members || []).map((m) => [String(m.id), m.working_hours || null])), [members]);
   const [initiativeOpts, setInitiativeOpts] = useState([]);
   const [overlayPeople, setOverlayPeople] = useState([]);   // others' calendars overlaid on the grid
   const [scheduling, setScheduling] = useState(null);       // draft being created/edited (left panel)
@@ -627,7 +632,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
           {view === 'month'
             ? <MonthView cursor={cursor} taggedOcc={taggedOcc} comparing={visiblePeople.length > 0} today={today}
                 onSlot={onSlot} onOpen={openDetail} onMore={(date, items) => setDayPop({ date, items })} />
-            : <TimeGrid view={view} cursor={cursor} taggedOcc={taggedOcc} allOccurrences={allOccurrences}
+            : <TimeGrid view={view} cursor={cursor} taggedOcc={taggedOcc} allOccurrences={allOccurrences} scheduleById={scheduleById}
                 me={me} people={visiblePeople} comparing={visiblePeople.length > 0} today={today} onSlot={onSlot} onOpen={openDetail}
                 onReschedule={rescheduleEvent} onTime={onTime} propBand={propBand}
                 gridRef={gridRef} nowTick={nowTick} scheduling={!!scheduling} schedStart={schedStart} schedEnd={schedEnd} schedTitle={schedTitle} />}
@@ -740,7 +745,7 @@ function DayPopover({ date, items, comparing, onOpen, onClose }) {
 }
 
 // ── WEEK / DAY (time grid) ─────────────────────────────────────────────────────
-function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd, schedTitle, propBand }) {
+function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, comparing, today, onSlot, onOpen, onReschedule, onTime, gridRef, nowTick, scheduling, schedStart, schedEnd, schedTitle, propBand, scheduleById }) {
   // teams day-columns: in Day view with people added, each COLUMN is a person (You + each)
   const teamsMode = view === 'day' && (people || []).length > 0;
   const days = view === 'day' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(cursor), i));
@@ -954,6 +959,23 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
             return (
               <div key={col.id || ci} className="cal-day-col" onClick={(e) => onColClick(col, e)} onDoubleClick={(e) => onColDblClick(col, e)}>
                 {Array.from({ length: 24 }, (_, h) => <div className="cal-hour-line" key={h} style={{ top: h * HOUR_PX }} />)}
+
+                {/* NON-WORKING HOURS. In the teams Day view each lane is a PERSON, so it hatches that
+                    person's own schedule; in Week/Day the column is a DATE and it hatches the
+                    viewer's. Painted after the hour lines and before the blocks so it sits behind
+                    everything, and `pointer-events:none` in the CSS keeps the column's own
+                    click-to-create working through it. */}
+                {(() => {
+                  const sch = teamsMode
+                    ? (scheduleById && scheduleById.get(String(col.id)))
+                    : (scheduleById && me && scheduleById.get(String(me)));
+                  const on = col.day || cursor;
+                  if (!sch || !on) return null;
+                  return offHourRanges(sch, on).map(([a, z], i) => (
+                    <div className="cal-offhours" key={`oh${i}`}
+                         style={{ top: (a / 60) * HOUR_PX, height: ((z - a) / 60) * HOUR_PX }} />
+                  ));
+                })()}
 
                 {/* every owner's events, laned together, colored by owner + avatar (so you see whose it is) */}
                 {dayItems.map((o) => {

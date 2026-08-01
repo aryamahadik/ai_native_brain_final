@@ -419,7 +419,7 @@
 .bi-icobtn:hover { color: var(--accent); border-color: var(--accent); }
 
 /* ── save: primary action + a caret that opens the dashboard picker ── */
-.bi-savebtn { display: inline-flex; align-items: stretch; }
+.bi-savebtn { display: inline-flex; align-items: stretch; position: relative; }   /* anchors .bi-save__pop */
 .bi-savebtn > .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .bi-savebtn__more {
   display: inline-flex; align-items: center; justify-content: center; padding: 0 6px;
@@ -679,3 +679,25 @@
   font-family: var(--mono); font-size: var(--t-2xs);
   background: var(--fill); border-radius: var(--r-xs); padding: 1px 5px;
 }
+
+/* ── SAVE: an anchored dropdown, not a modal ──────────────────────────────────────────────────
+   This is a small decision about the chart the user is already looking at; a modal takes the whole
+   screen away from the thing being decided about. */
+.bi-save__scrim { position: fixed; inset: 0; z-index: 60; }
+.bi-save__pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 61; width: 320px;
+  background: var(--over); border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop); padding: 12px;
+}
+.bi-save__modes { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.bi-save__mode {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left;
+  padding: 7px 8px; border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--text); cursor: pointer;
+}
+.bi-save__mode:hover { background: var(--hover); }
+.bi-save__mode.is-on { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 10%, transparent); }
+.bi-save__mode b { display: block; font-size: var(--t-sm); font-weight: 600; }
+.bi-save__mode em { display: block; font-style: normal; font-size: var(--t-2xs); color: var(--text-3); margin-top: 1px; }
+.bi-save__foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.bi-save__foot .bi-save__count { flex: 1; font-size: var(--t-2xs); }

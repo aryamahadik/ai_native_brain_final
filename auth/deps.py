@@ -10,6 +10,7 @@ A tiny workspace cache (id → db names; immutable after create) avoids a DB hit
 from fastapi import Request, HTTPException
 
 from . import store
+from . import working_hours as _wh
 
 # workspace_id -> (db_name, kg_db_name). Workspaces never change DB names after creation.
 _WS_CACHE = {}
@@ -91,6 +92,9 @@ def _public_user(user):
         "avatar": user.get("avatar"),            # cartoon-avatar id (e.g. 'a42') or None
         "title": user.get("title") or "",        # self-described role/job title (profile)
         "bio": user.get("bio") or "",            # short about line (profile)
+        # Working days + hours. `effective` never returns None, so the Settings pane and the calendar
+        # always have a schedule to render and can never disagree about what "unset" means.
+        "working_hours": _wh.effective(_wh.parse(user.get("working_hours"))),
         "onboarded": bool(user.get("onboarded")),  # completed the post-plan profile-setup step?
         # Invite-only access: has this email redeemed a single-use access code? Set once, permanently.
         # Until true, the product gate shows the "enter your access code" step (see AppShell CodeVerify).

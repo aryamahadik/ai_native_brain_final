@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import authApi from '@/lib/authApi';
+import { WEEKDAYS_FULL } from '@/components/calendar/calUtils';
 import { back as navBack } from '@/lib/navStack';
 import workspaceApi from '@/lib/workspaceApi';
 import codebaseApi from '@/lib/codebaseApi';
@@ -65,6 +66,7 @@ const NAV = [
   ] },
   { group: 'Preferences', items: [
     { id: 'appearance',    label: 'Appearance',        icon: 'moon' },
+    { id: 'schedule',      label: 'Working hours',     icon: 'calendar' },
   ] },
 ];
 const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
@@ -402,6 +404,9 @@ export default function SettingsPage({
               <PaneHeader eyebrow="Workspace" title="Members & permissions" />
               <PermissionEditor />
             </Pane>
+          )}
+          {cat === 'schedule' && (
+            <WorkingHoursPane user={user} applyPayload={applyPayload} notify={notify} />
           )}
           {cat === 'workflows' && (
             <WorkflowsSettingsPane activeWorkspaceId={activeWorkspaceId} onNavigate={onNavigate} can={can} />
@@ -990,6 +995,121 @@ function SecurityPane({ user, notify, onLogout }) {
 }
 
 /* ── Notifications (device preferences — the SAME store lib/notifications enforces) ───── */
+
+/* ── WORKING HOURS ────────────────────────────────────────────────────────────────────────────────
+   The days and hours this person actually works. Two things read it: the calendar hatches the rest
+   of the day, and the slot suggester stops treating non-working time as free.
+
+   THE SHAPE IS A LIST OF RANGES PER DAY, not one start/end, and that is what makes the table honest:
+   a lunch break is simply two blocks, and "not working" is an empty list rather than a separate
+   enabled flag that could disagree with the hours next to it. Minutes are on THIS person's clock;
+   the stored `tz` is what lets another viewer's calendar place them correctly. */
+const WH_DAYS = [1, 2, 3, 4, 5, 6, 0];   // Mon-first, which is how a work week reads
+const WH_TIMES = Array.from({ length: 24 * 4 + 1 }, (_, i) => i * 15).filter((m) => m <= 1440);
+const whLabel = (m) => {
+  const h = Math.floor(m / 60); const mm = m % 60;
+  const ap = h >= 12 && h < 24 ? 'pm' : 'am';
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return m === 1440 ? '12am' : `${hh}${mm ? `:${String(mm).padStart(2, '0')}` : ''}${ap}`;
+};
+const WH_OPTS = WH_TIMES.map((m) => ({ value: String(m), label: whLabel(m) }));
+
+function WorkingHoursPane({ user, applyPayload, notify }) {
+  const initial = (user && user.working_hours) || { tz: '', days: {} };
+  const [days, setDays] = useState(() => {
+    const d = {};
+    for (const k of WH_DAYS) d[String(k)] = (initial.days || {})[String(k)] || [];
+    return d;
+  });
+  const [tz, setTz] = useState(() => initial.tz || (() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+  })());
+  const [saving, setSaving] = useState(false);
+
+  const setRange = (d, i, which, v) => setDays((prev) => {
+    const next = { ...prev, [d]: (prev[d] || []).map((r, j) => (j === i ? [...r] : r)) };
+    next[d][i][which] = Number(v);
+    return next;
+  });
+  const toggleDay = (d, on) => setDays((prev) => ({ ...prev, [d]: on ? [[540, 1020]] : [] }));
+  const addBlock = (d) => setDays((prev) => {
+    const cur = prev[d] || [];
+    const last = cur.length ? cur[cur.length - 1][1] : 540;
+    return { ...prev, [d]: [...cur, [Math.min(1380, last + 60), Math.min(1440, last + 180)]] };
+  });
+  const removeBlock = (d, i) => setDays((prev) => ({ ...prev, [d]: (prev[d] || []).filter((_, j) => j !== i) }));
+  // The single most common edit, so it is one click rather than five identical ones.
+  const copyMonToWeekdays = () => setDays((prev) => {
+    const src = (prev['1'] || []).map((r) => [...r]);
+    const next = { ...prev };
+    for (const d of ['2', '3', '4', '5']) next[d] = src.map((r) => [...r]);
+    return next;
+  });
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const payload = await authApi.updateProfile({ working_hours: { tz, days } });
+      applyPayload(payload);
+      notify('Working hours saved.');
+    } catch (e) {
+      notify(e.message || 'Could not save your working hours.', 'err');
+    }
+    setSaving(false);
+  };
+
+  return (
+    <Pane>
+      <PaneHeader eyebrow="Preferences" title="Working hours"
+        desc="When you are available for work. Your calendar shades the rest of the day, and suggested meeting times skip it." />
+      <Section title="Your week"
+        desc="Add a second block on a day to carve out a lunch break. A day with no hours is a non-working day.">
+        {WH_DAYS.map((n) => {
+          const d = String(n);
+          const rows = days[d] || [];
+          const on = rows.length > 0;
+          return (
+            <Row key={d} label={WEEKDAYS_FULL[n]} stack={on}>
+              <div className="set-wh__day">
+                <Switch checked={on} onChange={(v) => toggleDay(d, v)} aria-label={`Work on ${WEEKDAYS_FULL[n]}`} />
+                {!on ? <span className="set-wh__off">Not working</span> : null}
+                {on ? (
+                  <div className="set-wh__blocks">
+                    {rows.map((r, i) => (
+                      <div className="set-wh__block" key={i}>
+                        <Select value={String(r[0])} onChange={(v) => setRange(d, i, 0, v)} options={WH_OPTS} width={104} />
+                        <span className="set-wh__to">to</span>
+                        <Select value={String(r[1])} onChange={(v) => setRange(d, i, 1, v)} options={WH_OPTS} width={104} />
+                        {rows.length > 1 ? (
+                          <IconButton variant="ghost" size="sm" icon="x" aria-label="Remove this block"
+                            onClick={() => removeBlock(d, i)} />
+                        ) : null}
+                      </div>
+                    ))}
+                    {rows.length < 3 ? (
+                      <Button variant="ghost" size="sm" onClick={() => addBlock(d)}>+ Add a block</Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </Row>
+          );
+        })}
+      </Section>
+      <Section title="Timezone"
+        desc="Your hours are stored on this clock, so teammates elsewhere see them at the right time of their day."
+        footer={<Button variant="accent" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save working hours'}</Button>}>
+        <Row label="Timezone" help="Used to place your hours on someone else's calendar.">
+          <input className="input" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="e.g. America/New_York" />
+        </Row>
+        <Row label="Shortcut" help="Copy Monday's hours to Tuesday through Friday.">
+          <Button variant="ghost" size="sm" onClick={copyMonToWeekdays}>Copy Monday to weekdays</Button>
+        </Row>
+      </Section>
+    </Pane>
+  );
+}
+
 function NotificationsPane({ notify }) {
   const [prefs, setPrefs] = useState(() => getNotifPrefs());
   const [perm, setPerm] = useState('default');

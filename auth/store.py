@@ -164,6 +164,16 @@ def set_title(uid, title):
           {"t": title or None, "ts": now_iso(), "id": uid})
 
 
+def set_working_hours(uid, blob):
+    """The user's working days + hours, as a JSON STRING — the same convention
+    `workspaces.role_permissions` uses for a JSON blob on an auth row. Falsy clears it back to
+    "no schedule set", which readers resolve to the Mon-Fri default. Neutral param per the
+    reserved-word trap."""
+    import json
+    db.ac("UPDATE users SET working_hours=:wh, updated_at=:ts WHERE id=:id",
+          {"wh": (json.dumps(blob) if blob else None), "ts": now_iso(), "id": uid})
+
+
 def set_bio(uid, bio):
     """Set the user's short bio / about line (shown on their profile card). Schemaless; neutral params."""
     db.ac("UPDATE users SET bio=:b, updated_at=:ts WHERE id=:id",

@@ -40,9 +40,18 @@ export function ItemVisual({ it }) {
 
 function MenuItem({ it, onPick }) {
   if (it.sep) return <div className="menu__sep" />;
-  const cls = ['menu__item', it.danger && 'menu__item--danger', it.selected && 'menu__item--on'].filter(Boolean).join(' ');
+  /* `disabled` is enforced here, not just styled. An item that LOOKS unavailable but still fires on
+     click is worse than one that is simply absent — the caller has already decided the action cannot
+     run (the page is locked, the AI is mid-request, the viewer cannot manage sharing), so the menu
+     must not be the thing that lets it through. `pointer-events: none` also keeps the row from
+     eating a click meant for the item behind it. */
+  const off = !!it.disabled;
+  const cls = ['menu__item', it.danger && 'menu__item--danger', it.selected && 'menu__item--on',
+               off && 'menu__item--off'].filter(Boolean).join(' ');
   return (
-    <div className={cls} onClick={() => onPick(it)} title={it.hint || undefined}>
+    <div className={cls} aria-disabled={off || undefined}
+         style={off ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+         onClick={off ? undefined : () => onPick(it)} title={it.hint || undefined}>
       <ItemVisual it={it} />
       <span className="menu__item-t">{it.label}</span>
       {it.sub && <span className="menu__item-sub">{it.sub}</span>}

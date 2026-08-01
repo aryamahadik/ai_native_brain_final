@@ -278,14 +278,29 @@ export function fileKind(name, mime) {
  *  (same Storage row, same record shape), so the caller gets back exactly what an upload returns and
  *  every consumer downstream — envelope, preview panel, reload, investigation lane — is unchanged.
  *  It is a SNAPSHOT of the page at this revision, not a live pointer: see the endpoint's docstring. */
-export async function attachChatPage(pageId, threadId = '', { signal } = {}) {
+export async function attachChatPage(pageId, threadId = '', { signal, draftId = '' } = {}) {
   const r = await fetch(`${API_BASE}/api/chat/attach-page`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ page_id: pageId, thread_id: threadId || '' }),
+    // `draft_id` records WHICH generated document produced this page, so ticking the same AI draft
+    // twice reuses the file instead of creating a second copy of the same document.
+    body: JSON.stringify({ page_id: pageId, thread_id: threadId || '', draft_id: draftId || '' }),
     signal,
   });
   if (!r.ok) return { ok: false, error: `could not attach this page (${r.status})` };
+  return r.json();
+}
+
+/** Attach a web page the AI BUILT (`render_html`) as a readable document.
+ *  Separate from `attachChatPage` because the page renderer deliberately refuses to inline an
+ *  artifact's markup — see the endpoint's own note. */
+export async function attachChatArtifact({ artifact_id, thread_id = '', draft_id = '', title = '' }) {
+  const r = await fetch(`${API_BASE}/api/chat/attach-artifact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artifact_id, thread_id, draft_id, title }),
+  });
+  if (!r.ok) return { ok: false, error: `could not attach this document (${r.status})` };
   return r.json();
 }
 

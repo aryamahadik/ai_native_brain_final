@@ -137,3 +137,10 @@
   padding: 10px 12px; border-top: 1px solid var(--hairline); background: var(--bg-elev);
   position: sticky; bottom: 0;
 }
+
+/* ── WORKING HOURS pane ───────────────────────────────────────────────────────────────────────── */
+.set-wh__day { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.set-wh__off { font-size: var(--t-sm); color: var(--text-3); align-self: center; }
+.set-wh__blocks { display: flex; flex-direction: column; gap: 6px; }
+.set-wh__block { display: flex; align-items: center; gap: 6px; }
+.set-wh__to { font-size: var(--t-xs); color: var(--text-3); }

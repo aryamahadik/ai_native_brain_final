@@ -883,3 +883,27 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
   background: var(--bg); color: var(--text); font-size: var(--t-sm); font-weight: 600; cursor: pointer;
 }
 .hart-run:hover { background: var(--bg-elev); }
+
+/* ── WHO IS ON THIS PAGE ──────────────────────────────────────────────────────────────────────────
+   The old treatment gave every peer the same hard 2px ring in a random palette colour, so it carried
+   no information the avatar did not already carry — and one of those colours was a red that read as
+   an error badge. The ring now MEANS something: a soft tint of the person's own colour for anyone
+   who is simply here, the full-strength ring plus a slow pulse only for someone actively writing.
+   `--pgu` is that person's colour, set inline per avatar. */
+.pg-collab-av {
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--pgu, var(--accent)) 30%, var(--canvas));
+  transition: box-shadow .18s ease;
+}
+.pg-collab-av--me { box-shadow: 0 0 0 2px color-mix(in oklab, var(--pgu, var(--accent)) 55%, var(--canvas)); }
+.pg-collab-av--writing {
+  box-shadow: 0 0 0 2px var(--pgu, var(--accent));
+  animation: pg-writing 1.6s ease-in-out infinite;
+}
+@keyframes pg-writing {
+  0%, 100% { box-shadow: 0 0 0 2px var(--pgu, var(--accent)); }
+  50%      { box-shadow: 0 0 0 2px var(--pgu, var(--accent)),
+                         0 0 0 5px color-mix(in oklab, var(--pgu, var(--accent)) 22%, transparent); }
+}
+/* Motion is the signal here, so reduced-motion keeps the stronger ring and drops only the pulse. */
+@media (prefers-reduced-motion: reduce) { .pg-collab-av--writing { animation: none; } }

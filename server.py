@@ -2778,6 +2778,9 @@ def workspace_members_ep():
     wid = _auth_ctx.active_workspace_id()
     if not wid:
         return {"ok": True, "members": []}
+    # Imported OUTSIDE the try: it is used in the loop below, so an import left inside a block that
+    # can fail would NameError on exactly the path the except was meant to survive.
+    from auth import working_hours as _awh
     try:
         from auth import store as _astore
         rows = _astore.list_members_with_users(wid)
@@ -2794,6 +2797,11 @@ def workspace_members_ep():
         members.append({"id": uid, "name": u.get("name") or (u.get("email") or "").split("@")[0] or "Member",
                         "email": u.get("email") or "", "avatar": u.get("avatar") or "",
                         "role": (r.get("member") or {}).get("role") or "member",
+                        # Working days + hours. Roster-level metadata like `title`, NOT event content:
+                        # knowing that someone does not work Fridays is what lets the calendar hatch
+                        # their column and the suggester avoid offering that day. This endpoint is the
+                        # roster the calendar already loads, so it is the single source for both.
+                        "working_hours": _awh.effective(_awh.parse(u.get("working_hours"))),
                         "is_me": uid == me})
     return {"ok": True, "members": members}
 
@@ -5849,8 +5857,19 @@ def _spawn_initiative_docs_build(iid, title, files, result=None):
                 if _grounded:
                     initiatives.set_build_status(iid, "running", step="Writing the problem statement", target=db)
                     problem_statement = _generate_problem_statement(result)
-                    initiatives.set_build_status(iid, "running", step="Proposing solutions", target=db)
-                    solutions_src = _generate_default_solutions(result, problem_statement, name)
+                    initiatives.set_build_status(iid, "running", step="Reading for a proposed solution", target=db)
+                    # A SOLUTION ONLY WHEN THE DOCUMENTS CONTAIN ONE. `_grounded` above is far too weak
+                    # to carry this: `hypotheses` is non-empty whenever the synthesizer produced any,
+                    # including when it merely restated the title back, so it would wave through a
+                    # document set that established nothing. See `_docs_state_a_solution` — it fails
+                    # closed, and an empty Decide tab is the honest result of a direct create.
+                    _sol_ok, _sol_why = _docs_state_a_solution(result)
+                    if _sol_ok:
+                        initiatives.set_build_status(iid, "running", step="Proposing solutions", target=db)
+                        solutions_src = _generate_default_solutions(result, problem_statement, name)
+                    else:
+                        solutions_src = []
+                        print(f"[initiative:{iid}] no solution proposed — {_sol_why}")
                 else:
                     problem_statement = {
                         "who": "", "when": "",
@@ -9768,6 +9787,81 @@ def _normalize_solutions(raw, cap=6):
         if len(out) >= cap:
             break
     return out
+
+
+def _docs_state_a_solution(result):
+    """Do the ATTACHED DOCUMENTS actually state a solution — or would proposing one be invention?
+
+    THE PROBLEM THIS GUARDS. A direct initiative is the path someone takes when they already know what
+    they want; they did not run an investigation, so there is no evidence substrate underneath it.
+    `_generate_default_solutions` is nonetheless instructed to "Give 3 to 5 solutions, STRONGEST
+    first" — it has no way to decline. Point it at a thin document set and it writes three confident
+    fixes out of the title and whatever prose it can reach, which is exactly the fabrication the rest
+    of this product refuses to do. Adding NOTHING is a correct, honest outcome here: the user chose
+    the direct path over the investigation, and an empty Decide tab says so truthfully.
+
+    So a solution is only proposed when the documents THEMSELVES contain one. Three gates, cheapest
+    first, and every one of them fails CLOSED:
+
+      1. Something must have been verifiably ENTAILED. `grounding.entailed` is the count of claims an
+         NLI check confirmed against a passage. Zero means the documents supported nothing, so there
+         is nothing to build a recommendation on. Free, deterministic, no model call.
+      2. The model reads only the ENTAILED passages and answers whether they state a problem, an
+         intended outcome, AND a proposed solution — with a verbatim quote for the solution.
+      3. That quote must actually OCCUR in the passages. A model that cannot point at the sentence
+         has not found one; this is the same read-before-you-cite discipline the code verifier uses,
+         and it is what stops a plausible paraphrase from passing as a citation.
+
+    Returns (ok, reason). `reason` is shown to the user, so it explains rather than just refuses.
+    """
+    result = result or {}
+    grounding = result.get("grounding") if isinstance(result.get("grounding"), dict) else {}
+    if _si(grounding.get("entailed")) <= 0:
+        return False, ("Nothing in the attached documents could be verified against a passage, "
+                       "so no solution was proposed.")
+
+    chain = [c for c in (result.get("evidence_chain") or []) if isinstance(c, dict) and c.get("entailed") is True]
+    quotes = [str(c.get("quote") or "").strip() for c in chain]
+    quotes = [q for q in quotes if q][:24]
+    if not quotes:
+        return False, ("The attached documents carried no verified passage, so no solution was proposed.")
+
+    # normalized haystack — whitespace and case are not evidence
+    def _norm(t):
+        return re.sub(r"\s+", " ", str(t or "")).strip().lower()
+    hay = _norm(" \n ".join(quotes))
+
+    sys = (
+        "You decide whether a set of document excerpts ALREADY CONTAINS a proposed solution. You are not "
+        "asked to invent one and you must not. Answer strictly from the excerpts.\n"
+        "Return ONLY JSON: {\"problem_stated\":true|false,\"goal_stated\":true|false,"
+        "\"solution_stated\":true|false,\"solution_quote\":\"<verbatim sentence from the excerpts, or empty>\"}.\n"
+        "problem_stated = the excerpts describe a concrete problem or gap.\n"
+        "goal_stated = they say what outcome is wanted.\n"
+        "solution_stated = they propose a specific course of action to get there.\n"
+        "solution_quote MUST be copied VERBATIM from an excerpt. If you cannot copy one, set "
+        "solution_stated false and leave the quote empty. Answering false is the correct answer when "
+        "the excerpts merely describe a situation."
+    )
+    try:
+        out = _nvidia_complete(
+            [{"role": "system", "content": sys},
+             {"role": "user", "content": "EXCERPTS:\n" + "\n---\n".join(q[:600] for q in quotes)}],
+            max_tokens=500, reasoning_effort="none", seed=7, timeout=_INIT_BUILD_LLM_TIMEOUT)
+        d = _parse_json_obj(out) or {}
+    except Exception as e:                                        # noqa: BLE001
+        print("docs solution gate failed:", e)
+        return False, "The attached documents could not be assessed, so no solution was proposed."
+
+    if not (d.get("problem_stated") and d.get("goal_stated") and d.get("solution_stated")):
+        return False, ("The attached documents describe the situation but do not propose a solution, "
+                       "so none was added.")
+    q = _norm(d.get("solution_quote"))
+    # A short fragment can match by accident; require enough of a sentence to mean something.
+    if len(q) < 24 or q not in hay:
+        return False, ("No proposed solution could be quoted from the attached documents, "
+                       "so none was added.")
+    return True, ""
 
 
 def _generate_default_solutions(result, problem_statement, name):
@@ -13846,7 +13940,13 @@ def tag_page_initiatives_ep(pid: str, req: PageTagInitiatives):
 # When OFF, EVERYTHING below is inert: the flag short-circuits before any collab/pycrdt import, the WS
 # route is NOT registered, and the pages editor behaves byte-identically to today. Turn it on with
 # PAGES_COLLAB=1 (the server + the frontend NEXT_PUBLIC_PAGES_COLLAB=1 must BOTH be set to go live).
-PAGES_COLLAB = os.environ.get("PAGES_COLLAB", "0") == "1"
+# DEFAULT ON. It was off because the room only ever existed for co-EDITING, which is a heavier
+# promise. The room's first job is now PRESENCE — seeing who else has the page open — which is
+# read-safe: a connection is admitted only if `_can_see` already passed, and the write gate moved
+# onto the connection itself (`read_only`), so a viewer cannot change anything. `available()` still
+# refuses when the CRDT backend is not importable, so a deployment missing the dependency degrades
+# to no presence rather than to an error.
+PAGES_COLLAB = os.environ.get("PAGES_COLLAB", "1") == "1"
 
 if PAGES_COLLAB:
     try:
@@ -13885,7 +13985,15 @@ if PAGES_COLLAB:
                 except Exception as _e:                       # oversized / malformed → drop, never crash the room
                     return
                 _pages_collab.mark_dirty(room)                # schedule the debounced materialize
+                # THIS is what "writing" means — a real change to the document. Deliberately not the
+                # cursor frame: the client suppresses those while the caret stays inside one block,
+                # so a flag hung off cursors goes dark exactly while someone is typing a paragraph.
+                _was_writing = (time.time() - (conn.wrote_at or 0.0)) <= _pages_collab.WRITING_DECAY_SEC
+                conn.wrote_at = time.time()
                 await _pc_mgr.broadcast(room, {"t": "update", "u": relay}, exclude=conn)  # relay to peers
+                if not _was_writing:
+                    # They just STARTED writing — tell the room once, rather than on every keystroke.
+                    await _pc_mgr.broadcast(room, room.presence_payload())
             elif t == "awareness":
                 # Precise remote-cursor presence (Yjs Awareness). The server keeps NO awareness doc — it just
                 # rebroadcasts the opaque binary blob to peers verbatim, exactly like it relays `update` frames
@@ -13946,18 +14054,20 @@ if PAGES_COLLAB:
             # bind the workspace context for this connection's lifetime (propagates into run_in_threadpool)
             _pc_actx.set_active(ctx["db_name"], ctx["kg_db_name"], ctx["workspace_id"], ctx["user"])
             # per-page visibility gate + seed (reuses get_page → _can_see); None/absent → 4404
-            blocks, locked, ok, collab_enabled = await run_in_threadpool(_pages_collab.load_seed, page_id)
+            blocks, locked, ok, collab_enabled, can_edit = await run_in_threadpool(_pages_collab.load_seed, page_id)
             if not ok:
                 await ws.close(code=4404)
                 return
-            # the room only runs for a "can edit" page (public + collaborative-editing on); a private /
-            # view-only / locked page is not co-editable → refuse the socket (the client won't open it
-            # either, since collabOn is false there — this is defense in depth).
-            if not collab_enabled:
-                await ws.close(code=4403)
-                return
+            # WHO MAY BE IN THE ROOM vs WHO MAY WRITE — two separate gates, and conflating them is what
+            # made a reader invisible. Reaching this line means `get_page`'s `_can_see` already passed,
+            # so this person is allowed to read the whole document; being listed in the roster tells
+            # the others nothing they could not already learn by opening the page. So EVERYONE who can
+            # see the page is admitted, and the WRITE gate moves onto the connection: `read_only` is
+            # true unless the page is genuinely co-editable AND this caller can edit it. The `update`
+            # handler already refuses a read_only connection, so a viewer cannot change anything.
             room = await _pc_mgr.ensure(ctx["workspace_id"], page_id, ctx["db_name"], blocks, locked=locked)
-            conn = _pages_collab.Conn(ws, ctx["user"], read_only=bool(room.locked))
+            _may_write = bool(collab_enabled) and bool(can_edit) and not bool(room.locked)
+            conn = _pages_collab.Conn(ws, ctx["user"], read_only=not _may_write)
             await ws.accept()
             room.conns.add(conn)
             room.last_activity = time.monotonic()
@@ -16141,6 +16251,11 @@ def _thread_chat_attachments(thread_id, limit=None):
             "kind": meta.get("kind") or "", "engine": meta.get("engine") or "",
             "chars": int(meta.get("chars") or 0), "created_at": r.get("created_at") or "",
             "has_bytes": bool(r.get("has_content")),
+            # WHERE IT CAME FROM. Purely additive, and it is what lets the investigation picker tell
+            # that a file already IS the page for a generated draft — so ticking that draft a second
+            # time reuses the file instead of creating a second copy of the same document.
+            "page_id": meta.get("page_id") or "",
+            "draft_id": meta.get("draft_id") or "",
         })
     return out
 

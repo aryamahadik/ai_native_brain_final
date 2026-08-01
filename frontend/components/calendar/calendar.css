@@ -863,3 +863,18 @@ a.cal-attach-nm:hover{ color:var(--accent); text-decoration:underline; }
    on purpose: a chosen event colour is itself a weak signal about content, and this card exists to
    say "taken", nothing more. */
 .cal-evpop-dot--busy { background: var(--text-3); }
+
+/* NON-WORKING HOURS — the cross-hatched band behind a day column (CalendarPage TimeGrid).
+   Only non-working time is marked; working hours keep exactly the background they always had, so
+   this is added rather than a restyle. `pointer-events: none` is load-bearing: `.cal-day-col` owns
+   the click and double-click that create an event, and a band that swallowed them would make the
+   whole evening un-bookable. z-index 0 keeps it under the hour lines and every event block. */
+.cal-offhours {
+  position: absolute; left: 0; right: 0; pointer-events: none; z-index: 0;
+  background:
+    repeating-linear-gradient(45deg,
+      transparent, transparent 5px,
+      color-mix(in srgb, var(--ink) 5%, transparent) 5px,
+      color-mix(in srgb, var(--ink) 5%, transparent) 10px),
+    color-mix(in srgb, var(--ink) 3%, transparent);
+}

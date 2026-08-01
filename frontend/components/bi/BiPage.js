@@ -118,6 +118,10 @@ function Tile({ chart, filters, dateRange, nonce, onCrossFilter, onRemove, onEdi
   );
 }
 
+/* The workspace's biggest connected tool for a table. `scope.values` is sorted by row count
+   descending by the schema, so [0] is the one with the most data — the best default to open on. */
+const firstTool = (t) => (t && t.scope && t.scope.values && t.scope.values[0] && t.scope.values[0].value) || '';
+
 export default function BiPage({ onNavigate }) {
   const [schema, setSchema] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -145,6 +149,9 @@ export default function BiPage({ onNavigate }) {
   const [showSql, setShowSql] = useState(false);
   const [nonce, setNonce] = useState(0);
   const [saveOpen, setSaveOpen] = useState(false);
+  /* WHICH dashboard this chart was opened from — so the update choice can say where the change
+     lands. A chart opened from the library belongs to no dashboard, and the copy says so instead. */
+  const [originDashId, setOriginDashId] = useState(null);
   const abortRef = useRef(null);
 
   // library + dashboard
@@ -174,7 +181,7 @@ export default function BiPage({ onNavigate }) {
         if (!alive) return;
         setSchema(s);
         const first = (s.tables || []).find((t) => t.measure_count > 0) || (s.tables || [])[0];
-        if (first) setTable(first.name);
+        if (first) { setTable(first.name); setIntegration(firstTool(first)); }
       } catch (e) {
         if (alive) setFatal(String(e.message || e));
       } finally {
@@ -284,7 +291,7 @@ export default function BiPage({ onNavigate }) {
   }, []);
 
   const onTable = useCallback((t) => {
-    setTable(t); setIntegration(''); setWells(EMPTY_WELLS); setFilters([]); setSort({ ref: '', dir: 'desc' });
+    setTable(t); setIntegration(firstTool(tables.find((x) => x.name === t))); setOriginDashId(null); setWells(EMPTY_WELLS); setFilters([]); setSort({ ref: '', dir: 'desc' });
     setRange((r) => ({ ...r, field: '' }));       // a date field belongs to a table, not to a range
   }, []);
 
@@ -322,9 +329,12 @@ export default function BiPage({ onNavigate }) {
     } catch (e) { toast(String(e.message || e)); }
   }, [filters, table, openMenu]);
 
-  const persistChart = useCallback(async () => {
+  const persistChart = useCallback(async ({ asNew = false } = {}) => {
+    // `asNew` FORKS: sending no id makes the backend create a chart instead of overwriting the one
+    // that was loaded, which is what "Save as a new chart" has to mean — the original must be left
+    // exactly as it was, including on every dashboard already showing it.
     const saved = await saveChart({
-      id: editingId, title: title.trim() || autoTitle(wells, fieldsByName, type),
+      id: asNew ? null : editingId, title: title.trim() || autoTitle(wells, fieldsByName, type),
       chart_type: type, spec: { ...spec, format: fmt },
     });
     setCharts((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
@@ -355,10 +365,11 @@ export default function BiPage({ onNavigate }) {
     } catch (e) { toast(String(e.message || e)); }
   }, []);
 
-  const submitSave = useCallback(async ({ dashboardIds, newTitles }) => {
-    const saved = await persistChart();
+  const submitSave = useCallback(async ({ dashboardIds, newTitles, asNew = false }) => {
+    const saved = await persistChart({ asNew });
+    if (asNew) setOriginDashId(null);        // a fork belongs to no dashboard until it is added to one
     if (!dashboardIds.length && !newTitles.length) {
-      toast(editingId ? 'Chart updated' : 'Chart saved');
+      toast(editingId && !asNew ? 'Chart updated' : 'Chart saved');
       return;
     }
     const r = await saveChartToDashboards(saved.id, { dashboardIds, newTitles });
@@ -372,7 +383,10 @@ export default function BiPage({ onNavigate }) {
     toast(`Saved to ${r.added} dashboard${r.added === 1 ? '' : 's'}${missed > 0 ? ` · ${missed} could not be found` : ''}`);
   }, [persistChart, editingId, dash, openDash]);
 
-  const loadChart = useCallback((c) => {
+  // `fromDashId` records that this chart was opened FROM a dashboard, so the save control can say
+  // where an update lands. Opening from the library passes nothing and the copy stays general.
+  const loadChart = useCallback((c, fromDashId = null) => {
+    setOriginDashId(fromDashId);
     setEditingId(c.id); setTitle(c.title); setType(c.chart_type || 'bar');
     setTable(c.spec?.table || table);
     // the tool scope round-trips out of the saved filters; buildSpec re-adds it from `integration`,
@@ -562,6 +576,12 @@ export default function BiPage({ onNavigate }) {
                   title="Save to dashboards…" onClick={() => (why ? toast(why) : setSaveOpen(true))}>
                   <Icon name="chevDown" size={12} />
                 </button>
+                {/* Rendered INSIDE the split control so it hangs off it — the whole point of the
+                    change from a modal is that the choice appears where the button is. */}
+                <BiSaveModal open={saveOpen} onClose={() => setSaveOpen(false)} editingId={editingId}
+                  title={title} onTitle={setTitle} placeholder={autoTitle(wells, fieldsByName, type)}
+                  originDash={dashboards.find((d) => d.id === originDashId) || null}
+                  onSubmit={submitSave} />
               </span>
             </>
           ) : <Button size="sm" onClick={newDash}><Icon name="plus" size={14} /> New dashboard</Button>}
@@ -633,9 +653,10 @@ export default function BiPage({ onNavigate }) {
             <div className="bi-panel__hd">Build</div>
             <div className="bi-panel__scroll">
               <div className="bi-panel__grp">Data source</div>
+              {/* Source only: which table, which tool. Every FIELD choice happens in the well that
+                  will hold it — see the note in DataPanel. */}
               <DataPanel tables={tables} table={table} onTable={onTable}
-                scope={activeTable?.scope} integration={integration} onIntegration={onIntegration}
-                fields={scopedFields} onAdd={addField} query={fieldQuery} onQuery={setFieldQuery} />
+                scope={activeTable?.scope} integration={integration} onIntegration={onIntegration} />
               <div className="bi-panel__grp">Fields</div>
               <FieldWells type={type} wells={wells} setWells={setWells} fieldsByName={fieldsByName}
                 fields={scopedFields} integration={integration} />
@@ -769,7 +790,7 @@ export default function BiPage({ onNavigate }) {
                     filters={filtersFor(chart.id)}          /* SELF-EXCLUSION, stable identity */
                     dateRange={dashDateRange} nonce={dashNonce}
                     onCrossFilter={onCrossFilter}
-                    onEdit={() => loadChart(chart)}
+                    onEdit={() => loadChart(chart, dash.id)}
                     onRemove={() => persistLayout((dash.layout || []).filter((t) => t.chart_id !== tile.chart_id))} />
                 );
               }} />
@@ -777,9 +798,6 @@ export default function BiPage({ onNavigate }) {
         </div>
       )}
 
-      <BiSaveModal open={saveOpen} onClose={() => setSaveOpen(false)} editingId={editingId}
-        title={title} onTitle={setTitle} placeholder={autoTitle(wells, fieldsByName, type)}
-        onSubmit={submitSave} />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { IconButton, Button, Icon } from '@/components/atmos-ui';
 import { suggestSlots } from '@/lib/calendarApi';
 import {
   WEEKDAYS, MONTHS_SHORT, startOfDay, addDays, sameDay, dateKey, expandEvents, fmtTime, eventOwnedBy,
+  offHourRanges, workingRanges,
 } from './calUtils';
 
 const minOfDay = (d) => d.getHours() * 60 + d.getMinutes();
@@ -50,7 +51,7 @@ function attendeeBusy(uid, allEvents, date, excludeId) {
   return { blocks, allDay };
 }
 
-export default function AvailabilityPanel({ attendees, allEvents, excludeEventId, start, end, onPickSlot, compact }) {
+export default function AvailabilityPanel({ attendees, allEvents, excludeEventId, start, end, onPickSlot, compact, scheduleById }) {
   const [viewDate, setViewDate] = useState(() => startOfDay(start || new Date()));
   const [aiSlots, setAiSlots] = useState([]);
   const [aiNote, setAiNote] = useState('');
@@ -114,11 +115,33 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
   // the one that fires when you switch away and come back — hands over a NEW array identity with
   // identical contents. The effect below depended on that identity, so returning to the tab threw
   // the results away, showed "Finding times…" again and re-hit the backend for the same answer.
+  /* NON-WORKING TIME IS FOLDED IN AS BUSY. That is deliberately the whole of the suggester change:
+     the server's `_free_gaps` already computes the complement of `busy`, so teaching it about
+     working hours here means no protocol change and no second notion of "free" that could drift out
+     of step with the band the grid paints. An attendee who does not work that day contributes
+     [[0,1440]] and no slot is offered — which is the correct answer, not a failure.
+     It also lands inside the memo the request is keyed on, so changing a schedule re-fetches with
+     no extra wiring. */
   const mergedBusy = useMemo(() => mergeIntervals((attendees || []).flatMap((a) => {
     const { blocks, allDay } = attendeeBusy(a.id, allEvents, viewDate, excludeEventId);
+    const off = offHourRanges((scheduleById && scheduleById.get(String(a.id))) || null, viewDate);
     if (allDay) return [[0, 1440]];
-    return blocks.map((b) => [b.s, b.e]);
-  })), [attKey, allEvents, dateKey(viewDate), excludeEventId]); // eslint-disable-line react-hooks/exhaustive-deps
+    return [...off, ...blocks.map((b) => [b.s, b.e])];
+  })), [attKey, allEvents, dateKey(viewDate), excludeEventId, scheduleById]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* The search WINDOW is the union of everyone's working hours that day, instead of a hardcoded
+     07:00-21:00. Narrower means fewer pointless candidates; wider (someone starts at 6am) means a
+     real slot is not missed. Falls back to the old constants when nobody has a schedule. */
+  const [winLo, winHi] = useMemo(() => {
+    let lo = null; let hi = null;
+    for (const a of (attendees || [])) {
+      for (const [x, y] of workingRanges((scheduleById && scheduleById.get(String(a.id))) || null, viewDate)) {
+        lo = lo == null ? x : Math.min(lo, x);
+        hi = hi == null ? y : Math.max(hi, y);
+      }
+    }
+    return (lo == null || hi == null || hi <= lo) ? [7 * 60, 21 * 60] : [lo, hi];
+  }, [attKey, dateKey(viewDate), scheduleById]); // eslint-disable-line react-hooks/exhaustive-deps
   // a stable VALUE signature — same busy schedule, same string, no refetch
   const busyKey = JSON.stringify(mergedBusy);
 
@@ -133,12 +156,12 @@ export default function AvailabilityPanel({ attendees, allEvents, excludeEventId
     const r = await suggestSlots({
       date: dateKey(viewDate), duration_min: durMin, busy: mergedBusy,
       attendees: (attendees || []).map((a) => a.name || a.email || 'Member'),
-      day_start_min: 7 * 60, day_end_min: 21 * 60,
+      day_start_min: winLo, day_end_min: winHi,
       ...(isToday ? { now_min: nowD.getHours() * 60 + nowD.getMinutes() } : {}),
     });
     if (myReq !== reqRef.current) return;           // a newer request superseded this one
     setAiSlots(r.slots || []); setAiNote(r.note || ''); setAiLoading(false);
-  }, [attendees, mergedBusy, viewDate, durMin]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [attendees, mergedBusy, viewDate, durMin, winLo, winHi]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // clear stale slots/note immediately when attendees change (never show old "no free slot" message)
   useEffect(() => { setAiSlots([]); setAiNote(''); }, [attKey]);

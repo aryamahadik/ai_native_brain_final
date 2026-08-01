@@ -38,7 +38,7 @@ import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
 import { renderInto } from './mentionRender';
 import { stripMarks } from './inlineText';
-import { Button, IconButton, Chip, Icon } from '@/components/atmos-ui';
+import { Button, IconButton, Chip, Icon, useMenu } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 
 // LIVE MULTIPLAYER build flag. COLLAB_AVAILABLE = is collaboration compiled into this deployment? Default
@@ -47,7 +47,11 @@ import { Avatar } from '@/lib/avatars';
 // NEXT_PUBLIC_PAGES_COLLAB=1 (the backend PAGES_COLLAB=1 must ALSO be set to go live). Whether a GIVEN page
 // is actually co-edited is the per-page owner setting (the ⋯ "Workspace can edit · live collaboration"
 // share level → the page's `collab` flag), NOT a per-user toggle.
-const COLLAB_AVAILABLE = process.env.NEXT_PUBLIC_PAGES_COLLAB === '1';
+const COLLAB_AVAILABLE = process.env.NEXT_PUBLIC_PAGES_COLLAB !== '0';
+// Mirrors pages/collab.py WRITING_DECAY_SEC — how long after their last edit someone still reads as
+// "writing". Kept slightly LONGER than the server's window so the two can never disagree in the
+// direction that matters: the ring fading a moment late is invisible, fading early looks broken.
+const WRITING_DECAY_MS = 7000;
 
 /* ── CSS Custom Highlight API styling — injected at RUNTIME, deliberately not in a .css file ──────
    `::highlight()` is standard CSS (it is how the Custom Highlight API is styled, and it is the whole
@@ -1235,6 +1239,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   //                     OR "you don't have edit permission" (view-only). One derived value → every existing
   //                     `locked` guard/prop respects sharing automatically.
   const collabOn = COLLAB_AVAILABLE && visibility === 'public' && collab;
+  /* PRESENCE connects on ANY page the viewer can open — that is the whole fix for "a
+     view-only reader never appears". The server admits them read-only and refuses their
+     `update` frames, so connecting grants no edit rights; `collabOn` above still gates
+     the CRDT editing behaviour. */
+  const presenceOn = COLLAB_AVAILABLE && !!pid;
+  /* The writing flag expires on its own. `presenceTick` re-renders once while anyone is marked
+     writing, so the ring drops back to "here" without needing another frame from the server. It
+     stops ticking the moment nobody is writing, so an idle page costs nothing. */
+  const [presenceTick, setPresenceTick] = useState(0);
+  const presenceNow = Date.now();
+  const anyWriting = presence.some((u) => u && u.writing);
+  useEffect(() => {
+    if (!anyWriting) return undefined;
+    const t = setTimeout(() => setPresenceTick((n) => n + 1), WRITING_DECAY_MS);
+    return () => clearTimeout(t);
+  }, [anyWriting, presence, presenceTick]);
   const canEditShare = canManage || (visibility === 'public' && collab);
   const locked = lockField || !canEditShare;
   // Caret helpers handed to every EditableText island via context so a focused block can re-anchor its caret
@@ -1329,13 +1349,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // Bind / unbind the page collaboration room. The dynamic import means yjs + the provider load ONLY when
   // the flag is on AND this effect runs — when off, nothing is imported and no WebSocket opens.
   useEffect(() => {
-    if (!collabOn) return undefined;
+    // `presenceOn`, not `collabOn`: a view-only reader has to CONNECT to appear in the roster. The
+    // server admits them read-only and drops any `update` they send, so this grants no edit rights.
+    if (!presenceOn) return undefined;
     let handle = null; let disposed = false;
     import('@/lib/pagesCollab').then((mod) => {
       if (disposed) return;
       handle = mod.bindPageCollab(pid, {
         onBlocks: (rb) => { if (applyRemoteRef.current) applyRemoteRef.current(rb); },
-        onPresence: (list, self) => { if (self) selfConnRef.current = self; setPresence(Array.isArray(list) ? list : []); },
+        onPresence: (list, self) => {
+          if (self) selfConnRef.current = self;
+          // Stamp arrival time: the server announces when someone STARTS writing but has no timer to
+          // announce that they stopped, so the flag decays here instead. A server-side timer would be
+          // one more thing to keep alive per room for a purely cosmetic signal.
+          const now = Date.now();
+          setPresence((Array.isArray(list) ? list : []).map((u) => ({ ...u, _at: now })));
+        },
         onAwareness: (list) => setRemoteCursors(Array.isArray(list) ? list : []),
         onMeta: (m) => { if (applyRemoteMetaRef.current) applyRemoteMetaRef.current(m); },
         onStatus: (connected) => {
@@ -1372,7 +1401,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (collabActiveRef.current) revRef.current = null;
       collabRef.current = null; collabActiveRef.current = false; selfConnRef.current = null; setPresence([]); setRemoteCursors([]);
     };
-  }, [pid, collabOn]);   // toggling the ⋯ switch (collabOn) rebinds/unbinds the room
+  }, [pid, presenceOn]);   // the room is bound for PRESENCE; the ⋯ share level only changes who may write
 
   // Report the local caret's block + CHARACTER OFFSET to the room so peers get a precise remote cursor
   // (plus the coarse "someone is here" block highlight). The offset is the visible-text char count (== the
@@ -2607,8 +2636,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   // being inside `.app{zoom}` it was mis-placed too. It now carries an anchor RECT and renders via
   // <Floating> (portal + flip + viewport clamp + its own outside-click/Escape dismissal), which is
   // why the bespoke mousedown listener below is gone.
-  const [moreMenu, setMoreMenu] = useState(null);    // null | DOMRect of the ⋯ button
-  const moreRef = useRef(null);
+  const openDropdown = useMenu();   // the app's ONE menu primitive (flip, zoom, single-open, search)
   const runPageAi = useCallback(async (kind) => {
     if (locked || pageAiBusy) return;
     setPageAiBusy(kind);
@@ -2770,15 +2798,33 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   if (aiRowBefore && !blocks.some((b) => b.id === aiRowBefore && !hidden.has(b.id))) aiRowBefore = null;
   const aiRowAtEnd = !!aiRow && !aiRowBefore && aiSumEnd >= blocks.length;   // the whole page IS the summary
   const aiRowAtTop = !!aiRow && !aiRowBefore && !aiRowAtEnd;
-  // ── live-collab presence (empty/no-op when the flag is off) ──
-  const collabOthers = collabOn ? presence.filter((u) => u && u.conn && u.conn !== selfConnRef.current) : [];
-  // (coarse per-block presence bar removed — the precise remote caret already shows where a peer is)
-  const presenceAvatars = [];                         // distinct peers (deduped by user id) for the header stack
-  const seenPresence = new Set();
-  for (const u of collabOthers) {
+  /* ── WHO IS ON THIS PAGE ───────────────────────────────────────────────────────────────────────
+     THREE THINGS WERE WRONG. (1) The list was filtered to `collabOn`, so on a view-only page — where
+     the room now exists precisely so readers can be seen — it was always empty. (2) The local user was
+     removed, so you never saw yourself on someone else's page and had no way to tell whether you were
+     even connected. (3) The dedupe ran AFTER the self-filter, so your own second tab came back as a
+     stranger.
+     Now: dedupe FIRST by user id, keep everyone, and mark which entry is you. A person writing in two
+     tabs is one person, and `writing` wins across their connections. */
+  const presenceAvatars = [];
+  const seenPresence = new Map();
+  for (const u of (presenceOn ? presence : [])) {
+    if (!u || !u.conn) continue;
     const uid = (u.user && u.user.id) || u.conn;
-    if (!seenPresence.has(uid)) { seenPresence.add(uid); presenceAvatars.push(u); }
+    const mine = u.conn === selfConnRef.current;
+    const prev = seenPresence.get(uid);
+    if (prev) {
+      // same human, second connection — merge rather than list them twice
+      prev.writing = prev.writing || (!!u.writing && (presenceNow - (u._at || 0)) < WRITING_DECAY_MS);
+      prev.isMe = prev.isMe || mine;
+      continue;
+    }
+    const entry = { ...u, isMe: mine, writing: !!u.writing && (presenceNow - (u._at || 0)) < WRITING_DECAY_MS };
+    seenPresence.set(uid, entry);
+    presenceAvatars.push(entry);
   }
+  // You first — it is the one entry the reader is looking for to know they are connected.
+  presenceAvatars.sort((a, z) => (z.isMe ? 1 : 0) - (a.isMe ? 1 : 0));
   return (
     <div ref={padRef} className="view__pad view__pad--wide pg-editor-pad" style={{ paddingTop: 18 }}>
       <div className="row gap2" style={{ marginBottom: 8 }}>
@@ -2845,10 +2891,20 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         ) : <span aria-hidden="true" />}
         <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
           {/* live collaborators currently in this page (presence avatars, colored to match their cursors) */}
-          {collabOn && presenceAvatars.length ? (
-            <span className="pg-collab-avatars" title={`${presenceAvatars.length} other${presenceAvatars.length === 1 ? '' : 's'} editing this page`}>
+          {presenceOn && presenceAvatars.length ? (
+            <span className="pg-collab-avatars"
+                  title={presenceAvatars.map((u) => `${u.isMe ? 'You' : ((u.user && u.user.name) || 'Someone')}${u.writing ? ' — writing' : u.can_write === false ? ' — viewing' : ''}`).join('\n')}>
               {presenceAvatars.slice(0, 5).map((u) => (
-                <span key={u.conn} className="pg-collab-av" style={{ boxShadow: `0 0 0 2px ${u.color || 'var(--accent)'}` }} title={(u.user && u.user.name) || 'Someone'}>
+                /* WRITING vs VIEWING, told apart properly. Every peer used to get the same hard 2px
+                   ring in a random palette colour — including a red that read as an error badge — so
+                   the ring said only "a person", which the avatar already said. Now the ring is a
+                   soft tint of the person's own colour, and only someone ACTIVELY WRITING gets the
+                   full-strength ring plus a quiet pulse. Nothing moves on a page where nobody is
+                   typing. */
+                <span key={u.conn}
+                      className={`pg-collab-av${u.writing ? ' pg-collab-av--writing' : ''}${u.isMe ? ' pg-collab-av--me' : ''}`}
+                      style={{ '--pgu': u.color || 'var(--accent)' }}
+                      title={`${u.isMe ? 'You' : ((u.user && u.user.name) || 'Someone')}${u.writing ? ' — writing now' : u.can_write === false ? ' — viewing' : ' — here'}`}>
                   <Avatar id={u.user && u.user.avatar} seed={(u.user && (u.user.email || u.user.name)) || u.conn} size={22} />
                 </span>
               ))}
@@ -2863,68 +2919,64 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
             </span>
           ) : null}
           {/* all page actions folded into a ⋯ menu */}
-          <div style={{ position: 'relative' }} ref={moreRef}>
-            <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                // right-align the menu under the button: <Floating> clamps `x` as the LEFT edge,
-                // so hand it the point that puts the (min 220px) panel's right edge on the button.
-                setMoreMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 220 }));
-              }}>
-              {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
-                  ellipsis changed the button's intrinsic size and made the toolbar jump */}
-              <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
-            </IconButton>
-            {moreMenu ? (
-              <Floating anchor={moreMenu} className="menu pg-more-menu" role="menu" zIndex={330} gap={4}
-                onDismiss={() => setMoreMenu(null)} style={{ minWidth: 220 }}>
-                <div className="menu__group">AI</div>
-                <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
-                <div className="menu__sep" />
-                {/* the two side panels are mutually exclusive — they dock in the SAME slot, and the
-                    history diff replaces the document body the comments rail aligns itself to */}
-                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowHistory(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
-                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowComments(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
-                <div className="menu__sep" />
-                <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                {/* SHARE — one control, three levels (replaces the old Public + Live-collaboration toggles). */}
-                <div className="menu__sep" />
-                <div className="menu__group">Share</div>
-                {shareLevel === 'restricted' ? (
-                  <div className="menu__item" aria-disabled style={{ opacity: 0.6, pointerEvents: 'none' }}><span>👥</span><span className="menu__item-t">Shared with attendees</span></div>
-                ) : (
-                  [
-                    { key: 'private', icon: '🔒', label: 'Private — only you' },
-                    { key: 'view', icon: '🌐', label: 'Workspace can view' },
-                    { key: 'edit', icon: '👥', label: COLLAB_AVAILABLE ? 'Workspace can edit · live collaboration' : 'Workspace can edit' },
-                  ].map((o) => (
-                    <div key={o.key} className="menu__item" role="button" aria-disabled={!canManage}
-                      style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                      title={!canManage ? 'Only the page’s creator can change sharing.' : undefined}
-                      onClick={() => { if (!canManage) return; setMoreMenu(null); setShareLevel(o.key); }}>
-                      <span>{o.icon}</span><span className="menu__item-t">{o.label}</span>
-                      {shareLevel === o.key ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}
-                    </div>
-                  ))
-                )}
-                <div className="menu__sep" />
-                <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                  onClick={() => { if (importing || locked) return; setMoreMenu(null); importRef.current && importRef.current.click(); }}>
-                  <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
-                </div>
-                {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
-                <div className="menu__sep" />
-                <div className="menu__group">Copy &amp; export</div>
-                {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
-                    pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
-                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
-                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon, cover, pageId: pid }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
-                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon, cover, pageId: pid }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
-              </Floating>
-            ) : null}
-          </div>
+          {/* THE APP'S ONE MENU PRIMITIVE. This was a hand-built <Floating> popover: it right-aligned
+              itself by guessing its own width (`r.right - 220`), did not flip when the page is
+              scrolled near the bottom, ignored the shell's ambient zoom, and could sit open at the
+              same time as another menu. The primitive handles all four, and gets a search box for
+              free once the list is this long. */}
+          <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions"
+            onClick={(e) => {
+              const aiOff = !!(locked || pageAiBusy);
+              const items = [
+                { label: 'Summarize page', emoji: '\ud83d\udcdd', disabled: aiOff, onClick: () => runPageAi('summarize') },
+                { label: 'Extract action items', emoji: '\u2705', disabled: aiOff, onClick: () => runPageAi('actions') },
+                { sep: true },
+                // the two side panels are mutually exclusive — they dock in the SAME slot, and the
+                // history diff replaces the document body the comments rail aligns itself to
+                { label: `Comments${commentCount > 0 ? ` \u00b7 ${commentCount}` : ''}`, emoji: '\ud83d\udcac',
+                  onClick: () => { setCommentAnchor(null); setShowHistory(false); setShowComments((v) => !v); } },
+                { label: 'Version history', emoji: '\ud83d\udd58', onClick: () => { setShowComments(false); setShowHistory(true); } },
+                { sep: true },
+                { label: verified ? 'Verified' : 'Mark verified', emoji: '\u2714', selected: verified,
+                  disabled: !canManage, onClick: toggleVerified },
+                { label: lockField ? 'Locked (read-only)' : 'Lock page', emoji: lockField ? '\ud83d\udd12' : '\ud83d\udd13',
+                  selected: !!lockField, disabled: !canManage, onClick: toggleLocked },
+                { sep: true },
+              ];
+              // SHARE — one control, three levels. A restricted page's audience is set by whatever
+              // shared it (a meeting), so it is stated rather than offered.
+              if (shareLevel === 'restricted') {
+                items.push({ label: 'Shared with attendees', emoji: '\ud83d\udc65', disabled: true });
+              } else {
+                for (const o of [
+                  { key: 'private', emoji: '\ud83d\udd12', label: 'Private \u2014 only you' },
+                  { key: 'view', emoji: '\ud83c\udf10', label: 'Workspace can view' },
+                  { key: 'edit', emoji: '\ud83d\udc65', label: COLLAB_AVAILABLE ? 'Workspace can edit \u00b7 live collaboration' : 'Workspace can edit' },
+                ]) {
+                  items.push({
+                    label: o.label, emoji: o.emoji, selected: shareLevel === o.key, disabled: !canManage,
+                    hint: !canManage ? 'Only the page\u2019s creator can change sharing.' : undefined,
+                    onClick: () => setShareLevel(o.key),
+                  });
+                }
+              }
+              items.push({ sep: true });
+              items.push({ label: importing ? 'Importing\u2026' : 'Import document', emoji: '\u2b06',
+                           disabled: importing || locked,
+                           onClick: () => importRef.current && importRef.current.click() });
+              items.push({ sep: true });
+              // EXPORT — client-side, so it works on a view-only or locked page too.
+              items.push({ label: 'Copy page', emoji: '\u29c9', sub: '\u2318A \u2318C', onClick: copyWholePage });
+              items.push({ label: 'HTML (.html)', emoji: '\ud83c\udf10',
+                           onClick: async () => { await exportPageHtml(blocks, { title, icon, cover, pageId: pid }); toast('Exported as HTML', { type: 'success' }); } });
+              items.push({ label: 'PDF (print)', emoji: '\ud83d\udcc4',
+                           onClick: () => exportPagePdf(blocks, { title, icon, cover, pageId: pid }) });
+              openDropdown(e.currentTarget, items, { placeholder: 'Search actions' });
+            }}>
+            {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
+                ellipsis changed the button's intrinsic size and made the toolbar jump */}
+            <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
+          </IconButton>
           <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
         </div>
         {coverEdit && (

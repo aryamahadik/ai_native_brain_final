@@ -16,10 +16,15 @@
 */
 
 import { useEffect, useState } from 'react';
-import { Button, Checkbox, Icon, Input, Modal, Spinner } from '@/components/atmos-ui';
+import { Button, Checkbox, Icon, Input, Spinner } from '@/components/atmos-ui';
 import { listDashboardsFor } from './biExtra';
 
-export default function BiSaveModal({ open, onClose, editingId, title, onTitle, placeholder, onSubmit }) {
+export default function BiSaveModal({ open, onClose, editingId, title, onTitle, placeholder, onSubmit, originDash }) {
+  /* UPDATE THIS CHART, or SAVE A NEW ONE. Only a chart that is already saved can be updated, so a
+     fresh chart never sees the choice. It resets whenever the panel opens: carrying a previous
+     answer forward is how someone silently overwrites a chart they meant to fork. */
+  const [mode, setMode] = useState('update');
+  useEffect(() => { if (open) setMode('update'); }, [open, editingId]);
   const [list, setList] = useState(null);
   const [picked, setPicked] = useState(() => new Set());
   const [newTitle, setNewTitle] = useState('');
@@ -61,7 +66,8 @@ export default function BiSaveModal({ open, onClose, editingId, title, onTitle, 
     try {
       // a dashboard that ALREADY holds the chart is left in the list: the endpoint is append-only and
       // idempotent, so re-sending it keeps the tile exactly where the user placed it
-      await onSubmit({ dashboardIds: [...picked], newTitles });
+      // `asNew` tells the caller to create a fresh chart instead of overwriting the loaded one.
+      await onSubmit({ dashboardIds: [...picked], newTitles, asNew: !!editingId && mode === 'new' });
       onClose();
     } catch (e) {
       setErr(String(e.message || e));
@@ -71,19 +77,31 @@ export default function BiSaveModal({ open, onClose, editingId, title, onTitle, 
   const n = picked.size + newTitles.length;
 
   return (
-    <Modal open onClose={onClose} eyebrow="BI" title={editingId ? 'Update chart' : 'Save chart'}
-      footer={(
-        <>
-          <span className="faint bi-save__count">
-            {n ? `${n} dashboard${n === 1 ? '' : 's'} selected` : 'Saved to the chart library only'}
-          </span>
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button size="sm" onClick={submit} disabled={busy}>
-            {busy ? <Spinner /> : <Icon name="check" size={14} />} {editingId ? 'Update' : 'Save'}
-          </Button>
-        </>
-      )}>
+    /* Anchored under the Save control rather than centred over the page: this is a small decision
+       about the thing the user is already looking at, and a modal takes the whole screen away from
+       the chart they are deciding about. */
+    <>
+      <div className="bi-save__scrim" onMouseDown={onClose} />
+      <div className="bi-save__pop" role="dialog" aria-label={editingId ? 'Update chart' : 'Save chart'}
+           onMouseDown={(e) => e.stopPropagation()}>
       <div className="bi-save">
+        {editingId ? (
+          <div className="bi-save__modes">
+            <button type="button" className={`bi-save__mode${mode === 'update' ? ' is-on' : ''}`}
+                    onClick={() => setMode('update')}>
+              <Icon name="check" size={13} />
+              <span>
+                <b>Update this chart</b>
+                <em>{originDash ? `Updates it on ${originDash.title}` : 'Updates it everywhere it appears'}</em>
+              </span>
+            </button>
+            <button type="button" className={`bi-save__mode${mode === 'new' ? ' is-on' : ''}`}
+                    onClick={() => setMode('new')}>
+              <Icon name="plus" size={13} />
+              <span><b>Save as a new chart</b><em>Leaves the original untouched</em></span>
+            </button>
+          </div>
+        ) : null}
         <label className="bi-save__lbl" htmlFor="bi-save-title">Chart name</label>
         <Input id="bi-save-title" value={title} placeholder={placeholder}
           onChange={(e) => onTitle(e.target.value)} />
@@ -131,7 +149,18 @@ export default function BiSaveModal({ open, onClose, editingId, title, onTitle, 
         </div>
 
         {err ? <div className="bi-save__err"><Icon name="alertTriangle" size={13} /> {err}</div> : null}
+        <div className="bi-save__foot">
+          <span className="faint bi-save__count">
+            {n ? `${n} dashboard${n === 1 ? '' : 's'} selected` : 'Saved to the chart library only'}
+          </span>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button size="sm" onClick={submit} disabled={busy}>
+            {busy ? <Spinner /> : <Icon name="check" size={14} />}
+            {editingId && mode === 'update' ? 'Update' : 'Save'}
+          </Button>
+        </div>
       </div>
-    </Modal>
+      </div>
+    </>
   );
 }
