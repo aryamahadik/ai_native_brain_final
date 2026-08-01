@@ -9872,8 +9872,28 @@ def _generate_default_solutions(result, problem_statement, name):
     root = (result.get("root_cause") or (result.get("snapshot") or {}).get("root_cause") or "").strip()
     query = (result.get("query") or name or "").strip()
     problem = (ps.get("what") or root or query or "").strip()
-    if not (problem or root or query):
+    _hyps_in = result.get("hypotheses") if isinstance(result.get("hypotheses"), list) else []
+
+    # A TITLE IS NOT EVIDENCE — the root guard, and the reason a blank initiative was inventing fixes.
+    # This used to be `if not (problem or root or query)`, and `problem` falls back to `query`, which
+    # falls back to the NAME THE USER TYPED. So an initiative called "whooop" with no investigation
+    # and no hypotheses sailed through, and the model was asked for "3 to 5 solutions, STRONGEST
+    # first" with nothing to reason from — producing confident, plausible, entirely invented work.
+    #
+    # AND A STORED `root_cause` DOES NOT PROVE THERE WAS ONE. The manual modal posts
+    # `{query: name, root_cause: name}`, so for a blank initiative the root cause IS the title — a
+    # bare truthiness test lets exactly the broken case back through. A real finding says something
+    # the title does not, so it must DIFFER from the title and the query to count.
+    #
+    # Solutions are derived from a FINDING: a genuine root cause, or at least one hypothesis. With
+    # neither there is nothing to solve yet, and an empty Decide tab is the truthful answer — it
+    # fills in when real evidence arrives.
+    _self = {query.strip().lower(), (name or "").strip().lower(),
+             ((result.get("snapshot") or {}).get("query") or "").strip().lower()}
+    _real_root = bool(root) and root.strip().lower() not in _self
+    if not (_real_root or _hyps_in):
         return []
+
     # Normalize the hypotheses to the SAME id space _recover_hypotheses returns later (create-time
     # hypotheses_src is _normalize_raw_hyps(result.hypotheses); the lazy-backfill passes an already-normalized
     # list — re-normalizing is id-stable). Enumerating ids here lets each solution carry a GROUNDED from_hyp_id
@@ -10538,10 +10558,32 @@ def initiative_solutions_ep(iid: str):
         return _err(e)
     if not it:
         return {"ok": False, "error": "not found"}
-    # LAZY BACKFILL: an initiative created BEFORE Decide existed has no solutions_src — generate the default
-    # solutions once (from the stored investigation: root cause + hypotheses), then cache. New initiatives
-    # already have them from create, so this fires at most once per old initiative.
-    if not (it.get("solutions_src") or []):
+    # LAZY BACKFILL — for a LEGACY row only, and only when there is something to derive FROM.
+    #
+    # This exists for an initiative created before Decide did: it has a real investigation behind it
+    # but no `solutions_src`, so the defaults are generated once and cached. The emptiness test alone
+    # was never enough to identify such a row, because a BLANK initiative is also permanently empty —
+    # by design, since a manual create deliberately writes no solutions. So every open of a blank
+    # initiative ran the generator against a `result_like` whose only real content was the title the
+    # user typed, and Decide filled with invented work items for a problem nobody had stated.
+    #
+    # The gate is EVIDENCE, not emptiness: a stored root cause, or at least one hypothesis. Both come
+    # only from an investigation or from documents that were actually read. A blank initiative has
+    # neither and stays empty until real evidence arrives — which is exactly when solutions should
+    # appear, and they do: post-creation proposals are classified and surfaced for review below.
+    # ...and a stored root cause is NOT automatically evidence. A manual create posts
+    # `{query: name, root_cause: name}`, so `_derive` stamps THE TYPED TITLE into
+    # `snapshot.root_cause` — testing that field alone would have waved the blank case straight
+    # through again. A real finding says something the title does not, so the root cause has to
+    # DIFFER from the initiative's own name and query to count.
+    _snap = it.get("snapshot") or {}
+    _root = (_snap.get("root_cause") or "").strip()
+    _self = {(it.get("name") or "").strip().lower(),
+             (_snap.get("query") or "").strip().lower(),
+             ((it.get("source") or {}).get("query") or "").strip().lower()}
+    _real_root = bool(_root) and _root.lower() not in _self
+    _has_hyps = bool(it.get("hypotheses_src") if isinstance(it.get("hypotheses_src"), list) else [])
+    if not (it.get("solutions_src") or []) and (_real_root or _has_hyps):
         try:
             result_like = {"query": (it.get("source") or {}).get("query") or it.get("name") or "",
                            "root_cause": (it.get("snapshot") or {}).get("root_cause") or "",
