@@ -5332,3 +5332,99 @@ re-examined against its live UI (filters/sorting/option colours may still diverg
 deliberately stays an inert card (§0bq security boundary — do not inline it into the export, which
 `exportPagePdf` writes into a same-origin unsandboxed iframe); Markdown still cannot express columns
 and emits them in reading order.
+
+## 0bu. CHAT ATTACHMENTS — PDF/Excel were dead in the deployed environment, not in the code (2026-07-31)
+
+User: *"ocr in ai chat cannot read pdf or excel … I need ALL document types that GPT and Claude
+support, end to end."* Screenshot: attaching `cv_arya.pdf` → *"the OCR engine isn't available on this
+server"*, then the model confidently explaining *"based on the name it's a CV/resume for someone
+named Arya."* Verify: **`python3 -m tools.verify_chat_extraction`** (57 checks; **re-execs into the
+server's venv** — see below).
+
+**THE CODE WAS ALWAYS CORRECT. THE ENVIRONMENT WAS EMPTY, AND NOTHING ANYWHERE SAID SO.**
+`requirements.txt` is the only definition of the deployable env (`deploy/setup.sh` →
+`venv/bin/python -m pip install -r requirements.txt`; `deploy.sh` reinstalls when it changes) and it
+contained **NONE** of markitdown / pdfminer / openpyxl / python-pptx / mammoth / pypdf — `git log -S`
+proves none has EVER been in it. `.venv` was equally bare. The stack existed ONLY in the developer's
+ad-hoc system python3.12, which is exactly where every measurement had been taken — including §0bp's
+"21/21 readable", an uncommitted scratchpad script. MEASURED over a 35-file corpus, same extractor:
+**system python 32/35 · `.venv` 26/35** — Excel, Word, PowerPoint and EPUB all "Kreuzberg not
+installed". Nothing provisioned the OCR venv either (zero references to `~/.ppocr-venv` in any
+script/service/example), so production had no OCR at all — the screenshot's exact sentence.
+
+**FOUR DEFECTS THAT MADE AN EMPTY SERVER LOOK LIKE A BAD FILE** (each fixed, each pinned by a gate):
+1. **A PDF's own source was returned as the document, `ok:true`, `engine="text"`** — the one label the
+   prompt defines as *"read byte-for-byte, quote exactly"*. PDF source is largely ASCII, so it passed
+   every guard in `_as_plain_text`; measured 724 chars of `%PDF-1.4 /Type /Catalog …` (79,006 on a real
+   report) handed over as contents. §0bp fixed this class for `.numbers` in the ROUTING branch and
+   never guarded the universal step-2 last resort. Now `_BINARY_CONTAINER_EXTS` blocks it; `.csv`/
+   `.json`/`.html` still fall back, because for them the raw bytes ARE the document.
+2. **Error precedence made the optional engine the narrator.** Every ladder kept the LAST error
+   (`err = perr or kerr`), and the engines that run last are the optional ones, so *"…not installed"*
+   overwrote whatever actually looked at the file. `_best_error` prefers a substantive reason; a
+   corrupt `.xls` now says `XlsConverter threw CompDocError`, not "Kreuzberg not installed".
+3. **The failure envelope ORDERED the hallucination.** `backend-attachment-adapter.ts:174` ended
+   *"Describe what you can from the filename and type"* — the model did as told. A filename is not
+   evidence about contents; it now says so and forbids the guess.
+4. **`_blocking_engines`** separates *operator fault* (name the missing package + the remedy) from
+   *unreadable file* — and never blames a package when a built-in reader covers the format or the
+   format is genuinely closed (`.numbers`).
+
+**THE FLOOR: BUILT-IN, DEPENDENCY-FREE READERS.** docx/pptx/xlsx are ZIP+XML like ODF, and SQLite is
+self-describing, so `_extract_ooxml` + `_extract_sqlite` parse them with the standard library alone.
+The formats a PM attaches most had no floor under them; now a failed pip install degrades to plainer
+text instead of an unreadable spreadsheet. (Excel needs `sharedStrings.xml` resolved or a sheet reads
+as a grid of integers — worse than failing, because it looks like data.) `pypdf` (BSD-3) is the same
+floor under PDF, so a digital PDF is never OCR'd merely because a nicer engine is absent.
+
+**LICENSING — the stack is deliberately all-permissive, and two capable libraries are excluded.**
+`kreuzberg` is **Elastic-2.0** (restricts offering the software as a hosted service) and `PyMuPDF` is
+**AGPL-or-commercial**; this is a hosted multi-tenant product. Both are still USED when present —
+they are just not dependencies. The gate proves the corpus passes **without kreuzberg installed**.
+
+**TWO MORE, MEASURED:** `_pdf_pages` counted `/Type /Pages` as a page (`"/Type /Pages"` CONTAINS
+`"/Type /Page"`), so every PDF read one page too many, inflating the "looks scanned" threshold — a
+short digital PDF took **31s of needless OCR**; now 0.58s. And PaddleOCR reads images through OpenCV,
+which has **no GIF decoder**, so a GIF full of legible text returned nothing and was reported as *"no
+text was found in this image"* — a lie about the picture, not the decoder. `_normalize_image_for_ocr`
+re-encodes through Pillow first (lossless from decoded pixels, so working formats are unchanged).
+
+**RESULT (same extractor, same corpus):** `.venv` **26/35 → 34/35**; a FRESH production-equivalent
+venv **28/35 with no OCR at all** — i.e. **every document format works on a bare box**, and only
+images/scanned PDFs need the optional 1.3 GB OCR engine, which `deploy/setup.sh` now provisions
+non-fatally (`SKIP_OCR=1` to decline; images are still described by `chat_vision`). The one remaining
+corpus miss is OCR reading `ZQXJ` as `ZOXJ` on a synthetic 1-pixel font — recognition noise, not a
+routing bug, which is why the gate compares OCR output on alphanumeric tokens.
+
+**⚠️ WHY NO GATE CAUGHT ANY OF IT, and the rule that follows.** `python3 -m tools.verify_*` resolves
+to whatever `python3` is on PATH — the developer's fully-provisioned system python — while the server
+runs `venv/bin/python`. **A MEASUREMENT BELONGS TO AN INTERPRETER.** `verify_chat_extraction` re-execs
+into the server venv and PRINTS which one it used. ⚠️ **Do NOT compare interpreters with `realpath`**:
+a venv's `bin/python` is a symlink to the base interpreter, so realpath makes them identical, the
+re-exec silently never fires, and the gate passes 57/57 while testing the wrong environment (it did
+exactly that on the first run). Compare `sys.prefix`. The other reason the old gates were blind is
+that they assert SOURCE STRINGS, which is environment-independent by construction — the source said
+"kreuzberg" the whole time. Every check here is positive and end-to-end: real bytes in, `ok is True`
+AND a unique marker present. Mutation-tested: pointed at a bare venv it FAILS.
+**And `python3 -m py_compile` proves syntax, NOT that a name is in scope** — I shipped a
+`_LEGACY_OFFICE` reference with no definition; it compiled and NameError'd at runtime on the failure
+path (§0aw's lesson, again). Lint for F821.
+
+**ALSO FIXED:** the investigation lane silently DROPPED an unreadable attachment (`_attached_docs`),
+so the investigator was never told a document had been attached — it now appears with
+`status="unreadable"` and an explicit do-not-guess instruction; and an extraction failure rendered as
+a completely healthy chip (`_record` hardcodes `ok:True`, which is correct — the UPLOAD succeeded), so
+`extract_ok`/`note_kind`/`engines_missing` now ride along and the adapter surfaces it immediately
+instead of leaving the model's next answer as the only channel. Legacy `.doc`/`.ppt` (pre-2007 OLE,
+which MarkItDown genuinely cannot read) now say "Save As DOCX/PPTX" instead of a parser exception.
+`.zip` was stale in `_CLOSED_FORMATS` — MarkItDown reads archives fine. Boot now logs
+`[attachments] engines: {...}` so an empty environment is legible before a user finds it.
+
+**BLAST RADIUS (why this was never chat-only):** `chat_files.extract_text` is the shared extractor for
+`/api/chat/attachment`, `/api/chat/extract`, `/api/pages/{pid}/upload`, initiative file ingest, and
+`webtool/search.py`'s PDF reader — the one §0br built specifically to reach primary sources.
+**NOT DONE, deliberately:** `PyMuPDF` (AGPL) is still imported by `storage/extract.py` and
+`storage/api_routes.py` for search text and PDF thumbnails and is still absent from production — that
+surface is broken independently and needs a licence decision (pypdfium2, already pulled in by
+markitdown, is the permissive replacement). Knobs: `CHAT_SQLITE_MAX_TABLES/_ROWS`, `SKIP_OCR`,
+`ATMOS_VERIFY_VENV`.

@@ -1,46 +1,68 @@
 r"""File-attachment text extraction for the AI chat.
 
-Two-engine, never-break pipeline:
+⚠️ THE LESSON THIS MODULE WAS BUILT ON. For the whole life of the feature, PDFs and spreadsheets
+were unreadable in production, and the code in this file was never the reason: `requirements.txt`
+listed NONE of the engines, so the deployed environment had no document extraction at all, while
+every measurement was taken in a developer's system python where the packages had been installed by
+hand. The failure then dressed itself up as the user's fault — a missing package was reported as
+"the OCR engine is not installed on this server", the model was handed that sentence and told to
+"describe what you can from the filename", and a user who attached `cv_arya.pdf` was told it was
+"a CV/resume for someone named Arya". Three rules came out of that, and the design below is mostly
+their consequence:
 
-  • **PP-OCRv6 medium** (PaddleOCR) — the OCR engine for the files that need real text recognition:
-    IMAGES and SCANNED PDFs. `medium` is the middle of PaddleOCR v6's tiny/small/medium tiers and is
-    paddleocr 3.7's own default; it reads a code screenshot byte-perfectly where the previous v5-mobile
-    pin mangled quote characters and dropped spaces (measurements in `ppocr_extract.py`'s docstring).
-    Multilingual (100+ languages). It runs in its OWN isolated venv via the `ppocr_extract.py`
-    SUBPROCESS, so (a) PaddlePaddle can never clash with the brain's torch/transformers and (b) its
-    model memory is released after each call (safe on a 16 GB machine).
+  1. AN ENGINE THAT CAN GO MISSING MUST NOT BE THE ONLY WAY TO READ A FORMAT (hence the built-in
+     readers — see the FLOOR below).
+  2. AN EMPTY SERVER MUST BLAME ITSELF, NOT THE FILE (`engine_status`, `_blocking_engines`,
+     `_best_error`).
+  3. A MEASUREMENT BELONGS TO AN INTERPRETER. `tools/verify_chat_extraction.py` re-execs into the
+     server's venv before it asserts anything.
 
-  • **Kreuzberg (+ Tesseract)** — native, fast extraction for the document formats: CSV, XLSX/XLS, DOCX/
-    DOC, PPTX/PPT, HTML, EPUB, TXT/MD and code. Tesseract is Kreuzberg's built-in OCR backend for any
-    images embedded in those documents. Kreuzberg is also the universal recovery path if PP-OCR is
-    unavailable or fails. Plain UTF-8 decoding is the last resort.
+THE LADDER, best renderer first, and every layer optional except the last:
 
-  • **Two built-in readers** for formats neither engine handles, both dependency-free:
-    OPENDOCUMENT (.odt/.ods/.odp) — MarkItDown answers `UnsupportedFormatException` for .ods/.odp
-    and Kreuzberg covers only .odt, so a LibreOffice spreadsheet or deck failed outright; an ODF
-    file is a ZIP holding `content.xml`, so it is read directly. RTF — nothing parsed it, so it fell
-    to the raw-bytes fallback and the model was handed `{\rtf1\ansi\deff0 …}` as the document's
-    contents, reported as a SUCCESS.
+  • **MarkItDown** (MIT) — PRIMARY for Office/HTML/EPUB/CSV/JSON/ZIP/EML. It emits MARKDOWN, so a
+    spreadsheet keeps its table shape and a document keeps its headings, which is far better model
+    context than flattened text. Shipped WITH its Office extras — bare `markitdown` cannot read
+    docx/xlsx/pptx/pdf at all, so the extras are the dependency, not a nicety.
 
-Routing (every branch degrades, never dead-ends):
-  SOURCE CODE / config / logs → exact UTF-8 bytes, no engine at all (see `_CODE_EXTS`).
-  IMAGE                       → PP-OCR → Kreuzberg → plain.
-  PDF                         → Kreuzberg native text → MarkItDown → PP-OCR (scanned/thin).
-  OPENDOCUMENT               → built-in ODF reader → MarkItDown → Kreuzberg → plain.
-  RTF                         → built-in RTF reader → MarkItDown → Kreuzberg → plain.
-  OFFICE / html / epub / csv… → MarkItDown (clean markdown) → Kreuzberg → plain.
-  ANYTHING ELSE               → MarkItDown → Kreuzberg → plain UTF-8.
-Both engines are local + free (no cloud, P2-private).
+  • **Kreuzberg** — used when present, NEVER shipped: it is Elastic-2.0, which restricts offering
+    the software as part of a hosted service, and this is a hosted multi-tenant product. Nothing
+    depends on it; `verify_chat_extraction` proves the corpus passes without it.
 
-THE LAST RESORT IS GUARDED. `_as_plain_text` used to accept anything that survived
-`decode(errors="ignore")` — which DELETES undecodable bytes, so a compressed archive came back as
-the scraps of ASCII in its header and a `.numbers` file reached the model as
-`PKgarbagenotreallyanumbersfile`, reported ok:true. A file we cannot read must SAY SO (see
-`_human_error`, which names the format instead of relaying a parser exception): a wrong answer
+  • **THE FLOOR — built-in, dependency-free readers.** Word, PowerPoint, Excel, OpenDocument and
+    RTF are all ZIP+XML or plain grammar, and SQLite is self-describing, so they are parsed here
+    with nothing but the standard library. This is what makes "a pip install went wrong" degrade
+    into "slightly plainer text" instead of "your spreadsheet is unreadable".
+
+  • **pypdf** (BSD-3) — the permissive floor under PDF, so a digital PDF is never sent to OCR just
+    because a nicer engine is absent. OCR of a text PDF is the worst outcome available: ~30s of
+    compute that replaces exact, selectable text with a recognition guess.
+
+  • **PP-OCRv6 medium** (PaddleOCR, Apache-2.0) — for the files that genuinely need recognition:
+    IMAGES and SCANNED PDFs. Runs in its OWN venv via the `ppocr_extract.py` SUBPROCESS, so
+    PaddlePaddle can never clash with the brain's torch and its model memory is freed on exit.
+    ~1.3 GB installed, so `deploy/setup.sh` provisions it non-fatally: without it images and scans
+    report the absence honestly (and an attached image is still described by `chat_vision`).
+
+Routing — every branch degrades, none dead-ends:
+  SOURCE CODE / config / logs → exact UTF-8 bytes, no engine at all (`_CODE_EXTS`). Lossless, and an
+                                extractor could only damage it: in code, indentation is semantic.
+  IMAGE                       → normalise via Pillow → PP-OCR → Kreuzberg (only if OCR never looked)
+  PDF                         → Kreuzberg → MarkItDown → pypdf → PP-OCR (only if scanned/thin)
+  OOXML (docx/xlsx/pptx)      → MarkItDown → Kreuzberg → BUILT-IN OOXML reader
+  OPENDOCUMENT / RTF / SQLite → BUILT-IN reader first → MarkItDown → Kreuzberg
+  OFFICE / html / epub / csv… → MarkItDown → Kreuzberg
+  ANYTHING ELSE               → Kreuzberg → MarkItDown → plain UTF-8
+
+THE LAST RESORT IS GUARDED, TWICE OVER. `_as_plain_text` accepts only what is really text — a lossy
+decode that kept almost nothing is an archive, not a text file with a few bad bytes. And it is not
+offered at all for a BINARY CONTAINER (`_BINARY_CONTAINER_EXTS`): a PDF's own source is largely
+ASCII, so it passed every content guard and was returned as ok:true with `engine="text"` — the one
+label the system prompt defines as "read byte-for-byte, quote it exactly". Measured: 724 characters
+of `%PDF-1.4 /Type /Catalog …` handed to the model as the document's contents. A wrong answer
 presented as the document is worse than an honest failure.
 
-NEVER raises to the caller — always returns {ok, name, text|error, …}. The chat must not break because a
-file couldn't be parsed.
+NEVER raises to the caller — always returns {ok, name, text|error, …}. The chat must not break
+because a file couldn't be parsed.
 """
 import os
 import re
@@ -717,6 +739,19 @@ _DOC_EXTS = _MARKITDOWN_EXTS | _IMAGE_EXTS | {
 }
 
 
+# Document extensions whose RAW BYTES are the document — a .csv or .json IS its text, so the
+# last-resort plain decode is the correct answer for them, not a leak.
+_TEXTISH_DOC_EXTS = {".html", ".htm", ".csv", ".tsv", ".json", ".xml", ".md", ".markdown"}
+
+# Containers whose raw bytes must NEVER be handed to the model as "the contents". Everything a
+# parser owns: PDFs, Office/OpenDocument archives, images, media, archives, databases — and RTF,
+# whose raw form (`{\rtf1\ansi\deff0 …}`) reaching the model as a document is a bug this module
+# already fixed once. See the guard in `extract_text` step 2 for what this prevents.
+_BINARY_CONTAINER_EXTS = (
+    _DOC_EXTS | _ODF_EXTS | _OOXML_EXTS | _SQLITE_EXTS | {".rtf"}
+) - _TEXTISH_DOC_EXTS
+
+
 def _is_code_like(name, ext):
     """A file we should read as EXACT UTF-8 rather than hand to a document engine — by extension, or
     by a conventionally-extensionless basename (Dockerfile, Makefile, .env, LICENSE…).
@@ -782,11 +817,41 @@ PDF_SCAN_BYTES_PER_CHAR = int(os.environ.get("CHAT_PDF_SCAN_BYTES_PER_CHAR", "30
 # part; the rest are containers, not documents.
 _CLOSED_FORMATS = {
     ".numbers": "Apple Numbers", ".pages": "Apple Pages", ".key": "Apple Keynote",
-    ".zip": "a ZIP archive", ".rar": "a RAR archive", ".7z": "a 7-Zip archive",
+    # `.zip` was here and should NOT have been: MarkItDown reads an archive's members and returns
+    # their text (MEASURED: 141 chars, marker intact). Listing it as closed meant a ZIP that failed
+    # only because an engine was missing was reported as a format we can never read — sending the
+    # operator to the wrong problem, which is the whole failure mode this module just spent a
+    # release fixing. It also read badly: "a ZIP archive files store their content in…".
+    ".rar": "a RAR archive", ".7z": "a 7-Zip archive",
     ".tar": "a TAR archive", ".gz": "a gzip archive", ".tgz": "a gzip archive",
     ".dmg": "a disk image", ".exe": "an executable", ".bin": "a binary file",
     ".mp4": "a video", ".mov": "a video", ".mp3": "an audio file", ".wav": "an audio file",
 }
+
+
+def _best_error(*errs):
+    """Pick the most INFORMATIVE reason from a ladder of attempts.
+
+    THE WHOLE BUG REPORT IS THIS FUNCTION'S ABSENCE. Every ladder in `extract_text` used to keep the
+    LAST error (`err = _e or err`, `err = perr or kerr`), so whichever engine happened to run last
+    wrote the explanation — and the engines that run last are the optional ones, whose failure
+    message is "… not installed on this server". A real, specific parse failure was therefore
+    routinely overwritten by a note about a package: a corrupt spreadsheet reported "Kreuzberg not
+    installed", and the user's PDF reported "the OCR engine is not installed" while Kreuzberg's
+    actual reason was discarded.
+
+    A missing engine is still worth saying when it is ALL we have — it just must never outrank an
+    engine that actually looked at the file and had something specific to say.
+    """
+    real = [e for e in errs if e and "not installed" not in str(e).lower()]
+    return real[0] if real else next((e for e in errs if e), None)
+
+
+# Pre-2007 binary Office (OLE compound files, not ZIP+XML). No shipped engine decodes these:
+# MarkItDown 0.1.6 has no `.doc`/`.ppt` converter at all, despite both appearing in
+# `_MARKITDOWN_EXTS` — which only ever decided ORDER, never capability. `.xls` is deliberately NOT
+# here: markitdown's `xls` extra (pandas + xlrd) does read it, and both are shipped.
+_LEGACY_OFFICE = {".doc", ".dot", ".ppt", ".pps", ".pot"}
 
 
 def _human_error(err, ext):
@@ -798,6 +863,17 @@ def _human_error(err, ext):
     if closed:
         return (f"{closed} files store their content in a format that can't be read as text — "
                 "export it as PDF, XLSX, DOCX or CSV and attach that instead")
+    # LEGACY BINARY OFFICE (pre-2007). These are OLE compound files, not the ZIP+XML that every
+    # modern reader understands, and no shipped engine decodes them: MarkItDown 0.1.6's converter set
+    # has no `.doc`/`.ppt` converter at all (despite both appearing in `_MARKITDOWN_EXTS`, which only
+    # ever decided ORDER). The remedy is one step in Word/PowerPoint, so say that instead of
+    # returning a parser's "unsupported format" — which reads as "we are broken" for a file the user
+    # can fix in five seconds.
+    if ext in _LEGACY_OFFICE:
+        newer = {"doc": "DOCX", "dot": "DOCX", "ppt": "PPTX", "pps": "PPTX", "pot": "PPTX"}.get(
+            (ext or "").lstrip("."), "the modern format")
+        return (f"{(ext or '').lstrip('.').upper()} is the pre-2007 binary Office format, which this "
+                f"server cannot read — open it and 'Save As' {newer} (or PDF), then attach that")
     e = str(err or "")
     if "UnsupportedFormat" in e or "No converter attempted" in e:
         return (f"no text could be read from this {(ext or '').lstrip('.').upper() or 'file'} — "
@@ -890,7 +966,7 @@ def extract_text(filename, data):
             if ytext:
                 text, engine, mime = ytext, "pypdf", "application/pdf"
             else:
-                kerr = kerr or yerr
+                kerr = _best_error(kerr, merr, yerr)
         # A PDF is not all-or-nothing: a deck or report that is mostly SCANNED pages with one text
         # page yields a little native text, which used to end the ladder and silently drop everything
         # the scan contained. When the native yield is implausibly thin for the page count, OCR it too
@@ -906,7 +982,7 @@ def extract_text(filename, data):
             if ptext and len(ptext) > len(text):
                 text, engine, mime = ptext, "ppocr", "text/plain"
             elif not text:
-                err = perr or kerr
+                err = _best_error(kerr, perr)
     else:
         # 1d) structured documents (office/html/epub/csv/…) — 3-layer, MarkItDown for clean markdown
         #     (tables/headings preserved) + Kreuzberg (+ Tesseract) → plain UTF-8.
@@ -947,7 +1023,7 @@ def extract_text(filename, data):
             if _t:
                 text, engine, mime = _t, _eng, (_m or _fallback_mime)
             else:
-                err = _e or err
+                err = _best_error(err, _e)
 
     # 2) universal recovery: anything still empty → Kreuzberg, then plain UTF-8.
     #
@@ -962,7 +1038,18 @@ def extract_text(filename, data):
         ktext, kmime, _ = _extract_kreuzberg(data, suffix)
         if ktext:
             text, engine, mime = ktext, "kreuzberg", (kmime or "text/plain")
-    if not text:
+    if not text and ext not in _BINARY_CONTAINER_EXTS:
+        # ⚠️ NEVER FOR A BINARY CONTAINER. A PDF's own source is largely ASCII, so it decodes cleanly,
+        # carries no control characters and loses nothing to `errors="ignore"` — it sails through
+        # every guard in `_as_plain_text` and was returned as ok:true with `engine="text"`, which is
+        # the one label the system prompt defines as "read byte-for-byte, quote it exactly". MEASURED
+        # on a server with no PDF engine: 724 characters of `%PDF-1.4 /Type /Catalog …` presented to
+        # the model as the document's contents. This is the same defect §0bp fixed for `.numbers`,
+        # but that fix went into the ROUTING branch (`_is_code_like`) and this is the universal
+        # step-2 last resort, which no extension check had ever guarded.
+        # The fallback still runs for everything it was written for: unknown extensions, no extension
+        # at all, and the text-ish document types (.csv/.json/.html/.md) where the raw bytes ARE the
+        # document.
         plain = _as_plain_text(data)
         if plain:
             text, engine, mime = plain, "text", (mime or "text/plain")

@@ -91,6 +91,13 @@ export type ChatArtifact = {
   hasText: boolean;
   /** why there is no text, when there isn't — NOT an error (a photo of a sunset has none) */
   note: string;
+  /** WHOSE problem the missing text is: "ok" | "unreadable" (the file) | "extractor_unavailable"
+   *  (the server). Without this the three cases were indistinguishable, so an attachment the server
+   *  simply could not process rendered as a completely healthy chip and the only thing that ever
+   *  told the user was the model's prose in the following turn. */
+  noteKind: string;
+  /** the operator's remedy, when the server is what is missing */
+  enginesMissing: string[];
 };
 
 /** Mirrors CHAT_ATTACH_MAX_BYTES / UPLOAD_MAX_BYTES on the backend (25 MB). */
@@ -279,7 +286,23 @@ export function createBackendAttachmentAdapter(
           engine: String(res.engine || ""),
           hasText: !!res.has_text,
           note: String(res.note || ""),
+          noteKind: String(res.note_kind || (res.has_text ? "ok" : "unreadable")),
+          enginesMissing: Array.isArray(res.engines_missing) ? (res.engines_missing as string[]) : [],
         };
+        // TELL THE USER NOW, not via the model's next answer. The upload genuinely succeeded (the
+        // bytes are stored and previewable), so this is not an upload error and the chip stays — but
+        // silently attaching a document whose contents nobody could read is how the reported bug felt
+        // from the outside: a normal-looking attachment, then an answer that had clearly never seen it.
+        // Images are EXCLUDED: a photo with no writing in it has no text and that is not a fault.
+        if (!artifact.hasText && artifact.noteKind !== "ok" && artifact.kind !== "image") {
+          opts.onError?.(
+            artifact.noteKind === "extractor_unavailable"
+              ? `${artifact.name} could not be read — the server is missing ${
+                  artifact.enginesMissing.join(", ") || "a document engine"}. It was attached, but the AI cannot see its contents.`
+              : `${artifact.name} was attached, but no text could be read from it — ${artifact.note}`,
+            file,
+          );
+        }
         const parts: Part[] = [{ type: "text", text: modelText(artifact, String(res.text || "")) }];
         // No id means the bytes were not kept (Storage disabled, or the row failed to insert). The
         // TEXT still works — the model reads the file exactly as before — so the attachment stays

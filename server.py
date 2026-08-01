@@ -664,6 +664,23 @@ app = FastAPI(title="Vernais backend")
 
 @app.on_event("startup")
 def _start_meeting_scheduler():
+    # ── SAY WHICH DOCUMENT ENGINES THIS PROCESS HAS. ─────────────────────────────────────────
+    # One line, at boot, because the alternative was what actually happened: the extraction stack
+    # was absent from the deployed environment for the entire life of the feature, NOTHING anywhere
+    # reported it, and the first sign was a user attaching a CV and being told their PDF was the
+    # problem. An empty environment is an operator fault and it should be legible from the log the
+    # operator already reads, not discovered by a customer.
+    try:
+        import chat_files as _cf
+        _eng = _cf.engine_status()
+        _miss = _cf.missing_engines()
+        print(f"[attachments] engines: {_eng}", flush=True)
+        if _miss:
+            print(f"[attachments] ⚠ MISSING: {_miss} — PDFs/Office/images may be unreadable. "
+                  f"Run `pip install -r requirements.txt` (and deploy/setup.sh for OCR).", flush=True)
+    except Exception as _e:                                   # noqa: BLE001 — never block boot
+        print("[attachments] engine probe failed:", _e, flush=True)
+
     # ── WARM THE TORCH MODELS AT BOOT — a CHAT LATENCY fix, not a feature. ───────────────────
     # Nothing used to load EmbeddingGemma (~1GB) or the CrossEncoder until something asked for
     # them, and the first asker is the chat WRITE path: `_spawn_remember_turn` → memory.remember_turn
@@ -4368,9 +4385,23 @@ def initiative_cluster_records_ep(iid: str, idx: int, page: int = 1, size: int =
            "cluster_title": cl.get("title"), "ids_total": cl.get("ids_total") or total,
            "unresolved_on_page": missing}
     if missing:
-        out["stale_snapshot"] = missing >= len(page_ids)     # the whole page is gone, not a few rows
-        out["note"] = (f"{missing} of {len(page_ids)} record(s) on this page no longer exist in the "
-                       f"knowledge graph — this initiative was built against an earlier graph.")
+        # A DOCUMENT PASSAGE IS NOT A LOST RECORD. An initiative built from attached files carries
+        # `doc_*` signal ids, which are excerpts of a file rather than `signal_clean` rows — so they
+        # NEVER resolve here, by design, and the message below ("no longer exist … built against an
+        # earlier graph") would tell the user their evidence had been destroyed. It is intact and
+        # readable on the Files tab. Only ids that could genuinely have been graph records get the
+        # stale-snapshot message.
+        doc_ids = sum(1 for i in page_ids if str(i).startswith("doc_"))
+        if doc_ids >= missing:
+            out["unresolved_on_page"] = 0
+            out["document_rows"] = doc_ids
+            out["note"] = (f"{doc_ids} of these came from an attached document rather than a "
+                           f"connected tool — open the Files tab to read them in place.")
+        else:
+            out["stale_snapshot"] = (missing - doc_ids) >= (len(page_ids) - doc_ids)
+            out["note"] = (f"{missing - doc_ids} of {len(page_ids) - doc_ids} record(s) on this page no "
+                           f"longer exist in the knowledge graph — this initiative was built against "
+                           f"an earlier graph.")
     return out
 
 
@@ -5719,7 +5750,15 @@ def _spawn_initiative_docs_build(iid, title, files, result=None):
                 _d = initiatives.store._derive(result)
                 payload = {
                     "name": name,
-                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                    # BOTH KEYS, DELIBERATELY — the two consumers of this payload disagree on the
+                    # name and each silently defaults to {} when it does not find its own.
+                    # `finish_build` reads `fields["ident"]` (that is what writes signals_list /
+                    # signals_total / source_mix / event_signal_ids and corrects `signals`+`tc.i`);
+                    # `_build_initiative_cards` reads `payload["identify"]`. Passing only one wrote
+                    # an initiative whose Identify tab was EMPTY — 0 signals, no source mix — with
+                    # no error anywhere. Caught by a live database round-trip, not by reading.
+                    "ident": ident, "identify": ident,
+                    "problem_statement": problem_statement, "clusters": clusters,
                     "validate": validate,
                     "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
                     "primary_hyp_id": (result.get("primary") or "").strip(),
@@ -5946,6 +5985,15 @@ def _attached_docs(ids):
         meta = meta if isinstance(meta, dict) else {}
         text = (r.get("search_text") or r.get("preview") or "").strip()
         if not text:
+            # DO NOT DROP IT. A document whose extraction failed used to vanish here, so the
+            # investigator was never told the PM had attached anything — it then answered from the
+            # graph alone, with no idea a document it could not read was meant to be central to the
+            # question. Silence about a missing input is the worst of the three options: it cannot be
+            # noticed, whereas an explicit "unreadable" line is something the answer can account for.
+            out.append({"id": i, "name": r.get("name") or "attachment",
+                        "engine": meta.get("engine") or "", "text": "",
+                        "chars": 0, "truncated": False,
+                        "unreadable": (meta.get("note") or "no text could be extracted")})
             continue
         cap = min(INV_DOC_CHARS, max(0, budget))
         if cap <= 0:
@@ -5977,6 +6025,16 @@ def _attached_docs_block(docs):
              "records: refer to them by filename, never with a [F#]/[E#] citation.]"]
     for d in docs:
         head = f"<document name=\"{d['name']}\""
+        if d.get("unreadable"):
+            # Named, not dropped — and explicitly not evidence. The investigation must be able to say
+            # "you attached X and I could not read it" instead of quietly proceeding without it, and
+            # it must not infer the contents from the filename (the exact failure §0bo's envelope fix
+            # addresses on the chat side).
+            parts.append(
+                f"{head} status=\"unreadable\">\n"
+                f"[This document could NOT be read: {d['unreadable']}. Do not guess what it contains "
+                f"— its filename is not evidence. Say plainly that it could not be read.]\n</document>")
+            continue
         if d.get("engine"):
             head += f" extracted_by=\"{d['engine']}\""
         if d.get("truncated"):

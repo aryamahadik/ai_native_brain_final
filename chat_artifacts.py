@@ -201,6 +201,21 @@ def _record(item_id, name, mime, ext, size, res, kind):
         # Why there is no text, when there isn't. Shown in the panel instead of a blank pane, and it is
         # NOT an error: a photo with no writing in it is a perfectly good attachment.
         "note": "" if text.strip() else ((res or {}).get("error") or "no readable text in this file"),
+        # WHY THE FAILURE IS A SEPARATE FLAG AND `ok` STAYS TRUE. `ok` means the UPLOAD succeeded, and
+        # the adapter branches on it to decide whether it has an artifact at all — flipping it would
+        # throw away the stored bytes and the preview for a file that is on disk and perfectly
+        # previewable. But with only `ok` to look at, the composer rendered an unreadable attachment
+        # as a completely healthy chip, so the ONLY channel that ever told the user extraction had
+        # failed was the model's prose in the next turn. These three fields are what the chip needs to
+        # say so at the moment it happens.
+        #   · extract_ok    — did we get text out of it
+        #   · note_kind     — whose problem it is: the server's, the file's, or nobody's
+        #   · engines_missing — the operator's remedy, when that is the cause
+        "extract_ok": bool(text.strip()),
+        "note_kind": ("ok" if text.strip()
+                      else "extractor_unavailable" if (res or {}).get("operator_error")
+                      else "unreadable"),
+        "engines_missing": (res or {}).get("engines_missing") or [],
         "has_bytes": bool(item_id) and int(size or 0) <= BLOB_CAP,
     }
 

@@ -42,6 +42,50 @@ echo "▸ Installing torch (CPU wheel — no CUDA on this VPS)…"
 echo "▸ Installing the rest of requirements.txt…"
 "$PY" -m pip install -r requirements.txt
 
+# ── 1b. OCR for chat attachments (images + SCANNED PDFs) ─────────────────────
+# NOTHING provisioned this before, and the consequence was a silent production-only failure: the
+# chat resolves its OCR engine as `~/.ppocr-venv/bin/python` (chat_files.py, env CHAT_PPOCR_VENV),
+# that path never existed on a deployed box, and every image and scanned PDF came back "the OCR
+# engine is not installed on this server". Grep-proof at the time: zero references to ppocr-venv in
+# any script, service file or env example.
+#
+# It is a SEPARATE venv on purpose — PaddlePaddle must never share an environment with the brain's
+# torch (they disagree about numpy/protobuf), and a subprocess also releases the OCR model memory
+# when it exits.
+#
+# BUILT AS THE SERVICE USER, because `~` in the service resolves to $SVC_USER's home, not root's.
+# Building it as root would put it where the server cannot see it, which fails in exactly the same
+# invisible way as not building it at all.
+#
+# SIZE, MEASURED not estimated: ~1.3 GB on disk — 928 MB of venv (paddlepaddle's wheel alone is
+# 195 MB compressed) plus ~363 MB of PP-OCRv6 model weights fetched into ~/.paddlex on first use.
+# That is the single largest thing this script installs, so it is worth deciding deliberately.
+#
+# NON-FATAL BY DESIGN (`|| true`): a box that cannot spare the disk or the download should still get
+# a working deployment. EVERYTHING except images and scanned PDFs works without OCR — chat_files
+# reports the absence honestly rather than blaming the file, and an attached image is still
+# described by the vision model (chat_vision), so images remain useful in chat either way.
+# Set SKIP_OCR=1 to skip deliberately.
+if [ "${SKIP_OCR:-0}" = "1" ]; then
+  echo "▸ Skipping OCR engine (SKIP_OCR=1) — images and scanned PDFs will not be readable."
+else
+  echo "▸ Provisioning the OCR engine (PP-OCRv6) for $SVC_USER — ~1.3 GB, non-fatal if it fails…"
+  sudo -u "$SVC_USER" -H bash -c '
+    set -e
+    V="${CHAT_PPOCR_VENV:-$HOME/.ppocr-venv}"
+    [ -x "$V/bin/python" ] || python3 -m venv "$V"
+    "$V/bin/python" -m pip install --upgrade pip -q
+    "$V/bin/python" -m pip install -q paddlepaddle paddleocr pypdfium2
+    "$V/bin/python" -c "import paddleocr, pypdfium2; print(\"  OCR engine OK:\", \"$V\")"
+  ' || echo "  ⚠ OCR engine NOT installed — images and scanned PDFs will report it honestly. Re-run later."
+fi
+
+# Report what the chat can actually read, so an incomplete environment is visible NOW rather than
+# when a user attaches a spreadsheet. This is the check whose absence caused the original incident.
+echo "▸ Document-extraction engines available to the server:"
+"$PY" -c "import chat_files, json; s = chat_files.engine_status(); print('   ', json.dumps(s));
+print('    MISSING:', chat_files.missing_engines() or 'none')" || true
+
 # Playwright's Chromium + Ubuntu system libs — the server-side PDF report renderer
 # (reports/pdf_render.py). Installed to a SHARED path (setup.sh runs as root; the service runs as
 # $SVC_USER) so both can read it; the service env below points BROWSERS_PATH at the same place.

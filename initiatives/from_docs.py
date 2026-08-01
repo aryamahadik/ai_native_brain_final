@@ -87,9 +87,17 @@ MAX_HYPOTHESES = int(os.environ.get("INITIATIVE_DOC_MAX_HYPOTHESES", "5"))
 LLM_MAX_TOKENS = int(os.environ.get("INITIATIVE_DOC_LLM_MAX_TOKENS", "24000"))
 LLM_TIMEOUT = int(os.environ.get("INITIATIVE_DOC_LLM_TIMEOUT", "240"))
 LLM_REASONING = os.environ.get("INITIATIVE_DOC_LLM_REASONING", "medium")
-# Entailment at or above this counts the claim as grounded. Deliberately the SAME constant the
-# write path's §2.V gate uses (brain.config.NLI_ENTAIL_KEEP = 0.55) — one threshold, one meaning.
-ENTAIL_MIN = float(os.environ.get("INITIATIVE_DOC_ENTAIL_MIN", "0.55"))
+# Entailment at or above this counts a claim as grounded. Deliberately the codebase's OWN calibrated
+# answer-gate constant (brain.config.ANSWER_NLI_ENTAIL_MIN = 0.5), not a number invented here: the
+# thresholds were re-derived against this exact pair encoding on 400 real triples (§0az), and what we
+# check is an answer-shaped claim against its cited source, which is precisely what that gate governs.
+#
+# MEASURED behaviour of this gate on real document evidence (why the granularity below matters):
+# true per-quote claims scored 0.298 / 0.995 / 0.996 while invented, overreaching, contradictory and
+# unrelated claims scored 0.000-0.002. So false NEGATIVES are possible (a claim that infers slightly
+# beyond its quote) and false POSITIVES essentially are not — the error runs in the safe direction,
+# understating confidence rather than manufacturing it.
+ENTAIL_MIN = float(os.environ.get("INITIATIVE_DOC_ENTAIL_MIN", "0.5"))
 # The integration slug every document signal carries. Not one of the 18 connected integrations —
 # the same deliberate exception `web_scrape` is (see frontend/lib/integrationLogos.js).
 DOC_INTEGRATION = "document"
@@ -234,7 +242,11 @@ _SYSTEM = """You are a senior product manager and staff engineer. You are given 
 
 You are working ONLY from these documents. You have no telemetry, no dashboards, and no knowledge graph. Every claim you make must be traceable to a sentence that is actually written in one of them.
 
-For each hypothesis you MUST supply `evidence`: a list of VERBATIM quotes copied EXACTLY, character for character, from a document. Do not paraphrase, tidy, shorten, translate or merge a quote. Each quote must be one continuous passage of at least 15 words that a reader could find in the file. A quote that is not found in the documents is discarded and its hypothesis is left unsupported, so copying accurately is more useful to you than writing well.
+For each hypothesis you MUST supply `evidence`: a list of items, each with TWO fields.
+
+  "quote"    — a VERBATIM passage copied EXACTLY, character for character, from a document. Do not paraphrase, tidy, shorten, translate or merge it. One continuous passage of at least 15 words that a reader could find in the file. A quote that cannot be found in the documents is discarded and its hypothesis loses that support, so copying accurately is more useful to you than writing well.
+
+  "supports" — ONE sentence stating what THAT QUOTE ITSELF establishes. Stay inside the quote: restate what it says in plain words, keeping its specifics (the version, the error name, the numbers, the direction of any change). Do NOT reach beyond it, do not combine it with another passage, and do not state the conclusion it merely points toward. This sentence is checked automatically against its own quote, so a sentence that adds anything the quote does not say will be marked unverified.
 
 If the documents do not actually explain the problem, say so: return fewer hypotheses, or an empty list, and set `root_cause` to "". Reporting that the documents are inconclusive is a correct, valuable answer. Inventing a plausible cause is not.
 
@@ -248,7 +260,9 @@ Return ONLY JSON:
       "assessment": "likely" | "possible" | "ruled_out",
       "rationale": "why the documents support or weaken this, in one or two sentences",
       "mechanism": ["ordered causal steps, 3-6 of them, each naming the concrete thing (a version, an error, a service, a number) the documents mention"],
-      "evidence": ["a verbatim quote from a document", "another verbatim quote"]
+      "evidence": [
+        {"quote": "a verbatim passage from a document", "supports": "one sentence saying what that passage establishes"}
+      ]
     }
   ]
 }
@@ -423,6 +437,13 @@ def build_result(documents, title, llm_fn=None, analysis=None):
         return ref
 
     hyps = []
+    # (hypothesis id, ref) → the per-quote claim THAT hypothesis makes about THAT passage.
+    # KEYED ON THE PAIR, NOT THE REF ALONE. Two hypotheses can cite the same passage — `_ref_for`
+    # deliberately reuses one ref per excerpt so the citation vocabulary stays closed — and each
+    # makes its own claim about it. Keying on the ref alone let the LAST hypothesis's claim
+    # overwrite the others', so a well-supported hypothesis was scored against a DIFFERENT
+    # hypothesis's overreaching sentence and marked unverified for someone else's mistake.
+    claim_of = {}
     for i, h in enumerate((raw.get("hypotheses") or [])[:MAX_HYPOTHESES]):
         if not isinstance(h, dict):
             continue
@@ -430,7 +451,14 @@ def build_result(documents, title, llm_fn=None, analysis=None):
         if not stmt:
             continue
         refs, seen_ex = [], set()
-        for q in (h.get("evidence") or []):
+        for item in (h.get("evidence") or []):
+            # Accept the bare-string shape too: a model that ignores the schema and returns a plain
+            # quote still gets its evidence grounded, it just has no per-quote claim to check (the
+            # hypothesis statement is used, which is the weaker check — see `_entailment`'s note).
+            if isinstance(item, dict):
+                q, supports = item.get("quote"), _norm_ws(item.get("supports"))
+            else:
+                q, supports = item, ""
             ex = _locate_quote(q, excerpts, by_fold)
             if ex is None:
                 dropped_quotes += 1
@@ -438,7 +466,9 @@ def build_result(documents, title, llm_fn=None, analysis=None):
             if ex["id"] in seen_ex:
                 continue
             seen_ex.add(ex["id"])
-            refs.append(_ref_for(ex))
+            ref = _ref_for(ex)
+            claim_of[(f"H{i + 1}", ref)] = supports[:320] or stmt[:320]
+            refs.append(ref)
         mech = h.get("mechanism")
         if isinstance(mech, str):
             mech = [mech]
@@ -455,11 +485,23 @@ def build_result(documents, title, llm_fn=None, analysis=None):
             "origin": "investigation",
         })
 
-    # ── the NLI gate: is each hypothesis ACTUALLY entailed by the passage it cites? ─────────────
+    # ── the NLI gate: does each cited passage ACTUALLY say what it is claimed to say? ───────────
     # Exactly the R11 shape (brain/read/synthesize.py::_nli_gate_chain): one batched pass over
-    # (premise, claim) pairs, pass_rate = entailed/checked. A hypothesis with no located quote is
-    # NOT checked and NOT counted — it is carried as unverified rather than being scored against a
-    # premise it never had.
+    # (premise, claim) pairs, pass_rate = entailed/checked.
+    #
+    # GRANULARITY IS THE WHOLE BALLGAME, AND IT WAS MEASURED. The obvious thing — check the
+    # HYPOTHESIS STATEMENT against the quote — does not work, because a hypothesis is a synthesis
+    # ACROSS evidence and entailment asks whether the premise literally contains the claim. On real
+    # data a correctly-supported hypothesis scored 0.003 while a FABRICATED one scored 0.006: the
+    # gate could not tell them apart at all, so a confidence derived from it would have been noise
+    # presented as a measurement. (This codebase documents the underlying fact three times —
+    # "DeBERTa-MNLI scores correct free prose near 0" — and the read path only survives it via a
+    # STRUCTURAL override that telemetry provides and a document set cannot.)
+    #
+    # So what is checked is the PER-QUOTE claim: one sentence saying what THAT passage establishes,
+    # which is a near-paraphrase task — the thing NLI is actually good at. Re-measured on the same
+    # data: true claims 0.298 / 0.995 / 0.996, invented-overreaching-contradictory-unrelated claims
+    # 0.000-0.002. That is a real gate.
     pairs, pair_meta = [], []
     for h in hyps:
         for ref in h["evidence_for"]:
@@ -467,7 +509,7 @@ def build_result(documents, title, llm_fn=None, analysis=None):
             ex = next((e for e in excerpts if e["id"] == ex_id), None)
             if ex is None:
                 continue
-            pairs.append((ex["text"], h["statement"]))
+            pairs.append((ex["text"], claim_of.get((h["id"], ref)) or h["statement"]))
             pair_meta.append((h, ref, ex))
 
     scores = _entailment(pairs)
@@ -480,7 +522,9 @@ def build_result(documents, title, llm_fn=None, analysis=None):
             grounded_ex.add(ex["id"])
         evidence_chain.append({
             "cite": ref, "node_id": ex["id"],
-            "claim": h["statement"][:320],
+            # the claim this row asserts — what the passage establishes, which is what was checked
+            "claim": (claim_of.get((h["id"], ref)) or h["statement"])[:320],
+            "hypothesis": h["id"],
             "quote": ex["text"],
             "source": ex["doc"],
             "entailed": ok, "nli_score": sc, "timestamp": "",

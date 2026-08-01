@@ -2756,13 +2756,21 @@ function BuildStatusBanner({ it, canEdit, onUpdated }) {
   if (!it || !bs || bs === "ready") return null;
 
   if (bs === "failed") {
+    // A build can now come from EITHER an investigation or attached documents, and the retry
+    // differs: one is regenerated from the chat thread, the other by re-attaching the files.
+    // Telling a document-built initiative to "regenerate from the investigation in Chat" sends the
+    // user somewhere that has nothing to do with their initiative. `source.thread_id` is what
+    // distinguishes them — a document create has none.
+    const fromChat = !!it?.source?.thread_id;
     return (
       <div className="banner banner--danger iv-build-banner" role="alert">
         <AtmosIcon name="alertTriangle" size={16} className="banner__i" />
         <span>
           This initiative's build failed{it.build_error ? `: ${it.build_error}` : "."} Some
-          fields (problem statement, clusters, solutions) may be missing — regenerate it from
-          the investigation in Chat to retry.
+          fields (problem statement, clusters, solutions) may be missing —{" "}
+          {fromChat
+            ? "regenerate it from the investigation in Chat to retry."
+            : "create it again and re-attach the documents to retry."}
         </span>
       </div>
     );
