@@ -203,6 +203,10 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   align-content: center; justify-content: center;
   gap: var(--mtg-gap, 8px);
   width: 100%; height: 100%; min-height: 0;
+  /* Clip rather than spill. The row/column split is arithmetic, and if it is ever wrong the
+     alternative is participants rendered outside the container with no scrollbar and no sign they
+     are missing — the exact failure the speaker strip already learned about below. */
+  overflow: hidden;
 }
 /* Each tile takes an exact 1/cols x 1/rows share, so the wrap points are deterministic and the
    stage is always exactly filled. */
@@ -210,6 +214,27 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   flex: 0 0 calc((100% - (var(--mtg-cols, 1) - 1) * var(--mtg-gap, 8px)) / var(--mtg-cols, 1));
   height: calc((100% - (var(--mtg-rows, 1) - 1) * var(--mtg-gap, 8px)) / var(--mtg-rows, 1));
   min-height: 0; min-width: 0;
+}
+/* A CELL MAY BE ANY SHAPE; A TILE MAY NOT BE WIDER THAN 2:1.
+   The video is `object-fit: cover`, so a cell wider than the feed crops its TOP AND BOTTOM — and on
+   a camera that removes the face. `bestFit` picks a grid that avoids this whenever one exists, but
+   with a single participant, or in a window dragged into a letterbox, no such grid exists. The
+   ceiling (in px, measured and written by useTileLayout) stops the tile growing sideways past the
+   point where the crop starts eating heads; `justify-content: center` on the flex container then
+   centres what is left. Scoped OFF the speaker grid, whose focus tile depends on its 100% basis to
+   produce the filmstrip wrap.
+
+   TWO MORE EXEMPTIONS, both load-bearing:
+   · NOT a shared SCREEN. A screen tile is `object-fit: contain` — it letterboxes and is never
+     cropped — so there is nothing here to protect it from, and clamping it just makes a shared
+     screen narrower than the room it is being shown in.
+   · NOT the MINIMISED window. The PiP paints ONE tile at the full window with its own rules, but
+     `useTileLayout` still measures the PiP grid and writes a ceiling derived from a multi-cell
+     layout that is not on screen — 150px inside a 300px window, i.e. half of it empty. The cap has
+     to be disarmed by the CONSUMING rule: the variable is an inline style on the grid element, so
+     no stylesheet can override it. */
+.mtg-overlay:not(.mtg-overlay--min) .mtg-grid:not(.mtg-grid--speaker) > .mtg-tile:not(.mtg-tile--screen) {
+  max-width: var(--mtg-tile-max-w, none);
 }
 
 /* ── SPEAKER — one stage tile with a filmstrip beneath (the Meet/Zoom shape) ──
@@ -246,6 +271,20 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 }
 /* A lone participant has no filmstrip, so the stage takes the whole room. */
 .mtg-overlay .mtg-grid--speaker > .mtg-tile--focus:only-child { height: 100%; }
+/* THE STAGE CROPS TOO — same defect as the gallery, different mechanism. The focus tile has to keep
+   its 100% basis (that is what wraps the filmstrip beneath it), so the cap goes on the VIDEO, which
+   then letterboxes inside the tile. A stage is commonly 2.5:1 or wider and a camera is `cover`, so
+   without this the person on stage is shown from the shoulders down. Cameras only: a shared screen
+   is already `contain` (see .mtg-tile-video--screen) and must keep the full stage width.
+
+   Excluded in the MINIMISED window for the same reason as the gallery cap: the PiP hides the
+   filmstrip and gives the focus tile the whole window, but `--mtg-stage-vid-w` was computed by
+   subtracting a strip that is not painted — so a 300px PiP would show a 136px video with the rest
+   of the window blank. */
+.mtg-overlay:not(.mtg-overlay--min) .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-video:not(.mtg-tile-video--screen) {
+  max-width: var(--mtg-stage-vid-w, none);
+  margin: 0 auto;
+}
 /* The identity art is sized for a gallery cell; on the stage it reads as a speck. */
 .mtg-overlay .mtg-grid--speaker > .mtg-tile--focus .mtg-tile-fallback { font-size: clamp(44px, 7vh, 96px); }
 /* The strip SCROLLS when it needs more rows than the stage will surrender. This was
@@ -339,6 +378,15 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
   border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .mtg-overlay .mtg-banner-x:hover { background: var(--mtg-btn); color: var(--text); }
+/* A banner that carries the FIX rather than a dismissal — the click is the recovery (see the
+   autoplay-blocked banner), so it reads as an action, not as a close button. */
+.mtg-overlay .mtg-banner-act {
+  border: 0; background: var(--accent); color: #fff;
+  padding: 4px 10px; border-radius: var(--r-sm); font: inherit; font-size: var(--t-2xs); font-weight: 600;
+  cursor: pointer; white-space: nowrap;
+}
+.mtg-overlay .mtg-banner-act:hover { filter: brightness(1.08); }
+.mtg-overlay .mtg-banner-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .mtg-overlay .mtg-state {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -527,6 +575,27 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 .mtg-overlay .mtg-control:focus-visible { outline: none; border-color: var(--accent); }
 .mtg-overlay .mtg-control:disabled { opacity: .38; cursor: default; }
 .mtg-overlay .mtg-control__icon { position: relative; display: inline-flex; }
+/* ── SPLIT CONTROL — the action, plus a caret that chooses which hardware performs it ─────────
+   The caret is absolutely positioned INSIDE the wrapper rather than added as a second column, so a
+   control that gains one keeps the exact 58px width every other control in the row has and the bar
+   stays symmetric. It sits in the top-right corner, the same corner `.mtg-badge` uses, and above it
+   in the stacking order — a control cannot show an unread badge and a device picker at once. */
+.mtg-overlay .mtg-split { position: relative; display: inline-flex; flex: none; }
+.mtg-overlay .mtg-split__caret {
+  position: absolute; top: 2px; right: 1px; z-index: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; padding: 0;
+  border: 0; border-radius: 50%;
+  background: none; color: var(--ink-4, #8a8a90); cursor: pointer;
+  transition: background var(--d1, .16s) ease, color var(--d1, .16s) ease;
+}
+.mtg-overlay .mtg-split:hover .mtg-split__caret { color: var(--text); background: var(--mtg-btn); }
+.mtg-overlay .mtg-split__caret:hover { color: var(--text); background: var(--mtg-btn); }
+.mtg-overlay .mtg-split__caret:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.mtg-overlay .mtg-split__caret:disabled { opacity: .38; cursor: default; }
+/* The caret overlaps the button's top-right, so the button's own padding has to leave room for it —
+   otherwise a 17px icon and a 15px caret collide in a 58px box. */
+.mtg-overlay .mtg-split > .mtg-control { padding-right: 8px; }
 /* `display` is NOT decoration here. calendar.css:613 hides this label under
    `@media (max-width:900px)` for its old 38px icon-only row, and nothing else in this
    sheet declares `display` on it — so on any viewport ≤900px the label vanished while
@@ -844,6 +913,10 @@ body.mtg-dragging iframe, body.mtg-dragging video { pointer-events: none; }  /* 
 @container mtgbar (max-width: 560px) {
   .mtg-overlay .mtg-control { width: 42px; min-height: 38px; }
   .mtg-overlay .mtg-control__label { display: none; }
+  /* At 42×38 the caret is most of the corner it sits in, so it shrinks with the button and the
+     right padding comes back off — a 17px icon still has to fit beside it. */
+  .mtg-overlay .mtg-split__caret { width: 13px; height: 13px; top: 1px; right: 0; }
+  .mtg-overlay .mtg-split > .mtg-control { padding-right: 6px; }
 }
 @media (max-width: 760px) {
   .mtg-overlay:not(.mtg-overlay--min) .mtg-room { inset: 0 !important; left: 0 !important; top: 0 !important;

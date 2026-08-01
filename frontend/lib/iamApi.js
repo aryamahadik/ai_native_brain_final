@@ -26,6 +26,9 @@ export const iamApi = {
   // set a member's FULL explicit permission set (the owner's toggles)
   setMemberPerms: (uid, permissions) =>
     j(`/api/iam/members/${encodeURIComponent(uid)}/permissions`, { method: 'POST', body: JSON.stringify({ permissions }) }),
+  // workspace-wide privacy switches (one decision for the whole workspace, not a per-member toggle)
+  privacy: () => j('/api/iam/privacy'),
+  setPrivacy: (patch) => j('/api/iam/privacy', { method: 'POST', body: JSON.stringify(patch) }),
 };
 
 export default iamApi;

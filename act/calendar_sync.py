@@ -95,6 +95,17 @@ def mirror_task_event(task, target=None):
         return eid
 
 
+def _admin_sees_all():
+    """The workspace's admin calendar-visibility switch — ONE definition, imported lazily from
+    `calevents.store` so the two calendar surfaces can never drift apart or disagree about who an
+    admin is. Fails closed if it is unreachable."""
+    try:
+        from calevents.store import _admin_sees_all as _f
+        return _f()
+    except Exception:
+        return False
+
+
 # ── per-person availability + overlap ───────────────────────────────────────────────────────────────
 def _person_calendar_intervals(uid, target, viewer=None):
     """Busy calendar blocks for one person (meetings, events, OOO) — NOT counting that person's own
@@ -104,7 +115,13 @@ def _person_calendar_intervals(uid, target, viewer=None):
     `calevents.list_events`, so the redaction that protects the calendar grid never applied to it,
     and it happily returned one person's meeting TITLES to whoever asked for their availability.
     `viewer` is the person ASKING; a title is only included when they are on the event too. With no
-    viewer (the workspace over-allocation sweep, which only counts overlaps) everything reads Busy."""
+    viewer (the workspace over-allocation sweep, which only counts overlaps) everything reads Busy.
+
+    The admin switch (Settings → Members & permissions → Calendar privacy) relaxes it here too. It has
+    to: a toggle that reveals titles in the calendar grid but leaves this timeline saying "Busy" would
+    be one feature behaving two ways. Resolved once, and only for a real `viewer` — the sweep has no
+    caller to be an admin."""
+    see_all = bool(viewer) and _admin_sees_all()
     out = []
     try:
         rows = availability._http_query(
@@ -123,7 +140,7 @@ def _person_calendar_intervals(uid, target, viewer=None):
         if not s:
             continue
         aud = availability._ev_person_ids(ev)
-        shared = bool(viewer) and str(viewer) in {str(x) for x in aud}
+        shared = see_all or (bool(viewer) and str(viewer) in {str(x) for x in aud})
         out.append({"from": s, "to": e or s, "kind": "ooo" if ev.get("out_of_office") else "event",
                     # the id goes too: it is a handle onto an event whose content is not theirs
                     "title": (ev.get("title") or "(busy)") if shared else "Busy",

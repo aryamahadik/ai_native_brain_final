@@ -10,6 +10,7 @@ import billingApi from '@/lib/billingApi';
 import { PRICING_VISIBLE, PRICE_SOON } from '@/lib/pricing';
 import PlanSelection from '@/components/billing/PlanSelection';
 import PermissionEditor from '@/components/iam/PermissionEditor';
+import { iamApi } from '@/lib/iamApi';
 import '@/components/iam/permissions.css';
 import WorkflowsEditor from '@/components/products/WorkflowsEditor';
 import { listProducts } from '@/lib/productsApi';
@@ -402,6 +403,7 @@ export default function SettingsPage({
           {cat === 'permissions' && (
             <Pane>
               <PaneHeader eyebrow="Workspace" title="Members & permissions" />
+              <CalendarPrivacyCard notify={notify} />
               <PermissionEditor />
             </Pane>
           )}
@@ -1207,6 +1209,52 @@ function StatusSection() {
           );
         })}
       </div>
+    </Section>
+  );
+}
+
+/* ── Calendar privacy (workspace-wide, admin-only) ───────────────────────────────
+   Everyone in a workspace sees WHEN a colleague is busy; only the people on an event see WHAT it is.
+   This is the one switch that widens that for admins. It sits in the Members & permissions pane
+   because that pane is already gated on `team.manage` — so the switch is admin-only for exactly the
+   same reason the editor beside it is, with no second rule to keep in sync.
+
+   It is a WORKSPACE decision, not a per-member permission, which is why it isn't a row in the editor's
+   grid: that grid is read-only for the owner, so the one person most likely to want this would have
+   had nowhere to click. Default OFF; the server is the real gate (calevents/store._admin_sees_all). */
+function CalendarPrivacyCard({ notify }) {
+  const [on, setOn] = useState(null);      // null = still loading; never render a guessed state
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    iamApi.privacy()
+      .then((d) => { if (live) setOn(!!d.calendar_admin_view_all); })
+      .catch(() => { if (live) setOn(false); });
+    return () => { live = false; };
+  }, []);
+
+  const change = async (next) => {
+    const prev = on;
+    setOn(next); setBusy(true);                       // optimistic, reverted below if the write fails
+    try {
+      const d = await iamApi.setPrivacy({ calendar_admin_view_all: next });
+      setOn(!!d.calendar_admin_view_all);
+      notify?.(next ? 'Admins can now see event details.' : 'Admins now see "Busy" only.');
+    } catch (e) {
+      setOn(prev);
+      notify?.(e.message || 'Could not save that setting.', 'err');
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Section title="Calendar privacy"
+             desc="Everyone sees when a colleague is busy. Event titles, descriptions, locations and links stay with the people on the event.">
+      <Row label="Let admins see other people's event details"
+           help={'Off (recommended): anyone who can manage this workspace sees "Busy" on events they are not on, like everybody else. On: they see the full title and details of every event in the workspace.'}>
+        <Switch checked={!!on} disabled={on === null || busy} onChange={change}
+                aria-label="Let admins see other people's event details" />
+      </Row>
     </Section>
   );
 }

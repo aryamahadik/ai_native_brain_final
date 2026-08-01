@@ -8,6 +8,8 @@ Routes:
   GET    /api/iam/members                    every member + their assigned-permission count  [team.manage]
   GET    /api/iam/members/{uid}              a member's seat + assigned set + effective set   [team.manage]
   POST   /api/iam/members/{uid}/permissions  set a member's FULL explicit permission set      [team.manage]
+  GET    /api/iam/privacy                    workspace privacy switches                       [team.manage]
+  POST   /api/iam/privacy                    set a workspace privacy switch                   [team.manage]
 """
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -150,6 +152,35 @@ def iam_set_member_perms(uid: str, req: MemberPermsReq, ctx=Depends(deps.require
     return {"ok": True, "user_id": uid,
             "permissions": perms,
             "effective": sorted(authz.effective_for_member(uid, wid))}
+
+
+# ── Workspace privacy switches ───────────────────────────────────────────────
+# Not per-member permissions: these are ONE workspace-wide decision the admin makes, so they live
+# beside the editor rather than inside its per-person grid (which is read-only for the owner and
+# would have had no row to put this on).
+
+class PrivacyReq(BaseModel):
+    calendar_admin_view_all: bool | None = None
+
+
+@router.get("/api/iam/privacy")
+def iam_privacy(ctx=Depends(deps.require_user)):
+    _require_manage(ctx)
+    wid = _wid(ctx)
+    return JSONResponse({"calendar_admin_view_all": astore.get_calendar_admin_view_all(wid)},
+                        headers=_NO_STORE)
+
+
+@router.post("/api/iam/privacy")
+def iam_set_privacy(req: PrivacyReq, ctx=Depends(deps.require_user)):
+    """Turn a workspace privacy switch on or off. Gated on `team.manage`, which is what makes it
+    admin-only: the whole Settings → Members & permissions pane is behind the same permission."""
+    _require_manage(ctx)
+    wid = _wid(ctx)
+    if req.calendar_admin_view_all is not None:
+        astore.set_calendar_admin_view_all(wid, bool(req.calendar_admin_view_all))
+    return JSONResponse({"ok": True, "calendar_admin_view_all": astore.get_calendar_admin_view_all(wid)},
+                        headers=_NO_STORE)
 
 
 def register(app):

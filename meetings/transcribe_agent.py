@@ -138,11 +138,34 @@ async def entrypoint(ctx: JobContext):
                 pass
             await consumer
 
-    def _maybe_track(participant, track):
-        if getattr(track, "kind", None) == rtc.TrackKind.KIND_AUDIO:
-            asyncio.create_task(transcribe_track(participant, track))
+    def _is_microphone(pub):
+        """Only a person's MICROPHONE gets transcribed.
 
-    ctx.room.on("track_subscribed", lambda track, pub, participant: _maybe_track(participant, track))
+        A screen share can now publish its own audio track, and that track is `kind == AUDIO` just
+        like a microphone — so a kind-only filter would feed the soundtrack of whatever is being
+        shared into speech recognition and write it into the meeting transcript ATTRIBUTED TO THE
+        PRESENTER. Someone playing a product demo would have its narration recorded as their own
+        words. Filter on the publication's SOURCE instead.
+
+        Fails OPEN on an SDK that does not expose `source` (an older livekit-rtc), because losing
+        real transcription is worse than the risk it guards, and before screen audio existed that
+        was exactly the previous behaviour."""
+        src = getattr(pub, "source", None)
+        if src is None:
+            return True
+        mic = getattr(rtc.TrackSource, "SOURCE_MICROPHONE", None)
+        return mic is None or src == mic
+
+    def _maybe_track(participant, track, pub):
+        if getattr(track, "kind", None) != rtc.TrackKind.KIND_AUDIO:
+            return
+        if not _is_microphone(pub):
+            log.info("skipping non-microphone audio (%s) from %s", getattr(pub, "source", "?"),
+                     getattr(participant, "identity", "?"))
+            return
+        asyncio.create_task(transcribe_track(participant, track))
+
+    ctx.room.on("track_subscribed", lambda track, pub, participant: _maybe_track(participant, track, pub))
 
     # also handle audio tracks that were already subscribed during connect (before the handler attached)
     try:
@@ -150,7 +173,7 @@ async def entrypoint(ctx: JobContext):
             for pub in p.track_publications.values():
                 tr = getattr(pub, "track", None)
                 if tr is not None:
-                    _maybe_track(p, tr)
+                    _maybe_track(p, tr, pub)
     except Exception as e:
         log.warning("existing-track scan failed: %s", e)
 

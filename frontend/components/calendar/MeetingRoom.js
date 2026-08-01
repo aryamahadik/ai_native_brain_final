@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } fr
 import { createPortal } from 'react-dom';
 import './calendar.css';
 import './meeting.css';                 // loaded AFTER calendar.css — owns the redesigned window chrome
-import { Room, RoomEvent, Track, ParticipantKind } from 'livekit-client';
+import { Room, RoomEvent, Track, ParticipantKind, AudioPresets } from 'livekit-client';
 import { IconButton, Icon, useMenu } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
@@ -127,21 +127,107 @@ const MIN_STRIP = 96;
 const MAX_STRIP = 168;
 // How long a new voice must hold the floor before the stage yields to them.
 const SPEAKER_DWELL_MS = 1800;
+/* How often the tile list re-reads the room and reconciles (see the convergence effect). Slow
+   enough to be invisible in a profile, fast enough that a missed event is a blink, not a bug. */
+const TILE_RECONCILE_MS = 2000;
 /* The most of the stage height the filmstrip may claim. The remainder is the speaker's, always. */
 const STRIP_MAX_SHARE = 0.55;
 
+/* The widest a tile may ever be. A cell wider than its video CROPS THE TOP AND BOTTOM, which on a
+   camera feed removes the head — so this is not a cosmetic bound, it is the line between "a slightly
+   tight framing" and "a band showing somebody's shoulders". At 2:1 a 16:9 feed loses ~11% of its
+   height, which reads as normal full-bleed video; past that it starts decapitating. Enforced twice:
+   `bestFit` avoids such cells when another grid exists, and the CSS caps the tile when none does. */
+const MAX_TILE_ASPECT = 2;
+
+/* SCREEN SHARE — capture options. Without this second argument the SDK builds its getDisplayMedia
+   constraints from an empty object and hard-defaults `audio: false`, so no ScreenShareAudio track is
+   ever created and a shared video, call or demo arrives on the other side SILENT. That was the whole
+   of the "screen share has no sound" bug; the receiving half was already correct (`onAudio` filters
+   on track KIND, so a screen-audio track is attached and played exactly like a microphone).
+
+   `systemAudio: 'include'` asks Chrome to offer "Share system audio" alongside the tab checkbox.
+   BROWSER REALITY, not something we can fix here: Chrome captures tab audio (and system audio on
+   Windows/ChromeOS); Safari and Firefox capture no screen audio at all, and on macOS Chrome offers
+   audio only for a TAB, not a whole screen. `audio: true` is a request, so a browser that refuses it
+   still shares video — nothing degrades.
+   NOT passing `suppressLocalAudioPlayback`: it is declared in this version's types but never
+   forwarded to getDisplayMedia (verified in the installed 2.19.2 bundle), so it would be a silent
+   no-op that reads like a working control. */
+const SCREEN_CAPTURE = {
+  audio: true,
+  systemAudio: 'include',
+  selfBrowserSurface: 'include',   // let the sharer pick the tab they are already in
+  surfaceSwitching: 'include',     // and change which tab, without re-starting the share
+  contentHint: 'detail',           // screens are text and UI: keep it sharp, drop frames instead
+};
+
+/* SCREEN SHARE — publish options for the AUDIO track that now rides along.
+   DTX and RED must be turned OFF explicitly. The SDK disables both for stereo audio, but the guard
+   is `opts.dtx ??= false` and `opts.dtx` is never undefined: the room's own `publishDefaults` sets
+   `dtx: true, red: true` BEFORE our options merge over it (verified in the installed bundle). So the
+   auto-disable can never fire, and shared music or a video's soundtrack drops out in quiet passages
+   — DTX is built for speech, where silence is genuinely nothing, and treats a quiet bar of music the
+   same way. `musicHighQualityStereo` + `forceStereo` is the difference between a shared video
+   sounding like a phone call and sounding like the video. */
+const SCREEN_PUBLISH = {
+  audioPreset: AudioPresets.musicHighQualityStereo,
+  dtx: false,
+  red: false,
+  forceStereo: true,
+};
+
+/* Choose the columns × rows that show people BEST — where "best" has to mean what the browser will
+   actually paint.
+
+   THE BUG THIS FIXES. The old score was "the largest 16:9 box that fits the cell", i.e. it assumed
+   the tile would be LETTERBOXED inside its cell. The CSS does the opposite: `.mtg-grid > .mtg-tile`
+   takes the whole cell and `.mtg-tile-video` is `object-fit: cover`, so the video is CROPPED to the
+   cell's shape. Scoring a letterbox while rendering a crop means the layout it prefers can be the
+   one that crops worst — and it was. Measured, 2 participants, gap 8:
+
+       container 1180×620 (1.90) → 2 cols × 1 row   ✓ looks like a video call
+       container  950×540 (1.76) → 1 col  × 2 rows  ✗ cells are 950×266 — a 3.6:1 band, 50% of each
+                                                      face cropped away, top and bottom
+
+   Both are within 0.2% on the old score, so a few pixels of window height flipped the layout from
+   fine to unusable — which is exactly the reported "it looks broken for the other person": same
+   code, same call, slightly different window.
+
+   THE NEW SCORE measures the tile that will actually be PAINTED, cap included:
+     · the painted width is `min(cellW, cellH × MAX_TILE_ASPECT)` — the same ceiling the CSS applies,
+       so the score and the render can no longer disagree. No tuned penalty constant: the asymmetry
+       between cropping the sides and cropping the head is expressed by the cap itself.
+     · `keep` is the fraction of the source frame that survives `object-fit: cover`,
+       min(tile, video) / max(tile, video). Score = painted area × keep.
+
+   COLUMNS WIN A CLOSE CALL. Two candidates within COLUMN_BIAS of each other are indistinguishable in
+   size, and at that point the convention decides: two people sit side by side, in every video product
+   there is. Without this the 2-person case sits on a knife edge — at 950×540 the stacked and
+   side-by-side scores differ by 1% — so a few pixels of window height silently changed the shape of
+   the call, which is what "it looks different for them" was.
+   Measured across 13 container sizes × counts 1-20: 2 participants are side by side in every
+   landscape window (and stack only in a near-square one, where that is right), no layout produces a
+   tile wider than 2:1, and every remaining crop over ~13% trims the SIDES, never the head. */
+const COLUMN_BIAS = 1.15;
+
 function bestFit(count, width, height, gap) {
-  if (count < 1 || width <= 0 || height <= 0) return { cols: 1, rows: 1 };
-  let best = { cols: 1, rows: count, area: -1 };
+  // A degenerate measurement must still be survivable: 1×1 with N children would stack them all at
+  // full size and push most of them out of the container. A single column always renders.
+  if (count < 1 || width <= 0 || height <= 0) return { cols: 1, rows: Math.max(1, count) };
+  let best = { cols: 1, rows: count, score: -1 };
   for (let cols = 1; cols <= count; cols += 1) {
     const rows = Math.ceil(count / cols);
     const cellW = (width - (cols - 1) * gap) / cols;
     const cellH = (height - (rows - 1) * gap) / rows;
     if (cellW <= 0 || cellH <= 0) continue;
-    // the largest 16:9 box that fits the cell — letterboxing is wasted space, so score by that
-    const w = Math.min(cellW, cellH * TILE_ASPECT);
-    const area = w * (w / TILE_ASPECT);
-    if (area > best.area) best = { cols, rows, area };
+    const tileW = Math.min(cellW, cellH * MAX_TILE_ASPECT);
+    const aspect = tileW / cellH;
+    const keep = Math.min(aspect, TILE_ASPECT) / Math.max(aspect, TILE_ASPECT);
+    // `cols` ascends, so a later (wider) candidate only needs to come within COLUMN_BIAS to win.
+    if (tileW * cellH * keep * COLUMN_BIAS > best.score) {
+      best = { cols, rows, score: Math.max(tileW * cellH * keep, best.score) };
+    }
   }
   return { cols: best.cols, rows: best.rows };
 }
@@ -170,6 +256,7 @@ function useTileLayout(ref, count, mode) {
         const strip = Math.max(0, count - 1);
         el.style.removeProperty('--mtg-cols');
         el.style.removeProperty('--mtg-rows');
+        el.style.removeProperty('--mtg-tile-max-w');   // gallery-only; never leave it set across a mode change
         if (strip > 0) {
           const fit = (el.clientWidth - (strip - 1) * gap) / strip;
           const w = Math.max(MIN_STRIP, Math.min(MAX_STRIP, Math.floor(fit)));
@@ -185,18 +272,42 @@ function useTileLayout(ref, count, mode) {
              missing. The stage now keeps at least 1 - STRIP_MAX_SHARE of the height, and the strip
              SCROLLS for whatever does not fit (see .mtg-grid--speaker), so nobody disappears. */
           const maxRows = Math.max(1, Math.floor((el.clientHeight * STRIP_MAX_SHARE) / (h + gap)));
+          const stripRows = Math.min(rows, maxRows);
           el.style.setProperty('--mtg-strip-w', `${w}px`);
           el.style.setProperty('--mtg-strip-h', `${h}px`);
-          el.style.setProperty('--mtg-strip-rows', String(Math.min(rows, maxRows)));
+          el.style.setProperty('--mtg-strip-rows', String(stripRows));
+          /* The stage crops too. Its tile keeps a 100% flex basis — that basis is what forces the
+             wrap that CREATES the filmstrip, so it must not be narrowed — but the VIDEO inside it
+             can be bounded, and a stage is routinely 2.5:1 or wider, which on a face is the same
+             decapitation the gallery had. Cap the video and let the tile letterbox around it. */
+          const stageH = el.clientHeight - stripRows * (h + gap);
+          el.style.setProperty('--mtg-stage-vid-w', `${Math.max(0, Math.floor(stageH * MAX_TILE_ASPECT))}px`);
+        } else {
+          // a lone participant has no filmstrip: the stage is the whole container
+          el.style.setProperty('--mtg-stage-vid-w', `${Math.max(0, Math.floor(el.clientHeight * MAX_TILE_ASPECT))}px`);
         }
         return;
       }
       el.style.removeProperty('--mtg-strip-w');
       el.style.removeProperty('--mtg-strip-h');
-      if (count < 1) { el.style.removeProperty('--mtg-cols'); el.style.removeProperty('--mtg-rows'); return; }
+      el.style.removeProperty('--mtg-stage-vid-w');
+      if (count < 1) {
+        el.style.removeProperty('--mtg-cols');
+        el.style.removeProperty('--mtg-rows');
+        el.style.removeProperty('--mtg-tile-max-w');
+        return;
+      }
       const { cols, rows } = bestFit(count, el.clientWidth, el.clientHeight, gap);
       el.style.setProperty('--mtg-cols', String(cols));
       el.style.setProperty('--mtg-rows', String(rows));
+      /* THE SECOND HALF OF THE CROP FIX. `bestFit` avoids an over-wide cell whenever another grid
+         exists — but with ONE participant, or in a window the user has dragged into a letterbox,
+         there is no alternative and the cell is as wide as the stage. Hand the CSS a hard ceiling in
+         px so the tile can never exceed MAX_TILE_ASPECT: past that it stops growing sideways and
+         centres, trading a little side gutter for the top of somebody's head. Computed here because
+         only JS has measured the cell. */
+      const cellH = (el.clientHeight - (rows - 1) * gap) / rows;
+      el.style.setProperty('--mtg-tile-max-w', `${Math.max(0, Math.floor(cellH * MAX_TILE_ASPECT))}px`);
     };
     apply();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -340,8 +451,8 @@ function InfoPanel({ eid, description, files, onClose }) {
 
 // Every call control carries a short visible label.  Icon-only circles made the existing room hard
 // to scan and caused camera/microphone/screen actions to look interchangeable.
-function MeetingControl({ label, sub, title, active = false, off = false, recording = false, badge, disabled, onClick, children }) {
-  return (
+function MeetingControl({ label, sub, title, active = false, off = false, recording = false, badge, disabled, onClick, onMenu, menuTitle, children }) {
+  const btn = (
     <button type="button" className={`mtg-control${active ? ' mtg-control--active' : ''}${off ? ' mtg-control--off' : ''}${recording ? ' mtg-control--recording' : ''}`}
       onClick={onClick} disabled={disabled} title={title || label} aria-label={title || label} aria-pressed={active}>
       <span className="mtg-control__icon">{children}{badge ? <span className="mtg-badge">{badge}</span> : null}</span>
@@ -350,6 +461,22 @@ function MeetingControl({ label, sub, title, active = false, off = false, record
           status readout, not something you can press. */}
       {sub ? <span className="mtg-control__sub">{sub}</span> : null}
     </button>
+  );
+  if (!onMenu) return btn;
+  /* SPLIT CONTROL — the button does the thing, the caret chooses which hardware does it. Two real
+     buttons, not one with a hit-test: muting and changing microphone are different actions and a
+     caret that shares its parent's click target turns one into the other by accident. The caret is
+     its own <button> for the same reason it needs its own aria-label — a screen reader must be able
+     to tell them apart. */
+  return (
+    <span className={`mtg-split${disabled ? ' mtg-split--off' : ''}`}>
+      {btn}
+      <button type="button" className="mtg-split__caret" disabled={disabled}
+        title={menuTitle || `Change ${label.toLowerCase()} device`} aria-label={menuTitle || `Change ${label.toLowerCase()} device`}
+        onClick={(e) => { e.stopPropagation(); onMenu(e.currentTarget); }}>
+        <Icon name="chevDown" size={11} />
+      </button>
+    </span>
   );
 }
 
@@ -361,7 +488,25 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   // seed from the green room's choices (MeetingPreJoin) so we connect exactly as the user set up
   const [micOn, setMicOn] = useState(prefs ? prefs.micOn !== false : true);
   const [camOn, setCamOn] = useState(prefs ? prefs.camOn !== false : true);
+  /* DEVICES — the hardware the call is actually using, changeable mid-call.
+     Until now the green room's picks were applied once at connect and then frozen: plug in a headset
+     after joining, or realise the wrong microphone is live, and the only way out was to leave and
+     rejoin. Seeded from `prefs` so the first paint shows the truth rather than "System default"
+     against a device the user explicitly chose. `''` means system default, matching the green room. */
+  /* Reached from inside the connect effect's event handlers, through a ref for the same reason
+     `finalizeRef` exists: the effect must never list it as a dependency, or a re-render would tear
+     down and rebuild the whole LiveKit room. */
+  const refreshDevicesRef = useRef(() => {});
+  const [devices, setDevices] = useState({ audioinput: [], videoinput: [], audiooutput: [] });
+  const [activeDev, setActiveDev] = useState({
+    audioinput: prefs?.micId || '', videoinput: prefs?.camId || '', audiooutput: prefs?.spkId || '',
+  });
+  // mirrored so `switchDevice` can read the previous value without an impure state updater
+  const activeDevRef = useRef(activeDev);
+  useEffect(() => { activeDevRef.current = activeDev; }, [activeDev]);
+  const switchSeqRef = useRef({});          // per-kind attempt counter — see switchDevice
   const [sharing, setSharing] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);   // the browser refused to autoplay audio
   const [screenRecording, setScreenRecording] = useState(false);
   /* LAYOUT + PIN (Zoom-style).
      `layout` 'auto' follows the room: a shared screen takes the stage, otherwise everyone is equal.
@@ -475,6 +620,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   }, []);
   const [interimCaption, setInterimCaption] = useState('');
 
+  /* The last tile list we published to React, so `rebuild` can tell a real change from a no-op.
+     This is what makes the reconcile loop below free: without it, re-deriving every couple of
+     seconds would hand React a brand-new array each time and re-render the whole grid forever. */
+  const tilesRef = useRef([]);
+
   const rebuild = useCallback((room) => {
     if (!room) return;
     const list = [];
@@ -492,34 +642,51 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       p.trackPublications.forEach((pub) => {
         if (!pub.track) return;
         if (pub.source === Track.Source.ScreenShare) {
-          /* THE BLACK-FRAME FIX. When a screen share stops (our Share button OR the browser's own
-             "Stop sharing" bar), the publication can hang off the participant for a tick with a track
-             that is no longer being presented — and LiveKit does NOT reliably stop the underlying
-             MediaStreamTrack on unpublish, so its readyState can still read 'live'. A tile built from
-             it paints a frozen black frame that stays on the stage (firstScreen keeps promoting it,
-             and its tile id still exists so nothing clears it) until an unrelated rebuild — the user
-             toggling their camera — finally runs. So DON'T trust the track; gate on LiveKit's own
-             authoritative "is a share active" signal, which flips the instant sharing stops:
-               · local  → localParticipant.isScreenShareEnabled (false immediately on stop)
-               · remote → the publication is actually subscribed with a live track
-             (the readyState==='ended' check stays as a belt-and-suspenders for a genuinely dead track). */
+          /* THE BLACK-FRAME GUARD. A <video> whose track stops delivering frames does not go blank —
+             it holds the last frame it received, and the last frame of a screen share is usually
+             black. So a screen tile that outlives its share is a full-stage black rectangle, still
+             labelled "Presenting", that `firstScreen` keeps promoting and nothing clears.
+
+             The two sides need DIFFERENT tests, because the SDK behaves differently on each:
+               · LOCAL — `isScreenShareEnabled` flips the instant sharing stops, and `LocalTrack.stop()`
+                 really does stop the MediaStreamTrack, so `readyState === 'ended'` is a genuine
+                 second signal here. (The local participant also unpublishes in a clean order —
+                 delete, then emit, then clear — which is why the SHARER's own window always looked
+                 right while everyone else's did not.)
+               · REMOTE — neither of those applies. `RemoteTrack.stop()` deliberately does NOT stop
+                 the MediaStreamTrack (verified in livekit-client 2.19.2: it calls `disable()` so the
+                 transceiver can be re-used), so `readyState` stays 'live' forever and that check is
+                 dead weight on this side. `isSubscribed` is no better: it is literally
+                 `this.track !== undefined`, so it can only ever be true once we are past the
+                 `if (!pub.track)` line above. `isMuted` is the one remaining signal with content —
+                 it catches a sender that MUTES its screen track rather than unpublishing it.
+             The timing half of this — a rebuild that runs while the SDK is mid-teardown and every
+             field still reads "live" — is handled at the TrackUnsubscribed listener, not here. */
           const mst = pub.track.mediaStreamTrack;
-          const dead = mst && mst.readyState === 'ended';
-          const active = isLocal ? p.isScreenShareEnabled : (pub.isSubscribed !== false);
-          if (!dead && active) screen = pub.track;
+          const active = isLocal
+            ? (p.isScreenShareEnabled && !(mst && mst.readyState === 'ended'))
+            : !pub.isMuted;
+          if (active) screen = pub.track;
         } else if (pub.source === Track.Source.Camera) {
           vid = pub.track;
         }
       });
       const suffix = isLocal ? ':l' : '';
+      /* SNAPSHOT the mute flags onto the tile. `Tile` reads `participant.isMicrophoneEnabled` and
+         `isCameraEnabled` while rendering, but those live on the participant OBJECT, which LiveKit
+         mutates in place — so the change-detection below, which compares old tiles against new,
+         would see two identical entries and skip the re-render. The mic badge and the camera-off
+         avatar would then be frozen at whatever they were when something else last forced a render.
+         Capturing the values at build time is what makes the comparison able to see them move. */
+      const flags = { micEnabled: !!p.isMicrophoneEnabled, camEnabled: !!p.isCameraEnabled };
       if (screen) {
         list.push({ id: `${p.identity}${suffix}:screen`, participant: p, track: screen,
-                    isScreen: true, isLocal });
+                    isScreen: true, isLocal, ...flags });
       }
       // The camera tile is emitted even with no track: LiveKit MUTES a camera rather than
       // unpublishing it, and the Tile already paints the avatar placeholder in that case.
       list.push({ id: `${p.identity}${suffix}:cam`, participant: p, track: vid,
-                  isScreen: false, isLocal });
+                  isScreen: false, isLocal, ...flags });
     };
     room.remoteParticipants.forEach((p) => { if (!isServiceParticipant(p)) add(p, false); });
     /* Self LAST. Two things depend on it: the gallery reads left-to-right with you at the end (as
@@ -527,7 +694,17 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
        remote participant gets the PiP rather than your own camera. It is also why the hideable
        self-view tile can never BE `:first-child` while another person is in the room. */
     add(room.localParticipant, true);
-    setTiles(list);
+    /* Publish only a list that actually differs. Compared by IDENTITY of the LiveKit track object,
+       not by its underlying MediaStreamTrack — switching microphone or camera mid-call replaces the
+       MediaStreamTrack inside the SAME LiveKit track, and treating that as a change would re-render
+       the grid and re-run Tile's attach effect for no reason. */
+    const prev = tilesRef.current;
+    const same = prev.length === list.length && list.every((t, i) => {
+      const q = prev[i];
+      return q && q.id === t.id && q.track === t.track && q.isScreen === t.isScreen && q.isLocal === t.isLocal
+        && q.micEnabled === t.micEnabled && q.camEnabled === t.camEnabled;
+    });
+    if (!same) { tilesRef.current = list; setTiles(list); }
     setMicOn(room.localParticipant.isMicrophoneEnabled);
     setCamOn(room.localParticipant.isCameraEnabled);
     setSharing(!!room.localParticipant.isScreenShareEnabled);
@@ -541,6 +718,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     setStatus('connecting'); setError('');
 
     const onUpdate = () => { if (alive) rebuild(room); };
+    /* The <audio> nodes WE appended, keyed by the LiveKit track object. We have to keep our own list:
+       by the time RoomEvent.TrackUnsubscribed reaches us, `RemoteTrackPublication.setTrack(undefined)`
+       has ALREADY called `prevTrack.detach()`, and detach with no argument empties
+       `attachedElements` before the event is emitted — the same emit-before-clear ordering that
+       produced the black screen-share stage. So `detach()` returns an EMPTY array here and can never
+       be the list of nodes to remove; a hidden node was surviving every subscribe cycle. Scoped to
+       this effect, which is exactly one room connection. */
+    const audioEls = new Map();
     // one <audio> element PER remote audio track — attaching several tracks to a single element makes
     // livekit's attachToElement evict the previous one (only the last participant would be audible)
     const onAudio = (track) => {
@@ -554,15 +739,19 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         el.autoplay = true;
         el.style.display = 'none';
         (audioRef.current.parentNode || document.body).appendChild(el);
+        audioEls.set(track, el);
       } catch { /* ignore */ }
     };
-    /* Detach on unsubscribe — TrackUnsubscribed used to only rebuild, never removing the <audio>
-       element onAudio appended, so a participant leaving (or a resubscribe) orphaned a hidden audio
-       node in the DOM and could double up a live participant's audio. detach() removes every element
-       LiveKit bound to this track; we drop them from the document. */
+    /* Remove OUR node on unsubscribe. `track.detach()` is kept as belt-and-braces — it no-ops on an
+       already-empty list, and a RemoteAudioTrack's detach also disconnects its Web Audio graph — but
+       the removal that actually happens is the one keyed off `audioEls`. Screen sharing made this
+       matter: its audio track is created and torn down on every start/stop, so the orphans that used
+       to accumulate once per participant now accumulated once per share. */
     const offAudio = (track) => {
       if (track.kind !== 'audio') return;
       try { track.detach().forEach((el) => el.remove()); } catch { /* ignore */ }
+      const el = audioEls.get(track);
+      if (el) { audioEls.delete(track); try { el.remove(); } catch { /* ignore */ } }
     };
     const onData = (payload, participant, _kind, topic) => {
       if (!alive) return;
@@ -600,15 +789,63 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       .on(RoomEvent.ParticipantConnected, onParticipantJoin)
       .on(RoomEvent.ParticipantDisconnected, (p) => { if (alive) setHands((hs) => { const n = new Set(hs); n.delete(p?.identity); return n; }); onUpdate(); })
       .on(RoomEvent.TrackSubscribed, (t) => { onAudio(t); onUpdate(); })
-      .on(RoomEvent.TrackUnsubscribed, (t) => { offAudio(t); onUpdate(); })
+      /* THE BLACK STAGE, exactly. LiveKit emits Unsubscribed from INSIDE
+         `RemoteTrackPublication.setTrack(undefined)` — after `prevTrack.detach()` has already set
+         `srcObject = null` on our <video>, but BEFORE `this.track = undefined` on the next line, and
+         before `RemoteParticipant.trackPublications.delete(sid)` after that. EventEmitter is
+         synchronous, so `rebuild` ran in that window and every field it reads still said the share
+         was live: the publication was present, `pub.track` was set, and `isSubscribed` is literally
+         `this.track !== undefined`. It re-added a screen tile whose video had just been emptied — a
+         full-stage black rectangle, still captioned "Presenting", that nothing cleared until some
+         unrelated event (anyone toggling a mic) happened to rebuild again.
+         So rebuild TWICE: once now, because most transitions are fine, and once on the microtask
+         queue, by which point that synchronous mutation has finished and the publication is gone.
+         `queueMicrotask`, not a timer — it runs before the browser paints, so there is no flash. */
+      .on(RoomEvent.TrackUnsubscribed, (t) => { offAudio(t); onUpdate(); queueMicrotask(onUpdate); })
       // A failed subscribe leaves a camera tile that is pixel-identical to a mute and never repaints;
       // rebuild so it tracks the SDK's retry/state instead of freezing until an unrelated event.
       .on(RoomEvent.TrackSubscriptionFailed, onUpdate)
       .on(RoomEvent.LocalTrackPublished, onUpdate)
       .on(RoomEvent.LocalTrackUnpublished, onUpdate)
+      /* A REMOTE publish/unpublish. These were missing, and the unpublish is the one that matters:
+         LiveKit only fires TrackUnsubscribed when the track was actually subscribed at the time, so
+         an unpublish that arrives on a publication we had already lost the subscription to (a paused
+         adaptive stream, a failed or dropped subscribe, a reconnect) removed the publication and
+         told this component nothing. */
+      .on(RoomEvent.TrackPublished, onUpdate)
+      .on(RoomEvent.TrackUnpublished, onUpdate)
       .on(RoomEvent.TrackMuted, onUpdate)
       .on(RoomEvent.TrackUnmuted, onUpdate)
+      /* The SFU pausing or resuming a stream changes whether a tile has pixels, which is exactly the
+         difference between "a screen share" and "a black rectangle". */
+      .on(RoomEvent.TrackStreamStateChanged, onUpdate)
       .on(RoomEvent.ActiveSpeakersChanged, (spk) => { if (alive) setSpeakers((spk || []).map((s) => s.identity)); })
+      /* Hardware appearing or disappearing mid-call — plugging in a headset is the single most
+         common reason somebody wants the picker at all, and LiveKit itself may re-select a device
+         in response, so re-read both the list AND which device is now live. */
+      /* AUTOPLAY BLOCKED. A browser will refuse to play audio that was never unlocked by a user
+         gesture, and LiveKit's own retry — muting the element and playing it again — only applies
+         when the stream also carries video, so an audio-only element just fails and stays silent.
+         The room can recover, but only from inside a real click, so surface one. This matters more
+         now that a screen share brings its own audio track: an unlucky call would be silent with
+         nothing on screen to say so. `playing` is the event's own boolean, so LiveKit recovering by
+         itself clears the prompt too. */
+      .on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        if (!alive) return;
+        /* `canPlaybackAudio` also goes false for a reason that is NOT a blocked autoplay: on connect
+           LiveKit races an AudioContext resume against a 200ms timer and reports false if the resume
+           loses, which a busy main thread can easily cause. Alone in a room, or before anyone has
+           published audio, that would show a "your browser blocked the audio" banner about audio
+           that does not exist — and there would be nothing for the button to unblock. Only claim it
+           when there is remote audio that ought to be playing. */
+        const hasRemoteAudio = Array.from(room.remoteParticipants.values())
+          .some((p) => Array.from(p.audioTrackPublications.values()).some((pub) => pub.track));
+        setAudioBlocked(!room.canPlaybackAudio && hasRemoteAudio);
+      })
+      .on(RoomEvent.MediaDevicesChanged, () => { if (alive) refreshDevicesRef.current(); })
+      .on(RoomEvent.ActiveDeviceChanged, (kind, deviceId) => {
+        if (alive && kind) setActiveDev((d) => ({ ...d, [kind]: deviceId || '' }));
+      })
       .on(RoomEvent.DataReceived, onData)
       // A FULL reconnect unwinds every remote participant (they briefly leave the tile list) then
       // rejoins with the SAME identities. Surface the interim state and let the pin survive it (the
@@ -644,6 +881,11 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     // nulling the ref, and go through finalizeRef so this effect never re-runs on a re-render.
     return () => {
       alive = false;
+      /* Take the audio nodes out of the document ourselves. A disconnect does not necessarily emit a
+         per-track unsubscribe, and clearing the Map alone would strand the elements — they are
+         portalled to <body>, so nothing else would ever remove them. */
+      audioEls.forEach((el) => { try { el.remove(); } catch { /* ignore */ } });
+      audioEls.clear();
       try { finalizeRef.current(true); } catch { /* ignore */ }
       roomRef.current = null;
       try { room.disconnect(); } catch { /* ignore */ }
@@ -685,6 +927,20 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     t.start();
     return () => { try { t.stop(); } catch { /* ignore */ } transcriberRef.current = null; };
   }, [status, recording, showCaptions, browserCaptions, eid, myName, publish, pushCaption]);
+
+  /* CONVERGENCE — the tile list re-derives itself on a timer, not only on events.
+     Every fix above makes a specific transition observable, but this is a distributed real-time
+     system: a client cannot guarantee it saw every event, and the failure mode when it misses one is
+     the worst kind — a full-screen black rectangle that says "Presenting" and never goes away, with
+     no control that clears it and nothing to do but leave the call. So the truth is re-read from the
+     room a few times a minute and reconciled. It costs nothing: `rebuild` compares against the last
+     published list and only calls setTiles when something genuinely differs, so a steady call does
+     zero React work. This is a NET, not the fix — the events above are what make it instant. */
+  useEffect(() => {
+    if (status !== 'connected') return undefined;
+    const t = setInterval(() => { const r = roomRef.current; if (r) rebuild(r); }, TILE_RECONCILE_MS);
+    return () => clearInterval(t);
+  }, [status, rebuild]);
 
   /* A pin must not outlive its tile — a pinned participant leaving, or stopping their share, would
      otherwise leave the stage empty with no way back except un-pinning something invisible.
@@ -764,6 +1020,129 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   // ── controls ─────────────────────────────────────────────────────────────────
   const toggleMic = async () => { const r = roomRef.current; if (!r) return; const v = !micOn; setMicOn(v); try { await r.localParticipant.setMicrophoneEnabled(v); } catch { setMicOn(!v); } };
   const toggleCam = async () => { const r = roomRef.current; if (!r) return; const v = !camOn; setCamOn(v); try { await r.localParticipant.setCameraEnabled(v); } catch { setCamOn(!v); } };
+
+  /* Read the device lists.
+     PER KIND, deliberately — `Room.getLocalDevices()` with no kind cannot tell whether a list is
+     complete, so it takes the safe branch and calls getUserMedia for BOTH audio and video, which
+     turns the camera on just because somebody opened the speaker picker. Asking per kind also lets
+     the SDK do the one thing hand-rolled `enumerateDevices()` cannot: a browser reports EMPTY LABELS
+     until permission is granted, and `getLocalDevices(kind, true)` acquires it, re-enumerates and
+     stops its temporary track — the difference between "Microphone 1 / Microphone 2" and real names. */
+  const refreshDevices = useCallback(async () => {
+    const kinds = ['audioinput', 'videoinput', 'audiooutput'];
+    const lists = await Promise.all(kinds.map((k) => Room.getLocalDevices(k, true).catch(() => [])));
+    setDevices(Object.fromEntries(kinds.map((k, i) => [k, lists[i] || []])));
+    /* Re-read what is LIVE, not what we last asked for — LiveKit re-selects a device by itself when
+       hardware disappears. But `getActiveDevice` is not always an ANSWER: LiveKit seeds its map with
+       the literal string 'default' for all three kinds and only replaces it once a track is actually
+       published for that kind. So somebody who joined with their camera off, having chosen a
+       specific camera in the green room, would have that choice overwritten by the placeholder and
+       the picker would tick the wrong row. Adopt it only when it names a device we enumerated, and
+       never let the placeholder overwrite a real pick we already hold. */
+    const r = roomRef.current;
+    if (r) {
+      setActiveDev((d) => {
+        const next = { ...d };
+        kinds.forEach((k, i) => {
+          const id = r.getActiveDevice(k);
+          if (!id) return;
+          if (!(lists[i] || []).some((dev) => dev.deviceId === id)) return;
+          if (id === 'default' && next[k]) return;
+          next[k] = id;
+        });
+        return next;
+      });
+    }
+  }, []);
+  useEffect(() => { refreshDevicesRef.current = refreshDevices; }, [refreshDevices]);
+  // read the hardware once the call is up, so the first time the picker opens it is already correct
+  useEffect(() => { if (status === 'connected') refreshDevices(); }, [status, refreshDevices]);
+
+  /* Switch one device, and tell the truth about whether it worked.
+     Both failure channels are real and neither can be ignored: `switchActiveDevice` RETURNS false
+     when the constraint did not take, and THROWS for an audio output the browser cannot redirect
+     (every Safari-based browser refuses setSinkId outright) or for a device that has been unplugged
+     since the list was read — its `exact` argument defaults to true, so a missing device is an
+     OverconstrainedError, not a silent fallback. The optimistic tick is rolled back in both cases,
+     because a picker showing a checkmark against a device that is not live is worse than no picker. */
+  const switchDevice = useCallback(async (kind, deviceId) => {
+    const r = roomRef.current; if (!r) return;
+    /* `prev` comes from a REF, not from inside a setState updater. Reading it there would make the
+       updater impure, and React StrictMode invokes updaters twice in development — the second run
+       would capture the value the first run just wrote, so `prev` would BE the new device and the
+       rollback below would roll back to exactly what failed. */
+    const prev = activeDevRef.current[kind] || '';
+    /* ONLY THE NEWEST ATTEMPT MAY WRITE. Pick B, then pick C before B has resolved: if C succeeds
+       first and B then fails, B's rollback would write the device from BEFORE B — undoing C, which
+       is live. The picker would tick a device nobody is using. A per-kind sequence number makes a
+       superseded attempt silent: it neither rolls back nor toasts. */
+    const seq = (switchSeqRef.current[kind] = (switchSeqRef.current[kind] || 0) + 1);
+    const current = () => switchSeqRef.current[kind] === seq;
+    setActiveDev((d) => ({ ...d, [kind]: deviceId }));
+    try {
+      const ok = await r.switchActiveDevice(kind, deviceId);
+      if (!current()) return;
+      if (!ok) {
+        setActiveDev((d) => ({ ...d, [kind]: prev }));
+        toast('That device could not be used.', { type: 'error' });
+        return;
+      }
+      /* Keep the id we ASKED for. `getActiveDevice` is not updated for a kind with no published
+         track — switching microphone while muted is the ordinary case — so re-reading it here would
+         snap the tick back to LiveKit's 'default' placeholder even though the switch succeeded. The
+         ActiveDeviceChanged listener is what corrects this if LiveKit really does choose otherwise. */
+      setActiveDev((d) => ({ ...d, [kind]: deviceId }));
+    } catch (e) {
+      if (!current()) return;
+      setActiveDev((d) => ({ ...d, [kind]: prev }));
+      toast(e?.message || 'Could not switch to that device.', { type: 'error' });
+    }
+  }, []);
+
+  /* The picker itself. Microphone and speaker share one menu because they are one decision — "how do
+     I hear and get heard" — which is how Meet presents it; the camera gets its own off the Camera
+     control. Built with the app's portaled Menu, which already follows the window into native
+     fullscreen (AtmosProvider re-parents the overlay host into the fullscreen element).
+     NOT disabled while muted: LiveKit defers the restart to unmute and joining muted is the common
+     case, so disabling the picker there would strand somebody on the wrong microphone — the same
+     mistake the green room already documents and avoids. */
+  const deviceItems = useCallback((kind, heading) => {
+    const list = (devices[kind] || []).filter((d) => d.deviceId);
+    if (!list.length) return [{ head: heading }, { label: `No ${heading.toLowerCase()} found`, disabled: true }];
+    /* WHICH ROW IS TICKED. `getActiveDevice` is authoritative but only answers once LiveKit has
+       actually selected something, and the green room may have passed us nothing at all. When we
+       genuinely do not know, the live device is the one the browser would have picked: the entry
+       literally called `default` where the browser publishes one (Chrome), otherwise the first. */
+    const chosen = activeDev[kind]
+      || (list.some((d) => d.deviceId === 'default') ? 'default' : list[0].deviceId);
+    /* Every row carries a REAL deviceId. There is deliberately no synthetic "System default" row
+       mapping to '': `switchActiveDevice` builds its constraint as `{ exact: deviceId }` (its
+       `exact` argument defaults to true), so an empty id becomes `{ exact: '' }` and getUserMedia
+       throws OverconstrainedError. The browser's own `default` entry is the system default, and it
+       already labels itself as such ("Default - Studio Microphone"). */
+    return [
+      { head: heading },
+      ...list.map((d, i) => ({
+        label: d.label || (d.deviceId === 'default' ? `System default ${heading.toLowerCase()}` : `${heading} ${i + 1}`),
+        selected: chosen === d.deviceId,
+        onClick: () => switchDevice(kind, d.deviceId),
+      })),
+    ];
+  }, [devices, activeDev, switchDevice]);
+
+  const openAudioMenu = useCallback((anchorEl) => {
+    refreshDevices();                       // the list is read at the moment of choice, not at join
+    openMenu(anchorEl, [
+      ...deviceItems('audioinput', 'Microphone'),
+      { sep: true },
+      ...deviceItems('audiooutput', 'Speaker'),
+    ]);
+  }, [openMenu, deviceItems, refreshDevices]);
+
+  const openCameraMenu = useCallback((anchorEl) => {
+    refreshDevices();
+    openMenu(anchorEl, deviceItems('videoinput', 'Camera'));
+  }, [openMenu, deviceItems, refreshDevices]);
   /* The layout menu uses the app's portaled Menu (atmos-ui) — the meeting window is a floating,
      resizable surface (useCallWindow), and a popup positioned inside it would inherit the same
      zoom/stacking traps documented for the rest of the app. */
@@ -801,7 +1180,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
     const r = roomRef.current; if (!r) return;
     const v = !sharing;
     try {
-      await r.localParticipant.setScreenShareEnabled(v);
+      await r.localParticipant.setScreenShareEnabled(v, SCREEN_CAPTURE, SCREEN_PUBLISH);
       setSharing(v);
       /* Rebuild NOW, off the resolved promise, instead of waiting for the LocalTrackUnpublished
          event. On stop, the publication is already gone here, so the stale screen tile is dropped
@@ -830,17 +1209,20 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       toast('Screen recording is not supported by this browser.', { type: 'error' }); return;
     }
     const r = roomRef.current;
-    let screenTrack = null;
+    /* BOTH tracks. This used to collect the screen VIDEO only while asking MediaRecorder for
+       `codecs=vp9,opus` — so the file it produced advertised an audio codec and carried no audio.
+       Now that the share publishes its audio (SCREEN_CAPTURE above), the recording gets it too. */
+    let screenTrack = null, screenAudio = null;
     r?.localParticipant?.trackPublications?.forEach((publication) => {
-      if (publication.source === Track.Source.ScreenShare && publication.track) {
-        screenTrack = publication.track.mediaStreamTrack || null;
-      }
+      if (!publication.track) return;
+      if (publication.source === Track.Source.ScreenShare) screenTrack = publication.track.mediaStreamTrack || null;
+      else if (publication.source === Track.Source.ScreenShareAudio) screenAudio = publication.track.mediaStreamTrack || null;
     });
     if (!screenTrack) {
       toast('Start screen sharing before recording your screen.', { type: 'info' }); return;
     }
     try {
-      const stream = new MediaStream([screenTrack]);
+      const stream = new MediaStream(screenAudio ? [screenTrack, screenAudio] : [screenTrack]);
       const mime = MediaRecorder.isTypeSupported?.('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : '';
       const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       screenCaptureChunksRef.current = [];
@@ -1109,7 +1491,20 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 <span>Reconnecting…</span>
               </div>
             )}
-            {status === 'connected' && !reconnecting && overtime && !otDismissed && (
+            {/* The browser blocked audio playback. This is only recoverable from inside a real
+                click, so the banner IS the fix, not a warning about one. Ranked above the overtime
+                nudge: being unable to hear the call beats being reminded it has overrun. */}
+            {status === 'connected' && !reconnecting && audioBlocked && (
+              <div className="mtg-banner" role="alert">
+                <span>Your browser blocked the meeting audio.</span>
+                <button type="button" className="mtg-banner-act" onClick={async () => {
+                  const r = roomRef.current; if (!r) return;
+                  try { await r.startAudio(); setAudioBlocked(!r.canPlaybackAudio); }
+                  catch { toast('Your browser would not let the audio start.', { type: 'error' }); }
+                }}>Enable sound</button>
+              </div>
+            )}
+            {status === 'connected' && !reconnecting && !audioBlocked && overtime && !otDismissed && (
               <div className="mtg-banner" role="status">
                 <span>⏰ Scheduled time is up — wrap up or keep going.</span>
                 <button type="button" className="mtg-banner-x" onClick={() => setOtDismissed(true)} aria-label="Dismiss"><Icon name="x" size={13} /></button>
@@ -1211,8 +1606,13 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
           </div>
 
           <div className="mtg-ctlgroup" aria-label="Meeting controls">
-            <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}><Icon name={micOn ? 'mic' : 'micOff'} size={17} /></MeetingControl>
-            <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}><Icon name={camOn ? 'video' : 'videoOff'} size={17} /></MeetingControl>
+            {/* The caret picks the hardware: microphone AND speaker together, because "how do I hear
+                and get heard" is one decision. Deliberately NOT disabled while muted — LiveKit defers
+                the switch to unmute, and joining muted is the common case. */}
+            <MeetingControl label={micOn ? 'Mute' : 'Unmute'} off={!micOn} onClick={toggleMic} disabled={status !== 'connected'}
+              onMenu={openAudioMenu} menuTitle="Choose microphone and speaker"><Icon name={micOn ? 'mic' : 'micOff'} size={17} /></MeetingControl>
+            <MeetingControl label="Camera" title={camOn ? 'Turn camera off' : 'Turn camera on'} off={!camOn} onClick={toggleCam} disabled={status !== 'connected'}
+              onMenu={openCameraMenu} menuTitle="Choose camera"><Icon name={camOn ? 'video' : 'videoOff'} size={17} /></MeetingControl>
             <MeetingControl label="Share" title={sharing ? 'Stop sharing your screen' : 'Share your screen'} active={sharing} onClick={toggleShare} disabled={status !== 'connected'}><Icon name="screen" size={17} /></MeetingControl>
             <MeetingControl label="Capture" title={screenRecording ? 'Stop recording your screen' : 'Record your shared screen locally as a WebM file'} recording={screenRecording} onClick={toggleScreenCapture} disabled={status !== 'connected' || (!sharing && !screenRecording)}><Icon name="capture" size={17} /></MeetingControl>
             {/* LAYOUT — Auto follows the room (a shared screen takes the stage, otherwise everyone

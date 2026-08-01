@@ -133,13 +133,46 @@ def _visible_to(ev, uid):
     everyday calendar UI puts on screen, and being an admin does not put you on somebody's focus
     block. Google draws the same line: a Workspace super-admin sees "Busy" in their own calendar and
     uses a separate, audited admin surface when they genuinely need more. Privilege is not
-    participation."""
+    participation.
+
+    An admin who genuinely needs more turns it on: Settings → Members & permissions → Calendar
+    privacy. That is `_admin_sees_all()` below, applied at the ONE call site in `list_events` rather
+    than hidden inside this function, so the override stays visible next to the rule it relaxes."""
     if (ev.get("visibility") or "default") == "public":
         return True
     if not uid:
         # Unidentified caller: fail open ONLY outside production, matching _can_see's own rule.
         return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
     return uid in _event_uids(ev)
+
+
+def _admin_sees_all():
+    """Has this workspace's admin switched full event detail ON for admins, and is the caller one?
+
+    Two conditions, both required, and both fail closed:
+      · the caller holds `team.manage` in the ACTIVE workspace — the same permission that gates the
+        Settings pane holding the switch, so "admin" means one thing in both places; and
+      · the workspace's `calendar_admin_view_all` switch is on (default OFF).
+
+    Resolved ONCE per `list_events` call, not per event: `effective_for_ctx` reads the membership row
+    and the workspace row, so per-event evaluation would be one lookup per calendar block. Any failure
+    (no workspace, IAM unreachable, a legacy row) returns False — a privacy override must never be the
+    thing that switches itself on when something goes wrong."""
+    try:
+        wid = _active_workspace_id()
+        if not wid:
+            return False
+        u = _active_user() or {}
+        uid = str(u.get("id") or u.get("user_id") or "")
+        if not uid:
+            return False
+        from auth import store as _astore
+        if not _astore.get_calendar_admin_view_all(wid):
+            return False
+        from iam import authz as _authz
+        return "team.manage" in _authz.effective_for_ctx({"user": u, "user_id": uid, "workspace_id": wid})
+    except Exception:
+        return False
 
 
 def _redact(ev):
@@ -402,11 +435,14 @@ def list_events(target=None, redact=True):
         out = _fresh_people(out)
         if redact:
             uid = _current_uid()
+            # The one admin override, resolved ONCE for the whole page (see _admin_sees_all): when the
+            # workspace has switched it on and this caller can manage the workspace, nothing is reduced.
+            see_all = _admin_sees_all()
             # REDACT LAST. `_fresh_people` rewrites organizer/guest names and avatars from the live
             # users table, so redacting before it would have the name written straight back on.
             red = []
             for ev in out:
-                if _visible_to(ev, uid):
+                if see_all or _visible_to(ev, uid):
                     red.append(ev)
                 elif ev.get("busy") is False:
                     # A foreign event marked "free" blocks nothing, so the only thing it could convey

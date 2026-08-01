@@ -844,6 +844,39 @@ def update_workspace_meta(workspace_id, name=None, description=None, logo=None):
     db.ac(f"UPDATE workspaces SET {', '.join(sets)} WHERE id = :wid", params)
 
 
+# ── Workspace privacy switches ────────────────────────────────────────────────
+# Stored as schemaless properties on the workspace row, exactly like `description` / `role_permissions`
+# / `codebase_repo`. They are tenant-owned configuration, so they must live on the tenant's row and
+# never in a process-global env var.
+
+def get_calendar_admin_view_all(workspace_id):
+    """May a workspace ADMIN read other people's calendar event details, or only their busy blocks?
+
+    Default OFF, and that default is the point. `calevents.store._visible_to` shows full detail only to
+    people who are ON an event; everyone else sees "Busy". Administering a workspace is not the same as
+    being invited to someone's therapy appointment — so the extra reach is a switch an admin turns on
+    deliberately, not something they inherit by being an admin. Stored per workspace; a missing/legacy
+    value reads as False (fail closed toward privacy)."""
+    ws = get_workspace_by_id(workspace_id) or {}
+    return _truthy(ws.get("calendar_admin_view_all"))
+
+
+def set_calendar_admin_view_all(workspace_id, on):
+    """Persist the switch above. Stored as "1"/"" rather than a JSON boolean so a legacy row, a missing
+    column and an explicit OFF all read the same way through `_truthy`."""
+    db.ac("UPDATE workspaces SET calendar_admin_view_all = :calviewall WHERE id = :wid",
+          {"calviewall": "1" if on else "", "wid": workspace_id})
+    return bool(on)
+
+
+def _truthy(v):
+    """Read a stored switch. Accepts the real boolean ArcadeDB may hand back as well as the "1"/"" form
+    we write, so the value round-trips whichever way it got into the row."""
+    if isinstance(v, bool):
+        return v
+    return str(v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def get_workspace_codebase(workspace_id):
     """Return the workspace's approved Act codebase configuration, or ``None``.
 

@@ -6,7 +6,9 @@
 //   avatar (people) ▸ brand (tools/sources) ▸ colored dot (status) ▸ glyph icon.
 //
 // Item: { label, sub, avatar|brand|dot|icon, selected, danger, score, scoreBand,
-//         scoreText, scoreTitle, hint, sep, onClick }.
+//         scoreText, scoreTitle, hint, sep, head, disabled, onClick }.
+// `sep` and `head` are structural rows, not choices: they cannot be picked, are never filtered out
+// by the search box, and do not count towards the threshold that decides whether to show one.
 //   score = 0-100 (drives the bar width). scoreText overrides the "N%" readout
 //   (e.g. "8/10"); scoreTitle sets the score tooltip; hint sets the row tooltip.
 //
@@ -40,6 +42,11 @@ export function ItemVisual({ it }) {
 
 function MenuItem({ it, onPick }) {
   if (it.sep) return <div className="menu__sep" />;
+  /* A GROUP HEADING — inert, like `sep`, but it names what follows. Needed the moment one menu holds
+     two lists of the same shape: the meeting's audio picker stacks microphones over speakers, and
+     both start with an entry called "System default", so without a heading the second list reads as
+     a duplicate of the first. */
+  if (it.head) return <div className="menu__head">{it.head}</div>;
   /* `disabled` is enforced here, not just styled. An item that LOOKS unavailable but still fires on
      click is worse than one that is simply absent — the caller has already decided the action cannot
      run (the page is locked, the AI is mid-request, the viewer cannot manage sharing), so the menu
@@ -127,15 +134,27 @@ export function Menu({ anchor, anchorRect, items = [], search = false, placehold
   const pick = (it) => { close && close(); it.onClick && it.onClick(); };
   const ql = q.toLowerCase();
   const rows = items.map((it, i) => {
-    if (it.sep) return { it, i, show: true };
+    // structural rows carry no label to match against, so they are never filtered out by a query
+    if (it.sep || it.head) return { it, i, show: true };
     const lbl = `${it.label} ${it.sub || ''}`.toLowerCase();
     return { it, i, show: !ql || lbl.indexOf(ql) > -1 };
   });
 
   const cls = ['menu', search && 'menu--search', scored && 'menu--scored'].filter(Boolean).join(' ');
+  /* A structural row is not a choice, so it must not keep the menu looking populated. Filtering to
+     nothing while a heading and a separator survived rendered two orphan labels where "No matches"
+     belonged, and a heading whose whole group was filtered away introduced an empty group. So:
+     decide the empty state on PICKABLE rows, and while a query is active keep a structural row only
+     when a pickable row still follows it before the next structural one. */
   const shown = rows.filter((r) => r.show);
-  const body = shown.length
-    ? shown.map((r) => <MenuItem key={r.i} it={r.it} onPick={pick} />)
+  const pickable = shown.filter((r) => !r.it.sep && !r.it.head);
+  const visible = !ql ? shown : shown.filter((r, idx) => {
+    if (!r.it.sep && !r.it.head) return true;
+    const next = shown[idx + 1];
+    return !!next && !next.it.sep && !next.it.head;
+  });
+  const body = pickable.length
+    ? visible.map((r) => <MenuItem key={r.i} it={r.it} onPick={pick} />)
     : <div className="menu__empty">{q ? `No matches for “${q}”` : 'Nothing to choose'}</div>;
 
   const tree = (
@@ -181,7 +200,8 @@ export function useMenu() {
     const el = anchor && anchor.getBoundingClientRect ? anchor : anchor?.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
-    const search = opts.search != null ? opts.search : items.filter((i) => !i.sep).length >= 6;
+    // count only rows you could actually pick — separators and headings are not choices
+    const search = opts.search != null ? opts.search : items.filter((i) => !i.sep && !i.head).length >= 6;
     // `self` is filled in below, before any close can fire — the guard drops the global on close so it
     // never closes an already-closed handle (a no-op that also pinned a stale provider closure forever).
     const self = {};
