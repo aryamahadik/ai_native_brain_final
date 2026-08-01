@@ -2078,3 +2078,20 @@
    on one line and clip — each chip already carries its own title tooltip. */
 .data-nodes-table .data-meta{ flex-wrap:nowrap; min-width:0; overflow:hidden; }
 .data-nodes-table .data-mchip{ flex:0 0 auto; }
+
+/* ── PAGE ICON PICKER — the Emoji / Upload tabs and the option rows ────────────────────────────
+   A page icon can be an emoji, an uploaded image, or the workspace mark (see components/pages/
+   PageIcon.js for the stored forms). These style only the picker's own chrome. */
+.pg-icontab{
+  border:0; background:none; cursor:pointer; padding:5px 10px; border-radius:var(--r-sm);
+  font:inherit; font-size:var(--t-sm); color:var(--text-2);
+}
+.pg-icontab:hover{ background:var(--fill); color:var(--text); }
+.pg-icontab--on{ background:var(--fill); color:var(--text); font-weight:600; }
+.pg-iconopt{
+  display:flex; align-items:center; gap:10px; width:100%;
+  padding:8px 10px; border:1px solid var(--hairline); border-radius:var(--r-sm);
+  background:none; font:inherit; font-size:var(--t-sm); color:var(--text); cursor:pointer;
+}
+.pg-iconopt:hover{ background:var(--fill); }
+.pg-iconopt:disabled{ opacity:.6; cursor:default; }

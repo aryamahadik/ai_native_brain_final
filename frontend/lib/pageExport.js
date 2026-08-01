@@ -207,7 +207,7 @@ const PRINT_CSS = `
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.5px;line-height:1.5;letter-spacing:-.011em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.pgx{max-width:760px;margin:0 auto;padding:54px 40px 96px}
+.pgx{max-width:var(--pgx-w,760px);margin:0 auto;padding:54px 40px 96px}
 .pgx-cover{height:200px;border-radius:8px;margin:0 0 24px;background-size:cover;background-position:center;background-color:var(--x-fill)}
 .pgx-head{margin:0 0 12px}
 .pgx-icon{font-size:44px;line-height:1;margin-bottom:8px}
@@ -307,6 +307,13 @@ body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.
 .pgx-sheet caption.pgx-sheet-cap{caption-side:top;text-align:left;font-family:var(--x-mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);padding:0 0 5px}
 .pgx-sheet td{padding:5px 9px;border:1px solid var(--x-hairline);vertical-align:top;white-space:pre-wrap}
 .pgx-sheet-note{font-size:10.5px;margin-top:4px}
+/* AI-AUTHORED WEB PAGE — rendered in its own sandboxed frame (see the html_artifact case). The
+   frame reports its height, and the small listener at the end of the document applies it; the
+   fallback height is what a frame gets if that message never arrives (e.g. a static document that
+   fires no resize), so it is never a zero-height blank. */
+.pgx-art{margin:14px 0;page-break-inside:avoid;break-inside:avoid}
+.pgx-art-cap{font-family:var(--x-mono);font-size:11px;letter-spacing:.04em;color:var(--x-t3);margin-bottom:5px}
+.pgx-art-f{display:block;width:100%;height:620px;border:1px solid var(--x-hairline);border-radius:8px;background:#fff}
 .pgx-db-title{font-size:15px;font-weight:600;color:var(--x-strong);margin:0 0 6px}
 .pgx-tbl{width:100%;border-collapse:collapse;font-size:12.5px;border:1px solid var(--x-hairline)}
 .pgx-tbl thead th{font-family:var(--x-mono);font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);text-align:left;padding:9px 12px;border-bottom:1px solid var(--x-border);border-right:1px solid var(--x-hairline);background:var(--x-fill);white-space:nowrap;vertical-align:bottom}
@@ -490,7 +497,20 @@ function blockHtml(b, headings, extra) {
        fetch access — the exact thing the sandboxed frame exists to prevent — and the downloaded
        file would be a self-contained phishing document wearing our branding, outside any CSP we
        control. The document is only ever safe inside HtmlArtifactFrame. Do not "improve" this. */
-    case 'html_artifact': return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '');
+    case 'html_artifact': {
+      /* THE DESIGN ITSELF, not a card — but ONLY inside a sandboxed frame.
+         §0bq's rule is that the artifact's markup must never be INLINED into this document, because
+         `exportPagePdf` renders this string in a SAME-ORIGIN, UNSANDBOXED iframe and `exportPageHtml`
+         hands it to the user as a file: inlined <script> would run at the app's origin. A NESTED
+         `sandbox="allow-scripts"` frame (no allow-same-origin) gets an OPAQUE origin — it cannot
+         touch this document, its storage or its cookies — so the boundary that rule protects still
+         holds while the user finally gets their page in the export. `srcdoc` carries the document
+         with the same CSP meta the app applies (built in resolveExtras); nothing is fetched. */
+      const doc = extra && extra.artifacts && extra.artifacts[b.artifact_id];
+      if (!doc) return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '');
+      const cap = b.title ? `<div class="pgx-art-cap">🌐 ${esc(b.title)}</div>` : '';
+      return `<div class="pgx-art">${cap}<iframe class="pgx-art-f" sandbox="allow-scripts" loading="eager" title="${esc(b.title || 'Web page')}" srcdoc="${esc(doc)}"></iframe></div>`;
+    }
     case 'embed': return embedCard(b);
     case 'initiative_view': return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '');
     case 'paragraph': default:
@@ -777,7 +797,10 @@ export function blocksBodyHtml(blocks, extra) {
     flush();
     // `span` is the column's width weight in the editor; carry it so a 2:1 split stays 2:1 on paper
     const cols = row.cols
-      .map((c) => `<div class="pgx-col" style="flex:${Math.max(1, Number(c.span) || 1)} 1 0">${blockSeqHtml(c.items, headings, extra)}</div>`)
+      .map((c) => `<div class="pgx-col" style="flex:1 1 0">${blockSeqHtml(c.items, headings, extra)}</div>`)
+      /* `flex:1` — EQUAL columns, because that is what the editor renders (PageEditor gives every
+         .pg-col `flex: 1` and never reads `span`). Honouring `span` here made a span=2 block twice
+         as wide in the export as it is on the page, i.e. the export stopped matching the page. */
       .join('');
     out.push(`<div class="pgx-row">${cols}</div>`);
   }
@@ -787,9 +810,36 @@ export function blocksBodyHtml(blocks, extra) {
 
 export function blocksToHtml(blocks, { title, icon, cover } = {}, extra) {
   const body = blocksBodyHtml(blocks, extra);
+  /* The exported document widens with the column count, exactly like the page (PageEditor's
+     DOC_BASE_W + (maxCols-1) * DOC_COL_STEP). Pinned at one width, a 3-column layout that is
+     1320px on screen was squeezed into 760px on paper — the columns survived but the proportions
+     did not, which is the same failure as not exporting them at all. */
+  const maxCols = groupRows(blocks || []).reduce((m, r) => Math.max(m, r.cols.length), 1);
+  /* Size each artifact frame from the height it reports. Same message the app listens for, so a
+     document sized by its own script is not clipped in the file or on paper. Added ONLY when there
+     is an artifact, so an ordinary export stays script-free. */
+  const artScript = (extra && extra.artifacts && Object.keys(extra.artifacts).length)
+    ? '<script>addEventListener("message",function(e){var d=e.data;if(!d||d.__atmosArtifact!==1)return;'
+      + 'var f=document.querySelectorAll(".pgx-art-f");for(var i=0;i<f.length;i++){if(f[i].contentWindow===e.source){'
+      + 'f[i].style.height=Math.max(80,Math.min(4000,Number(d.height)||0))+"px";}}});<\/script>'
+    : '';
+  const docW = 760 + Math.max(0, maxCols - 1) * 300;
   const coverHtml = cover ? `<div class="pgx-cover" style="background-image:url('${esc(cover)}')"></div>` : '';
-  const head = `<header class="pgx-head">${icon ? `<div class="pgx-icon">${esc(icon)}</div>` : ''}<div class="pgx-title">${esc(title || 'Untitled')}</div></header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx">${coverHtml}${head}<div class="pgx-body">${body}</div></article></body></html>`;
+  /* A page icon is an emoji OR a reference (see components/pages/PageIcon.js). Printing the raw
+     value would put the literal text "img:/api/pages/asset/…" at the top of the export, so an
+     uploaded logo is rendered as a real <img> (absolutised, and inlined by resolveExtras when it
+     could be fetched). A "logo:" workspace mark is DRAWN by a React component we cannot run here,
+     so it is omitted rather than printed as its id — an absent icon reads better than a stray token. */
+  let iconHtml = '';
+  if (icon && icon.startsWith('img:')) {
+    const raw = icon.slice(4);
+    const src = (extra && extra.images && extra.images[raw]) || absoluteAssetUrl(raw);
+    iconHtml = `<div class="pgx-icon"><img src="${esc(src)}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;display:block"/></div>`;
+  } else if (icon && !icon.startsWith('logo:')) {
+    iconHtml = `<div class="pgx-icon">${esc(icon)}</div>`;
+  }
+  const head = `<header class="pgx-head">${iconHtml}<div class="pgx-title">${esc(title || 'Untitled')}</div></header>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx" style="--pgx-w:${docW}px">${coverHtml}${head}<div class="pgx-body">${body}</div></article>${artScript}</body></html>`;
 }
 
 /* ── resolving what the blocks only REFERENCE ─────────────────────────────────────────────────────
@@ -805,20 +855,32 @@ export function blocksToHtml(blocks, { title, icon, cover } = {}, extra) {
 const IMG_INLINE_MAX_BYTES = 4 * 1024 * 1024;   // per image; beyond this the URL is kept
 const IMG_INLINE_MAX_COUNT = 40;                // a photo essay should not become a 200 MB file
 
-async function resolveExtras(blocks) {
+// the asset URL behind an "img:" page icon, so it can be inlined with the rest of the pictures
+const iconAssetUrl = (meta) => {
+  const ic = (meta && meta.icon) || '';
+  return typeof ic === 'string' && ic.startsWith('img:') ? ic.slice(4) : '';
+};
+
+async function resolveExtras(blocks, iconUrl = '') {
   const ids = [...new Set((blocks || [])
     .filter((b) => b && b.type === 'spreadsheet' && b.sheet_id)
     .map((b) => String(b.sheet_id)))];
   const imgs = [...new Set((blocks || [])
     .filter((b) => b && b.type === 'image' && b.url && !/^data:/i.test(String(b.url)))
-    .map((b) => String(b.url)))];
+    .map((b) => String(b.url))
+    // the PAGE ICON is an image too when it is an uploaded logo — inline it like any other
+    .concat(iconUrl && !/^data:/i.test(iconUrl) ? [iconUrl] : []))];
+  const arts = [...new Set((blocks || [])
+    .filter((b) => b && b.type === 'html_artifact' && b.artifact_id)
+    .map((b) => String(b.artifact_id)))];
   const eqs = [...new Set((blocks || [])
     .filter((b) => b && b.type === 'equation' && String(b.latex || '').trim())
     .map((b) => String(b.latex).trim()))];
-  if (!ids.length && !imgs.length && !eqs.length) return {};
+  if (!ids.length && !imgs.length && !eqs.length && !arts.length) return {};
   const sheets = {};
   const images = {};
   const math = {};
+  const artifacts = {};
   try {
     const { getSheet } = await import('@/lib/pagesApi');
     await Promise.all(ids.map(async (id) => {
@@ -857,18 +919,35 @@ async function resolveExtras(blocks) {
       }
     } catch { /* katex unavailable → every equation exports as its source */ }
   }
-  return { sheets, images, math };
+  /* AI-authored web pages. The document is fetched and wrapped in the SAME policy the app renders it
+     under (buildArtifactSrcDoc → the CSP meta + the height reporter), so the export embeds exactly
+     what the page shows. See the html_artifact case in blockHtml for why this is safe. */
+  if (arts.length) {
+    try {
+      const [{ getHtmlArtifact }, { buildArtifactSrcDoc }] = await Promise.all([
+        import('@/lib/chatFiles'),
+        import('@/components/common/HtmlArtifactFrame'),
+      ]);
+      await Promise.all(arts.map(async (aid) => {
+        try {
+          const a = await getHtmlArtifact(aid);
+          if (a && a.html) artifacts[aid] = buildArtifactSrcDoc(a.html);
+        } catch { /* this one stays a card */ }
+      }));
+    } catch { /* unavailable → every artifact stays a card */ }
+  }
+  return { sheets, images, math, artifacts };
 }
 
 // ── downloads / print ─────────────────────────────────────────────────────────────
 // All three are ASYNC because of resolveExtras above. Callers that do not await still work — the
 // download/print fires when the data lands — but awaiting lets a caller show progress.
 export async function exportPageMarkdown(blocks, meta) {
-  const extra = await resolveExtras(blocks);
+  const extra = await resolveExtras(blocks, iconAssetUrl(meta));
   downloadBlob(`${slug(meta && meta.title)}.md`, blocksToMarkdown(blocks, meta || {}, extra), 'text/markdown;charset=utf-8');
 }
 export async function exportPageHtml(blocks, meta) {
-  const extra = await resolveExtras(blocks);
+  const extra = await resolveExtras(blocks, iconAssetUrl(meta));
   downloadBlob(`${slug(meta && meta.title)}.html`, blocksToHtml(blocks, meta || {}, extra), 'text/html;charset=utf-8');
 }
 // PDF = Notion's "Print → Save as PDF": render the EXACT SAME blocksToHtml() document (whose embedded
@@ -876,7 +955,7 @@ export async function exportPageHtml(blocks, meta) {
 // hidden iframe and print it. HTML file == PDF == on-screen page, because all three share one HTML string.
 export async function exportPagePdf(blocks, meta) {
   try {
-    const extra = await resolveExtras(blocks);
+    const extra = await resolveExtras(blocks, iconAssetUrl(meta));
     const html = blocksToHtml(blocks, meta || {}, extra);
     const iframe = document.createElement('iframe');
     Object.assign(iframe.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0', visibility: 'hidden' });

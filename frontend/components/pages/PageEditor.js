@@ -33,6 +33,7 @@ import {
   prepareBlocksForInsert, sheetSourceIds, artifactSourceIds, normalizeBlockPayload,
 } from './blockClipboard';
 import EmojiPicker from './EmojiPicker';
+import PageIcon from './PageIcon';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
 import { renderInto } from './mentionRender';
@@ -1054,7 +1055,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [slash, setSlash] = useState(null);
   const [mention, setMention] = useState(null);
   const [members, setMembers] = useState(cachedMembers());
-  const [emojiOpen, setEmojiOpen] = useState(null);   // { top, bottom, left, x } anchor rect while the page-icon picker is open
+  const [emojiOpen, setEmojiOpen] = useState(null);
+  const [iconWorkspace, setIconWorkspace] = useState(null);   // {logo,slug,name} for the picker's company-logo option   // { top, bottom, left, x } anchor rect while the page-icon picker is open
   const emojiClosedAt = useRef(0);                    // see the icon button's onClick — makes it a real toggle
   const closeEmoji = useCallback(() => { emojiClosedAt.current = Date.now(); setEmojiOpen(null); }, []);
   const [coverEdit, setCoverEdit] = useState(false);
@@ -1759,6 +1761,24 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       setTimeout(() => { const el = blockEls.current.get(id); if (el) { el.textContent = ''; setCaret(el, 0); } }, 0);
     }
   }, [onAction, commit, locked]);
+
+  /* The workspace mark, fetched the FIRST time the icon picker opens (never on page load - only the
+     picker's company-logo option needs it). A failure simply hides that option. */
+  useEffect(() => {
+    if (!emojiOpen || iconWorkspace) return undefined;
+    let dead = false;
+    (async () => {
+      try {
+        const { me } = await import('@/lib/authApi');
+        const sess = await me();
+        const ws = (sess && Array.isArray(sess.workspaces))
+          ? (sess.workspaces.find((w) => w.id === sess.active_workspace_id) || sess.workspaces[0])
+          : null;
+        if (!dead && ws) setIconWorkspace({ logo: ws.logo, slug: ws.slug, name: ws.name });
+      } catch { /* the company-logo option just will not appear */ }
+    })();
+    return () => { dead = true; };
+  }, [emojiOpen, iconWorkspace]);
 
   const addAtEnd = useCallback(() => { if (locked) return; const nb = { id: uid(), type: 'paragraph', text: '' }; focusAfter.current = { id: nb.id, caret: 0 }; commit((prev) => [...prev, nb]); }, [commit, locked]);
 
@@ -2941,7 +2961,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               if (Date.now() - emojiClosedAt.current < 300) return;
               const r = e.currentTarget.getBoundingClientRect();
               setEmojiOpen({ top: r.top, bottom: r.bottom, left: r.left, x: r.left });
-            }}>{icon || '📄'}</button>
+            }}><PageIcon icon={icon} size={46} seed={iconWorkspace && (iconWorkspace.slug || iconWorkspace.name)} /></button>
           {/* The ~400px picker used to render INLINE as a bare `.menu` (position:fixed with no top/left),
               so it took its static position inside the doubly-zoomed `.doc` and ran straight off the
               bottom of the screen. <Floating> is the collision-aware positioner every other Pages popover
@@ -2952,6 +2972,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               <EmojiPicker
                 onPick={(e2) => { setIcon(e2); setEmojiOpen(null); saveMeta({ icon: e2 }); }}
                 onRemove={() => { setIcon(''); setEmojiOpen(null); saveMeta({ icon: '' }); }}
+                /* An uploaded icon is stored as a page ASSET through the same endpoint a cover
+                   uses, so it inherits the page's own permissions and lifecycle. */
+                onUpload={(file) => uploadPageCover(pid, file)}
+                workspace={iconWorkspace}
                 onClose={closeEmoji} />
             </Floating>
           )}

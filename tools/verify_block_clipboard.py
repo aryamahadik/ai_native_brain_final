@@ -234,10 +234,24 @@ ok("a corrupt/foreign payload falls back instead of throwing",
 
 # ── G8: security — an html_artifact must never be inlined by the shared serializer ───────────────
 group("g8_artifact_stays_inert")
-ok("blockHtml renders html_artifact as an inert card",
-   re.search(r"case 'html_artifact': return refCard\(", EXPORT) is not None,
-   "blocksBodyHtml now also feeds the CLIPBOARD, so inlining would put live markup on it")
-ok("the export path never emits a srcdoc", "srcDoc" not in EXPORT and "srcdoc" not in EXPORT)
+# The artifact is now EXPORTED rather than carded — the user asked for their design in the file. The
+# §0bq boundary is unchanged and still asserted, in its correct form: the markup must never be INLINED
+# into the export document (exportPagePdf renders that in a SAME-ORIGIN, UNSANDBOXED iframe and
+# exportPageHtml hands it to the user as a file). A NESTED sandboxed frame has an opaque origin, so
+# embedding it THERE is safe — what must never happen is the markup reaching the document unsandboxed.
+_srcdocs = re.findall(r"srcdoc=", EXPORT)
+ok("every srcdoc the exporter emits is on a SANDBOXED frame",
+   len(_srcdocs) == len(re.findall(r'sandbox="allow-scripts"[^>]*srcdoc=', EXPORT)),
+   f"{len(_srcdocs)} srcdoc(s) emitted")
+ok("the artifact html is ESCAPED into that attribute, never written as markup",
+   "srcdoc=\"${esc(doc)}\"" in EXPORT)
+ok("the sandbox never gains same-origin",
+   re.search(r'sandbox="[^"]*allow-same-origin', EXPORT) is None,
+   "that one token would hand the artifact this document's origin")
+# and the CLIPBOARD still carries only the inert card: blocksToClipboardParts calls blocksBodyHtml
+# with NO resolved data, so an artifact there can only ever render as refCard.
+ok("the clipboard flavor resolves no artifact, so it can never carry a live document",
+   "blocksBodyHtml(clean)" in CLIP)
 
 
 # ── G9: the adversarial-review fixes ─────────────────────────────────────────────────────────────
@@ -336,7 +350,9 @@ ok("the export reconstructs ROWS and COLUMNS", "export function groupRows(" in E
 ok("…by the same rule the editor groups with (consecutive same `row` id)",
    "cur.rid === rid" in EXPORT and "b.col || b.id" in EXPORT)
 ok("…and emits a real row/column container", ".pgx-row{display:flex" in EXPORT)
-ok("column `span` becomes a width weight, so a 2:1 split stays 2:1", "flex:${Math.max(1, Number(c.span) || 1)}" in EXPORT)
+ok("columns are EQUAL, matching the editor (which never reads `span`)",
+   "flex:1 1 0" in EXPORT and "Number(c.span)" not in EXPORT,
+   "honouring span made a span=2 block twice as wide in the file as it is on the page")
 ok("consecutive full-width blocks are still ONE sequence",
    "const flush = () =>" in EXPORT,
    "emitting each row separately turned a five-item list into five one-item lists")
@@ -385,6 +401,46 @@ ok("…through the SAME Pages serializers, so the file matches the page",
    "from \"@/lib/pageExport\"" in DRAFTCARD)
 ok("…and its menu survives the click-away listener",
    "onMouseDown={(e) => e.stopPropagation()}" in DRAFTCARD)
+
+
+# ── G12: the design block in the export, and the picture page-icon ───────────────────────────────
+group("g12_design_and_icon")
+
+# An html_artifact is now EXPORTED — but only ever inside a sandboxed frame. §0bq's rule is that its
+# markup must never be INLINED into the export document (exportPagePdf renders that in a SAME-ORIGIN,
+# UNSANDBOXED iframe). A nested sandboxed frame has an opaque origin, so the boundary still holds.
+ok("the artifact is embedded, not carded", "pgx-art-f" in EXPORT)
+ok("…in a sandboxed frame", 'sandbox="allow-scripts"' in EXPORT)
+ok("…whose sandbox never gains same-origin",
+   re.search(r'sandbox="[^"]*allow-same-origin', EXPORT) is None,
+   "asserted on the ATTRIBUTE — the comments above it legitimately name the token")
+ok("…carried by srcdoc, escaped", 'srcdoc="${esc(doc)}"' in EXPORT)
+ok("…and it still falls back to the card when it could not be fetched",
+   "if (!doc) return refCard('🌐'" in EXPORT)
+ok("the artifact document is built with the app's own policy (CSP + reporter)",
+   "buildArtifactSrcDoc" in EXPORT)
+ok("the height listener is clamped", "Math.min(4000" in EXPORT)
+ok("…and is only added when there IS an artifact (an ordinary export stays script-free)",
+   "artScript" in EXPORT)
+
+# the page icon can now be a picture
+ICONC = read("frontend/components/pages/PageIcon.js")
+ok("there is ONE renderer for every icon form", "export default function PageIcon(" in ICONC)
+ok("…covering emoji, an uploaded image, and the workspace mark",
+   "ICON_IMG" in ICONC and "ICON_LOGO" in ICONC and "WorkspaceLogo" in ICONC)
+ok("…and an unknown value degrades to text rather than a blank icon", "fallback" in ICONC)
+ok("the page header renders through it", "<PageIcon icon={icon}" in EDITOR)
+ok("the tree renders through it too (same mark in both places)",
+   "<PageIcon icon={p.icon}" in read("frontend/components/pages/PagesPage.js"))
+PICKER = read("frontend/components/pages/EmojiPicker.js")
+ok("the picker offers Upload alongside Emoji", "pg-icontab" in PICKER)
+ok("…and the company logo as a ready option", "Company logo" in PICKER)
+ok("…with the upload bounded and type-checked", "4 * 1024 * 1024" in PICKER and "^image" in PICKER)
+ok("the export renders a picture icon rather than printing its reference",
+   "icon.startsWith('img:')" in EXPORT and "!icon.startsWith('logo:')" in EXPORT)
+m = re.search(r'"icon": \(icon or ""\)\[:(\d+)\]', STORE)
+ok("the server can STORE a reference-length icon", bool(m) and int(m.group(1)) >= 200,
+   "40 chars fitted an emoji and would silently truncate an asset path into a broken reference")
 
 
 print("\n" + "=" * 74)

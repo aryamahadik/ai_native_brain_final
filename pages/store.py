@@ -525,7 +525,12 @@ def create_page(title="", icon="", parent_id=None, visibility="private", is_fold
         # no request context → set the organizer as owner); otherwise it's the active request user.
         "id": pid, "workspace_id": _active_workspace_id(),
         "owner": owner if isinstance(owner, dict) and owner.get("id") else _owner_fields(),
-        "parent_id": (parent_id or None), "title": (title or "")[:300], "icon": (icon or "")[:40],
+        "parent_id": (parent_id or None), "title": (title or "")[:300],
+        # An icon is an EMOJI, or a reference: "img:<asset url>" for an uploaded logo, or
+        # "logo:<workspace-logo-id>" for the company mark. 40 chars fitted an emoji and nothing
+        # else — an asset path alone is ~34 and a longer id would have been silently truncated
+        # into a broken reference, which renders as a blank icon with no error anywhere.
+        "icon": (icon or "")[:200],
         "visibility": vis,
         "audience": [str(x) for x in audience][:300] if isinstance(audience, list) else [],
         "is_folder": bool(is_folder), "kind": kind,
@@ -776,7 +781,7 @@ def update_page_meta(pid, patch, target=None):
     if "title" in patch:
         sets.append("title=:pgtitle"); params["pgtitle"] = str(patch.get("title") or "")[:300]
     if "icon" in patch:
-        sets.append("icon=:pgicon"); params["pgicon"] = str(patch.get("icon") or "")[:40]
+        sets.append("icon=:pgicon"); params["pgicon"] = str(patch.get("icon") or "")[:200]   # see create_page
     if "cover" in patch:
         sets.append("cover=:pgcover"); params["pgcover"] = str(patch.get("cover") or "")[:2000]
     if "archived" in patch:

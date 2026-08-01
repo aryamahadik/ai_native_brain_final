@@ -22,6 +22,7 @@ import Floating from './Floating';
 import { Button, IconButton, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
 import { PAGE_TEMPLATES } from './pageTemplates';
 import './pages.css';
+import PageIcon from './PageIcon';
 
 // the chooser shown from the pinned Initiatives folder: pick an initiative to MAP into a new dashboard page
 function InitRailPicker({ onPick, busyId }) {
@@ -340,7 +341,9 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
             role="button" tabIndex={-1} title={isFolder ? 'Change folder icon' : ''}
             style={{ flex: 'none', cursor: isFolder ? 'pointer' : 'default', fontSize: 14, lineHeight: 1 }}
             onClick={(e) => { if (isFolder) { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: p.id, x: r.left, top: r.top, bottom: r.bottom }); } }}>
-            {p.icon || (isFolder ? (open ? '📂' : '📁') : '📄')}
+            {/* one renderer for all three icon forms (emoji / uploaded image / workspace mark),
+                so the tree shows the same mark the page's own header does */}
+            <PageIcon icon={p.icon} size={15} fallback={isFolder ? (open ? '📂' : '📁') : '📄'} />
           </span>
           {renaming === p.id ? (
             <input className="input" style={{ height: 24, padding: '0 6px', fontSize: 'var(--t-sm)' }} autoFocus defaultValue={p.title || ''}

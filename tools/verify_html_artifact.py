@@ -66,7 +66,17 @@ for rel, body in walk_app_sources():
     if re.search(r"\bsandbox\s*=\s*[\"{]", body):
         sandbox_files.append(rel)
 ok("srcDoc is rendered in exactly one file", src_files == [FRAME], str(src_files))
-ok("sandbox= is set in exactly one file", sandbox_files == [FRAME], str(sandbox_files))
+EXPORT_FILE = "frontend/lib/pageExport.js"
+# There are now TWO places that render an artifact: the app's frame, and the EXPORT (the user asked
+# for their design in the exported file). Counting renderers is therefore no longer the invariant —
+# what matters is that EVERY sandbox in the app grants `allow-scripts` and NOTHING else, so an
+# artifact can never obtain this document's origin wherever it is rendered.
+ok("sandbox= appears only in the frame and the exporter",
+   sorted(sandbox_files) == sorted([FRAME, EXPORT_FILE]), str(sandbox_files))
+for rel, body in walk_app_sources():
+    for tokens in re.findall(r'sandbox\s*=\s*"([^"]*)"', body):
+        ok(f"sandbox in {rel.split('/')[-1]} grants ONLY allow-scripts",
+           tokens.split() == ["allow-scripts"], repr(tokens))
 
 frame = read(FRAME)
 ok("the sandbox grants allow-scripts", 'sandbox="allow-scripts"' in frame)
@@ -119,12 +129,17 @@ ok("postMessage identity is the frame, not the origin",
 group("g3_export_is_inert")
 exp = read("frontend/lib/pageExport.js")
 ok("blockHtml has an explicit html_artifact case", "case 'html_artifact':" in exp)
-m = re.search(r"case 'html_artifact': return ([^\n]+)", exp)
-ok("…and it returns an inert card, not the document",
-   bool(m) and "refCard" in m.group(1) and ".html" not in m.group(1),
-   m.group(1)[:70] if m else "missing")
-ok("pageExport never renders a srcDoc", "srcDoc" not in exp,
-   "exportPagePdf writes into a SAME-ORIGIN, UNSANDBOXED iframe")
+# The export now EMBEDS the design — but only ever inside a sandboxed frame, and only as an ESCAPED
+# srcdoc attribute. The rule this gate protects is unchanged: the artifact's markup must never reach
+# the export document as MARKUP, because exportPagePdf renders that document in a SAME-ORIGIN,
+# UNSANDBOXED iframe and exportPageHtml hands it to the user as a file.
+ok("…and it embeds the document only through an escaped srcdoc",
+   'srcdoc="${esc(doc)}"' in exp)
+ok("…on a frame that is sandboxed", 'sandbox="allow-scripts"' in exp)
+ok("…never as raw markup", "${doc}" not in exp,
+   "an unescaped interpolation would write the artifact into this document as live markup")
+ok("…and it still falls back to an inert card when the document is unavailable",
+   "if (!doc) return refCard(" in exp)
 ok("markdown export names it rather than inlining it",
    "html_artifact" in exp.split("function blockHtml")[0])
 

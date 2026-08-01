@@ -5333,6 +5333,35 @@ deliberately stays an inert card (§0bq security boundary — do not inline it i
 `exportPagePdf` writes into a same-origin unsandboxed iframe); Markdown still cannot express columns
 and emits them in reading order.
 
+**Follow-up (2026-07-31 — the design block, the picture icon, and two regressions of my own).**
+· **AN html_artifact NOW EXPORTS AS THE DESIGN**, not a card. §0bq's rule is that its markup must
+never be INLINED into the export document (`exportPagePdf` renders that in a SAME-ORIGIN, UNSANDBOXED
+iframe; `exportPageHtml` hands it to the user as a file). A NESTED `sandbox="allow-scripts"` frame has
+an OPAQUE origin and cannot reach that document, so embedding it there is safe — the boundary is
+unchanged, only the placement. The document is fetched in `resolveExtras`, wrapped by the app's own
+`buildArtifactSrcDoc` (same CSP + height reporter) and carried as an ESCAPED `srcdoc`; a small clamped
+listener applies the reported height (verified: 620px fallback → 502px applied). Markdown keeps the
+named marker. The CLIPBOARD still resolves nothing, so it can only ever carry the inert card.
+⚠️ The two security gates were UPDATED, not relaxed: "exactly one renderer" became **every** sandbox
+in the app grants `allow-scripts` and nothing else, and "returns an inert card" became "embeds only
+through an escaped srcdoc on a sandboxed frame, never as raw markup".
+· **A PAGE ICON CAN BE A PICTURE.** The stored value is an emoji, `img:<asset url>` (uploaded through
+the same endpoint a cover uses, so it inherits the page's permissions) or `logo:<id>` (the workspace
+mark, drawn by the SAME `<WorkspaceLogo>` the master panel uses). NEW `components/pages/PageIcon.js`
+is the one renderer, used by the page header AND the tree so both show the same mark; the picker
+gained Emoji/Upload tabs with the company logo offered first. ⚠️ The server capped `icon` at **40
+chars** — an emoji fitted and an asset path (~34) barely did, so a longer id would have been silently
+truncated into a broken reference that renders as a blank icon with no error anywhere. Raised to 200
+on BOTH the create and the update path (the update one is what the picker actually calls).
+· **TWO REGRESSIONS FROM MY OWN COLUMN WORK, found by the audit and fixed.** (1) The export honoured
+`span` as a flex weight while the EDITOR gives every column `flex: 1` and never reads it — so a span=2
+block was twice as wide in the file as on the page, i.e. the export stopped matching the page.
+(2) The exported document was pinned at 760px while the page now widens with the column count, so a
+3-column layout that is 1320px on screen was squeezed onto 760px of paper. Both now mirror the page.
+**KNOWN AND NOT DONE** (from the same audit, all pre-existing): the inline **database** block exports
+its RAW rows — the view's filters, sorts, grouping, hidden columns and non-table (board/gallery) views
+are ignored, and formula columns export empty. That is the largest remaining fidelity gap.
+
 ## 0bu. CHAT ATTACHMENTS — PDF/Excel were dead in the deployed environment, not in the code (2026-07-31)
 
 User: *"ocr in ai chat cannot read pdf or excel … I need ALL document types that GPT and Claude
