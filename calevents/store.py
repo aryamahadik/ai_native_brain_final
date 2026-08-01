@@ -122,14 +122,23 @@ def _visible_to(ev, uid):
 
     `_can_see` above answers a different question (does this event exist for me at all) and only
     bites on `private`. Everything else was fully readable by every member of the workspace, which is
-    how one person's calendar showed another person their meeting titles."""
+    how one person's calendar showed another person their meeting titles.
+
+    NO SUPER-ADMIN BYPASS HERE, and that is the difference from `_can_see`. This first shipped with
+    one, copied across from that function, and it silently disabled the whole feature for the only
+    account that had it: a platform admin saw every colleague's "Focus time", "1:1", and personal
+    appointment by title, in their ordinary calendar grid.
+    The two gates are not the same question. `_can_see` decides whether a row may be RETRIEVED — a
+    super-admin bypass there is data god-mode, for support and debugging. This decides what the
+    everyday calendar UI puts on screen, and being an admin does not put you on somebody's focus
+    block. Google draws the same line: a Workspace super-admin sees "Busy" in their own calendar and
+    uses a separate, audited admin surface when they genuinely need more. Privilege is not
+    participation."""
     if (ev.get("visibility") or "default") == "public":
         return True
     if not uid:
         # Unidentified caller: fail open ONLY outside production, matching _can_see's own rule.
         return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
-    if _is_super_admin():
-        return True
     return uid in _event_uids(ev)
 
 
