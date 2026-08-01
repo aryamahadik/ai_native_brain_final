@@ -4868,9 +4868,51 @@ UNKNOWN engine maps to itself (assumed independent — over-counting a genuinely
 milder error). NOTE the base RRF score still counts QUERY ANGLES, which is correct by design: being
 found by three different queries is real evidence even if one index answered all three.
 
+**⑧ "IT LOOKS FROZEN AFTER THE WEB SEARCH" — measured, and my first hypothesis was WRONG.** I assumed
+the final synthesis was the stall (I had just grown that prompt ~6×). Instrumenting a live turn showed
+the final gap is **2.3s**. The real costs were elsewhere, and both were in the default lane:
+· **The model called `web_search` FIVE times and the turn took 310 SECONDS.** The numeric search
+budget built for the sibling lane never reached this one. Added a HARD per-turn cap counted off the
+per-turn `trace` (`AGENT_WEB_MAX_SEARCHES`=6); the refusal TELLS the model to answer from what it has
+rather than erroring, so it can't retry or fabricate. Searches dropped 5 -> 3.
+· **Three repeating ~54s windows with NO event at all**, each between the last `web_sources` and the
+first `web_read`. Cause: the "Reading X" step was yielded **AFTER** `read_page()` returned and reads ran
+**sequentially** — 4 pages × ~13.5s. Pre-existing, and I made it worse by raising AUTOREAD 2->4. The
+sibling lane already did this right; now both announce every step FIRST, then fetch in one concurrent
+wave, and emit `web_read_done` per page **as it lands** (`as_completed`, not `map`).
+· **A single dead page could still hold the whole turn**: COMPUTED from this module's own policy —
+HTTP_TIMEOUT 12s × MAX_RETRIES 4 + backoff = a **55s worst case for ONE page**, matching the measured
+53s stall. The wave now has a wall-clock deadline (`AGENT_WEB_READ_DEADLINE`=25s) and REPORTS what it
+skipped. ⚠️ `shutdown(wait=False, cancel_futures=True)` is REQUIRED — a `with` block re-blocks on exit
+for exactly the stragglers you just decided not to wait for, making the deadline a no-op.
+· **The model's own prefill silence** (measured 55s in one run) can only be announced from the loop,
+because `stream()` blocks until the provider's first chunk. `agentloop/loop.py` now emits a
+`synthesis` step BEFORE that call, gated on `_turn > 0 and trace` so a plain chat turn grows no
+spurious step.
+**MEASURED end-to-end: 310s -> 70s (4.4×), longest silent gap 55s -> 24.7s (which is the deadline
+working, not a stall).**
+
+**⑨ VERIFIED / ESTIMATED / RECOMMENDED — and precision must be earned.** A real answer presented a
+carrier rate TABLE that looked published but was assembled from aggregator estimates, quoted derived
+figures to false precision (exact savings, exact order-mix %, exact annual totals) that appeared in no
+source with no arithmetic shown, and blended what-a-source-states / what-a-source-models / what-I-
+recommend into one uniformly confident voice. A reader can check a fact, should discount an estimate,
+and should weigh a recommendation — presenting all three identically removes that ability entirely.
+NEW `prompt.EVIDENCE_DISCIPLINE` (+ the same rules in the DEFAULT lane's `agentloop/prompts.WEB`)
+requires the three to be labelled apart, measured language for estimates ("may", "often", "based on
+their modelled scenario"), every table cell sourced or the table not built at all (point at the rate
+card instead), and any derived number to show its inputs or name its assumption.
+DETERMINISTIC half: `verify.unsupported_numbers(answer, pages)` flags every figure the ANSWER states
+that appears in NO page it read. ⚠️ **An unmatched number is NOT proof of fabrication** — a legitimate
+derivation is also absent from every source — so it is reported as "show the arithmetic or name the
+assumption", which covers both. Matching is by VALUE not string ("$1,234.50" matches "1234.5");
+citation markers `[1]`, years, and trivial integers (<=12: "3 carriers", "top 5") are excluded.
+⚠️ Caught by its own test: the first version scanned only UNIT-BEARING numbers and silently missed
+"break-even is at 1,850 orders" — exactly the bare-count precision being hunted.
+
 **Knobs:** `READ_WEB_SEARCH_PROVIDERS` (+`BRAVE_SEARCH_API_KEY`/`EXA_API_KEY`) · `READ_WEB_QUERY_SHAPE`
 /`_MAX_TERMS`(6)/`_DROP_EVALUATIVE` · `READ_WEB_BUDGET_*` · `READ_WEB_AUTHORITY`/`_WEIGHT`/
-`READ_WEB_FIRST_PARTY_FLOOR` · `READ_WEB_VERIFY`/`_TOL` · `AGENT_WEB_AUTOREAD`(4)/`_READ_CAP`(9000).
+`READ_WEB_FIRST_PARTY_FLOOR` · `READ_WEB_VERIFY`/`_TOL` · `AGENT_WEB_AUTOREAD`(4)/`_READ_CAP`(9000)/`AGENT_WEB_MAX_SEARCHES`(6)/`AGENT_WEB_READ_DEADLINE`(25).
 
 ## 0bq. HTML ARTIFACTS — the AI builds a web page, renders it isolated, and can ship it to Pages (2026-07-31)
 
@@ -5055,3 +5097,56 @@ backend running (torch model loads, and its repo-wide file watcher fights concur
 keyboard model is verified structurally + by logic and by the gate, not by a live session.
 ⚠️ **GOTCHA: `npx next build` over `.next/` while `next dev` is serving it breaks the running app** (§0bd/§0bk,
 both directions) — build into `NEXT_DIST_DIR` and remove it afterwards.
+
+## 0bs. PAGES — the content column: centred by default, widened only by real columns (2026-07-31)
+
+User: *"in pages the whole block is too wide spread — those blocks should be centred like ai chat; if
+more blocks get added side by side then it starts to occupy the rest of the screen … multiple blocks
+side by side don't overlap."* Both halves were real defects, and both were **measured in Chromium
+against the real stylesheets** before and after (harness renders the exact
+`.view__pad > .doc > .pg-blocks > .pg-row/.pg-col` DOM that PageEditor emits). Gates: G10 in
+`python3 -m tools.verify_block_clipboard`.
+
+**① THE READING COLUMN HAD BEEN SWITCHED OFF.** `views.css` defines `.doc { max-width:720px;
+margin:0 auto }` — the intended Notion-ish measure — and PageEditor overrode it inline with
+**`maxWidth:'none'`**. Measured: a page of plain prose rendered **1324px wide at a 1440 viewport and
+1804px at 1920** (~200 characters a line). Now the width is DERIVED from the page's own content:
+`DOC_BASE_W (720) + (maxCols - 1) * DOC_COL_STEP (300)`, driven by the WIDEST row, and capped by the
+container so it can never exceed the space available. Measured after: 1 col **720px at 1440, 1920 and
+2560**; 2 cols 1020; 3 cols 1320; 4 cols 1620 @1920; 5 cols 1804 @1920 — i.e. it widens only as far as
+side-by-side content actually needs, which is exactly the behaviour asked for. A page exported from
+the AI chat opens in this same editor, so it inherits all of it.
+
+**② A COLUMN'S GUTTER HANDLE SAT ON ITS NEIGHBOUR'S TEXT — the "overlap".** `.doc__handle` is
+absolutely positioned 52px to the LEFT of its block. The FIRST column has room because the page
+padding reserves 72px; every LATER column had only the 18px inter-column gap, so its `+`/`⠿` controls
+reached **34px INTO the previous column's body** — measured at every column count from 2 to 5, and
+plainly visible in a screenshot with the handles revealed. The gap now derives from the same number
+the handle uses, so it clears it with 6px to spare. **Measured overlap after: 0 at every column count
+and every viewport.**
+
+**③ THE THREE NUMBERS HAD ALREADY DRIFTED, which is why this is now ONE variable.** The handle offset
+(52px), the page padding (72px) and the column gap all have to agree, and they were three
+hand-written literals: the comment above the padding rule claimed the handle was at **-48px** when it
+was at -52px, and the narrow-screen padding was **46px — 6px LESS than the handle needs**, so on any
+viewport under 880px the `+` control was **clipped off the left edge of the page** (measured
+`handleMinLeft: -6`, a pre-existing bug this surfaced; now +4). All three are now
+`calc()`-derived from `--pg-gutter-left`, defined once on `.pg-editor-pad`. The handle keeps a
+literal fallback so any `.doc__row` OUTSIDE the pages editor renders exactly as before.
+
+**④ AN INLINE STYLE WAS SILENTLY BEATING THE STYLESHEET.** PageEditor set `style={{ gap: 18,
+alignItems: 'flex-start' }}` on every multi-column row — duplicating what `.pg-row--cols` already
+declares, and OUTRANKING it, so editing the CSS gap did nothing and neither file showed why. Removed;
+layout lives in CSS. Side effect worth knowing: with the gap inline, the per-column padding I first
+tried produced UNEQUAL outer column widths (`[481, 521]` — flex-basis:0 plus padding), while the gap
+approach gives exactly equal columns (`[481, 481]`). **Verified equal at every count 2-5.**
+
+**MEASURED, 14 viewport × column-count combinations, 0 problem rows** (overlap, horizontal overflow,
+off-screen handle all zero): 1/2/3/4/5 columns at 1440, 1/2/4/5 at 1920, 1 at 2560, 3 at 1024, and the
+≤880px stacking cases. ⚠️ **A metric trap worth remembering:** the first version of the overlap check
+reported a 632px "overlap" on narrow screens — it compared the previous column's right edge without
+checking the two boxes overlap VERTICALLY, and below 880px the columns stack. The layout was fine; the
+checker was wrong. Fixed to require a genuine side-by-side pair.
+**Residual, stated not hidden:** `.doc` is centred within a pad whose padding is asymmetric (72 left
+for the gutter, 44 right), so the column sits **14px right of true viewport centre** at every width.
+Imperceptible, and making it symmetric would either cost content width or take the gutter's room.

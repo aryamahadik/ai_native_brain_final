@@ -370,6 +370,51 @@ CITATION_INSTRUCTION = (
     "the sources separately.")
 
 
+# Always injected on a web answer. This is the ANSWER-SHAPE contract, and it is separate from the
+# conflict contract below because it applies whether or not a conflict was detected.
+#
+# WHAT IT FIXES, reported from a real answer this lane produced: it presented a carrier rate TABLE
+# that looked published but was assembled from aggregator estimates; it quoted derived figures to
+# false precision ("exact savings", "exact order-mix percentages", "exact annual savings") that
+# appeared in no source and showed no arithmetic; and it blended three different epistemic categories
+# — what a source states, what a source models, and what the assistant recommends — into one
+# uniformly confident voice, so a reader could not tell which was which.
+#
+# The separation is the point. A reader can check a verified fact, should discount an estimate, and
+# should weigh a recommendation against their own situation. Presenting all three identically removes
+# the reader's ability to do any of that, and it is what makes a wrong number costly rather than
+# merely wrong.
+EVIDENCE_DISCIPLINE = (
+    "\n\nHOW TO PRESENT THE EVIDENCE — keep these three apart, and label them:\n"
+    "• VERIFIED — a source explicitly states it. Give it plainly, with its [n]. This is the only "
+    "category that may be written as flat fact.\n"
+    "• ESTIMATED / MODELLED — a source derives, models, averages or approximates it, or describes it "
+    "as illustrative or 'not a live rate'. Name whose estimate it is and say so in the sentence: "
+    "'ShipCompare models roughly $8-9 [3]', not '$8.42'. Use measured language here — 'may', "
+    "'often', 'typically', 'based on <source>'s modelled scenario'.\n"
+    "• RECOMMENDATION — your own judgment from the above. Mark it as yours. Do not dress it as a "
+    "finding, and do not cite a source for it.\n\n"
+    "RATE, PRICE AND SPEC TABLES — the highest-risk thing you can produce:\n"
+    "• Every cell must come from a source you actually read, and the table must say which. A table is "
+    "the most authoritative-LOOKING format there is, so an unsourced cell in one does more damage "
+    "than the same guess in prose.\n"
+    "• If you do NOT have published figures for the cells, do NOT build the table. Point to the "
+    "official rate card or pricing page instead and say what it covers. A pointer to the real source "
+    "beats a precise-looking table that is partly invented.\n"
+    "• If the figures are modelled or from an aggregator, TITLE the table as such — 'illustrative "
+    "estimates, not published rates' — in the table's own caption, not in a footnote below it.\n\n"
+    "PRECISION MUST BE EARNED:\n"
+    "• Never state a DERIVED number — savings, an annual total, a percentage of orders, a break-even "
+    "point — unless you either (a) show the inputs and the arithmetic, or (b) name the assumption in "
+    "the same sentence ('at ~200 orders/month, that would be roughly …'). A number nobody can "
+    "reproduce is worse than a range.\n"
+    "• Round to the precision the evidence supports. If the source says 'about 5%', do not write "
+    "5.2%. If you are inferring a mix of order sizes the sources never gave you, say you are "
+    "assuming it, or give a range, or leave it out.\n"
+    "• Do NOT invent a figure to complete a pattern — an empty cell, an unknown carrier, or a missing "
+    "year is reported as unknown, not filled in.")
+
+
 # Injected ONLY when webtool/verify.py has actually detected a conflict or a provenance flag.
 # THIS CONDITIONALITY IS LOAD-BEARING AND MEASURED. WikiContradict found that telling a model to look
 # for contradictions recovers much of the accuracy lost to conflicting passages — but the SAME study

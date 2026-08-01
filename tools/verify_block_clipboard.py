@@ -83,11 +83,14 @@ ok("a paste over the cap is REFUSED, not silently truncated",
 
 # ── G2: the export regression that already happened once ─────────────────────────────────────────
 group("g2_export_body_is_embedded")
-body_fn = re.search(r"export function blocksBodyHtml\(blocks\) \{(.*?)\n\}", EXPORT, re.S)
-doc_fn = re.search(r"export function blocksToHtml\(blocks,.*?\n\}", EXPORT, re.S)
+# Match on the function NAME, not its full parameter list. The signatures legitimately gained an
+# `extra` argument when the exporters started resolving referenced data (spreadsheets, images,
+# maths), and a gate that pins the arguments then fails on a perfectly correct file — it did.
+body_fn = re.search(r"export function blocksBodyHtml\([^)]*\) \{(.*?)\n\}", EXPORT, re.S)
+doc_fn = re.search(r"export function blocksToHtml\([^{]*\{(.*?)\n\}", EXPORT, re.S)
 ok("blocksBodyHtml exists (the clipboard's HTML flavor comes from it)", bool(body_fn))
-ok("blocksBodyHtml returns the joined parts", bool(body_fn) and "parts.join" in body_fn.group(1))
-ok("blocksToHtml computes the body", bool(doc_fn) and "blocksBodyHtml(blocks)" in doc_fn.group(0))
+ok("blocksBodyHtml returns a joined string", bool(body_fn) and ".join(" in body_fn.group(1))
+ok("blocksToHtml computes the body", bool(doc_fn) and "blocksBodyHtml(blocks" in doc_fn.group(1))
 ok("blocksToHtml EMBEDS ${body} — the exact line that regressed",
    bool(doc_fn) and "${body}" in doc_fn.group(0))
 ok("blocksToHtml does NOT reference the out-of-scope `parts`",
@@ -285,6 +288,97 @@ ok("the replacement paragraph inherits row/col",
 # a block with no text island is still a block
 ok("⌘A on a non-text block selects THAT block, not the page", "if (ctx.blockId) { selAnchorRef.current = ctx.blockId;" in EDITOR)
 ok("⌘C on a non-text block copies it", "copyBlocks([ctx.blockId], { cut })" in EDITOR)
+
+
+# ── G10: page LAYOUT — a reading column that widens only for real columns ────────────────────────
+# All three numbers below were measured in Chromium against the real stylesheets. They are asserted
+# because each one is invisible in a diff: a stray `maxWidth:'none'` stretches body text to the whole
+# window, and an inline `gap` silently outranks the stylesheet that has to clear the gutter handle.
+group("g10_page_layout")
+
+ok("the reading measure is a named constant, not a literal", "const DOC_BASE_W = 720" in EDITOR)
+ok("each extra side-by-side column widens the page", "const DOC_COL_STEP" in EDITOR)
+ok("the width is driven by the WIDEST row", "const maxCols = rows.reduce(" in EDITOR)
+ok("…and applied to the document", "maxWidth: docMaxW" in EDITOR)
+ok("the old full-window override is GONE",
+   "maxWidth: 'none'" not in EDITOR,
+   "it stretched a single column of prose to 1804px at a 1920 viewport (measured)")
+
+# the gutter handle costs ONE number that three rules have to agree on
+ok("the gutter width is a single variable", "--pg-gutter-left:" in CSS)
+ok("the page padding derives from it", "calc(var(--pg-gutter-left) + 20px)" in CSS)
+ok("the narrow-screen padding derives from it too",
+   "calc(var(--pg-gutter-left) + 4px)" in CSS,
+   "it was a hard-coded 46px — 6px LESS than the handle needs, so the + control was clipped off-screen")
+ok("the handle offset derives from it", "calc(-1 * var(--pg-gutter-left, 52px))" in CSS)
+ok("the column gap derives from it (so a later column's handle clears its neighbour)",
+   "gap: calc(var(--pg-gutter-left, 52px) + 6px)" in CSS)
+ok("no hard-coded 52px handle offset is left behind", "left: -52px" not in CSS)
+ok("PageEditor no longer sets the column gap inline (it beat the stylesheet)",
+   "gap: 18" not in EDITOR)
+
+
+# ── G11: EXPORT FIDELITY — the export must look like the page it came from ───────────────────────
+# "If I export something like a spreadsheet as PDF or MD or HTML it should be EXACT SAME the way it
+# was visible." Each of these was a placeholder or a silently-dropped feature before.
+group("g11_export_fidelity")
+
+DRAFTCARD = read("frontend/components/assistant-ui/page-draft-card.tsx")
+
+# LAYOUT — a page arranged side by side exported as one stacked list
+ok("the export reconstructs ROWS and COLUMNS", "export function groupRows(" in EXPORT)
+ok("…by the same rule the editor groups with (consecutive same `row` id)",
+   "cur.rid === rid" in EXPORT and "b.col || b.id" in EXPORT)
+ok("…and emits a real row/column container", ".pgx-row{display:flex" in EXPORT)
+ok("column `span` becomes a width weight, so a 2:1 split stays 2:1", "flex:${Math.max(1, Number(c.span) || 1)}" in EXPORT)
+ok("consecutive full-width blocks are still ONE sequence",
+   "const flush = () =>" in EXPORT,
+   "emitting each row separately turned a five-item list into five one-item lists")
+ok("a multi-column row avoids splitting across printed pages",
+   re.search(r"\.pgx-row\{[^}]*page-break-inside:avoid", EXPORT) is not None)
+
+# SPREADSHEET — the block the user named
+ok("a spreadsheet exports as a real grid", "function sheetHtml(" in EXPORT and "function sheetMd(" in EXPORT)
+ok("…reading Univer's real shape (sheetOrder → sheets → cellData)",
+   "sheetOrder" in EXPORT and "cellData" in EXPORT)
+ok("…resolving styles through the workbook's style table", "wb.styles" in EXPORT or "(wb && wb.styles)" in EXPORT)
+ok("…honouring merged cells as colspan/rowspan", "mergeData" in EXPORT and "colspan" in EXPORT)
+ok("…showing a formula's COMPUTED value, not its source", "c.v" in EXPORT)
+ok("…bounded, and it says so when it truncates", "SHEET_MAX_ROWS" in EXPORT and "Showing the first" in EXPORT)
+ok("…and still falls back to the card when the workbook cannot be fetched",
+   "sh || refCard(" in EXPORT)
+
+# the referenced data has to be FETCHED, and that is why the exporters are async now
+ok("there is one place that resolves what blocks only reference", "async function resolveExtras(" in EXPORT)
+ok("all three exporters are async", EXPORT.count("export async function exportPage") == 3)
+ok("the serializers stay SYNC (the clipboard cannot await)",
+   "export function blocksToHtml(" in EXPORT and "export function blocksBodyHtml(" in EXPORT)
+
+# EQUATION — the editor uses KaTeX; the export used to print the LaTeX source
+ok("equations export as MathML", "output: 'mathml'" in EXPORT)
+ok("…imported dynamically so KaTeX stays out of the clipboard path", "await import('katex')" in EXPORT)
+ok("…and fall back to the readable source", "pgx-eq--math" in EXPORT)
+
+# IMAGE — a root-relative asset path is a broken image in a downloaded file
+ok("asset URLs are absolutised", "function absoluteAssetUrl(" in EXPORT)
+ok("…and images are inlined so the .html is genuinely self-contained", "readAsDataURL" in EXPORT)
+ok("…bounded per image and in total", "IMG_INLINE_MAX_BYTES" in EXPORT and "IMG_INLINE_MAX_COUNT" in EXPORT)
+
+# EXPORTING ONE BLOCK
+ok("the block ⋯ menu offers Export", "Export block" in EDITOR)
+ok("…with all three formats", EDITOR.count("onExport && onExport(block.id") == 3)
+ok("…wired to a handler", "const exportOneBlock" in EDITOR and "onExport={exportOneBlock}" in EDITOR)
+ok("…which strips the block's column identity so it is not a lone 33%-wide column",
+   "({ row, col, span, ...rest })" in EDITOR)
+ok("…and carries a collapsed toggle's hidden children", "orderedSelection(ids)" in EDITOR)
+
+# THE CHAT'S DOWNLOAD BUTTON
+ok("the chat draft card offers Download", "aui-pgcard-dl" in DRAFTCARD and "Download" in DRAFTCARD)
+ok("…in all three formats", "DOWNLOAD_FORMATS" in DRAFTCARD)
+ok("…through the SAME Pages serializers, so the file matches the page",
+   "from \"@/lib/pageExport\"" in DRAFTCARD)
+ok("…and its menu survives the click-away listener",
+   "onMouseDown={(e) => e.stopPropagation()}" in DRAFTCARD)
 
 
 print("\n" + "=" * 74)

@@ -165,6 +165,23 @@ def _web_search(args, trace):
     from webtool import search
     q = (args.get("query") or "").strip()
     tr = args.get("time_range") if args.get("time_range") in ("day", "week", "month", "year") else None
+    # ── HARD PER-TURN SEARCH BUDGET ──────────────────────────────────────────────────────────
+    # MEASURED on a live turn: the model called web_search FIVE times and the turn took 310 SECONDS.
+    # Published measurement says this is not just slow, it is less accurate: as tool calls scale from
+    # 2 to 150, citation fact-check accuracy falls ~42% while link-validity stays above 92% — the
+    # citations keep LOOKING right while becoming wrong — with the optimum near seven searches. The
+    # sibling lane got a numeric budget (webtool/queryplan) and this one, which is the DEFAULT chat
+    # lane, never did. Prompt steering is documented as insufficient here, so this is a hard cap.
+    # `trace` is per-turn, so counting its search entries is the turn-scoped budget with no new state.
+    done = sum(1 for t in (trace or []) if isinstance(t, (list, tuple)) and t and t[0] == "search")
+    cap = int(os.environ.get("AGENT_WEB_MAX_SEARCHES", "6"))
+    if done >= cap:
+        # Refuse, but tell the model WHY and what to do — a bare error makes it retry or fabricate.
+        yield ("__result__",
+               f"SEARCH BUDGET REACHED — {done} searches have already run this turn (cap {cap}). Do "
+               f"NOT search again. Answer now from the pages you have already read, and state plainly "
+               f"which parts of the question the evidence does not cover rather than guessing at them.")
+        return
     max_q = int(os.environ.get("AGENT_WEB_MAX_QUERIES", "3"))
     variations = _frame_variations(q, max_q) or [q]
     # 1+2) run each query variation, showing it + its URLs in the timeline; merge results in FIRST-SEEN
@@ -209,14 +226,76 @@ def _web_search(args, trace):
     cap = int(os.environ.get("AGENT_WEB_READ_CAP", "9000"))
     _num = {r.get("url"): i for i, r in enumerate(merged, 1)}   # url → its [n] citation number
     reads, read_pages = [], []
-    for r in _pick_reads(merged, n_read):
-        u = r.get("url")
-        pg = search.read_page(u)
-        trace.append(("read", f"{pg.get('domain', u)}->{'ok' if pg.get('ok') else pg.get('error')}"))
+    picks = _pick_reads(merged, n_read)
+    # ── ANNOUNCE BEFORE FETCHING, AND FETCH CONCURRENTLY ─────────────────────────────────────
+    # MEASURED on a live turn: three repeating **54-second** windows of total silence, each between
+    # the last `web_sources` step and the first `web_read` step. Cause: the "Reading X" step was
+    # yielded AFTER `search.read_page(u)` returned, and the reads ran SEQUENTIALLY — so 4 pages at
+    # ~13.5s each is 54s during which the UI has nothing new to show and the turn looks frozen. The
+    # user's report was exactly that. (Pre-existing, but I made it worse by raising AUTOREAD 2->4.)
+    # The sibling lane (webtool/agent.py::_gather) already does this correctly; this now matches it:
+    # every step is announced FIRST so the timeline moves immediately, then the fetches run in one
+    # concurrent wave so wall-clock is the SLOWEST page, not the SUM.
+    for r in picks:
         yield {"type": "step", "step": {
-            "kind": "web_read", "title": f"Reading {pg.get('domain') or 'page'}", "sid": _wsid(),
-            "detail": pg.get("title") or u, "url": u, "domain": pg.get("domain", ""),
-            "favicon": pg.get("favicon", ""), "read": bool(pg.get("ok")), "error": pg.get("error")}}
+            "kind": "web_read", "title": f"Reading {_norm_dom(r.get('domain')) or 'page'}",
+            "sid": _wsid(), "detail": r.get("title") or r.get("url"), "url": r.get("url"),
+            "domain": r.get("domain", ""), "favicon": r.get("favicon", "")}}
+    fetched = []
+    if picks:
+        import concurrent.futures as _cf
+        # ── THE WAVE HAS A DEADLINE ──────────────────────────────────────────────────────────
+        # COMPUTED from this module's own retry policy and CONFIRMED against a live measurement:
+        # HTTP_TIMEOUT 12s × MAX_RETRIES 4, plus backoff, is a **55-second** worst case for ONE page —
+        # and the measured stall was 53s. So a single dead or bot-walled site can hold an entire turn
+        # hostage, which is the residual freeze after the announce-and-parallelise fix. We wait a
+        # bounded time, then proceed with whatever landed and TELL the model which pages did not
+        # finish, so missing evidence is visible rather than silently absent.
+        # NOTE: shutdown(wait=False) is required — a `with` block would re-block on exit for exactly
+        # the stragglers we just decided not to wait for, making the deadline a no-op.
+        _dl = float(os.environ.get("AGENT_WEB_READ_DEADLINE", "25"))
+        _ex = _cf.ThreadPoolExecutor(max_workers=min(len(picks), 6))
+        _futs = {_ex.submit(search.read_page, s.get("url")): s for s in picks}
+        _done, _late = 0, []
+        try:
+            _it = _cf.as_completed(_futs, timeout=_dl)
+            while True:
+                try:
+                    _f = next(_it)
+                except StopIteration:
+                    break
+                s = _futs[_f]
+                try:
+                    pg = _f.result()
+                except Exception as e:                       # noqa: BLE001 — one page never sinks the wave
+                    pg = {"ok": False, "url": s.get("url"), "error": f"{type(e).__name__}"}
+                fetched.append((s, pg))
+                _done += 1
+                # REPORT EACH PAGE AS IT LANDS. The announce-then-fetch fix above made the read steps
+                # appear instantly, but the wave itself still ran silently — MEASURED as a 55s window
+                # with no new event, which reads as a freeze exactly like the one it replaced. A slow
+                # page holds the whole wave, so without this the user cannot tell "still downloading"
+                # from "hung". Progress here is real, not cosmetic: it is one event per completed fetch.
+                yield {"type": "step", "step": {
+                    "kind": "web_read_done", "sid": _wsid(),
+                    "title": f"Read {_done}/{len(picks)} · {_norm_dom(pg.get('domain') or s.get('domain')) or 'page'}",
+                    "detail": (pg.get("title") or "") if pg.get("ok") else (pg.get("error") or "could not be read"),
+                    "url": s.get("url"), "domain": pg.get("domain", ""),
+                    "read": bool(pg.get("ok")), "error": pg.get("error")}}
+        except _cf.TimeoutError:
+            _late = [s.get("url") for f, s in _futs.items() if not f.done()]
+        finally:
+            _ex.shutdown(wait=False, cancel_futures=True)
+        if _late:
+            trace.append(("read-timeout", f"{len(_late)} page(s) exceeded {_dl:.0f}s"))
+            yield {"type": "step", "step": {
+                "kind": "web_read_done", "sid": _wsid(),
+                "title": f"Skipped {len(_late)} slow page{'s' if len(_late) != 1 else ''}",
+                "detail": f"did not respond within {_dl:.0f}s — answering from the {_done} page(s) that did",
+                "read": False, "error": "timeout"}}
+    for r, pg in fetched:
+        u = r.get("url")
+        trace.append(("read", f"{pg.get('domain', u)}->{'ok' if pg.get('ok') else pg.get('error')}"))
         if pg.get("ok") and pg.get("text"):
             try:
                 from webtool import extract as _ex

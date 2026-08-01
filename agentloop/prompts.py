@@ -246,6 +246,28 @@ WEB = (
     "the moment you can answer well — don't over-search).\n"
     "4. Answer grounded in what you READ. A single quick fact (a score, a price, 'is X down') may need just "
     "one search and no read — match the effort to the question.\n"
+    # ── ANSWER SHAPE. Added after a real answer from this lane presented a carrier rate TABLE that
+    # looked published but was assembled from aggregator estimates, quoted derived figures to false
+    # precision (exact savings, exact order-mix %, exact annual totals) that appeared in no source and
+    # showed no arithmetic, and blended what-a-source-states / what-a-source-models / what-I-recommend
+    # into one uniformly confident voice. A reader can check a fact, should discount an estimate, and
+    # should weigh a recommendation — presenting all three identically removes that ability entirely.
+    "KEEP THREE THINGS APART, AND LABEL THEM:\n"
+    "• VERIFIED — a source explicitly states it. Only this may be written as flat fact, with its [n].\n"
+    "• ESTIMATED / MODELLED — a source derives, averages, models or approximates it, or calls it "
+    "illustrative or 'not a live rate'. Say WHOSE estimate it is, in the sentence: 'ShipCompare models "
+    "roughly $8-9', not '$8.42'. Use measured language — 'may', 'often', 'typically', 'based on their "
+    "modelled scenario'.\n"
+    "• RECOMMENDATION — your own judgment. Mark it as yours; don't dress it as a finding or cite it.\n"
+    "RATE / PRICE / SPEC TABLES are the highest-risk thing you can produce: every cell must come from "
+    "a page you READ, and the table must say which. If you don't have published figures, do NOT build "
+    "the table — point to the official rate card instead. If the figures are modelled or from an "
+    "aggregator, title the table 'illustrative estimates, not published rates' in its own caption.\n"
+    "PRECISION MUST BE EARNED: never give a DERIVED number — savings, an annual total, a percentage "
+    "of orders, a break-even — unless you show the inputs and arithmetic, or name the assumption in "
+    "the same sentence ('at ~200 orders/month, roughly …'). Round to what the evidence supports; if a "
+    "source says 'about 5%', don't write 5.2%. Never invent a figure to complete a pattern — an "
+    "unknown cell is reported as unknown, not filled in.\n"
     "DISAMBIGUATE — DO NOT MIX DIFFERENT PEOPLE/ENTITIES WITH THE SAME NAME. A name often matches SEVERAL "
     "distinct people/companies (e.g. two different 'Arya Mahadik's, plus an unrelated 'Arya Trattoria' "
     "restaurant). As you read, VERIFY each source is about the SAME entity by cross-checking consistent "

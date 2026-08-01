@@ -573,6 +573,21 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None,
         code_mode = CODE_SELFCHECK and _has_code(trace) and _selfchecks < CODE_SELFCHECK_MAX
         calls, live, buf, first, suspect = None, [], [], None, False
         live_emitted = False           # True once clean prose has been streamed to the client THIS round
+        # ── TELL THE USER THE MODEL IS THINKING, BEFORE IT PRODUCES ANYTHING ──────────────────
+        # MEASURED on a live web turn: after the last tool step, 55 SECONDS passed with NO event of
+        # any kind before the first `reasoning` delta arrived. Nothing was wrong — the model was
+        # prefilling a large evidence prompt — but the client has no way to distinguish that from a
+        # hung turn, and the user reported it as exactly that ("it looks like the final synthesizing
+        # is freeze"). `stream()` blocks until the provider's first chunk, so the ONLY place this can
+        # be announced is here, before the call. Emitted only on a round that FOLLOWS tool use: a
+        # plain chat turn has no gap to explain and should not grow a spurious step.
+        if _turn > 0 and trace:
+            _n_read = sum(1 for t in trace if isinstance(t, (list, tuple)) and t and t[0] == "read")
+            yield {"type": "step", "step": {
+                "kind": "synthesis", "sid": f"synth_{_turn}",
+                "title": "Analyzing the sources and writing the answer",
+                "detail": (f"reasoning over {_n_read} page{'s' if _n_read != 1 else ''} read so far"
+                           if _n_read else "reasoning over the results gathered so far")}}
         for kind, data in stream("auto"):
             if _stop():
                 return

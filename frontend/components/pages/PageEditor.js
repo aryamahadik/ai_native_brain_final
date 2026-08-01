@@ -395,6 +395,13 @@ const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_vie
 // paste that would cross it is refused here instead — silently losing the bottom of someone's page
 // to make room for a paste is the worse failure.
 const MAX_PAGE_BLOCKS = 5000;
+/* CONTENT WIDTH. A page is a DOCUMENT, so it reads as a centred column — `.doc` is
+   `max-width:720px; margin:0 auto` in views.css and that is the intended measure. Each additional
+   SIDE-BY-SIDE column then buys `DOC_COL_STEP` more, so columns keep a usable width instead of
+   being squeezed into the same 720. The container's own box caps the result, so the layout can
+   never exceed the space available — columns share the row rather than spilling out of it. */
+const DOC_BASE_W = 720;
+const DOC_COL_STEP = 300;
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
@@ -752,7 +759,7 @@ function DotGrid({ size = 11 }) {
 // "AI is working" = <AiDotField> (a wave of tiny dots spread over the box being changed). The old
 // labelled pill that lived here is gone — see AiDotField.js.
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onCopy, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate, pid }) {
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onCopy, onExport, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate, pid }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const [menuRect, setMenuRect] = useState(null);   // fixed-position anchor for the block menu (escapes column/gutter clipping)
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
@@ -812,12 +819,21 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
             markdown/HTML. Offered for every type, and (unlike everything below it) NOT gated on
             `locked`: reading a page you may only view is allowed. */}
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onCopy && onCopy(block.id); }}><span>⧉</span><span className="menu__item-t">Copy block</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘C</span></div>
+        {/* Export THIS block on its own — the same three serializers the page ⋯ menu uses, so one
+            block leaves as the same document a whole page would. Like Copy, not gated on `locked`. */}
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('export'); }}><span>↧</span><span className="menu__item-t">Export block</span><span className="faint">›</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span>↓</span><span className="menu__item-t">Move down</span></div>
         {block.row ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onChange(block.id, { row: undefined, span: undefined, col: undefined }); setMenu(null); }}><span>⤺</span><span className="menu__item-t">Full width</span></div> : null}
         <div className="menu__sep" />
         <div className="menu__item menu__item--danger" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'delete'); setMenu(null); }}><span>🗑</span><span className="menu__item-t">Delete</span></div>
+      </>)}
+      {menu === 'export' && (<>
+        <div className="menu__group">Export this block</div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'md'); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'html'); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'pdf'); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
       </>)}
       {menu === 'ai' && (<>
         <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>✦ AI assistant</div>
@@ -1835,6 +1851,31 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     return true;
   }, [orderedSelection, locked]);
   const copyOneBlock = useCallback((id) => { copyBlocks([id]); }, [copyBlocks]);
+
+  /* Export ONE block as its own document, through the SAME three serializers the whole page uses —
+     so a single block leaves looking exactly like it does inside the page.
+     Two things a single-block export has to get right, both mirroring what the editor shows:
+       • a COLLAPSED TOGGLE is exported with the blocks it is hiding (expandHidden), because on
+         screen those ARE its contents — exporting the summary line alone would drop the body.
+       • the block's COLUMN identity is stripped, so a block that lives in a 3-column row does not
+         export as a lone 33%-wide column floating on the page.
+     If the user has a multi-block selection and this block is part of it, the selection wins —
+     picking Export from one block's menu while several are highlighted plainly means those. */
+  const exportOneBlock = useCallback(async (id, fmt) => {
+    const sel = selRef.current;
+    const ids = (sel.length && sel.includes(id)) ? sel : [id];
+    const picked = orderedSelection(ids).map(({ row, col, span, ...rest }) => rest);
+    if (!picked.length) return;
+    const first = picked[0] || {};
+    const label = String(first.text || first.title || first.label || first.type || 'block')
+      .replace(/[*_`~]/g, '').trim().slice(0, 60) || 'block';
+    const meta = { title: label };
+    // awaited: the exporters PREFETCH any referenced workbook, so announcing success synchronously
+    // would toast before the file exists (and before a failed fetch could fall back to the card)
+    if (fmt === 'md') { await exportPageMarkdown(picked, meta); toast('Exported as Markdown', { type: 'success' }); }
+    else if (fmt === 'html') { await exportPageHtml(picked, meta); toast('Exported as HTML', { type: 'success' }); }
+    else await exportPagePdf(picked, meta);
+  }, [orderedSelection]);
   const copyWholePage = useCallback(() => { copyBlocks(blocksStateRef.current.map((b) => b.id)); }, [copyBlocks]);
 
   // ── delete a set of blocks ──
@@ -2649,6 +2690,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     }
     row.cols = cols;
   }
+  /* How wide this page is allowed to get. Driven by the WIDEST row, so adding one pair of columns
+     anywhere widens the document rather than squeezing that row alone — and a page that is all
+     prose stays at the reading measure. This replaced a flat `maxWidth:'none'`, which stretched a
+     single column of body text to the whole window (measured: 1804px at a 1920 viewport, ~200
+     characters a line). */
+  const maxCols = rows.reduce((m, r) => Math.max(m, (r.cols || []).length), 1);
+  const docMaxW = DOC_BASE_W + Math.max(0, maxCols - 1) * DOC_COL_STEP;
+
   // a drag is in flight → EVERY droppable block paints its area (not just the hovered one)
   const dragging = dragId != null;
 
@@ -2732,7 +2781,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </Floating>
         ) : null}
       </div>
-      <div className="doc fade-in" style={{ maxWidth: 'none', zoom: zoom * fit }}>
+      <div className="doc fade-in pg-doc" style={{ maxWidth: docMaxW, zoom: zoom * fit }}>
         {cover ? (
           <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${pageAssetUrl(cover)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
             <div className="row gap2" style={{ position: 'absolute', right: 10, bottom: 10 }}>
@@ -2823,8 +2872,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
                       pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+                  <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+                  <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
                 </Floating>
               ) : null}
@@ -2951,8 +3000,11 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
               to be one dot field stretched over the WHOLE document even though summarize inserts a
               single callout at the top and action items go under it. */}
           {aiRowAtTop ? aiRowEl : null}
+          {/* The column gap + align-items live in CSS (`.pg-row--cols`), not inline here: the gap has
+              to clear the gutter handle, and a hard-coded inline `gap` silently OVERRODE the
+              stylesheet — so the two could disagree with no way to tell from either file. */}
           {rows.map((row) => (
-            <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid} style={row.cols.length > 1 ? { gap: 18, alignItems: 'flex-start' } : undefined}>
+            <div className={`pg-row row${row.cols.length > 1 ? ' pg-row--cols wrap' : ''}`} key={row.rid}>
               {row.cols.map((col) => (
                 <div className="pg-col" data-colkey={col.key} style={row.cols.length > 1 ? { flex: 1, minWidth: 0 } : { width: '100%' }} key={col.key}>
                   {col.items.map(({ b, n }) => {
@@ -2982,7 +3034,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                           onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
-                          onAction={onAction} onCopy={copyOneBlock} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
+                          onAction={onAction} onCopy={copyOneBlock} onExport={exportOneBlock} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
                           headings={headings} onJump={onJump} onAi={onAi} onAiGen={openAiGen} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} pid={pid} />
                       </div>
                     );

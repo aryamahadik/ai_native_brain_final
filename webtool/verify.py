@@ -311,6 +311,73 @@ def evidence_notes(pages, conflict_list=None, max_chars=3000):
     return ("\n\n[EVIDENCE QUALITY — read before writing]\n" + "\n".join(lines))[:max_chars]
 
 
+def unsupported_numbers(answer, pages, max_report=10):
+    """Figures the ANSWER states that appear in NO source it read.
+
+    This is the deterministic half of "remove unsupported precision". The reported failure was an
+    answer carrying exact savings, exact order-mix percentages and exact annual totals that no page
+    ever published — numbers that read as findings but were the model's own arithmetic or invention,
+    with the assumptions never shown.
+
+    ⚠️ AN UNMATCHED NUMBER IS NOT PROOF OF FABRICATION, and this must never be presented as if it
+    were. A legitimately DERIVED figure ($10.20 + $2.00 = $12.20) is also absent from every source,
+    and so is a correctly-rounded one. That is precisely why the finding is phrased as "show the
+    arithmetic or name the assumption" rather than "this is wrong": the defect being fixed is
+    unexplained precision, and both a fabricated number and an unexplained derivation are that.
+
+    Matching is on the NUMERIC VALUE, not the string, so "$1,234.50" in the answer matches "1234.5"
+    in a source. Small integers (<= `_TRIVIAL_MAX`) are ignored — "3 carriers", "2 lb", "top 5" are
+    ordinary prose, and flagging them would bury the real findings in noise.
+    """
+    src = set()
+    for p in pages or []:
+        for c in numeric_claims(p.get("text") or "", p.get("url"), max_claims=4000):
+            src.add(round(c["value"], 4))
+    # Also accept any bare number in the source text — numeric_claims only keeps unit-bearing figures,
+    # and a rate quoted as a plain number in a table cell is still a published figure.
+    for p in pages or []:
+        for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", (p.get("text") or "")[:200000]):
+            try:
+                src.add(round(float(m.group(0).replace(",", "")), 4))
+            except ValueError:
+                pass
+
+    # Scan EVERY number in the answer, not just unit-bearing ones. `_NUM_RX` requires a currency
+    # symbol, a percent or a known unit — but "break-even is at 1,850 orders" and "37.5% of orders"
+    # carry no such unit, and those bare counts are precisely the unexplained precision being hunted.
+    # Caught by the module's own test: 1,850 was silently missed by the unit-bearing scan.
+    text = answer or ""
+    cite_spans = [(m.start(), m.end()) for m in re.finditer(r"\[\d{1,3}\]", text)]
+    out, seen = [], set()
+    for m in re.finditer(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?![\w])", text):
+        # A citation marker [12] is a number in the text but not a claim.
+        if any(a <= m.start() < b for a, b in cite_spans):
+            continue
+        raw = m.group(1)
+        try:
+            val = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        if val <= _TRIVIAL_MAX and float(val).is_integer():
+            continue
+        # A plain year is prose ("in 2026"), not a quantity claim.
+        if float(val).is_integer() and 1900 <= val <= 2100 and "," not in raw and "." not in raw:
+            continue
+        key = round(val, 4)
+        if key in src or key in seen:
+            continue
+        seen.add(key)
+        a = max(0, m.start() - 70)
+        out.append({"value": val, "span": m.group(0).strip(),
+                    "context": re.sub(r"\s+", " ", (answer or "")[a:m.end() + 70]).strip()})
+        if len(out) >= max_report:
+            break
+    return out
+
+
+_TRIVIAL_MAX = 12       # "3 carriers", "top 5", "2 lb" — prose, not a claim
+
+
 def assess(pages):
     """One call for the gather path: annotate each page with its provenance, compute cross-source
     conflicts, and return (pages, conflicts, notes_block). Never raises — a verification layer that

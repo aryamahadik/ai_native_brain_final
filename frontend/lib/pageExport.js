@@ -28,6 +28,17 @@ function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+/* Root-relative asset paths → absolute. Mirrors `pagesApi.pageAssetUrl`, which is what the EDITOR
+   renders images through; kept as a tiny local copy rather than an import so this module stays
+   dependency-light and safe to call from the synchronous clipboard path. Same rule: only a leading
+   "/" is rewritten, so data:, blob: and already-absolute URLs pass through untouched. */
+function absoluteAssetUrl(u) {
+  const v = String(u || '');
+  if (!v.startsWith('/')) return v;
+  if (typeof window !== 'undefined' && window.location && window.location.origin) return `${window.location.origin}${v}`;
+  return v;
+}
+
 // strip inline markdown markers (for TOC labels / bookmark host fallbacks) → plain visible text
 function stripMarks(s) {
   let t = String(s == null ? '' : s);
@@ -128,7 +139,7 @@ function databaseMd(b) {
   if (b.dbtitle) out.push(`**${b.dbtitle}**`, '');
   return out.concat(tableMd(header, body));
 }
-export function blocksToMarkdown(blocks, { title, icon } = {}) {
+export function blocksToMarkdown(blocks, { title, icon } = {}, extra) {
   const out = [];
   if (title) out.push(`# ${icon ? icon + ' ' : ''}${title}`, '');
   let num = 0;
@@ -158,7 +169,14 @@ export function blocksToMarkdown(blocks, { title, icon } = {}) {
       // The workbook is a separate document (pages/sheets.py) and these exporters are synchronous
       // over the block array, so the cells are genuinely not reachable here. Emit a NAMED marker
       // rather than nothing — an export that silently drops a sheet reads as lost data.
-      case 'spreadsheet': out.push(`- 𝚺 ${b.title || 'Spreadsheet'} *(spreadsheet — open the page to view)*`, ''); break;
+      case 'spreadsheet': {
+        // the real grid when the workbook was prefetched; the named marker only when it was not
+        const wb = extra && extra.sheets && extra.sheets[b.sheet_id];
+        const md = wb ? sheetMd(wb, b.title) : [];
+        if (md.length) out.push(...md);
+        else out.push(`- 𝚺 ${b.title || 'Spreadsheet'} *(spreadsheet — open the page to view)*`, '');
+        break;
+      }
       // Named, not inlined — markdown is pasted into other tools, and the artifact's markup does
       // not belong in someone's clipboard any more than it belongs in the PDF (see blockHtml).
       case 'html_artifact': out.push(`- 🌐 ${b.title || 'Web page'} *(interactive page — open the page to view)*`, ''); break;
@@ -195,6 +213,17 @@ body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.
 .pgx-icon{font-size:44px;line-height:1;margin-bottom:8px}
 .pgx-title{font-size:34px;font-weight:600;letter-spacing:-.03em;line-height:1.2;color:var(--x-strong);margin:0}
 .pgx-body{margin-top:8px}
+/* MULTI-COLUMN ROWS — the side-by-side layout the user arranged in the editor.
+   NOTE this comment lives INSIDE a JS template literal, so it must never use a backtick.
+   The gap matches the editor's own column gutter so the proportions read the same on paper as on
+   screen. min-width:0 is required on a flex child or a long word / wide table refuses to shrink and
+   pushes the row past the page width. The row avoids breaking across pages where it can, and the
+   columns stack on a narrow screen exactly like the editor does at its own 880px break — an .html
+   file is a responsive document, not a fixed canvas. */
+.pgx-row{display:flex;align-items:flex-start;gap:26px;margin:6px 0;page-break-inside:avoid;break-inside:avoid}
+.pgx-col{min-width:0}
+.pgx-col>*:first-child{margin-top:0}
+@media (max-width:700px){.pgx-row{display:block}.pgx-col{margin-bottom:10px}}
 
 /* per-block wrapper (depth indent · background tint · alignment · colour) */
 .pgx-blk{margin:0}
@@ -270,6 +299,14 @@ body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.
 
 /* tables (simple grid + database) */
 .pgx-tblwrap{margin:12px 0;overflow-x:auto;page-break-inside:avoid}
+/* SPREADSHEET — the workbook block rendered as its real grid. Deliberately tighter and more
+   utilitarian than a content table: this is a sheet, so it reads as one. Cell styles (bold, colour,
+   background, alignment) are written INLINE per cell from the workbook's own style table. */
+.pgx-sheet-title{font-family:var(--x-mono);font-size:11px;letter-spacing:.04em;color:var(--x-t3);margin:14px 0 4px}
+.pgx-sheet{font-size:12px}
+.pgx-sheet caption.pgx-sheet-cap{caption-side:top;text-align:left;font-family:var(--x-mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);padding:0 0 5px}
+.pgx-sheet td{padding:5px 9px;border:1px solid var(--x-hairline);vertical-align:top;white-space:pre-wrap}
+.pgx-sheet-note{font-size:10.5px;margin-top:4px}
 .pgx-db-title{font-size:15px;font-weight:600;color:var(--x-strong);margin:0 0 6px}
 .pgx-tbl{width:100%;border-collapse:collapse;font-size:12.5px;border:1px solid var(--x-hairline)}
 .pgx-tbl thead th{font-family:var(--x-mono);font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);text-align:left;padding:9px 12px;border-bottom:1px solid var(--x-border);border-right:1px solid var(--x-hairline);background:var(--x-fill);white-space:nowrap;vertical-align:bottom}
@@ -368,10 +405,19 @@ function tocHtml(headings) {
     `<a class="pgx-toc-item pgx-toc-l${h.level}" href="#pgx-h-${esc(h.id)}" style="padding-left:${(h.level - 1) * 16}px">${esc(h.text)}</a>`).join('');
   return `<nav class="pgx-toc" aria-label="Table of contents">${items}</nav>`;
 }
-function imageHtml(b) {
+/* An image block stores the URL the EDITOR renders through `pageAssetUrl` — and for an uploaded
+   page asset that is a root-relative path like `/api/pages/asset/…`. Emitting it raw made the
+   export look right in the print iframe (same origin) and show a BROKEN IMAGE in the downloaded
+   .html, which resolves it against file://.
+   So: prefer the data: URI the exporter inlined (see resolveExtras — that is what makes the file
+   genuinely self-contained, as this module's header claims), else the absolute URL, and only fall
+   back to the raw value for something already absolute. */
+function imageHtml(b, extra) {
   if (!b.url) return '';
+  const inlined = extra && extra.images && extra.images[b.url];
+  const src = inlined || absoluteAssetUrl(b.url);
   const cap = b.caption ? `<figcaption class="pgx-cap">${esc(b.caption)}</figcaption>` : '';
-  return `<figure class="pgx-fig"><img src="${esc(b.url)}" alt="${esc(b.caption || '')}"/>${cap}</figure>`;
+  return `<figure class="pgx-fig"><img src="${esc(src)}" alt="${esc(b.caption || '')}"/>${cap}</figure>`;
 }
 function bookmarkHtml(b) {
   const url = b.url || '';
@@ -398,7 +444,7 @@ function storageCard(b) {
 }
 
 // ── one block → HTML (element only; the wrapper adds depth/colour/bg/align) ──────
-function blockHtml(b, headings) {
+function blockHtml(b, headings, extra) {
   const t = b.type;
   const text = inlineToHtml(b.text || '');
   switch (t) {
@@ -413,15 +459,30 @@ function blockHtml(b, headings) {
     case 'code': return `<div class="pgx-code"><span class="pgx-code-lang">${esc(b.language || 'code')}</span><pre><code>${esc(b.text || '')}</code></pre></div>`;
     case 'toggle': return `<div class="pgx-toggle"><span class="pgx-toggle-caret">▸</span><div class="pgx-toggle-b">${text}</div></div>`;
     case 'divider': return '<hr class="pgx-divider"/>';
-    case 'equation': { const l = (b.latex || '').trim(); return `<div class="pgx-eq">${l ? esc(l) : '<span class="pgx-muted">Empty equation</span>'}</div>`; }
-    case 'image': return imageHtml(b);
+    case 'equation': {
+      const l = (b.latex || '').trim();
+      /* The editor renders equations with KaTeX (EquationBlock.js); exporting the raw LaTeX source
+         showed the user "\\frac{a}{b}" where the page showed a fraction. `extra.math` holds the
+         PRE-RENDERED MathML (see resolveExtras) — MathML is rendered natively by browsers, so it
+         needs neither KaTeX's stylesheet nor its font files and the .html stays self-contained.
+         Un-renderable or un-prefetched maths falls back to the source, which is still readable. */
+      const mml = l && extra && extra.math && extra.math[l];
+      if (mml) return `<div class="pgx-eq pgx-eq--math">${mml}</div>`;
+      return `<div class="pgx-eq">${l ? esc(l) : '<span class="pgx-muted">Empty equation</span>'}</div>`;
+    }
+    case 'image': return imageHtml(b, extra);
     case 'bookmark': return bookmarkHtml(b);
     case 'table': return tableHtml(b);
     case 'database': return databaseHtml(b);
     case 'table_of_contents': return tocHtml(headings);
     case 'subpage': return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›');
     case 'storage_file': return storageCard(b);
-    case 'spreadsheet': return refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', '');
+    case 'spreadsheet': {
+      /* A real grid when the workbook was prefetched; the card only when it could not be. */
+      const wb = extra && extra.sheets && extra.sheets[b.sheet_id];
+      const sh = wb ? sheetHtml(wb, b.title) : '';
+      return sh || refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', '');
+    }
     /* AN HTML ARTIFACT EXPORTS AS AN INERT CARD — NEVER AS ITS MARKUP.
        `exportPagePdf` writes this string into a SAME-ORIGIN, UNSANDBOXED iframe and calls print();
        `exportPageHtml` downloads the same string as a .html file. Inlining the artifact there would
@@ -440,6 +501,156 @@ function blockHtml(b, headings) {
 // wrap a block's html with its depth indent + optional colour / background tint / alignment (the way
 // PageEditor styles .pg-blockbody + the text island's inline colour). --blk-c is inherited by the
 // content classes (which read var(--blk-c, <default>)) so a coloured heading/paragraph/etc. shows its ink.
+/* ── SPREADSHEET → a real table ───────────────────────────────────────────────────────────────────
+   The `spreadsheet` block stores only a `sheet_id`; the workbook itself lives in `page_sheets`
+   (pages/sheets.py explains why it must not sit on the block). So the export used to emit a bare
+   "open the page to view" card — the one thing the user singled out. The exporters now PREFETCH the
+   workbook and hand it in via `extra.sheets`, and this turns it into the same grid the editor shows.
+
+   The shape is Univer's own `IWorkbookData`, verified against @univerjs/core's type definitions
+   rather than assumed:
+     wb.sheetOrder: string[]                  – tab order
+     wb.sheets[id]: { name, rowCount, columnCount, cellData, mergeData }
+     cellData: { [row]: { [col]: cell } }     – NUMERIC-STRING keys, sparse
+     cell:     { v, t, f, p, s }              – value · type · formula · rich text · style
+     cell.s:   a key into wb.styles, or an inline style object
+     style:    bl bold · it italic · ul/st decoration · cl/bg {rgb} · fs size · ht align (1|2|3)
+   A formula cell carries its COMPUTED value in `v`, so exporting `v` is what the user sees — the
+   formula text in `f` deliberately does not go in the cell. */
+const SHEET_MAX_ROWS = 500;   // a spreadsheet can declare 1,000,000 rows; export what is USED, bounded
+const SHEET_MAX_COLS = 40;
+
+const HALIGN = { 1: 'left', 2: 'center', 3: 'right' };
+
+function sheetCellText(c) {
+  if (!c) return '';
+  if (c.v !== undefined && c.v !== null && c.v !== '') return String(c.v);
+  // rich text: the document body's dataStream holds the characters (\r\n are paragraph marks)
+  const ds = c.p && c.p.body && c.p.body.dataStream;
+  return ds ? String(ds).replace(/[\r\n]+$/, '') : '';
+}
+function sheetCellStyle(wb, c) {
+  const s = c && c.s;
+  if (!s) return '';
+  const st = typeof s === 'string' ? ((wb && wb.styles) || {})[s] : s;
+  if (!st || typeof st !== 'object') return '';
+  const out = [];
+  if (st.bl) out.push('font-weight:600');
+  if (st.it) out.push('font-style:italic');
+  const deco = [];
+  if (st.ul && st.ul.s) deco.push('underline');
+  if (st.st && st.st.s) deco.push('line-through');
+  if (deco.length) out.push(`text-decoration:${deco.join(' ')}`);
+  if (st.cl && st.cl.rgb) out.push(`color:${st.cl.rgb}`);
+  if (st.bg && st.bg.rgb) out.push(`background:${st.bg.rgb}`);
+  if (st.fs) out.push(`font-size:${Math.max(7, Math.min(36, Number(st.fs)))}px`);
+  if (HALIGN[st.ht]) out.push(`text-align:${HALIGN[st.ht]}`);
+  return out.join(';');
+}
+
+/* Which cells are actually used, and which are swallowed by a merge.
+   Returns { rows, cols, span:Map<"r:c",{rs,cs}>, skip:Set<"r:c"> }. */
+function sheetExtent(ws) {
+  const cd = (ws && ws.cellData) || {};
+  let maxR = -1;
+  let maxC = -1;
+  for (const rk of Object.keys(cd)) {
+    const r = Number(rk);
+    const row = cd[rk] || {};
+    let rowHas = false;
+    for (const ck of Object.keys(row)) {
+      if (!sheetCellText(row[ck]) && !sheetCellStyle(null, row[ck])) continue;
+      rowHas = true;
+      if (Number(ck) > maxC) maxC = Number(ck);
+    }
+    if (rowHas && r > maxR) maxR = r;
+  }
+  const span = new Map();
+  const skip = new Set();
+  for (const m of (ws && ws.mergeData) || []) {
+    if (!m) continue;
+    const r0 = Number(m.startRow); const c0 = Number(m.startColumn);
+    const r1 = Number(m.endRow); const c1 = Number(m.endColumn);
+    if (![r0, c0, r1, c1].every(Number.isFinite)) continue;
+    span.set(`${r0}:${c0}`, { rs: r1 - r0 + 1, cs: c1 - c0 + 1 });
+    for (let r = r0; r <= r1; r += 1) for (let c = c0; c <= c1; c += 1) if (r !== r0 || c !== c0) skip.add(`${r}:${c}`);
+    if (r1 > maxR) maxR = r1;
+    if (c1 > maxC) maxC = c1;
+  }
+  return {
+    rows: Math.min(maxR + 1, SHEET_MAX_ROWS),
+    cols: Math.min(maxC + 1, SHEET_MAX_COLS),
+    truncated: (maxR + 1) > SHEET_MAX_ROWS || (maxC + 1) > SHEET_MAX_COLS,
+    span,
+    skip,
+  };
+}
+
+function oneSheetHtml(wb, ws) {
+  const ext = sheetExtent(ws);
+  if (!ext.rows || !ext.cols) return '';
+  const cd = ws.cellData || {};
+  const body = [];
+  for (let r = 0; r < ext.rows; r += 1) {
+    const row = cd[String(r)] || {};
+    const tds = [];
+    for (let c = 0; c < ext.cols; c += 1) {
+      if (ext.skip.has(`${r}:${c}`)) continue;
+      const cell = row[String(c)];
+      const sp = ext.span.get(`${r}:${c}`);
+      const st = sheetCellStyle(wb, cell);
+      const attrs = [
+        sp && sp.cs > 1 ? ` colspan="${sp.cs}"` : '',
+        sp && sp.rs > 1 ? ` rowspan="${sp.rs}"` : '',
+        st ? ` style="${esc(st)}"` : '',
+      ].join('');
+      tds.push(`<td${attrs}>${esc(sheetCellText(cell))}</td>`);
+    }
+    body.push(`<tr>${tds.join('')}</tr>`);
+  }
+  const cap = ws.name ? `<caption class="pgx-sheet-cap">${esc(ws.name)}</caption>` : '';
+  const note = ext.truncated
+    ? `<div class="pgx-muted pgx-sheet-note">Showing the first ${ext.rows} rows × ${ext.cols} columns.</div>`
+    : '';
+  return `<div class="pgx-tblwrap"><table class="pgx-tbl pgx-sheet">${cap}<tbody>${body.join('')}</tbody></table>${note}</div>`;
+}
+
+function sheetHtml(wb, title) {
+  if (!wb || typeof wb !== 'object') return '';
+  const sheets = wb.sheets || {};
+  const order = Array.isArray(wb.sheetOrder) && wb.sheetOrder.length ? wb.sheetOrder : Object.keys(sheets);
+  const parts = order.map((id) => sheets[id]).filter(Boolean).map((ws) => oneSheetHtml(wb, ws)).filter(Boolean);
+  if (!parts.length) return '';
+  const head = title ? `<div class="pgx-sheet-title">𝚺 ${esc(title)}</div>` : '';
+  return `${head}${parts.join('')}`;
+}
+
+/* Markdown gets the same grid as a real table — one per worksheet, values only (markdown has no
+   cell styling, and pretending otherwise would just add noise). */
+function sheetMd(wb, title) {
+  if (!wb || typeof wb !== 'object') return [];
+  const sheets = wb.sheets || {};
+  const order = Array.isArray(wb.sheetOrder) && wb.sheetOrder.length ? wb.sheetOrder : Object.keys(sheets);
+  const out = [];
+  if (title) out.push(`**𝚺 ${title}**`, '');
+  for (const id of order) {
+    const ws = sheets[id];
+    if (!ws) continue;
+    const ext = sheetExtent(ws);
+    if (!ext.rows || !ext.cols) continue;
+    const cd = ws.cellData || {};
+    if (order.length > 1 && ws.name) out.push(`*${ws.name}*`, '');
+    const grid = [];
+    for (let r = 0; r < ext.rows; r += 1) {
+      const row = cd[String(r)] || {};
+      grid.push(Array.from({ length: ext.cols }, (_, c) => sheetCellText(row[String(c)])));
+    }
+    // the first row reads as the header — that is how a spreadsheet is almost always laid out
+    out.push(...tableMd(grid[0], grid.slice(1)), '');
+  }
+  return out;
+}
+
 function wrapBlock(b, inner) {
   const st = [];
   const depth = Math.max(0, b.depth || 0);
@@ -496,9 +707,40 @@ function listHtml(type, items) {
    shell, so the exported file, the printed PDF and a paste into Word all come from ONE serializer.
    The markup is semantic (real <h1>/<ul>/<blockquote>/<pre><code>/<table>) and carries only inline
    styles (wrapBlock), which is exactly what survives a paste into an app that has none of our CSS. */
-export function blocksBodyHtml(blocks) {
-  const arr = blocks || [];
-  const headings = collectHeadings(arr);
+/* Group a flat block array into ROWS of COLUMNS — the SAME rule the editor renders by (PageEditor's
+   render loop: "group consecutive blocks sharing a `row` id into horizontal rows; within a row,
+   group by `col` into vertical COLUMNS"). The export walked the array FLAT before this, so a page
+   the user had arranged side by side came back as one stacked list — the layout they built was
+   simply absent from every .html, .pdf and .md they produced.
+   ⚠️ This must stay in lockstep with that loop. If the two disagree the export stops looking like
+   the page it came from, which is the one thing an export is for. */
+export function groupRows(blocks) {
+  const arr = Array.isArray(blocks) ? blocks : [];
+  const rows = [];
+  let cur = null;
+  for (const b of arr) {
+    if (!b) continue;
+    const rid = b.row || null;
+    if (rid && cur && cur.rid === rid) cur.items.push(b);
+    else { cur = { rid: rid || `solo-${b.id || rows.length}`, items: [b] }; rows.push(cur); }
+  }
+  for (const row of rows) {
+    const cols = [];
+    const map = {};
+    for (const b of row.items) {
+      const key = b.col || b.id;
+      if (!map[key]) { map[key] = { key, span: b.span || 1, items: [] }; cols.push(map[key]); }
+      map[key].items.push(b);
+    }
+    row.cols = cols;
+  }
+  return rows;
+}
+
+/* ONE vertical run of blocks → HTML. Adjacent list items of the same type fold into a single
+   <ul>/<ol>, which is why this cannot simply map over the array — and why it has to run PER COLUMN
+   rather than over the whole page, or two lists sitting in different columns would merge into one. */
+function blockSeqHtml(arr, headings, extra) {
   const parts = [];
   let i = 0;
   while (i < arr.length) {
@@ -510,33 +752,129 @@ export function blocksBodyHtml(blocks) {
       parts.push(listHtml(t, items));
       continue;
     }
-    const html = blockHtml(b, headings);
+    const html = blockHtml(b, headings, extra);
     if (html) parts.push(wrapBlock(b, html));
     i += 1;
   }
   return parts.join('\n');
 }
 
-export function blocksToHtml(blocks, { title, icon, cover } = {}) {
-  const body = blocksBodyHtml(blocks);
+export function blocksBodyHtml(blocks, extra) {
+  const arr = blocks || [];
+  const headings = collectHeadings(arr);   // the TOC is built from the WHOLE page, not per column
+  const out = [];
+  let run = [];   // consecutive FULL-WIDTH blocks, emitted as one sequence
+  /* Full-width blocks are buffered rather than emitted row-by-row because `groupRows` gives every
+     un-columned block its own row, and folding adjacent list items into a single <ul> has to see
+     them TOGETHER. Emitting each row separately turned one five-item bullet list into five
+     one-item lists — caught by a test, and it would have hit every ordinary page. */
+  const flush = () => { if (run.length) { out.push(blockSeqHtml(run, headings, extra)); run = []; } };
+  for (const row of groupRows(arr)) {
+    if (row.cols.length <= 1) { run.push(...row.items); continue; }
+    flush();
+    // `span` is the column's width weight in the editor; carry it so a 2:1 split stays 2:1 on paper
+    const cols = row.cols
+      .map((c) => `<div class="pgx-col" style="flex:${Math.max(1, Number(c.span) || 1)} 1 0">${blockSeqHtml(c.items, headings, extra)}</div>`)
+      .join('');
+    out.push(`<div class="pgx-row">${cols}</div>`);
+  }
+  flush();
+  return out.join('\n');
+}
+
+export function blocksToHtml(blocks, { title, icon, cover } = {}, extra) {
+  const body = blocksBodyHtml(blocks, extra);
   const coverHtml = cover ? `<div class="pgx-cover" style="background-image:url('${esc(cover)}')"></div>` : '';
   const head = `<header class="pgx-head">${icon ? `<div class="pgx-icon">${esc(icon)}</div>` : ''}<div class="pgx-title">${esc(title || 'Untitled')}</div></header>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx">${coverHtml}${head}<div class="pgx-body">${body}</div></article></body></html>`;
 }
 
-// ── downloads / print ─────────────────────────────────────────────────────────────
-export function exportPageMarkdown(blocks, meta) {
-  downloadBlob(`${slug(meta && meta.title)}.md`, blocksToMarkdown(blocks, meta || {}), 'text/markdown;charset=utf-8');
+/* ── resolving what the blocks only REFERENCE ─────────────────────────────────────────────────────
+   The serializers above are deliberately SYNCHRONOUS and pure — the block clipboard has to build
+   both flavors inside a user gesture, so it cannot await anything. But some blocks store only a
+   reference, and a faithful export has to go and get the thing. So the fetching happens HERE, once,
+   before serializing, and is handed to the serializer as `extra`.
+
+   Today that is spreadsheets (`sheet_id` → the workbook in page_sheets). Anything that needs the
+   same treatment later belongs in this one function rather than deeper in the renderer.
+   Never throws: a workbook that cannot be loaded simply isn't in the map, and that block falls back
+   to the card it rendered before — a slow or failed fetch must not lose the user their export. */
+const IMG_INLINE_MAX_BYTES = 4 * 1024 * 1024;   // per image; beyond this the URL is kept
+const IMG_INLINE_MAX_COUNT = 40;                // a photo essay should not become a 200 MB file
+
+async function resolveExtras(blocks) {
+  const ids = [...new Set((blocks || [])
+    .filter((b) => b && b.type === 'spreadsheet' && b.sheet_id)
+    .map((b) => String(b.sheet_id)))];
+  const imgs = [...new Set((blocks || [])
+    .filter((b) => b && b.type === 'image' && b.url && !/^data:/i.test(String(b.url)))
+    .map((b) => String(b.url)))];
+  const eqs = [...new Set((blocks || [])
+    .filter((b) => b && b.type === 'equation' && String(b.latex || '').trim())
+    .map((b) => String(b.latex).trim()))];
+  if (!ids.length && !imgs.length && !eqs.length) return {};
+  const sheets = {};
+  const images = {};
+  const math = {};
+  try {
+    const { getSheet } = await import('@/lib/pagesApi');
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const s = await getSheet(id);
+        if (s && s.workbook && typeof s.workbook === 'object') sheets[id] = s.workbook;
+      } catch { /* this one sheet stays a card */ }
+    }));
+  } catch { /* pagesApi unavailable → every sheet stays a card */ }
+  /* Inline each image as a data: URI so the downloaded .html carries its own pictures — otherwise
+     the file only renders while the reader happens to be logged into this workspace, which is not
+     what "export" means. Bounded per image and fail-soft: anything too big, cross-origin, or simply
+     unreachable keeps its absolute URL instead. */
+  await Promise.all(imgs.slice(0, IMG_INLINE_MAX_COUNT).map(async (u) => {
+    try {
+      const res = await fetch(absoluteAssetUrl(u), { credentials: 'include' });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      if (!blob || blob.size > IMG_INLINE_MAX_BYTES || !/^image\//.test(blob.type || '')) return;
+      images[u] = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = reject;
+        fr.readAsDataURL(blob);
+      });
+    } catch { /* this one image keeps its URL */ }
+  }));
+  /* Typeset the maths to MathML. Imported dynamically so KaTeX never lands in the bundle of the
+     SYNCHRONOUS clipboard path, which imports this module too. */
+  if (eqs.length) {
+    try {
+      const katex = (await import('katex')).default;
+      for (const l of eqs) {
+        try { math[l] = katex.renderToString(l, { output: 'mathml', displayMode: true, throwOnError: false }); }
+        catch { /* this one equation exports as its source */ }
+      }
+    } catch { /* katex unavailable → every equation exports as its source */ }
+  }
+  return { sheets, images, math };
 }
-export function exportPageHtml(blocks, meta) {
-  downloadBlob(`${slug(meta && meta.title)}.html`, blocksToHtml(blocks, meta || {}), 'text/html;charset=utf-8');
+
+// ── downloads / print ─────────────────────────────────────────────────────────────
+// All three are ASYNC because of resolveExtras above. Callers that do not await still work — the
+// download/print fires when the data lands — but awaiting lets a caller show progress.
+export async function exportPageMarkdown(blocks, meta) {
+  const extra = await resolveExtras(blocks);
+  downloadBlob(`${slug(meta && meta.title)}.md`, blocksToMarkdown(blocks, meta || {}, extra), 'text/markdown;charset=utf-8');
+}
+export async function exportPageHtml(blocks, meta) {
+  const extra = await resolveExtras(blocks);
+  downloadBlob(`${slug(meta && meta.title)}.html`, blocksToHtml(blocks, meta || {}, extra), 'text/html;charset=utf-8');
 }
 // PDF = Notion's "Print → Save as PDF": render the EXACT SAME blocksToHtml() document (whose embedded
 // @media-print rules give A4/Letter @page margins, print-color-adjust:exact and page-break avoidance) in a
 // hidden iframe and print it. HTML file == PDF == on-screen page, because all three share one HTML string.
-export function exportPagePdf(blocks, meta) {
+export async function exportPagePdf(blocks, meta) {
   try {
-    const html = blocksToHtml(blocks, meta || {});
+    const extra = await resolveExtras(blocks);
+    const html = blocksToHtml(blocks, meta || {}, extra);
     const iframe = document.createElement('iframe');
     Object.assign(iframe.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0', visibility: 'hidden' });
     document.body.appendChild(iframe);

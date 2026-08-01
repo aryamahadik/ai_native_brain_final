@@ -94,7 +94,17 @@
    The single-column row also carries .row (flex) from the design system; these
    rules add the column stacking, gap, and a graceful stack on narrow widths. */
 .pg-row { width: 100%; }
-.pg-row--cols { display: flex; align-items: flex-start; gap: 18px; }
+/* THE COLUMN GAP HAS TO CLEAR THE GUTTER HANDLE, so it is DERIVED from the same
+   `--pg-gutter-left` the handle and the page padding use (defined on .pg-editor-pad below) rather
+   than written as a literal that can drift out of step.
+   Why it matters: the handle is absolutely positioned that far to the LEFT of its block. The first
+   column has room because the page padding reserves it — but at the old hard-coded 18px gap, every
+   LATER column's + / ⠿ controls reached 34px INTO the previous column's body (measured in Chromium
+   against these very rules, at column counts 2 through 5). The +6px is visual slack.
+   The handles are opacity:0 until the row is hovered, so at rest this is simply whitespace.
+   NOTE the gap was ALSO being set inline by PageEditor, which silently beat this rule; the
+   component no longer does that — layout lives here. */
+.pg-row--cols { display: flex; align-items: flex-start; gap: calc(var(--pg-gutter-left, 52px) + 6px); }
 .pg-col { display: flex; flex-direction: column; min-width: 0; }
 .pg-colitem { position: relative; }
 .pg-colitem + .pg-colitem { margin-top: 1px; }
@@ -465,10 +475,23 @@
 
 /* item 2 — breathing room between the editor content and the left rail. `.view__pad` sets a `padding`
    SHORTHAND, so we qualify with .view__pad to guarantee these longhands win regardless of stylesheet
-   load order (the shorthand would otherwise reset our left/right if it cascaded later). The 72px left
-   also gives the block handle gutter (at -48px) room so it never collides with the rail. */
-.view__pad.pg-editor-pad { padding-left: 72px; padding-right: 44px; }
-@media (max-width: 880px) { .view__pad.pg-editor-pad { padding-left: 46px; padding-right: 20px; } }
+   load order (the shorthand would otherwise reset our left/right if it cascaded later).
+
+   `--pg-gutter-left` is the ONE number the block handle costs, and THREE rules have to agree with it:
+   this page padding (so the handle has room and never collides with the rail), the handle's own
+   `left` offset, and the multi-column gap (so a later column's handle doesn't land on its
+   neighbour). They were three hand-written literals before, and they had already drifted — the
+   comment here claimed the handle sat at -48px while it was actually at -52px, and the narrow-screen
+   padding was 46px, i.e. 6px LESS than the handle needs, so the + control was clipped off the left
+   edge of every page under 880px (measured). Derive them all instead. */
+.view__pad.pg-editor-pad {
+  --pg-gutter-left: 52px;
+  padding-left: calc(var(--pg-gutter-left) + 20px);   /* 72px — also clears the section rail */
+  padding-right: 44px;
+}
+@media (max-width: 880px) {
+  .view__pad.pg-editor-pad { padding-left: calc(var(--pg-gutter-left) + 4px); padding-right: 20px; }
+}
 
 /* item 3 — inline-mark markers (** * ` ~~ [ ]( )) are kept in the DOM (so caret offsets stay 1:1 with
    the raw string) but rendered ZERO-WIDTH, so **bold** / *italic* / `code` render styled WITHOUT the
@@ -502,7 +525,9 @@
 .pg-gutter { gap: 1px; }
 .pg-gutter-btn { width: 24px; height: 26px; border-radius: var(--r-sm); }
 .doc__row::before { content: ''; position: absolute; left: -68px; top: -4px; bottom: -4px; width: 68px; pointer-events: auto; }
-.doc__row .doc__handle { left: -52px; top: 0; align-items: flex-start; padding-top: 0; }
+/* the handle's offset IS `--pg-gutter-left` (see the pad rule above). The literal fallback keeps
+   any `.doc__row` OUTSIDE the pages editor rendering exactly as before. */
+.doc__row .doc__handle { left: calc(-1 * var(--pg-gutter-left, 52px)); top: 0; align-items: flex-start; padding-top: 0; }
 /* keep the grip a touch bigger + clearer on hover */
 .doc__row .doc__handle .pg-gutter-btn { color: var(--text-3); }
 .doc__row:hover .doc__handle .pg-gutter-btn { color: var(--text-2); }

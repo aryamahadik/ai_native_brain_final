@@ -18,7 +18,7 @@ import time
 
 from . import config, providers, search, rerank, extract, sources, queryplan, verify
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
-                     CITATION_INSTRUCTION, CONFLICT_INSTRUCTION, PAGE_DISTILL_SYSTEM,
+                     CITATION_INSTRUCTION, CONFLICT_INSTRUCTION, EVIDENCE_DISCIPLINE, PAGE_DISTILL_SYSTEM,
                      FACTCHECK_SYSTEM, WEB_SYNTH_SYSTEM, today_line, route_hint)
 
 
@@ -732,6 +732,22 @@ def _read_pages(dossier):
     return out
 
 
+def _dossier_pages(dossier):
+    """The read pages as {url, text} — the evidence set an answer's figures must be checkable against.
+    `_read_pages` returns only url+title (it builds the citation set); the precision check needs the
+    BODY, so it is parsed from the same dossier entries rather than threaded out of `_gather`."""
+    out = []
+    for d in dossier or []:
+        if not (isinstance(d, str) and d.startswith("PAGE ")) or "COULD NOT BE READ" in d[:160]:
+            continue
+        m = _PAGE_RX.match(d)
+        if not m:
+            continue
+        body = d.split(":", 1)[1] if ":" in d else ""
+        out.append({"url": m.group(1).strip(), "text": body})
+    return out
+
+
 def _cited_footer(reads, answer):
     """Sources footer keyed to the CLOSED read-page set. Numbers stay aligned with the [n] the model
     already streamed (we can't rewrite streamed text), so we list the closed set 1..N (gap-free). Any
@@ -789,7 +805,7 @@ def _synth_messages(msgs, dossier, reads=None):
         # the model keeps its normal INLINE [n] citations in the body; only the appended end-of-answer
         # Sources LIST is dropped (gated on ANSWER_SOURCES below) — the UI widget shows the sources.
         srcblock = "\n".join(f"[{i + 1}] {(r['title'] or r['url'])} — {r['url']}" for i, r in enumerate(reads))
-        cite = ("\n\n" + CITATION_INSTRUCTION
+        cite = ("\n\n" + CITATION_INSTRUCTION + EVIDENCE_DISCIPLINE
                 + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
     # The conflict contract ships ONLY when the deterministic checker actually found something.
     # WikiContradict measured that a standing "look for contradictions" instruction makes models
@@ -910,6 +926,19 @@ def _run_two_tier(spec, msgs, trace, force_search=False):
     query = next((m["content"] for m in reversed(msgs) if m.get("role") == "user"), "")
     issues = _factcheck(wspec, query, dossier, answer)
     bad = _grounding_errors(reads, answer)
+    # UNSUPPORTED PRECISION — a figure the ANSWER states that appears in NO page it read. Deterministic
+    # (no model call). Reported as "show the arithmetic or name the assumption", NOT as "this is wrong":
+    # a legitimately DERIVED number is also absent from every source, and the defect being fixed is
+    # unexplained precision, which covers both a fabrication and an unexplained derivation.
+    try:
+        if config.VERIFY_ENABLED:
+            _unsup = verify.unsupported_numbers(answer, _dossier_pages(dossier))
+            if _unsup:
+                trace.append(("precision", f"{len(_unsup)} unsourced figure(s)"))
+                issues = ([f"figure {u['span']} appears in no source read — show the arithmetic or "
+                           f"name the assumption behind it" for u in _unsup[:3]] + issues)[:5]
+    except Exception:                                        # noqa: BLE001
+        pass
     if bad:
         trace.append(("grounding", f"{len(bad)} bad cites"))
         issues = (["ungrounded citation " + ", ".join(f"[{n}]" for n in bad) + " — no such source in the read set"]

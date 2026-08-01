@@ -9,6 +9,7 @@ the incident or was introduced while fixing it and caught by measurement.
 Companion: `python3 -m tools.bench_websearch` measures retrieval QUALITY against the live web (needs
 a network and moves between runs). This file is the invariant check that can run anywhere, anytime.
 """
+import os
 import sys
 
 sys.path.insert(0, ".")
@@ -287,8 +288,76 @@ def g10():
           o2[0] == "https://B", str(o2))
 
 
+# ── G11 · the turn must never go silent (the "it looks frozen" report) ───────────────────────
+def g11():
+    import inspect
+    from agentloop import tools_web as TW, loop as L
+    src = inspect.getsource(TW._web_search)
+    # MEASURED: 3 repeating ~54s windows with NO event, because the "Reading X" step was yielded
+    # AFTER read_page() returned and the reads ran sequentially.
+    # Anchor on the actual CALL SITE, not on a name that also appears in the comment explaining the
+    # fix — matching prose is how the previous version of this gate failed for the wrong reason.
+    i_yield = src.find('"kind": "web_read"')
+    i_fetch = src.find("_ex.submit(search.read_page")
+    check("G11", "read steps are announced BEFORE the fetch", 0 <= i_yield < i_fetch,
+          f"yield@{i_yield} fetch@{i_fetch}")
+    check("G11", "reads run concurrently, not one at a time", "ThreadPoolExecutor" in src)
+    check("G11", "each page reports as it lands (as_completed, not map)", "as_completed" in src)
+    check("G11", "a per-page completion event exists", "web_read_done" in src)
+    # The model's own prefill silence (MEASURED at 55s) can only be announced before stream() blocks.
+    lsrc = inspect.getsource(L.run)
+    check("G11", "a synthesis step is emitted before the post-tool round", '"kind": "synthesis"' in lsrc)
+    si, sti = lsrc.find('"kind": "synthesis"'), lsrc.find('for kind, data in stream("auto")')
+    check("G11", "...and BEFORE stream() blocks, not after", 0 <= si < sti, f"synth@{si} stream@{sti}")
+    check("G11", "synthesis step is skipped on a plain turn with no tools", "_turn > 0 and trace" in lsrc)
+    # A 5-call, 310s turn is the other half of the freeze.
+    check("G11", "the default lane has a hard per-turn search budget", "SEARCH BUDGET REACHED" in src)
+    check("G11", "the budget refusal tells the model what to do instead",
+          "Answer now from the pages" in src)
+    # COMPUTED from this module's own policy: HTTP_TIMEOUT 12s × MAX_RETRIES 4 + backoff = a 55s
+    # worst case for ONE page, and the measured stall was 53s. One dead site could hold a whole turn.
+    from webtool import config as WC
+    worst = WC.HTTP_TIMEOUT * WC.MAX_RETRIES
+    check("G11", "the fetch wave has a wall-clock deadline", "AGENT_WEB_READ_DEADLINE" in src)
+    dl = float(os.environ.get("AGENT_WEB_READ_DEADLINE", "25"))
+    check("G11", f"...and it is well below the {worst:.0f}s single-page worst case", dl < worst,
+          f"deadline {dl}s vs worst {worst:.0f}s")
+    check("G11", "stragglers are not re-awaited on executor exit (shutdown wait=False)",
+          "shutdown(wait=False" in src)
+    check("G11", "skipped slow pages are REPORTED, not silently dropped", "Skipped" in src)
+
+
+# ── G12 · unsupported precision (exact savings / order-mix % / annual totals) ─────────────────
+def g12():
+    from webtool import verify as V, prompt as P
+    pages = [{"url": "https://usps.com",
+              "text": "Flat rate small box is $10.20. Ground Advantage 1 lb zone 5 is $8.42. Rates rose 5.9% in 2026."}]
+    ans = ("Ground Advantage is $8.42 [1], rates rose 5.9% [1]. You would save $4,283 annually since "
+           "37.5% of orders are under 1 lb and the box is $10.20 [1]. Break-even is 1,850 orders. Updated 2026.")
+    vals = {u["value"] for u in V.unsupported_numbers(ans, pages)}
+    for v, want, why in ((8.42, False, "sourced"), (5.9, False, "sourced"), (10.2, False, "sourced"),
+                         (4283.0, True, "invented annual saving"), (37.5, True, "invented order mix"),
+                         (1850.0, True, "invented break-even"), (2026.0, False, "a year"),
+                         (1.0, False, "a citation marker")):
+        check("G12", f"{v} flagged={want} ({why})", (v in vals) == want)
+    check("G12", "trivial prose integers are ignored",
+          V.unsupported_numbers("We compared 3 carriers across 5 zones.", pages) == [])
+    check("G12", "a fully-sourced answer is silent",
+          V.unsupported_numbers("It is $8.42 [1] and $10.20 [2].", pages) == [])
+    # The prompt half — the three categories must be kept apart, in BOTH lanes.
+    d = P.EVIDENCE_DISCIPLINE
+    for k in ("VERIFIED", "ESTIMATED / MODELLED", "RECOMMENDATION", "PRECISION MUST BE EARNED",
+              "illustrative estimates, not published rates"):
+        check("G12", f"synth prompt carries: {k}", k in d)
+    check("G12", "measured language is required for estimates", "'may'" in d or "may" in d)
+    from agentloop import prompts as AP
+    web = AP.assemble(lane="web")
+    for k in ("KEEP THREE THINGS APART", "PRECISION MUST BE EARNED", "illustrative estimates"):
+        check("G12", f"DEFAULT lane prompt carries: {k}", k in web)
+
+
 def main():
-    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10):
+    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

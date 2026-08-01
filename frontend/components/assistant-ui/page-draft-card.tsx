@@ -23,7 +23,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
 import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { CodeIcon, FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon } from "lucide-react";
+import { CodeIcon, FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon, DownloadIcon } from "lucide-react";
+import { exportPageMarkdown, exportPageHtml, exportPagePdf } from "@/lib/pageExport";
 
 import { usePanel, type DraftBlock } from "@/components/aichat/panel-store";
 import {
@@ -35,6 +36,14 @@ import {
 import { cn } from "@/lib/utils";
 
 type ExportedPage = { id: string; title?: string; icon?: string };
+
+/* The three formats Pages itself exports. Kept in this order deliberately — PDF is what people mean
+   by "download this", and it is the one the user named. */
+const DOWNLOAD_FORMATS = [
+  { id: "pdf", label: "PDF (print)", icon: "📄" },
+  { id: "html", label: "HTML (.html)", icon: "🌐" },
+  { id: "md", label: "Markdown (.md)", icon: "📝" },
+] as const;
 
 /* WHERE THE CARD RENDERS. A tool part renders where it was CALLED, which put the card in the middle
  * of the answer — the model says "let me draft a page", the card appears, then it writes its summary
@@ -105,6 +114,29 @@ const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
   const [err, setErr] = useState<string | null>(null);
   const [page, setPage] = useState<ExportedPage | null>(null);
   const [checking, setChecking] = useState(true);
+  const [dlOpen, setDlOpen] = useState(false);
+
+  /* Serialize the draft with the Pages exporters. `meta` carries the same title/icon the page would
+     get, so the file's heading matches the page's. PDF opens the print dialog rather than writing a
+     file — that is the browser's own "Save as PDF", exactly what Pages does. */
+  const downloadAs = useCallback(
+    (fmt: (typeof DOWNLOAD_FORMATS)[number]["id"]) => {
+      if (!blocks.length) return;
+      const meta = { title: r.title || "Untitled", icon: r.icon };
+      if (fmt === "md") exportPageMarkdown(blocks, meta);
+      else if (fmt === "html") exportPageHtml(blocks, meta);
+      else exportPagePdf(blocks, meta);
+    },
+    [blocks, r.title, r.icon],
+  );
+
+  // click-away: a menu that only closes by re-clicking its own button feels broken
+  useEffect(() => {
+    if (!dlOpen) return undefined;
+    const close = () => setDlOpen(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [dlOpen]);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -229,6 +261,41 @@ const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
       >
         Preview
       </button>
+      {/* DOWNLOAD — the drafted document as a file, without having to send it to Pages first.
+          It runs the SAME serializers Pages itself exports with (lib/pageExport), on the SAME block
+          array the preview renders, so the downloaded .pdf/.html/.md is byte-for-byte the document
+          this draft would become as a page. That is the point: one renderer, so the file the user
+          gets and the page they could create can never drift apart. */}
+      {/* stopPropagation is load-bearing: the click-away listener below runs on document mousedown,
+          which fires BEFORE this menu's own click — without it, choosing a format would close the
+          menu and the click would never land, and re-clicking the button would close-then-reopen. */}
+      <div className="aui-pgcard-dl" onMouseDown={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className="aui-pgcard-btn"
+          aria-haspopup="menu"
+          aria-expanded={dlOpen}
+          onClick={() => setDlOpen((v) => !v)}
+          disabled={!blocks.length}
+        >
+          <DownloadIcon className="size-3" /> Download
+        </button>
+        {dlOpen ? (
+          <div className="aui-pgcard-dlmenu" role="menu">
+            {DOWNLOAD_FORMATS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                role="menuitem"
+                className="aui-pgcard-dlitem"
+                onClick={() => { setDlOpen(false); downloadAs(f.id); }}
+              >
+                <span aria-hidden="true">{f.icon}</span> {f.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       {page ? (
         <a
           className="aui-pgcard-btn aui-pgcard-btn--go"
