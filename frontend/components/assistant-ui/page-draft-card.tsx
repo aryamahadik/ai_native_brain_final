@@ -45,6 +45,42 @@ const DOWNLOAD_FORMATS = [
   { id: "md", label: "Markdown (.md)", icon: "📝" },
 ] as const;
 
+/* OPEN THE PAGE WITHOUT RELOADING THE APP.
+ *
+ * This was `href="/?section=pages&page=<id>"`, which was wrong twice over. It is a real browser
+ * navigation, so the entire app tore down and booted again — session, workspace, the keep-alive Live
+ * chat, every warm model — to move between two sections of the SAME single-page shell. And nothing
+ * has ever read `?section=` or `?page=`: the URL⇆section sync is PATHNAME-based (`lib/appRoutes`
+ * `stateFromPath`), so once that reload finished the user was dropped on the default section with the
+ * page not opened at all. The reload was the visible half of the bug; landing nowhere was the rest.
+ *
+ * So the href is now the page's REAL, shareable path — `/pages/<id>` is exactly what `stateFromPath`
+ * parses into `{ section: 'pages', detailId }`, which the shell already honours on a hard load — and
+ * that keeps ⌘-click, middle-click and "copy link address" behaving like any other link. A plain
+ * left-click is intercepted and handed to the shell's existing `atmos-open-page` deep link
+ * (`AppShell` listens, sets `pageDeepLink`, switches to Pages, `PagesPage` opens it), which is the
+ * same event the Inbox uses to open a meeting transcript. Instant, and no state is lost. */
+const pageHref = (id: string) => `/pages/${encodeURIComponent(id)}`;
+
+const OpenPageLink: FC<{ id: string }> = ({ id }) => (
+  <a
+    className="aui-pgcard-btn aui-pgcard-btn--go"
+    href={pageHref(id)}
+    onClick={(e) => {
+      // A modified click means the user asked for a new tab/window — let the browser do its job.
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      try {
+        window.dispatchEvent(new CustomEvent("atmos-open-page", { detail: { id } }));
+      } catch {
+        window.location.assign(pageHref(id));   // no CustomEvent → the href still works
+      }
+    }}
+  >
+    Open page <ExternalLinkIcon className="size-3" />
+  </a>
+);
+
 /* WHERE THE CARD RENDERS. A tool part renders where it was CALLED, which put the card in the middle
  * of the answer — the model says "let me draft a page", the card appears, then it writes its summary
  * BELOW the card. So the Export button sat above prose that was still telling you to press it.
@@ -297,12 +333,7 @@ const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
         ) : null}
       </div>
       {page ? (
-        <a
-          className="aui-pgcard-btn aui-pgcard-btn--go"
-          href={`/?section=pages&page=${encodeURIComponent(page.id)}`}
-        >
-          Open page <ExternalLinkIcon className="size-3" />
-        </a>
+        <OpenPageLink id={page.id} />
       ) : (
         <button
           type="button"
@@ -350,13 +381,7 @@ export const PageExportCard: ToolCallMessagePartComponent = ({ result, status })
         </div>
         <div className="aui-pgcard-sub">Created in Pages</div>
       </div>
-      {pid ? (
-        // A real navigation, not a router push: the chat lives inside the app shell and the Pages
-        // section is a different shell section, so the deep link is the reliable way in.
-        <a className="aui-pgcard-btn aui-pgcard-btn--go" href={`/?section=pages&page=${encodeURIComponent(pid)}`}>
-          Open page <ExternalLinkIcon className="size-3" />
-        </a>
-      ) : null}
+      {pid ? <OpenPageLink id={pid} /> : null}
     </div>
   );
 };
@@ -454,10 +479,7 @@ const HtmlArtifactBody = ({ toolCallId, result, status }: CardProps) => {
       </div>
       <button type="button" className="aui-pgcard-btn" onClick={() => void show()}>Preview</button>
       {page ? (
-        <a className="aui-pgcard-btn aui-pgcard-btn--go"
-           href={`/?section=pages&page=${encodeURIComponent(page.id)}`}>
-          Open page <ExternalLinkIcon className="size-3" />
-        </a>
+        <OpenPageLink id={page.id} />
       ) : (
         <button type="button" className="aui-pgcard-btn aui-pgcard-btn--go" onClick={exportIt} disabled={sent}>
           {sent ? <Loader2Icon className="size-3 animate-spin" /> : null}
@@ -474,6 +496,67 @@ export const HtmlArtifactCard: ToolCallMessagePartComponent = () => null;
  *  of the message instead (see the note above). Still REGISTERED, because without a registration the
  *  part falls through to `ToolFallback` and shows a raw "Called draft_page tool" box. */
 export const PageDraftCard: ToolCallMessagePartComponent = () => null;
+
+/* ── THE "IT IS STILL WORKING" INDICATOR ────────────────────────────────────────────────────────
+ *
+ * THE DEAD AIR, AND WHY IT IS STRUCTURAL. When the model writes a document it does not write it into
+ * the reply — it writes it into a TOOL ARGUMENT (`draft_page`'s markdown, `render_html`'s html). The
+ * SDK streams those argument bytes as `tool-input-delta` frames, which produce no reasoning part and
+ * no text part, so every surface the user watches for signs of life goes still: reasoning stops
+ * mid-thought, no new prose appears, and the transcript sits frozen for as long as the document takes
+ * — then the whole thing lands at once. Nothing is wrong; there is simply no part of the UI whose job
+ * it is to say so. That gap grows with the document, so it is worst exactly when reassurance matters
+ * most.
+ *
+ * ONE REGISTRY, NOT A SPECIAL CASE. This was previously hard-coded to `render_html` alone, on the
+ * reasoning that a page draft is small and finishes quickly. That does not hold: a PRD, a spec or a
+ * set of meeting notes is a large markdown argument and stalls exactly the same way. So every tool
+ * whose ARGUMENT is the document is listed here with its own wording, and adding a future one is a
+ * single line rather than another branch.
+ *
+ * `export_page` is deliberately ABSENT. It renders its own card inline, which already shows
+ * "Creating the page…" while it runs — listing it here would put two spinners on screen for one
+ * action, which is the exact mistake the Export button's own history records. */
+const GENERATING: Record<string, { verb: string; detail: string }> = {
+  render_html: { verb: "Building the page", detail: "writing the document" },
+  draft_page: { verb: "Writing the page", detail: "drafting the content" },
+};
+
+/* Show it only once the wait is real. A document that finishes in 300ms would otherwise flash a
+ * spinner and vanish, which reads as a glitch rather than as progress — and the complaint being
+ * fixed is about LONG waits. Below the threshold the user perceives no gap, so there is nothing to
+ * explain; above it, the indicator is already on screen by the time they start to wonder. */
+const GEN_DELAY_MS = 450;
+
+function useSettledDelay(active: boolean, ms: number): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShown(false);
+      return undefined;
+    }
+    const t = window.setTimeout(() => setShown(true), ms);
+    return () => window.clearTimeout(t);
+  }, [active, ms]);
+  return shown;
+}
+
+const GeneratingIndicator: FC<{ verb: string; detail: string }> = ({ verb, detail }) => (
+  <div className="aui-gen" role="status" aria-live="polite">
+    <Loader2Icon className="aui-gen-spin size-3.5 animate-spin" aria-hidden />
+    {/* The label itself animates (a slow shimmer sweeping the text), so the indicator still reads as
+        alive if a browser or an OS setting stops the spinner. `prefers-reduced-motion` turns both
+        off and leaves the words, which remain a complete answer on their own. */}
+    <span className="aui-gen-label">
+      {verb} — {detail}
+      <span className="aui-gen-dots" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </span>
+    </span>
+  </div>
+);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The drafted-page card, rendered ONCE per message after all of its text.
@@ -503,6 +586,26 @@ export const PageDraftFooter: FC = () => {
     }
     return page ? { part: page, html: false } : null;
   }, [parts]);
+
+  /* WHICH DOCUMENT IS BEING WRITTEN RIGHT NOW — the newest generating call that has not produced a
+     result yet. Read from the parts rather than from `last`, because `last` resolves the card to
+     SHOW (where html deliberately outranks a page draft) while this answers a different question:
+     what is the model busy with at this moment. In a turn that drafts a page and then renders it,
+     those are two different calls, and the label has to follow the live one. */
+  const generating = useMemo(() => {
+    const list: any[] = parts ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const p = list[i];
+      if (p?.type !== "tool-call") continue;
+      const g = GENERATING[p.toolName as string];
+      if (g && !p.result) return g;
+    }
+    return null;
+  }, [parts]);
+  // Hooks must run on every render, so this sits above the early return rather than inside the
+  // `running` branch below.
+  const showGen = useSettledDelay(!!running && !!generating, GEN_DELAY_MS);
+
   if (!last) return null;
   /* WHILE RUNNING, SHOW THAT IT IS RUNNING. The finished card still waits for the turn to end (see
      the note above — "last" keeps moving while text streams, so the real card must be the turn's
@@ -510,19 +613,10 @@ export const PageDraftFooter: FC = () => {
      model streams a large HTML document as a TOOL ARGUMENT, which emits no reasoning and no content,
      so reasoning visibly stops, nothing renders for as long as the document takes, and then the
      entire result appears at once. It looks like generation froze; it never did.
-     Only `render_html` gets the indicator — a page draft is small and completes quickly, and adding
-     a spinner there would be noise for a gap nobody perceives. */
-  if (running)
-    return last.html ? (
-      <div
-        className="aui-html-building mt-3 flex items-center gap-2 text-sm text-muted-foreground"
-        role="status"
-        aria-live="polite"
-      >
-        <Loader2Icon className="size-3.5 animate-spin" aria-hidden />
-        <span>Building the page — writing the document, this can take a moment…</span>
-      </div>
-    ) : null;
+     EVERY document tool gets the indicator now, from the `GENERATING` registry above — the stall is
+     a property of streaming a document into a tool argument, not of one particular tool, so scoping
+     it to `render_html` left the same freeze in place for a long page draft. */
+  if (running) return showGen && generating ? <GeneratingIndicator {...generating} /> : null;
   const { part, html } = last;
   return html ? (
     <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status} />

@@ -435,6 +435,55 @@ def update_event(eid, data, target=None):
     return get_event(eid, target)
 
 
+def add_guests(eid, guests, target=None):
+    """Append workspace members to an event's guest list, touching NOTHING else.
+
+    DELIBERATELY NOT `update_event`. That function rebuilds the row from `_payload`, which rewrites
+    EVERY column — its own comment records that a partial payload silently wiped attachments, and it
+    also re-arms `notified`/`overtime_notified` when the times look changed. Adding somebody to a
+    meeting that is already running is not a reschedule and must not behave like one: no reminder
+    should re-fire, no attachment should vanish, and the meeting's lifecycle state is none of this
+    call's business. So this writes one column.
+
+    Returns `(event, added_user_ids)`, or `(None, [])` when the event is missing or the caller is not
+    allowed to manage it — the same authority `update_event` enforces, so an invite cannot become a
+    back door into an event the caller could not otherwise edit.
+    """
+    target = ensure_schema(target)
+    existing = get_event(eid, target)
+    if not existing:
+        return None, []
+    if not _can_manage(existing):     # SECURITY: same gate as update_event — no back door
+        return None, []
+
+    merged = _norm_guests(existing.get("guests"))
+    # Identity is the user_id where there is one, the lowercased email otherwise — the same fallback
+    # `_norm_guests` documents, so a member added twice (or already invited when scheduled) is one row.
+    seen = {(g.get("user_id") or (g.get("email") or "").lower()) for g in merged}
+    seen.discard("")
+    added = []
+    for g in _norm_guests(guests):
+        key = g.get("user_id") or (g.get("email") or "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(g)
+        if g.get("user_id"):
+            added.append(g["user_id"])
+    if not added:
+        return existing, []            # nothing new — not an error, just a no-op
+
+    # Re-normalise the MERGED list so the 100 cap and field truncation apply to the total, not to
+    # each half. Neutral param names per the reserved-word trap (§0z/§0ab).
+    try:
+        _arcade(f"UPDATE {_TYPE} SET guests=:p_guests, updated_at=:p_up WHERE id=:id",
+                {"p_guests": _norm_guests(merged), "p_up": _now(), "id": eid}, target, kind="command")
+    except Exception as e:                                        # noqa: BLE001
+        print("[calevents] add_guests failed:", e)
+        return existing, []
+    return get_event(eid, target), added
+
+
 def delete_event(eid, target=None):
     target = ensure_schema(target)
     existing = get_event(eid, target)

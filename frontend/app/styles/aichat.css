@@ -771,6 +771,66 @@
 .auic .aui-pgcard-btn--go:hover { filter: brightness(1.06); background: var(--aui-primary); }
 .auic .aui-pgcard-btn:disabled { opacity: .6; cursor: default; }
 
+/* ── "STILL WRITING" INDICATOR (page-draft-card.tsx GeneratingIndicator) ───────────────────────
+   Shown while the model streams a document into a tool ARGUMENT. That produces no reasoning part
+   and no text part, so without this the transcript is motionless for the whole write and the turn
+   reads as having died. Deliberately quiet — it is a reassurance, not an event — but it must never
+   be MOTIONLESS, because stillness is the exact thing being misread. */
+.auic .aui-gen {
+  display: flex; align-items: center; gap: 8px;
+  margin: 10px 0 2px;
+  font-size: 12.5px; color: var(--aui-muted-foreground);
+}
+.auic .aui-gen-spin { flex: none; opacity: .75; }
+.auic .aui-gen-label { display: inline-flex; align-items: baseline; gap: 1px; min-width: 0; }
+
+/* A slow shimmer across the words: a second, independent sign of life, so the indicator still reads
+   as working if the spinner is ever suppressed. Falls back to plain muted text where
+   background-clip:text is unsupported. */
+@supports (-webkit-background-clip: text) or (background-clip: text) {
+  .auic .aui-gen-label {
+    background: linear-gradient(
+      100deg,
+      var(--aui-muted-foreground) 34%,
+      var(--aui-foreground) 50%,
+      var(--aui-muted-foreground) 66%
+    );
+    background-size: 220% 100%;
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: transparent;
+    animation: aui-gen-shimmer 2.4s linear infinite;
+  }
+}
+@keyframes aui-gen-shimmer {
+  from { background-position: 180% 0; }
+  to   { background-position: -80% 0; }
+}
+
+/* The trailing "…" typed one dot at a time — the smallest possible motion that says "still going". */
+.auic .aui-gen-dots { display: inline-flex; align-items: baseline; gap: 1.5px; margin-left: 1px; }
+.auic .aui-gen-dots i {
+  width: 2.5px; height: 2.5px; border-radius: 50%;
+  background: currentColor; opacity: .25;
+  animation: aui-gen-dot 1.35s ease-in-out infinite;
+}
+/* -webkit-text-fill-color:transparent above would erase currentColor-filled dots inside the
+   shimmering label, so the dots carry their own colour. */
+.auic .aui-gen-dots i { background: var(--aui-muted-foreground); }
+.auic .aui-gen-dots i:nth-child(2) { animation-delay: .18s; }
+.auic .aui-gen-dots i:nth-child(3) { animation-delay: .36s; }
+@keyframes aui-gen-dot {
+  0%, 70%, 100% { opacity: .22; }
+  35%           { opacity: .95; }
+}
+
+/* Motion is the point of this component, so reduced-motion keeps the words and drops the movement
+   rather than hiding the indicator — the sentence alone still explains the wait. */
+@media (prefers-reduced-motion: reduce) {
+  .auic .aui-gen-label { animation: none; }
+  .auic .aui-gen-dots i { animation: none; opacity: .5; }
+  .auic .aui-gen-spin { animation: none; }
+}
+
 /* ── DRAFTED PAGE (kind="page") ────────────────────────────────────────────────────────────────
    A preview of a page the AI wrote but has NOT created. Styled with the chat's own `--aui-*`
    tokens rather than the app's page tokens: this renders inside `.auic`, whose scoped preflight

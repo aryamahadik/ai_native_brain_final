@@ -226,6 +226,51 @@ def save_dashboard(title: str, layout: list, filters: list | None = None, did: s
     return _shape_dash(doc)
 
 
+def add_chart_to_dashboards(cid: str, dashboard_ids: list[str], span: int = 6,
+                            target: str | None = None) -> list[dict]:
+    """APPEND one chart as a tile on each named dashboard. Returns the dashboards it landed on.
+
+    Append-only and server-side ON PURPOSE. `save_dashboard` REPLACES the whole layout, so the
+    obvious client-side loop (read each dashboard, append, write back) is a read-modify-write race
+    across N round-trips: two saves interleaving lose a tile, and any request that omitted `layout`
+    used to erase the board outright. Doing it here means one call, one read-modify-write per
+    dashboard, inside the same process that owns the write.
+
+    IDEMPOTENT per dashboard: a chart already on a board is left exactly where the user put it,
+    keeping its position and size. It also has to be — the UI keys its React tiles on `chart_id`,
+    so a duplicate tile would collide.
+
+    ISOLATION is inherited, not re-implemented: `get_dashboard` reads the ACTIVE workspace's own
+    database, so an id belonging to another workspace simply is not there and is skipped.
+    """
+    target = ensure_schema(target)
+    try:
+        span = max(1, min(int(span or 6), 12))
+    except (TypeError, ValueError):
+        span = 6
+    out: list[dict] = []
+    seen: set[str] = set()
+    for did in dashboard_ids or []:
+        did = str(did or "")
+        if not did or did in seen:
+            continue
+        seen.add(did)
+        d = get_dashboard(did, target)
+        if not d:
+            continue
+        layout = [t for t in (d.get("layout") or []) if isinstance(t, dict)]
+        if not any(t.get("chart_id") == cid for t in layout):
+            layout.append({"chart_id": cid, "span": span})
+            try:
+                d = save_dashboard(d["title"], layout, d.get("filters"), did, target)
+            except (LookupError, ValueError) as e:
+                # one unwritable dashboard must not lose the others
+                print("[bi.store] add_chart_to_dashboards skipped", did, e)
+                continue
+        out.append(d)
+    return out
+
+
 def delete_dashboard(did: str, target: str | None = None) -> bool:
     target = ensure_schema(target)
     try:

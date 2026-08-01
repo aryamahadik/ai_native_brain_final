@@ -135,6 +135,26 @@ def g5_confidence_not_saturated():
     check("a manual result with no label and no rate has NO confidence",
           _conf_pct_for(None, None) is None)
 
+    # ...AND THAT NULL MUST SURVIVE THE READ PATH. `_conf_pct_for` correctly returned None, and then
+    # `_apply_effective_confidence` overwrote it with a hard 0 on every detail request: its base
+    # helper cannot tell "measured as zero" from "never measured", so a blank manual initiative's
+    # page rendered a fabricated 0% while the LIST row (which is not materialized for a row with no
+    # hypotheses) still showed "—". `ArcMeter`'s `empty` state, which exists for exactly this case,
+    # was unreachable on the detail page.
+    import server
+    blank = {"id": "in_test", "confidence_pct": None, "validate": {"graph": {}, "confidence": {}}}
+    server._apply_effective_confidence(blank, [])
+    check("a blank initiative's confidence stays UNASSESSED through the read path",
+          blank.get("confidence_pct") is None,
+          f"confidence_pct became {blank.get('confidence_pct')!r} — a fabricated score")
+    # ...while anything with a real measurement still gets the effective value layered on, which is
+    # the property §0bb ⑥ added (the list row and the detail page must show the SAME number).
+    measured = {"id": "in_test2", "confidence_pct": 71, "validate": {"graph": {}, "confidence": {}}}
+    server._apply_effective_confidence(measured, [])
+    check("a measured initiative still gets its effective confidence layered on",
+          measured.get("confidence_pct") == 71 and measured.get("confidence_base_pct") == 71,
+          f"pct={measured.get('confidence_pct')!r} base={measured.get('confidence_base_pct')!r}")
+
 
 def g4_scrape_ordering():
     """The whole ordering guarantee lived in browser JS, and every exit path from that loop

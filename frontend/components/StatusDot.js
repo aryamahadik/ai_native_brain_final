@@ -23,6 +23,23 @@ const SPEC = {
   invisible: { color: '#80848e', shape: 'ring' },
 };
 
+/* WHERE THE AVATAR'S EDGE IS, along the bottom-right diagonal — the point the badge's CENTRE sits on
+   so it straddles that edge (see StatusDot.css). `r` is the corner radius as a FRACTION of the box:
+   the corner arc's centre lies at (1 - r) and its surface is another r/√2 out along the diagonal.
+
+     r = 0.5   a true circle              → 85.36%
+     r = 0.28  live chat's squircle       → 91.80%
+     r = 0.26  lib/avatars' default tile  → 92.38%
+     r = 0     a square                   → 100%
+
+   This is a formula rather than four hand-tuned numbers because the shapes genuinely differ and the
+   difference is visible: using the circle's anchor on a 26% tile sinks the badge back inside the
+   picture, which is the exact complaint this treatment exists to fix. */
+export function dotAnchor(r) {
+  const k = Math.max(0, Math.min(0.5, Number(r) || 0));
+  return `${(((1 - k) + k / Math.SQRT2) * 100).toFixed(2)}%`;
+}
+
 // A Discord-accurate presence badge overlaid on an avatar (or inline in a menu). Pass `userId` to
 // track a user's live status, or `status` for a fixed one. `ring` = the surface colour behind the
 // badge — it fills the border AND the shape cut-outs (the moon bite / the dnd bar / the offline

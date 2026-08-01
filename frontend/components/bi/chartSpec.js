@@ -170,8 +170,22 @@ export function shortLabel(v, max = 18) {
 }
 
 /* The query spec the backend expects, built from the well state. ONE place converts UI -> API, so
-   the wells can be rearranged without touching the query contract. */
-export function buildSpec({ table, type, wells, filters = [], limit, calculation, sort }) {
+   the wells can be rearranged without touching the query contract.
+
+   TWO scoping inputs join the filters here rather than at the call sites:
+
+   `integration` + `scopeColumn` become a leading `eq` filter. That is a CORRECTNESS fix, not a
+   convenience: `signal_clean` is 19 tools in one table, so an unscoped payload key like
+   `structured_fields.status` mashes Stripe + Zendesk + Sentry onto one axis and is 86% null
+   (measured). `origin:'scope'` marks it so the filter bar can render it as the scope rather than a
+   removable chip — the backend ignores unknown filter keys.
+
+   `dateRange` rides as `spec.date_range`, NOT as a hand-built `between`. Only the spec block gets
+   the backend's per-table field resolution (bi/query.py::resolve_date_range), which is what lets
+   ONE dashboard-wide range apply across tiles sitting on different tables with different date
+   columns instead of 400-ing every tile that lacks the named field. */
+export function buildSpec({ table, type, wells, filters = [], limit, calculation, sort,
+  integration, scopeColumn, dateRange }) {
   const t = CHART_BY_ID[type] || CHART_BY_ID.bar;
   const dimensions = [];
   for (const w of t.wells.filter((w) => w.kind === 'grouping')) {
@@ -186,9 +200,13 @@ export function buildSpec({ table, type, wells, filters = [], limit, calculation
       measures.push({ field: f.field, agg: f.agg || 'count', label: f.label });
     }
   }
-  const spec = { table, dimensions, measures, filters };
+  const scoped = (integration && scopeColumn)
+    ? [{ field: scopeColumn, op: 'eq', value: integration, origin: 'scope' }, ...filters]
+    : filters;
+  const spec = { table, dimensions, measures, filters: scoped };
   if (limit) spec.limit = limit;
   if (sort?.ref) spec.sort = [sort];
+  if (dateRange && (dateRange.from || dateRange.to)) spec.date_range = dateRange;
   // a 100% stacked chart IS percent-of-total; don't make the user set it twice
   const calc = t.pct ? 'percent_of_total' : calculation;
   if (calc && calc !== 'none') spec.options = { calculation: calc };

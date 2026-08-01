@@ -17,7 +17,7 @@ import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
 import { Icon, IconButton, Skeleton } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
-import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal } from '@/lib/meetingsApi';
+import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal, openMeeting } from '@/lib/meetingsApi';
 import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
 import { toast } from '@/lib/notify';
 import {
@@ -505,6 +505,36 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
     }
   };
 
+  /* QUICK MEETING — a real event, created now, joined immediately.
+     It is a real calendar event rather than an ephemeral room on purpose: the id is what the join
+     token, the guest list, the transcript and the inbox notifications all hang off, so an ad-hoc
+     call gets exactly the same machinery a scheduled one does — including being able to add people
+     to it mid-call. It starts with NO guests, which the join gate reads as "open to this workspace",
+     so anyone can be pulled in without a prior invite.
+     `openMeeting` is the same event the calendar tile and the inbox dispatch, so the pre-join
+     popup (camera/mic check) is unchanged — this does not bypass it. */
+  const [starting, setStarting] = useState(false);
+  const startQuickMeeting = async () => {
+    if (starting) return;
+    setStarting(true);
+    try {
+      const s = new Date();
+      const e = new Date(s.getTime() + 30 * 60000);         // a 30-minute block; it can run over
+      const ev = await createEvent({
+        title: me?.name ? `${me.name}’s quick meeting` : 'Quick meeting',
+        start: localISO(s), end: localISO(e),
+        all_day: false, is_meeting: true, meet: true, color: DEFAULT_EVENT_COLOR,
+        recurrence: 'none', busy: true, guests: [], attachments: [],
+        notifications: [],                                  // no reminder for something starting now
+      });
+      if (ev && ev.id) openMeeting(ev.id);
+      load();                                               // the event appears behind the popup
+    } catch (e) {
+      toast(e.message || 'Could not start the meeting', { type: 'error' });
+    }
+    setStarting(false);
+  };
+
   const handleSave = async (payload) => {
     setSaving(true);
     try {
@@ -573,6 +603,17 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
             <span className="cal-range">{headerLabel}</span>
             {loading ? <Skeleton width={84} height={12} style={{ borderRadius: 6 }} /> : null}
             <span className="cal-toolbar-sp" />
+            {/* START A MEETING RIGHT NOW. Everything else on this page schedules something for later;
+                this is the "just get on a call" path. It creates a real 30-minute event (so the
+                meeting has an id, a room, a transcript home and a row on the grid) and then hands
+                straight to `openMeeting`, which is the SAME entry point the calendar tile and the
+                inbox use — so the existing pre-join popup (camera/mic check) still comes first.
+                Nothing about the join flow is bypassed. */}
+            <button type="button" className="cal-quickmeet" onClick={startQuickMeeting}
+                    disabled={starting} title="Start a video meeting right now">
+              <Icon name="video" size={14} />
+              <span>{starting ? 'Starting…' : 'Quick meeting'}</span>
+            </button>
             <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
             <div className="cal-viewseg">
               {VIEWS.map((v) => (

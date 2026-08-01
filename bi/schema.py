@@ -16,6 +16,24 @@ Discovery is a UNION of three sources, because no single one is sufficient on Ar
                              a real total (6,058,427). Without this, the tool could only chart
                              plumbing and would be useless.
 
+THE PAYLOAD IS NESTED, AND THAT IS WHERE THE BUSINESS DATA LIVES. Discovery used to keep only the
+FLAT keys of that JSON, which meant the field list was plumbing: jira offered `expand/id/key/self`
+and not `fields.status.name`; stripe offered no `metadata.promo_code`; mixpanel no `properties.*`.
+Nested access is evaluated server-side by ArcadeDB and was re-verified live against 13,553 rows —
+`structured_fields.asJSON().fields.status.name` GROUP BY returns
+`In Progress 130 / Done 125 / In Review 124 / To Do 121`, and
+`...metadata.promo_code` returns `PODCAST15 57 / FRIEND25 53 / MILITARY 47`. So we walk to
+JSON_MAX_DEPTH. Measured union of discoverable paths: 203 at depth 1, 314 at depth 2, **361 at
+depth 3**, 368 at depth 4 — depth 3 is where the curve flattens, and it matches the rest of the
+product (EVIDENCE_FLATTEN_DEPTH). Lists are skipped: an array ELEMENT is not a chartable axis.
+
+A FIELD CARRIES ITS TOOL. `signal_clean` is 19 integrations in one table whose payloads share
+almost no keys, so one undifferentiated field list is unusable AND produces wrong charts — grouping
+the whole table by `structured_fields.status` is 86% null with stripe/zendesk/sentry values mashed
+onto one axis. Each JSON field therefore reports the integrations it was actually seen on
+(`integrations`, `scope_counts`, `streams`), and each scoped table reports its tool list
+(`scope`). A real COLUMN gets no `integrations` key, which means "belongs to every tool".
+
 DIMENSION vs MEASURE is decided here, once, and the whole UI follows it: a numeric field with high
 cardinality is a measure (you sum it), everything else is a dimension (you group by it). Dates are
 dimensions with a time grain. Booleans are dimensions. An id-like field is a dimension you can only
@@ -43,19 +61,43 @@ except Exception:                                    # pragma: no cover
 SAMPLE_ROWS = int(os.environ.get("BI_SAMPLE_ROWS", "120"))       # rows read to discover columns
 SAMPLE_STRATA = int(os.environ.get("BI_SAMPLE_STRATA", "6"))     # windows spread across the table
 JSON_SAMPLE_ROWS = int(os.environ.get("BI_JSON_SAMPLE_ROWS", "160"))
-MAX_JSON_FIELDS = int(os.environ.get("BI_MAX_JSON_FIELDS", "60"))
+# Per-TOOL budget, not one shared budget. MEASURED: the old global top-60 over a 19-integration
+# table dropped 143 of the 203 discoverable flat keys — including every one of Stripe's money
+# fields (currency, customer, paid, captured, refunded, payment_intent), Jira's `key`, and all of
+# GDrive's — because one budget is spent by whichever tool happens to be most numerous. The widest
+# single tool needs 47 paths at depth 3 (github), so 80 leaves real headroom and caps nothing today.
+MAX_JSON_FIELDS = int(os.environ.get("BI_MAX_JSON_FIELDS", "60"))          # unscoped tables only
+MAX_JSON_FIELDS_PER_SCOPE = int(os.environ.get("BI_MAX_JSON_FIELDS_PER_SCOPE", "80"))
+MAX_JSON_FIELDS_TOTAL = int(os.environ.get("BI_MAX_JSON_FIELDS_TOTAL", "600"))  # payload-size valve
+JSON_MAX_DEPTH = int(os.environ.get("BI_JSON_MAX_DEPTH", "3"))
+# The column that says WHICH CONNECTED TOOL a row came from, and its sub-stream. Both are real
+# columns on signal_clean / integration_raw / candidate_triples / signal_dedup_index (verified).
+SCOPE_COLUMN = os.environ.get("BI_SCOPE_COLUMN", "integration")
+SCOPE_SUB_COLUMN = os.environ.get("BI_SCOPE_SUB_COLUMN", "stream")
+SCOPE_MAX_VALUES = int(os.environ.get("BI_SCOPE_MAX_VALUES", "60"))
 MIN_TABLE_ROWS = int(os.environ.get("BI_MIN_TABLE_ROWS", "1"))   # hide empty types
 CACHE_TTL = float(os.environ.get("BI_SCHEMA_CACHE_TTL", "300"))
 # A numeric column with very few distinct values behaves like a category (route_confidence=0.95
 # everywhere is not a metric worth summing), so cardinality is part of the decision, not just type.
 MEASURE_MIN_DISTINCT = int(os.environ.get("BI_MEASURE_MIN_DISTINCT", "8"))
 PROFILE_DISTINCT_CAP = int(os.environ.get("BI_PROFILE_DISTINCT_CAP", "500"))
-PARTITION_MAX = int(os.environ.get("BI_PARTITION_MAX", "24"))    # max distinct values to sample per
 # 8 workers timed out ArcadeDB when the route's warm thread and a query ran concurrently (it has a
 # 2 GB heap here). 4 keeps discovery ~7s without starving the rest of the app.
 DISCOVER_WORKERS = int(os.environ.get("BI_DISCOVER_WORKERS", "4"))
 PAYLOAD_SCAN_MAX = int(os.environ.get("BI_PAYLOAD_SCAN_MAX", "20000"))  # bound the one payload scan
-PAYLOAD_PER_VALUE = int(os.environ.get("BI_PAYLOAD_PER_VALUE", "6"))
+# Rows kept per (integration, stream) pair. Bucketing by integration ALONE undersamples: there are
+# 81 pairs and stripe alone has 5 streams (charges 480, invoices 200, subscriptions 160, customers
+# 100, events 60) which shared six rows between them. Measured union of flat keys: 109 bucketed by
+# integration vs 203 bucketed by the pair.
+# 16 is the knee, and it costs only PARSING — the scan itself is already done either way. Measured
+# paths / (path,tool) memberships / parse time: 8 -> 362/470/11ms, **16 -> 366/475/13ms**,
+# 24 -> 366/475/13ms, 40 -> 368/477/22ms. More rows also make a field's `integrations` list less
+# likely to miss a tool that publishes the key only occasionally.
+PAYLOAD_PER_VALUE = int(os.environ.get("BI_PAYLOAD_PER_VALUE", "16"))
+# `integration_raw.payload` is a MAP, not a JSON string, so it was skipped entirely and that table
+# exposed 15 plumbing columns and zero business fields. Expanding it is a second, near-duplicate
+# copy of signal_clean's surface, so it is opt-in: set BI_EXPAND_MAP_PAYLOADS=1 to include it.
+EXPAND_MAP_PAYLOADS = os.environ.get("BI_EXPAND_MAP_PAYLOADS", "0") == "1"
 
 # Internal / plumbing columns that would only add noise to a field list.
 _HIDDEN = {
@@ -94,6 +136,13 @@ def _q(db: str, sql: str, params=None):
 # ── type classification ───────────────────────────────────────────────────────────────────────
 _DATE_NAME = ("_at", "_date", "_time", "_ts", "timestamp", "created", "updated", "modified",
               "started", "ended", "expires", "seen")
+# Which date field a table means by "when did this happen", best first. Used to resolve a
+# DASHBOARD-WIDE date range against a table that does not carry the field the range names — see
+# bi/query.py::resolve_date_range. Ordered by how well each answers that question: an ingest/edit
+# timestamp (updated_at) is a poor proxy for an event clock, so it sits below the event ones.
+DATE_FIELD_PREFERENCE = ("created_at", "occurred_at", "event_time", "timestamp", "fetched_at",
+                         "started_at", "first_seen", "created", "date", "valid_from",
+                         "committed_date", "updated_at", "last_synced_at", "last_sync_at")
 
 
 def _is_epoch(value, name: str) -> bool:
@@ -186,89 +235,64 @@ def _tables(db: str) -> list[dict]:
     return out
 
 
-_PARTITION_CANDIDATES = ("integration", "source", "stream", "kind", "type", "node_type",
-                         "entity_type", "provider", "channel", "category")
-
-
-def _partition_values(db: str, table: str, cols: list[str]) -> tuple[str, list] | None:
-    """Find a low-cardinality column that PARTITIONS the table into genuinely different shapes.
-
-    `signal_clean` holds 19 integrations whose JSON payloads share almost no keys. Blind offset
-    windows read 120 of 13,553 rows and still missed stripe's `amount`/`status` entirely — whether
-    they hit stripe is luck. Sampling a few rows PER partition value is deterministic coverage: every
-    integration's payload is guaranteed to be seen.
-    """
-    for c in _PARTITION_CANDIDATES:
-        if c not in cols:
-            continue
-        try:
-            rows = _q(db, f"SELECT DISTINCT `{c}` as v FROM `{table}` LIMIT {PARTITION_MAX + 1}")
-        except Exception:                             # noqa: BLE001
-            continue
-        vals = [r.get("v") for r in rows if r.get("v") not in (None, "")]
-        if 1 < len(vals) <= PARTITION_MAX:
-            return c, vals
-    return None
-
-
-def _payload_rows(db: str, table: str, payload_col: str, part_col: str | None,
-                  per_value: int) -> list[dict]:
-    """Diverse JSON payloads in ONE query.
+def _payload_rows(db: str, table: str, payload_col: str, scope_col: str | None,
+                  sub_col: str | None, per_value: int) -> tuple[list[dict], dict]:
+    """Diverse JSON payloads in ONE query. Returns (sample rows, exact scope counts or {}).
 
     MEASURED, and this is the whole reason discovery is fast: `signal_clean` needs every
     integration's payload shape, and the obvious way — one filtered query per integration — cost
     **1.22s each x 19 = 30.2s**, because a WHERE on `signal_clean` is an unindexed full scan
     (CLAUDE.md §0h documents 0.017s without a WHERE vs 0.666s with one). A SINGLE unfiltered scan
-    projecting just the two columns we need takes **1.41s and covers all 19 integrations**. So:
+    projecting just the columns we need takes **1.84s and covers all 19 integrations**. So:
     scan once, group in Python.
+
+    Rows are bucketed per (integration, stream) PAIR — see PAYLOAD_PER_VALUE for the measurement.
+    The scan also yields the per-tool row counts for free when it reached the end of the table,
+    which saves a second full GROUP BY (2.1s on signal_clean); a truncated scan returns {} instead
+    of a plausible undercount, and the caller runs the real GROUP BY.
     """
-    # ALIAS both projections. A backtick-quoted projection comes back with the BACKTICKS IN THE KEY
+    # ALIAS every projection. A backtick-quoted projection comes back with the BACKTICKS IN THE KEY
     # NAME — `SELECT \`integration\`` yields the key "\`integration\`", not "integration" — so every
     # lookup returned None, every row fell into one bucket, and JSON discovery found zero fields.
     # (`SELECT *` returns clean keys, which is why nothing else hit this.)
-    cols = f"`{payload_col}` AS _pv"
-    if part_col:
-        cols = f"`{part_col}` AS _pk, " + cols
+    cols = [f"`{payload_col}` AS _pv"]
+    if scope_col:
+        cols.insert(0, f"`{scope_col}` AS _pk")
+    if sub_col:
+        cols.insert(len(cols) - 1, f"`{sub_col}` AS _sk")
     try:
-        rows = _q(db, f"SELECT {cols} FROM `{table}` LIMIT {PAYLOAD_SCAN_MAX}")
+        rows = _q(db, f"SELECT {', '.join(cols)} FROM `{table}` LIMIT {PAYLOAD_SCAN_MAX}")
     except Exception:                                 # noqa: BLE001
-        return []
-    # hand back rows keyed by the REAL column name, so the caller stays oblivious to the aliasing
-    if not part_col:
-        return [{payload_col: r.get("_pv")} for r in rows[:JSON_SAMPLE_ROWS]]
+        return [], {}
+    if not scope_col:
+        return ([{"_pv": r.get("_pv"), "_pk": None, "_sk": None} for r in rows[:JSON_SAMPLE_ROWS]],
+                {})
+    counts: dict = {}
     buckets: dict = {}
     out: list[dict] = []
     for r in rows:
-        v = r.get("_pk")
-        got = buckets.get(v, 0)
+        pk, sk = r.get("_pk"), r.get("_sk")
+        if pk not in (None, ""):
+            counts[pk] = counts.get(pk, 0) + 1
+        key = (pk, sk)
+        got = buckets.get(key, 0)
         if got >= per_value:
             continue
-        buckets[v] = got + 1
-        out.append({part_col: v, payload_col: r.get("_pv")})
-    return out
+        buckets[key] = got + 1
+        out.append({"_pv": r.get("_pv"), "_pk": pk, "_sk": sk})
+    # exact only if the scan saw the whole table
+    return out, (counts if len(rows) < PAYLOAD_SCAN_MAX else {})
 
 
 def _sample(db: str, table: str, n: int, rows_total: int = 0,
-            partition: tuple[str, list] | None = None, stratify: bool = False) -> list[dict]:
-    """PARTITION-AWARE first, stratified windows second, plain LIMIT last.
+            stratify: bool = False) -> list[dict]:
+    """Stratified windows if asked, plain LIMIT otherwise — this only has to learn COLUMN NAMES.
 
     `stratify` is OFF by default because `SKIP` is O(offset) on ArcadeDB: windowing `kg_edges`
     (111k rows) or `candidate_triples` (89k) meant six scans up to ~100k rows each, which was most
-    of a 34.5s discovery. Only a table with a JSON PAYLOAD needs shape diversity; everything else is
-    uniform and one LIMIT describes it."""
+    of a 34.5s discovery. Shape diversity is a JSON-PAYLOAD problem and is solved separately by
+    _payload_rows' single scan; a table's column list is uniform and one LIMIT describes it."""
     try:
-        if partition:
-            col, vals = partition
-            per = max(2, min(5, n // max(1, len(vals))))
-            out: list[dict] = []
-            for v in vals:
-                try:
-                    out.extend(_q(db, f"SELECT * FROM `{table}` WHERE `{col}` = :pv LIMIT {per}",
-                                  {"pv": v}))
-                except Exception:                     # noqa: BLE001
-                    continue
-            if out:
-                return out
         if stratify and rows_total > n * 4:
             per = max(4, n // SAMPLE_STRATA)
             out = []
@@ -285,35 +309,150 @@ def _sample(db: str, table: str, n: int, rows_total: int = 0,
         return []
 
 
-def _json_subfields(rows: list[dict], col: str) -> dict[str, dict]:
-    """Parse a JSON-string column across the sample and collect its keys + a representative value.
+def _walk_json(obj: dict, prefix: str, depth: int, max_depth: int, out: dict) -> None:
+    """Flatten one payload object into `path -> scalar`, descending into nested objects."""
+    for k, v in obj.items():
+        if not k or not isinstance(k, str) or k.startswith("@"):
+            continue
+        # A key becomes a BACKTICK-QUOTED SQL IDENTIFIER, so a backtick inside it would break out
+        # of the quoting — the one place a payload could reach the SQL text (values never do; they
+        # are bound params). These keys come from third-party APIs, so reject rather than escape:
+        # a field we cannot quote safely is not worth charting.
+        if "`" in k or "\\" in k:
+            continue
+        path = f"{prefix}.{k}" if prefix else k
+        if isinstance(v, dict):
+            if depth < max_depth:
+                _walk_json(v, path, depth + 1, max_depth, out)
+            continue
+        # An array ELEMENT is not a chartable axis: `a[0].b` would multiply the surface and mean
+        # nothing on a GROUP BY, since element 0 of one row is unrelated to element 0 of the next.
+        if isinstance(v, list):
+            continue
+        out[path] = v
 
-    Flat keys only, by design: a nested path would need `asJSON().a.b`, which multiplies the
-    surface for little gain — the payloads here are flat maps of scalars.
+
+def _json_subfields(rows: list[dict], max_depth: int = JSON_MAX_DEPTH) -> dict[str, dict]:
+    """Parse the payload across the sample -> `path -> {value, seen, scopes, streams}`.
+
+    `scopes` is what lets the UI ask "show me only Stripe's fields": it records, per integration,
+    how many sampled rows carried this path. A path seen on no integration (an unscoped table, or
+    rows with a null integration) gets an empty map, and the caller then omits the key entirely
+    rather than emitting `[]` — an empty list would read as "belongs to no tool" and hide the field
+    from every filter, which is the opposite of the truth.
+
+    THE REPRESENTATIVE VALUE IS THE MAJORITY TYPE, NOT THE FIRST ONE SEEN. A key shared across 19
+    tools can hold two different physical types: measured, `structured_fields.updated_at` is an
+    epoch INT on intercom (650 rows) and an ISO STRING on figma/github/gitlab/posthog/zendesk
+    (1,313). That value decides `kind` and `date_format`, and picking it by sample order made the
+    classification a coin flip — the same field typed `epoch_s` before this change and `iso` after,
+    purely because a different row came first. Getting it wrong is not cosmetic: an epoch integer
+    truncated as if it were ISO yields `1761783` as a "month". Majority is deterministic and right
+    for the dominant tool; `mixed_types` flags the rest so the UI can say so.
     """
     found: dict[str, dict] = {}
     for r in rows:
-        raw = r.get(col)
-        if not isinstance(raw, str) or not raw.startswith("{"):
-            continue
-        try:
-            obj = json.loads(raw)
-        except (ValueError, TypeError):
+        raw = r.get("_pv")
+        if isinstance(raw, dict):
+            obj = raw                    # a MAP column parses for free (integration_raw.payload)
+        elif isinstance(raw, str) and raw.startswith("{"):
+            try:
+                obj = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+        else:
             continue
         if not isinstance(obj, dict):
             continue
-        for k, v in obj.items():
-            if not k or not isinstance(k, str) or k.startswith("@"):
-                continue
-            if isinstance(v, (dict, list)):
-                continue                              # not chartable as a scalar
-            slot = found.setdefault(k, {"value": None, "seen": 0})
+        flat: dict = {}
+        _walk_json(obj, "", 1, max_depth, flat)
+        scope, stream = r.get("_pk"), r.get("_sk")
+        for path, v in flat.items():
+            slot = found.get(path)
+            if slot is None:
+                slot = found[path] = {"seen": 0, "values": 0, "scopes": {}, "streams": {},
+                                      "types": {}, "distinct": set()}
+            # `seen` counts rows where the KEY EXISTS, including ones holding null — that is what
+            # ranks a path for the per-tool budget. `values` counts only rows that actually carried
+            # a value, which is the honest denominator for judging cardinality below.
             slot["seen"] += 1
-            if slot["value"] is None and v is not None:
-                slot["value"] = v
-        if len(found) >= MAX_JSON_FIELDS * 3:
-            break
+            if v is not None:
+                slot["values"] += 1
+                ty = "boolean" if isinstance(v, bool) else type(v).__name__
+                bucket = slot["types"].get(ty)
+                if bucket is None:
+                    bucket = slot["types"][ty] = {"n": 0, "value": v}
+                bucket["n"] += 1
+                # cardinality within the sample, so a JSON path gets the same "numeric but
+                # categorical" test a real column already gets — see _select_paths' caller
+                if len(slot["distinct"]) <= MEASURE_MIN_DISTINCT:
+                    slot["distinct"].add(v)
+            if scope not in (None, ""):
+                slot["scopes"][scope] = slot["scopes"].get(scope, 0) + 1
+                if stream not in (None, ""):
+                    slot["streams"].setdefault(scope, set()).add(stream)
+    for slot in found.values():
+        types = slot.pop("types")
+        # tie-break on the type name so the choice is stable run to run
+        best = sorted(types.items(), key=lambda kv: (-kv[1]["n"], kv[0]))
+        slot["value"] = best[0][1]["value"] if best else None
+        slot["mixed_types"] = len(types) > 1
+        # A LOW distinct count only means "categorical" if enough VALUES were actually looked at.
+        # A JSON path is sampled from PAYLOAD_PER_VALUE rows per (integration, stream) — far fewer
+        # than the 120-row column sample — so a real measure that happens to repeat within its few
+        # rows looks constant: this demoted stripe's `amount_captured` and slack's `reply_count`
+        # from measure to dimension. Gate on non-null observations, not on `seen`: a key that is
+        # present-but-null on 59 rows and carries a value on 2 has two observations, not 59.
+        n = len(slot.pop("distinct"))
+        slot["variance"] = n if slot["values"] >= MEASURE_MIN_DISTINCT * 2 else None
     return found
+
+
+def _select_paths(found: dict[str, dict], scoped: bool) -> list[str]:
+    """Choose which discovered paths to expose, budgeting PER TOOL rather than globally.
+
+    The old rule was one top-60 across the whole table, which on a 19-integration table is spent by
+    whichever tool has the most rows — measured: 143 of 203 flat keys dropped, taking every one of
+    Stripe's money fields with them. Here each tool keeps its own most-common paths and the emitted
+    set is their union, so a tool with few rows still gets its full field list.
+
+    Ties break on the path name so the field list is byte-stable run to run (a reordered list would
+    churn the UI and any cache keyed on it).
+    """
+    if not scoped:
+        return sorted(found, key=lambda p: (-found[p]["seen"], p))[:MAX_JSON_FIELDS]
+    by_scope: dict[str, list[str]] = {}
+    unscoped: list[str] = []
+    for path, info in found.items():
+        if info["scopes"]:
+            for s in info["scopes"]:
+                by_scope.setdefault(s, []).append(path)
+        else:
+            unscoped.append(path)
+    keep: set[str] = set()
+    for s, paths in by_scope.items():
+        paths.sort(key=lambda p: (-found[p]["scopes"].get(s, 0), p))
+        keep.update(paths[:MAX_JSON_FIELDS_PER_SCOPE])
+    unscoped.sort(key=lambda p: (-found[p]["seen"], p))
+    keep.update(unscoped[:MAX_JSON_FIELDS_PER_SCOPE])
+    ordered = sorted(keep, key=lambda p: (-found[p]["seen"], p))
+    return ordered[:MAX_JSON_FIELDS_TOTAL]
+
+
+def _json_expr(col: str, path: str, is_map: bool) -> str:
+    """SQL for one JSON path.
+
+    EXPR AND NAME STABILITY IS LOAD-BEARING. A saved chart persists the field NAME and `resolve()`
+    matches on it, so a depth-1 path must serialise byte-identically to what this module emitted
+    before nesting existed: `structured_fields.amount` -> `` `structured_fields`.asJSON().`amount` ``.
+    Verified against the pre-change field list for every existing name.
+
+    A MAP column needs no `asJSON()` — ArcadeDB dots into it natively, and measurably faster
+    (45-360ms vs 1.4-5s for the JSON-string form, since there is no per-row parse). It exposed zero
+    fields before, so there is no prior name to preserve there.
+    """
+    parts = "".join(f".`{p}`" for p in path.split("."))
+    return f"`{col}`{parts}" if is_map else f"`{col}`.asJSON(){parts}"
 
 
 def _distinct_count(db: str, table: str, expr: str) -> int | None:
@@ -331,30 +470,68 @@ def _distinct_count(db: str, table: str, expr: str) -> int | None:
         return None
 
 
+def _default_date_field(fields: list[dict]) -> str | None:
+    """Which date field this table means by "when". Real COLUMNS win over JSON sub-fields: a column
+    is present on every row, whereas `structured_fields.created_at` exists only on the tools that
+    happen to publish it (measured: 2,269 of 13,553 rows), so scoping a whole table by it would
+    silently drop 83% of the data."""
+    dates = [f for f in fields if f.get("kind") == "date"]
+    if not dates:
+        return None
+    cols = [f for f in dates if f.get("source") == "column"]
+    for pref in DATE_FIELD_PREFERENCE:
+        for f in cols:
+            if f["name"].lower() == pref:
+                return f["name"]
+    if cols:
+        return cols[0]["name"]
+    for pref in DATE_FIELD_PREFERENCE:
+        for f in dates:
+            if f["name"].lower().rsplit(".", 1)[-1] == pref:
+                return f["name"]
+    return dates[0]["name"]
+
+
+def _is_payload_value(v) -> bool:
+    """A JSON-string payload, or a MAP one when map expansion is enabled."""
+    if isinstance(v, str):
+        return v.startswith("{")
+    return isinstance(v, dict) and EXPAND_MAP_PAYLOADS
+
+
+def _scope_counts(db: str, table: str, scope_col: str) -> dict:
+    """Rows per connected tool — the tool dropdown's options and their counts, from ONE GROUP BY."""
+    try:
+        rows = _q(db, f"SELECT `{scope_col}` AS v, count(*) AS n FROM `{table}` "
+                      f"GROUP BY v ORDER BY n DESC LIMIT {SCOPE_MAX_VALUES}")
+    except Exception:                                 # noqa: BLE001
+        return {}
+    return {r.get("v"): int(r.get("n") or 0) for r in rows if r.get("v") not in (None, "")}
+
+
 def _describe_table(db: str, t: dict, profile: bool) -> dict:
     table = t["name"]
-    # one cheap peek to learn the column names, so a partition column can be chosen before the
-    # real (partition-aware) sample is taken
+    # one cheap peek to learn the column names, so the scope + payload columns can be chosen before
+    # the real sample is taken
     head = _q(db, f"SELECT * FROM `{table}` LIMIT 1")
     cols0 = list(head[0].keys()) if head else []
-    # Partition-aware sampling exists ONLY to see every variant of a JSON PAYLOAD column. Running it
-    # for every table cost ~32 queries x 24 tables = 55s of page load for no benefit, since a table
-    # with no payload column has one uniform shape and a single LIMIT sample describes it fully.
-    has_payload = any(
-        (c.lower() in _JSON_HINTS or any(h in c.lower() for h in _JSON_HINTS))
-        and isinstance(head[0].get(c), str) and str(head[0].get(c)).startswith("{")
-        for c in cols0) if head else False
-    rows = _sample(db, table, SAMPLE_ROWS, t["rows"], None, stratify=False)
-    # A payload table gets ONE extra scan of (partition, payload) for JSON-field diversity — see
-    # _payload_rows for why this replaced per-value filtered queries (30.2s -> 1.4s).
+    rows = _sample(db, table, SAMPLE_ROWS, t["rows"], stratify=False)
+    # A payload table gets ONE extra scan of (integration, stream, payload) for JSON-field
+    # diversity — see _payload_rows for why this replaced per-value filtered queries (30.2s -> 1.8s).
     payload_cols = [c for c in cols0
                     if (c.lower() in _JSON_HINTS or any(h in c.lower() for h in _JSON_HINTS))
-                    and head and isinstance(head[0].get(c), str)
-                    and str(head[0].get(c)).startswith("{")] if head else []
-    part_col = next((c for c in _PARTITION_CANDIDATES if c in cols0), None)
+                    and head and _is_payload_value(head[0].get(c))] if head else []
+    scope_col = SCOPE_COLUMN if SCOPE_COLUMN in cols0 else None
+    sub_col = SCOPE_SUB_COLUMN if SCOPE_SUB_COLUMN in cols0 else None
     payload_sample: dict[str, list[dict]] = {}
+    scope_counts: dict = {}
     for pc in payload_cols[:2]:
-        payload_sample[pc] = _payload_rows(db, table, pc, part_col, PAYLOAD_PER_VALUE)
+        payload_sample[pc], counts = _payload_rows(db, table, pc, scope_col, sub_col,
+                                                   PAYLOAD_PER_VALUE)
+        if counts and not scope_counts:
+            scope_counts = counts     # free and exact: the scan already read every row
+    if scope_col and not scope_counts:
+        scope_counts = _scope_counts(db, table, scope_col)
     fields: list[dict] = []
     seen: set[str] = set()
 
@@ -374,7 +551,9 @@ def _describe_table(db: str, t: dict, profile: bool) -> dict:
                 return len(seen_v)
         return len(seen_v) or None
 
-    def add(name: str, expr: str, value, source: str, parent: str | None = None):
+    def add(name: str, expr: str, value, source: str, parent: str | None = None,
+            scopes: dict | None = None, streams: dict | None = None, mixed: bool = False,
+            variance: int | None = None):
         if name in seen or name in _HIDDEN or name.startswith(_HIDDEN_PREFIX):
             return
         seen.add(name)
@@ -396,8 +575,14 @@ def _describe_table(db: str, t: dict, profile: bool) -> dict:
         # "numeric but constant" case from the SAMPLE instead of a full scan.
         if profile and source == "column":
             distinct = _distinct_count(db, table, expr)
+        # Cardinality feeds the measure/dimension call. A JSON path used to pass None here, so it
+        # skipped the "numeric but categorical" test that columns get — which is why linear's
+        # `structured_fields.priority` (values 1-4) was offered as a summable measure. Its variance
+        # now comes from the payload sample, the same free signal `sample_variance` reads for a
+        # column.
         role = _role_for(kind, name, distinct if distinct is not None
-                         else (sample_variance(name) if source == "column" else None), t["rows"])
+                         else (sample_variance(name) if source == "column" else variance),
+                         t["rows"])
         f = {
             "name": name, "label": name.replace("_", " "), "expr": expr,
             "kind": kind, "role": role, "source": source,
@@ -415,6 +600,21 @@ def _describe_table(db: str, t: dict, profile: bool) -> dict:
                 f["distinct_capped"] = True
         if value is not None and not isinstance(value, (dict, list)):
             f["sample"] = str(value)[:80]
+        # WHICH CONNECTED TOOL this field belongs to. A real COLUMN carries no `integrations` key,
+        # and the UI reads a missing key as "every tool" — that is the distinction the tool->field
+        # picker filters on. An EMPTY set is omitted rather than emitted as [], because `[]` reads
+        # as "belongs to no tool" and would hide the field from every scope.
+        if scopes:
+            f["integrations"] = sorted(scopes)
+            f["scope_counts"] = {k: scopes[k] for k in sorted(scopes)}
+        if streams:
+            st = {k: sorted(streams[k]) for k in sorted(streams) if streams[k]}
+            if st:
+                f["streams"] = st
+        if mixed:
+            # the same key holds different physical types on different tools — scoping the chart to
+            # one tool is what makes it unambiguous, so the UI should say so rather than hide it
+            f["mixed_types"] = True
         fields.append(f)
 
     # (a) real columns, from the sampled rows (the union of every row's keys — a schemaless table
@@ -428,24 +628,48 @@ def _describe_table(db: str, t: dict, profile: bool) -> dict:
         val = next((r.get(k) for r in rows if r.get(k) is not None), None)
         add(k, f"`{k}`", val, "column")
 
-    # (b) JSON sub-fields — the actual business data (see module docstring)
+    # (b) JSON sub-fields — the actual business data, nested (see module docstring)
     for col in keys:
         if col in _HIDDEN:
             continue
         looks = col.lower() in _JSON_HINTS or any(h in col.lower() for h in _JSON_HINTS)
         if not looks:
             continue
-        src_rows = payload_sample.get(col) or rows[:JSON_SAMPLE_ROWS]
-        subs = _json_subfields(src_rows, col)
-        for k, info in sorted(subs.items(), key=lambda kv: -kv[1]["seen"])[:MAX_JSON_FIELDS]:
-            add(f"{col}.{k}", f"`{col}`.asJSON().`{k}`", info["value"], "json", parent=col)
+        src_rows = payload_sample.get(col)
+        if src_rows is None:
+            # no dedicated scan for this column (it is not one of the first two payload columns):
+            # fall back to the plain sample, normalised into the same {_pv,_pk,_sk} shape
+            src_rows = [{"_pv": r.get(col), "_pk": r.get(scope_col) if scope_col else None,
+                         "_sk": r.get(sub_col) if sub_col else None}
+                        for r in rows[:JSON_SAMPLE_ROWS]]
+        if not any(_is_payload_value(r.get("_pv")) for r in src_rows):
+            continue
+        is_map = any(isinstance(r.get("_pv"), dict) for r in src_rows)
+        subs = _json_subfields(src_rows, JSON_MAX_DEPTH)
+        for path in _select_paths(subs, bool(scope_col)):
+            info = subs[path]
+            add(f"{col}.{path}", _json_expr(col, path, is_map), info["value"], "json",
+                parent=col, scopes=info["scopes"], streams=info["streams"],
+                mixed=info.get("mixed_types"), variance=info.get("variance"))
 
     dims = [f for f in fields if f["role"] == "dimension"]
     meas = [f for f in fields if f["role"] == "measure"]
-    return {
+    date_fields = [f["name"] for f in fields if f["kind"] == "date"]
+    out = {
         "name": table, "label": table.replace("_", " "), "kind": t["kind"], "rows": t["rows"],
         "fields": fields, "dimension_count": len(dims), "measure_count": len(meas),
+        # Resolved HERE so the browser never reimplements the preference order and drift between
+        # the two cannot happen — bi/query.py resolves a dashboard-wide range with the same rule.
+        "date_fields": date_fields,
+        "default_date_field": _default_date_field(fields),
     }
+    if scope_counts:
+        # A single-valued column is a constant, not a scope worth putting a dropdown on.
+        vals = sorted(scope_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if len(vals) > 1:
+            out["scope"] = {"column": scope_col,
+                            "values": [{"value": v, "count": n} for v, n in vals]}
+    return out
 
 
 def describe(db: str | None = None, profile: bool = True, refresh: bool = False) -> dict:
@@ -530,3 +754,16 @@ def resolve(table: str, field: str, db: str | None = None) -> dict | None:
 
 def table_exists(table: str, db: str | None = None) -> bool:
     return any(t["name"] == table for t in describe(db, profile=False)["tables"])
+
+
+def get_table(table: str, db: str | None = None) -> dict | None:
+    for t in describe(db, profile=False)["tables"]:
+        if t["name"] == table:
+            return t
+    return None
+
+
+def default_date_field(table: str, db: str | None = None) -> str | None:
+    """The date field a table should be scoped by when the caller did not name a usable one."""
+    t = get_table(table, db)
+    return (t or {}).get("default_date_field")

@@ -12,7 +12,7 @@
   server assembles + routes the transcript (→ a dated Pages page + the linked initiative). Idempotent.
 */
 
-import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import './calendar.css';
 import './meeting.css';                 // loaded AFTER calendar.css — owns the redesigned window chrome
@@ -20,7 +20,7 @@ import { Room, RoomEvent, Track, ParticipantKind } from 'livekit-client';
 import { IconButton, Icon, useMenu } from '@/components/atmos-ui';
 import { Avatar } from '@/lib/avatars';
 import useCallWindow, { RESIZE_EDGES } from './useCallWindow';
-import { setRecording as apiSetRecording, finalizeMeeting, postCaption, eventAttachmentUrl, fmtBytes } from '@/lib/meetingsApi';
+import { setRecording as apiSetRecording, finalizeMeeting, postCaption, eventAttachmentUrl, fmtBytes, listWorkspaceMembers, inviteToMeeting } from '@/lib/meetingsApi';
 import { createTranscriber, speechSupported } from '@/lib/meetingTranscribe';
 import { toast } from '@/lib/notify';
 
@@ -398,6 +398,18 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [reactCat, setReactCat] = useState('');
   const overlayRef = useRef(null);                        // portal target for the reactions popover (a body-level, unzoomed node)
   const reactPopRef = useRef(null);
+  /* ── ADD PEOPLE (drop-up) ────────────────────────────────────────────────────────────────────
+     A searchable multi-select of workspace members, opened from the control bar. The roster is
+     fetched on FIRST open rather than on mount: most calls never use this, and a meeting window
+     should not spend a request on it before anyone asks. */
+  const [addOpen, setAddOpen] = useState(false);
+  const [addAnchor, setAddAnchor] = useState(null);       // trigger rect — same reason as reactAnchor
+  const [addQuery, setAddQuery] = useState('');
+  const [addPicked, setAddPicked] = useState(() => new Set());
+  const [people, setPeople] = useState([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const addPopRef = useRef(null);
   const [recording, setRecording] = useState(!!join.recording);
   const recordedEverRef = useRef(!!join.recording);
   const transcriberRef = useRef(null);
@@ -875,6 +887,76 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
 
   const handUp = hands.has(myId);
   useEffect(() => { handUpRef.current = handUp; }, [handUp]);
+  /* ── ADD PEOPLE ──────────────────────────────────────────────────────────────────────────────
+     Who can still be added = every workspace member who is not already an identity in this room.
+     Filtering on the LIVE tiles rather than on the event's guest list is deliberate: an ad-hoc
+     meeting has no guest list at all, and someone who joined an open meeting is present without
+     being a guest. */
+  const loadPeople = useCallback(async () => {
+    if (people.length || peopleLoading) return;
+    setPeopleLoading(true);
+    try { setPeople(await listWorkspaceMembers()); }
+    catch { toast('Could not load the workspace members', { type: 'error' }); }
+    setPeopleLoading(false);
+  }, [people.length, peopleLoading]);
+
+  const hereIds = useMemo(() => {
+    // A tile carries its LiveKit `participant`, not a flat identity — and one participant can own two
+    // tiles (camera + screen share), which a Set collapses. `myId` is `join.identity`, i.e. the uid.
+    const s = new Set([myId]);
+    for (const t of (tiles || [])) {
+      const id = t && t.participant && t.participant.identity;
+      if (id) s.add(String(id));
+    }
+    return s;
+  }, [tiles, myId]);
+
+  const addCandidates = useMemo(() => {
+    const q = addQuery.trim().toLowerCase();
+    return (people || [])
+      .filter((p) => p && p.id && !hereIds.has(p.id))
+      .filter((p) => !q || `${p.name || ''} ${p.email || ''}`.toLowerCase().includes(q))
+      .slice(0, 60);
+  }, [people, hereIds, addQuery]);
+
+  const addPeople = async () => {
+    const ids = [...addPicked];
+    if (!ids.length || adding) return;
+    setAdding(true);
+    try {
+      /* `keep` = who is in the room RIGHT NOW. A quick meeting has no guests, which the join gate
+         reads as "open to this workspace" — so the instant it gains its first guest it stops being
+         open and everyone already here would be refused on their next join. Sending them keeps
+         them on the list in the same write. */
+      await inviteToMeeting(eid, ids, [...hereIds]);
+      const names = ids.map((id) => (people.find((p) => p.id === id) || {}).name).filter(Boolean);
+      toast(names.length === 1 ? `${names[0]} was invited — they'll get a notification to join`
+                               : `${ids.length} people were invited to join`, { type: 'success' });
+      setAddPicked(new Set());
+      setAddOpen(false);
+    } catch (e) {
+      toast(e.message || 'Could not add people to the meeting', { type: 'error' });
+    }
+    setAdding(false);
+  };
+
+  // Dismiss the add-people drop-up on an outside click or Escape, exactly like the reactions popover.
+  useEffect(() => {
+    if (!addOpen) return undefined;
+    const onDown = (e) => {
+      if (addPopRef.current && addPopRef.current.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('.mtg-ctl')) return;      // the toggle itself
+      setAddOpen(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setAddOpen(false); };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [addOpen]);
+
   const closeReact = useCallback(() => { setReactOpen(false); setReactAnchor(null); }, []);
   /* Dismiss the reactions popover on an outside click or Escape — it had neither, so it could only be
      closed by picking an emoji or toggling the button again. Listeners live only while it's open. */
@@ -1193,7 +1275,69 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               badge={meetingFiles.length || null} active={infoOpen}
               onClick={() => setInfoOpen((o) => { if (!o) setChatOpen(false); return !o; })}
               disabled={status !== 'connected'}><Icon name="info" size={17} /></MeetingControl>
+            {/* ADD PEOPLE — pull someone into the call that is happening right now. Same portal +
+                anchor-rect pattern as the reaction picker above: the control row clips its overflow
+                and the room carries a transform, so a plain absolutely-positioned drop-up would be
+                cut off. */}
+            <MeetingControl label="Add" title="Add people to this meeting" active={addOpen}
+              onClick={(e) => {
+                if (addOpen) { setAddOpen(false); return; }
+                setAddAnchor(e.currentTarget.getBoundingClientRect());
+                setAddOpen(true);
+                loadPeople();
+              }}
+              disabled={status !== 'connected'}><Icon name="users" size={17} /></MeetingControl>
           </div>
+          {addOpen && addAnchor && overlayRef.current && createPortal(
+            <div ref={addPopRef} className="cal-pop mtg-add-pop"
+              style={{
+                position: 'fixed',
+                left: Math.min(Math.max(12, addAnchor.left + addAnchor.width / 2), window.innerWidth - 160),
+                bottom: window.innerHeight - addAnchor.top + 8,
+                transform: 'translateX(-50%)',
+                pointerEvents: 'auto',
+                zIndex: 50,
+              }}
+              onClick={(e) => e.stopPropagation()}>
+              <div className="mtg-add-hd">Add people</div>
+              <div className="mtg-add-search">
+                <Icon name="search" size={13} />
+                <input className="mtg-add-input" placeholder="Search people…" autoFocus
+                  value={addQuery} onChange={(e) => setAddQuery(e.target.value)} />
+              </div>
+              <div className="mtg-add-list">
+                {peopleLoading ? <div className="mtg-add-empty">Loading…</div> : null}
+                {!peopleLoading && addCandidates.length === 0
+                  ? <div className="mtg-add-empty">{addQuery.trim() ? 'Nobody matches' : 'Everyone is already here'}</div>
+                  : null}
+                {addCandidates.map((p) => {
+                  const on = addPicked.has(p.id);
+                  return (
+                    <button type="button" key={p.id}
+                      className={`mtg-add-row${on ? ' is-on' : ''}`} aria-pressed={on}
+                      onClick={() => setAddPicked((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(p.id)) next.delete(p.id); else next.add(p.id);
+                        return next;
+                      })}>
+                      <span className={`mtg-add-box${on ? ' is-on' : ''}`} aria-hidden="true">{on ? '✓' : ''}</span>
+                      <Avatar id={p.avatar} seed={p.email || p.name || p.id} size={22} rounded />
+                      <span className="mtg-add-nm">{p.name}</span>
+                      {p.email ? <span className="mtg-add-em">{p.email}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mtg-add-foot">
+                <span className="mtg-add-count">{addPicked.size ? `${addPicked.size} selected` : ''}</span>
+                <button type="button" className="btn btn--sm mtg-add-go"
+                  disabled={!addPicked.size || adding} onClick={addPeople}>
+                  {adding ? 'Adding…' : 'Add to call'}
+                </button>
+              </div>
+            </div>,
+            overlayRef.current,
+          )}
 
           <div className="mtg-ctlactions">
             {isOrganizer && status === 'connected' && (

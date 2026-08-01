@@ -11,5 +11,6 @@ from .store import (  # noqa: F401
     get_event,
     create_event,
     update_event,
+    add_guests,
     delete_event,
 )

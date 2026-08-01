@@ -2,7 +2,7 @@
 import React from 'react';
 import { Avatar as RealAvatar } from '@/lib/avatars';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
-import StatusDot from '@/components/StatusDot';
+import StatusDot, { dotAnchor } from '@/components/StatusDot';
 import { fileUrl } from '@/lib/livechatApi';
 import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
@@ -79,10 +79,17 @@ export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId,
   // `.avatar` it replaces — so a flex parent (e.g. the message gutter, align-items:stretch) can't
   // stretch it tall. An auto-height wrapper WOULD stretch, pushing StatusDot's `bottom:6%` far below
   // the avatar. A definite size keeps the parent's own alignment (centered rows stay centered).
+  // The badge straddles the avatar's edge, with the gap masked OUT of the picture (StatusDot.css).
+  // The anchor must be the SQUIRCLE's 45° point, not a circle's — the circle's 85.4% would sink the
+  // badge back inside this tile. `rad` is the tile's ACTUAL corner radius in px, so `dotAnchor`
+  // derives it rather than assuming: a 16px mention avatar's radius is clamped to 4px, i.e. a
+  // proportionally rounder corner than a 40px one, and a single fixed percentage would be wrong for
+  // one of them.
+  const dot = Math.max(8, Math.round(size * 0.32));
   return (
-    <span className="lc-av" style={{ position: 'relative', display: 'inline-flex', flex: 'none', width: size, height: size, lineHeight: 0, verticalAlign: 'middle' }}>
+    <span className="lc-av sd-host" style={{ position: 'relative', display: 'inline-flex', flex: 'none', width: size, height: size, lineHeight: 0, verticalAlign: 'middle', '--sd-dot': `${dot}px`, '--sd-anchor': dotAnchor(rad / size) }}>
       {inner}
-      <StatusDot userId={userId} status={status} size={Math.max(8, Math.round(size * 0.32))} ring={dotRing} />
+      <StatusDot userId={userId} status={status} size={dot} ring={dotRing} />
     </span>
   );
 }

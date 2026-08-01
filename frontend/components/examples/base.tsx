@@ -101,7 +101,7 @@ import {
   PencilLineIcon,
   RadarIcon,
   RefreshCwIcon,
-  ShareIcon,
+  // ShareIcon,   // ← re-enable with the header Share button below
   SlashIcon,
   SquareIcon,
   TelescopeIcon,
@@ -305,6 +305,13 @@ const Header: FC<{
         <PanelLeftIcon className="size-4" />
       </TooltipIconButton>
       <ThreadTitle />
+      {/* SHARE — COMMENTED OUT, DELIBERATELY KEPT.
+          It was shipped `disabled`, so it has never done anything: the icon sat in the top-right
+          inviting a click that could not produce an export. Rather than delete it, it is parked
+          here verbatim so it can be switched back on the day there is a real share/export target
+          to point it at — restore the `ShareIcon` import above at the same time.
+          Nothing else in the header was right-aligned, so removing the `ml-auto` item does not
+          disturb the layout; the title simply keeps its place next to the sidebar toggle.
       <TooltipIconButton
         variant="ghost"
         size="icon"
@@ -315,6 +322,7 @@ const Header: FC<{
       >
         <ShareIcon className="size-4" />
       </TooltipIconButton>
+      */}
     </header>
   );
 };

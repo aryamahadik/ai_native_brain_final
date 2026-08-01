@@ -42,6 +42,18 @@ export async function endMeeting(eid) {
   return true;
 }
 
+/* Add workspace members to a meeting that is ALREADY RUNNING.
+   `keep` = the identities currently in the room. An ad-hoc "quick meeting" starts with no guest
+   list, and the join gate treats a guest-less meeting as open to the whole workspace — so the
+   moment it gains its first guest it stops being open. Sending who is already here lets the server
+   carry them onto the list in the same write, instead of locking them out on their next join. */
+export async function inviteToMeeting(eid, userIds, keep = []) {
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/invite`,
+    { method: 'POST', body: { user_ids: userIds, keep } });
+  if (!d?.ok) throw new Error(d?.error || 'Could not add people to the meeting');
+  return d;
+}
+
 export async function rsvpMeeting(eid, status) {
   const d = await call(`/api/meetings/${encodeURIComponent(eid)}/rsvp`, { method: 'POST', body: { status } });
   return (d && d.rsvps) || {};
@@ -173,7 +185,7 @@ export function openInCalendar(eid) {
 }
 
 export default {
-  meetingsConfigured, joinMeeting, endMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
+  meetingsConfigured, joinMeeting, endMeeting, inviteToMeeting, rsvpMeeting, proposeTime, acceptProposal, declineProposal,
   setRecording, postCaption, finalizeMeeting, eventAttachmentUrl, eventAttachmentThumbUrl, fmtBytes,
   listWorkspaceMembers, listInbox, inboxUnread, markInboxRead, markInboxUnread, archiveInbox, deleteInbox,
   openMeeting, openInCalendar,

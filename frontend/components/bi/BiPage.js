@@ -3,64 +3,107 @@
 /*
   BiPage — the BI section. Two modes over one engine:
 
-    EXPLORE    build a chart: data panel -> field wells -> live preview -> save
-    DASHBOARD  a grid of saved charts that cross-filter each other
+    EXPLORE    build a chart: table -> tool -> field -> wells -> live preview -> save
+    DASHBOARD  a canvas of saved charts that cross-filter each other
 
-  CROSS-FILTERING is the thing that makes it a dashboard rather than a chart gallery. Clicking a bar
-  in one tile filters every OTHER tile — and deliberately not itself, because a chart that filters
-  itself collapses to the single bar you clicked and locks you out of changing your mind.
+  LAYOUT: the chart-type gallery is a NARROW LEFT RAIL (icon + label per type); everything you
+  build WITH — table, tool, fields, wells, format, saved charts — is in ONE right panel. Nothing
+  else is on the left, which is what makes the stage the widest thing on the page.
 
-  Layout is a 12-column CSS grid with per-tile spans and native drag-to-reorder. That is a considered
-  choice over react-grid-layout: no dependency, no React-19 compat risk, and it survives the app's
-  `zoom` ancestor — which breaks getBoundingClientRect-based drag libraries.
+  SCOPE BEFORE FIELDS. `signal_clean` is nineteen connected tools in one table, so a payload key
+  like `structured_fields.status` is 86% null and mixes four products onto one axis unless the
+  query is scoped to a tool. The tool dropdown therefore emits a real `integration = x` filter
+  (buildSpec, `origin:'scope'`) — it is what makes the numbers correct, not a navigation aid.
+
+  CROSS-FILTERING is what makes a dashboard more than a chart gallery: clicking a mark filters every
+  OTHER tile — deliberately not itself, because a chart that filters itself collapses to the single
+  bar you clicked and locks you out of changing your mind.
+
+  PLACEMENT is the Pages drag model (see BiCanvas): tiles live in rows of columns, you drag one onto
+  another's edge to place it, drag the seam to rebalance widths, drag the bottom edge for height.
+  That replaced S/M/L width buttons, which were the whole placement model and could not express
+  "these two side by side, that one full width".
 */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Button, Icon, Spinner } from '@/components/atmos-ui';
+import { Button, Icon, Select, Spinner, useMenu } from '@/components/atmos-ui';
 import { toast } from '@/lib/notify';
 import BiChart from './BiChart';
-import { DataPanel, FieldWells, TypePicker, FilterBar } from './BiPanels';
+import BiCanvas from './BiCanvas';
+import BiDateRange, { EMPTY_RANGE, toDateRange, rangeFromSpec, rangeLabel } from './BiDateRange';
+import BiSaveModal from './BiSaveModal';
+import { DataPanel, FieldWells, TypeRail, FilterBar, fieldInScope, fieldLeaf, VALUELESS_OPS } from './BiPanels';
 import { CHART_BY_ID, buildSpec, requirements, suggest } from './chartSpec';
 import {
   getSchema, runQuery, getValues, listCharts, saveChart, deleteChart,
   listDashboards, getDashboard, saveDashboard, deleteDashboard,
 } from '@/lib/biApi';
+import { saveChartToDashboards } from './biExtra';
 import './bi.css';
 
 const EMPTY_WELLS = { x: [], y: [], series: [], size: [] };
-const SPANS = [[3, 'S'], [4, 'M'], [6, 'L'], [12, 'Full']];
+// the engine's own ceiling is BI_MAX_ROWS=5000 (bi/query.py); offering less made "Top N" look
+// like the limit when it was only the picker's
+const LIMITS = [10, 20, 50, 100, 500, 1000, 2000, 5000];
+const FMT_STYLES = [{ value: 'number', label: 'Plain' }, { value: 'currency', label: 'Currency' },
+  { value: 'percent', label: 'Percent' }];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'JPY'].map((c) => ({ value: c, label: c }));
+const CALCS = [{ value: 'none', label: 'None' }, { value: 'percent_of_total', label: 'Percent of total' },
+  { value: 'running_total', label: 'Running total' }];
+// 'Auto' is a real, distinct behaviour in chartSpec.formatNumber (integers render with none,
+// fractions with two, compact with one) — offering only 0-3 would silently change every chart the
+// moment the control was touched, and would misreport the current state as "0".
+const DECIMALS = [{ value: '', label: 'Auto' }, ...[0, 1, 2, 3].map((n) => ({ value: n, label: String(n) }))];
 
-/* One tile on a dashboard: owns its own query, its own error boundary-ish state, and its own
-   cancellation. A failing tile must never blank the dashboard. */
-function Tile({ chart, filters, onCrossFilter, onRemove, onSpan, onEdit, span, height }) {
+/* One tile on a dashboard: owns its own query, its own error state, and its own cancellation. A
+   failing tile must never blank the dashboard. */
+function Tile({ chart, filters, dateRange, nonce, onCrossFilter, onRemove, onEdit,
+  height, dragging, onMoveStart, onHeightStart }) {
   const [res, setRes] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(true);
   const abortRef = useRef(null);
+
+  /* MEMOISED, not built inline in the effect. `filters` and `dateRange` arrive as stable
+     identities from the parent for exactly this reason: the effect keys on `spec`, and a fresh
+     object every render would re-run a full query on every parent re-render — including every
+     frame of a drag. */
+  const spec = useMemo(() => {
+    const s = { ...chart.spec, filters: [...(chart.spec.filters || []), ...filters] };
+    if (dateRange) s.date_range = dateRange;
+    return s;
+  }, [chart.spec, filters, dateRange]);
 
   useEffect(() => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true); setErr('');
-    // ambient dashboard filters merge into the tile's own saved filters
-    const spec = { ...chart.spec, filters: [...(chart.spec.filters || []), ...filters] };
     runQuery(spec, { signal: ac.signal })
       .then((r) => { setRes(r); setBusy(false); })
       .catch((e) => { if (e.name !== 'AbortError') { setErr(String(e.message || e)); setBusy(false); } });
     return () => ac.abort();
-  }, [chart.spec, filters]);
+  }, [spec, nonce]);
+
+  /* A dashboard-wide range resolves PER TABLE, so a tile can legitimately be filtered on a
+     different column — or not at all. Saying so is the point: a silently-unfiltered tile beside
+     nine filtered ones reads as real data. */
+  const dr = res?.date_range;
+  const note = !dateRange || !dr ? ''
+    : dr.applied === false ? 'Not date-scoped — this table has no date field'
+      : dr.substituted ? `Date range applied on ${dr.field}` : '';
 
   return (
-    <section className="bi-tile" style={{ gridColumn: `span ${span}` }}>
+    <section className="bi-tile" style={dragging ? { opacity: 0.4 } : undefined}>
       <header className="bi-tile__hd">
+        {/* Always visible, unlike the hover-revealed actions: an invisible drag handle is an
+            undiscoverable feature, and drag is now the ONLY way to place a tile. */}
+        <button type="button" className="bi-tile__grab" title="Drag to move"
+          onPointerDown={onMoveStart}><Icon name="move" size={12} /></button>
         <span className="bi-tile__t" title={chart.title}>{chart.title}</span>
         {busy ? <Spinner /> : null}
+        {note ? <span className="bi-tile__note" title={note}><Icon name="info" size={11} /></span> : null}
         <span className="bi-tile__acts">
-          {SPANS.map(([n, l]) => (
-            <button key={n} type="button" className={span === n ? 'on' : undefined}
-              onClick={() => onSpan(n)} title={`Width: ${l}`}>{l}</button>
-          ))}
           <button type="button" onClick={onEdit} title="Edit in Explore"><Icon name="edit" size={12} /></button>
           <button type="button" onClick={onRemove} title="Remove from dashboard"><Icon name="x" size={12} /></button>
         </span>
@@ -70,6 +113,7 @@ function Tile({ chart, filters, onCrossFilter, onRemove, onSpan, onEdit, span, h
           : <BiChart type={chart.chart_type} result={res} format={chart.spec?.format || {}}
               onSelect={(sel) => onCrossFilter(chart, sel)} />}
       </div>
+      <span className="bi-tile__grip" title="Drag to resize" onPointerDown={onHeightStart} />
     </section>
   );
 }
@@ -79,12 +123,16 @@ export default function BiPage({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [fatal, setFatal] = useState('');
   const [mode, setMode] = useState('explore');
+  const openMenu = useMenu();
 
   // explore state
   const [table, setTable] = useState('');
+  const [integration, setIntegration] = useState('');
   const [type, setType] = useState('bar');
   const [wells, setWells] = useState(EMPTY_WELLS);
   const [filters, setFilters] = useState([]);
+  const [range, setRange] = useState(EMPTY_RANGE);
+  const [sort, setSort] = useState({ ref: '', dir: 'desc' });
   const [fieldQuery, setFieldQuery] = useState('');
   const [limit, setLimit] = useState(50);
   const [calc, setCalc] = useState('none');
@@ -95,18 +143,27 @@ export default function BiPage({ onNavigate }) {
   const [title, setTitle] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [showSql, setShowSql] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  const [saveOpen, setSaveOpen] = useState(false);
   const abortRef = useRef(null);
 
   // library + dashboard
   const [charts, setCharts] = useState([]);
   const [dashboards, setDashboards] = useState([]);
   const [dash, setDash] = useState(null);
+  const [dashRange, setDashRange] = useState(EMPTY_RANGE);
+  const [dashNonce, setDashNonce] = useState(0);
   const [xf, setXf] = useState([]);            // cross-filters, live on the dashboard only
 
   const tables = schema?.tables || [];
   const activeTable = tables.find((t) => t.name === table);
   const fieldsByName = useMemo(
     () => Object.fromEntries((activeTable?.fields || []).map((f) => [f.name, f])), [activeTable]);
+  // the second dropdown's source of truth: the chosen tool's own fields, plus every real column
+  const scopedFields = useMemo(
+    () => (activeTable?.fields || []).filter((f) => fieldInScope(f, integration)),
+    [activeTable, integration]);
+  const dateFields = activeTable?.date_fields || [];
 
   // ── load the model ──
   useEffect(() => {
@@ -132,7 +189,7 @@ export default function BiPage({ onNavigate }) {
     return () => { alive = false; };
   }, []);
 
-  /* A sensible — and LEGAL — default the moment a table is chosen.
+  /* A sensible — and LEGAL — default the moment a table OR TOOL is chosen.
      This must satisfy `requirements()` for the current chart type, or the stage renders the
      "needs a field in X axis" hint instead of a chart and the tool looks broken on arrival.
      Two things this gets right that the obvious version did not:
@@ -144,7 +201,7 @@ export default function BiPage({ onNavigate }) {
          most rows, so the opening chart would be empty but "valid". */
   useEffect(() => {
     if (!activeTable || wells.x.length || wells.y.length) return;
-    const fields = activeTable.fields || [];
+    const fields = scopedFields;
     const idish = (n) => /(^|[._])(id|uuid|hash|rid|key)$/i.test(n);
     const dim = fields.find((f) => f.role === 'dimension' && f.kind === 'text'
                              && !idish(f.name) && f.source === 'column')
@@ -159,11 +216,43 @@ export default function BiPage({ onNavigate }) {
       y: [{ field: anchor.name, agg: 'count', label: 'Count' }],
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTable]);
+  }, [activeTable, integration]);
 
-  const spec = useMemo(() => (table
-    ? buildSpec({ table, type, wells, filters, limit, calculation: calc })
-    : null), [table, type, wells, filters, limit, calc]);
+  const dateRange = useMemo(() => toDateRange(range), [range]);
+
+  /* A filter the user has added but not given a value yet is NOT sent. `bi/query.py::_where` turns
+     `eq ''` into a real `= ''` comparison, so an unfinished filter would blank the whole chart the
+     instant it was created — which reads as the tool breaking, not as "choose a value". */
+  const activeFilters = useMemo(
+    () => filters.filter((f) => VALUELESS_OPS.has(f.op) || !(f.value === '' || f.value == null)),
+    [filters]);
+
+  /* Built WITHOUT sort first, so the sort picker's options can be derived from the very spec they
+     apply to. `bi/query.py` rejects a sort ref that is not an emitted column (a 400 that blanks the
+     chart), so an option list derived from anything else would eventually lie. */
+  const specBase = useMemo(() => (table
+    ? buildSpec({
+      table, type, wells, filters: activeFilters, limit, calculation: calc,
+      integration, scopeColumn: activeTable?.scope?.column, dateRange,
+    })
+    : null), [table, type, wells, activeFilters, limit, calc, integration, activeTable, dateRange]);
+
+  const sortKeys = useMemo(() => {
+    if (!specBase) return [];
+    return [
+      ...specBase.dimensions.map((d, i) => ({ value: `d${i}`, label: d.label || d.field, icon: 'card' })),
+      ...specBase.measures.map((m, i) => ({
+        value: `m${i}`, label: m.label || `${m.agg} of ${m.field}`, icon: 'chart',
+      })),
+    ];
+  }, [specBase]);
+
+  const spec = useMemo(() => {
+    if (!specBase) return null;
+    if (!sort.ref || !sortKeys.some((k) => k.value === sort.ref)) return specBase;
+    return { ...specBase, sort: [{ ref: sort.ref, dir: sort.dir }] };
+  }, [specBase, sort, sortKeys]);
+
   const why = requirements(type, wells);
   const suggested = useMemo(() => suggest(wells, fieldsByName), [wells, fieldsByName]);
 
@@ -180,7 +269,7 @@ export default function BiPage({ onNavigate }) {
         .catch((e) => { if (e.name !== 'AbortError') { setQErr(String(e.message || e)); setQBusy(false); } });
     }, 220);
     return () => clearTimeout(t0);
-  }, [spec, why]);
+  }, [spec, why, nonce]);
 
   const addField = useCallback((f) => {
     // the "+" path: put it where it belongs for the current chart type
@@ -194,26 +283,106 @@ export default function BiPage({ onNavigate }) {
     });
   }, []);
 
+  const onTable = useCallback((t) => {
+    setTable(t); setIntegration(''); setWells(EMPTY_WELLS); setFilters([]); setSort({ ref: '', dir: 'desc' });
+    setRange((r) => ({ ...r, field: '' }));       // a date field belongs to a table, not to a range
+  }, []);
+
+  /* Switching tool PRUNES the wells and filters rather than clearing them, and that matters: a
+     jira-only field left in a well after switching to stripe still COMPILES (it is a real field on
+     the table) and renders a silently all-null chart — the worse failure. Anything that survives is
+     a real column, which belongs to every tool. */
+  const onIntegration = useCallback((v) => {
+    setIntegration(v);
+    const ok = (it) => { const f = fieldsByName[it.field]; return !f || fieldInScope(f, v); };
+    setWells((prev) => ({
+      x: (prev.x || []).filter(ok), y: (prev.y || []).filter(ok),
+      series: (prev.series || []).filter(ok), size: (prev.size || []).filter(ok),
+    }));
+    setFilters((prev) => prev.filter((f) => {
+      const fd = fieldsByName[f.field];
+      return !fd || fieldInScope(fd, v);
+    }));
+  }, [fieldsByName]);
+
+  /* The filter VALUE picker, finally wired: /api/bi/values returns distinct values ordered by
+     FREQUENCY, which is why a plain menu is usable without paging — the values you want are first. */
+  const pickValues = useCallback(async (anchor, i) => {
+    const f = filters[i];
+    if (!f || VALUELESS_OPS.has(f.op)) return;
+    try {
+      const d = await getValues(table, f.field, { limit: 200 });
+      const vals = d?.values || [];
+      openMenu(anchor, vals.length ? vals.map((v) => ({
+        label: v.value === null || v.value === '' ? '(blank)' : String(v.value),
+        sub: v.count != null ? Number(v.count).toLocaleString() : undefined,
+        selected: String(f.value) === String(v.value),
+        onClick: () => setFilters((prev) => prev.map((x, j) => (j === i ? { ...x, value: v.value } : x))),
+      })) : [{ label: 'No values found', onClick: () => {} }], { search: true, placeholder: 'Search values…' });
+    } catch (e) { toast(String(e.message || e)); }
+  }, [filters, table, openMenu]);
+
+  const persistChart = useCallback(async () => {
+    const saved = await saveChart({
+      id: editingId, title: title.trim() || autoTitle(wells, fieldsByName, type),
+      chart_type: type, spec: { ...spec, format: fmt },
+    });
+    setCharts((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+    setEditingId(saved.id);
+    return saved;
+  }, [editingId, title, wells, fieldsByName, type, spec, fmt]);
+
   const onSave = useCallback(async () => {
     if (why) { toast(why); return; }
     try {
-      const saved = await saveChart({
-        id: editingId, title: title.trim() || autoTitle(wells, fieldsByName, type),
-        chart_type: type, spec: { ...spec, format: fmt },
-      });
-      setCharts((prev) => {
-        const rest = prev.filter((c) => c.id !== saved.id);
-        return [saved, ...rest];
-      });
-      setEditingId(saved.id);
+      await persistChart();
       toast(editingId ? 'Chart updated' : 'Chart saved');
     } catch (e) { toast(String(e.message || e)); }
-  }, [why, editingId, title, wells, fieldsByName, type, spec, fmt]);
+  }, [why, editingId, persistChart]);
+
+  const openDash = useCallback(async (id) => {
+    try {
+      const d = await getDashboard(id);
+      const stored = (d.dashboard?.filters || []).find((f) => f && f.origin === 'daterange');
+      // The dashboard range is persisted as its PRESET, so "Last 30 days" stays relative across
+      // reloads. A chart saved in Explore stores concrete dates instead — the query needs them, and
+      // re-relativising someone's saved chart would quietly change what it reports.
+      setDashRange(stored
+        ? { preset: stored.preset || 'custom', custom: stored.custom || null, field: stored.field || '' }
+        : { ...EMPTY_RANGE });
+      setDash({ ...d.dashboard, charts: d.charts || [] });
+      setXf([]); setMode('dashboard');
+    } catch (e) { toast(String(e.message || e)); }
+  }, []);
+
+  const submitSave = useCallback(async ({ dashboardIds, newTitles }) => {
+    const saved = await persistChart();
+    if (!dashboardIds.length && !newTitles.length) {
+      toast(editingId ? 'Chart updated' : 'Chart saved');
+      return;
+    }
+    const r = await saveChartToDashboards(saved.id, { dashboardIds, newTitles });
+    setDashboards((prev) => {
+      const byId = Object.fromEntries(r.dashboards.map((d) => [d.id, d]));
+      const merged = prev.map((d) => byId[d.id] || d);
+      return [...r.dashboards.filter((d) => !prev.some((p) => p.id === d.id)), ...merged];
+    });
+    if (dash && r.dashboards.some((d) => d.id === dash.id)) await openDash(dash.id);
+    const missed = r.requested - r.added;
+    toast(`Saved to ${r.added} dashboard${r.added === 1 ? '' : 's'}${missed > 0 ? ` · ${missed} could not be found` : ''}`);
+  }, [persistChart, editingId, dash, openDash]);
 
   const loadChart = useCallback((c) => {
     setEditingId(c.id); setTitle(c.title); setType(c.chart_type || 'bar');
     setTable(c.spec?.table || table);
-    setFilters(c.spec?.filters || []);
+    // the tool scope round-trips out of the saved filters; buildSpec re-adds it from `integration`,
+    // so it must NOT stay in the editable filter list or it would be applied twice
+    const saved = c.spec?.filters || [];
+    const scopeF = saved.find((f) => f && f.origin === 'scope');
+    setIntegration(scopeF ? String(scopeF.value ?? '') : '');
+    setFilters(saved.filter((f) => f && f.origin !== 'scope'));
+    setRange(rangeFromSpec(c.spec?.date_range));
+    setSort({ ref: c.spec?.sort?.[0]?.ref || '', dir: c.spec?.sort?.[0]?.dir || 'desc' });
     setLimit(c.spec?.limit || 50);
     setCalc(c.spec?.options?.calculation || 'none');
     setFmt(c.spec?.format || { style: 'number', compact: true });
@@ -231,19 +400,11 @@ export default function BiPage({ onNavigate }) {
   }, [table]);
 
   // ── dashboard ──
-  const openDash = useCallback(async (id) => {
-    try {
-      const d = await getDashboard(id);
-      setDash({ ...d.dashboard, charts: d.charts || [] });
-      setXf([]); setMode('dashboard');
-    } catch (e) { toast(String(e.message || e)); }
-  }, []);
-
   const newDash = useCallback(async () => {
     try {
       const d = await saveDashboard({ title: `Dashboard ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`, layout: [], filters: [] });
       setDashboards((p) => [d, ...p]);
-      setDash({ ...d, charts: [] }); setMode('dashboard');
+      setDash({ ...d, charts: [] }); setDashRange({ ...EMPTY_RANGE }); setMode('dashboard');
     } catch (e) { toast(String(e.message || e)); }
   }, []);
 
@@ -254,10 +415,23 @@ export default function BiPage({ onNavigate }) {
     catch (e) { toast(String(e.message || e)); }
   }, [dash]);
 
+  /* The dashboard range lives in `bi_dashboards.filters` — a column that was round-tripped and never
+     read. It is stored there and stripped before the query, never merged into the tile's filter
+     list: it has to reach `spec.date_range` to get per-table field resolution. */
+  const persistRange = useCallback(async (next) => {
+    setDashRange(next);
+    if (!dash) return;
+    const rest = (dash.filters || []).filter((f) => !(f && f.origin === 'daterange'));
+    const nf = next.preset === 'all' ? rest : [...rest, { origin: 'daterange', ...next }];
+    setDash((d) => ({ ...d, filters: nf }));
+    try { await saveDashboard({ id: dash.id, title: dash.title, layout: dash.layout || [], filters: nf }); }
+    catch (e) { toast(String(e.message || e)); }
+  }, [dash]);
+
   const addToDash = useCallback(async (chart) => {
     if (!dash) { toast('Open or create a dashboard first'); return; }
     if ((dash.layout || []).some((t) => t.chart_id === chart.id)) { toast('Already on this dashboard'); return; }
-    const layout = [...(dash.layout || []), { chart_id: chart.id, span: 6 }];
+    const layout = [...(dash.layout || []), { chart_id: chart.id }];
     await persistLayout(layout, [...(dash.charts || []), chart]);
     toast(`Added to ${dash.title}`);
   }, [dash, persistLayout]);
@@ -274,6 +448,18 @@ export default function BiPage({ onNavigate }) {
       return [...rest, { field: dimField, op: 'eq', value: sel.category, origin: 'crossfilter', __src: sourceChart.id }];
     });
   }, []);
+
+  /* A STABLE filter array per tile. `Tile`'s query effect keys on its spec, so handing each tile a
+     freshly-built `xf.filter(...)` would re-run every tile's query on every parent render — a query
+     storm during a resize drag. The cache is rebuilt only when `xf` itself changes. */
+  const filtersFor = useMemo(() => {
+    const cache = new Map();
+    return (cid) => {
+      if (!cache.has(cid)) cache.set(cid, xf.filter((f) => f.__src !== cid));
+      return cache.get(cid);
+    };
+  }, [xf]);
+  const dashDateRange = useMemo(() => toDateRange(dashRange), [dashRange]);
 
   const exportCsv = useCallback(() => {
     if (!result?.rows?.length) return;
@@ -366,9 +552,17 @@ export default function BiPage({ onNavigate }) {
               <Button size="sm" variant="ghost" onClick={exportCsv} disabled={!result?.rows?.length}>
                 <Icon name="upload" size={14} /> CSV
               </Button>
-              <Button size="sm" onClick={onSave} disabled={!!why}>
-                <Icon name={editingId ? 'check' : 'plus'} size={14} /> {editingId ? 'Update' : 'Save chart'}
-              </Button>
+              {/* Split control, upper right: the button saves the chart, the caret opens the
+                  dashboard picker (one or many, plus create-new). */}
+              <span className="bi-savebtn">
+                <Button size="sm" onClick={onSave} disabled={!!why}>
+                  <Icon name={editingId ? 'check' : 'plus'} size={14} /> {editingId ? 'Update' : 'Save chart'}
+                </Button>
+                <button type="button" className="bi-savebtn__more" disabled={!!why}
+                  title="Save to dashboards…" onClick={() => (why ? toast(why) : setSaveOpen(true))}>
+                  <Icon name="chevDown" size={12} />
+                </button>
+              </span>
             </>
           ) : <Button size="sm" onClick={newDash}><Icon name="plus" size={14} /> New dashboard</Button>}
         </div>
@@ -376,31 +570,49 @@ export default function BiPage({ onNavigate }) {
 
       {mode === 'explore' ? (
         <div className="bi-explore">
-          <DataPanel tables={tables} table={table} onTable={(t) => { setTable(t); setWells(EMPTY_WELLS); }}
-            onAdd={addField} query={fieldQuery} onQuery={setFieldQuery} />
+          <TypeRail type={type} onType={setType} wells={wells} suggested={suggested} />
 
           <div className="bi-stage">
             <div className="bi-stage__bar">
               <input className="bi-title" value={title} placeholder={autoTitle(wells, fieldsByName, type)}
                 onChange={(e) => setTitle(e.target.value)} />
+              <BiDateRange range={range} onRange={setRange} disabled={!dateFields.length}
+                title={dateFields.length ? undefined : 'This table has no date field to filter on'} />
+              {dateFields.length > 1 ? (
+                <Select sm className="bi-dd bi-dd--inline" value={range.field || ''}
+                  placeholder="Auto date field" searchPlaceholder="Search date fields…"
+                  onChange={(v) => setRange((r) => ({ ...r, field: v }))}
+                  options={[{ value: '', label: 'Auto date field', icon: 'calendar' },
+                    ...dateFields.map((n) => ({ value: n, label: n.split('.').pop(), sub: n, icon: 'calendar' }))]} />
+              ) : null}
               <span className="grow" />
               {result ? (
                 <span className="bi-meta">
                   {result.row_count} rows · {result.elapsed_ms}ms
                   {result.truncated ? ' · truncated' : ''}
+                  {/* a count_distinct above BI_DISTINCT_SCAN_CAP silently under-counts; saying so is
+                      a correctness disclosure, not decoration */}
+                  {result.approximate ? <b title="A distinct count exceeded the scan cap, so it is a lower bound"> · approximate</b> : null}
+                  {dateRange && result.date_range?.applied === false
+                    ? <b title="This table has no date field, so the range was skipped"> · no date field</b> : null}
                   <button type="button" onClick={() => setShowSql((s) => !s)}>SQL</button>
                 </span>
               ) : null}
+              <button type="button" className="bi-icobtn" title="Re-run the query"
+                onClick={() => setNonce((n) => n + 1)}><Icon name="refresh" size={13} /></button>
               {qBusy ? <Spinner /> : null}
             </div>
-            <FilterBar filters={filters} setFilters={setFilters} fieldsByName={fieldsByName} />
+            <FilterBar filters={filters} setFilters={setFilters}
+              scope={activeTable?.scope ? integration : ''}
+              fieldsByName={fieldsByName} fields={scopedFields}
+              onPickValues={pickValues} />
             {showSql && result?.sql ? <pre className="bi-sql">{result.sql}</pre> : null}
             <div className="bi-canvas">
               {why ? (
                 <div className="bi-canvas__hint">
                   <Icon name={CHART_BY_ID[type]?.icon || 'chart'} size={22} />
                   <b>{why}</b>
-                  <span className="faint">Drag a field from the left into a well, or press +</span>
+                  <span className="faint">Pick a tool and a field on the right, or drag one into a well</span>
                 </div>
               ) : qErr ? (
                 <div className="bi-canvas__hint bi-canvas__hint--err">
@@ -420,35 +632,58 @@ export default function BiPage({ onNavigate }) {
           <aside className="bi-panel bi-panel--cfg">
             <div className="bi-panel__hd">Build</div>
             <div className="bi-panel__scroll">
-              <FieldWells type={type} wells={wells} setWells={setWells} fieldsByName={fieldsByName} />
-              <div className="bi-panel__grp">Chart type</div>
-              <TypePicker type={type} onType={setType} wells={wells} suggested={suggested} />
+              <div className="bi-panel__grp">Data source</div>
+              <DataPanel tables={tables} table={table} onTable={onTable}
+                scope={activeTable?.scope} integration={integration} onIntegration={onIntegration}
+                fields={scopedFields} onAdd={addField} query={fieldQuery} onQuery={setFieldQuery} />
+              <div className="bi-panel__grp">Fields</div>
+              <FieldWells type={type} wells={wells} setWells={setWells} fieldsByName={fieldsByName}
+                fields={scopedFields} integration={integration} />
+              <div className="bi-panel__grp">Sort &amp; limit</div>
+              <div className="bi-opts">
+                <div className="bi-opts__f"><span>Sort by</span>
+                  <span className="bi-opts__row">
+                    <Select sm className="bi-dd" value={sort.ref}
+                      placeholder="Default (top values)" search={false}
+                      onChange={(v) => setSort((s) => ({ ...s, ref: v }))}
+                      options={[{ value: '', label: 'Default (top values)', icon: 'dot' }, ...sortKeys]} />
+                    <button type="button" className="bi-icobtn"
+                      title={sort.dir === 'desc' ? 'Descending' : 'Ascending'}
+                      onClick={() => setSort((s) => ({ ...s, dir: s.dir === 'desc' ? 'asc' : 'desc' }))}>
+                      <Icon name={sort.dir === 'desc' ? 'arrowDn' : 'arrowUp'} size={13} />
+                    </button>
+                  </span>
+                </div>
+                <div className="bi-opts__f"><span>Top N</span>
+                  <Select sm className="bi-dd" value={limit} search={false}
+                    onChange={(v) => setLimit(Number(v))}
+                    options={LIMITS.map((n) => ({ value: n, label: n.toLocaleString() }))} />
+                </div>
+                <div className="bi-opts__f"><span>Calculation</span>
+                  <Select sm className="bi-dd" value={calc} search={false} onChange={setCalc} options={CALCS} />
+                </div>
+              </div>
               <div className="bi-panel__grp">Format</div>
               <div className="bi-opts">
-                <label>Numbers
-                  <select className="bi-select" value={fmt.style}
-                    onChange={(e) => setFmt((f) => ({ ...f, style: e.target.value }))}>
-                    <option value="number">Plain</option>
-                    <option value="currency">Currency</option>
-                    <option value="percent">Percent</option>
-                  </select>
-                </label>
+                <div className="bi-opts__f"><span>Numbers</span>
+                  <Select sm className="bi-dd" value={fmt.style} search={false}
+                    onChange={(v) => setFmt((f) => ({ ...f, style: v }))} options={FMT_STYLES} />
+                </div>
+                {fmt.style === 'currency' ? (
+                  <div className="bi-opts__f"><span>Currency</span>
+                    <Select sm className="bi-dd" value={fmt.currency || 'USD'} search={false}
+                      onChange={(v) => setFmt((f) => ({ ...f, currency: v }))} options={CURRENCIES} />
+                  </div>
+                ) : null}
+                <div className="bi-opts__f"><span>Decimals</span>
+                  <Select sm className="bi-dd" value={fmt.decimals ?? ''} search={false}
+                    onChange={(v) => setFmt((f) => ({ ...f, decimals: v === '' ? undefined : Number(v) }))}
+                    options={DECIMALS} />
+                </div>
                 <label className="bi-opts__chk">
                   <input type="checkbox" checked={!!fmt.compact}
                     onChange={(e) => setFmt((f) => ({ ...f, compact: e.target.checked }))} />
                   Compact (1.2K)
-                </label>
-                <label>Calculation
-                  <select className="bi-select" value={calc} onChange={(e) => setCalc(e.target.value)}>
-                    <option value="none">None</option>
-                    <option value="percent_of_total">Percent of total</option>
-                    <option value="running_total">Running total</option>
-                  </select>
-                </label>
-                <label>Top N
-                  <select className="bi-select" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                    {[10, 20, 50, 100, 500, 1000].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
                 </label>
               </div>
               {charts.length ? (
@@ -460,7 +695,7 @@ export default function BiPage({ onNavigate }) {
                         <Icon name={CHART_BY_ID[c.chart_type]?.icon || 'chart'} size={12} />
                         <span>{c.title}</span>
                       </button>
-                      <button type="button" title="Add to dashboard" onClick={() => addToDash(c)}>
+                      <button type="button" title="Add to the open dashboard" onClick={() => addToDash(c)}>
                         <Icon name="grid" size={11} />
                       </button>
                       <button type="button" title="Delete" onClick={async () => {
@@ -478,21 +713,29 @@ export default function BiPage({ onNavigate }) {
       ) : (
         <div className="bi-dash">
           <div className="bi-dash__bar">
-            <select className="bi-select" value={dash?.id || ''}
-              onChange={(e) => e.target.value && openDash(e.target.value)}>
-              <option value="">Choose a dashboard…</option>
-              {dashboards.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
+            <Select className="bi-dd" value={dash?.id || ''} placeholder="Choose a dashboard…"
+              icon="grid" searchPlaceholder="Search dashboards…"
+              onChange={(v) => v && openDash(v)}
+              options={dashboards.map((d) => ({
+                value: d.id, label: d.title, icon: 'grid',
+                sub: d.tile_count != null ? `${d.tile_count} tile${d.tile_count === 1 ? '' : 's'}` : undefined,
+              }))} />
             {dash ? (
               <>
+                {/* ONE range for the whole board. No field picker here on purpose: tiles sit on
+                    different tables, and the backend resolves the right date column per table. */}
+                <BiDateRange range={dashRange} onRange={persistRange}
+                  title={`Applies to every tile · ${rangeLabel(dashRange)}`} />
+                <button type="button" className="bi-icobtn" title="Re-run every tile"
+                  onClick={() => setDashNonce((n) => n + 1)}><Icon name="refresh" size={13} /></button>
                 <span className="grow" />
                 {xf.length ? (
                   <span className="bi-xf">
                     <Icon name="filter" size={12} />
-                    {xf.map((f) => `${f.field} = ${f.value}`).join(' · ')}
+                    {xf.map((f) => `${fieldLeaf({ name: f.field })} = ${f.value}`).join(' · ')}
                     <button type="button" onClick={() => setXf([])}>clear</button>
                   </span>
-                ) : <span className="faint bi-hintline">Click any bar or slice to cross-filter the others</span>}
+                ) : <span className="faint bi-hintline">Click a mark to cross-filter · drag a tile by its grip to place it</span>}
                 <Button size="sm" variant="ghost" onClick={async () => {
                   await deleteDashboard(dash.id);
                   setDashboards((p) => p.filter((d) => d.id !== dash.id));
@@ -505,33 +748,38 @@ export default function BiPage({ onNavigate }) {
             <div className="bi-canvas__hint">
               <Icon name="grid" size={22} />
               <b>{dashboards.length ? 'Choose a dashboard above' : 'No dashboards yet'}</b>
-              <span className="faint">Build charts in Explore, then add them here with the grid button.</span>
+              <span className="faint">Build charts in Explore, then save them onto one or more dashboards.</span>
             </div>
           ) : !(dash.layout || []).length ? (
             <div className="bi-canvas__hint">
               <Icon name="grid" size={22} />
               <b>{dash.title} is empty</b>
-              <span className="faint">Go to Explore and press the grid button on a saved chart.</span>
+              <span className="faint">
+                In Explore, open the caret beside Save chart and tick this dashboard.
+              </span>
             </div>
           ) : (
-            <div className="bi-grid">
-              {(dash.layout || []).map((tile) => {
+            <BiCanvas items={dash.layout || []} onLayout={(next) => persistLayout(next)}
+              renderItem={(tile, ctx) => {
                 const chart = (dash.charts || []).find((c) => c.id === tile.chart_id);
                 if (!chart) return null;
                 return (
-                  <Tile key={tile.chart_id} chart={chart} span={tile.span || 6} height={280}
-                    filters={xf.filter((f) => f.__src !== chart.id)}   /* SELF-EXCLUSION */
+                  <Tile chart={chart} height={ctx.height}
+                    dragging={ctx.dragging} onMoveStart={ctx.onMoveStart} onHeightStart={ctx.onHeightStart}
+                    filters={filtersFor(chart.id)}          /* SELF-EXCLUSION, stable identity */
+                    dateRange={dashDateRange} nonce={dashNonce}
                     onCrossFilter={onCrossFilter}
                     onEdit={() => loadChart(chart)}
-                    onSpan={(n) => persistLayout((dash.layout || []).map((t) =>
-                      (t.chart_id === tile.chart_id ? { ...t, span: n } : t)))}
                     onRemove={() => persistLayout((dash.layout || []).filter((t) => t.chart_id !== tile.chart_id))} />
                 );
-              })}
-            </div>
+              }} />
           )}
         </div>
       )}
+
+      <BiSaveModal open={saveOpen} onClose={() => setSaveOpen(false)} editingId={editingId}
+        title={title} onTitle={setTitle} placeholder={autoTitle(wells, fieldsByName, type)}
+        onSubmit={submitSave} />
     </div>
   );
 }

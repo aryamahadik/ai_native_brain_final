@@ -956,3 +956,48 @@ html .mtg-overlay .mtg-pre-quick .mtg-ctl--off:hover:not(:disabled) {
 
 /* calendar.css `.mtg-ctlactions .btn{min-height:36px;border-radius:9px}` */
 html .mtg-overlay .mtg-ctlactions .btn { min-height: 28px; border-radius: var(--r-sm); }
+
+/* ── ADD PEOPLE (drop-up) ─────────────────────────────────────────────────────────────────────
+   Portaled to the meeting overlay root and positioned FIXED from the trigger rect — the control row
+   clips its overflow and the room carries a transform, so an absolutely-positioned drop-up would be
+   cut off (the same reason the reactions popover is portaled). Styling follows .mtg-react-pop so the
+   two controls read as siblings. */
+.mtg-overlay .mtg-add-pop {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  width: 288px; max-width: calc(100vw - 24px);
+  background: var(--over); border: 1px solid var(--frame); border-radius: var(--r-sm);
+  box-shadow: var(--shadow-pop);
+}
+.mtg-overlay .mtg-add-hd { font-size: var(--t-xs); font-weight: 650; color: var(--text-2); padding: 0 2px; }
+.mtg-overlay .mtg-add-search {
+  display: flex; align-items: center; gap: 6px; padding: 0 8px;
+  height: 30px; border: 1px solid var(--border); border-radius: var(--r-xs);
+  background: var(--canvas); color: var(--text-3);
+}
+.mtg-overlay .mtg-add-input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  color: var(--text); font-size: var(--t-sm);
+}
+/* Bounded so a large workspace cannot make the drop-up taller than the call window. */
+.mtg-overlay .mtg-add-list { max-height: 232px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.mtg-overlay .mtg-add-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 5px 6px; border: 0; border-radius: var(--r-xs); background: transparent;
+  color: var(--text); font-size: var(--t-sm); cursor: pointer;
+}
+.mtg-overlay .mtg-add-row:hover { background: var(--hover); }
+.mtg-overlay .mtg-add-row.is-on { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.mtg-overlay .mtg-add-box {
+  flex: none; width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--border);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; line-height: 1; color: var(--on-accent, #fff); background: var(--canvas);
+}
+.mtg-overlay .mtg-add-box.is-on { background: var(--accent); border-color: var(--accent); }
+.mtg-overlay .mtg-add-nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-overlay .mtg-add-em {
+  flex: 1 1 auto; min-width: 0; text-align: right; color: var(--text-3);
+  font-size: var(--t-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mtg-overlay .mtg-add-empty { padding: 10px 6px; color: var(--text-3); font-size: var(--t-xs); }
+.mtg-overlay .mtg-add-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
+.mtg-overlay .mtg-add-count { font-size: var(--t-2xs); color: var(--text-3); }

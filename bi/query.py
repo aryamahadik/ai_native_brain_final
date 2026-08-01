@@ -13,8 +13,9 @@ WHAT ARCADEDB CAN AND CANNOT DO — measured, and it shapes every decision here:
   count/sum/avg/min/max + GROUP BY (1 and 2 dims)    count(DISTINCT x)  -> syntax error
   GROUP BY an ALIAS                                  left(), CAST(x AS INTEGER)
   ORDER BY an aggregate alias + LIMIT (Top-N)        schemas (there is no `public.`)
-  `col`.asJSON().`key`  (JSON payload fields!)
+  `col`.asJSON().`key`.`sub`  (NESTED payload!)
   `SELECT count(*) FROM (SELECT DISTINCT x ...)`     ← the count-distinct workaround
+  `.substring(0,n)` inside a **WHERE**               ← verified: the date range depends on it
 
   WARNING: a BACKTICK-QUOTED PROJECTION comes back with the BACKTICKS IN THE KEY NAME — selecting a
   backticked column yields the key with backticks around it, not the bare name. Every projection
@@ -93,6 +94,62 @@ def _measure_expr(f: dict, agg: str) -> str:
     if agg not in AGGS:
         raise QueryError(f"unsupported aggregation '{agg}'")
     return f"{agg}({f['expr']})"
+
+
+def resolve_date_range(spec: dict, table: str, db: str | None) -> tuple[dict | None, dict]:
+    """Turn `spec.date_range` into the ordinary `between`/`gte`/`lte` filter the compiler already
+    speaks. Returns (filter or None, what-actually-happened).
+
+    NO NEW SQL — that is deliberate. `_where` already resolves a filter's field through the schema
+    and honours a `grain`, and `_dim_expr`/`_date_expr` already normalise BOTH stored date forms.
+    Re-verified live against 13,553 rows: an ISO column filtered 2026-07-20..22 returns 114, which
+    is exactly the per-day buckets 31+37+46, and an epoch one (`date(x*1000).substring(0,10)`)
+    filters correctly too. The grain is what makes the END DAY INCLUSIVE — without it,
+    '2026-07-28T23:04:18' <= '2026-07-28' is false and the last day silently vanishes.
+
+    THE FIELD IS RESOLVED PER TABLE, and that is the whole reason this is a spec block rather than
+    a filter the client assembles. A dashboard-wide range names ONE field, but its tiles sit on
+    different tables with different date columns; an unknown field name raises QueryError, so one
+    range would 400 every tile that does not happen to carry it. Here: use the named field if this
+    table has it and it is a date, else this table's own default date field, else skip the range
+    and say so. Skipping is the right failure — a tile that cannot be date-scoped should still
+    render its numbers, and the response reports which field was actually used so the UI never has
+    to guess whether the range applied.
+    """
+    dr = spec.get("date_range")
+    if not isinstance(dr, dict):
+        return None, {"applied": False}
+    lo = dr.get("from") or dr.get("start") or None
+    hi = dr.get("to") or dr.get("end") or None
+    lo = str(lo).strip() if isinstance(lo, (str, int, float)) else None
+    hi = str(hi).strip() if isinstance(hi, (str, int, float)) else None
+    if not lo and not hi:
+        return None, {"applied": False, "reason": "no_range"}
+
+    grain = dr.get("grain") if dr.get("grain") in GRAIN_LEN else "day"
+    want = str(dr.get("field") or "").strip()
+    field = None
+    if want:
+        f = schema.resolve(table, want, db)
+        if f and f.get("kind") == "date":
+            field = f["name"]
+    if not field:
+        field = schema.default_date_field(table, db)
+    if not field:
+        return None, {"applied": False, "reason": "no_date_field", "requested_field": want or None}
+
+    if lo and hi:
+        flt = {"field": field, "op": "between", "grain": grain, "value": [lo, hi]}
+    elif lo:
+        flt = {"field": field, "op": "gte", "grain": grain, "value": lo}
+    else:
+        flt = {"field": field, "op": "lte", "grain": grain, "value": hi}
+    meta = {"applied": True, "field": field, "grain": grain, "from": lo, "to": hi}
+    if want and want != field:
+        # the dashboard asked for a field this table does not have; say which one was used instead
+        meta["requested_field"] = want
+        meta["substituted"] = True
+    return flt, meta
 
 
 def _where(spec: dict, table: str, db: str | None) -> tuple[str, dict]:
@@ -195,6 +252,12 @@ def compile_spec(spec: dict, db: str | None = None) -> dict:
                         "label": m.get("label") or f"{agg.replace('_', ' ')} of {f['label']}",
                         "role": "measure", "kind": "number", "agg": agg})
 
+    # The date range is compiled as an ordinary leading filter, so `_where` numbers its bound
+    # params in the same sequence and `_count_distinct_pass` (which replays plan["where"]) stays
+    # consistent with the main query for free.
+    dr_filter, dr_meta = resolve_date_range(spec, table, db)
+    if dr_filter:
+        spec = {**spec, "filters": [dr_filter, *(spec.get("filters") or [])]}
     where, params = _where(spec, table, db)
 
     sql = f"SELECT {', '.join(select)} FROM `{table}`{where}"
@@ -227,7 +290,7 @@ def compile_spec(spec: dict, db: str | None = None) -> dict:
 
     return {"sql": sql, "params": params, "columns": columns, "table": table,
             "limit": limit, "distinct_measure": distinct_measure,
-            "group_keys": group_keys, "where": where}
+            "group_keys": group_keys, "where": where, "date_range": dr_meta}
 
 
 def _count_distinct_pass(db: str, plan: dict, spec: dict, rows: list[dict]) -> None:
@@ -316,6 +379,9 @@ def run(spec: dict, db: str | None = None) -> dict:
         "row_count": len(rows),
         "truncated": len(rows) >= plan["limit"],
         "approximate": bool(plan.get("approximate")),
+        # which date field the range actually landed on (or why it did not) — a dashboard-wide
+        # range can resolve differently per tile, and a silent no-op would read as real data
+        "date_range": plan.get("date_range") or {"applied": False},
         "sql": plan["sql"],
         "elapsed_ms": int((time.time() - t0) * 1000),
         "database": db,

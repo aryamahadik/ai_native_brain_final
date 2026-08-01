@@ -35,8 +35,27 @@ class ChartIn(BaseModel):
 
 class DashboardIn(BaseModel):
     title: str | None = None
-    layout: list = []
+    # None means LEAVE UNCHANGED, [] means genuinely empty. These defaulted to `[]`/`or []`, so a
+    # PATCH-style update that sent only a title erased every tile on the board — the reason the
+    # multi-dashboard save is a dedicated append endpoint rather than a client-side loop.
+    layout: list | None = None
     filters: list | None = None
+
+
+class SaveTargetsIn(BaseModel):
+    dashboard_ids: list[str] = []
+    new_dashboards: list[str] = []      # titles to create, then add the chart to
+    span: int = 6
+
+
+def _dash_summary(d: dict, chart_id: str | None = None) -> dict:
+    """A dashboard as the save picker needs it: identity, size, and whether it already holds this
+    chart. The full `layout` rides along so opening one stays a single round-trip."""
+    tiles = [t for t in (d.get("layout") or []) if isinstance(t, dict)]
+    out = {**d, "tile_count": len(tiles)}
+    if chart_id:
+        out["has_chart"] = any(t.get("chart_id") == chart_id for t in tiles)
+    return out
 
 
 def register(app) -> None:
@@ -127,10 +146,36 @@ def register(app) -> None:
             raise HTTPException(status_code=404, detail="not_found")
         return {"ok": store.delete_chart(cid)}
 
+    @router.post("/charts/{cid}/dashboards")
+    def bi_chart_to_dashboards(cid: str, req: SaveTargetsIn, ctx=Depends(require_user)):
+        """Put ONE chart on ONE OR MANY dashboards in a single call, creating new ones by title.
+
+        Append-only (see store.add_chart_to_dashboards): it never rewrites a tile the user already
+        placed, and it can never blank a board it was not asked to change.
+        """
+        if not store.get_chart(cid):
+            raise HTTPException(status_code=404, detail="not_found")
+        ids = [str(x) for x in (req.dashboard_ids or []) if x]
+        try:
+            for title in (req.new_dashboards or [])[:10]:
+                ids.append(store.save_dashboard(str(title or "").strip() or "Untitled dashboard",
+                                                [], [])["id"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        dashes = store.add_chart_to_dashboards(cid, ids, span=req.span)
+        return {"ok": True, "dashboards": [_dash_summary(d, cid) for d in dashes],
+                # an id that resolved to nothing is silently skipped by design (it belongs to
+                # another workspace, or was just deleted) — report the count so the UI can say so
+                "requested": len(ids), "added": len(dashes)}
+
     # ── dashboards ────────────────────────────────────────────────────────────────────────────
     @router.get("/dashboards")
-    def bi_dashboards(ctx=Depends(require_user)):
-        return {"ok": True, "dashboards": store.list_dashboards()}
+    def bi_dashboards(chart_id: str | None = Query(None), ctx=Depends(require_user)):
+        """The dashboard list. Pass `chart_id` to drive a save picker: each row then reports
+        whether that chart is ALREADY on it, so the checkboxes can be pre-ticked from the server's
+        truth rather than the browser re-deriving it from raw layouts."""
+        dashes = store.list_dashboards()
+        return {"ok": True, "dashboards": [_dash_summary(d, chart_id) for d in dashes]}
 
     @router.post("/dashboards")
     def bi_create_dashboard(req: DashboardIn, ctx=Depends(require_user)):
@@ -154,11 +199,17 @@ def register(app) -> None:
 
     @router.post("/dashboards/{did}")
     def bi_update_dashboard(did: str, req: DashboardIn, ctx=Depends(require_user)):
-        if not store.get_dashboard(did):
+        existing = store.get_dashboard(did)
+        if not existing:
             raise HTTPException(status_code=404, detail="not_found")
+        # An OMITTED field means "leave it alone". This used to coerce None to [], so renaming a
+        # dashboard wiped its tiles and its filters — and the dashboard-wide date range lives in
+        # `filters`, so it would have been erased by the next title edit.
+        layout = req.layout if req.layout is not None else existing["layout"]
+        filters = req.filters if req.filters is not None else existing["filters"]
         try:
             return {"ok": True, "dashboard": store.save_dashboard(
-                req.title or "", req.layout or [], req.filters or [], did=did)}
+                req.title or "", layout, filters, did=did)}
         except LookupError:
             raise HTTPException(status_code=404, detail="not_found")
         except ValueError as e:

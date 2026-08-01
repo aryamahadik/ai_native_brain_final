@@ -359,7 +359,7 @@ def _entailment(pairs):
         return None
 
 
-def _confidence_for(pass_rate, entailed, n_docs, checked=0):
+def _confidence_for(pass_rate, entailed, n_docs, checked=0, unchecked=False):
     """The honest confidence label + the reason string the UI shows.
 
     Capped at CONFIDENCE_CAP by construction — see contract note (4). The bands map onto
@@ -372,8 +372,31 @@ def _confidence_for(pass_rate, entailed, n_docs, checked=0):
     "no claim was verifiably entailed by a passage in your documents", which is a false statement
     about their files produced by a check that never ran. The §0au meta-tensor race makes that
     load failure a real, observed event, not a hypothetical.
+
+    ...AND `unchecked` IS A PARAMETER BECAUSE IT COULD NOT BE INFERRED — the "why does a new
+    initiative start at 45%?" bug. The caller computes
+    `pass_rate = round(entailed / checked, 2) if checked else None`, so `pass_rate is None` and
+    `checked == 0` are THE SAME PREDICATE. Testing `pass_rate is None` first therefore made the
+    `not checked` branch below permanently DEAD, and collapsed two genuinely different outcomes
+    into one:
+
+      · the verifier could not RUN (no model)                      → nothing is known
+      · the verifier ran and no cited quote could be located        → "nothing to verify", a finding
+
+    Both returned "low", and a label is not free: with no pass-rate `store._conf_pct_for` maps the
+    label through `_CONF_PCT`, and `_CONF_PCT["low"]` is the constant **45**. So a check that never
+    happened was published as a 45% arc meter — a precise-looking number standing in for a
+    measurement that does not exist, which is the exact fabrication this module is built to prevent.
+    (The flat 45 is also the TELL: given any REAL pass-rate, `_conf_pct_for` takes its band-mapping
+    branch instead and a "low" verdict lands somewhere in 34-52. Exactly 45 is only reachable with
+    no pass-rate at all.)
+
+    The LABEL deliberately stays "low" when the model was unavailable — it is genuinely held low
+    until the check runs, and the label's truthiness is what the UI's Assessed/Not-assessed filter
+    reads. It is the PERCENTAGE that must be absent, and that is enforced by the caller: the result
+    carries `confidence_measured`, and the build refuses to write a `confidence_pct` without it.
     """
-    if pass_rate is None:
+    if unchecked:
         return "low", ("The grounding model was unavailable, so these claims could not be checked "
                        "against the documents. Confidence is held low until they are — this is not "
                        "a finding about your files, it is a missing check.")
@@ -531,7 +554,12 @@ def build_result(documents, title, llm_fn=None, analysis=None):
         })
     entailed = sum(1 for c in evidence_chain if c["entailed"] is True)
     pass_rate = round(entailed / checked, 2) if checked else None
-    confidence, confidence_reason = _confidence_for(pass_rate, entailed, len(documents), checked)
+    # `scores is None` is the ONLY place the verifier's availability is still knowable — `checked`
+    # collapses "the model could not run" and "there was nothing to check" into the same 0. Pass it
+    # explicitly rather than letting `_confidence_for` re-derive it from `pass_rate`, which is what
+    # made the two indistinguishable and published an unmeasured 45%.
+    confidence, confidence_reason = _confidence_for(
+        pass_rate, entailed, len(documents), checked, unchecked=(scores is None))
 
     # ── the subgraph: real signals, NO invented edges ───────────────────────────────────────────
     # `derive_identify` consumes these inline (label/integration/stream) without a KG lookup, which
@@ -565,6 +593,12 @@ def build_result(documents, title, llm_fn=None, analysis=None):
         # grounding + confidence (REAL numbers, or an explicit None — never a default)
         "confidence": confidence,
         "confidence_reason": confidence_reason,
+        # DID A GROUNDING CHECK ACTUALLY RUN? The label alone cannot say: "low" is returned both for
+        # a measured weak pass-rate and for a verifier that never loaded. Consumers gate the
+        # PERCENTAGE on this — a label may be held low on no evidence, but a number may not be
+        # published without a measurement behind it. (`grounding.method` encodes the same fact; this
+        # is the named form the write path reads.)
+        "confidence_measured": scores is not None,
         "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
                       "method": "documents_nli" if scores is not None else "documents_unchecked"},
         # the evidence ledger

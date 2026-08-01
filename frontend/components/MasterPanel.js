@@ -5,7 +5,7 @@ import { WorkspaceLogo } from '@/lib/workspaceLogos';
 import { Avatar } from '@/lib/avatars';
 import { AtmosphorLogo, AtmosphorMark } from '@/components/AtmosphorLogo';
 import { Icon, useAtmos } from '@/components/atmos-ui';
-import StatusDot from '@/components/StatusDot';
+import StatusDot, { dotAnchor } from '@/components/StatusDot';
 import { useResizable, ResizeHandle } from '@/lib/useResizable';
 import { getRailFixed, onRailFixed, RAIL_STANDARD_WIDTH } from '@/lib/railPrefs';
 import { createPortal } from 'react-dom';
@@ -439,7 +439,16 @@ export default function MasterPanel({
         >
           <span
             ref={statusRef}
-            className="acct__av"
+            className="acct__av sd-host"
+            /* The badge straddles this tile's edge and the gap is masked out of the picture, so the
+               host declares the badge's diameter AND where the edge is. The tile is a rounded square
+               (`--r` = 8px) rather than a circle, so its 45° point is derived from the real radius —
+               8px on a 32px box is a very different corner from 8px on the collapsed 28px one, and
+               one fixed percentage would be wrong for whichever it was not tuned for. */
+            style={{
+              '--sd-dot': collapsed ? '9px' : '10px',
+              '--sd-anchor': dotAnchor(8 / (collapsed ? 28 : 32)),
+            }}
             role="button"
             tabIndex={0}
             title="Set your status"

@@ -2,7 +2,7 @@
 
 import { Avatar } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
-import StatusDot from '@/components/StatusDot';
+import StatusDot, { dotAnchor } from '@/components/StatusDot';
 
 // A drop-in for <Avatar> that represents a REAL workspace user: clicking it opens that user's
 // profile card (name · title · role · email · joined · bio · Send message), and it shows that user's
@@ -21,16 +21,26 @@ export default function UserAvatar({ user, size = 40, rounded = true, className,
   );
   if (!u.id) return inner;
   const open = (e) => { e.preventDefault(); e.stopPropagation(); openUserProfile(u); };
+  // The badge straddles the avatar's edge and the gap between the two is masked OUT of the picture,
+  // so the host has to tell the mask how wide the badge is (`--sd-dot`). See StatusDot.css.
+  // `sd-host` only when a badge is actually drawn — the mask punches a hole for the badge to sit in,
+  // so applying it with `showStatus={false}` would bite a notch out of the avatar for nothing.
+  const dot = dotSize ?? Math.max(8, Math.round(size * 0.32));
+  /* The avatar's real corner radius, so the badge lands on the edge it actually has. `lib/avatars`
+     draws `rounded` as a 26% SQUIRCLE, not a circle — the two call sites that want a true circle
+     pass `rounded={false}` with an explicit 50% override, and `rounded={false}` alone is a square. */
+  const radiusFrac = rounded ? 0.26
+    : (avatarStyle && String(avatarStyle.borderRadius) === '50%' ? 0.5 : 0);
   return (
     <span role="button" tabIndex={0}
-          className={className}
+          className={`${showStatus ? 'sd-host' : ''}${className ? ` ${className}` : ''}`.trim() || undefined}
           onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}
           aria-label={`View ${u.name || 'profile'}`} title={title || u.name || 'View profile'}
           // position:relative + inline-flex so the absolutely-positioned presence dot anchors to THIS
-          // avatar (not a distant positioned ancestor) and lands flush on its corner.
-          style={{ position: 'relative', display: 'inline-flex', flex: 'none', lineHeight: 0, verticalAlign: 'middle', cursor: 'pointer', ...style }}>
+          // avatar (not a distant positioned ancestor) and lands on its edge.
+          style={{ position: 'relative', display: 'inline-flex', flex: 'none', lineHeight: 0, verticalAlign: 'middle', cursor: 'pointer', '--sd-dot': `${dot}px`, '--sd-anchor': dotAnchor(radiusFrac), ...style }}>
       {inner}
-      {showStatus ? <StatusDot userId={u.id} size={dotSize ?? Math.max(8, Math.round(size * 0.32))} ring={dotRing} /> : null}
+      {showStatus ? <StatusDot userId={u.id} size={dot} ring={dotRing} /> : null}
     </span>
   );
 }

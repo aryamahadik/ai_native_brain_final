@@ -186,27 +186,96 @@ function Seg<T extends string | number>({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* ── THE FILE LIST IS FETCHED BEFORE THE CARD OPENS, NOT AFTER ────────────────────────────────────
+ *
+ * The gate asks two things — "include the files you already uploaded?" and "also pull in external web
+ * data?" — and they used to arrive separately. The card mounted immediately with the web question,
+ * `listThreadFiles` resolved a couple of seconds later, and the file list then appeared ABOVE it,
+ * shoving the web question down the screen. A question that moves while you are reading it is worse
+ * than a question that takes a moment to arrive: the user has already started answering the thing
+ * that just jumped.
+ *
+ * So the whole card is composed before any of it is shown. This hook does the fetch, and the tool
+ * part holds the dock closed until it settles — one mount, everything present, and the dock's
+ * slide-in plays over the finished card instead of over an empty box that fills in afterwards.
+ *
+ * It ALWAYS settles. A thread with no real id yet (the runtime's `__LOCALID_` handle) has nothing to
+ * look up; `listThreadFiles` swallows its own errors and returns []; and a request that simply never
+ * comes back is capped, because a hung fetch must degrade to "no file picker" and never to "the
+ * investigation can't be started". */
+const FILES_TIMEOUT_MS = 6000;
+
+function useThreadFiles(threadId: string, query: string) {
+  const [state, setState] = useState<{ files: ThreadFile[]; picked: Set<string>; ready: boolean }>(
+    { files: [], picked: new Set(), ready: false },
+  );
+
+  useEffect(() => {
+    // No real thread id → nothing to fetch, and nothing to wait for.
+    if (!threadId || threadId.startsWith("__LOCALID_")) {
+      setState({ files: [], picked: new Set(), ready: true });
+      return undefined;
+    }
+    let ok = true;
+    const settle = (files: ThreadFile[]) => {
+      if (!ok) return;
+      /* PRE-TICK THE FILES ON THIS VERY TURN. `route.ts::withoutAttachments` rewrites each attachment
+         envelope to `[attached: <name>]` before the query reaches us, so the query text names exactly
+         the files the user attached to the message that opened this gate. They plainly meant those
+         for this investigation — asking them to tick a box they just filled in is friction. Older
+         files in the thread stay unticked, which is the actual question being asked. */
+      const named = [...query.matchAll(/\[attached:\s*([^\]]+)\]/g)].map((m) => m[1]!.trim());
+      const picked = new Set<string>(
+        named.length
+          ? files
+              .filter((x) => named.some((n) => n && x.name.startsWith(n.replace(/\.{3}$/, ""))))
+              .map((x) => x.id)
+          : [],
+      );
+      setState({ files, picked, ready: true });
+    };
+
+    const cap = window.setTimeout(() => settle([]), FILES_TIMEOUT_MS);
+    listThreadFiles(threadId)
+      .then((f) => { window.clearTimeout(cap); settle(f); })
+      .catch(() => { window.clearTimeout(cap); settle([]); });
+
+    return () => { ok = false; window.clearTimeout(cap); };
+  }, [threadId, query]);
+
+  return state;
+}
+
+/** The thread this turn belongs to. `remoteId` is the persisted id the backend knows; the local
+ *  handle is the fallback (and is what the file lookup correctly declines to use). */
+function useThreadId(): string {
+  return useAuiState((s: any) => {
+    const it = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
+    return (it?.remoteId as string) || (it?.id as string) || "";
+  });
+}
+
 /* THE LIVE FORM — mounted once at the dock (keyed by tool-call id) so it keeps its own draft +
    async progress state while it runs. Owns all the orchestration; commits via `addResult`. */
 export function InvestigationGateForm({
   query,
   addResult,
+  files,
+  initialPicked,
 }: {
   query: string;
   addResult: (r: GateResult) => void;
+  /** Resolved BEFORE this form is mounted (see `useThreadFiles`) so the card paints complete on its
+   *  first frame instead of growing a file list two seconds in. */
+  files: ThreadFile[];
+  initialPicked: Set<string>;
 }) {
   const aui = useAui();
   /* WHICH CONVERSATION THIS SCRAPE BELONGS TO. Sent on every scrape call so the server can key the
      job (and the pending wizard) to this thread. Without it a scrape started here and one started
      in another conversation share the server's single notion of "the" scrape — which is exactly how
-     starting one abandoned the other and made this gate re-ask a question already answered.
-     `remoteId` is the persisted thread id the backend knows; the local id is the fallback. */
-  const threadId = useAuiState(
-    (s: any) => {
-      const it = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
-      return (it?.remoteId as string) || (it?.id as string) || "";
-    },
-  );
+     starting one abandoned the other and made this gate re-ask a question already answered. */
+  const threadId = useThreadId();
   const openScrape = usePanel((s) => s.openScrape);
 
   const [expanded, setExpanded] = useState(false); // YES chosen → show scrape config
@@ -225,43 +294,11 @@ export function InvestigationGateForm({
      the composer dock is a strict singleton (`dock-question-store`), so a second question opened
      for the same turn would silently EVICT this one and the user would answer neither.
 
-     Fetched once per mount. An empty list (or a failure) renders nothing at all — a thread with no
-     attachments must not grow an empty section, and this is an enhancement, never a blocker. */
-  const [files, setFiles] = useState<ThreadFile[]>([]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    // `threadId` falls back to the runtime's LOCAL handle for the scrape calls; that is never a
-    // real thread id, so there is nothing to look up and the request would be pure waste.
-    if (!threadId || threadId.startsWith("__LOCALID_")) return undefined;
-    let ok = true;
-    listThreadFiles(threadId)
-      .then((f) => {
-        if (!ok) return;
-        setFiles(f);
-        /* PRE-TICK THE FILES ON THIS VERY TURN. `route.ts::withoutAttachments` rewrites each
-           attachment envelope to `[attached: <name>]` before the query reaches us, so the query
-           text names exactly the files the user attached to the message that opened this gate.
-           They plainly meant those for this investigation — asking them to tick a box they just
-           filled in is friction. Older files in the thread stay unticked, which is the actual
-           question being asked. */
-        const named = [...query.matchAll(/\[attached:\s*([^\]]+)\]/g)].map((m) => m[1]!.trim());
-        if (!named.length) return;
-        const hit = new Set<string>(
-          f
-            .filter((x: ThreadFile) =>
-              named.some((n) => n && x.name.startsWith(n.replace(/\.{3}$/, ""))),
-            )
-            .map((x: ThreadFile) => x.id),
-        );
-        if (hit.size) setPicked(hit);
-      })
-      .catch(() => {
-        /* no picker; the gate still works */
-      });
-    return () => {
-      ok = false;
-    };
-  }, [threadId, query]);
+     The list arrives as a PROP, already resolved — the tool part fetches it and holds the dock shut
+     until it settles, so this card has never existed in a half-drawn state. Only the ticks are local
+     state, because those are the user's answer. An empty list renders nothing at all: a thread with
+     no attachments must not grow an empty section. */
+  const [picked, setPicked] = useState<Set<string>>(initialPicked);
   const toggleFile = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -801,14 +838,29 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   const commit = useCallback((r: GateResult) => addResultRef.current(r), []);
 
   const pending = !result && status?.type !== "incomplete";
+  /* COMPOSE THE CARD, THEN OPEN IT. The attachment list is fetched HERE rather than inside the form
+     so that the dock opens exactly once, with every question already on it. Opening first and
+     filling in afterwards is what made the file list shove the web question down the screen a couple
+     of seconds after the user had started reading it. `ready` is guaranteed to arrive (see
+     `useThreadFiles`), so this can delay the card but never withhold it. */
+  const threadId = useThreadId();
+  const { files, picked, ready } = useThreadFiles(pending ? threadId : "", query);
   useEffect(() => {
-    if (!pending) return;
+    if (!pending || !ready) return;
     openAsk({
       id: toolCallId,
-      render: () => <InvestigationGateForm key={toolCallId} query={query} addResult={commit} />,
+      render: () => (
+        <InvestigationGateForm
+          key={toolCallId}
+          query={query}
+          addResult={commit}
+          files={files}
+          initialPicked={picked}
+        />
+      ),
     });
     return () => closeAsk(toolCallId);
-  }, [pending, toolCallId, query, commit, openAsk, closeAsk]);
+  }, [pending, ready, files, picked, toolCallId, query, commit, openAsk, closeAsk]);
 
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
   if (result) {
@@ -878,12 +930,15 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
     return <div className="aui-scrape-card aui-scrape-card--muted">Investigation setup dismissed.</div>;
   }
 
-  // Still open — the form is at the dock. A one-line marker keeps the transcript honest.
+  // Still open — the form is at the dock. A one-line marker keeps the transcript honest, including
+  // during the brief moment before the card is composed: pointing at options that are not on screen
+  // yet would be the same "it says one thing and shows another" the staggered card had.
   return (
     <div className="aui-scrape-card aui-scrape-card--muted">
-      <SparklesIcon className="size-4 shrink-0" />
+      {ready ? <SparklesIcon className="size-4 shrink-0" /> : <LoaderIcon className="size-4 shrink-0 animate-spin" />}
       <span className="min-w-0 flex-1 truncate">
-        Investigate · <b>{query || "your question"}</b> — choose below.
+        Investigate · <b>{query || "your question"}</b>
+        {ready ? " — choose below." : " — getting your options ready…"}
       </span>
     </div>
   );

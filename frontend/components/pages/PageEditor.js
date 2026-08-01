@@ -1889,13 +1889,15 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const first = picked[0] || {};
     const label = String(first.text || first.title || first.label || first.type || 'block')
       .replace(/[*_`~]/g, '').trim().slice(0, 60) || 'block';
-    const meta = { title: label };
+    // `pageId` so a single exported block that only POINTS at something live (a spreadsheet, an
+    // html artifact, a subpage) can still carry the link back to the page it came from.
+    const meta = { title: label, pageId: pid };
     // awaited: the exporters PREFETCH any referenced workbook, so announcing success synchronously
     // would toast before the file exists (and before a failed fetch could fall back to the card)
     if (fmt === 'md') { await exportPageMarkdown(picked, meta); toast('Exported as Markdown', { type: 'success' }); }
     else if (fmt === 'html') { await exportPageHtml(picked, meta); toast('Exported as HTML', { type: 'success' }); }
     else await exportPagePdf(picked, meta);
-  }, [orderedSelection]);
+  }, [orderedSelection, pid]);
   const copyWholePage = useCallback(() => { copyBlocks(blocksStateRef.current.map((b) => b.id)); }, [copyBlocks]);
 
   // ── delete a set of blocks ──
@@ -2886,9 +2888,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
                     pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
                 <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
-                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
-                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
-                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
+                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon, cover, pageId: pid }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon, cover, pageId: pid }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon, cover, pageId: pid }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
               </Floating>
             ) : null}
           </div>

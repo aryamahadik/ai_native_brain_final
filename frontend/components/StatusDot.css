@@ -1,18 +1,73 @@
 /* Discord-accurate presence badge — an inline <svg> (components/StatusDot.js) whose shape IS the
    status: solid = online · crescent moon = idle/away · minus bar = dnd/in-call · hollow ring =
    offline/invisible. The moon bite / bar / hole are punched with a mask and filled with the surface
-   colour (--dot-ring), so the glyph reads crisply at any size. Default = overlaid on an avatar's
+   colour (--dot-ring), so the glyph reads crisply at any size. Default = straddling the avatar's
    bottom-right edge; `.sd--inline` sits it inline in a menu/list. */
+
+/* WHERE THE DOT SITS, AND WHY IT IS ANCHORED BY ITS CENTRE.
+   It used to be pinned `bottom: 6%; right: 6%`, which put the whole badge INSIDE the picture — it
+   read as a sticker printed on the avatar rather than a badge attached to it. It now straddles the
+   avatar's own edge: the dot's CENTRE is placed on the boundary at the bottom-right 45° point, so
+   roughly half of it sits on the picture and half hangs off it.
+
+   Anchoring by the centre (rather than by an inset) is what makes this hold everywhere: the 45°
+   point is a property of the AVATAR's shape alone, so the same rule is correct whether the dot is
+   8px or 22px, and whether the avatar is 16px or 88px. An inset would have to be re-derived for
+   every size pairing, and there are many.
+
+     --sd-anchor  where the avatar's edge is, along both axes:
+                    circle             → 50% + 50%/√2      = 85.4%
+                    squircle (r ≈ 28%) → 72% + 28%/√2      = 91.8%   (live chat, see livechat.css)
+                  A host with a different corner radius sets its own; the default is the circle. */
 .sd {
   display: block;
-  position: absolute; bottom: 6%; right: 6%;
+  position: absolute;
+  left: var(--sd-anchor, 85.4%);
+  top: var(--sd-anchor, 85.4%);
+  transform: translate(-50%, -50%);
   z-index: 2; pointer-events: none;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--dot-ring, var(--bg));
 }
-/* inline (status menu / lists): no corner pin, a slightly thinner surface ring */
+
+/* THE CUT BETWEEN THE DOT AND THE PICTURE — punched OUT OF THE AVATAR, not painted around the dot.
+   The badge used to carry `box-shadow: 0 0 0 2px var(--dot-ring)`: a ring filled with the colour of
+   whatever was meant to be behind it. That works only while the dot is entirely ON the avatar, where
+   the ring is just a gap in the picture. The moment the dot hangs over the edge, half of that ring
+   lies on the page instead — and "the page" is a message row, a sidebar, a card, a hovered row, a
+   popover, in either theme. Any single colour is a guess, and it is wrong somewhere.
+
+   A hole is not a guess. Masking the avatar removes the pixels under the badge, so the real
+   background shows through — whatever it happens to be, on every surface, in both themes, with no
+   colour named anywhere and nothing to keep in sync.
+
+   The host element carries `.sd-host` and sets `--sd-dot` to the badge's diameter; the mask applies
+   to the host's avatar child (every child that is not the badge itself). A host that never opts in
+   still gets a correctly-placed badge — just without the cut — so this can only ever degrade to the
+   plainer look, never to a broken one. The ±0.5px feather antialiases the cut edge. */
+.sd-host > :not(.sd) {
+  -webkit-mask-image: radial-gradient(
+    circle at var(--sd-anchor, 85.4%) var(--sd-anchor, 85.4%),
+    #0000 calc(var(--sd-dot, 12px) / 2 + var(--sd-gap, 2px) - 0.5px),
+    #000 calc(var(--sd-dot, 12px) / 2 + var(--sd-gap, 2px) + 0.5px)
+  );
+  mask-image: radial-gradient(
+    circle at var(--sd-anchor, 85.4%) var(--sd-anchor, 85.4%),
+    #0000 calc(var(--sd-dot, 12px) / 2 + var(--sd-gap, 2px) - 0.5px),
+    #000 calc(var(--sd-dot, 12px) / 2 + var(--sd-gap, 2px) + 0.5px)
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Some hosts wrap the avatar in a clipping box (an `overflow: hidden` bubble). The badge is always a
+   SIBLING of that box rather than a child, so it is never clipped by it — but the host itself must
+   not clip either, now that the badge deliberately extends past the avatar's bounds. */
+.sd-host { overflow: visible; }
+
+/* inline (status menu / lists): no corner pin, no cut — it is not sitting on anything. A slightly
+   thinner surface ring keeps it legible against a menu row. */
 .sd--inline {
-  position: static; bottom: auto; right: auto;
+  position: static; left: auto; top: auto; transform: none;
   flex: 0 0 auto;
   box-shadow: 0 0 0 1.5px var(--dot-ring, var(--over));
 }

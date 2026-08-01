@@ -2131,6 +2131,105 @@ def meeting_join_ep(eid: str):
             "ends_at": ev.get("ends_at") or ""}     # scheduled end → the in-room "time's up" overtime nudge
 
 
+class MeetingInviteIn(BaseModel):
+    user_ids: list = []      # workspace member ids to add to the running meeting
+    keep: list = []          # identities currently IN the room — see the open-meeting note below
+
+
+@app.post("/api/meetings/{eid}/invite")
+def meeting_invite_ep(eid: str, req: MeetingInviteIn):
+    """Add workspace members to a meeting that is already running, and tell them NOW.
+
+    The room is LiveKit's; the guest list is the calendar event's — and `meeting_join_ep` above
+    derives the right to join from that list. So "add people" is a guest-list write plus two
+    notifications: a durable inbox row (what the person sees if they are away) and a realtime push
+    (what makes it arrive while they are looking at something else).
+
+    ⚠️ THE OPEN-MEETING TRAP, which is why `keep` exists. `meeting_join_ep` treats an event with NO
+    member guests as open to the whole workspace (`member_guests and uid not in audience` → the
+    guard only bites once there IS a guest list). A quick meeting starts exactly like that, so the
+    moment it gains its FIRST guest it stops being open — and everyone already sitting in the room
+    would be locked out on their next join. So when the event has no member guests yet, the people
+    currently in the call are added alongside the invitees. Every id is validated against the real
+    member list, so a client cannot inject one.
+    """
+    _ratelimit_heavy("meeting_invite",
+                     limit=int(os.environ.get("RL_MEETING_INVITE_LIMIT", "60")), window=60)
+    uid = _my_id()
+    if not uid:
+        return {"ok": False, "error": "Not signed in."}
+    ev = meetings.store.get_event_raw(eid)
+    if not ev:
+        return {"ok": False, "error": "Meeting not found."}
+    if ev.get("meeting_state") == "ended":
+        return {"ok": False, "error": "This meeting has ended."}
+
+    # Resolve every id against the REAL workspace roster — never trust a client-sent name/email, and
+    # never let an arbitrary id become a guest (that would be an access grant).
+    wid = _auth_ctx.active_workspace_id()
+    roster = {}
+    try:
+        from auth import store as _astore
+        for r in (_astore.list_members_with_users(wid) or []):
+            u = (r or {}).get("user") or {}
+            mid = str(u.get("id") or "")
+            if mid:
+                roster[mid] = {"user_id": mid, "role": "guest",
+                               "name": u.get("name") or (u.get("email") or "").split("@")[0] or "Member",
+                               "email": u.get("email") or "", "avatar": u.get("avatar") or ""}
+    except Exception as e:                                        # noqa: BLE001
+        print("meeting invite roster failed:", e)
+    if not roster:
+        return {"ok": False, "error": "Couldn’t read the workspace members."}
+
+    want = [str(x)[:80] for x in (req.user_ids or [])][:100]
+    picked = [roster[x] for x in want if x in roster]
+    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
+    if not member_guests:
+        # …the event is still open to the workspace; keep whoever is already in the room.
+        for x in [str(y)[:80] for y in (req.keep or [])][:100]:
+            if x in roster and all(p["user_id"] != x for p in picked):
+                picked.append(roster[x])
+    if not picked:
+        return {"ok": False, "error": "Nobody to add."}
+
+    res, added = calevents.add_guests(eid, picked)
+    if res is None:
+        return {"ok": False, "error": "Only the organizer can add people to this meeting."}
+
+    me = _me()
+    me_name = (me.get("name") or me.get("email") or "Someone")[:80]
+    title = ev.get("title") or "Meeting"
+    for g_uid in added:
+        if g_uid == uid:
+            continue
+        # `meeting_live` because the inbox ALREADY renders that kind as "Live now" with a Join
+        # button (InboxPage MEETING_KINDS) — a new kind would need inbox work to say the same thing.
+        # The 10-minute bucket in the dedup key lets a genuine re-invite through while a double-click
+        # cannot double-post.
+        try:
+            meetings.store.notify(
+                g_uid, "meeting_live", meeting_id=eid,
+                title=f"{me_name} added you to “{title}”",
+                body="The meeting is running now. Tap to join.",
+                dedup_key=f"mtginv:{eid}:{g_uid}:{int(time.time()) // 600}",
+                actor={"id": uid, "name": me_name})
+        except Exception as e:                                    # noqa: BLE001
+            print("meeting invite notify failed:", e)
+
+    # …and push it live, so it lands while they are on another screen. Best-effort by design:
+    # `realtime.publish` is a no-op until a WebSocket has connected in this process, and the inbox
+    # row above is the durable path — a missed push must never mean a missed invitation.
+    try:
+        from livechat import realtime as _lc_rt
+        _lc_rt.publish(wid, added, {"type": "meeting_invite", "meeting_id": eid,
+                                    "title": title, "by": {"id": uid, "name": me_name}})
+    except Exception as e:                                        # noqa: BLE001
+        print("meeting invite realtime publish failed:", e)
+
+    return {"ok": True, "added": added, "guests": (res or {}).get("guests") or []}
+
+
 def _browser_captions_enabled():
     """May a participant's BROWSER post its own speech into the transcript buffer?
 
@@ -5768,7 +5867,18 @@ def _spawn_initiative_docs_build(iid, title, files, result=None):
                     # The row was created BEFORE the documents were read, so its confidence could
                     # only be "unknown" until now. These land the real, measured values.
                     "confidence": _d.get("confidence"),
-                    "confidence_pct": _d.get("confidence_pct"),
+                    # ...AND ONLY WHEN THERE WAS A MEASUREMENT. When the grounding verifier could not
+                    # run, `_confidence_for` still holds the LABEL at "low" (honest — it stays low
+                    # until the check happens), but with no pass-rate `store._conf_pct_for` falls back
+                    # to the band constant `_CONF_PCT["low"]` = 45. That published an unmeasured 45%
+                    # arc meter on every document initiative created on a box where the NLI model was
+                    # unavailable — a precise-looking number for a check that never ran.
+                    # The KEY IS OMITTED rather than set to None on purpose: `store.finish_build`
+                    # writes `confidence_pct` only when the key is PRESENT, and `create_pending`
+                    # already inserted the column as NULL, so omission leaves it genuinely null with
+                    # no round-trip — and `tc.c` correctly stays null with it.
+                    **({"confidence_pct": _d.get("confidence_pct")}
+                       if result.get("confidence_measured") else {}),
                     "snapshot": _d.get("snapshot"),
                 }
                 # Build the Validate + Decide CARDS now so opening either tab is a pure read — the
@@ -9072,10 +9182,21 @@ def _apply_effective_confidence(it, cards=None):
         # UNCONDITIONALLY for the LIST to render. One surface materialized, the other didn't: the
         # exact asymmetry behind "the row doesn't match the page". With a single base they are now
         # the same number whether or not anything was added to it.
-        it["confidence_base_pct"] = base
         it["confidence_solution_boost"] = boost
         it["confidence_post_evidence_adjustment"] = post_adjustment
-        it["confidence_pct"] = eff
+        # ...BUT ONLY WHEN THERE IS SOMETHING TO LAYER IT ONTO. `_initiative_base_conf` cannot
+        # distinguish "measured as zero" from "never measured" — it returns 0 for both — so writing
+        # unconditionally turned a blank manual initiative's NULL confidence into a hard `0`, and
+        # `0 != null` is exactly what makes the detail page take the ArcMeter's non-empty branch.
+        # The result: the list row said "—" and the page said "0%" for the same initiative, and
+        # `ArcMeter`'s `empty` state — which exists precisely to avoid a fabricated 0% — was
+        # unreachable on the detail page.
+        # An initiative with ANY measured confidence (a stored pct, a Validate overall, or a real
+        # boost) takes the identical path it always did, so §0bb ⑥'s list/detail agreement holds:
+        # when there is nothing measured, BOTH surfaces now show "not yet assessed".
+        if base or boost or _si(it.get("confidence_pct")):
+            it["confidence_base_pct"] = base
+            it["confidence_pct"] = eff
         if boost != 0:
             v = it.get("validate") if isinstance(it.get("validate"), dict) else None
             if isinstance(v, dict) and isinstance(v.get("confidence"), dict):
@@ -13245,6 +13366,47 @@ def page_html_artifact_ep(aid: str):
         return {"ok": True, "artifact": a} if a else {"ok": False, "error": "not found"}
     except Exception as e:                                    # noqa: BLE001
         print("html artifact read failed:", e)
+        return _err(e)
+
+
+@app.get("/api/pages/html-artifact/{aid}/download")
+def page_html_artifact_download_ep(aid: str):
+    """The artifact as a DOWNLOADABLE .html file — the way back into an interactive page from a
+    snapshot that cannot contain one.
+
+    WHY THIS EXISTS. A page exported to PDF cannot carry a running document, so the export puts a
+    link to this endpoint next to the block instead. It has to be an `https://` link: Acrobat blocks
+    the `data:` URL scheme in PDF link annotations outright, and Chrome refuses to navigate the top
+    frame to a `data:` URL — so the download-a-data-URI trick that works inside the .html export is
+    a dead end on paper. (The .html export still uses `data:`, because a `download` href is exempt
+    from that block and is the only thing that works offline from `file://`.)
+
+    SECURITY — THIS MUST NEVER RENDER. The body is user-authored HTML with arbitrary script in it,
+    and the whole §0bq boundary is that it only ever runs inside a `sandbox="allow-scripts"` frame
+    with an opaque origin. Serving it as `text/html` from OUR origin would hand that script the
+    session cookie and the app's localStorage — a stored-XSS hole opened by an export feature. So it
+    is served as an opaque octet-stream, `Content-Disposition: attachment`, with `nosniff` so no
+    browser can second-guess the type. The user gets a file; opening it puts it on a `file://`
+    origin, which is exactly where it belongs.
+    """
+    from fastapi.responses import Response          # imported locally, as the other binary routes do
+    try:
+        from pages import html_artifacts as _hart
+        a = _hart.get(aid)
+        if not a or not a.get("html"):
+            return Response(status_code=404, content=b"not found", media_type="text/plain")
+        safe = re.sub(r'[^A-Za-z0-9 ._-]+', "", str(a.get("title") or "page")).strip() or "page"
+        return Response(
+            content=str(a["html"]).encode("utf-8"),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe[:80]}.html"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
+    except Exception as e:                                    # noqa: BLE001
+        print("html artifact download failed:", e)
         return _err(e)
 
 

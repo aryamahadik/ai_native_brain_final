@@ -72,7 +72,11 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
         {/* ── hero: avatar + name + title + status + badges + bio (all centered) ── */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '30px 20px 20px' }}>
           {/* lineHeight:0 removes the baseline gap so the presence dot lands flush on the avatar's edge */}
-          <span style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14 }}>
+          {/* `sd-host` + `--sd-dot`: the badge straddles the avatar's edge and the gap between them is
+              masked out of the picture rather than ringed in a guessed colour (StatusDot.css).
+              A circular avatar, so the default 85.4% anchor is the right one. A wider cut suits this
+              88px hero — 2px would read as a hairline at this scale. */}
+          <span className="sd-host" style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14, '--sd-dot': '22px', '--sd-gap': '3px' }}>
             <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={88} rounded={false} style={{ borderRadius: '50%' }} />
             <StatusDot status={liveStatus} size={22} ring="var(--over)" />
           </span>

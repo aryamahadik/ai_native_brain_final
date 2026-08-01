@@ -267,6 +267,30 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       const v = viewRef.current;
       if (v && v.kind === 'room' && v.id === m.id) setView(null);
     }));
+    /* SOMEBODY ADDED ME TO A MEETING THAT IS RUNNING RIGHT NOW.
+       This rides the live-chat socket rather than getting one of its own because this page is kept
+       ALIVE app-wide (AppShell renders it hidden when another section is active), so its connection
+       is the only always-on realtime channel in the product — a meeting invite has to arrive while
+       the user is looking at the Calendar, an initiative, or nothing at all.
+       It goes through the SAME `notify` the chat uses, so it inherits the whole policy: the sound,
+       the desktop notification, the presence gate (Do Not Disturb suppresses it, Away allows it —
+       an invite is treated as a DM, because it is addressed to you personally), and the per-type
+       settings. Clicking it opens the pre-join popup for that meeting, exactly like the calendar
+       tile and the inbox row do.
+       This is the FAST path only. The durable record is the inbox row the server writes, which is
+       what the user sees if they were offline — so a dropped socket costs immediacy, never the
+       invitation. */
+    offs.push(s.on('meeting_invite', (m) => {
+      if (!m || !m.meeting_id) return;
+      const who = (m.by && m.by.name) || 'Someone';
+      notify({
+        kind: 'dm',
+        title: `${who} added you to a meeting`,
+        body: `${m.title || 'Meeting'} — it's running now. Tap to join.`,
+        tag: `mtg:${m.meeting_id}`,
+        onClick: () => window.dispatchEvent(new CustomEvent('atmos-join-meeting', { detail: { eid: m.meeting_id } })),
+      });
+    }));
     offs.push(s.on('reconnect', () => { refreshUnread(); refreshPreviews(); s.presence(coarsePresence(getPresence())); const v = viewRef.current; if (v) reloadView(v); }));
     offs.push(s.on('open', () => s.presence(coarsePresence(getPresence()))));
     s.connect();

@@ -21,6 +21,22 @@ const PRODUCT_BLURBS: Record<string, string> = {
 
 type NavTheme = 'light' | 'dark';
 
+/**
+ * Routes whose content begins on a WHITE surface, so the navbar needs dark ink
+ * from the first pixel rather than the white ink every dark product hero wants.
+ * Without this a page like /docs renders a white wordmark on white.
+ *
+ * '/research' is kept here deliberately even though those routes are currently
+ * commented out of the registry: it costs nothing while they are off, and
+ * re-enabling them without it would silently reintroduce the invisible-wordmark
+ * bug this list exists to prevent.
+ */
+const LIGHT_TOP_ROUTES = ['/docs', '/research'];
+
+function startsAtLightSurface(pathname: string): boolean {
+  return LIGHT_TOP_ROUTES.some((r) => pathname.startsWith(r));
+}
+
 function darkHeroIsVisible(): boolean {
   const hero = Array.from(document.querySelectorAll('section')).find((section) =>
     Array.from(section.classList).some(
@@ -254,7 +270,7 @@ export function SiteNav() {
     let frame = 0;
     let latestRequest = 0;
     let settleTimer = 0;
-    const heroTheme: NavTheme = location.pathname.startsWith('/docs') ? 'light' : 'dark';
+    const heroTheme: NavTheme = startsAtLightSurface(location.pathname) ? 'light' : 'dark';
     const updateTheme = () => {
       // Keep the glass transition hysteretic so mobile momentum scrolling
       // cannot bounce the navbar between transparent and frosted states.
@@ -264,7 +280,7 @@ export function SiteNav() {
         scrolledRef.current = showGlass;
         setScrolled(showGlass);
       }
-      const heroVisible = location.pathname.startsWith('/docs') || darkHeroIsVisible();
+      const heroVisible = startsAtLightSurface(location.pathname) || darkHeroIsVisible();
       cancelAnimationFrame(frame);
 
       // Product heroes are intentionally authored as dark, full-bleed

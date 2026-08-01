@@ -11,22 +11,39 @@
    Everything is scoped under .bi-root / bi- prefixed. Dark + light via tokens only, no raw hex
    except the three field-type hues, which need a fixed identity in both themes. */
 
-.bi-root { display: flex; flex-direction: column; min-height: 0; }
-
-/* ── EXPLORE: data | stage | build ───────────────────────────────────────────────────────────── */
-.bi-explore {
-  display: grid; grid-template-columns: 252px minmax(0, 1fr) 292px;
-  gap: 14px; min-height: 0; flex: 1 1 auto; align-items: start;
+.bi-root {
+  display: flex; flex-direction: column; min-height: 0;
+  /* ONE height for every sticky column. Measured against --shell-h (the height available INSIDE the
+     app's page card) rather than raw 100vh: the app root carries `zoom`, so an unscaled 100vh only
+     covers 1/zoom of the real viewport and the panels grew taller than the card holding them. */
+  --bi-panel-h: calc(var(--shell-h) - var(--topbar-h) - 150px);
 }
-@media (max-width: 1360px) { .bi-explore { grid-template-columns: 228px minmax(0,1fr) 264px; } }
-@media (max-width: 1100px) { .bi-explore { grid-template-columns: 1fr; } }
+
+/* The BI stage is the widest thing in the product, so this section trades the shared page-card's
+   generous inset for canvas. Route-scoped: `.view__pad:has(> .phead)` is shared by ~12 sections and
+   only BI wants this. Worth ~40px of width and 12px of height. */
+.app[data-route="bi"] .view__pad:has(> .phead) { margin: 0 10px 10px; padding: 14px 12px 14px; }
+
+/* ── EXPLORE: type rail | stage | build ──────────────────────────────────────────────────────
+   Chart type on the LEFT as a narrow icon+label rail; everything you build WITH on the RIGHT.
+   Side chrome is 168 + 300 + 2x12 = 492px, down from 252 + 292 + 2x14 = 572. With the page-card
+   override above (84px of inset -> 44px) the canvas gains ~120px at desktop widths, and ~208px once
+   the rail collapses to icons at <=1180px (56 + 272 + 24 = 352). */
+.bi-explore {
+  display: grid;
+  grid-template-columns: var(--bi-rail-w, 168px) minmax(0, 1fr) var(--bi-cfg-w, 300px);
+  gap: 12px; min-height: 0; flex: 1 1 auto; align-items: start;
+}
+@media (max-width: 1440px) { .bi-explore { --bi-rail-w: 152px; --bi-cfg-w: 284px; } }
+@media (max-width: 1180px) { .bi-explore { --bi-rail-w: 56px; --bi-cfg-w: 272px; } }
+@media (max-width: 1000px) { .bi-explore { grid-template-columns: 1fr; } }
 
 /* a panel is a real card, matching .dkpi's weight */
 .bi-panel {
   border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--over);
   box-shadow: var(--shadow-sm);
   display: flex; flex-direction: column; min-height: 0;
-  max-height: calc(100vh - 196px); position: sticky; top: 0; overflow: hidden;
+  max-height: var(--bi-panel-h); position: sticky; top: 0; overflow: hidden;
 }
 .bi-panel__hd {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
@@ -49,17 +66,23 @@
 }
 .bi-panel__none { padding: var(--s4) 6px; font-size: var(--t-xs); color: var(--text-3); }
 
-/* controls */
-.bi-select {
-  width: 100%; font: inherit; font-size: var(--t-xs); color: var(--text);
-  background: var(--over); border: 1px solid var(--border); border-radius: var(--r-sm);
-  padding: 7px 9px; cursor: pointer; transition: border-color var(--d2, .16s);
+/* controls — every dropdown is the app's Select primitive (`.dd`). A native select element is banned
+   app-wide and BI was the last section still using one. These rules only size it in the BI panels. */
+.bi-dd { width: 100%; }
+.bi-data > .bi-dd { margin-bottom: 6px; }
+.bi-opts .bi-dd { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.bi-dd--inline { width: auto; max-width: 190px; }
+
+/* the tool -> field -> search stack, inside the Build panel (not a card of its own) */
+.bi-data { display: flex; flex-direction: column; }
+.bi-data__list {
+  max-height: 260px; overflow-y: auto; margin: 0 -4px;
+  /* bounded on purpose: the field list can be ~380 rows, and an unbounded one pushes the wells,
+     format and saved charts off the bottom of the panel */
 }
-.bi-select:hover { border-color: var(--frame); }
-.bi-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
-.bi-select--table { margin: 0 10px 8px; width: calc(100% - 20px); font-weight: 500; }
+
 .bi-search {
-  display: flex; align-items: center; gap: 7px; margin: 0 10px 6px;
+  display: flex; align-items: center; gap: 7px; margin: 0 0 6px;
   border: 1px solid var(--border); border-radius: var(--r-sm);
   padding: 6px 9px; color: var(--text-3); background: var(--fill);
   transition: border-color var(--d2, .16s), background var(--d2, .16s);
@@ -127,11 +150,14 @@
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
   border-radius: var(--r-xl); background: var(--over);
   box-shadow: var(--shadow-sm);
-  display: flex; flex-direction: column; min-width: 0; min-height: 540px; overflow: hidden;
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  /* grow into the shell rather than standing at a fixed 540, but never taller than the space the
+     panels beside it get, or the page starts scrolling for no reason */
+  min-height: min(540px, var(--bi-panel-h));
 }
 .bi-stage__bar {
-  display: flex; align-items: center; gap: var(--s3); padding: 11px var(--s4);
-  border-bottom: 1px solid var(--hairline);
+  display: flex; align-items: center; gap: var(--s2); padding: 11px var(--s4);
+  border-bottom: 1px solid var(--hairline); flex-wrap: wrap;
 }
 .bi-title {
   flex: 0 1 380px; min-width: 0; border: 1px solid transparent; background: none;
@@ -201,8 +227,15 @@
 }
 .bi-well__kind {
   font-family: var(--mono); font-size: 9px; opacity: .75;
-  text-transform: none; letter-spacing: 0;
+  text-transform: none; letter-spacing: 0; margin-left: auto;
 }
+/* the tool -> field pair, per well: opens a searchable menu of the CHOSEN TOOL's own fields */
+.bi-well__add {
+  flex: none; border: 0; background: none; color: var(--text-3); cursor: pointer;
+  padding: 2px; margin: -2px -2px -2px 4px; border-radius: var(--r-xs); display: flex;
+  transition: color var(--d1, .12s), background var(--d1, .12s);
+}
+.bi-well__add:hover { color: var(--accent); background: var(--fill-2); }
 .bi-well__ph { font-size: var(--t-2xs); color: var(--text-3); padding: 3px 1px; line-height: 1.5; }
 
 .bi-chip {
@@ -238,47 +271,59 @@
 .bi-chip__menu button:hover { background: var(--fill); color: var(--text); }
 .bi-chip__menu button.on { color: var(--accent); font-weight: 500; background: var(--fill); }
 
-/* ── chart type picker ── */
-.bi-types { display: flex; flex-direction: column; gap: var(--s3); }
-.bi-types__lbl {
-  font-size: var(--t-2xs); letter-spacing: .07em; text-transform: uppercase;
-  color: var(--text-3); font-weight: 500; margin-bottom: 6px;
+/* ── chart type RAIL (left) ──
+   One row per type: the ChartGlyph mark plus its name. The mark carries recognition, the label
+   carries certainty — an icon-only gallery was tried and failed, because the shared icon set has
+   nine chart-ish glyphs for these twenty-one types (see ChartGlyph.js). */
+.bi-typerail {
+  display: flex; flex-direction: column; gap: var(--s3);
+  border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--over);
+  box-shadow: var(--shadow-sm); padding: 10px 8px 12px;
+  max-height: var(--bi-panel-h); overflow-y: auto; position: sticky; top: 0;
 }
-/* three across: the mark carries recognition, the micro-label carries certainty */
-.bi-types__row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-.bi-type {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  border: 1px solid var(--border); border-radius: var(--r-sm);
-  background: var(--over); color: var(--text-2); cursor: pointer; padding: 8px 4px 7px;
+.bi-typerail__lbl {
+  font-size: var(--t-2xs); letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 500; padding: 0 6px 5px;
+}
+.bi-trow {
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: none;
+  color: var(--text-2); cursor: pointer; padding: 6px 7px; text-align: left;
+  font: inherit; font-size: var(--t-2xs);
   transition: border-color var(--d1, .12s), color var(--d1, .12s), background var(--d1, .12s);
 }
-.bi-type__nm {
-  max-width: 100%; font-size: 10px; line-height: 1.15; letter-spacing: -.005em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.bi-type:hover { border-color: var(--frame); color: var(--text); background: var(--fill); }
-.bi-type--on {
+.bi-trow svg { flex: none; }
+.bi-trow__nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi-trow:hover { background: var(--fill); color: var(--text); }
+.bi-trow--on {
   border-color: var(--accent); color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--over));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.bi-type--sug:not(.bi-type--on) { border-color: color-mix(in srgb, var(--accent) 42%, var(--border)); }
-.bi-type--off { opacity: .3; cursor: not-allowed; }
-.bi-type--off:hover { border-color: var(--border); color: var(--text-2); background: var(--over); }
-/* names the active type, since the tiles no longer carry labels */
-.bi-types__hint {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
-  padding-top: var(--s1); font-size: var(--t-xs); color: var(--text-2); font-weight: 500;
+.bi-trow--sug:not(.bi-trow--on) { border-color: color-mix(in srgb, var(--accent) 42%, var(--border)); }
+.bi-trow--off { opacity: .3; cursor: not-allowed; }
+.bi-trow--off:hover { background: none; color: var(--text-2); }
+/* narrow viewports: icons only, the name becomes the tooltip (already on every button) */
+@media (max-width: 1180px) {
+  .bi-typerail__lbl { display: none; }
+  .bi-trow__nm { display: none; }
+  .bi-trow { justify-content: center; padding: 7px 4px; }
 }
-.bi-types__sug {
-  border: 0; background: none; padding: 0; font: inherit; font-size: var(--t-2xs);
-  color: var(--accent); cursor: pointer; white-space: nowrap;
+/* single-column layout: the rail becomes a horizontal strip of marks above the stage. `display:
+   contents` on the group is what lets the buttons wrap as ONE run rather than as N nested rows. */
+@media (max-width: 1000px) {
+  .bi-typerail { flex-direction: row; flex-wrap: wrap; gap: 4px; position: static; max-height: none; }
+  .bi-typerail__grp { display: contents; }
+  .bi-trow { width: auto; }
 }
-.bi-types__sug:hover { text-decoration: underline; }
 
-/* ── format options ── */
+/* ── sort / limit / format options ── */
 .bi-opts { display: flex; flex-direction: column; gap: var(--s3); }
-.bi-opts label {
+.bi-opts__row { display: flex; align-items: center; gap: 6px; }
+.bi-opts__row > .bi-dd { min-width: 0; }
+/* A caption + control pair is a <div>, NOT a <label>: the control is now the app's Select, which is a
+   <button>, and a <label> wrapping a button forwards its own activation to that button — one click,
+   two opens. The checkbox below is still a real <label>, which is the correct use. */
+.bi-opts label, .bi-opts__f {
   display: flex; flex-direction: column; gap: 5px;
   font-size: var(--t-2xs); letter-spacing: .05em; text-transform: uppercase;
   color: var(--text-3); font-weight: 500;
@@ -328,18 +373,106 @@
   box-shadow: var(--shadow-sm);
 }
 .bi-fchip--xf { border-color: var(--accent); }
+/* the tool scope reads as a STATE, not a removable filter — no X, and a quieter fill */
+.bi-fchip--scope { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--fill); }
+/* a filter with no value yet is deliberately NOT in the query; a dashed edge says "unfinished"
+   rather than letting it look active while changing nothing */
+.bi-fchip--pending { border-style: dashed; border-color: var(--frame); }
+.bi-fchip--pending .bi-fchip__v { color: var(--text-3); font-style: italic; }
 .bi-fchip__m {
-  border: 0; background: none; font: inherit; font-size: var(--t-2xs); color: var(--text);
-  padding: 4px 8px; cursor: pointer; display: flex; gap: 6px; align-items: center;
+  font: inherit; font-size: var(--t-2xs); color: var(--text);
+  padding: 0 2px 0 8px; display: flex; gap: 5px; align-items: center;
 }
 .bi-fchip__m b { color: var(--text-3); font-weight: 400; }
+.bi-fchip__f { padding: 4px 0; }
+.bi-fchip__op, .bi-fchip__v {
+  border: 0; background: none; font: inherit; font-size: var(--t-2xs);
+  cursor: pointer; padding: 4px 5px; border-radius: var(--r-xs);
+}
+.bi-fchip__op { color: var(--text-3); }
+.bi-fchip__v { color: var(--text); font-weight: 500; }
+.bi-fchip__op:hover, .bi-fchip__v:hover { background: var(--fill); color: var(--accent); }
 .bi-fchip__x { border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 4px 6px; display: flex; }
 .bi-fchip__x:hover { color: var(--accent); background: var(--fill); }
+/* always present, even with zero filters — there was previously no way to author one at all */
+.bi-filters__add {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px dashed var(--frame); background: none; font: inherit; font-size: var(--t-2xs);
+  color: var(--text-3); cursor: pointer; padding: 3px 9px 3px 7px; border-radius: var(--r-sm);
+  transition: border-color var(--d1, .12s), color var(--d1, .12s);
+}
+.bi-filters__add:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); border-style: solid; }
+.bi-filters__add:disabled { opacity: .45; cursor: not-allowed; }
 .bi-filters__clr {
   border: 0; background: none; font: inherit; font-size: var(--t-2xs);
   color: var(--text-3); cursor: pointer; text-decoration: underline; margin-left: auto;
 }
 .bi-filters__clr:hover { color: var(--accent); }
+
+/* ── small icon button (refresh, sort direction) ── */
+.bi-icobtn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--over); color: var(--text-3); cursor: pointer;
+  transition: color var(--d1, .12s), border-color var(--d1, .12s);
+}
+.bi-icobtn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ── save: primary action + a caret that opens the dashboard picker ── */
+.bi-savebtn { display: inline-flex; align-items: stretch; }
+.bi-savebtn > .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.bi-savebtn__more {
+  display: inline-flex; align-items: center; justify-content: center; padding: 0 6px;
+  border: 1px solid var(--accent); border-left-color: color-mix(in srgb, var(--on-accent) 35%, var(--accent));
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--accent); color: var(--on-accent); cursor: pointer;
+}
+.bi-savebtn__more:hover:not(:disabled) { filter: brightness(1.06); }
+.bi-savebtn__more:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── date range ── */
+.bi-range {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--over);
+  color: var(--text-2); font: inherit; font-size: var(--t-xs); font-weight: 500;
+  padding: 5px 7px 5px 9px; cursor: pointer; white-space: nowrap;
+  transition: border-color var(--d1, .12s), color var(--d1, .12s);
+}
+.bi-range:hover:not(:disabled) { border-color: var(--frame); color: var(--text); }
+.bi-range--on { border-color: var(--accent); color: var(--accent); }
+.bi-range:disabled { opacity: .5; cursor: not-allowed; }
+.bi-rangepop {
+  position: fixed; display: flex; z-index: var(--z-drop);
+  background: var(--over); border: 1px solid var(--hairline); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop); overflow: hidden;
+}
+.bi-rangepop__presets {
+  display: flex; flex-direction: column; gap: 1px; padding: 8px;
+  border-right: 1px solid var(--hairline); background: var(--fill); min-width: 138px;
+}
+.bi-rangepop__presets button {
+  border: 0; background: none; font: inherit; font-size: var(--t-xs); color: var(--text-2);
+  text-align: left; padding: 6px 9px; border-radius: var(--r-sm); cursor: pointer; white-space: nowrap;
+}
+.bi-rangepop__presets button:hover { background: var(--hover-2, var(--fill-2)); color: var(--text); }
+.bi-rangepop__presets button.on { color: var(--accent); font-weight: 600; background: var(--fill-2); }
+.bi-rangepop__cal { padding: 10px; }
+.bi-rangepop__hint { font-size: var(--t-2xs); color: var(--text-3); }
+.bi-cal__months { display: flex; gap: 14px; }
+.bi-cal__m { width: 196px; }
+.bi-cal__mt { display: block; text-align: center; margin-bottom: 6px; }
+/* the band between the two chosen days, including the live one under the cursor */
+.bi-cal__d--band { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 0; }
+.bi-rangepop__foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--hairline);
+  font-size: var(--t-2xs); color: var(--text-3);
+}
+.bi-rangepop__foot button {
+  border: 0; background: none; font: inherit; color: var(--text-3);
+  text-decoration: underline; cursor: pointer;
+}
+.bi-rangepop__foot button:hover { color: var(--accent); }
 
 /* ── KPI / tables ── */
 .bi-kpi {
@@ -376,7 +509,7 @@
 /* ── DASHBOARD ──────────────────────────────────────────────────────────────────────────────── */
 .bi-dash { display: flex; flex-direction: column; gap: var(--s4); min-height: 0; }
 .bi-dash__bar { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
-.bi-dash__bar .bi-select { width: auto; min-width: 220px; font-weight: 500; }
+.bi-dash__bar .bi-dd { width: auto; min-width: 220px; }
 .bi-hintline { font-size: var(--t-xs); }
 .bi-xf {
   display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-2xs);
@@ -388,8 +521,69 @@
   text-decoration: underline; cursor: pointer;
 }
 
-.bi-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
-@media (max-width: 980px) { .bi-grid > .bi-tile { grid-column: span 12 !important; } }
+/* ── the drag-and-place canvas (see BiCanvas.js) ──
+   Rows of columns, exactly like a Codex page. This replaced a 12-column grid whose only control was
+   an S/M/L span button per tile. The three drop layers are absolutely-positioned CHILDREN of
+   .bi-colitem — never wrappers, because the hit test walks `:scope >` selectors and a wrapper kills
+   drag silently. */
+.bi-canvas-root { display: flex; flex-direction: column; gap: 14px; position: relative; }
+.bi-row { width: 100%; }
+.bi-row--cols { display: flex; align-items: stretch; gap: 14px; }
+.bi-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; position: relative; }
+.bi-colitem { position: relative; display: flex; min-width: 0; }
+.bi-colitem > .bi-tile { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 980px) { .bi-row--cols { flex-direction: column; } }
+
+/* the yellow dotted drop target, the same one Pages uses (pages.css:134-168) so the gesture reads as
+   one product. Radius is --r-xl, not --r-sm: a BI tile is a 16px-radius card, and a 6px overlay
+   would show square corners over round ones. */
+.bi-dropzone {
+  position: absolute; inset: -2px; z-index: 3; pointer-events: none; border-radius: var(--r-xl);
+  background-color: var(--warn-weak);
+  background-image: radial-gradient(color-mix(in srgb, var(--warn) 40%, transparent) 1.5px, transparent 1.5px);
+  background-size: 9px 9px;
+  border: 1px dashed color-mix(in srgb, var(--warn) 32%, transparent);
+  animation: fade .12s var(--ease);
+}
+.bi-colitem--target .bi-dropzone {
+  background-color: color-mix(in srgb, var(--warn) 18%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+}
+/* the previewed area of the INCOMING tile — its width narrows live as the row gains a column */
+.bi-dropghost {
+  position: absolute; z-index: 4; pointer-events: none; border-radius: var(--r-xl);
+  background-color: color-mix(in srgb, var(--warn) 26%, transparent);
+  background-image: radial-gradient(color-mix(in srgb, var(--warn) 72%, transparent) 1.5px, transparent 1.5px);
+  background-size: 9px 9px;
+  border: 1.5px solid color-mix(in srgb, var(--warn) 62%, transparent);
+  transition: width var(--d1) var(--ease), height var(--d1) var(--ease);
+}
+.bi-dropghost--left { left: -2px; top: -2px; bottom: -2px; }
+.bi-dropghost--right { right: -2px; top: -2px; bottom: -2px; }
+.bi-dropghost--top { left: -2px; right: -2px; top: -2px; height: 34px; }
+.bi-dropghost--bottom { left: -2px; right: -2px; bottom: -2px; height: 34px; }
+/* precise insertion seam, above the dotted area */
+.bi-dropline { position: absolute; z-index: 5; pointer-events: none; border-radius: 3px; background: var(--accent); }
+.bi-dropline--left { left: -3px; top: 0; bottom: 0; width: 3px; }
+.bi-dropline--right { right: -3px; top: 0; bottom: 0; width: 3px; }
+.bi-dropline--top { left: 0; right: 0; top: -3px; height: 3px; }
+.bi-dropline--bottom { left: 0; right: 0; bottom: -3px; height: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .bi-dropzone { animation: none; }
+  .bi-dropghost { transition: none; }
+}
+
+/* the seam between two columns — drag to rebalance their widths */
+.bi-colresize {
+  position: absolute; top: 0; bottom: 0; right: -8px; width: 14px; z-index: 6;
+  cursor: col-resize; background: none;
+}
+.bi-colresize::after {
+  content: ''; position: absolute; inset: 6px; width: 2px; left: 6px;
+  border-radius: 2px; background: transparent; transition: background var(--d1, .12s);
+}
+.bi-colresize:hover::after, .bi-colresize:active::after { background: var(--accent); }
+@media (max-width: 980px) { .bi-colresize { display: none; } }
 
 .bi-tile {
   display: flex; flex-direction: column; min-width: 0;
@@ -417,11 +611,65 @@
   border-radius: var(--r-xs); display: flex; align-items: center;
 }
 .bi-tile__acts button:hover { color: var(--text); background: var(--fill); }
-.bi-tile__acts button.on { color: var(--accent); background: var(--accent-weak, var(--fill-2)); }
+/* The grip is deliberately OUTSIDE .bi-tile__acts' hover-reveal: drag is now the only way to place a
+   tile, and an invisible drag handle is an undiscoverable feature. */
+.bi-tile__grab {
+  flex: none; display: flex; align-items: center; border: 0; background: none;
+  color: var(--text-3); cursor: grab; padding: 3px; margin-left: -3px;
+  border-radius: var(--r-xs); touch-action: none;
+}
+.bi-tile__grab:hover { color: var(--accent); background: var(--fill); }
+.bi-tile__grab:active { cursor: grabbing; }
+.bi-tile__note { flex: none; display: flex; color: var(--warn); }
 .bi-tile__body { padding: var(--s3); display: flex; min-width: 0; }
+/* height handle: a thin strip at the bottom edge, revealed on hover */
+.bi-tile__grip { height: 7px; flex: none; cursor: row-resize; touch-action: none; }
+.bi-tile:hover .bi-tile__grip {
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--accent) 22%, transparent));
+}
 .bi-tile__err {
   flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: var(--s2);
   color: var(--text-2); font-size: var(--t-xs); text-align: center; padding: var(--s4);
+}
+
+/* ── save-to-dashboards modal ── */
+.bi-save { display: flex; flex-direction: column; gap: var(--s2); }
+.bi-save__lbl {
+  font-size: var(--t-2xs); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 500;
+}
+.bi-save__hd {
+  margin-top: var(--s3); font-size: var(--t-2xs); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); font-weight: 500;
+}
+.bi-save__list {
+  display: flex; flex-direction: column; max-height: 220px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+}
+.bi-save__row {
+  display: flex; align-items: center; gap: var(--s2); padding: 8px 10px; cursor: pointer;
+  border-bottom: 1px solid var(--hairline);
+}
+.bi-save__row:last-child { border-bottom: 0; }
+.bi-save__row:hover { background: var(--fill); }
+.bi-save__t { flex: 1 1 auto; min-width: 0; font-size: var(--t-sm); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi-save__n { flex: none; font-size: var(--t-2xs); color: var(--text-3); }
+.bi-save__none {
+  display: flex; align-items: center; gap: var(--s2);
+  font-size: var(--t-xs); color: var(--text-3); padding: var(--s3) 2px;
+}
+.bi-save__new { display: flex; flex-wrap: wrap; gap: 6px; }
+.bi-save__chip {
+  display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-2xs); color: var(--accent);
+  border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 3px 5px 3px 8px;
+}
+.bi-save__chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; display: flex; }
+.bi-save__add { display: flex; align-items: center; gap: var(--s2); }
+.bi-save__add > .input { flex: 1 1 auto; min-width: 0; }
+.bi-save__count { flex: 1 1 auto; font-size: var(--t-2xs); }
+.bi-save__err {
+  display: flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--danger);
 }
 
 /* ── states ── */

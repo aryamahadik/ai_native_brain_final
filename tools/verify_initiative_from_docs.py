@@ -158,20 +158,41 @@ def g3():
 # Getting this order wrong tells the user their files contained no supporting evidence, which is a
 # false statement about their files produced by a check that never ran. The DeBERTa load failure
 # this guards against is a documented, observed event (§0au meta-tensor race), not a hypothetical.
+#
+# THIS GATE ALSO HID A BUG, AND THAT IS WHY IT NOW ASSERTS A SHAPE PRODUCTION CAN ACTUALLY EMIT.
+# It used to probe the two cases as `_confidence_for(None, …, 0)` and `_confidence_for(0.0, …, 0)`.
+# But `build_result` computes `pass_rate = round(entailed/checked, 2) if checked else None`, so a
+# `pass_rate` of 0.0 with `checked == 0` is UNREACHABLE — and inside `_confidence_for`,
+# `pass_rate is None` and `not checked` were therefore the SAME predicate. Whichever came first won
+# every time, the other branch was dead, and both a missing verifier and a genuine "nothing citable"
+# verdict returned "low" → an unmeasured 45% (`store._CONF_PCT["low"]`) on the arc meter.
+# The distinction is now an explicit `unchecked=` argument, so the gate passes the REAL shape
+# (`pass_rate=None, checked=0`) and separates the two cases by that flag.
 def g4():
     from initiatives import from_docs as fd
-    lbl, why = fd._confidence_for(None, 0, 2, 0)
+    lbl, why = fd._confidence_for(None, 0, 2, 0, unchecked=True)
     ck("G4", lbl == "low", f"NLI-unavailable produced '{lbl}' instead of a held-low label")
     ck("G4", "unavailable" in why.lower(),
        "the NLI-unavailable reason does not say the check was missing — it reads as a finding about the files")
     ck("G4", "no claim" not in why.lower(),
        "an NLI outage is being reported as 'no claim was entailed', which is a false statement about the documents")
-    lbl2, why2 = fd._confidence_for(0.0, 0, 2, 0)
+    # The real "nothing could be located" shape — pass_rate None because checked is 0, verifier fine.
+    lbl2, why2 = fd._confidence_for(None, 0, 2, 0, unchecked=False)
     ck("G4", lbl2 == "none" and "nothing to verify" in why2.lower(),
-       "a run where no quote could be located does not say so")
+       "a run where no quote could be located does not say so (the branch is dead again)")
     ck("G4", fd._confidence_for(0.0, 0, 2, 5)[0] == "none", "checked-but-nothing-entailed should be 'none'")
     ck("G4", fd._confidence_for(0.33, 1, 2, 3)[0] == "low", "weak grounding should be 'low'")
     ck("G4", fd._confidence_for(0.86, 6, 2, 7)[0] == "medium", "strong grounding should reach 'medium'")
+    # STRUCTURAL: nobody may re-derive "we could not check" from `pass_rate` again — that is what
+    # made the two indistinguishable. The build must pass the verifier's real availability through.
+    ck("G4", "unchecked=(scores is None)" in _src(fd.build_result),
+       "build_result stopped telling _confidence_for whether the verifier actually ran")
+    # ...and an UNMEASURED run must never publish a percentage. The label may be held low; the
+    # number may not be invented. `_CONF_PCT['low']` is 45 — the exact figure users saw.
+    import server
+    ck("G4", 'result.get("confidence_measured")' in _src(server._spawn_initiative_docs_build),
+       "the document build no longer gates confidence_pct on a real measurement — an unchecked "
+       "run will publish the band constant (45%) as if it had been measured")
 
 
 # ── G5 — NO FABRICATED GROUNDING NUMBER, EVER ───────────────────────────────────────────────────

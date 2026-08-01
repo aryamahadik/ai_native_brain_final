@@ -39,6 +39,36 @@ function absoluteAssetUrl(u) {
   return v;
 }
 
+/* ── WHERE IS THIS DOCUMENT GOING? ────────────────────────────────────────────────────────────────
+   `.pdf` and `.html` are produced from the SAME `blocksToHtml` string; until now the only thing that
+   distinguished them was `flattenArtifact`, smuggled through `extra.artifacts`. That left no way for
+   a block to offer something on paper that it should not offer on the clipboard, which is exactly
+   what a snapshot of an interactive block needs. `target` rides on the extras object, so no
+   signature changes and `blocksBodyHtml(clean)` (the clipboard, which passes NO extras) is
+   untouched — `isFile` is false there, so an export affordance can never end up on the clipboard. */
+const isPdf = (x) => !!(x && x.target === 'pdf');
+const isFile = (x) => !!(x && (x.target === 'pdf' || x.target === 'html'));
+
+/* The APP's origin — where /pages/<id> and /initiative/<id> live. */
+function appOrigin() {
+  try {
+    return (typeof window !== 'undefined' && window.location && window.location.origin) || '';
+  } catch { return ''; }
+}
+/* The API's origin. Mirrors `storageApi.fileBase()`: in production the app and the API share one
+   origin (Caddy proxies /api/*), so prefer the page's own and only fall back to the configured base
+   in local dev, where they genuinely differ. Copied rather than imported for the same reason
+   `absoluteAssetUrl` is — this module is loaded synchronously by the clipboard path. */
+function apiOrigin() {
+  const o = appOrigin();
+  if (o && !/localhost|127\.0\.0\.1/.test(o)) return o;
+  return process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+}
+const pageUrl = (pid) => (pid && appOrigin() ? `${appOrigin()}/pages/${encodeURIComponent(pid)}` : '');
+const initiativeUrl = (id) => (id && appOrigin() ? `${appOrigin()}/initiative/${encodeURIComponent(id)}` : '');
+const storageFileUrl = (fid) => (fid ? `${apiOrigin()}/api/storage/item/${encodeURIComponent(fid)}/download` : '');
+const artifactDownloadUrl = (aid) => (aid ? `${apiOrigin()}/api/pages/html-artifact/${encodeURIComponent(aid)}/download` : '');
+
 // strip inline markdown markers (for TOC labels / bookmark host fallbacks) → plain visible text
 function stripMarks(s) {
   let t = String(s == null ? '' : s);
@@ -162,10 +192,30 @@ export function blocksToMarkdown(blocks, { title, icon } = {}, extra) {
       case 'code': out.push('```' + (b.language || ''), text, '```', ''); break;
       case 'divider': out.push('---', ''); break;
       case 'equation': out.push('$$', b.latex || '', '$$', ''); break;
-      case 'image': out.push(`![${b.caption || ''}](${b.url || ''})`, ''); break;
+      /* The RESOLVED url, not the raw one. `resolveExtras` inlines page assets as data: URIs (and
+         `imageHtml` has always used them); markdown was still emitting `b.url`, so an uploaded
+         asset's root-relative `/api/pages/asset/…` was a broken image in every exported .md — it
+         only resolved for a reader who happened to be logged into the app. */
+      case 'image': {
+        const src = (extra && extra.images && extra.images[b.url]) || absoluteAssetUrl(b.url || '');
+        out.push(`![${b.caption || ''}](${src})`, '');
+        break;
+      }
       case 'bookmark': out.push(`[${b.title || b.url || ''}](${b.url || ''})`, ''); break;
-      case 'subpage': out.push(`- ${b.icon ? b.icon + ' ' : ''}${b.label || 'Untitled'}`); break;
-      case 'storage_file': out.push(`- 📎 ${b.name || 'File'}`); break;
+      // A pointer block exports as a real markdown LINK when its target resolves — the reader of a
+      // .md is usually somewhere else entirely, so "there is a child page" with no address is the
+      // least useful thing it could say.
+      case 'subpage': {
+        const t = `${b.icon ? b.icon + ' ' : ''}${b.label || 'Untitled'}`;
+        const u = pageUrl(b.page_id);
+        out.push(u ? `- [${t}](${u})` : `- ${t}`);
+        break;
+      }
+      case 'storage_file': {
+        const u = storageFileUrl(b.file_id);
+        out.push(u ? `- 📎 [${b.name || 'File'}](${u})` : `- 📎 ${b.name || 'File'}`);
+        break;
+      }
       // The workbook is a separate document (pages/sheets.py) and these exporters are synchronous
       // over the block array, so the cells are genuinely not reachable here. Emit a NAMED marker
       // rather than nothing — an export that silently drops a sheet reads as lost data.
@@ -179,13 +229,33 @@ export function blocksToMarkdown(blocks, { title, icon } = {}, extra) {
       }
       // Named, not inlined — markdown is pasted into other tools, and the artifact's markup does
       // not belong in someone's clipboard any more than it belongs in the PDF (see blockHtml).
-      case 'html_artifact': out.push(`- 🌐 ${b.title || 'Web page'} *(interactive page — open the page to view)*`, ''); break;
-      case 'embed': case 'initiative_view': if (b.label) out.push(`> ${b.label}`, ''); break;
+      case 'html_artifact': {
+        const dl = artifactDownloadUrl(b.artifact_id);
+        const t = b.title || 'Web page';
+        out.push(dl ? `- 🌐 [${t}](${dl}) *(interactive page — the link downloads the .html)*`
+                    : `- 🌐 ${t} *(interactive page — open the page to view)*`, '');
+        break;
+      }
+      /* An embed used to emit NOTHING AT ALL when it had no label — a block silently vanishing from
+         an export is the worst outcome of the three (worse than a marker, worse than a broken link),
+         because nothing tells the reader anything was ever there. */
+      case 'embed': case 'initiative_view': {
+        const t = b.label || (b.type === 'initiative_view' ? 'Initiative dashboard' : 'Linked item');
+        const u = (b.kind || (b.type === 'initiative_view' ? 'initiative' : '')) === 'initiative'
+          ? initiativeUrl(b.ref_id) : '';
+        out.push(u ? `> [${t}](${u})` : `> ${t}`, '');
+        break;
+      }
       case 'table': out.push(...tableMd(b.header, b.rows), ''); break;
       case 'database': out.push(...databaseMd(b), ''); break;
       case 'table_of_contents': break;   // derived from headings — skip in export
-      case 'paragraph': default:
-        out.push(text.trim() ? text : '');
+      case 'paragraph': out.push(text.trim() ? text : ''); break;
+      /* EVERY OTHER TYPE IS NAMED, NOT SWALLOWED. `paragraph` used to be the `default`, so a type
+         with no case here (`synced`, `columns`, or anything added later) exported as an empty line
+         and the block disappeared without a trace. `pages/render.py:337` already made exactly this
+         fix for the chat-attachment renderer, and the two files are meant to agree. */
+      default:
+        out.push(text.trim() ? text : `*[unsupported block: ${b.type}]*`, '');
     }
   });
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
@@ -307,6 +377,16 @@ body{background:#fff;color:var(--x-text);font-family:var(--x-sans);font-size:13.
 .pgx-sheet caption.pgx-sheet-cap{caption-side:top;text-align:left;font-family:var(--x-mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--x-t3);padding:0 0 5px}
 .pgx-sheet td{padding:5px 9px;border:1px solid var(--x-hairline);vertical-align:top;white-space:pre-wrap}
 .pgx-sheet-note{font-size:10.5px;margin-top:4px}
+/* The links out of a snapshot (see the affordances helper). On screen and in the .html they are
+   compact chips. ON PAPER the URL is printed underneath, because paper has no clickable anything —
+   a PDF read on a screen keeps the link annotation AND shows the address, and a PDF that gets
+   printed still tells the reader where to go. Never split a chip across a page break.
+   NOTE: no backticks anywhere in this stylesheet — it lives inside a template literal. */
+.pgx-aff{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px;page-break-inside:avoid;break-inside:avoid}
+.pgx-aff-a{display:inline-flex;flex-direction:column;gap:1px;text-decoration:none;border:1px solid var(--x-border);border-radius:7px;padding:6px 11px;background:var(--x-fill)}
+.pgx-aff-l{font-size:11.5px;font-weight:600;color:var(--x-accent)}
+.pgx-aff-url{display:none;font-family:var(--x-mono);font-size:8.5px;color:var(--x-t3);word-break:break-all}
+@media print{.pgx-aff-url{display:block}}
 /* AI-AUTHORED WEB PAGE — rendered in its own sandboxed frame (see the html_artifact case). The
    frame reports its height, and the small listener at the end of the document applies it; the
    fallback height is what a frame gets if that message never arrives (e.g. a static document that
@@ -437,6 +517,38 @@ function bookmarkHtml(b) {
 function refCard(ico, title, sub, cta) {
   return `<div class="pgx-ref"><span class="pgx-ref-ico">${ico}</span><span class="pgx-ref-main"><span class="pgx-ref-t">${esc(title)}</span>${sub ? `<span class="pgx-ref-s">${esc(sub)}</span>` : ''}</span>${cta ? `<span class="pgx-ref-cta">${cta}</span>` : ''}</div>`;
 }
+
+/* ── THE WAY BACK OUT OF A SNAPSHOT ───────────────────────────────────────────────────────────────
+   Some blocks cannot be a file. A PDF cannot run an interactive page, a `.md` cannot hold a live
+   workbook, and neither can carry an uploaded file's bytes. Until now those blocks exported as a
+   dead card with a decorative '›' or '↗' glyph and NO link anywhere in them — the reader could see
+   that something existed and had no way to reach it. So the export carries the way BACK.
+
+   Chrome turns an `<a href>` in THIS document into a real PDF link annotation, which is why
+   `bookmarkHtml` and `tocHtml` already survive printing. §0bt's `ARTIFACT_FLATTEN` — which strips
+   every href so an exported PDF cannot ship live navigation — is injected into the ARTIFACT's own
+   `srcdoc` and runs inside that opaque-origin frame, so it never touches this document. The two
+   coexist by construction: the artifact's own links stay dead, and this one deliberate link works.
+
+   ⚠️ A `data:` href is NOT an option on paper. Acrobat blocks the Data URL scheme in link
+   annotations, and Chrome refuses to navigate the top frame to a `data:` URL — so a PDF link must
+   be `https://`. Inside the .html export the opposite is true (`download` + `data:` is exempt from
+   that block and is the only thing that works offline from `file://`), which is why the two targets
+   emit different controls rather than one shared one.
+
+   A chip is dropped unless its URL actually resolves — a chat draft has no page yet, so
+   `pageUrl('')` is empty and the "open the live page" chip simply does not appear. Never print a
+   link that goes nowhere. */
+function affordances(items, extra) {
+  if (!isFile(extra)) return '';                       // never on the clipboard, never in markdown
+  const live = (items || []).filter((i) => i && i.href && /^https?:\/\//i.test(i.href));
+  if (!live.length) return '';
+  const one = (i) => `<a class="pgx-aff-a" href="${esc(i.href)}"`
+    + `${i.download ? ` download="${esc(i.download)}"` : ''} target="_blank" rel="noreferrer">`
+    + `<span class="pgx-aff-l">${esc(i.label)}</span>`
+    + `<span class="pgx-aff-url">${esc(i.href)}</span></a>`;
+  return `<div class="pgx-aff">${live.map(one).join('')}</div>`;
+}
 const EMBED_ICON = { initiative: '🎯', product: '📦' };
 function embedCard(b) {
   const kind = b.kind || 'initiative';
@@ -482,13 +594,24 @@ function blockHtml(b, headings, extra) {
     case 'table': return tableHtml(b);
     case 'database': return databaseHtml(b);
     case 'table_of_contents': return tocHtml(headings);
-    case 'subpage': return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›');
-    case 'storage_file': return storageCard(b);
+    /* A SUBPAGE IS A POINTER, so the export ships the pointer. It used to render a card with a
+       decorative '›' and no href at all — the reader could see a child page existed and had no way
+       to open it. */
+    case 'subpage':
+      return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›')
+        + affordances([{ label: '↗ Open this page', href: pageUrl(b.page_id) }], extra);
+    /* THE FILE'S BYTES ARE NOT IN THE DOCUMENT, so the link to them is. */
+    case 'storage_file':
+      return storageCard(b)
+        + affordances([{ label: `⤓ Download ${b.name || 'the file'}`, href: storageFileUrl(b.file_id) }], extra);
     case 'spreadsheet': {
-      /* A real grid when the workbook was prefetched; the card only when it could not be. */
+      /* A real grid when the workbook was prefetched; the card only when it could not be. Either
+         way the grid is a DEAD SNAPSHOT — values only, no formulas, no recalculation, and bounded —
+         so the export also carries the way back to the live workbook. */
       const wb = extra && extra.sheets && extra.sheets[b.sheet_id];
       const sh = wb ? sheetHtml(wb, b.title) : '';
-      return sh || refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', '');
+      return (sh || refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', ''))
+        + affordances([{ label: '↗ Open the live spreadsheet', href: pageUrl(extra && extra.pageId) }], extra);
     }
     /* AN HTML ARTIFACT EXPORTS AS AN INERT CARD — NEVER AS ITS MARKUP.
        `exportPagePdf` writes this string into a SAME-ORIGIN, UNSANDBOXED iframe and calls print();
@@ -507,12 +630,34 @@ function blockHtml(b, headings, extra) {
          holds while the user finally gets their page in the export. `srcdoc` carries the document
          with the same CSP meta the app applies (built in resolveExtras); nothing is fetched. */
       const doc = extra && extra.artifacts && extra.artifacts[b.artifact_id];
-      if (!doc) return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '');
+      /* THE HEADLINE ASK: a PDF renders the design but its buttons and links are flattened dead
+         (§0bt — an exported document must not ship live navigation), and a PDF cannot run anything
+         anyway. So the snapshot carries a real `https://` link annotation that hands the reader the
+         working .html back. It has to be an https link: `data:` is blocked in PDF annotations by
+         Acrobat and blocked for top-frame navigation by Chrome. On the .html target the same file
+         is offered too, so a downloaded page is equally self-sufficient. */
+      const aff = affordances([
+        { label: '⤓ Download this page (.html)', href: artifactDownloadUrl(b.artifact_id) },
+        { label: '↗ Open the live page', href: pageUrl(extra && extra.pageId) },
+      ], extra);
+      if (!doc) return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '') + aff;
       const cap = b.title ? `<div class="pgx-art-cap">🌐 ${esc(b.title)}</div>` : '';
-      return `<div class="pgx-art">${cap}<iframe class="pgx-art-f" sandbox="allow-scripts" loading="eager" title="${esc(b.title || 'Web page')}" srcdoc="${esc(doc)}"></iframe></div>`;
+      return `<div class="pgx-art">${cap}<iframe class="pgx-art-f" sandbox="allow-scripts" loading="eager" title="${esc(b.title || 'Web page')}" srcdoc="${esc(doc)}"></iframe></div>${aff}`;
     }
-    case 'embed': return embedCard(b);
-    case 'initiative_view': return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '');
+    /* An embed points at something LIVE elsewhere in the workspace; the export ships the pointer.
+       `kind` decides where — an initiative has its own detail route, anything else falls back to
+       nothing rather than guessing a URL shape that may not exist. */
+    case 'embed':
+      return embedCard(b)
+        + affordances([{
+          label: '↗ Open in the workspace',
+          href: (b.kind || 'initiative') === 'initiative' ? initiativeUrl(b.ref_id) : '',
+        }], extra);
+    /* A live KPI dashboard flattens to its title in ANY file — the counts are computed at read time.
+       Saying so and linking to the real thing beats a card that silently claims nothing. */
+    case 'initiative_view':
+      return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '')
+        + affordances([{ label: '↗ Open the live dashboard', href: initiativeUrl(b.ref_id) }], extra);
     case 'paragraph': default:
       return (b.text || '').trim() ? `<p class="pgx-p">${text}</p>` : '<p class="pgx-p pgx-empty"></p>';
   }
@@ -892,7 +1037,7 @@ const iconAssetUrl = (meta) => {
   return typeof ic === 'string' && ic.startsWith('img:') ? ic.slice(4) : '';
 };
 
-async function resolveExtras(blocks, iconUrl = '', { staticArtifacts = false } = {}) {
+async function resolveExtras(blocks, iconUrl = '', { staticArtifacts = false, target = '', pageId = '' } = {}) {
   const ids = [...new Set((blocks || [])
     .filter((b) => b && b.type === 'spreadsheet' && b.sheet_id)
     .map((b) => String(b.sheet_id)))];
@@ -970,18 +1115,23 @@ async function resolveExtras(blocks, iconUrl = '', { staticArtifacts = false } =
       }));
     } catch { /* unavailable → every artifact stays a card */ }
   }
-  return { sheets, images, math, artifacts };
+  /* `target` + `pageId` ride out on the extras object rather than as new parameters, so
+     `blocksToHtml`/`blocksBodyHtml`/`blockHtml` keep their signatures and the clipboard's
+     positional `blocksBodyHtml(clean)` call is untouched — it passes no extras at all, which is
+     exactly why an export-only affordance can never reach the clipboard. */
+  return { sheets, images, math, artifacts, target, pageId: pageId || '' };
 }
 
 // ── downloads / print ─────────────────────────────────────────────────────────────
 // All three are ASYNC because of resolveExtras above. Callers that do not await still work — the
 // download/print fires when the data lands — but awaiting lets a caller show progress.
 export async function exportPageMarkdown(blocks, meta) {
-  const extra = await resolveExtras(blocks, iconAssetUrl(meta));
+  // No `target` — markdown is plain text, so it can carry a link but not an affordance BAR.
+  const extra = await resolveExtras(blocks, iconAssetUrl(meta), { pageId: meta && meta.pageId });
   downloadBlob(`${slug(meta && meta.title)}.md`, blocksToMarkdown(blocks, meta || {}, extra), 'text/markdown;charset=utf-8');
 }
 export async function exportPageHtml(blocks, meta) {
-  const extra = await resolveExtras(blocks, iconAssetUrl(meta));
+  const extra = await resolveExtras(blocks, iconAssetUrl(meta), { target: 'html', pageId: meta && meta.pageId });
   downloadBlob(`${slug(meta && meta.title)}.html`, blocksToHtml(blocks, meta || {}, extra), 'text/html;charset=utf-8');
 }
 // PDF = Notion's "Print → Save as PDF": render the EXACT SAME blocksToHtml() document (whose embedded
@@ -991,7 +1141,8 @@ export async function exportPagePdf(blocks, meta) {
   try {
     // PDF is a printed SNAPSHOT, so the artifact is flattened; the .html download is a web
     // page and deliberately stays interactive.
-    const extra = await resolveExtras(blocks, iconAssetUrl(meta), { staticArtifacts: true });
+    const extra = await resolveExtras(blocks, iconAssetUrl(meta),
+                                      { staticArtifacts: true, target: 'pdf', pageId: meta && meta.pageId });
     const html = blocksToHtml(blocks, meta || {}, extra);
     const iframe = document.createElement('iframe');
     Object.assign(iframe.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0', visibility: 'hidden' });

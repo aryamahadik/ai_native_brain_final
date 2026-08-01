@@ -211,6 +211,35 @@ export const PAGES: PageDef[] = [
     Component: page(() => import('./contact/ContactPage'), 'ContactPage'),
   },
 
+  // ---- Research ----
+  // TURNED OFF (2026-08-01): both research routes are disabled pending a review of the
+  // benchmark comparison claims. NOTHING IS DELETED — the pages, charts, CSS and the
+  // measured data all remain under src/pages/research/. Commenting the two PageDefs out
+  // here is what takes them off the site: the router (app/routes.tsx), the top nav and the
+  // footer all build from PAGES, so /research and /research/longmemeval now fall through
+  // to the `path="*"` 404, and the "Research" links vanish from the nav and the Resources
+  // footer column. To bring the section back, UNCOMMENT the two entries below.
+  /*
+  {
+    path: '/research',
+    label: 'Research',
+    nav: 'main',
+    footer: 'Resources',
+    title: 'Research | Vernais',
+    description:
+      'How we measure memory and retrieval. Benchmark results on LongMemEval-S, LongBench v2 and BEAM-1M, with the method written down beside every figure.',
+    Component: page(() => import('./research/ResearchPage'), 'ResearchPage'),
+  },
+  {
+    path: '/research/longmemeval',
+    label: 'Benchmark report',
+    title: 'Retrieval benchmark report | Vernais Research',
+    description:
+      'Vernais reaches 100% Recall@15 on LongMemEval-S, 61.5% on LongBench v2 and 65.5% on BEAM-1M. Full method, comparisons, and the interventions that failed.',
+    Component: page(() => import('./research/PaperPage'), 'PaperPage'),
+  },
+  */
+
   // ---- Resources (footer only: Book a demo, Security) ----
   {
     path: '/book-a-demo',

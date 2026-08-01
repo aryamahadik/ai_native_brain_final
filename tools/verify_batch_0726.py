@@ -225,8 +225,25 @@ section("G6 confidence: row vs page")
 check("G6 ONE base definition exists for the initiative headline", "_initiative_base_conf" in srv)
 check("G6 …anchored on the AI's stated band (`confidence_pct`), factor score as fallback",
       re.search(r"def _initiative_base_conf.*?pct = _si\(it\.get\(\"confidence_pct\"\)\)", srv, re.S) is not None)
-check("G6 the effective value is now ALWAYS layered on (the detail no longer skips it)",
-      re.search(r'it\["confidence_post_evidence_adjustment"\] = post_adjustment\s*\n\s*it\["confidence_pct"\] = eff\s*\n\s*if boost != 0:', srv) is not None)
+# WAS A SOURCE REGEX PINNING THE *UNCONDITIONAL* WRITE. That is now checked by BEHAVIOUR instead —
+# both because a regex over two adjacent lines breaks on any reformatting, and because the contract
+# has one more clause than it did. The original point stands: an initiative with a real measurement
+# must have the effective value layered on, so the list row and the detail page agree (§0bb ⑥).
+# The added clause: an initiative that was NEVER measured must keep its NULL. Writing unconditionally
+# turned that null into a hard 0, and `0 != null` is what made the detail page draw a fabricated 0%
+# arc while the list row showed "—" — the same row-vs-page disagreement this section exists to stop,
+# just in the other direction.
+def _g6_effective():
+    import server
+    measured = {"id": "in_g6a", "confidence_pct": 71, "validate": {"graph": {}, "confidence": {}}}
+    server._apply_effective_confidence(measured, [])
+    blank = {"id": "in_g6b", "confidence_pct": None, "validate": {"graph": {}, "confidence": {}}}
+    server._apply_effective_confidence(blank, [])
+    return measured.get("confidence_pct") == 71 and blank.get("confidence_pct") is None
+
+
+check("G6 the effective value is layered on when there IS a measurement, and a never-measured "
+      "initiative keeps its null (no fabricated 0%)", _g6_effective())
 check("G6 a stale materialization from the OLD formula self-heals on the list",
       "_b != _cp" in srv and 'it["confidence_pct_effective"] = None' in srv)
 
