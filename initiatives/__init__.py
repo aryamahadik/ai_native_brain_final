@@ -8,6 +8,7 @@ from .store import (  # noqa: F401
     create_from_investigation,
     create_pending,
     set_build_status,
+    set_build_input,
     get_build_status,
     request_build_cancel,
     mark_build_cancelled,
@@ -66,5 +67,6 @@ from .store import (  # noqa: F401
 )
 from . import context  # noqa: F401 — the initiative's own record as an optional LLM context block
 from . import files  # noqa: F401 — per-initiative attached files stored as Notion-like pages
+from . import from_docs  # noqa: F401 — attached documents → an investigation-shaped, grounded result
 from . import launches  # noqa: F401 — DELIVERY → Launches aggregation (post-ship outcome metrics)
 from .launches import build_launches  # noqa: F401

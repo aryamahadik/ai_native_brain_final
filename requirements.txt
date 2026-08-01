@@ -49,6 +49,50 @@ selenium-driverless==1.9.4        # the AI web scraper drives real headless Chro
 # ── media (character avatars, inline email logos) ──
 pillow==12.2.0
 
+# ── AI-chat FILE ATTACHMENTS: document text extraction (chat_files.py) ──
+#
+# ⚠️ THIS BLOCK WAS MISSING, AND ITS ABSENCE IS WHY PDF AND EXCEL ATTACHMENTS DID NOT WORK.
+#    requirements.txt is the ONLY definition of the deployable environment (deploy/setup.sh runs
+#    `venv/bin/python -m pip install -r requirements.txt`, deploy/deploy.sh re-installs when this
+#    file changes) — so with none of these listed, PRODUCTION had zero document-extraction ability
+#    and every .pdf/.xlsx/.docx/.pptx attachment came back "no text could be extracted". The code
+#    was correct the whole time; it was being verified in the developer's system python3.12, where
+#    these had been pip-installed by hand, and never in the interpreter the server actually runs.
+#    MEASURED over a 35-file corpus in the server's own venv: 26/35 before, 34/35 after.
+#    `tools/verify_chat_extraction.py` now runs IN THE SERVER'S INTERPRETER so this cannot recur.
+#
+# LICENSING — this set is deliberately all-permissive (MIT / BSD / Apache-2.0), because the product
+# is a HOSTED multi-tenant service. Two capable libraries are deliberately NOT here:
+#    · kreuzberg  — Elastic-2.0 (restricts offering the software as a hosted/managed service)
+#    · PyMuPDF    — AGPL-3.0 or a paid commercial licence
+# chat_files still USES kreuzberg when it happens to be installed (it is a fine extra layer); it
+# simply must not be a dependency we ship. Verified: with kreuzberg absent, the corpus still scores
+# 34/35 — nothing below depends on it.
+#
+# `markitdown` is the primary renderer (it keeps tables/headings as markdown, which is far better
+# model context than flattened text). Extras are named EXPLICITLY rather than using [all], which
+# would drag in the Azure SDKs, pydub/SpeechRecognition and youtube-transcript-api — cloud and audio
+# dependencies this product does not want.
+markitdown[docx,pdf,pptx,xlsx,xls,outlook]==0.1.6
+pdfminer.six==20260107            # markitdown's PDF text layer
+pdfplumber==0.11.10               # markitdown's PDF table layer
+pypdf==6.10.2                     # BSD-3 PDF text — the permissive floor under the PDF ladder
+openpyxl==3.1.5                   # .xlsx/.xlsm
+xlrd==2.0.2                       # legacy .xls (BIFF)
+pandas==3.0.5                     # markitdown renders spreadsheets through pandas
+python-pptx==1.0.2                # .pptx
+mammoth==1.11.0                   # .docx → HTML (markitdown's Word path)
+markdownify==1.2.2                # HTML → markdown
+olefile==0.47                     # Outlook .msg
+defusedxml==0.7.1                 # markitdown's hardened XML parser
+#
+# NOT LISTED, ON PURPOSE — .docx/.xlsx/.pptx/.odt/.ods/.odp/.rtf/SQLite each also have a
+# DEPENDENCY-FREE reader in chat_files.py (they are ZIP+XML, or stdlib sqlite3). Those are the floor:
+# even if every package above were missing again, an Office document still reads. See `_extract_ooxml`.
+#
+# OCR (images + scanned PDFs) is a SEPARATE, isolated venv — PaddlePaddle must not share an
+# environment with the brain's torch. deploy/setup.sh provisions it; see CHAT_PPOCR_VENV.
+
 # ── write-path brain: dedup → embed → extract → KG (needs torch) ──
 genson==1.3.0                     # §0 schema drift
 xxhash==3.7.0                     # §1.1 exact dedup

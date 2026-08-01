@@ -67,12 +67,19 @@ class _CappedResp:
     """Minimal response view (status/headers/text) for the local httpx fallback path, carrying a body
     that was streamed under the F051 size cap. Exposes the same .status_code/.headers/.text surface the
     read callers use, so it is interchangeable with an httpx / requests Response."""
-    __slots__ = ("status_code", "headers", "text")
+    __slots__ = ("status_code", "headers", "text", "content")
 
-    def __init__(self, status_code, headers, text):
+    def __init__(self, status_code, headers, text, content=b""):
         self.status_code = status_code
         self.headers = headers
         self.text = text
+        # RAW BYTES, and they are load-bearing for any BINARY source. `text` is this body decoded with
+        # errors="replace", so every non-UTF8 byte has already become U+FFFD — re-encoding that yields
+        # corrupted bytes. A PDF fed through that path extracts to garbage, which is exactly what
+        # happened: read_page returned PDF text with ZERO rate figures while extracting the same
+        # document directly returned 148 dollar figures and 8,526 rate cells, deterministically.
+        # Anything that must see the ORIGINAL octets (PDF, image, archive) reads `content`.
+        self.content = content
 
 
 def _get_no_redirect(client, url, headers, params=None, max_bytes=None):
@@ -109,7 +116,7 @@ def _get_no_redirect(client, url, headers, params=None, max_bytes=None):
                 text = body.decode(enc, errors="replace")
             except (LookupError, UnicodeDecodeError):
                 text = body.decode("utf-8", errors="replace")
-            return _CappedResp(r.status_code, r.headers, text)
+            return _CappedResp(r.status_code, r.headers, text, body)
     raise SsrfError("too many redirects")
 
 
@@ -560,6 +567,116 @@ _BLOCK_HINTS = ("sign in to continue", "join now", "authwall", "log in to linked
                 "enable cookies to continue", "you need to sign in")
 
 
+_STEALTH_LOCK = threading.Lock()
+_STEALTH_USED = [0]
+
+
+def _stealth_html(url, timeout=None):
+    """LAST-RESORT fetch through the repo's stealth-Chrome scraper, for pages plain HTTP cannot get.
+
+    WHY THIS EXISTS — measured, and it is the difference between a real answer and an invented one.
+    Of six authoritative sources for a real shipping question, FOUR were unreachable over httpx:
+    bbb.org 403, trustpilot.com 403, ups.com ReadTimeout, and the FedEx rate card (PDF, fixed
+    separately). Those are precisely the pages a good analysis cites — a dated BBB complaint, a
+    carrier's own surcharge page. A model that cannot see them does not report less; it reports a
+    plausible substitute, which is the fabricated-precision failure.
+
+    ⚠️ PLAIN CURL DOES NOT WORK HERE and was measured before building this: with full browser headers,
+    Accept-Language and Sec-Fetch-*, bbb.org and trustpilot.com still returned 403. Cloudflare-class
+    protection fingerprints the TLS/HTTP2 stack, not the header set, so no amount of header spoofing
+    from httpx or curl gets through. A real browser does: stealth Chrome returned 1,103,690 chars from
+    Trustpilot and 237,403 from ups.com, in 5.7s and 4.1s.
+
+    IT IS DELIBERATELY A LAST RESORT. It launches a real browser, the scraper's driver is a PROCESS
+    SINGLETON (so concurrent calls would fight over one Chrome — hence the lock), and it is capped per
+    process. Never the default path; only for a page that already failed and is worth the cost.
+    """
+    if not config.STEALTH_FALLBACK:
+        return None
+    if _STEALTH_USED[0] >= config.STEALTH_MAX_PER_PROCESS:
+        return None
+    if not _STEALTH_LOCK.acquire(timeout=config.STEALTH_LOCK_WAIT):
+        return None                                           # another stealth fetch in flight → skip
+    try:
+        import asyncio
+        import ai_web_scraper as _s
+        tmo = float(timeout or config.STEALTH_TIMEOUT)
+        out = {}
+
+        def _runner():
+            # ⚠️ TWO THINGS ARE LOAD-BEARING HERE, both found by measurement rather than reading.
+            # (1) `asyncio.set_event_loop(loop)` — selenium_driverless resolves the running loop
+            #     internally, and a loop created WITHOUT installing it made every CDP call hang
+            #     ("got no response for method: Page.getFrameTree within 10 seconds"). The same fetch
+            #     worked from a plain asyncio.run() in the main thread, which is exactly what made
+            #     this look like a site problem when it was a loop-binding problem.
+            # (2) The scraper's driver is a MODULE-LEVEL SINGLETON whose CDP websocket is bound to
+            #     the loop that created it. Reusing it from a different loop fails the same way, so
+            #     the driver is reset before and after — one Chrome launch per rescue is the price of
+            #     correctness on a path that only runs for a page we otherwise could not read at all.
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+
+            async def _go():
+                with contextlib.suppress(Exception):
+                    await _s._reset_driver()
+                d = await _s._get_driver()
+                await d.get(url, timeout=tmo)
+                await asyncio.sleep(config.STEALTH_SETTLE)     # let the JS challenge resolve
+                return await d.page_source
+
+            try:
+                out["html"] = loop.run_until_complete(
+                    asyncio.wait_for(_go(), timeout=tmo + config.STEALTH_SETTLE + 25))
+            except Exception as e:                            # noqa: BLE001
+                out["err"] = f"{type(e).__name__}: {str(e)[:90]}"
+            finally:
+                with contextlib.suppress(Exception):
+                    loop.run_until_complete(_s._reset_driver())
+                with contextlib.suppress(Exception):
+                    loop.close()
+
+        t = threading.Thread(target=_runner, daemon=True, name="stealth-read")
+        t.start()
+        t.join(timeout=tmo + config.STEALTH_SETTLE + 45)
+        html = out.get("html")
+        if out.get("err"):
+            print(f"[webtool.search] stealth fetch failed for {url[:60]} ({out['err']})", flush=True)
+        if html and len(html) > 500:
+            _STEALTH_USED[0] += 1
+            return html
+        return None
+    except Exception as e:                                    # noqa: BLE001 — degrade, never raise
+        print(f"[webtool.search] stealth fetch failed for {url[:60]} "
+              f"({type(e).__name__}: {str(e)[:100]})", flush=True)
+        return None
+    finally:
+        _STEALTH_LOCK.release()
+
+
+def _pdf_title(url):
+    """A readable title from the filename — a PDF rarely carries a usable <title>."""
+    name = urlparse(url or "").path.rsplit("/", 1)[-1] or "document.pdf"
+    return re.sub(r"[_\-]+", " ", name[:-4] if name.lower().endswith(".pdf") else name).strip()[:200]
+
+
+def _pdf_text(data, url=None):
+    """Bytes -> text, reusing the SAME extractor the chat-attachment path uses (chat_files), so the
+    PDF ladder (pdfminer -> MarkItDown -> Kreuzberg, plus the scanned-PDF OCR fallback) is maintained
+    in ONE place rather than forked here. Returns "" on any failure — a PDF that will not extract is
+    reported as unreadable, never as an empty successful read, because a silently-empty source is how
+    a model ends up with nothing to ground a number on and invents one instead."""
+    try:
+        import chat_files
+        res = chat_files.extract_text(_pdf_title(url) + ".pdf", data)
+        if isinstance(res, dict):
+            return (res.get("text") or "").strip() if res.get("ok", True) else ""
+        return (res or "").strip()
+    except Exception as e:                                    # noqa: BLE001 — degrade, never raise
+        print(f"[webtool.search] pdf extract failed ({type(e).__name__}: {str(e)[:120]})", flush=True)
+        return ""
+
+
 def _jina_read(url):
     """Read via r.jina.ai — renders JS, returns clean markdown, bypasses many bot-blocks. This is the
     'actually read the page' path. Returns {title,text} or None (failed / blocked / too thin)."""
@@ -741,6 +858,7 @@ def read_page(url, budget=None):
 
     # 2) raw httpx fallback
     last_err = None
+    _via = "httpx"   # becomes 'stealth' when the browser rescue supplied the HTML (receipt honesty)
     raw = None
     for attempt in range(config.MAX_RETRIES):
         try:
@@ -750,11 +868,35 @@ def read_page(url, budget=None):
             if r.status_code == 429:
                 last_err = "429 rate-limited"; _sleep_backoff(attempt); continue
             if r.status_code == 999 or r.status_code == 403:
+                # Bot-walled. Try a REAL browser once before giving up — measured, this is the
+                # difference between reading the actual BBB complaint / Trustpilot review and
+                # inventing a substitute for it.
+                _sh = _stealth_html(url)
+                if _sh:
+                    raw, _via = _sh, "stealth"
+                    break
                 return _result(url, False, error=f"blocked by site bot-protection (HTTP {r.status_code}) — "
                                f"this site can't be read automatically (often needs login)")
             if r.status_code != 200:
                 return _result(url, False, error=f"HTTP {r.status_code}")
             ctype = (r.headers.get("content-type") or "").lower()
+            # ── PDFs ARE PRIMARY SOURCES, AND WE WERE THROWING THEM AWAY ─────────────────────
+            # MEASURED: `FedEx_Standard_List_Rates_2026.pdf` — the actual published rate card, and the
+            # #2 organic result for "FedEx ground shipping rates 2026" — returned
+            # "non-text content (application/pdf)" and contributed NOTHING. Rate cards, tariffs,
+            # regulatory notices, standards and financial filings are overwhelmingly PDFs, so the
+            # single most authoritative document for a whole class of questions was unreadable.
+            # That is not a cosmetic gap: a model that cannot reach the real rate table will produce
+            # a plausible one instead, which is exactly the fabricated-precision failure being fixed.
+            # The extractor is REUSED from chat_files (pdfminer/MarkItDown/Kreuzberg ladder, already
+            # in production for chat attachments) rather than adding a second PDF path to maintain.
+            if "pdf" in ctype or url.lower().split("?")[0].endswith(".pdf"):
+                body = getattr(r, "content", None) or (r.text or "").encode("utf-8", "ignore")
+                txt = _pdf_text(body, url)
+                if txt:
+                    return _result(url, True, title=_pdf_title(url), text=extract.clip_head_tail(
+                        txt, config.PDF_MAX_CHARS), via="pdf", extract_method="pdf")
+                return _result(url, False, error="PDF could not be text-extracted (likely a scan)")
             if "html" not in ctype and "text" not in ctype:
                 return _result(url, False, error=f"non-text content ({ctype[:40]})")
             raw = r.text
@@ -768,6 +910,12 @@ def read_page(url, budget=None):
             last_err = f"{type(e).__name__}: {str(e)[:120]}"
             if attempt < config.MAX_RETRIES - 1:
                 _sleep_backoff(attempt); continue
+            # Final attempt exhausted (ups.com measured as a repeatable ReadTimeout over httpx while a
+            # real browser fetched it in 4.1s) — a slow, JS-heavy site is worth one browser try.
+            _sh = _stealth_html(url)
+            if _sh:
+                raw, _via = _sh, "stealth"
+                break
             return _result(url, False, error=last_err or "fetch failed")
     if raw is None:
         return _result(url, False, error=last_err or "fetch failed")
@@ -790,7 +938,7 @@ def read_page(url, budget=None):
     # head-only truncation was silently deleting them on 37.9% of successful reads — the exact mechanism
     # by which a modelled estimate gets quoted as a live measured rate.
     text = extract.clip_head_tail(text, config.READ_MAX_CHARS)
-    return _result(url, True, title=title, text=text, via="httpx",
+    return _result(url, True, title=title, text=text, via=_via,
                    date=ex.get("date"), date_source=ex.get("date_source", "none"),
                    date_confidence=ex.get("date_confidence", "none"),
                    extract_method=ex.get("method"))

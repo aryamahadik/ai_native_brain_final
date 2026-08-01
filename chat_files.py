@@ -271,6 +271,263 @@ def _extract_rtf(data, suffix=""):
     return (txt, "text/plain", None) if txt.strip() else ("", None, "no text in this RTF")
 
 
+# ── OOXML (.docx / .pptx / .xlsx / .xlsm) — DEPENDENCY-FREE ─────────────────────────────────────
+# Word, PowerPoint and Excel files are ZIP archives of XML, exactly like the OpenDocument formats
+# above — so they can be read with nothing but the standard library.
+#
+# WHY THIS EXISTS, when MarkItDown already handles them and renders them better: because the whole
+# pipeline was resting on two third-party engines, and when they were absent EVERY Office document
+# failed. MEASURED in the environment the server actually runs in: .odt/.ods/.odp survived (they had
+# the built-in reader above) while .docx/.xlsx/.pptx/.epub all returned "Kreuzberg not installed".
+# The formats a PM attaches most were the ones with no floor under them. This is that floor: it is
+# NOT the preferred renderer (MarkItDown's markdown keeps tables and headings far better, and still
+# runs first), it is the guarantee that a spreadsheet is never unreadable because of a pip install.
+_OOXML_EXTS = {".docx", ".docm", ".dotx", ".pptx", ".pptm", ".potx", ".xlsx", ".xlsm", ".xltx"}
+
+
+def _lname(tag):
+    """Local XML tag name — OOXML parts each carry their own namespace, and matching on the local
+    name means one reader works across Word/PowerPoint/Excel and across producer quirks."""
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _ooxml_para_text(el):
+    """Concatenate the text runs under one paragraph element (`w:p` / `a:p`), honouring the explicit
+    tab and line-break elements so indentation and multi-line shapes survive."""
+    out = []
+    for node in el.iter():
+        n = _lname(node.tag)
+        if n == "t" and node.text:
+            out.append(node.text)
+        elif n == "tab":
+            out.append("\t")
+        elif n in ("br", "cr"):
+            out.append("\n")
+    return "".join(out).strip()
+
+
+def _extract_ooxml(data, suffix=""):
+    """Word/PowerPoint/Excel → text, straight from the archive. Never raises."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ext = (suffix or "").lower()
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"not a readable OOXML archive ({type(e).__name__})"
+
+    def xml_of(part):
+        try:
+            return ET.fromstring(z.read(part))
+        except Exception:                                    # noqa: BLE001
+            return None
+
+    names = set(z.namelist())
+    lines = []
+    try:
+        if ext.startswith(".doc") or ext.startswith(".dot"):
+            # WORD. Body order is preserved by walking the body's children; a table row is emitted as
+            # tab-separated cells so it still reads as a table.
+            root = xml_of("word/document.xml")
+            if root is None:
+                return "", None, "no word/document.xml in this archive"
+            for el in root.iter():
+                n = _lname(el.tag)
+                if n == "p" and not _in_table(el, root):
+                    t = _ooxml_para_text(el)
+                    if t:
+                        lines.append(t)
+                elif n == "tr":
+                    cells = [_ooxml_para_text(c) for c in el if _lname(c.tag) == "tc"]
+                    row = "\t".join(c for c in cells)
+                    if row.strip():
+                        lines.append(row)
+        elif ext.startswith(".ppt") or ext.startswith(".pot"):
+            # POWERPOINT. Slides are separate parts and `slide10` must not sort before `slide2`, so
+            # they are ordered by their trailing NUMBER, not lexically.
+            slides = sorted(
+                (n for n in names if re.match(r"ppt/slides/slide\d+\.xml$", n)),
+                key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[-1]).group(1)),
+            )
+            for i, part in enumerate(slides, 1):
+                root = xml_of(part)
+                if root is None:
+                    continue
+                body = [t for el in root.iter() if _lname(el.tag) == "p"
+                        for t in (_ooxml_para_text(el),) if t]
+                if body:
+                    lines.append(f"## Slide {i}")
+                    lines.extend(body)
+        else:
+            # EXCEL. Values live in the sheet parts, but a string CELL holds an INDEX into the shared
+            # string table — reading the sheet alone yields a grid of integers, which is worse than
+            # failing because it looks like data. So the shared strings are resolved first.
+            shared = []
+            si_root = xml_of("xl/sharedStrings.xml") if "xl/sharedStrings.xml" in names else None
+            if si_root is not None:
+                for si in si_root:
+                    shared.append("".join(t.text or "" for t in si.iter()
+                                          if _lname(t.tag) == "t"))
+            sheet_names = []
+            wb = xml_of("xl/workbook.xml") if "xl/workbook.xml" in names else None
+            if wb is not None:
+                sheet_names = [s.get("name") or "" for s in wb.iter()
+                               if _lname(s.tag) == "sheet"]
+            parts = sorted(
+                (n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)),
+                key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[-1]).group(1)),
+            )
+            for i, part in enumerate(parts):
+                root = xml_of(part)
+                if root is None:
+                    continue
+                rows = []
+                for row in (el for el in root.iter() if _lname(el.tag) == "row"):
+                    cells = []
+                    for c in (el for el in row if _lname(el.tag) == "c"):
+                        typ = c.get("t")
+                        val = ""
+                        for ch in c.iter():
+                            ln = _lname(ch.tag)
+                            if ln == "v" and ch.text is not None:
+                                val = ch.text
+                                break
+                            if ln == "t" and ch.text:          # inline string
+                                val = ch.text
+                                typ = None
+                                break
+                        if typ == "s":
+                            try:
+                                val = shared[int(val)]
+                            except (ValueError, IndexError):
+                                pass
+                        cells.append(val)
+                    while cells and not cells[-1]:
+                        cells.pop()
+                    if cells:
+                        rows.append("\t".join(cells))
+                if rows:
+                    label = sheet_names[i] if i < len(sheet_names) else f"Sheet{i + 1}"
+                    lines.append(f"## {label}")
+                    lines.extend(rows)
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"{type(e).__name__}: {str(e)[:120]}"
+    finally:
+        try:
+            z.close()
+        except Exception:                                    # noqa: BLE001
+            pass
+
+    text = "\n".join(lines).strip()
+    return (text, "text/plain", None) if text else ("", None, "no text in this document")
+
+
+def _in_table(el, root):
+    """True when a Word paragraph sits inside a table cell — those are emitted by the row handler, so
+    letting the paragraph handler emit them too would print every cell twice (once alone, once in its
+    row). ElementTree has no parent pointer, hence the one-time ancestor map."""
+    parents = getattr(_in_table, "_cache", {}).get(id(root))
+    if parents is None:
+        parents = {id(c): p for p in root.iter() for c in p}
+        cache = getattr(_in_table, "_cache", {})
+        cache.clear()                                        # only ever one document in flight
+        cache[id(root)] = parents
+        _in_table._cache = cache
+    node = parents.get(id(el))
+    while node is not None:
+        if _lname(node.tag) == "tc":
+            return True
+        node = parents.get(id(node))
+    return False
+
+
+# ── SQLite (.db/.sqlite) — DEPENDENCY-FREE ──────────────────────────────────────────────────────
+# ChatGPT accepts a database file and answers questions about it; we returned "no text could be read
+# from this DB". A SQLite file is self-describing, so its schema and a sample of every table can be
+# rendered without any third-party package. Bounded on purpose: this is CONTEXT for a model, not an
+# export — the schema plus a few rows is what makes the file answerable.
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+_SQLITE_EXTS = {".db", ".sqlite", ".sqlite3", ".db3"}
+SQLITE_MAX_TABLES = int(os.environ.get("CHAT_SQLITE_MAX_TABLES", "40"))
+SQLITE_MAX_ROWS = int(os.environ.get("CHAT_SQLITE_MAX_ROWS", "20"))
+
+
+def _extract_sqlite(data, suffix=""):
+    """SQLite database → schema + a bounded sample of each table. Never raises."""
+    if not data.startswith(_SQLITE_MAGIC):
+        return "", None, "not a SQLite database"
+    import sqlite3
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as f:
+            f.write(data)
+            tmp = f.name
+        # read-only URI: a malformed or hostile file must never be written back to or journalled.
+        con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+        con.text_factory = lambda b: b.decode("utf-8", errors="replace")
+        cur = con.cursor()
+        cur.execute("SELECT name, sql FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        tables = cur.fetchall()[:SQLITE_MAX_TABLES]
+        if not tables:
+            con.close()
+            return "", None, "this database has no tables"
+        out = [f"SQLite database — {len(tables)} table(s)"]
+        for name, ddl in tables:
+            out.append(f"\n## {name}")
+            if ddl:
+                out.append(str(ddl).strip())
+            try:
+                cur.execute(f'SELECT COUNT(*) FROM "{name}"')
+                out.append(f"rows: {cur.fetchone()[0]}")
+                cur.execute(f'SELECT * FROM "{name}" LIMIT {SQLITE_MAX_ROWS}')
+                cols = [d[0] for d in (cur.description or [])]
+                if cols:
+                    out.append("\t".join(cols))
+                for r in cur.fetchall():
+                    out.append("\t".join("" if v is None else str(v) for v in r))
+            except sqlite3.Error as e:
+                out.append(f"(table unreadable: {e})")
+        con.close()
+        text = "\n".join(out).strip()
+        return (text, "text/plain", None) if text else ("", None, "no readable tables")
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"{type(e).__name__}: {str(e)[:120]}"
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+# ── pypdf: a third, permissive PDF text layer ───────────────────────────────────────────────────
+def _extract_pypdf(data, suffix=""):
+    """PDF → embedded text via pypdf (BSD-3). Never raises.
+
+    A third native layer before OCR is considered, because OCR of a DIGITAL pdf is the worst outcome
+    available: it is ~30s of compute that replaces exact, selectable text with a recognition guess.
+    """
+    try:
+        import io
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(data))
+        if getattr(reader, "is_encrypted", False):
+            try:
+                reader.decrypt("")                           # many PDFs are "encrypted" with no password
+            except Exception:                                # noqa: BLE001
+                return "", None, "this PDF is password-protected"
+        pages = [(p.extract_text() or "") for p in reader.pages]
+        text = "\n".join(pages).strip()
+        return (text, "application/pdf", None) if text else ("", None, "no embedded text in this PDF")
+    except ImportError:
+        return "", None, "pypdf not installed on the server"
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"{type(e).__name__}: {str(e)[:120]}"
+
+
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -290,6 +547,67 @@ def _ppocr_reason(stderr):
     return ""
 
 
+def engine_status():
+    """Which extraction engines THIS interpreter can actually use.
+
+    Exists because the failure this module suffered was invisible: the code was correct and the
+    environment was empty, and nothing anywhere reported the difference. A server with no document
+    engines installed answered every PDF and spreadsheet with a message about the file. Call this at
+    startup, or from a health endpoint, and the operator problem is visible before a user finds it.
+    """
+    import importlib.util
+
+    def _has(mod):
+        try:
+            return importlib.util.find_spec(mod) is not None
+        except Exception:                                    # noqa: BLE001 — a broken install is a miss
+            return False
+
+    return {
+        "markitdown": _has("markitdown"),   # primary for Office/HTML/EPUB/CSV → clean markdown
+        "kreuzberg": _has("kreuzberg"),     # secondary, broad-format native extraction
+        "pypdf": _has("pypdf"),             # permissive PDF text layer
+        "pdfminer": _has("pdfminer"),       # what MarkItDown's PDF path uses underneath
+        "openpyxl": _has("openpyxl"),       # what MarkItDown's xlsx path uses underneath
+        "pillow": _has("PIL"),              # image decode/normalise before OCR
+        "ocr": _ppocr_available(),          # PP-OCRv6 in its isolated venv (images, scanned PDFs)
+        "builtin": True,                    # ODF/RTF/OOXML/SQLite/plain — always available
+    }
+
+
+def missing_engines():
+    """The engines that are absent — the operator-facing half of `engine_status`."""
+    return sorted(k for k, v in engine_status().items() if not v and k != "builtin")
+
+
+# Image containers PP-OCR cannot decode on its own. PaddleOCR reads images through OpenCV, which has
+# no GIF decoder at all and no HEIC/AVIF decoder without extra codecs — MEASURED: a GIF carrying
+# plainly legible text returned NOTHING, and the file was reported to the user as "no text was found
+# in this image", which is a lie about the picture rather than about the decoder. Pillow opens all of
+# them, so the bytes are re-encoded to a plain RGB PNG first. PNG is lossless from already-decoded
+# pixels, so a format that was already working is handed pixel-identical input.
+def _normalize_image_for_ocr(data, suffix):
+    """(bytes, suffix) → (bytes, suffix) that PP-OCR can definitely decode. Never raises."""
+    try:
+        import io
+        from PIL import Image
+    except Exception:                                        # noqa: BLE001 — no Pillow: send as-is
+        return data, suffix
+    try:
+        im = Image.open(io.BytesIO(data))
+        try:
+            im.seek(0)                                       # animated GIF / multi-page TIFF: first frame
+        except Exception:                                    # noqa: BLE001
+            pass
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue(), ".png"
+    except Exception:                                        # noqa: BLE001 — unreadable by Pillow: send
+        return data, suffix                                  # the original and let the engine try
+
+
 def _extract_ppocr(data, suffix):
     """Run PP-OCR (isolated venv subprocess) on the bytes → (text, error, ran). Never raises.
     Subprocess isolation keeps PaddlePaddle off the server process and frees its model memory on exit.
@@ -301,6 +619,8 @@ def _extract_ppocr(data, suffix):
     """
     if not _ppocr_available():
         return "", "the OCR engine is not installed on this server", False
+    if (suffix or "").lower() in _IMAGE_EXTS:
+        data, suffix = _normalize_image_for_ocr(data, suffix)
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(suffix=(suffix or ".png"), delete=False) as f:
@@ -425,6 +745,9 @@ def _is_code_like(name, ext):
     return base.split(".")[0] in _CODE_BASENAMES
 
 
+_PDF_PAGE_RX = re.compile(rb"/Type\s*/Page(?![sA-Za-z])")
+
+
 def _pdf_pages(data):
     """Page count of a PDF, or 0 when it can't be determined. Used ONLY to decide whether the natively
     extracted text is suspiciously thin (i.e. the PDF is partly scanned) — never to gate extraction.
@@ -434,9 +757,16 @@ def _pdf_pages(data):
     keeps those markers inside a compressed stream, so this returns 0. That is why the caller must
     treat 0 as "unknown" and fall back to a size-based test rather than to "not thin" — otherwise the
     partly-scanned-PDF path would silently never fire on exactly the files that need it.
+
+    ⚠️ THE MARKER MUST NOT MATCH `/Type /Pages`. A substring count did, because "/Type /Pages"
+    CONTAINS "/Type /Page" — so the page-tree node was counted as a page and every PDF came back one
+    page too many (MEASURED: a real 1-page PDF returned 2). That inflates the `_thin` threshold by a
+    whole page, so a short but perfectly digital PDF looked scanned and was sent to OCR — 31 SECONDS
+    of needless work on a file whose text had already been extracted losslessly. The negative
+    lookahead is what separates the page from the tree that holds it.
     """
     try:
-        return max(0, data.count(b"/Type /Page") + data.count(b"/Type/Page"))
+        return len(_PDF_PAGE_RX.findall(data))
     except Exception:                                        # noqa: BLE001
         return 0
 
@@ -475,6 +805,31 @@ def _human_error(err, ext):
     if "password" in e.lower() or "encrypt" in e.lower():
         return "this file appears to be password-protected"
     return e[:200] or "no extractable text"
+
+
+def _blocking_engines(kind, ext, st):
+    """The engines whose ABSENCE actually explains this failure — `[]` when the file is simply
+    unreadable and no install would change that.
+
+    The distinction has to be this careful or the cure repeats the disease. Reporting "install
+    something" for an Apple Numbers file is exactly as misleading as reporting "your file is
+    unreadable" for an empty server: both send the reader to the wrong problem. So a format a
+    BUILT-IN reader already covers (OOXML, OpenDocument, RTF, SQLite) can never be blamed on a
+    missing package, and a `_CLOSED_FORMATS` entry never can either.
+    """
+    if ext in _CLOSED_FORMATS:
+        return []
+    if kind == "image":
+        return [] if st.get("ocr") else ["ocr"]
+    if kind == "pdf":
+        cands = ("markitdown", "kreuzberg", "pypdf")
+        return [] if any(st.get(e) for e in cands) else [e for e in cands if not st.get(e)]
+    if kind == "doc":
+        if ext in _OOXML_EXTS or ext in _ODF_EXTS or ext in _SQLITE_EXTS or ext == ".rtf":
+            return []                                        # a built-in reader covers it
+        cands = ("markitdown", "kreuzberg")
+        return [] if any(st.get(e) for e in cands) else [e for e in cands if not st.get(e)]
+    return []
 
 
 def extract_text(filename, data):
@@ -516,8 +871,8 @@ def extract_text(filename, data):
         else:
             err = "not valid UTF-8 text"
     elif ext == ".pdf":
-        # 1c) PDF (3-layer): Kreuzberg native text (digital, lossless) → MarkItDown (structured md) →
-        #     PP-OCR (scanned/empty).
+        # 1c) PDF (4-layer): Kreuzberg native text (digital, lossless) → MarkItDown (structured md) →
+        #     pypdf (permissive, no heavy engine) → PP-OCR (scanned/empty).
         kind = "pdf"
         ktext, kmime, kerr = _extract_kreuzberg(data, suffix)
         if ktext:
@@ -526,6 +881,16 @@ def extract_text(filename, data):
             mtext, _, merr = _extract_markitdown(data, suffix)
             if mtext:
                 text, engine, mime = mtext, "markitdown", "text/markdown"
+        if not text:
+            # THE FLOOR UNDER PDF. Both engines above are optional third-party installs, and when
+            # they were absent a digital PDF fell all the way through to OCR — which is the single
+            # worst outcome available: ~30s of compute that replaces exact, selectable text with a
+            # recognition guess. pypdf is BSD-3 and reads the embedded text directly.
+            ytext, _, yerr = _extract_pypdf(data, suffix)
+            if ytext:
+                text, engine, mime = ytext, "pypdf", "application/pdf"
+            else:
+                kerr = kerr or yerr
         # A PDF is not all-or-nothing: a deck or report that is mostly SCANNED pages with one text
         # page yields a little native text, which used to end the ladder and silently drop everything
         # the scan contained. When the native yield is implausibly thin for the page count, OCR it too
@@ -565,6 +930,16 @@ def extract_text(filename, data):
             _order = ((_extract_odf, "odf", "text/plain"),) + _order
         elif ext == ".rtf":
             _order = ((_extract_rtf, "rtf", "text/plain"),) + _order
+        elif ext in _SQLITE_EXTS:
+            # A database is self-describing; nothing else in the ladder can read one, and MarkItDown
+            # answers it with `UnsupportedFormatException`.
+            _order = ((_extract_sqlite, "sqlite", "text/plain"),) + _order
+        # THE FLOOR UNDER OFFICE. Appended LAST on purpose: MarkItDown renders a spreadsheet or a deck
+        # far better than a raw XML walk (it keeps tables as markdown tables), so it must keep winning
+        # when it is installed. This only catches the case that actually broke — every .docx/.xlsx/
+        # .pptx failing outright because a pip package was missing.
+        if ext in _OOXML_EXTS:
+            _order = _order + ((_extract_ooxml, "ooxml", "text/plain"),)
         for _fn, _eng, _fallback_mime in _order:
             if text:
                 break
@@ -593,7 +968,22 @@ def extract_text(filename, data):
             text, engine, mime = plain, "text", (mime or "text/plain")
 
     if not text:
-        return {"ok": False, "name": name, "kind": kind, "error": _human_error(err, ext)}
+        # AN EMPTY SERVER MUST NOT LOOK LIKE AN UNREADABLE FILE. This is the failure that produced the
+        # bug report: every engine was absent, the PDF branch's `err = perr or kerr` let PP-OCR's
+        # "the OCR engine is not installed" WIN over Kreuzberg's "Kreuzberg not installed", and the
+        # user was told their document was the problem — while the model, handed the same sentence,
+        # explained the file to them from its filename. A missing engine is an OPERATOR fault with a
+        # one-line remedy, and it is reported as one, separately from the file's own error.
+        out = {"ok": False, "name": name, "kind": kind, "error": _human_error(err, ext)}
+        _blocked = _blocking_engines(kind, ext, engine_status())
+        if _blocked:
+            out["engines_missing"] = _blocked
+            out["operator_error"] = True
+            out["error"] = (
+                "this server has no engine installed that can read this file type "
+                f"(missing: {', '.join(_blocked)}) — run "
+                "`pip install -r requirements.txt` on the server, then re-attach")
+        return out
 
     truncated = len(text) > MAX_CHARS
     if truncated:

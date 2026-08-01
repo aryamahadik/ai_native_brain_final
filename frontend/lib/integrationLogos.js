@@ -127,6 +127,25 @@ const LOGOS = {
     // attributes have to travel with the body or the three shapes render as filled blobs.
     body: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/></g>",
   },
+  /* NOT one of the 18 connected integrations — the ATTACHED-DOCUMENT source, kept here for exactly
+     the reason `web_scrape` above is. A file the PM attaches when creating an initiative becomes a
+     signal carrying integration='document' and flows through every logo surface in the product
+     (Identify signal clusters, evidence rows, the validation graph, the Data table). Without an
+     entry, `resolveSlug('document')` returns null and every one of them falls to the neutral letter
+     chip — the exact bug the sibling comment records for scraped pages.
+
+     The mark is the platform's OWN `file` glyph (components/atmos-ui/Icon.js), not a vendor mark:
+     a document has no brand, and this map's rule is that we never guess a third party's logo.
+     Deliberately absent from INTEGRATION_SLUGS, which is the catalog of the 18 CONNECTED
+     integrations and drives the connect UI. */
+  document: {
+    name: "Document", vb: "0 0 24 24", mono: true, scale: 0.95,
+    light: "#5b5750", dark: "#b9b3a8",
+    // STROKE geometry like web_scrape: BrandLogo's <svg> declares no fill/stroke of its own (a brand
+    // body carries fill="currentColor"), so the icon set's stroke attributes must travel with the
+    // body or the outline renders as a filled blob.
+    body: "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z\"/><path d=\"M14 3v5h5\"/><path d=\"M9 13h6M9 17h4\"/></g>",
+  },
 };
 
 /** Display-name / domain / common-alias -> canonical slug. */

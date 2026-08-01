@@ -9,6 +9,7 @@ import {
   getClusterRecords,
   deleteInitiativeSignal,
   createInitiative,
+  createInitiativeFromFiles,
   cancelInitiativeBuild,
   updateInitiative,
   deleteInitiative,
@@ -899,9 +900,16 @@ export default function InitiativesPage({ workspaceId, onNavigate, deepLink = nu
         <NewInitiativeModal
           products={productOpts}
           onClose={() => setModal(false)}
-          onCreated={() => {
+          onCreated={(created) => {
             setModal(false);
             load();
+            // A document-driven create returns while the AI is still reading the files
+            // (build_status 'running'), so OPEN it — the detail's existing build banner and
+            // 3.5s poll are what show the analysis arriving. A plain manual create is born
+            // 'ready' with nothing to watch, so it stays on the list exactly as before.
+            if (created?.id && created.build_status && created.build_status !== "ready") {
+              setOpenId(created.id);
+            }
           }}
         />
       )}
@@ -1937,6 +1945,11 @@ function LRow({
 // ── New initiative (manual) ───────────────────────────────────────────────────
 // Exported: the Products detail page opens this SAME popup in place (no redirect).
 // `initialProductId` preselects that product; omitted → first product (unchanged).
+// How many files one create can carry. Mirrors the server's INITIATIVE_DOC_MAX_FILES so the user is
+// told here rather than having the extras silently dropped server-side.
+const NEWINI_MAX_FILES = 12;
+const _fmtBytes = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
 export function NewInitiativeModal({ products, onClose, onCreated, initialProductId = null }) {
   const [name, setName] = useState("");
   const [productId, setProductId] = useState(initialProductId || products[0]?.[0] || "");
@@ -1944,6 +1957,12 @@ export function NewInitiativeModal({ products, onClose, onCreated, initialProduc
   const [impact, setImpact] = useState("medium");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  // ATTACHED DOCUMENTS. When this is non-empty the create goes to /api/initiatives/from-files and the
+  // AI reads ONLY these files to fill the initiative. Empty → the original create call, unchanged.
+  const [files, setFiles] = useState([]);
+  const [drag, setDrag] = useState(false);
+  const dragDepth = useRef(0);
+  const fileRef = useRef(null);
   const ref = useRef(null);
   useEffect(() => {
     ref.current?.focus();
@@ -1956,12 +1975,72 @@ export function NewInitiativeModal({ products, onClose, onCreated, initialProduc
     return () => document.removeEventListener("keydown", k);
   }, [onClose]);
 
+  // De-duplicated by (name,size) so dropping the same file twice — or dropping then picking it — does
+  // not send it to the extractor twice and double-count it in the evidence.
+  const addFiles = (list) => {
+    const picked = Array.from(list || []);
+    if (!picked.length) return;
+    setErr(null);
+    setFiles((prev) => {
+      const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
+      const next = [...prev];
+      for (const f of picked) {
+        const k = `${f.name}:${f.size}`;
+        if (seen.has(k) || next.length >= NEWINI_MAX_FILES) continue;
+        seen.add(k);
+        next.push(f);
+      }
+      if (next.length >= NEWINI_MAX_FILES && prev.length + picked.length > NEWINI_MAX_FILES) {
+        setErr(`Up to ${NEWINI_MAX_FILES} files — the extras were not added.`);
+      }
+      return next;
+    });
+    if (fileRef.current) fileRef.current.value = "";
+  };
+  const removeFile = (i) => setFiles((prev) => prev.filter((_, ix) => ix !== i));
+
+  // dragDepth counts enter/leave across DESCENDANTS — dragleave fires on every child boundary, so a
+  // naive setDrag(false) flickers the overlay off while the pointer is still inside. Same pattern as
+  // FilesView. Only a drag carrying FILES arms it, so dragging selected text over the modal is inert.
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  const onDragEnter = (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth.current += 1; setDrag(true); };
+  const onDragOver = (e) => { if (hasFiles(e)) e.preventDefault(); };
+  const onDragLeave = (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDrag(false);
+  };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDrag(false);
+    addFiles(e.dataTransfer?.files);
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     if (!name.trim() || busy) return;
     setBusy(true);
     setErr(null);
     try {
+      if (files.length) {
+        // DOCUMENT-DRIVEN CREATE. One multipart request carries the name AND every file, so this is a
+        // single await — both call sites close the modal the instant onCreated fires, and a per-file
+        // upload loop after that point would be running inside an unmounted component.
+        // type/impact are applied server-side from the same form fields.
+        const { initiative, skipped } = await createInitiativeFromFiles({
+          name: name.trim(), files, product_id: productId || null, type, impact,
+        });
+        if (skipped?.length) {
+          // Partial success is reported, never swallowed: the initiative WAS created from the files
+          // that could be read, and the user needs to know which ones were not.
+          toast(`Created — but ${skipped.length} file(s) could not be read: ` +
+                skipped.map((s) => s.name).join(", "), { type: "error" });
+        }
+        onCreated(initiative);
+        return;
+      }
       // a manual initiative seeds a minimal real result (the title) — the owner is still server-derived,
       // and the user refines type/impact below + stage/category later.
       const created = await createInitiative({
@@ -1996,12 +2075,21 @@ export function NewInitiativeModal({ products, onClose, onCreated, initialProduc
             onClick={submit}
             disabled={!name.trim() || busy}
           >
-            {busy ? "Creating…" : "Create initiative"}
+            {busy
+              ? (files.length ? "Reading documents…" : "Creating…")
+              : (files.length ? `Create & analyse ${files.length} file${files.length > 1 ? "s" : ""}` : "Create initiative")}
           </Button>
         </>
       }
     >
-      <form className="iv-newini" onSubmit={submit}>
+      <form
+        className={`iv-newini${drag ? " iv-newini--drag" : ""}`}
+        onSubmit={submit}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
         {/* Product leads the form (under the modal title, above the name input) — a
             compact searchable picker, since a workspace can hold many products. */}
         <div className="iv-newini__field iv-newini__field--product">
@@ -2057,6 +2145,76 @@ export function NewInitiativeModal({ products, onClose, onCreated, initialProduc
               }))}
             />
           </div>
+        </div>
+
+        {/* ── ATTACH DOCUMENTS ────────────────────────────────────────────────────────────
+            Optional. With no files this is inert and the create is exactly what it always was.
+            With files, the AI reads ONLY these documents and fills the initiative in — the
+            copy says that plainly, because the difference between "the AI searched your tools"
+            and "the AI read these files" is the thing the user needs to know. */}
+        <div className="iv-newini__docs">
+          <div className="iv-newini__docshead">
+            <span className="label">Attach documents</span>
+            <span className="iv-newini__optional">optional</span>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => addFiles(e.target.files)}
+          />
+          {files.length === 0 ? (
+            <button
+              type="button"
+              className="iv-newini__drop"
+              onClick={() => fileRef.current?.click()}
+              disabled={busy}
+            >
+              <AtmosIcon name="upload" size={18} />
+              <span className="iv-newini__dropt">Drop files here, or click to browse</span>
+              <span className="iv-newini__drops">
+                The AI will read only what you attach — a PRD, a research summary, an incident
+                write-up, a spreadsheet — and use it to draft the problem, hypotheses, solutions
+                and a confidence score you can check against the exact passages it cites.
+              </span>
+            </button>
+          ) : (
+            <>
+              <ul className="iv-newini__files">
+                {files.map((f, i) => (
+                  <li key={`${f.name}:${f.size}:${i}`} className="iv-newini__file">
+                    <AtmosIcon name="file" size={15} className="iv-newini__fileico" />
+                    <span className="iv-newini__filen" title={f.name}>{f.name}</span>
+                    <span className="iv-newini__filesz">{_fmtBytes(f.size)}</span>
+                    <IconButton
+                      icon="x"
+                      size="sm"
+                      aria-label={`Remove ${f.name}`}
+                      disabled={busy}
+                      onClick={() => removeFile(i)}
+                    />
+                  </li>
+                ))}
+              </ul>
+              <div className="iv-newini__docsfoot">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="plus"
+                  type="button"
+                  disabled={busy || files.length >= NEWINI_MAX_FILES}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  Add more
+                </Button>
+                <span className="iv-newini__hint">
+                  The AI reads these and nothing else. Analysis runs in the background — you can
+                  leave the page.
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         {err && (

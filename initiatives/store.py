@@ -1261,6 +1261,28 @@ def set_build_status(iid, status, step=None, error=None, target=None):
         return False
 
 
+def set_build_input(iid, result, target=None):
+    """Re-stash the build's resumable input mid-flight.
+
+    `create_pending` writes `build_input` once, at insert, from what the caller already had. A
+    DOCUMENT build does not have its input then — the files have not been read yet — so it seeds the
+    row with a bare stub and calls this the moment the (expensive: LLM + NLI) synthesis completes.
+    Without it, a crash after synthesis would discard the analysis and the watchdog would find only
+    the stub, so the work would be lost even though it had finished.
+
+    Best-effort and never raises into the worker: failing to store the resume point must not fail a
+    build that is otherwise fine — it only costs recoverability if the process then dies."""
+    target = ensure_schema(target)
+    try:
+        _arcade(f"UPDATE {_TYPE} SET build_input=:pbin, updated_at=:pup WHERE id=:id",
+                {"id": iid, "pbin": result if isinstance(result, dict) else {}, "pup": _now()},
+                target, kind="command")
+        return True
+    except Exception as e:                                            # noqa: BLE001
+        print("[initiatives] set_build_input failed:", e)
+        return False
+
+
 def get_build_status(iid, target=None):
     """Cheap read of just the build-lifecycle columns — the worker's cooperative-cancel check between
     stages, without re-shaping the whole detail row each time. {} on failure/not-found (never raises)."""
@@ -1382,11 +1404,54 @@ def finish_build(iid, fields, target=None):
             "pbstatus": "ready", "pbstep": "", "pberr": "", "pbfin": _now(),
             "pbin": {},   # drop the stashed investigation result now the build is done (resumability no longer needed)
         }
-        sql = (f"UPDATE {_TYPE} SET name=:pname, problem_statement=:pprob, clusters=:pcl, validate=:pval, "
-               f"hypotheses_src=:phsrc, primary_hyp_id=:pphid, solutions_src=:pssrc, signals_list=:psl, "
-               f"signals_total=:pst, source_mix=:psm, event_signal_ids=:pesi, signals=:psig, tc=:ptc, "
-               f"tracking_metric=:ptm, external_signals=:pext, measure=:pms, build_status=:pbstatus, build_step=:pbstep, "
-               f"build_error=:pberr, build_finished_at=:pbfin, build_input=:pbin, updated_at=:pup WHERE id=:id")
+        cols = ["name=:pname", "problem_statement=:pprob", "clusters=:pcl", "validate=:pval",
+                "hypotheses_src=:phsrc", "primary_hyp_id=:pphid", "solutions_src=:pssrc",
+                "signals_list=:psl", "signals_total=:pst", "source_mix=:psm",
+                "event_signal_ids=:pesi", "signals=:psig", "tc=:ptc", "tracking_metric=:ptm",
+                "external_signals=:pext", "measure=:pms", "build_status=:pbstatus",
+                "build_step=:pbstep", "build_error=:pberr", "build_finished_at=:pbfin",
+                "build_input=:pbin", "updated_at=:pup"]
+        # ── OPTIONAL: the FROZEN evidence catalog and the pre-built Validate/Decide cards ──────
+        # `create_from_investigation` persists these; this function never did, so a background
+        # build's `evidence_catalog`/`hypotheses`/`solutions` were accepted in `fields` and then
+        # silently dropped — the caller had no way to tell, and Validate fell back to rendering
+        # "Grounded fact cited in the investigation" with no record behind it (the exact state
+        # freezing the catalog at create was introduced to fix).
+        #
+        # Written ONLY when the caller actually supplies the key. That guard is what keeps the
+        # existing investigation-resume caller (`server._spawn_initiative_build`, which passes
+        # none of them) byte-identical: absent key → column untouched → the lazy first-view build
+        # still owns it, exactly as before.
+        # `confidence`/`confidence_pct`/`impact`/`snapshot` are OPTIONAL for the same reason and with
+        # the same guard. They exist because a build can now be spawned BEFORE its evidence is known:
+        # a document build creates its row first (so the user gets an id and a progress banner
+        # immediately) and only then reads the files, so the honest confidence does not exist until
+        # this call. `create_pending` seeds them from whatever `_derive` could compute up front —
+        # which for a document build is deliberately nothing — and this lands the real values.
+        # An investigation build passes none of these keys, so its columns are untouched.
+        _opt = (("evidence_catalog", "pecat", dict, {}), ("hypotheses", "phyp", list, []),
+                ("solutions", "psol", list, []), ("hypotheses_v", "phypv", int, 0),
+                ("solutions_v", "psolv", int, 0), ("snapshot", "psnap", dict, {}))
+        for key, pname, typ, default in _opt:
+            if key not in fields:
+                continue
+            val = fields.get(key)
+            params[pname] = (_int(val) if typ is int else (val if isinstance(val, typ) else default))
+            cols.append(f"{key}=:{pname}")
+        if "confidence" in fields:
+            # Closed vocabulary, exactly as `_derive` enforces it — an off-vocab label would silently
+            # become None downstream and the initiative would show no confidence at all.
+            params["pconf"] = _clean(fields.get("confidence"), CONFIDENCE, None)
+            cols.append("confidence=:pconf")
+        if "confidence_pct" in fields:
+            params["pconfp"] = _int_or_none(fields.get("confidence_pct"))
+            cols.append("confidence_pct=:pconfp")
+            # keep the TC snapshot's confidence leg consistent with the number just written
+            params["ptc"] = {**tc, "c": params["pconfp"]}
+        if "impact" in fields:
+            params["pimp"] = _clean(fields.get("impact"), IMPACTS, existing.get("impact") or "medium")
+            cols.append("impact=:pimp")
+        sql = f"UPDATE {_TYPE} SET {', '.join(cols)} WHERE id=:id"
         try:
             _arcade(sql, params, target, kind="command")
         except Exception as e:                                        # noqa: BLE001

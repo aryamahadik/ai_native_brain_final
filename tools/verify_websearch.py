@@ -356,8 +356,50 @@ def g12():
         check("G12", f"DEFAULT lane prompt carries: {k}", k in web)
 
 
+# ── G13 · REACH — a model invents precisely when it cannot read the real source ───────────────
+def g13():
+    import inspect
+    from webtool import search as S, config as C
+    src = inspect.getsource(S.read_page)
+    # MEASURED: 4 of 6 authoritative sources for a real shipping question were unreachable —
+    # bbb.org 403, trustpilot.com 403, ups.com ReadTimeout, and the FedEx rate card returned
+    # "non-text content (application/pdf)". The answer then contained a 40-cell invented rate table.
+    check("G13", "PDFs are read, not discarded as non-text", "_pdf_text" in src)
+    check("G13", "PDF extraction REUSES chat_files (one ladder, not a fork)",
+          "chat_files" in inspect.getsource(S._pdf_text))
+    check("G13", "a bot-walled 403 tries a real browser before giving up",
+          src.count("_stealth_html(url)") >= 1 and "bot-protection" in src)
+    check("G13", "an exhausted timeout also tries the browser (ups.com was a repeatable ReadTimeout)",
+          src.count("_stealth_html(url)") >= 2)
+    check("G13", "the receipt records HOW it was fetched", 'via=_via' in src)
+    st = inspect.getsource(S._stealth_html)
+    # Both were found by measurement: without set_event_loop every CDP call hung with
+    # "no response for method: Page.getFrameTree", and the scraper's driver is a module singleton
+    # whose websocket is bound to its creating loop.
+    check("G13", "stealth installs its event loop (CDP hangs otherwise)", "set_event_loop" in st)
+    check("G13", "stealth resets the singleton driver onto its own loop", "_reset_driver" in st)
+    check("G13", "stealth is serialised (one Chrome, process-wide)", "_STEALTH_LOCK" in st)
+    check("G13", "stealth is capped per process", "STEALTH_MAX_PER_PROCESS" in st)
+    check("G13", "stealth is bounded by a join timeout", "t.join(timeout=" in st)
+    check("G13", "stealth never raises into a read", "return None" in st)
+    check("G13", "stealth is a knob", hasattr(C, "STEALTH_FALLBACK"))
+    # BINARY SAFETY. `_CappedResp.text` is the body decoded with errors="replace", so every non-UTF8
+    # byte is ALREADY U+FFFD — re-encoding it corrupts the octets. A PDF through that path extracted
+    # to garbage: read_page returned ZERO rate figures while extracting the same document directly
+    # returned 148 dollar figures and 8,526 rate cells, deterministically. Carrying raw bytes restored
+    # 4,203 rate cells into the model's context.
+    check("G13", "_CappedResp carries RAW BYTES for binary sources", "content" in S._CappedResp.__slots__)
+    rp = inspect.getsource(S.read_page)
+    check("G13", "the PDF path reads bytes, not re-encoded text", 'getattr(r, "content"' in rp)
+    check("G13", "documents get their own (larger) budget than web pages",
+          "PDF_MAX_CHARS" in rp and C.PDF_MAX_CHARS > C.READ_MAX_CHARS)
+    from agentloop import tools_web as TW
+    check("G13", "the default lane does not re-truncate a PDF to the web-page cap",
+          "PDF_MAX_CHARS" in inspect.getsource(TW._web_search))
+
+
 def main():
-    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12):
+    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

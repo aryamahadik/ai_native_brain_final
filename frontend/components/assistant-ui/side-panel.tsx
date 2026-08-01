@@ -28,6 +28,7 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
+import { useAuiState } from "@assistant-ui/react";
 import { EXIT_MS, reducedMotion } from "@/lib/motion";
 import { usePanel, type PanelKind } from "@/components/aichat/panel-store";
 import { Favicon, hostOf } from "@/components/assistant-ui/web-search-tool";
@@ -845,6 +846,20 @@ const PANEL_BODIES: Record<PanelKind, () => React.ReactNode> = {
 export function SidePanel() {
   const open = usePanel((s) => s.open);
   const kind = usePanel((s) => s.kind);
+
+  // THE PANEL BELONGS TO A THREAD. It is ONE global (zustand) mount shared by every conversation and
+  // it carried no owner — so opening a preview in thread A and switching to thread B left A's
+  // artifact docked beside B's messages, reading as if it belonged to B. Reported exactly that way.
+  // The REMOTE id is the right identity, not `threadListItem.id`: the latter is the runtime's local
+  // handle and is a `__LOCALID_…` placeholder until the thread is persisted (the same trap §0bo hit
+  // when stamping chat attachments), so keying on it would fire a spurious close on every new chat.
+  const activeThread = useAuiState(
+    (s: any) =>
+      s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId)?.remoteId ?? null,
+  );
+  useEffect(() => {
+    usePanel.getState().syncThread(activeThread || null);
+  }, [activeThread]);
 
   // flag → animate → unmount.
   //

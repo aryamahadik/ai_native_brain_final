@@ -219,6 +219,44 @@ export async function uploadInitiativeFile(iid, file, signal) {
   return data;
 }
 
+/**
+ * @param {{ name: string, files: File[], product_id?: string|null, type?: string, impact?: string }} args
+ * Create an initiative FROM ATTACHED DOCUMENTS: the AI reads only these files and fills the
+ * initiative (problem statement, hypotheses, solutions, confidence) in the background.
+ *
+ * Multipart, so it cannot go through the shared JSON `call()` helper — and it deliberately does NOT
+ * go through `createInitiative` either: that endpoint is JSON-only and its branches are what every
+ * existing create flows through. One request carries the name AND every file, so the caller awaits a
+ * single promise (both `NewInitiativeModal` call sites close the modal the moment `onCreated` fires,
+ * so a per-file upload loop after that point would be running inside an unmounted component).
+ *
+ * Returns { initiative, documents, skipped } — the row already exists with `build_status:'running'`,
+ * so open it and the existing build banner + poll show progress. `skipped` lists any file that could
+ * not be read, with the reason.
+ */
+export async function createInitiativeFromFiles({ name, files, product_id = null, type = 'problem', impact = 'medium' }) {
+  const fd = new FormData();
+  fd.append('name', name);
+  fd.append('product_id', product_id || '');
+  fd.append('type', type || 'problem');
+  fd.append('impact', impact || 'medium');
+  for (const f of files || []) fd.append('files', f, f.name);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/initiatives/from-files`,
+      { method: 'POST', credentials: 'include', body: fd });
+  } catch {
+    throw new Error(`Could not reach the server at ${API_BASE} — is it running?`);
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok || !data?.ok || !data.initiative) {
+    throw new Error((data && (data.error || data.detail)) || `Could not create the initiative (${res.status})`);
+  }
+  notifyInitiativesChanged('created');
+  return { initiative: data.initiative, documents: data.documents || 0, skipped: data.skipped || [] };
+}
+
 export async function deleteInitiativeFile(iid, fid) {
   const d = await call(`/api/initiatives/${encodeURIComponent(iid)}/files/${encodeURIComponent(fid)}`, { method: 'DELETE' });
   if (!d?.ok) throw new Error(d?.error || 'Could not delete the file');
@@ -360,7 +398,8 @@ export default {
   getEvidence, markEvidence, removeHypothesis,
   getSolutions, getSolutionDetail, selectSolution, markSolutionCluster, removeSolution, removeSolutionSignal,
   getInitiativeFiles, getInitiativeFile, uploadInitiativeFile, deleteInitiativeFile,
-  createInitiative, getInitiativeBuildStatus, cancelInitiativeBuild, updateInitiative, deleteInitiative,
+  createInitiative, createInitiativeFromFiles, getInitiativeBuildStatus, cancelInitiativeBuild,
+  updateInitiative, deleteInitiative,
   lockMeasure, unlockMeasure, setMeasureStatus, takeMeasureReading, updateBaselines,
   setMeasureInterval, MEASURE_INTERVALS, customInterval,
 };

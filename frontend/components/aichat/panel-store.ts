@@ -52,6 +52,12 @@ export type PanelSource = {
 type PanelState = {
   open: boolean;
   kind: PanelKind | null;
+  /** WHICH THREAD this panel belongs to. The panel is a single global (zustand) mount shared by every
+   *  thread, and it carried no owner — so opening a preview in one conversation and switching to
+   *  another left the FIRST thread's artifact docked beside the SECOND thread's messages, looking
+   *  like it belonged there. `syncThread` closes it on a real switch. Null = opened before a thread
+   *  was known; treated as belonging to whatever thread is active, so it is never closed spuriously. */
+  ownerThreadId: string | null;
   /** the backend's `ws<YYYYMMDDHHMMSS>` job id, when the panel is showing a scrape */
   scrapeId: string | null;
   /** what is being scraped — the panel title */
@@ -87,6 +93,9 @@ type PanelState = {
   openPageDraft: (d: { id: string; title: string; icon?: string; blocks: DraftBlock[] }) => void;
   openHtml: (d: { id: string; title: string; html: string }) => void;
   close: () => void;
+  /** Called by the chat shell whenever the active thread changes. Closes a panel that belongs to a
+   *  DIFFERENT thread; leaves an unowned or same-thread panel alone. */
+  syncThread: (threadId: string | null) => void;
 };
 
 export const usePanel = create<PanelState>((set) => ({
@@ -109,20 +118,42 @@ export const usePanel = create<PanelState>((set) => ({
   htmlDoc: "",
   htmlTitle: "",
   htmlDraftId: "",
+  ownerThreadId: null,
   openScrape: (query, scrapeId, seeds = []) =>
-    set({ open: true, kind: "scrape", query, scrapeId, seeds }),
+    set({ open: true, kind: "scrape", query, scrapeId, seeds, ownerThreadId: activeThreadId }),
   openSources: (sources, activeUrl = null) =>
-    set({ open: true, kind: "sources", sources, activeUrl }),
+    set({ open: true, kind: "sources", sources, activeUrl, ownerThreadId: activeThreadId }),
   openRecord: (nodeId, label = "") =>
-    set({ open: true, kind: "record", recordId: nodeId, recordLabel: label }),
+    set({ open: true, kind: "record", recordId: nodeId, recordLabel: label,
+          ownerThreadId: activeThreadId }),
   openArtifact: (id, name = "", mime = "") =>
-    set({ open: true, kind: "artifact", artifactId: id, artifactName: name, artifactMime: mime }),
+    set({ open: true, kind: "artifact", artifactId: id, artifactName: name, artifactMime: mime,
+          ownerThreadId: activeThreadId }),
   openPageDraft: (d) =>
     set({ open: true, kind: "page", pageDraftId: d.id, pageTitle: d.title,
-          pageIcon: d.icon || "", pageBlocks: d.blocks || [] }),
+          pageIcon: d.icon || "", pageBlocks: d.blocks || [],
+          ownerThreadId: activeThreadId }),
   openHtml: (d) =>
-    set({ open: true, kind: "html", htmlDraftId: d.id, htmlTitle: d.title, htmlDoc: d.html }),
+    set({ open: true, kind: "html", htmlDraftId: d.id, htmlTitle: d.title, htmlDoc: d.html,
+          ownerThreadId: activeThreadId }),
   // Only `open` flips. The payload is kept so the exit animation still has something to
   // render — the panel unmounts on the EXIT_MS timer, not the instant open goes false.
   close: () => set({ open: false }),
+  syncThread: (threadId) => {
+    activeThreadId = threadId ?? null;
+    const st = usePanel.getState();
+    // Close ONLY a panel that demonstrably belongs to a different thread. An unowned panel
+    // (opened before the thread id was known) is adopted rather than closed, so a legitimate
+    // preview is never yanked away mid-look.
+    if (st.open && st.ownerThreadId && st.ownerThreadId !== activeThreadId) {
+      set({ open: false });
+    } else if (st.open && !st.ownerThreadId) {
+      set({ ownerThreadId: activeThreadId });
+    }
+  },
 }));
+
+/** The thread a panel opened from. Module-level rather than store state because every `openX` is
+ *  called from non-React code paths (tool-UI callbacks, event handlers) that have no access to the
+ *  chat's React context — the same reason this store is zustand and not a context in the first place. */
+let activeThreadId: string | null = null;

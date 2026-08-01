@@ -503,7 +503,26 @@ export const PageDraftFooter: FC = () => {
     }
     return page ? { part: page, html: false } : null;
   }, [parts]);
-  if (!last || running) return null;
+  if (!last) return null;
+  /* WHILE RUNNING, SHOW THAT IT IS RUNNING. The finished card still waits for the turn to end (see
+     the note above — "last" keeps moving while text streams, so the real card must be the turn's
+     conclusion). But returning null for the WHOLE running turn produced the reported stall: the
+     model streams a large HTML document as a TOOL ARGUMENT, which emits no reasoning and no content,
+     so reasoning visibly stops, nothing renders for as long as the document takes, and then the
+     entire result appears at once. It looks like generation froze; it never did.
+     Only `render_html` gets the indicator — a page draft is small and completes quickly, and adding
+     a spinner there would be noise for a gap nobody perceives. */
+  if (running)
+    return last.html ? (
+      <div
+        className="aui-html-building mt-3 flex items-center gap-2 text-sm text-muted-foreground"
+        role="status"
+        aria-live="polite"
+      >
+        <Loader2Icon className="size-3.5 animate-spin" aria-hidden />
+        <span>Building the page — writing the document, this can take a moment…</span>
+      </div>
+    ) : null;
   const { part, html } = last;
   return html ? (
     <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status} />

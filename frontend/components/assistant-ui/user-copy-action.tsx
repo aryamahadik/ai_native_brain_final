@@ -20,7 +20,10 @@ import { useAuiState } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
-import { directiveTextToPlain } from "@/components/assistant-ui/directive-text";
+import {
+  directiveTextToPlain,
+  stripAttachmentEnvelopes,
+} from "@/components/assistant-ui/directive-text";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -43,7 +46,15 @@ export const UserCopyAction: FC<{ copiedDuration?: number }> = ({
     const chunks: string[] = [];
     for (const p of (parts ?? []) as readonly any[]) {
       if (p?.type !== "text" || typeof p.text !== "string" || !p.text) continue;
-      chunks.push(directiveTextToPlain(p.text));
+      // STRIP THE ATTACHMENT ENVELOPE TOO, not just the :command[] directive.
+      // An image attachment rides in the user's message as
+      // `<attachment name=… extracted_by=vision+ppocr>…</attachment>` carrying the OCR text AND the
+      // vision description — thousands of characters. `directiveTextToPlain` removes the directive
+      // and leaves that block, so copying an image query put the model's own extracted description
+      // on the clipboard instead of the sentence the user typed. Rendering already strips it
+      // (DirectiveText); the clipboard is the other end of the same requirement.
+      const plain = stripAttachmentEnvelopes(directiveTextToPlain(p.text)).trim();
+      if (plain) chunks.push(plain);
     }
     return chunks.join("\n\n").trim();
   }, [parts]);

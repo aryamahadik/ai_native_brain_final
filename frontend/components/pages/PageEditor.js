@@ -2781,6 +2781,107 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </Floating>
         ) : null}
       </div>
+      {/* PAGE CHROME — deliberately OUTSIDE `.doc`. `.doc` is now a CENTRED, width-limited reading
+          column, so anything inside it right-aligns to the column edge — which put the ⋯ menu in the
+          middle of the screen instead of the far right. This row is chrome, not document content, so
+          it spans the pad and its right-hand group lands directly under the "Saved" indicator above. */}
+      <div className="row gap2 pg-toolbar" style={{ marginTop: -2, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        {!cover ? (
+          <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
+        ) : <span aria-hidden="true" />}
+        <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
+          {/* live collaborators currently in this page (presence avatars, colored to match their cursors) */}
+          {collabOn && presenceAvatars.length ? (
+            <span className="pg-collab-avatars" title={`${presenceAvatars.length} other${presenceAvatars.length === 1 ? '' : 's'} editing this page`}>
+              {presenceAvatars.slice(0, 5).map((u) => (
+                <span key={u.conn} className="pg-collab-av" style={{ boxShadow: `0 0 0 2px ${u.color || 'var(--accent)'}` }} title={(u.user && u.user.name) || 'Someone'}>
+                  <Avatar id={u.user && u.user.avatar} seed={(u.user && (u.user.email || u.user.name)) || u.conn} size={22} />
+                </span>
+              ))}
+              {presenceAvatars.length > 5 ? <span className="pg-collab-more">+{presenceAvatars.length - 5}</span> : null}
+            </span>
+          ) : null}
+          {/* who created this page */}
+          {page?.owner?.name ? (
+            <span className="pg-creator" title={`Created by ${page.owner.name}`}>
+              <Avatar id={(members.find((m) => String(m.id) === String(page.owner.id)) || {}).avatar || page.owner.avatar} seed={page.owner.email || page.owner.name} size={22} />
+              <span className="pg-creator__nm">{page.owner.name}</span>
+            </span>
+          ) : null}
+          {/* all page actions folded into a ⋯ menu */}
+          <div style={{ position: 'relative' }} ref={moreRef}>
+            <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                // right-align the menu under the button: <Floating> clamps `x` as the LEFT edge,
+                // so hand it the point that puts the (min 220px) panel's right edge on the button.
+                setMoreMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 220 }));
+              }}>
+              {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
+                  ellipsis changed the button's intrinsic size and made the toolbar jump */}
+              <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
+            </IconButton>
+            {moreMenu ? (
+              <Floating anchor={moreMenu} className="menu pg-more-menu" role="menu" zIndex={330} gap={4}
+                onDismiss={() => setMoreMenu(null)} style={{ minWidth: 220 }}>
+                <div className="menu__group">AI</div>
+                <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
+                <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
+                <div className="menu__sep" />
+                {/* the two side panels are mutually exclusive — they dock in the SAME slot, and the
+                    history diff replaces the document body the comments rail aligns itself to */}
+                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowHistory(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
+                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowComments(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
+                <div className="menu__sep" />
+                <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
+                {/* SHARE — one control, three levels (replaces the old Public + Live-collaboration toggles). */}
+                <div className="menu__sep" />
+                <div className="menu__group">Share</div>
+                {shareLevel === 'restricted' ? (
+                  <div className="menu__item" aria-disabled style={{ opacity: 0.6, pointerEvents: 'none' }}><span>👥</span><span className="menu__item-t">Shared with attendees</span></div>
+                ) : (
+                  [
+                    { key: 'private', icon: '🔒', label: 'Private — only you' },
+                    { key: 'view', icon: '🌐', label: 'Workspace can view' },
+                    { key: 'edit', icon: '👥', label: COLLAB_AVAILABLE ? 'Workspace can edit · live collaboration' : 'Workspace can edit' },
+                  ].map((o) => (
+                    <div key={o.key} className="menu__item" role="button" aria-disabled={!canManage}
+                      style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                      title={!canManage ? 'Only the page’s creator can change sharing.' : undefined}
+                      onClick={() => { if (!canManage) return; setMoreMenu(null); setShareLevel(o.key); }}>
+                      <span>{o.icon}</span><span className="menu__item-t">{o.label}</span>
+                      {shareLevel === o.key ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}
+                    </div>
+                  ))
+                )}
+                <div className="menu__sep" />
+                <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                  onClick={() => { if (importing || locked) return; setMoreMenu(null); importRef.current && importRef.current.click(); }}>
+                  <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
+                </div>
+                {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
+                <div className="menu__sep" />
+                <div className="menu__group">Copy &amp; export</div>
+                {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
+                    pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
+                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
+                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
+                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
+                <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
+              </Floating>
+            ) : null}
+          </div>
+          <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
+        </div>
+        {coverEdit && (
+          <div className="row gap2" style={{ width: '100%', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+            <Button size="sm" variant="ghost" icon={<span>⬆</span>} disabled={locked || coverBusy} onClick={() => coverFileRef.current && coverFileRef.current.click()}>{coverBusy ? 'Uploading…' : 'Upload image'}</Button>
+            <input className="input grow" style={{ minWidth: 160 }} autoFocus disabled={locked} placeholder="…or paste an image URL and press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { const v = e.target.value.trim(); if (v) { setCover(v); saveMeta({ cover: v }); } setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} />
+            <input ref={coverFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={onCoverFile} />
+          </div>
+        )}
+      </div>
       <div className="doc fade-in pg-doc" style={{ maxWidth: docMaxW, zoom: zoom * fit }}>
         {cover ? (
           <div style={{ position: 'relative', height: 160, borderRadius: 'var(--r)', overflow: 'hidden', margin: '0 0 18px', backgroundImage: `url(${pageAssetUrl(cover)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}>
@@ -2791,103 +2892,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           </div>
         ) : null}
 
-        <div className="row gap2 pg-toolbar" style={{ marginTop: -2, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-          {!cover ? (
-            <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
-          ) : <span aria-hidden="true" />}
-          <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
-            {/* live collaborators currently in this page (presence avatars, colored to match their cursors) */}
-            {collabOn && presenceAvatars.length ? (
-              <span className="pg-collab-avatars" title={`${presenceAvatars.length} other${presenceAvatars.length === 1 ? '' : 's'} editing this page`}>
-                {presenceAvatars.slice(0, 5).map((u) => (
-                  <span key={u.conn} className="pg-collab-av" style={{ boxShadow: `0 0 0 2px ${u.color || 'var(--accent)'}` }} title={(u.user && u.user.name) || 'Someone'}>
-                    <Avatar id={u.user && u.user.avatar} seed={(u.user && (u.user.email || u.user.name)) || u.conn} size={22} />
-                  </span>
-                ))}
-                {presenceAvatars.length > 5 ? <span className="pg-collab-more">+{presenceAvatars.length - 5}</span> : null}
-              </span>
-            ) : null}
-            {/* who created this page */}
-            {page?.owner?.name ? (
-              <span className="pg-creator" title={`Created by ${page.owner.name}`}>
-                <Avatar id={(members.find((m) => String(m.id) === String(page.owner.id)) || {}).avatar || page.owner.avatar} seed={page.owner.email || page.owner.name} size={22} />
-                <span className="pg-creator__nm">{page.owner.name}</span>
-              </span>
-            ) : null}
-            {/* all page actions folded into a ⋯ menu */}
-            <div style={{ position: 'relative' }} ref={moreRef}>
-              <IconButton variant="ghost" size="sm" title={pageAiBusy ? 'AI is working…' : 'Page actions'} aria-label="Page actions"
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  // right-align the menu under the button: <Floating> clamps `x` as the LEFT edge,
-                  // so hand it the point that puts the (min 220px) panel's right edge on the button.
-                  setMoreMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 220 }));
-                }}>
-                {/* keep the glyph MOUNTED while the page AI runs (just dimmed) — swapping in a text
-                    ellipsis changed the button's intrinsic size and made the toolbar jump */}
-                <Icon name="dots" size={16} style={pageAiBusy ? { opacity: 0.45 } : undefined} />
-              </IconButton>
-              {moreMenu ? (
-                <Floating anchor={moreMenu} className="menu pg-more-menu" role="menu" zIndex={330} gap={4}
-                  onDismiss={() => setMoreMenu(null)} style={{ minWidth: 220 }}>
-                  <div className="menu__group">AI</div>
-                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('summarize'); }}><span>📝</span><span className="menu__item-t">Summarize page</span></div>
-                  <div className="menu__item" role="button" aria-disabled={!!(locked || pageAiBusy)} style={(locked || pageAiBusy) ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); runPageAi('actions'); }}><span>✅</span><span className="menu__item-t">Extract action items</span></div>
-                  <div className="menu__sep" />
-                  {/* the two side panels are mutually exclusive — they dock in the SAME slot, and the
-                      history diff replaces the document body the comments rail aligns itself to */}
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setCommentAnchor(null); setShowHistory(false); setShowComments((v) => !v); }}><span>💬</span><span className="menu__item-t">Comments{commentCount > 0 ? ` · ${commentCount}` : ''}</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); setShowComments(false); setShowHistory(true); }}><span>🕘</span><span className="menu__item-t">Version history</span></div>
-                  <div className="menu__sep" />
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleVerified(); }}><span>✔</span><span className="menu__item-t">{verified ? 'Verified' : 'Mark verified'}</span>{verified ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  <div className="menu__item" role="button" aria-disabled={!canManage} style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined} onClick={() => { setMoreMenu(null); toggleLocked(); }}><span>{lockField ? '🔒' : '🔓'}</span><span className="menu__item-t">{lockField ? 'Locked (read-only)' : 'Lock page'}</span>{lockField ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}</div>
-                  {/* SHARE — one control, three levels (replaces the old Public + Live-collaboration toggles). */}
-                  <div className="menu__sep" />
-                  <div className="menu__group">Share</div>
-                  {shareLevel === 'restricted' ? (
-                    <div className="menu__item" aria-disabled style={{ opacity: 0.6, pointerEvents: 'none' }}><span>👥</span><span className="menu__item-t">Shared with attendees</span></div>
-                  ) : (
-                    [
-                      { key: 'private', icon: '🔒', label: 'Private — only you' },
-                      { key: 'view', icon: '🌐', label: 'Workspace can view' },
-                      { key: 'edit', icon: '👥', label: COLLAB_AVAILABLE ? 'Workspace can edit · live collaboration' : 'Workspace can edit' },
-                    ].map((o) => (
-                      <div key={o.key} className="menu__item" role="button" aria-disabled={!canManage}
-                        style={!canManage ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                        title={!canManage ? 'Only the page’s creator can change sharing.' : undefined}
-                        onClick={() => { if (!canManage) return; setMoreMenu(null); setShareLevel(o.key); }}>
-                        <span>{o.icon}</span><span className="menu__item-t">{o.label}</span>
-                        {shareLevel === o.key ? <span className="menu__item-ck"><Icon name="check" size={13} /></span> : null}
-                      </div>
-                    ))
-                  )}
-                  <div className="menu__sep" />
-                  <div className="menu__item" role="button" aria-disabled={importing || locked} style={(importing || locked) ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
-                    onClick={() => { if (importing || locked) return; setMoreMenu(null); importRef.current && importRef.current.click(); }}>
-                    <span>⬆</span><span className="menu__item-t">{importing ? 'Importing…' : 'Import document'}</span>
-                  </div>
-                  {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
-                  <div className="menu__sep" />
-                  <div className="menu__group">Copy &amp; export</div>
-                  {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
-                      pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
-                  <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
-                  <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
-                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
-                </Floating>
-              ) : null}
-            </div>
-            <input ref={importRef} type="file" hidden accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.html,.htm,.epub,.md,.txt,.json,.xml,.rtf,.odt" onChange={onImportFile} />
-          </div>
-          {coverEdit && (
-            <div className="row gap2" style={{ width: '100%', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
-              <Button size="sm" variant="ghost" icon={<span>⬆</span>} disabled={locked || coverBusy} onClick={() => coverFileRef.current && coverFileRef.current.click()}>{coverBusy ? 'Uploading…' : 'Upload image'}</Button>
-              <input className="input grow" style={{ minWidth: 160 }} autoFocus disabled={locked} placeholder="…or paste an image URL and press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { const v = e.target.value.trim(); if (v) { setCover(v); saveMeta({ cover: v }); } setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} />
-              <input ref={coverFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={onCoverFile} />
-            </div>
-          )}
-        </div>
 
         {tagOpen && (
           <Floating anchor={tagAnchor || TAG_FALLBACK_ANCHOR} className="menu menu--search piv-railpick pg-tag-dd" zIndex={1200} gap={6} onDismiss={() => setTagOpen(false)}>

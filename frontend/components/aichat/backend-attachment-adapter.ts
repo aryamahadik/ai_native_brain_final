@@ -171,7 +171,19 @@ function modelText(a: ChatArtifact, text: string): string {
     ? fenceSafe(text)
     // `fenceSafe`, not `attr`: this is BODY prose, not an attribute value — HTML-escaping it would
     // put "&quot;" in front of the model. It only needs its delimiters neutralised like any body.
-    : `[No readable text could be extracted from this file — ${fenceSafe(a.note)}. Describe what you can from the filename and type, and say plainly that you could not read its contents.]`;
+    //
+    // ⚠️ THIS SENTENCE USED TO END "Describe what you can from the filename and type" — and the model
+    // did exactly as it was told. A user attached `cv_arya.pdf`, extraction failed, and the reply
+    // opened "based on the name it's a CV/resume for someone named Arya" — a confident claim about a
+    // document nobody had read, plus the raw server error recited as if it were advice. A filename is
+    // not evidence about contents: `q3.pdf` may hold anything, and inviting the guess is inviting a
+    // fabrication at the exact moment there is nothing to check it against. So the instruction is now
+    // the opposite, and the reason for the failure is labelled as a SERVER problem when it is one, so
+    // the model stops telling the user to re-export a file that was never the problem.
+    : `[The contents of this file could NOT be read. Reason: ${fenceSafe(a.note)}.\n`
+      + `Say plainly that you could not read it, and give the reason. Do NOT guess, infer or describe `
+      + `what the file contains — a filename is not evidence about its contents. Ask the user to `
+      + `paste the relevant part, or to re-attach it, only if the reason suggests that would help.]`;
   return `<attachment ${head}>\n${body}\n</attachment>`;
 }
 

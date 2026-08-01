@@ -4910,9 +4910,110 @@ citation markers `[1]`, years, and trivial integers (<=12: "3 carriers", "top 5"
 ⚠️ Caught by its own test: the first version scanned only UNIT-BEARING numbers and silently missed
 "break-even is at 1,850 orders" — exactly the bare-count precision being hunted.
 
+**⑩ THE REAL REASON ANSWERS WERE INVENTED: WE COULDN'T READ THE AUTHORITATIVE SOURCES (2026-07-31).**
+User compared our shipping analysis against a better one and asked why ours loses. The better answer
+carried things ours could not: "USPS moved its divisor from 166 to 139 on 12 July 2026", "Additional
+Handling above 10,368 cu in", a named BBB complaint with dates. Ours produced a 40-cell rate table to
+$0.01 precision, invented "tracking reliability 99.9% vs 99.7%", and concluded USPS #1 when the real
+weight band favours UPS. **The differences are RETRIEVAL failures, not style.** MEASURED — of six
+authoritative sources for that question, FOUR were unreachable:
+| source | before | after |
+|---|---|---|
+| FedEx Standard List Rates 2026 (the actual rate card, and the #2 organic result) | **`non-text content (application/pdf)`** | **16,065 chars, "Effective January 5, 2026"** |
+| ups.com rates/surcharges | ReadTimeout (12s) | 2,900 chars |
+| bbb.org complaints | 403 | reads |
+| trustpilot.com | 403 | 4,151 chars of real reviews |
+**A model invents precisely when it cannot reach the source.** Rate cards, tariffs, regulatory notices
+and filings are overwhelmingly PDFs, so an entire class of primary sources was silently dropped.
+· **PDFs** now extract via `search._pdf_text`, REUSING `chat_files.extract_text` (the pdfminer →
+MarkItDown → Kreuzberg ladder already in production for attachments) rather than forking a second PDF
+path. A PDF that will not extract is reported unreadable, never as an empty successful read.
+· **Bot walls**: `search._stealth_html` — a LAST-RESORT fetch through the repo's stealth-Chrome
+scraper, on a 403/999 or an exhausted timeout. ⚠️ **PLAIN CURL DOES NOT WORK AND WAS MEASURED BEFORE
+BUILDING THIS**: with full browser headers + Accept-Language + Sec-Fetch-*, bbb.org and trustpilot.com
+still returned 403 — Cloudflare-class protection fingerprints the TLS/HTTP2 stack, not the header set.
+A real browser does (1.1M chars from Trustpilot in 5.7s, 237k from ups.com in 4.1s).
+⚠️ **TWO LOAD-BEARING DETAILS, both found by measurement not reading**: (1) the new event loop MUST be
+installed with `asyncio.set_event_loop` — without it every CDP call hung with "no response for method:
+Page.getFrameTree", and the identical fetch worked from a plain `asyncio.run()` in the main thread,
+which made a loop-binding bug look like a site problem; (2) the scraper's driver is a MODULE-LEVEL
+SINGLETON whose websocket is bound to its creating loop, so it is reset before and after — one Chrome
+launch per rescue is the price of correctness on a path that only runs for a page we otherwise could
+not read at all. Serialised by a process lock (one Chrome), capped, join-bounded, fail-open, and the
+result's `via` records `stealth` so the receipt stays honest.
+
+**⑪ "ARE YOU SURE IT ISN'T A MODEL ISSUE?" — the ORACLE TEST, which caught a regression I had just
+shipped.** I had asserted the failure was retrieval, not reasoning, WITHOUT testing the counterfactual.
+The cheap test (§0bj's own lesson): hand the model the REAL evidence and see what it does. Built an
+oracle pack from the now-readable primary sources (FedEx rate card via `pdf`, USPS via `httpx`, UPS +
+Trustpilot via `stealth` — 38,173 chars) and measured invented figures with `verify.unsupported_numbers`.
+| arm (identical real evidence) | numbers | unsupported | verdict |
+|---|---|---|---|
+| OLD prompt | 32 | 2 (6%) | mostly grounded |
+| NEW prompt (first cut) | 7 | 0 (0%) | grounded and **USELESS** |
+**Retrieval WAS the dominant cause** — given real sources even the old prompt invented 2 of 32, against
+~40 fabricated rate cells when it could not see the rate card. **But there was also a reasoning defect,
+and it was MINE:** the new prompt scored 0% by REFUSING — "no rate table can be produced from the
+provided evidence". Pairing a hard precision warning with a strong permission to abstain ("it costs you
+nothing") gave the model an easy exit and it took it; §0bj already measured that failure costing 13
+points when refusal hit 19%. FIX: a `DO THE WORK` clause in BOTH lanes — a MODELLED estimate from
+authoritative published inputs WITH stated assumptions is the CORRECT answer; abstention is for missing
+INPUTS, not unfinished arithmetic ("published rate cards apply to everyone, which is why they are
+published"). After: **7 -> 28 numbers, 2,033 -> 3,653 chars**, real cited figures ($45.22 Priority
+Overnight, $6.93 Ground Advantage commercial, $6.60 residential surcharge effective 6 Jul 2026).
+⚠️ n=1 per arm and the OLD arm scored 2 then 0 unsupported across two runs — LLM variance is larger than
+the between-arm gap on that metric, so ONLY the refusal change (7->28) is a claim; the unsupported-count
+difference is NOT.
+
+**⑫ THE MODEL WAS RIGHT AND I WAS MEASURING THE WRONG THING — a binary-corruption bug.** The fixed
+answer still said the FedEx Ground pages "were not extracted", which was TRUE and pointed at us.
+MEASURED: the rate card extracts to 119,998 chars holding **8,526 bare `NN.NN` rate cells** (tables drop
+the `$`, so my "$ figures" metric was the wrong instrument), while `READ_MAX_CHARS`=16,000 preserved
+~13%. Two fixes: documents get their own budget (`PDF_MAX_CHARS`=60,000, honoured downstream so the
+agentic lane cannot re-trim a rate card to a web-page cap), and — the real bug — **`_CappedResp` carried
+no raw bytes**, so `getattr(r,"content",None)` fell through to `r.text.encode()`; `text` is the body
+decoded with `errors="replace"`, so every non-UTF8 byte was ALREADY U+FFFD and the PDF extracted to
+garbage. Raising the cap alone made it look WORSE (19 -> 0 $ figures) which is what exposed it.
+`_CappedResp` now carries `content`. **RESULT: 4,203 real rate cells reach the model, from ~0.**
+⚠️ STILL NOT DONE: head+tail on a 120k document is the wrong primitive for a 100-page rate card — the
+right fix is QUERY-RELEVANT section selection (keep the windows matching the query's terms), which needs
+the query threaded into `read_page`. Not built. 49% of the cells survive; the rest are in the middle.
+
+**⑬ FOUR UI/CONTEXT DEFECTS (2026-07-31).**
+· **Preview panel leaked across threads.** `panel-store` is ONE global zustand mount shared by every
+conversation and carried NO owner, so a preview opened in thread A stayed docked beside thread B's
+messages. Added `ownerThreadId` (stamped by all 7 openers) + `syncThread`, called from `SidePanel`.
+⚠️ It keys on the **REMOTE** thread id, not `threadListItem.id` — the latter is a `__LOCALID_…`
+placeholder until the thread persists (the §0bo trap), so keying on it would close the panel on every
+new chat. An UNOWNED panel is adopted, never closed, so a legitimate preview is not yanked away.
+· **Image text leaked into the copied query.** `UserCopyAction` applied `directiveTextToPlain` (strips
+`:command[]`) but NOT `stripAttachmentEnvelopes`, so copying an image query put the whole
+`<attachment …>` block — OCR text AND the vision description, thousands of chars — on the clipboard.
+Rendering already stripped it; the clipboard is the other end of the same requirement.
+· **HTML generation looked frozen.** `page-draft-card.tsx` did `if (!last || running) return null` — so
+for the WHOLE running turn nothing rendered. The model streams a large HTML document as a TOOL
+ARGUMENT, which emits no reasoning and no content: reasoning visibly stops, dead air for as long as
+the document takes, then the entire result appears at once. The finished card still waits for the turn
+to end (it must — "last" keeps moving while text streams, §0bo), but a running `render_html` now shows
+a live building indicator. Scoped to render_html; a page draft completes too fast to need one.
+· **⚠️ QUERY-RELEVANT PAGE SELECTION — BUILT, MEASURED NEGATIVE, NOT WIRED.** Asked to stop feeding
+whole pages to the model. The big win was already shipped (trafilatura main-text: 21% fewer chars,
+55% on some pages, nav-words halved) — pages have not been raw HTML for a while. On top of that,
+extractive selection measured WORSE than blind head+tail on the real FedEx rate card at a 9,000-char
+budget, TWICE: term-overlap kept **531 rate cells vs head+tail's 604**; adding numeric-density scoring
+kept 531 with **0% token saving**. ROOT CAUSE: PDF-extracted tables carry almost no blank lines, so
+splitting on `\n\n` yields ONE enormous block for the whole rate section — selection can only take
+it whole or drop it whole, which is also why a prose question still pulled in 300 rate cells. No
+scoring fixes a segmentation with nothing to segment; a real version needs STRUCTURE-AWARE
+segmentation (line-run detection, heading boundaries, a layout-preserving PDF extractor) FIRST.
+`relevant_windows` is kept in `extract.py`, documented and unwired, so the next attempt starts from
+the failure rather than from scratch. **The LLM distiller (`PAGE_DISTILL_SYSTEM`) is deliberately
+still out of the gather path**: one model call per page, answer quality bound to a weak worker model,
+and it can silently drop a fact — the reasons it was removed have not changed.
+
 **Knobs:** `READ_WEB_SEARCH_PROVIDERS` (+`BRAVE_SEARCH_API_KEY`/`EXA_API_KEY`) · `READ_WEB_QUERY_SHAPE`
 /`_MAX_TERMS`(6)/`_DROP_EVALUATIVE` · `READ_WEB_BUDGET_*` · `READ_WEB_AUTHORITY`/`_WEIGHT`/
-`READ_WEB_FIRST_PARTY_FLOOR` · `READ_WEB_VERIFY`/`_TOL` · `AGENT_WEB_AUTOREAD`(4)/`_READ_CAP`(9000)/`AGENT_WEB_MAX_SEARCHES`(6)/`AGENT_WEB_READ_DEADLINE`(25).
+`READ_WEB_FIRST_PARTY_FLOOR` · `READ_WEB_VERIFY`/`_TOL` · `AGENT_WEB_AUTOREAD`(4)/`_READ_CAP`(9000)/`AGENT_WEB_MAX_SEARCHES`(6)/`AGENT_WEB_READ_DEADLINE`(25) · `READ_WEB_STEALTH_FALLBACK`(1)/`_TIMEOUT`/`_MAX` · `READ_WEB_PDF_MAX_CHARS`(60000).
 
 ## 0bq. HTML ARTIFACTS — the AI builds a web page, renders it isolated, and can ship it to Pages (2026-07-31)
 
@@ -5150,3 +5251,84 @@ checker was wrong. Fixed to require a genuine side-by-side pair.
 **Residual, stated not hidden:** `.doc` is centred within a pad whose padding is asymmetric (72 left
 for the gutter, 44 right), so the column sits **14px right of true viewport centre** at every width.
 Imperceptible, and making it symmetric would either cost content width or take the gutter's room.
+
+**Follow-up (2026-07-31 — two consequences of the centred column, fixed).**
+(1) **The page ⋯ menu moved to the middle of the screen.** It lives in the `.pg-toolbar` row, which
+was INSIDE `.doc` — harmless while `.doc` was full-window, but once `.doc` became a centred 720px
+reading column its right-aligned group right-aligned to the COLUMN edge. That row is page CHROME,
+not document content, so it is now a sibling of `.doc` in the pad: the ⋯ sits 44px from the viewport
+edge (the pad's own right padding), directly under the Saved indicator, exactly where it was before.
+**Anything right-aligned that belongs to the page rather than the document must live outside `.doc`.**
+(2) **The 58px column gap read as too much space.** It was derived from the gutter handle so the
+controls could never touch a neighbour; the user asked for the columns closer and explicitly accepted
+the overlap ("let those buttons overlap further"). The gap is now a tight **24px** and is NO LONGER
+derived — a deliberate trade of clearance for tightness, which is why the gate asserts the tight
+value plus the thing that makes an overlapping control still readable: a handle crossing into the
+neighbour gets `z-index` and an opaque plate so it floats ABOVE that text instead of tangling with
+it (measured: 28px overlap, opaque background, z-index 3). Columns gained the space back — 2 columns
+went 481px → 498px each, 3 went 401 → 424.
+
+## 0bt. PAGES EXPORT — fidelity: the export now looks like the page (2026-07-31)
+
+User: *"add option to export INDIVIDUAL BLOCKS"*, *"if I export something like a spreadsheet as PDF or
+MD or HTML it should be EXACT SAME the way it was visible — blocks or UI or drag within blocks"*, and
+*"in chat when generating a file give an option to download it"*. Gates: G11 in
+`python3 -m tools.verify_block_clipboard`.
+
+**① THE COLUMN LAYOUT WAS SIMPLY ABSENT FROM EVERY EXPORT.** The editor groups blocks into rows of
+columns by `row`/`col`/`span`; `blocksBodyHtml` walked the array FLAT, so a page the user had
+arranged side by side came back as one stacked list in .html, .pdf AND .md. Added `groupRows()`,
+mirroring the editor's grouping rule exactly, and a `.pgx-row`/`.pgx-col` flex container that carries
+`span` as a width weight (a 2:1 split stays 2:1), avoids breaking across printed pages, and stacks
+below 700px. ⚠️ **A regression I caught with a test and would not have seen by eye:** `groupRows`
+gives every un-columned block its own row, so emitting row-by-row turned a five-item bullet list into
+FIVE one-item lists. Consecutive full-width rows are now buffered and emitted as ONE sequence.
+
+**② THE SERIALIZERS COULD NOT SEE HALF THE PAGE, because the data is not on the block.** A
+`spreadsheet` block stores only `sheet_id` (the workbook lives in `page_sheets`), so it exported as a
+bare "open the page to view" card — the exact thing the user complained about. Fixed with a
+`resolveExtras()` prefetch: the three `exportPage*` functions are now **async** and gather what the
+blocks reference BEFORE serializing, handing it in as `extra`. **`blocksToHtml`/`blocksBodyHtml` stay
+SYNCHRONOUS on purpose** — the block clipboard builds both flavors inside a user gesture and cannot
+await anything. Everything that needs fetching belongs in that one function, not deeper in the
+renderer.
+
+**③ THE SPREADSHEET RENDERS AS ITS REAL GRID.** Univer's shape was read off @univerjs/core's own type
+definitions rather than guessed: `sheetOrder` → `sheets[id].cellData[row][col]` → `{v,t,f,p,s}`, plus
+`mergeData` and a workbook-level `styles` table. The export reproduces values, **a formula cell's
+COMPUTED value** (`v`, not the `=SUM(...)` source), rich text via `p.body.dataStream`, merged cells as
+colspan/rowspan, every worksheet, and per-cell bold/italic/underline/strike/colour/background/size/
+alignment resolved through the style table. Bounded (500×40) and it SAYS so when it truncates.
+Markdown gets the same grid as a real table, values only.
+
+**④ EQUATIONS AND IMAGES.** The editor draws equations with KaTeX; the export printed the raw LaTeX
+source, so the user saw `\frac{a}{b}` where the page showed a fraction. Now pre-rendered to
+**MathML** — which browsers render natively, so it needs neither KaTeX's stylesheet nor its font
+files and the .html stays self-contained — imported dynamically so KaTeX never lands in the
+clipboard's bundle. Images were worse: the editor renders them through `pageAssetUrl` but the export
+emitted `b.url` RAW, so an uploaded asset's root-relative `/api/pages/asset/…` was a **broken image
+in every downloaded .html** (it worked in the print iframe, which is same-origin — which is why it
+survived). Now absolutised, and inlined as `data:` URIs (bounded 4 MB × 40) so the file genuinely
+carries its own pictures rather than only rendering while the reader is logged in.
+
+**⑤ EXPORT ONE BLOCK.** The block ⋯ menu gained Export ▸ Markdown / HTML / PDF, running the SAME
+three serializers. Two things a single-block export has to get right, both mirroring what is on
+screen: a collapsed toggle exports WITH the blocks it is hiding (`expandHidden`), and the block's
+column identity is stripped so it does not export as a lone 33%-wide column. A multi-block selection
+wins over the clicked block.
+
+**⑥ CHAT DOWNLOAD.** The drafted-page card gained Download ▸ PDF / HTML / Markdown, running the same
+Pages serializers on the same block array the preview renders — so the file and the page it would
+become cannot drift. ⚠️ `stopPropagation` on the menu wrapper is load-bearing: the click-away
+listener fires on document `mousedown`, i.e. BEFORE the menu's own click, so without it choosing a
+format closed the menu and the click never landed.
+
+**VERIFIED:** 136 gate checks · export suites executed against the REAL module — columns 13/13,
+spreadsheet 25/25 (styles, merges, formulas, multi-sheet, 4 degenerate workbooks), equations+images
+10/10, plus the existing 32/15/15/10 clipboard suites · tsc clean · production build clean · and a
+**rendered screenshot** of a real export showing the two-column row, the spreadsheet grid and the
+typeset fraction. ⚠️ **NOT done / honestly outstanding:** the inline `database` block's export was not
+re-examined against its live UI (filters/sorting/option colours may still diverge); `html_artifact`
+deliberately stays an inert card (§0bq security boundary — do not inline it into the export, which
+`exportPagePdf` writes into a same-origin unsandboxed iframe); Markdown still cannot express columns
+and emits them in reading order.

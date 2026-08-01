@@ -5048,6 +5048,119 @@ def _build_validate_confidence(result, ident):
             "factors": factors, "integrations": integ_counts}
 
 
+# The integration slug every document-derived signal carries. Read from the synthesizer so the two
+# can never drift (it is what `from_docs.build_result` stamps on each subgraph node). Not one of the
+# 18 connected integrations — the same deliberate exception `web_scrape` is; see the matching entry
+# in frontend/lib/integrationLogos.js.
+DOC_SIGNAL_INTEGRATION = "document"
+
+
+def _build_validate_confidence_docs(result, ident):
+    """The Validate confidence decomposition for a DOCUMENT-SOURCED initiative (files attached in the
+    manual create flow). Same output SHAPE as `_build_validate_confidence` — {overall, threshold,
+    factors[], integrations[]} — so the Validate gauge and factor rail render it unchanged.
+
+    THIS IS A SEPARATE FUNCTION, NOT A BRANCH INSIDE `_build_validate_confidence`, ON PURPOSE. That
+    one is the investigation's rubric and is asserted on by the initiative verify gates; leaving it
+    untouched is what guarantees the investigation path stays byte-identical.
+
+    WHY THE RUBRIC DIFFERS — and why that is honest rather than lenient. The investigation rubric
+    scores six factors, two of which a document CANNOT have: `outcome_signal` measures a failure rate
+    across telemetry, and `graph_connectivity` counts grounded edges in the KG subgraph. A document
+    set has neither, so scoring them 0/15 and 0/10 would not be measuring low confidence — it would
+    be recording "not applicable" as "failed", and permanently docking 25 points from every
+    file-based initiative for evidence it was never possible to have. (Exactly the reasoning behind
+    `store._conf_pct_for`'s refusal to default a missing confidence to "medium".)
+
+    So the four factors that a document CAN genuinely support are scored, and they sum to 100:
+      • evidence volume      — how many grounded passages back this
+      • source diversity     — how many DISTINCT documents corroborate it (the analogue of
+                               cross-integration corroboration; one file agreeing with itself is not
+                               corroboration)
+      • grounding strength   — the REAL DeBERTa-NLI pass rate, weighted highest because for
+                               documents it is the only genuine verification available
+      • hypothesis support   — what share of the hypotheses actually have an entailed citation
+                               rather than being unbacked assertions
+
+    A missing/unchecked pass rate scores grounding at ZERO and says so. It is never defaulted — the
+    investigation rubric's `else 0.7` fallback would silently award 70% grounded to a document
+    nobody checked, which is the precise fabrication this whole feature has to avoid.
+    """
+    result = result or {}
+    grounding = result.get("grounding") if isinstance(result.get("grounding"), dict) else {}
+    stats = result.get("stats") if isinstance(result.get("stats"), dict) else {}
+    ds = result.get("doc_stats") if isinstance(result.get("doc_stats"), dict) else {}
+
+    n_docs = _si(ds.get("documents")) or len(result.get("documents") or [])
+    excerpts = _si(ds.get("excerpts")) or len(ident.get("cluster_signals") or [])
+    grounded = _si(ds.get("grounded_excerpts")) or _si(stats.get("survivors"))
+    pr = grounding.get("pass_rate")
+    checked = _si(grounding.get("checked"))
+    entailed = _si(grounding.get("entailed"))
+    has_pr = isinstance(pr, (int, float))
+    gr = float(pr) if has_pr else 0.0
+
+    hyps = [h for h in (result.get("hypotheses") or []) if isinstance(h, dict)]
+    entailed_refs = {str(c.get("cite")) for c in (result.get("evidence_chain") or [])
+                     if isinstance(c, dict) and c.get("entailed") is True}
+    backed = sum(1 for h in hyps if entailed_refs & {str(r) for r in (h.get("evidence_for") or [])})
+    hyp_frac = (backed / len(hyps)) if hyps else 0.0
+
+    # NO `node_ids` ON ANY FACTOR — deliberately, so the Validate bars stay INERT rather than
+    # dangling. The investigation rubric stamps them because its ids are real `kg_nodes` and the bar
+    # deep-links into the Data section; a document excerpt id is not a graph record, and
+    # `dataLink.kgSignalIds` passes it straight through, so a clickable bar would open the Data
+    # table filtered to ids that match nothing. An inert bar is honest; a link to an empty result
+    # is not. The evidence itself is readable on the Files tab, where the document actually lives.
+    docs_listed = [{"slug": DOC_SIGNAL_INTEGRATION, "count": excerpts}] if excerpts else []
+
+    def f(key, label, frac, mx, detail, fstats, node_ids=None):
+        return {"key": key, "label": label,
+                "score": int(round(max(0.0, min(1.0, frac)) * mx)), "max": mx,
+                "detail": detail, "stats": fstats, "integrations": [],
+                "node_ids": (node_ids or [])[:5000]}
+
+    _vol_target = int(os.environ.get("INITIATIVE_DOC_VOLUME_TARGET", "40"))
+    _div_target = int(os.environ.get("INITIATIVE_DOC_DIVERSITY_TARGET", "4"))
+    factors = [
+        f("evidence_volume", "Evidence volume", grounded / float(_vol_target), 25,
+          f"{grounded} passage(s) in the attached documents were verified to support a claim in this "
+          f"analysis, out of {excerpts} read. The score fills toward a {_vol_target}-passage target — "
+          "more supporting text means more to stand on.",
+          [{"k": "Grounded passages", "v": grounded}, {"k": "Passages read", "v": excerpts},
+           {"k": "Full-score target", "v": _vol_target}]),
+        f("source_diversity", "Source diversity", n_docs / float(_div_target), 20,
+          f"The analysis draws on {n_docs} attached document(s). A problem described independently in "
+          f"several documents is better evidenced than one described in a single file — a document "
+          f"agreeing with itself is not corroboration. Full score at {_div_target}+ documents.",
+          [{"k": "Documents", "v": n_docs}, {"k": "Full-score target", "v": _div_target}],
+          ),
+        f("grounding_strength", "Grounding strength", gr, 35,
+          (f"{entailed}/{checked} of the analysis's claims were NLI-verified as entailed by the exact "
+           f"passage they cite ({int(round(gr * 100))}% grounded) — the core anti-hallucination check, "
+           "and for documents the only real verification there is."
+           if has_pr else
+           "The grounding model was unavailable, so no claim could be checked against the documents. "
+           "This scores zero rather than being assumed — an unverified claim is not a verified one."),
+          [{"k": "Entailed claims", "v": entailed}, {"k": "Checked", "v": checked},
+           {"k": "Pass rate", "v": (f"{int(round(gr * 100))}%" if has_pr else "not checked")}]),
+        f("hypothesis_support", "Hypothesis support", hyp_frac, 20,
+          f"{backed} of {len(hyps)} hypothes{'is' if len(hyps) == 1 else 'es'} carry at least one "
+          "citation that was verified against the documents. A hypothesis with no verified citation "
+          "is an assertion, not a finding.",
+          [{"k": "Backed hypotheses", "v": backed}, {"k": "Total", "v": len(hyps)}]),
+    ]
+    earned, possible = sum(x["score"] for x in factors), sum(x["max"] for x in factors)
+    overall = int(round(earned / possible * 100)) if possible else 0
+    return {"overall": overall, "threshold": int(os.environ.get("VALIDATE_CONF_THRESHOLD", "60")),
+            "factors": factors, "integrations": docs_listed,
+            # tells the UI (and a human reading the stored row) which rubric produced these numbers,
+            # so a document initiative's factors are never mistaken for an investigation's.
+            "basis": "documents",
+            "basis_note": ("Scored against the attached documents only. Telemetry outcome and graph "
+                           "connectivity are not scored because a document set has neither.")}
+
+
 def _is_manual_creation(req):
     """True iff this POST /api/initiatives is the "New initiative" MANUAL modal, not a "Generate
     initiative" call from a completed investigation.
@@ -5331,6 +5444,33 @@ def _resume_or_finalize_stale_build(row, db):
     src = row.get("source") if isinstance(row.get("source"), dict) else {}
     n = initiatives.bump_build_attempt(iid, target=db)   # also refreshes updated_at so the next tick won't re-grab it
     print(f"[init-watchdog] resuming orphaned build {iid} (attempt {n})", flush=True)
+    # WHICH BUILD IS THIS? `build_input` is the stashed input for BOTH kinds of background build, and
+    # they are not interchangeable: a document build's input carries the extracted documents and its
+    # own already-grounded result, while the investigation build derives from a KG-backed result.
+    # Re-spawning the wrong one would silently produce a WRONG initiative (empty clusters, an
+    # investigation-rubric confidence over evidence that is not telemetry) with no error anywhere —
+    # so dispatch on the discriminator the synthesizer stamps, not on a guess.
+    if str(result.get("source_kind") or "") == "documents":
+        # No file bytes on a resume: they were never persisted (only the already-grounded analysis
+        # is, stashed on the row by the worker the moment synthesis finishes). So the resume skips
+        # extraction AND the expensive synthesis, replays the build from the stored analysis, and
+        # the only thing lost to the crash is the copy of each file on the Files tab, which the PM
+        # can re-upload. Persisting megabytes of file bytes on the row to avoid that is a worse trade.
+        #
+        # A CRASH BEFORE SYNTHESIS FINISHED IS A DIFFERENT CASE and must not be resumed. `build_input`
+        # is then still the bare SEED — no `grounding` key, because the documents were never read. A
+        # resume from that would sail through the build and produce an initiative stating that the
+        # documents did not explain the problem, which is a claim about files nothing ever opened.
+        # The bytes are gone, so the only honest outcome is to fail visibly and let the PM re-attach.
+        if not isinstance(result.get("grounding"), dict):
+            initiatives.fail_build(
+                iid, "The documents were still being read when the server restarted, and the "
+                     "uploaded files are no longer held. Re-create the initiative and attach them "
+                     "again.", target=db)
+            print(f"[init-watchdog] failed pre-synthesis document build {iid}", flush=True)
+            return
+        _spawn_initiative_docs_build(iid, (src.get("query") or ""), [], result=result)
+        return
     _spawn_initiative_build(iid, result, src.get("thread_id"), src.get("message_id"))
 
 
@@ -5392,6 +5532,349 @@ def _initiative_build_watchdog_loop():
             _initiative_build_watchdog_tick(stale_sec=_INIT_BUILD_WATCHDOG_STALE_SEC)
         except Exception as e:
             print("[init-watchdog] loop error:", e, flush=True)
+
+
+# ── CREATE AN INITIATIVE FROM ATTACHED DOCUMENTS ──────────────────────────────────────────────────
+# The manual "New initiative" modal accepts files. When files are attached, the AI reads ONLY those
+# documents and fills the initiative the way an investigation does — problem statement, hypotheses,
+# solutions, clusters, a confidence score — with every claim traced to a verbatim passage.
+#
+# THE WHOLE DESIGN IS "SYNTHESIZE A RESULT, THEN REUSE THE EXISTING BUILD". `initiatives.from_docs`
+# turns the documents into an INVESTIGATION-SHAPED result (hypotheses + evidence_chain + ref_to_id +
+# facts + subgraph + a REAL NLI grounding rate), and the heavy lifting below is the SAME sequence
+# `create_initiative_ep`'s investigation branch runs — `derive_identify`, `_generate_problem_statement`,
+# `_cluster_signals_embed`, `_generate_default_solutions`, `_freeze_evidence_catalog`,
+# `_build_initiative_cards`. No parallel build, no second card builder, no new storage shape.
+#
+# TWO THINGS ARE DELIBERATELY DIFFERENT, and both are about not lying:
+#   • confidence uses `_build_validate_confidence_docs` (documents have no telemetry and no graph —
+#     see that function), and the label is capped at "medium" by the synthesizer;
+#   • the user's TYPED name wins. `_generate_initiative_title` would happily rename the initiative
+#     from the documents, but the PM said what they were creating; the AI's job here is to fill it in,
+#     not to retitle it.
+#
+# It runs in the BACKGROUND for the same reason the investigation build does: extraction (OCR on a
+# scanned PDF) plus a max-reasoning LLM pass plus an NLI batch is minutes of work, and the row must be
+# visible and pollable immediately. The existing `BuildStatusBanner` + 3.5s detail poll render its
+# progress with no frontend change at all.
+_INITIATIVE_DOC_MAX_FILES = int(os.environ.get("INITIATIVE_DOC_MAX_FILES", "12"))
+# Total staged bytes across ALL files in one create. `_read_upload_capped` bounds each file but
+# nothing bounded the sum, and the whole set is held in memory for the duration of the background
+# build alongside the resident torch models.
+_INITIATIVE_DOC_MAX_TOTAL_BYTES = int(os.environ.get("INITIATIVE_DOC_MAX_TOTAL_BYTES", str(64 * 1024 * 1024)))
+
+
+def _docs_evidence_catalog(result):
+    """The ref→record catalog for a DOCUMENT result — the pure mapping, NOT the KG-hydrating one.
+
+    `_freeze_evidence_catalog` resolves every cited node against `signal_clean` and stamps
+    `resolved: bool(m)`. A document passage is not a KG row, so it would come back `resolved: False`
+    for EVERY ref — and that flag exists precisely to mean "this citation pointed at a record the
+    graph could not produce", which the Validate UI renders as the record-is-gone state. It would
+    also spend a chunked KG query over up to 2000 ids to learn nothing.
+
+    A document citation IS resolved: the evidence is the verbatim quote, and it is right here. So
+    the catalog is built from the payload alone and each row is stamped resolved with its quote and
+    its file name as the source. Nothing is claimed that the passage does not carry.
+    """
+    catalog = _build_evidence_catalog(result if isinstance(result, dict) else {})
+    out = {}
+    for ref, c in (catalog or {}).items():
+        row = dict(c)
+        row["integration"] = DOC_SIGNAL_INTEGRATION
+        row["integration_slug"] = DOC_SIGNAL_INTEGRATION
+        # `stream` already carries the document's file name (the synthesizer sets it on the node),
+        # which is what the UI shows as the record's source.
+        row["resolved"] = bool(row.get("quote") or row.get("claim"))
+        row["source_kind"] = "document"
+        out[ref] = row
+    return out
+
+
+def _spawn_initiative_docs_build(iid, title, files, result=None):
+    """Background half of a document-driven create — EVERYTHING heavy runs here.
+
+    `files` = [{name, ext, data}] raw bytes staged by the endpoint. `result` is passed only by the
+    watchdog resume, where the synthesis already happened and is stored on the row.
+
+    WHY EXTRACTION AND SYNTHESIS ARE IN HERE AND NOT IN THE REQUEST. Both are unbounded in
+    practice: `chat_files.extract_text` can spend `CHAT_PPOCR_TIMEOUT` (180s) on a single scanned
+    PDF and the endpoint accepts up to `_INITIATIVE_DOC_MAX_FILES` of them, while the synthesis
+    walks `llm_core`'s 3-model chain with retries at a 240s per-call timeout. Doing that before the
+    row exists means the request can outlive any proxy or browser timeout, and the user then sees a
+    failure for work that actually succeeded — and retries, creating a second initiative. So the row
+    is created first and every slow step reports itself through `build_step`, which the existing
+    detail banner already renders. (This is the nested-budget defect class CLAUDE.md §0ba/§0bb/§0bc
+    records: an inner step that cannot fit inside its outer cap, failing silently.)
+
+    CONTEXTVAR CAPTURE IS LOAD-BEARING, exactly as in `_spawn_initiative_build`: a fresh daemon thread
+    inherits NONE of the request's auth contextvars, and `initiatives.*` / `_cluster_signals_embed`
+    resolve the workspace DB from them and FAIL CLOSED when unbound — so an unbound thread would
+    silently write into the wrong (or no) database with no error. Captured here, in the request;
+    rebound inside; always reset.
+    """
+    db = _auth_ctx.active_db()
+    kg_db = _auth_ctx.active_kg_db()
+    wid = _auth_ctx.active_workspace_id()
+    user = _auth_ctx.active_user()
+    by = _file_actor()          # resolved in the REQUEST context — the worker cannot read it later
+
+    def _cancel_requested():
+        return (initiatives.get_build_status(iid, target=db) or {}).get("build_status") in ("cancelling", "cancelled")
+
+    def _run():
+        nonlocal result
+        try:
+            _auth_ctx.set_active(db, kg_db, wid, user)
+            documents = []
+            try:
+                import chat_files
+                name = (initiatives.get_initiative(iid, target=db) or {}).get("name") or title or ""
+                # ── EXTRACT ────────────────────────────────────────────────────────────────────
+                unreadable = []
+                for i, f in enumerate(files or []):
+                    if _cancel_requested():
+                        initiatives.mark_build_cancelled(iid, target=db); return
+                    initiatives.set_build_status(
+                        iid, "running",
+                        step=f"Reading {f.get('name') or 'document'} ({i + 1} of {len(files)})", target=db)
+                    try:
+                        res = chat_files.extract_text(f.get("name"), f.get("data"))
+                    except Exception as e:                            # noqa: BLE001
+                        res = {"ok": False, "error": str(e)}
+                    if not res.get("ok") or not (res.get("text") or "").strip():
+                        unreadable.append(f.get("name") or "file")
+                        continue
+                    documents.append({"name": res.get("name") or f.get("name"), "text": res["text"],
+                                      "ext": f.get("ext") or "", "data": f.get("data"), "extracted": res})
+                if result is None:
+                    if not documents:
+                        initiatives.fail_build(
+                            iid, "None of the attached files could be read"
+                                 + (f" ({', '.join(unreadable[:4])})" if unreadable else "") + ".", target=db)
+                        return
+                    # ── SYNTHESIZE (LLM + NLI) ────────────────────────────────────────────────
+                    initiatives.set_build_status(iid, "running",
+                                                 step="Studying the documents", target=db)
+                    result = initiatives.from_docs.build_result(
+                        [{"name": d["name"], "text": d["text"], "ext": d["ext"]} for d in documents],
+                        name or title)
+                    # Stash it so a crash mid-build can resume the ANALYSIS without re-paying for it.
+                    initiatives.set_build_input(iid, result, target=db)
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Organising the evidence", target=db)
+                ident = initiatives.derive_identify(result)
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Grouping the evidence", target=db)
+                # `_signal_embeddings` returns {} for document ids (they are not `signal_clean` rows),
+                # so this degrades to the LLM label grouping — which is the RIGHT clusterer here
+                # anyway: excerpt labels are natural-language sentences, which is exactly what that
+                # path reads best. Nothing is fabricated either way.
+                clusters = _cluster_signals_embed(ident.get("cluster_signals") or ident.get("signals_list") or [],
+                                                  init_ctx=_result_init_ctx(result))
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                # ── DID THE DOCUMENTS ACTUALLY EXPLAIN ANYTHING? ───────────────────────────────
+                # The synthesizer is explicitly allowed to answer "these files do not explain the
+                # problem" — empty hypotheses and an empty root cause. That honest answer must NOT
+                # then be laundered into content by the downstream generators, and both of them
+                # would do exactly that if simply called:
+                #   • `_generate_problem_statement` short-circuits to its fallback, whose `what` is
+                #     the literal string "An issue surfaced by the investigation" and whose `impact`
+                #     is "<confidence> confidence" — two sentences about an investigation that never
+                #     ran, written into the initiative as its problem.
+                #   • `_generate_default_solutions` guards on `if not (problem or root or query)`.
+                #     That fallback `what` is truthy, so the guard does NOT fire, and the model is
+                #     asked for solutions with an empty root cause and no hypotheses — inventing 3-5
+                #     confident fixes from the TITLE THE USER TYPED. (Verified: the guard evaluates
+                #     False with the fallback in place.)
+                # That is precisely the leak the empty-manual branch exists to prevent, and the
+                # reason it refuses to run this pipeline over a bare stub at all. So when there is
+                # nothing grounded to build on, we say so and build nothing.
+                _grounded = bool(result.get("hypotheses")) or bool((result.get("root_cause") or "").strip())
+                if _grounded:
+                    initiatives.set_build_status(iid, "running", step="Writing the problem statement", target=db)
+                    problem_statement = _generate_problem_statement(result)
+                    initiatives.set_build_status(iid, "running", step="Proposing solutions", target=db)
+                    solutions_src = _generate_default_solutions(result, problem_statement, name)
+                else:
+                    problem_statement = {
+                        "who": "", "when": "",
+                        "what": (f"The attached document(s) were read but did not explain this problem. "
+                                 f"{result.get('confidence_reason') or ''}").strip()[:280],
+                        "impact": "Not established by the attached documents.",
+                    }
+                    solutions_src = []
+                if _cancel_requested():
+                    initiatives.mark_build_cancelled(iid, target=db); return
+
+                initiatives.set_build_status(iid, "running", step="Scoring confidence", target=db)
+                validate = {"graph": _build_validate_graph(result, ident, clusters, name=name),
+                            "confidence": _build_validate_confidence_docs(result, ident)}
+                _d = initiatives.store._derive(result)
+                payload = {
+                    "name": name,
+                    "identify": ident, "problem_statement": problem_statement, "clusters": clusters,
+                    "validate": validate,
+                    "hypotheses_src": _normalize_raw_hyps(result.get("hypotheses")),
+                    "primary_hyp_id": (result.get("primary") or "").strip(),
+                    "solutions_src": solutions_src,
+                    # The pure mapping, NOT the KG-hydrating freeze — see `_docs_evidence_catalog`.
+                    "evidence_catalog": _docs_evidence_catalog(result),
+                    # The row was created BEFORE the documents were read, so its confidence could
+                    # only be "unknown" until now. These land the real, measured values.
+                    "confidence": _d.get("confidence"),
+                    "confidence_pct": _d.get("confidence_pct"),
+                    "snapshot": _d.get("snapshot"),
+                }
+                # Build the Validate + Decide CARDS now so opening either tab is a pure read — the
+                # identical reason `create_initiative_ep` does it at create rather than on first view.
+                payload.update(_build_initiative_cards(payload, result))
+                initiatives.set_build_status(iid, "running", step="Saving", target=db)
+                it = initiatives.finish_build(iid, payload, target=db)
+                if it is None:
+                    return   # cancelled right before commit (finish_build's terminal guard), or logged failure
+            except Exception as e:                                    # noqa: BLE001
+                print("[initiatives] document build failed:", e)
+                try:
+                    initiatives.fail_build(iid, str(e), target=db)
+                except Exception:
+                    pass
+                return
+            # ── ATTACH THE FILES, AFTER the initiative has content ──────────────────────────────
+            # Ordering is deliberate. `_process_initiative_file` correlates and classifies each file
+            # AGAINST the initiative (`_correlate_signal_to_initiative`, `_decide_classify_for_create`),
+            # so running it before the build would score every document against an EMPTY initiative.
+            # `pre_extracted` hands back the extraction this build already paid for, so nothing is
+            # OCR'd twice, and calling the function DIRECTLY (never the HTTP route) keeps it clear of
+            # the 10-per-60s `extract` rate limit the endpoint shares with chat — the same reason
+            # `_sweep_thread_files_into_initiative` calls it directly.
+            #
+            # `allow_update=False` IS THE CONFIDENCE CAP'S SECOND HALF, and without it the cap is
+            # decorative. `INITIATIVE_AUTO_UPDATE` ships ON (server.py, "1"), so each attached file
+            # would run `apply_file_update`, which does `confidence_pct = base + delta` and then
+            # RE-DERIVES the label as `high if new_pct >= 75` — overwriting the synthesizer's
+            # deliberate medium ceiling, rewriting `validate.confidence.overall` so the four factors
+            # no longer sum to the number shown, and clearing the hypothesis cards this build just
+            # paid to compute. And it is double-counting by construction: these are the very
+            # documents the initiative was DERIVED FROM, so letting them then "bring new evidence"
+            # to it counts the same paragraphs twice. A file uploaded LATER, from the Files tab, is
+            # genuinely new evidence and still updates normally — that path is untouched.
+            for d in (documents or []):
+                if not isinstance(d, dict) or not d.get("data"):
+                    continue
+                try:
+                    _process_initiative_file(iid, d.get("name") or "document", d["data"],
+                                             pre_extracted=d.get("extracted"), by=by,
+                                             allow_update=False)
+                except Exception as e:                                # noqa: BLE001
+                    print("[initiatives] attaching document failed:", d.get("name"), e)
+            try:
+                if _report_autobuild(iid, result, db):
+                    activity.record("report.generated", title="Generated a report",
+                                    detail=name, target_type="initiative", target_id=iid,
+                                    target_label=name)
+            except Exception as e:                                    # noqa: BLE001
+                print("[initiatives] document build report autobuild failed:", e)
+        finally:
+            _auth_ctx.reset_active()
+
+    threading.Thread(target=_run, daemon=True, name=f"initiative-docs-build-{iid}").start()
+
+
+@app.post("/api/initiatives/from-files")
+async def create_initiative_from_files_ep(
+        name: str = Form(...),
+        product_id: str = Form(""),
+        type: str = Form("problem"),
+        impact: str = Form("medium"),
+        files: list[UploadFile] = File(...)):
+    """Create an initiative from ATTACHED DOCUMENTS: the AI studies only these files and fills the
+    initiative in the background.
+
+    A SEPARATE ROUTE FROM `POST /api/initiatives`, on purpose and not for convenience. That endpoint
+    is JSON-only (multipart cannot reach it), its two branches are asserted on by the initiative
+    verify gates, and `_is_manual_creation` decides between them on the PRESENCE of substance keys —
+    a document-derived result carries those keys, so routing it there would have meant editing the
+    branch every existing create flows through. This route touches neither: the no-files manual path
+    and the investigation path are byte-identical to before.
+
+    RETURNS AS SOON AS THE ROW EXISTS. Nothing slow happens here: the files are read into memory
+    (bounded) and handed to the background worker, which does the extraction, the synthesis and the
+    build while reporting itself through `build_step`. Extraction alone can be `CHAT_PPOCR_TIMEOUT`
+    (180s) per scanned PDF and the synthesis walks a 3-model chain with retries, so doing either
+    here would let the request outlive a proxy or browser timeout — and the user would see a failure
+    for work that had actually succeeded, then retry and create a second initiative.
+    """
+    _require_workspace_member()                # SEC-028: only a current member may create initiatives
+    _ratelimit_heavy("extract", window=60)     # SEC-030/F036: cap heavy OCR/extraction per workspace
+    title = (name or "").strip()[:160]
+    if not title:
+        return {"ok": False, "error": "an initiative name is required"}
+    files = [f for f in (files or []) if f is not None][:_INITIATIVE_DOC_MAX_FILES]
+    if not files:
+        return {"ok": False, "error": "attach at least one file"}
+
+    # ── stage the bytes (bounded per file AND in total) ────────────────────────────────────────
+    # `_read_upload_capped` bounds each file; nothing bounded the SUM, and these bytes are held for
+    # the whole background build — on a box that is also holding EmbeddingGemma and DeBERTa. At the
+    # per-file cap × the file cap that is hundreds of MB pinned for minutes, so the total is capped
+    # too and the overflow is reported rather than silently dropped.
+    staged, skipped, total = [], [], 0
+    for f in files:
+        data, _too_big = await _read_upload_capped(f)   # SEC F035: bounded read, no unbounded buffering
+        if _too_big or not data:
+            skipped.append({"name": f.filename or "file",
+                            "error": "file too large" if _too_big else "empty file"})
+            continue
+        if total + len(data) > _INITIATIVE_DOC_MAX_TOTAL_BYTES:
+            skipped.append({"name": f.filename or "file",
+                            "error": "skipped — the attachments exceed the total size limit"})
+            continue
+        total += len(data)
+        staged.append({"name": f.filename or "document", "data": data,
+                       "ext": os.path.splitext(f.filename or "")[1].lower().lstrip(".")})
+    if not staged:
+        # Nothing usable → do NOT create an empty initiative the user then has to clean up.
+        return {"ok": False, "error": "none of the attached files could be read", "skipped": skipped}
+
+    # The row is born with NO confidence and NO signals: the documents have not been read yet, and
+    # `store._derive` correctly refuses to invent either from a title. The background build lands the
+    # real values via finish_build. `source_kind` is the discriminator the watchdog dispatches on.
+    seed = {"query": title, "root_cause": "", "source_kind": "documents",
+            "documents": [{"name": d["name"], "ext": d["ext"]} for d in staged]}
+    try:
+        # Serialized with the other create paths: `_initiative_create_lock` makes the human-id
+        # allocation + insert atomic, which is the same reason both branches of the JSON endpoint
+        # hold it. There is no thread_id here, so it is the only dedup this path has.
+        with _initiative_create_lock:
+            it = initiatives.create_pending({
+                "result": seed, "product_id": (product_id or "").strip() or None,
+                "name": title,                   # the PM's typed name wins — see the block comment
+            })
+        # type/impact are the modal's own fields; apply them exactly as the JSON manual path does.
+        patch = {}
+        if type and type != "problem":
+            patch["type"] = type
+        if impact and impact != (it or {}).get("impact"):
+            patch["impact"] = impact
+        if patch:
+            it = initiatives.update_initiative(it["id"], patch) or it
+    except Exception as e:                                            # noqa: BLE001
+        print("create_initiative_from_files: create_pending failed:", e)
+        return _err(e)
+
+    activity.record("initiative.created", title="Created an initiative from documents",
+                    detail=it.get("name") or "", target_type="initiative", target_id=it.get("id"),
+                    target_label=it.get("name") or "",
+                    meta={"documents": len(staged), "skipped": len(skipped)})
+    _spawn_initiative_docs_build(it["id"], title, staged)
+    return {"ok": True, "initiative": it, "documents": len(staged), "skipped": skipped}
 
 
 # ── FAST GENERATE-INITIATIVE: server-side cache of a chat investigation's structured result ────────
@@ -12256,12 +12739,20 @@ def _backfill_post_statement_evidence(it, iid, db=None, cap=16):
     return repaired
 
 
-def _process_initiative_file(iid, filename, data, pre_extracted=None, by=None):
+def _process_initiative_file(iid, filename, data, pre_extracted=None, by=None, allow_update=True):
     """Sync pipeline (runs in a threadpool): extract → Notion blocks → LLM freshness → apply update →
     store the page. Returns {ok, file, applied, initiative} or {ok:False, error}. Never raises.
     pre_extracted = a chat_files.extract_text result to REUSE (so a chat attachment isn't OCR'd twice).
     `by` = the person who uploaded it, resolved in the REQUEST context by the caller (this runs on a
-    worker thread, so it must be passed in rather than read from the auth contextvar here)."""
+    worker thread, so it must be passed in rather than read from the auth contextvar here).
+
+    `allow_update=False` suppresses ONLY the direct initiative mutation (`apply_file_update` —
+    confidence delta / problem refinement / insight). The file is still stored, still correlated and
+    still classified as a signal, exactly as before. It exists for the ONE caller whose file is not
+    new evidence: the document-driven create, whose initiative was DERIVED FROM these same files, so
+    letting them also "update" it would count the same paragraphs twice and, because
+    `apply_file_update` re-derives the label from the new percentage, would break the documents-only
+    confidence ceiling. Defaults True, so every existing caller is unchanged."""
     import chat_files
     try:
         it = initiatives.get_initiative(iid, detail=True)
@@ -12299,7 +12790,9 @@ def _process_initiative_file(iid, filename, data, pre_extracted=None, by=None):
         if ins:
             changes["insight"] = {"text": ins[:280], "file": (res.get("name") or filename)[:120],
                                   "at": initiatives.store._now()}
-        if changes and INITIATIVE_AUTO_UPDATE:   # direct initiative update OFF by default (signals → Decide/correlation only)
+        # NOTE the comment this replaced said "OFF by default"; INITIATIVE_AUTO_UPDATE actually
+        # defaults to "1" (ON). `allow_update` is the per-call opt-out — see the docstring.
+        if changes and INITIATIVE_AUTO_UPDATE and allow_update:
             try:
                 new_it, diff = initiatives.apply_file_update(iid, changes)
             except Exception as e:                            # noqa: BLE001

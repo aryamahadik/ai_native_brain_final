@@ -298,8 +298,11 @@ def _web_search(args, trace):
         trace.append(("read", f"{pg.get('domain', u)}->{'ok' if pg.get('ok') else pg.get('error')}"))
         if pg.get("ok") and pg.get("text"):
             try:
-                from webtool import extract as _ex
-                body = _ex.clip_head_tail(pg["text"], cap)
+                from webtool import extract as _ex, config as _wc
+                # A PDF gets the DOCUMENT budget, not the web-page one — otherwise read_page's larger
+                # PDF cap is undone here and the rate card is trimmed back to a fragment.
+                _cap = max(cap, int(getattr(_wc, "PDF_MAX_CHARS", cap))) if pg.get("via") == "pdf" else cap
+                body = _ex.clip_head_tail(pg["text"], _cap)
             except Exception:                                # noqa: BLE001
                 body = pg["text"][:cap]
             reads.append(f"--- Read [{_num.get(u, '?')}] {pg.get('title') or u} ({pg.get('domain', '')}) ---\n"

@@ -403,6 +403,29 @@ EVIDENCE_DISCIPLINE = (
     "beats a precise-looking table that is partly invented.\n"
     "• If the figures are modelled or from an aggregator, TITLE the table as such — 'illustrative "
     "estimates, not published rates' — in the table's own caption, not in a footnote below it.\n\n"
+    # ⚠️ THIS CLAUSE EXISTS BECAUSE THE RULES BELOW OVER-CORRECTED, AND IT WAS MEASURED.
+    # An oracle test — the real FedEx rate card, USPS prices, UPS surcharges and Trustpilot reviews
+    # handed to the model directly — produced ZERO unsupported figures and a USELESS answer: "the
+    # sources do not establish which carriers they use... no rate table can be produced." Technically
+    # defensible, practically worthless. Pairing a hard precision warning with a strong permission to
+    # abstain ("it costs you nothing") gave the model an easy exit, and it took it. §0bj already
+    # measured this failure mode costing 13 points on LoCoMo when refusal rose to 19%.
+    # A MODELLED estimate from authoritative published inputs, with its assumptions on the page, is
+    # the CORRECT answer to a question the published inputs can reach. Abstention is for when the
+    # INPUTS are missing — not for when the arithmetic has not been done yet.
+    "DO THE WORK — abstention is for missing INPUTS, not for unfinished analysis:\n"
+    "• If the sources give you authoritative published inputs (a rate card, a surcharge schedule, a "
+    "price list), USE them. Pick a concrete, clearly-stated scenario — a representative weight, zone "
+    "and delivery type — compute the comparison, and label the result an estimate built on those "
+    "assumptions. 'Modelled landed cost, 12 lb billable, Zone 5, residential — estimates, not "
+    "quotes' is a GOOD answer. Refusing because the sources never mention this specific company is "
+    "not: published rate cards apply to everyone, which is why they are published.\n"
+    "• Say 'the sources do not establish this' ONLY for what they genuinely cannot reach — a "
+    "company's NEGOTIATED rates, its internal volumes, its actual carrier contracts. Name that gap in "
+    "one line, then give the published-rate analysis anyway and say what would change with real "
+    "contract rates.\n"
+    "• A useful answer with labelled assumptions beats a refusal with none. Both are honest; only one "
+    "is worth reading.\n\n"
     "PRECISION MUST BE EARNED:\n"
     "• Never state a DERIVED number — savings, an annual total, a percentage of orders, a break-even "
     "point — unless you either (a) show the inputs and the arithmetic, or (b) name the assumption in "

@@ -311,8 +311,14 @@ ok("the narrow-screen padding derives from it too",
    "calc(var(--pg-gutter-left) + 4px)" in CSS,
    "it was a hard-coded 46px — 6px LESS than the handle needs, so the + control was clipped off-screen")
 ok("the handle offset derives from it", "calc(-1 * var(--pg-gutter-left, 52px))" in CSS)
-ok("the column gap derives from it (so a later column's handle clears its neighbour)",
-   "gap: calc(var(--pg-gutter-left, 52px) + 6px)" in CSS)
+# The column gap DELIBERATELY no longer derives from the handle width. Clearing the handle put the
+# columns visibly far apart; the user asked for them closer and accepted that the controls overlap
+# ("let those buttons overlap further"). So the gap is a tight visual value, and what is asserted
+# instead is the thing that makes an overlapping control still legible: it sits ABOVE the
+# neighbouring text on an opaque plate rather than tangling with it.
+ok("the column gap is a tight visual value", "gap: var(--pg-col-gap, 24px)" in CSS)
+ok("…and an overlapping handle sits ON TOP of the neighbour, on an opaque plate",
+   re.search(r"\.pg-row--cols > \.pg-col \+ \.pg-col \.doc__handle \{[^}]*z-index[^}]*background", CSS, re.S) is not None)
 ok("no hard-coded 52px handle offset is left behind", "left: -52px" not in CSS)
 ok("PageEditor no longer sets the column gap inline (it beat the stylesheet)",
    "gap: 18" not in EDITOR)

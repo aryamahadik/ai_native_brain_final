@@ -79,6 +79,20 @@ PROVIDER_AGREEMENT_BONUS = float(os.environ.get("READ_WEB_PROVIDER_AGREEMENT_BON
 EXA_CONTENTS = _flag("READ_WEB_EXA_CONTENTS", "1")                 # ask Exa for relevant highlights
 TAVILY_DEPTH = os.environ.get("READ_WEB_TAVILY_DEPTH", "basic")    # basic | advanced
 
+# ── STEALTH FALLBACK for bot-walled pages (webtool/search.py::_stealth_html) ─────────────
+# MEASURED: 4 of 6 authoritative sources for a real question were unreachable over httpx —
+# bbb.org 403, trustpilot.com 403, ups.com ReadTimeout, FedEx rate card (PDF). Those are exactly the
+# pages a good answer cites. ⚠️ PLAIN CURL DOES NOT HELP: with full browser headers both 403s
+# persisted, because Cloudflare-class protection fingerprints the TLS/HTTP2 stack, not the headers.
+# A real browser does work — stealth Chrome pulled 1.1M chars from Trustpilot in 5.7s and 237k from
+# ups.com in 4.1s. Kept as a LAST RESORT: it launches a browser, the driver is a PROCESS SINGLETON
+# (concurrent calls would fight over one Chrome), so it is locked and capped.
+STEALTH_FALLBACK = _flag("READ_WEB_STEALTH_FALLBACK", "1")
+STEALTH_TIMEOUT = float(os.environ.get("READ_WEB_STEALTH_TIMEOUT", "40"))
+STEALTH_SETTLE = float(os.environ.get("READ_WEB_STEALTH_SETTLE", "3"))     # let the JS challenge clear
+STEALTH_LOCK_WAIT = float(os.environ.get("READ_WEB_STEALTH_LOCK_WAIT", "2"))
+STEALTH_MAX_PER_PROCESS = int(os.environ.get("READ_WEB_STEALTH_MAX", "40"))
+
 # ── QUERY SHAPING + SEARCH BUDGET (webtool/queryplan.py) ─────────────────────────────────
 # MEASURED 2026-07-31 on the live instance: a 4-word query returned 5/7 primary-source results while
 # the same question at 15 words returned 0/10, and a 14-word "cheapest …" query returned SIX flight-
@@ -148,6 +162,13 @@ DDG_TIMEOUT = int(os.environ.get("READ_WEB_DDG_TIMEOUT", "5"))    # ddgs interna
 SNIPPET_MAX = int(os.environ.get("READ_WEB_SNIPPET_MAX", "500"))   # chars of each result snippet (richer fallback when a read is blocked)
 READ_PAGE = _flag("READ_WEB_READ_PAGE", "1")                       # expose the read_page tool too
 READ_MAX_CHARS = int(os.environ.get("READ_WEB_READ_MAX_CHARS", "16000"))  # fetched-page text cap (big = real tables/schedules survive)
+# A PDF is a DENSE PRIMARY SOURCE, not a web page — it carries no nav, no ads, no chrome, and it is
+# usually the authoritative artifact itself (a rate card, a tariff, a filing). MEASURED on the real
+# FedEx Standard List Rates 2026: 119,998 chars of extracted text holding 148 dollar figures, of which
+# the 16,000-char web-page cap preserved about 19 — i.e. the model was handed ~13% of the rate data and
+# correctly reported that the Ground pages "were not extracted". Giving documents their own budget is
+# the cheap part of the fix; see the honest limit below.
+PDF_MAX_CHARS = int(os.environ.get("READ_WEB_PDF_MAX_CHARS", "60000"))
 RAW_PAGE_MAX_CHARS = int(os.environ.get("READ_WEB_RAW_PAGE_MAX_CHARS", "14000"))  # per-page cap when storing RAW read text in the dossier (no distill); max ~10 pages * 14k = 140k < DOSSIER_MAX_CHARS so every page survives the final synth
 REGULAR_READ_N = int(os.environ.get("READ_WEB_REGULAR_READ_N", "5"))   # TARGET # of SUCCESSFUL reads per round. 5 = fast (Grok/Claude-class) — the cross-encoder rerank makes the top-5 the BEST 5, so fewer reads+distills with no quality loss. Bump for max thoroughness.
 READ_POOL = int(os.environ.get("READ_WEB_READ_POOL", "20"))   # MAX candidate pages the selector hands the gatherer to read DOWN (skipping blocks) to hit REGULAR_READ_N; bigger pool = more distinct same-name candidates for ambiguous entity queries

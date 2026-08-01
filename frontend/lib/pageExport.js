@@ -586,7 +586,7 @@ function sheetExtent(ws) {
   };
 }
 
-function oneSheetHtml(wb, ws) {
+function oneSheetHtml(wb, ws, hideCaption) {
   const ext = sheetExtent(ws);
   if (!ext.rows || !ext.cols) return '';
   const cd = ws.cellData || {};
@@ -608,7 +608,8 @@ function oneSheetHtml(wb, ws) {
     }
     body.push(`<tr>${tds.join('')}</tr>`);
   }
-  const cap = ws.name ? `<caption class="pgx-sheet-cap">${esc(ws.name)}</caption>` : '';
+  // a single worksheet whose tab name just repeats the block's own title needs no caption
+  const cap = (ws.name && !hideCaption) ? `<caption class="pgx-sheet-cap">${esc(ws.name)}</caption>` : '';
   const note = ext.truncated
     ? `<div class="pgx-muted pgx-sheet-note">Showing the first ${ext.rows} rows × ${ext.cols} columns.</div>`
     : '';
@@ -619,7 +620,9 @@ function sheetHtml(wb, title) {
   if (!wb || typeof wb !== 'object') return '';
   const sheets = wb.sheets || {};
   const order = Array.isArray(wb.sheetOrder) && wb.sheetOrder.length ? wb.sheetOrder : Object.keys(sheets);
-  const parts = order.map((id) => sheets[id]).filter(Boolean).map((ws) => oneSheetHtml(wb, ws)).filter(Boolean);
+  const list = order.map((id) => sheets[id]).filter(Boolean);
+  const same = (n) => String(n || '').trim().toLowerCase() === String(title || '').trim().toLowerCase();
+  const parts = list.map((ws) => oneSheetHtml(wb, ws, list.length === 1 && same(ws.name))).filter(Boolean);
   if (!parts.length) return '';
   const head = title ? `<div class="pgx-sheet-title">𝚺 ${esc(title)}</div>` : '';
   return `${head}${parts.join('')}`;

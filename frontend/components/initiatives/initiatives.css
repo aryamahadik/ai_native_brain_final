@@ -11386,6 +11386,45 @@ button.iv-vital--link:hover .iv-vital__s svg { opacity: .7; }
 /* Type + Impact side by side; each dropdown fills its half. */
 .iv-newini__row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .iv-newini__row .dd { width: 100%; min-width: 0; }
+
+/* ── Attach documents (optional) — the AI reads ONLY these files ───────────────────────
+   Tokens only, so it tracks the app in both themes. The whole form is the drop target
+   (the --drag ring is on .iv-newini), which is why the ring lives on the container and
+   not on the dropzone button: a drag that lands anywhere in the modal should read as
+   accepted rather than only over one small rectangle. */
+.iv-newini--drag { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: var(--r-md); }
+.iv-newini__docs { display: flex; flex-direction: column; gap: 9px; }
+.iv-newini__docshead { display: flex; align-items: baseline; gap: 8px; }
+.iv-newini__docshead > .label { color: var(--text-3); }
+.iv-newini__optional {
+    font-size: var(--t-xs); color: var(--text-3); letter-spacing: .02em; text-transform: lowercase;
+}
+.iv-newini__drop {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%;
+    padding: 18px 20px; text-align: center; cursor: pointer;
+    border: 1px dashed var(--border); border-radius: var(--r-lg);
+    background: var(--over); color: var(--text-2);
+    transition: border-color .14s ease, background .14s ease, color .14s ease;
+}
+.iv-newini__drop:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.iv-newini__drop:disabled { opacity: .55; cursor: default; }
+.iv-newini__dropt { font-size: var(--t-sm); font-weight: 550; color: var(--text); }
+.iv-newini__drops { font-size: var(--t-xs); color: var(--text-3); line-height: 1.6; max-width: 46ch; }
+.iv-newini__files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.iv-newini__file {
+    display: flex; align-items: center; gap: 9px; padding: 7px 8px 7px 11px;
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--over);
+}
+.iv-newini__fileico { color: var(--text-3); flex: none; }
+/* min-width:0 is load-bearing — without it the flex item refuses to shrink and a long
+   filename pushes the size + remove button out of the row. */
+.iv-newini__filen {
+    flex: 1; min-width: 0; font-size: var(--t-sm); color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.iv-newini__filesz { font-size: var(--t-xs); color: var(--text-3); flex: none; font-variant-numeric: tabular-nums; }
+.iv-newini__docsfoot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.iv-newini__docsfoot .iv-newini__hint { margin: 0; flex: 1; min-width: 180px; font-size: var(--t-xs); }
 .iv-segpick { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .iv-segpick__opt {
     display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px;

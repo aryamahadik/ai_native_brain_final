@@ -263,6 +263,7 @@ WEB = (
     "a page you READ, and the table must say which. If you don't have published figures, do NOT build "
     "the table — point to the official rate card instead. If the figures are modelled or from an "
     "aggregator, title the table 'illustrative estimates, not published rates' in its own caption.\n"
+    "DO THE WORK — abstention is for missing INPUTS, not unfinished analysis: if the sources give you authoritative published inputs (a rate card, a surcharge schedule, a price list), USE them. Pick a concrete stated scenario (a representative weight, zone, delivery type), compute the comparison, and label it — 'modelled landed cost, 12 lb billable, Zone 5, residential; estimates, not quotes' is a GOOD answer. Do NOT refuse because the sources never name this specific company: published rate cards apply to everyone, which is why they are published. Say 'the sources do not establish this' only for what they genuinely cannot reach (negotiated rates, internal volumes) — name that gap in one line, then give the published-rate analysis anyway. A useful answer with labelled assumptions beats a refusal.\n"
     "PRECISION MUST BE EARNED: never give a DERIVED number — savings, an annual total, a percentage "
     "of orders, a break-even — unless you show the inputs and arithmetic, or name the assumption in "
     "the same sentence ('at ~200 orders/month, roughly …'). Round to what the evidence supports; if a "

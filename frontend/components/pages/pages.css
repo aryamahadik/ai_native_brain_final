@@ -94,17 +94,25 @@
    The single-column row also carries .row (flex) from the design system; these
    rules add the column stacking, gap, and a graceful stack on narrow widths. */
 .pg-row { width: 100%; }
-/* THE COLUMN GAP HAS TO CLEAR THE GUTTER HANDLE, so it is DERIVED from the same
-   `--pg-gutter-left` the handle and the page padding use (defined on .pg-editor-pad below) rather
-   than written as a literal that can drift out of step.
-   Why it matters: the handle is absolutely positioned that far to the LEFT of its block. The first
-   column has room because the page padding reserves it — but at the old hard-coded 18px gap, every
-   LATER column's + / ⠿ controls reached 34px INTO the previous column's body (measured in Chromium
-   against these very rules, at column counts 2 through 5). The +6px is visual slack.
-   The handles are opacity:0 until the row is hovered, so at rest this is simply whitespace.
+/* COLUMN GAP — a DELIBERATE trade, so read this before "fixing" it either way.
+   The gutter handle is absolutely positioned `--pg-gutter-left` (52px) to the LEFT of its block and
+   is 40px wide, so a column would need the full 52px beside it for its + / ⠿ controls never to
+   reach its neighbour. Setting the gap to that made the columns sit visibly far apart, and the user
+   asked for them CLOSER, accepting that the buttons overlap ("let those buttons overlap further").
+   So the gap is a tight visual value, NOT derived from the handle — the columns read as columns,
+   and the controls (which are opacity:0 until you hover that row, see below) may cross into the
+   neighbour while you are pointing at them. Tightness was chosen over clearance on purpose.
    NOTE the gap was ALSO being set inline by PageEditor, which silently beat this rule; the
    component no longer does that — layout lives here. */
-.pg-row--cols { display: flex; align-items: flex-start; gap: calc(var(--pg-gutter-left, 52px) + 6px); }
+.pg-row--cols { display: flex; align-items: flex-start; gap: var(--pg-col-gap, 24px); }
+/* …and while a handle IS crossing into the neighbour, it must sit ON TOP of that text rather than
+   tangle with it: the gutter is raised above block content (which has no z-index of its own) and
+   given the page background so the two never read as one line. */
+.pg-row--cols > .pg-col + .pg-col .doc__handle {
+  z-index: 3;
+  background: var(--canvas, var(--bg));
+  border-radius: var(--r-sm);
+}
 .pg-col { display: flex; flex-direction: column; min-width: 0; }
 .pg-colitem { position: relative; }
 .pg-colitem + .pg-colitem { margin-top: 1px; }
