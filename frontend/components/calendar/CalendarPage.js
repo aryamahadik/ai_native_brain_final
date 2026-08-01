@@ -15,7 +15,7 @@ import CalendarSidebar from './CalendarSidebar';
 import CalendarBell from './CalendarBell';
 import EventPopover from './EventPopover';
 import Avatar from '@/lib/avatars';
-import { Icon, IconButton, Skeleton } from '@/components/atmos-ui';
+import { Icon, IconButton, Skeleton, useAtmos } from '@/components/atmos-ui';
 import { listEvents, createEvent, updateEvent, deleteEvent } from '@/lib/calendarApi';
 import { listWorkspaceMembers, rsvpMeeting, proposeTime, acceptProposal, declineProposal, openMeeting } from '@/lib/meetingsApi';
 import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
@@ -784,9 +784,22 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   };
 
   const composing = !!(propBand && propBand.compose);
+
+  /* THE CLICK LANDED IN THE WRONG HOUR, and the reason is a units mismatch.
+     `.app` carries an adaptive `zoom` (app.css `.app{zoom:var(--zoom,1)}`), and BOTH
+     `getBoundingClientRect()` and `event.clientY` report REAL SCREEN pixels — already multiplied by
+     that zoom. `HOUR_PX` and `GUTTER`, meanwhile, are CSS-pixel constants describing the UNZOOMED
+     layout. Dividing a screen-pixel offset by a CSS-pixel constant therefore under-reports the time
+     by exactly the zoom factor: at zoom 0.8 a click at 2pm computed as roughly 11am, which is why
+     the new block appeared well above where the user clicked.
+     Everything the grid DRAWS is inside the zoomed subtree and so is already consistent; it is only
+     these two hit-tests that cross the boundary. So they convert to CSS pixels once, here. */
+  let _zoom = 1;
+  try { _zoom = useAtmos().zoom || 1; } catch { /* no provider (standalone render) → no correction */ }
+
   const _slotMins = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const y = e.clientY - rect.top;
+    const y = (e.clientY - rect.top) / _zoom;          // screen px → CSS px, the units HOUR_PX is in
     return Math.max(0, Math.min(1410, Math.round((y / HOUR_PX) * 60 / 15) * 15));
   };
   // SINGLE click only acts while SCHEDULING (set the time) or COMPOSING a proposal (move the band). In plain
@@ -823,10 +836,15 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
   const colCount = columns.length;
 
   const _pt = (e) => {
-    const rect = bodyRef.current.getBoundingClientRect();
-    const colW = (rect.width - GUTTER) / Math.max(1, colCount);
-    const colIndex = Math.max(0, Math.min(colCount - 1, Math.floor((e.clientX - rect.left - GUTTER) / colW)));
-    return { colW, colIndex, yIn: e.clientY - rect.top };
+    // Same conversion as `_slotMins`: the rect and the pointer are screen pixels, GUTTER and
+    // HOUR_PX are CSS pixels. Normalising the rect once keeps every derived value in one space —
+    // and the column hit-test correct, since GUTTER is subtracted from a width that is now CSS px.
+    const r = bodyRef.current.getBoundingClientRect();
+    const width = r.width / _zoom;
+    const x = (e.clientX - r.left) / _zoom;
+    const colW = (width - GUTTER) / Math.max(1, colCount);
+    const colIndex = Math.max(0, Math.min(colCount - 1, Math.floor((x - GUTTER) / colW)));
+    return { colW, colIndex, yIn: (e.clientY - r.top) / _zoom };
   };
   const stableMove = useCallback((e) => { dragRef.current && dragRef.current.move && dragRef.current.move(e); }, []);
   const stableUp = useCallback(() => { dragRef.current && dragRef.current.up && dragRef.current.up(); }, []);
@@ -966,9 +984,11 @@ function TimeGrid({ view, cursor, taggedOcc, allOccurrences, me, people, compari
                     everything, and `pointer-events:none` in the CSS keeps the column's own
                     click-to-create working through it. */}
                 {(() => {
+                  // `me` is the MEMBER OBJECT, not an id — keying on it stringified to
+                  // "[object Object]", missed every time, and the band silently never rendered.
                   const sch = teamsMode
                     ? (scheduleById && scheduleById.get(String(col.id)))
-                    : (scheduleById && me && scheduleById.get(String(me)));
+                    : (scheduleById && me && me.id && scheduleById.get(String(me.id)));
                   const on = col.day || cursor;
                   if (!sch || !on) return null;
                   return offHourRanges(sch, on).map(([a, z], i) => (
