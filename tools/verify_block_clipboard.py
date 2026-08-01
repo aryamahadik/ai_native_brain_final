@@ -367,8 +367,9 @@ ok("…resolving styles through the workbook's style table", "wb.styles" in EXPO
 ok("…honouring merged cells as colspan/rowspan", "mergeData" in EXPORT and "colspan" in EXPORT)
 ok("…showing a formula's COMPUTED value, not its source", "c.v" in EXPORT)
 ok("…bounded, and it says so when it truncates", "SHEET_MAX_ROWS" in EXPORT and "Showing the first" in EXPORT)
-ok("…and still falls back to the card when the workbook cannot be fetched",
-   "sh || refCard(" in EXPORT)
+ok("…and a spreadsheet is NEVER flattened into an export — card + link back to the live sheet",
+   "case 'spreadsheet':" in EXPORT and "sheetHtml(wb" not in EXPORT.split("case 'spreadsheet':")[1][:400],
+   "a dead value grid dominates the document and is stale the moment it is written")
 
 # the referenced data has to be FETCHED, and that is why the exporters are async now
 ok("there is one place that resolves what blocks only reference", "async function resolveExtras(" in EXPORT)
@@ -388,7 +389,8 @@ ok("…bounded per image and in total", "IMG_INLINE_MAX_BYTES" in EXPORT and "IM
 
 # EXPORTING ONE BLOCK
 ok("the block ⋯ menu offers Export", "Export block" in EDITOR)
-ok("…with all three formats", EDITOR.count("onExport && onExport(block.id") == 3)
+ok("…with the two formats that can carry a page (Markdown is deliberately not offered)",
+   EDITOR.count("onExport && onExport(block.id") == 2 and "'md'" not in EDITOR.split("Export block")[1][:900])
 ok("…wired to a handler", "const exportOneBlock" in EDITOR and "onExport={exportOneBlock}" in EDITOR)
 ok("…which strips the block's column identity so it is not a lone 33%-wide column",
    "({ row, col, span, ...rest })" in EDITOR)
@@ -415,8 +417,9 @@ ok("…whose sandbox never gains same-origin",
    re.search(r'sandbox="[^"]*allow-same-origin', EXPORT) is None,
    "asserted on the ATTRIBUTE — the comments above it legitimately name the token")
 ok("…carried by srcdoc, escaped", 'srcdoc="${esc(doc)}"' in EXPORT)
-ok("…and it still falls back to the card when it could not be fetched",
-   "if (!doc) return refCard('🌐'" in EXPORT)
+ok("…and it cards instead of embedding when the document is unavailable OR the target is a PDF",
+   "if (!doc || isPdf(extra))" in EXPORT,
+   "a PDF cannot run a page, so it carries the card + a download link rather than a dead screenshot")
 ok("the artifact document is built with the app's own policy (CSP + reporter)",
    "buildArtifactSrcDoc" in EXPORT)
 ok("the height listener is clamped", "Math.min(4000" in EXPORT)

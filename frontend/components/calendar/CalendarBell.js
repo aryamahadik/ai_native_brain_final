@@ -7,7 +7,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import UserAvatar from '@/components/UserAvatar';
 import { Button, IconButton, Icon } from '@/components/atmos-ui';
 import { openMeeting } from '@/lib/meetingsApi';
-import { WEEKDAYS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
+import { WEEKDAYS, MONTHS_SHORT, fmtTime, parseDT, eventStart, eventEnd } from './calUtils';
 
 const LEAD_MS = 5 * 60 * 1000;     // joinable from 5 min before start…
 const GRACE_MS = 30 * 60 * 1000;   // …through 30 min after start
@@ -32,7 +32,8 @@ export default function CalendarBell({ events, myId, members, onOpen, onRsvp }) 
     const inv = [];
     const live = [];
     for (const ev of events || []) {
-      const s = parseDT(ev.start); const en = parseDT(ev.end) || s;
+      // real instants, so a reminder for a meeting in another zone counts down correctly
+      const s = eventStart(ev); const en = eventEnd(ev) || s;
       if (!s) continue;
       const recurring = ev.recurrence && ev.recurrence !== 'none';
       const org = String((ev.organizer || {}).id || '');

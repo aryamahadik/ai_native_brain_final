@@ -31,6 +31,10 @@ export function ItemVisual({ it }) {
   if (it.brand) return <BrandLogo name={it.brand} size={16} />;
   if (it.dot) return <span className="menu__dot" style={{ background: it.dot }} />;
   if (it.icon) return <Icon name={it.icon} size={14} />;
+  // An EMOJI leading visual — for menus whose items are user-chosen glyphs rather than UI icons
+  // (a page template, a page's own icon). Sized to sit on the same 14px optical line as <Icon> so a
+  // menu mixing the two does not look ragged.
+  if (it.emoji) return <span className="menu__emoji" aria-hidden="true" style={{ fontSize: 14, lineHeight: 1, width: 14, textAlign: 'center' }}>{it.emoji}</span>;
   return null;
 }
 

@@ -33,10 +33,13 @@ MEETING_READY_GRACE_MIN = int(os.environ.get("MEETING_READY_GRACE_MIN", "30"))
 MEETING_SCHEDULER = os.environ.get("MEETING_SCHEDULER", "1") == "1"
 MEETING_SCHEDULER_INTERVAL = int(os.environ.get("MEETING_SCHEDULER_INTERVAL", "30"))
 MEETING_OVERTIME_NOTIFY = os.environ.get("MEETING_OVERTIME_NOTIFY", "1") == "1"   # nudge live meetings past their end
-# Auto-close a NEVER-STARTED meeting only once it has DEFINITELY passed in EVERY timezone. Calendar times
-# are stored naive-LOCAL but compared here as UTC, so a future local meeting can look already-past in UTC
-# for users behind UTC — which used to mark it "ended" before it even started. A margin ≥ the largest UTC
-# offset (UTC-12) guarantees the meeting is genuinely over for any attendee before we close it.
+# Auto-close a NEVER-STARTED meeting only once it has DEFINITELY passed in EVERY timezone.
+# This margin exists for LEGACY rows. They carry only a naive-local time which is compared here as UTC,
+# so a future local meeting can look already-past for users behind UTC — which used to mark it "ended"
+# before it even started. A margin >= the largest UTC offset (UTC-12) guarantees it is genuinely over
+# for any attendee first. Events written since the timezone fix carry a real instant (`starts_at_utc`,
+# preferred by `_ev_start`/`_ev_end`), for which no margin is needed at all — but the two kinds of row
+# coexist, so the guard stays until no naive-only events remain.
 MEETING_EXPIRE_SAFETY_HOURS = int(os.environ.get("MEETING_EXPIRE_SAFETY_HOURS", "14"))
 # How long after its SCHEDULED end a meeting still marked `live` is treated as abandoned (everyone left
 # without anyone finalizing / the tab crashed) so the transcript safety-net sweep can close it and file
@@ -246,8 +249,12 @@ def set_rsvp(eid, user_id, status, target=None):
     return rsvps
 
 
-def add_proposal(eid, by_uid, by_name, start, end, target=None):
-    """An ATTENDEE proposes a new time. Appends a pending proposal to the event's `proposals` list."""
+def add_proposal(eid, by_uid, by_name, start, end, tz="", target=None):
+    """An ATTENDEE proposes a new time. Appends a pending proposal to the event's `proposals` list.
+
+    `tz` is the PROPOSER's timezone, and it has to be stored with the proposal: `start`/`end` are
+    their local wall clock, so without the zone the organizer's accept would resolve "3pm" on the
+    wrong clock — the same ambiguity the event times themselves used to carry."""
     target = ensure_schema(target)
     ev = get_event_raw(eid, target)
     if not ev:
@@ -257,7 +264,7 @@ def add_proposal(eid, by_uid, by_name, start, end, target=None):
         if str(old.get("by")) == str(by_uid) and old.get("status") == "pending":
             old["status"] = "superseded"
     p = {"id": f"pr_{uuid.uuid4().hex[:10]}", "by": str(by_uid), "by_name": (by_name or "A guest")[:120],
-         "start": start, "end": end, "status": "pending", "created_at": _now()}
+         "start": start, "end": end, "tz": str(tz or "")[:64], "status": "pending", "created_at": _now()}
     props.append(p)
     try:
         _arcade(f"UPDATE {_EVT} SET proposals=:p, updated_at=:u WHERE id=:id",
@@ -530,13 +537,31 @@ def _parse_iso(s):
         return None
 
 
+def _ev_start(ev):
+    """An event's real START instant.
+
+    PREFER `starts_at_utc`. `starts_at` is a NAIVE wall-clock string with no zone on it, and
+    `_parse_iso` stamps UTC onto a naive value — so for an organizer in New York this read a 2pm
+    meeting as 2pm UTC and every reminder, auto-close and overtime nudge fired hours out. The UTC
+    column (calevents.store._instants) is the same moment for everyone; the naive one is the
+    fallback for all-day events and for rows written before it existed, where the old behaviour is
+    the best available guess and is left exactly as it was."""
+    return _parse_iso(ev.get("starts_at_utc")) or _parse_iso(ev.get("starts_at"))
+
+
+def _ev_end(ev):
+    """An event's real END instant — same rule as `_ev_start`, falling back to the start."""
+    return (_parse_iso(ev.get("ends_at_utc")) or _parse_iso(ev.get("ends_at"))
+            or _ev_start(ev))
+
+
 def is_stale_live(ev, minutes=None):
     """True when an event still flagged `live` is past its scheduled end by MEETING_STALE_LIVE_MIN — i.e.
     everyone left (or crashed out) and nothing ever closed it. The transcript sweep uses this to recover a
     meeting that ended by attrition, which is the ONLY way a meeting ends when nobody presses End for all."""
     if (ev.get("meeting_state") or "scheduled") != "live":
         return False
-    en = _parse_iso(ev.get("ends_at")) or _parse_iso(ev.get("starts_at"))
+    en = _ev_end(ev)
     if not en:
         return False
     grace = MEETING_STALE_LIVE_MIN if minutes is None else int(minutes)
@@ -562,7 +587,7 @@ def due_meeting_notifications(target):
             continue
         if ev.get("all_day"):
             continue
-        st = _parse_iso(ev.get("starts_at"))
+        st = _ev_start(ev)
         if not st or st < lo or st > hi:
             continue
         out.append({"event": ev, "audience": meeting_audience(ev)})
@@ -597,7 +622,7 @@ def due_meeting_lifecycle(target):
             continue
         if not _is_single_meeting(ev):
             continue
-        en = _parse_iso(ev.get("ends_at")) or _parse_iso(ev.get("starts_at"))
+        en = _ev_end(ev)
         if not en:
             continue
         if (ev.get("meeting_state") or "scheduled") == "live":

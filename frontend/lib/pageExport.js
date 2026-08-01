@@ -604,15 +604,16 @@ function blockHtml(b, headings, extra) {
     case 'storage_file':
       return storageCard(b)
         + affordances([{ label: `⤓ Download ${b.name || 'the file'}`, href: storageFileUrl(b.file_id) }], extra);
-    case 'spreadsheet': {
-      /* A real grid when the workbook was prefetched; the card only when it could not be. Either
-         way the grid is a DEAD SNAPSHOT — values only, no formulas, no recalculation, and bounded —
-         so the export also carries the way back to the live workbook. */
-      const wb = extra && extra.sheets && extra.sheets[b.sheet_id];
-      const sh = wb ? sheetHtml(wb, b.title) : '';
-      return (sh || refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', ''))
+    /* A SPREADSHEET IS NEVER FLATTENED INTO A FILE — in any format.
+       A workbook exported as a grid of values is the worst of both worlds: it is large enough to
+       dominate the document, and it is dead. No formulas, no recalculation, no sorting, bounded at
+       an arbitrary 500x40, and silently stale from the moment it is written. What the reader
+       actually needs from a snapshot is the way back to the live sheet, so that is all it carries.
+       (`extra.sheets` is still prefetched by resolveExtras — harmless, and it keeps the markdown
+       serializer, which the clipboard still uses, working unchanged.) */
+    case 'spreadsheet':
+      return refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet — open the page to work with it', '')
         + affordances([{ label: '↗ Open the live spreadsheet', href: pageUrl(extra && extra.pageId) }], extra);
-    }
     /* AN HTML ARTIFACT EXPORTS AS AN INERT CARD — NEVER AS ITS MARKUP.
        `exportPagePdf` writes this string into a SAME-ORIGIN, UNSANDBOXED iframe and calls print();
        `exportPageHtml` downloads the same string as a .html file. Inlining the artifact there would
@@ -640,7 +641,15 @@ function blockHtml(b, headings, extra) {
         { label: '⤓ Download this page (.html)', href: artifactDownloadUrl(b.artifact_id) },
         { label: '↗ Open the live page', href: pageUrl(extra && extra.pageId) },
       ], extra);
-      if (!doc) return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '') + aff;
+      /* NOT IN A PDF. A print snapshot of a web page is a screenshot of one arbitrary scroll
+         position, with every control flattened dead (see the link-flattening note) — it takes a
+         whole page of paper to show something the reader cannot use. On paper the honest artifact is
+         the card plus the link that hands them the working document. The .html export is a web page
+         itself, so there the real thing still renders and runs. */
+      if (!doc || isPdf(extra)) {
+        return refCard('🌐', b.title || 'Web page',
+                       'Interactive page — open it in Pages, or download it below', '') + aff;
+      }
       const cap = b.title ? `<div class="pgx-art-cap">🌐 ${esc(b.title)}</div>` : '';
       return `<div class="pgx-art">${cap}<iframe class="pgx-art-f" sandbox="allow-scripts" loading="eager" title="${esc(b.title || 'Web page')}" srcdoc="${esc(doc)}"></iframe></div>${aff}`;
     }

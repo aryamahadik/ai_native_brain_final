@@ -32,7 +32,10 @@ function CreateMenu({ onCreate }) {
   }, [open]);
   return (
     <div className="cal-create-wrap" ref={ref}>
-      <Button variant="accent" icon="plus" onClick={() => onCreate('event')} className="cal-create-btn">Create</Button>
+      {/* THE PRIMARY ACTION IS "START A CALL NOW", not "open the scheduler". Everything in the menu
+          below schedules something for later; the one thing people reach for without planning is a
+          meeting that starts this second, so it gets the button and the rest keeps the dropdown. */}
+      <Button variant="accent" icon="video" onClick={() => onCreate('quick')} className="cal-create-btn">Quick meet</Button>
       <IconButton variant="accent" size="md" icon="chevDown" onClick={() => setOpen((o) => !o)} aria-label="Create options" className="cal-create-caret" />
       {open ? (
         <div className="cal-pop cal-create-menu" role="menu">

@@ -45,6 +45,92 @@ export function parseDT(s) {
   return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
 }
 
+/* ── TIMEZONES ────────────────────────────────────────────────────────────────────────────────────
+   THE BUG. `ev.start` is a naive wall-clock string with NO zone on it, and `parseDT` above builds a
+   Date with the LOCAL constructor — so it reads "14:00" as 2pm in whatever zone the READER happens
+   to be in. The organizer's 2pm New York meeting therefore rendered as 2pm in London, 2pm in Delhi,
+   2pm everywhere, each a different actual moment. The server made the same string mean a third
+   thing (it stamped UTC on it), so reminders fired at yet another time.
+
+   THE FIX. Events now also carry `start_utc`/`end_utc` — a real instant, identical for everyone —
+   and `tz`, the zone the event was authored in. `new Date(isoWithZ)` converts that instant into the
+   VIEWER's own zone for free, which is exactly what every reader wants.
+
+   TWO CASES DELIBERATELY KEEP THE OLD BEHAVIOUR:
+     · ALL-DAY events, which are a floating DATE. A birthday is the 3rd everywhere; converting it to
+       an instant would shift it a day for anyone far enough east or west — the same bug inverted.
+     · LEGACY rows written before `start_utc` existed. Their true instant is genuinely unknowable
+       (nobody recorded the author's zone), so the naive reading stays — it is the best available
+       answer, and changing it would silently move every historical event. */
+export const localTz = () => {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+};
+
+// A Date for the UTC instant, or null. Kept separate from parseDT because the two are opposites:
+// this one is zone-CORRECT, parseDT is zone-BLIND.
+const instant = (s) => {
+  if (!s) return null;
+  const d = new Date(String(s));
+  return isNaN(d) ? null : d;
+};
+
+/** An event's START as a real Date in the VIEWER's timezone. */
+export function eventStart(ev) {
+  if (!ev) return null;
+  if (!ev.all_day) { const d = instant(ev.start_utc); if (d) return d; }
+  return parseDT(ev.start);
+}
+
+/** An event's END as a real Date in the VIEWER's timezone. */
+export function eventEnd(ev) {
+  if (!ev) return null;
+  if (!ev.all_day) { const d = instant(ev.end_utc); if (d) return d; }
+  return parseDT(ev.end);
+}
+
+/** Stamp a create/update payload with the UNAMBIGUOUS instant + the zone it was authored in.
+ *
+ *  Every write goes through here so no call site can forget — a payload that reaches the server with
+ *  only a wall-clock time is precisely the bug this fixes, and it fails silently (the event looks
+ *  right to its author and wrong to everyone else).
+ *
+ *  `p.start` is the local wall time this browser produced via `localISO`, so `parseDT` — which reads
+ *  it back with the local constructor — round-trips to exactly the Date the user picked. Its
+ *  `toISOString()` is therefore the true instant, with no timezone arithmetic needed on the client.
+ *  All-day events send no instant at all: they are a floating date on purpose. */
+export function withInstants(payload) {
+  const p = { ...(payload || {}) };
+  p.tz = p.tz || localTz();
+  if (p.all_day) { p.start_utc = ''; p.end_utc = ''; return p; }
+  const s = parseDT(p.start);
+  const e = parseDT(p.end);
+  if (s) p.start_utc = s.toISOString();
+  if (e) p.end_utc = e.toISOString();
+  return p;
+}
+
+/** Short zone label for a Date, e.g. "GMT+5:30" / "EDT" — used to say whose clock a time is on. */
+export function tzLabel(d = new Date(), tz) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, timeZoneName: 'short' })
+      .formatToParts(d);
+    return (parts.find((p) => p.type === 'timeZoneName') || {}).value || '';
+  } catch { return ''; }
+}
+
+/** The same instant on the ORGANIZER's clock — "2:00pm EDT" — so a guest in another zone can see
+ *  both readings. Returns '' when there is nothing extra to say (no zone, or the same zone). */
+export function organizerTimeLabel(ev) {
+  const tz = ev && ev.tz;
+  const d = eventStart(ev);
+  if (!tz || !d || ev.all_day || tz === localTz()) return '';
+  try {
+    const t = new Intl.DateTimeFormat('en-US',
+      { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d).toLowerCase().replace(/\s/g, '');
+    return `${t} ${tzLabel(d, tz)}`.trim();
+  } catch { return ''; }
+}
+
 export function fmtTime(d) {
   let h = d.getHours(); const mn = d.getMinutes();
   const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12;
@@ -68,9 +154,11 @@ function step(d, recur) {
 export function expandEvents(events, rangeStart, rangeEnd) {
   const out = [];
   for (const ev of events || []) {
-    const s = parseDT(ev.start);
+    // The ONE place every grid view resolves an event's time, so reading the real instant here is
+    // what makes month/week/day correct in the viewer's own zone. See eventStart/eventEnd.
+    const s = eventStart(ev);
     if (!s) continue;
-    const e = parseDT(ev.end) || s;
+    const e = eventEnd(ev) || s;
     const allDay = !!ev.all_day;
     const durMs = Math.max(0, e - s);
     const push = (cs, ce, occKey) => out.push({ ...ev, _start: cs, _end: ce, allDay, _key: `${ev.id}|${occKey}` });

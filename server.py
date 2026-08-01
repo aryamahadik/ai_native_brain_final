@@ -1804,7 +1804,11 @@ def _auto_decline_ooo(ev):
     org = str((ev.get("organizer") or {}).get("id") or "")
     rsvps = ev.get("rsvps") if isinstance(ev.get("rsvps"), dict) else {}
     try:
-        ooo = [e for e in calevents.list_events() if e.get("out_of_office") and str(e.get("id")) != str(ev.get("id"))]
+        # SERVER-SIDE COMPUTATION, not a response body: this decides whether to auto-decline on
+        # someone's behalf and emits a per-recipient notification. It needs the real rows, and the
+        # explicit flag says so rather than depending on redaction happening to keep what it reads.
+        ooo = [e for e in calevents.list_events(redact=False)
+               if e.get("out_of_office") and str(e.get("id")) != str(ev.get("id"))]
     except Exception as e:                                         # noqa: BLE001
         print("ooo lookup failed:", e)
         return
@@ -2450,10 +2454,14 @@ def cal_event_attachment_ep(eid: str, item_id: str, inline: int = 0):
     att = next((a for a in atts if isinstance(a, dict) and str(a.get("id")) == item_id), None)
     if not att:
         return Response(status_code=404)
-    # audience = organizer + member guests. An event with no member guests is a personal/workspace block —
-    # any member of this workspace DB may open it (matches the calendar's own visibility default).
-    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
-    if member_guests and uid not in meetings.store.meeting_audience(ev):
+    # AUDIENCE = organizer + member guests, with no exemption. This used to skip the check entirely
+    # when the event had no member guests, on the reasoning that a guest-less event is a "workspace
+    # block" — but that is precisely a SOLO event, i.e. the most private thing on a calendar, and its
+    # attachment was downloadable by any member who had the two ids. An event with an organizer
+    # always has a non-empty audience; a legacy organizer-less row still falls through to the old
+    # permissive behaviour rather than becoming unreachable.
+    audience = meetings.store.meeting_audience(ev)
+    if audience and uid not in audience:
         return Response(status_code=404)
     import base64 as _b64
     import storage as _storage
@@ -2514,8 +2522,10 @@ def cal_event_attachment_thumb_ep(eid: str, item_id: str):
     att = next((a for a in atts if isinstance(a, dict) and str(a.get("id")) == item_id), None)
     if not att:
         return _no_thumb()
-    member_guests = any(g.get("user_id") for g in (ev.get("guests") or []) if isinstance(g, dict))
-    if member_guests and uid not in meetings.store.meeting_audience(ev):
+    # Same gate as the download above, and for the same reason: a guest-less event is a SOLO event,
+    # which is the most private thing on a calendar — not a workspace-open block.
+    audience = meetings.store.meeting_audience(ev)
+    if audience and uid not in audience:
         return _no_thumb()
     import base64 as _b64
     import storage as _storage
@@ -2580,8 +2590,12 @@ def meeting_rsvp_ep(eid: str, req: RsvpIn):
 
 
 class ProposeTimeIn(BaseModel):
-    start: str = ""     # ISO local — proposed new start
+    start: str = ""     # ISO local — proposed new start, on the PROPOSER's clock
     end: str = ""       # ISO local — proposed new end
+    # ...and the zone that wall clock belongs to. Without it the proposal is the same ambiguous
+    # string the events themselves used to be: a guest in Delhi proposing "3pm" would be read as
+    # 3pm in the organizer's zone when it was accepted.
+    tz: str = ""
 
 
 def _proposer_name(ev, uid):
@@ -2633,7 +2647,7 @@ def propose_time_ep(eid: str, req: ProposeTimeIn):
     if not start or not end:
         return {"ok": False, "error": "Pick a valid start and end time (end must be after start)."}
     who = _proposer_name(ev, uid)
-    p = meetings.store.add_proposal(eid, uid, who, start, end)
+    p = meetings.store.add_proposal(eid, uid, who, start, end, tz=(req.tz or ""))
     if not p:
         return {"ok": False, "error": "Could not save your proposal."}
     if org:
@@ -2671,7 +2685,12 @@ def accept_proposal_ep(eid: str, pid: str):
     # reschedule the single shared event → reflects on every attendee's + the organizer's calendar at once
     shaped = calevents.get_event(eid) or {}
     try:
-        calevents.update_event(eid, {**shaped, "start": new_start, "end": new_end})
+    # Re-derive the instant from the PROPOSER's zone, not the event's. `shaped` still carries
+        # the original event's `tz`/`start_utc`, and the proposed wall clock belongs to whoever
+        # proposed it — so the zone has to travel with the proposal or the accepted time lands in
+        # the wrong hour. `_instants` derives from (start, tz), so passing the right tz is enough.
+        calevents.update_event(eid, {**shaped, "start": new_start, "end": new_end,
+                                     "tz": prop.get("tz") or shaped.get("tz") or ""})
     except Exception as e:
         print("accept_proposal reschedule failed:", e)
         return {"ok": False, "error": "Could not reschedule the meeting."}

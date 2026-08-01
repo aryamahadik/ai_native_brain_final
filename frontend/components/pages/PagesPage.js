@@ -19,7 +19,7 @@ import PageEditor from './PageEditor';
 import EmojiPicker from './EmojiPicker';
 import Dropdown from '@/components/ui/Dropdown';
 import Floating from './Floating';
-import { Button, IconButton, Icon, Search, Spinner, EmptyState } from '@/components/atmos-ui';
+import { Button, IconButton, Icon, Search, Spinner, EmptyState, useMenu } from '@/components/atmos-ui';
 import { PAGE_TEMPLATES } from './pageTemplates';
 import './pages.css';
 import PageIcon from './PageIcon';
@@ -94,7 +94,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   const [filter, setFilter] = useState('all');
   const [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [newMenu, setNewMenu] = useState(null);   // null | anchor rect for the ＋ (new page/folder) menu
   const [transcriptId, setTranscriptId] = useState(null);
   const [transcriptFolder, setTranscriptFolder] = useState(null);  // the pinned folder object (fallback if listPages raced)
   const [initiativesId, setInitiativesId] = useState(null);
@@ -103,12 +102,11 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   const [initBusy, setInitBusy] = useState(null);  // id of the initiative currently being mapped into a page
   const [dragId, setDragId] = useState(null);      // item being dragged
   const [dropId, setDropId] = useState(null);      // item (or '__root__') being hovered as a drop target
-  const [menu, setMenu] = useState(null);          // { id, x, top, bottom } anchor for the floating context menu
+  const openDropdown = useMenu();   // the app's ONE menu primitive (flip, zoom, single-open, search)
   const [iconPick, setIconPick] = useState(null);  // { id, x, top, bottom } anchor for the folder-icon emoji picker
   const [renaming, setRenaming] = useState(null);  // id of the item whose name is being edited inline
   const creatingRef = useRef(false);
   const dragRef = useRef(null);
-  const newMenuRef = useRef(null);
 
   const load = useCallback(() => {
     let live = true; setErr(null);
@@ -120,15 +118,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
     return () => { live = false; };
   }, []);
   useEffect(() => load(), [load]);
-  // (the ＋ menu's outside-click / Escape dismissal now comes from <Floating>, which owns it for
-  // every Pages popover — one implementation instead of a per-menu listener)
-  useEffect(() => {
-    if (!menu) return undefined;
-    const h = (e) => { if (!e.target.closest || !e.target.closest('.pg-ctx')) setMenu(null); };
-    const k = (e) => { if (e.key === 'Escape') setMenu(null); };
-    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
-    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
-  }, [menu]);
+  // Dismissal (outside click / Escape) is owned by the menu primitive's overlay stack — see useMenu.
   useEffect(() => {
     if (!initPick) return undefined;
     const h = (e) => { if (!e.target.closest || !e.target.closest('.piv-railpick')) setInitPick(null); };
@@ -139,7 +129,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
 
   // open the "add initiative" chooser anchored to a row/button
   const openInitPick = useCallback((e) => {
-    e.preventDefault(); e.stopPropagation(); setMenu(null);
+    e.preventDefault(); e.stopPropagation();
     const r = (e.currentTarget.closest('.doctree__item') || e.currentTarget).getBoundingClientRect();
     setInitPick({ x: r.left, top: r.top, bottom: r.bottom });
   }, []);
@@ -166,7 +156,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
 
   // create a page or folder (optionally a child + from a template); seeds template blocks, opens it (pages only)
   const createWith = useCallback(async ({ parent_id = null, template = null, is_folder = false } = {}) => {
-    if (creatingRef.current) return; creatingRef.current = true; setCreating(true); setNewMenu(null); setMenu(null);
+    if (creatingRef.current) return; creatingRef.current = true; setCreating(true);
     try {
       const tpl = template;
       const p = await createPage({ title: is_folder ? 'New folder' : (tpl?.title || ''), icon: is_folder ? '📁' : (tpl?.icon || ''), parent_id, is_folder });
@@ -193,7 +183,7 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   }, []);
 
   const onDelete = useCallback(async (id, e) => {
-    e?.stopPropagation(); setMenu(null);
+    e?.stopPropagation();
     if (id === transcriptId || id === initiativesId) return;   // the pinned folders can't be deleted
     const list0 = pages || [];
     const target = list0.find((p) => p.id === id);
@@ -215,7 +205,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   // Set a folder's visibility — the backend CASCADES it to everything inside (private folder → all
   // contents private). Reload so the whole subtree reflects the change.
   const onSetVisibility = useCallback(async (id, vis) => {
-    setMenu(null);
     setPages((prev) => (prev || []).map((x) => (x.id === id ? { ...x, visibility: vis } : x)));
     try { await updatePageMeta(id, { visibility: vis }); } catch { /* ignore */ }
     load();
@@ -295,12 +284,41 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   // flips/clamps it into the viewport from there.
   const openMenu = (id, e) => {
     e.preventDefault(); e.stopPropagation();
-    if (e.type === 'contextmenu' && e.clientX) {
-      setMenu({ id, x: e.clientX, top: e.clientY, bottom: e.clientY });
-      return;
+    const it = byId[id];
+    if (!it) return;
+    /* A right-click has no element to hang the menu on, so it anchors to a 0x0 rect at the pointer —
+       which is what `useMenu` needs too (it only reads getBoundingClientRect off whatever it is
+       given). The ⋯ control anchors to itself. */
+    const anchor = (e.type === 'contextmenu' && e.clientX)
+      ? { getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY, width: 0, height: 0, x: e.clientX, y: e.clientY }) }
+      : (e.currentTarget || e.target);
+    const r = anchor.getBoundingClientRect();
+    const canManage = it.can_manage !== false && id !== transcriptId && id !== initiativesId;
+    const items = [];
+    if (id === initiativesId) {
+      items.push({ label: 'Add initiative', icon: 'target', onClick: () => setInitPick({ x: r.left, top: r.top, bottom: r.bottom }) });
+      items.push({ sep: true });
     }
-    const r = (e.currentTarget || e.target).getBoundingClientRect();
-    setMenu({ id, x: r.left, top: r.top, bottom: r.bottom });
+    items.push({ label: 'New page inside', icon: 'file', onClick: () => createWith({ parent_id: id }) });
+    items.push({ label: 'New folder inside', icon: 'layers', onClick: () => createWith({ parent_id: id, is_folder: true }) });
+    items.push({ sep: true });
+    /* The emoji picker used to anchor to the menu ROW that was clicked; the menu primitive hands its
+       items no event, so it anchors to the ⋯ control instead — which is where the user's pointer
+       already is, and does not move when the menu closes. */
+    items.push({ label: 'Change icon', icon: 'edit', onClick: () => setIconPick({ id, x: r.left, top: r.top, bottom: r.bottom }) });
+    items.push({ label: 'Rename', icon: 'edit', onClick: () => setRenaming(id) });
+    if (it.is_folder && canManage) {
+      items.push({
+        label: it.visibility === 'private' ? 'Make folder public' : 'Make folder private',
+        icon: it.visibility === 'private' ? 'globe' : 'eye',
+        onClick: () => onSetVisibility(id, it.visibility === 'private' ? 'public' : 'private'),
+      });
+    }
+    if (canManage) {
+      items.push({ sep: true });
+      items.push({ label: 'Delete', icon: 'trash', danger: true, onClick: () => onDelete(id) });
+    }
+    openDropdown(anchor, items, { search: false });
   };
 
   const renderNode = (p, depth, flat = false) => {
@@ -369,7 +387,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
   };
 
   // the menu's item (folder vs page) decides the available actions
-  const menuItem = menu ? byId[menu.id] : null;
   // prefer the in-tree node; fall back to the fetched folder object so the pinned section renders even
   // if listPages() raced ahead of the lazy folder creation on a fresh workspace's first load
   const transcript = (transcriptId && byId[transcriptId]) || transcriptFolder;
@@ -478,28 +495,18 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
             <span className="subnav__sub">WORKSPACE</span>
             <span className="subnav__t">Codex</span>
           </div>
-          <div style={{ position: 'relative' }} ref={newMenuRef}>
-            <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setNewMenu((m) => (m ? null : { top: r.top, bottom: r.bottom, x: r.right - 200 }));
-              }} />
-            {newMenu ? (
-              <Floating anchor={newMenu} className="menu pg-new-menu" zIndex={240} gap={4}
-                onDismiss={() => setNewMenu(null)} style={{ minWidth: 200 }}>
-                <div className="menu__item" role="button" onClick={() => createWith({ is_folder: true })}>
-                  <span>📁</span><span className="menu__item-t">New folder</span>
-                </div>
-                <div className="menu__sep" />
-                <div className="menu__group" style={{ fontFamily: 'var(--mono)', fontSize: 9, textTransform: 'uppercase', letterSpacing: '.1em', color: 'var(--text-3)', padding: '6px 9px 2px' }}>Start from a template</div>
-                {PAGE_TEMPLATES.map((t) => (
-                  <div key={t.id} className="menu__item" role="button" onClick={() => createWith({ template: t })}>
-                    <span>{t.icon}</span><span className="menu__item-t">{t.name}</span>
-                  </div>
-                ))}
-              </Floating>
-            ) : null}
-          </div>
+          {/* THE APP'S ONE MENU PRIMITIVE, not a hand-rolled popover. `Floating` gave these two menus
+              the right ITEM styling but none of the menu behaviour: no flip when the rail is near the
+              viewport edge, no correction for the shell's ambient zoom, no shared overlay stack (so
+              two menus could sit open at once), and no search once the template list grows. */}
+          <IconButton variant="ghost" size="sm" icon="plus" title="New page or folder" disabled={creating}
+            onClick={(e) => openDropdown(e.currentTarget, [
+              { label: 'New folder', emoji: '\ud83d\udcc1', onClick: () => createWith({ is_folder: true }) },
+              { sep: true },
+              ...PAGE_TEMPLATES.map((t) => ({
+                label: t.name, emoji: t.icon, onClick: () => createWith({ template: t }),
+              })),
+            ], { placeholder: 'Search templates' })} />
         </div>
         <div className="pg-rail-search">
           <Search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search pages" className="grow" />
@@ -555,25 +562,6 @@ export default function PagesPage({ onNavigate, openId = null, onConsumeOpen, on
         )}
       </main>
 
-      {menu && menuItem ? (
-        <Floating anchor={menu} className="menu pg-ctx" role="menu" zIndex={240} gap={2} onDismiss={() => setMenu(null)}>
-          {menu.id === initiativesId ? (
-            <><div className="menu__item" role="button" onClick={(e) => { openInitPick(e); }}><Icon name="target" size={14} /><span className="menu__item-t">Add initiative</span></div><div className="menu__sep" /></>
-          ) : null}
-          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id })}><Icon name="file" size={14} /><span className="menu__item-t">New page inside</span></div>
-          <div className="menu__item" role="button" onClick={() => createWith({ parent_id: menu.id, is_folder: true })}><Icon name="layers" size={14} /><span className="menu__item-t">New folder inside</span></div>
-          <div className="menu__sep" />
-          <div className="menu__item" role="button" onClick={(e) => { const it = menuItem; setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setIconPick({ id: it.id, x: r.left, top: r.top, bottom: r.bottom }); }}><Icon name="edit" size={14} /><span className="menu__item-t">Change icon</span></div>
-          <div className="menu__item" role="button" onClick={() => { setRenaming(menu.id); setMenu(null); }}><Icon name="edit" size={14} /><span className="menu__item-t">Rename</span></div>
-          {(menuItem.is_folder && menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (
-            <div className="menu__item" role="button" onClick={() => onSetVisibility(menu.id, menuItem.visibility === 'private' ? 'public' : 'private')}>
-              <Icon name={menuItem.visibility === 'private' ? 'globe' : 'eye'} size={14} />
-              <span className="menu__item-t">{menuItem.visibility === 'private' ? 'Make folder public' : 'Make folder private'}</span>
-            </div>
-          ) : null}
-          {(menu.id !== transcriptId && menu.id !== initiativesId && menuItem.can_manage !== false) ? (<><div className="menu__sep" /><div className="menu__item menu__item--danger" role="button" onClick={() => onDelete(menu.id)}><Icon name="trash" size={14} /><span className="menu__item-t">Delete</span></div></>) : null}
-        </Floating>
-      ) : null}
 
       {iconPick ? (
         <Floating anchor={iconPick} zIndex={250} gap={4} onDismiss={() => setIconPick(null)}>

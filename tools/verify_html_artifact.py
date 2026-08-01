@@ -138,8 +138,8 @@ ok("…and it embeds the document only through an escaped srcdoc",
 ok("…on a frame that is sandboxed", 'sandbox="allow-scripts"' in exp)
 ok("…never as raw markup", "${doc}" not in exp,
    "an unescaped interpolation would write the artifact into this document as live markup")
-ok("…and it still falls back to an inert card when the document is unavailable",
-   "if (!doc) return refCard(" in exp)
+ok("…and it cards instead of embedding when the document is unavailable OR the target is a PDF",
+   "if (!doc || isPdf(extra))" in exp)
 ok("markdown export names it rather than inlining it",
    "html_artifact" in exp.split("function blockHtml")[0])
 

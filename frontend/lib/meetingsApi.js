@@ -61,7 +61,12 @@ export async function rsvpMeeting(eid, status) {
 
 // Attendee proposes a new time → { proposal, event }. Organizer accepts/declines a proposal → { event }.
 export async function proposeTime(eid, start, end) {
-  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/propose-time`, { method: 'POST', body: { start, end } });
+  /* `start`/`end` are the PROPOSER's local wall clock, so the zone has to travel with them. Without
+     it the organizer's accept resolves "3pm" on the organizer's clock and the meeting silently
+     lands in the wrong hour — the same ambiguity the event times themselves used to carry. */
+  let tz = '';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { /* no Intl → server derives nothing */ }
+  const d = await call(`/api/meetings/${encodeURIComponent(eid)}/propose-time`, { method: 'POST', body: { start, end, tz } });
   if (!d?.ok) throw new Error(d?.error || 'Could not send your proposal');
   return d;
 }

@@ -24,6 +24,7 @@ import {
   WEEKDAYS, WEEKDAYS_FULL, MONTHS, MONTHS_SHORT, EVENT_COLORS, DEFAULT_EVENT_COLOR,
   startOfDay, addDays, addMonths, startOfWeek, startOfMonth, sameDay,
   dateKey, localISO, fmtTime, fmtTimeRange, fmtMonthYear, expandEvents, parseDT, eventOwnedBy,
+  withInstants, eventStart, eventEnd, organizerTimeLabel,
 } from './calUtils';
 
 const HOUR_PX = 48;
@@ -520,13 +521,13 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
     try {
       const s = new Date();
       const e = new Date(s.getTime() + 30 * 60000);         // a 30-minute block; it can run over
-      const ev = await createEvent({
+      const ev = await createEvent(withInstants({
         title: me?.name ? `${me.name}’s quick meeting` : 'Quick meeting',
         start: localISO(s), end: localISO(e),
         all_day: false, is_meeting: true, meet: true, color: DEFAULT_EVENT_COLOR,
         recurrence: 'none', busy: true, guests: [], attachments: [],
         notifications: [],                                  // no reminder for something starting now
-      });
+      }));
       if (ev && ev.id) openMeeting(ev.id);
       load();                                               // the event appears behind the popup
     } catch (e) {
@@ -538,8 +539,11 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
   const handleSave = async (payload) => {
     setSaving(true);
     try {
-      if (scheduling && scheduling.id) await updateEvent(scheduling.id, payload);
-      else await createEvent(payload);
+      // Stamp the real instant + the author's timezone onto the payload. Without it the server
+      // only ever receives a wall-clock time, which every other reader resolves in ITS OWN zone.
+      const p = withInstants(payload);
+      if (scheduling && scheduling.id) await updateEvent(scheduling.id, p);
+      else await createEvent(p);
       await load();
       const wasEdit = scheduling && scheduling.id;
       closeScheduler();
@@ -560,7 +564,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
     setEvents((evs) => evs.map((e) => (e.id === occ.id   // optimistic: snap immediately
       ? { ...e, start: ad ? dateKey(newStart) : localISO(newStart), end: ad ? dateKey(newEnd) : localISO(newEnd) } : e)));
     try {
-      await updateEvent(occ.id, {
+      await updateEvent(occ.id, withInstants({
         title: occ.title || '', start: ad ? dateKey(newStart) : localISO(newStart), end: ad ? dateKey(newEnd) : localISO(newEnd),
         all_day: ad, color: occ.color, location: occ.location || '', description: occ.description || '',
         // a drag rebuilds the FULL payload and the backend rewrites every column — omitting attachments
@@ -570,7 +574,7 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
         recurrence: occ.recurrence || 'none', is_meeting: !!occ.is_meeting,
         initiative_id: occ.initiative_id || '', initiative_name: occ.initiative_name || '',
         notifications: occ.notifications || [], meet: !!occ.meet_link,
-      });
+      }));
       await load();
     } catch (e) { toast(e.message || 'Could not move the event', { type: 'error' }); load(); }
   };
@@ -580,7 +584,10 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
       <div className="cal-body">
         <CalendarSidebar
           scheduling={!!scheduling} cursor={cursor} onPickDate={(d) => { if (proposalReview) closeProposalReview(); if (proposeReview) closeProposeReview(); setCursor(d); }} rangeStart={range.start} rangeEnd={range.end}
-          onCreate={(kind) => openScheduler(kind)}
+          /* 'quick' is not a scheduler preset — it starts a meeting immediately. Routing it through
+             openScheduler would fall through PRESETS[kind] || {} and silently open a blank event
+             form instead, which is exactly the kind of quiet wrong-thing this guard prevents. */
+          onCreate={(kind) => (kind === 'quick' ? startQuickMeeting() : openScheduler(kind))}
           members={members} me={me} people={overlayPeople}
           onAddPerson={addPerson} onRemovePerson={removePerson} onTogglePerson={togglePerson} requiredIds={requiredIds}
           draft={scheduling} start={schedStart} end={schedEnd} onTime={onTime} schedKey={schedSeq} onTitleChange={setSchedTitle}
@@ -603,17 +610,6 @@ export default function CalendarPage({ openEventId, onConsumeOpen, onOpenChange 
             <span className="cal-range">{headerLabel}</span>
             {loading ? <Skeleton width={84} height={12} style={{ borderRadius: 6 }} /> : null}
             <span className="cal-toolbar-sp" />
-            {/* START A MEETING RIGHT NOW. Everything else on this page schedules something for later;
-                this is the "just get on a call" path. It creates a real 30-minute event (so the
-                meeting has an id, a room, a transcript home and a row on the grid) and then hands
-                straight to `openMeeting`, which is the SAME entry point the calendar tile and the
-                inbox use — so the existing pre-join popup (camera/mic check) still comes first.
-                Nothing about the join flow is bypassed. */}
-            <button type="button" className="cal-quickmeet" onClick={startQuickMeeting}
-                    disabled={starting} title="Start a video meeting right now">
-              <Icon name="video" size={14} />
-              <span>{starting ? 'Starting…' : 'Quick meeting'}</span>
-            </button>
             <CalendarBell events={events} myId={me && me.id} members={members} onOpen={openDetail} onRsvp={handleRsvp} />
             <div className="cal-viewseg">
               {VIEWS.map((v) => (

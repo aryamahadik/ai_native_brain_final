@@ -26,6 +26,7 @@ import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/re
 import { CodeIcon, FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon, DownloadIcon } from "lucide-react";
 import { exportPageMarkdown, exportPageHtml, exportPagePdf } from "@/lib/pageExport";
 
+import { DotMatrix } from "@/components/assistant-ui/dot-matrix";
 import { usePanel, type DraftBlock } from "@/components/aichat/panel-store";
 import {
   exportHtmlPage,
@@ -218,7 +219,7 @@ const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
   if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
     return (
       <div className="aui-pgcard">
-        <Loader2Icon className="size-3.5 animate-spin" />
+        <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
         <span className="aui-pgcard-title">Writing the page…</span>
       </div>
     );
@@ -356,7 +357,7 @@ export const PageExportCard: ToolCallMessagePartComponent = ({ result, status })
   if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
     return (
       <div className="aui-pgcard">
-        <Loader2Icon className="size-3.5 animate-spin" />
+        <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
         <span className="aui-pgcard-title">Creating the page…</span>
       </div>
     );
@@ -430,7 +431,7 @@ const HtmlArtifactBody = ({ toolCallId, result, status }: CardProps) => {
   if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
     return (
       <div className="aui-pgcard">
-        <Loader2Icon className="size-3.5 animate-spin" />
+        <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
         <span className="aui-pgcard-title">Building the page…</span>
       </div>
     );
@@ -541,20 +542,19 @@ function useSettledDelay(active: boolean, ms: number): boolean {
   return shown;
 }
 
+/* Drawn with the SAME primitive as the rest of the timeline. The first version used a spinner and a
+   bespoke shimmer, which was the only indicator in the chat that looked like that — every other live
+   row (the tool group's header, a running web search, a reasoning block) is a DotMatrix, so a
+   generating document read as a foreign element wedged into a coherent sequence.
+   `streaming` is the right state of the twenty: the model is emitting the document token by token,
+   which is exactly what that pattern depicts. */
 const GeneratingIndicator: FC<{ verb: string; detail: string }> = ({ verb, detail }) => (
   <div className="aui-gen" role="status" aria-live="polite">
-    <Loader2Icon className="aui-gen-spin size-3.5 animate-spin" aria-hidden />
-    {/* The label itself animates (a slow shimmer sweeping the text), so the indicator still reads as
-        alive if a browser or an OS setting stops the spinner. `prefers-reduced-motion` turns both
-        off and leaves the words, which remain a complete answer on their own. */}
-    <span className="aui-gen-label">
-      {verb} — {detail}
-      <span className="aui-gen-dots" aria-hidden>
-        <i />
-        <i />
-        <i />
-      </span>
-    </span>
+    <DotMatrix state="streaming" aria-hidden className="aui-gen-dm size-4 shrink-0" />
+    {/* The label carries a slow shimmer of its own, so the row still reads as alive if the dots are
+        ever suppressed; `prefers-reduced-motion` stops both and leaves the words, which are a
+        complete answer on their own. */}
+    <span className="aui-gen-label">{verb} — {detail}…</span>
   </div>
 );
 

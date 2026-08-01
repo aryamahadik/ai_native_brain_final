@@ -96,9 +96,15 @@ def mirror_task_event(task, target=None):
 
 
 # ── per-person availability + overlap ───────────────────────────────────────────────────────────────
-def _person_calendar_intervals(uid, target):
+def _person_calendar_intervals(uid, target, viewer=None):
     """Busy calendar blocks for one person (meetings, events, OOO) — NOT counting that person's own
-    task-mirror events (those are surfaced as `task` intervals from the task model, never doubled)."""
+    task-mirror events (those are surfaced as `task` intervals from the task model, never doubled).
+
+    SECOND LEAK, closed here. This is a raw SELECT against `calendar_events` — it does NOT go through
+    `calevents.list_events`, so the redaction that protects the calendar grid never applied to it,
+    and it happily returned one person's meeting TITLES to whoever asked for their availability.
+    `viewer` is the person ASKING; a title is only included when they are on the event too. With no
+    viewer (the workspace over-allocation sweep, which only counts overlaps) everything reads Busy."""
     out = []
     try:
         rows = availability._http_query(
@@ -116,8 +122,12 @@ def _person_calendar_intervals(uid, target):
         s, e = (ev.get("starts_at") or "").strip(), (ev.get("ends_at") or "").strip()
         if not s:
             continue
+        aud = availability._ev_person_ids(ev)
+        shared = bool(viewer) and str(viewer) in {str(x) for x in aud}
         out.append({"from": s, "to": e or s, "kind": "ooo" if ev.get("out_of_office") else "event",
-                    "title": ev.get("title") or "(busy)", "event_id": ev.get("id")})
+                    # the id goes too: it is a handle onto an event whose content is not theirs
+                    "title": (ev.get("title") or "(busy)") if shared else "Busy",
+                    "event_id": ev.get("id") if shared else ""})
     return out
 
 
@@ -183,11 +193,11 @@ def _conflicts(intervals):
     return conflicts
 
 
-def person_availability(uid, from_iso=None, to_iso=None, target=None):
+def person_availability(uid, from_iso=None, to_iso=None, target=None, viewer=None):
     """The full commitment timeline for one person + the conflict (over-allocation) windows. Powers the
     assigner overlay and the Gantt over-allocation badge. Fail-open → empty timeline."""
     target = target or availability._active_db()
-    cal_iv = _person_calendar_intervals(uid, target)
+    cal_iv = _person_calendar_intervals(uid, target, viewer=viewer)
     task_iv = _person_task_intervals(uid, target)
     intervals = cal_iv + task_iv
     # window filter (inclusive of any interval that touches [from,to])

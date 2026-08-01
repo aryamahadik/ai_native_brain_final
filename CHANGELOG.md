@@ -4,6 +4,41 @@ Everything we ship to Vernais, newest first.
 
 ---
 
+## August 1, 2026 — Meetings that agree on the time
+
+Beam now works across timezones, charts are built by picking a tool instead of a database column, and a batch of small things that quietly did nothing are either fixed or gone.
+
+**New**
+
+- **Quick meeting** — Start a call from Beam without scheduling one first. The same camera and mic check comes up before you join.
+- **Add people mid-call** — Search your workspace from inside a meeting and pull anyone in. They get a notification with a sound straight away, and it works whether the call is windowed or full screen.
+- **Exports link back to what they can't contain** — A PDF can't run an interactive page or a live spreadsheet, so it now carries a link to it: download the working page, or open the live one. Files, sub-pages and initiative dashboards get the same treatment, in PDF, HTML and Markdown.
+
+**Improved**
+
+- **Charts start from a tool, not a column** — Pick Jira, Stripe or Mixpanel, then search that tool's own fields. Real business fields are available for the first time — issue status, priority and assignee, promo codes, plan tiers, app versions — where before you got mostly plumbing. Stripe's money fields had been silently cut off entirely.
+- **A BI section you can lay out** — Chart types moved to a slim left rail, every field control to the right, and the canvas got the space back. Drag charts around the way you arrange blocks in Codex, save one chart into several dashboards at once, and set a date range that applies to everything.
+- **You can see it working** — Writing a page or building a web page produced a long, silent pause that looked like the AI had stopped. It now says what it's doing while it writes.
+- **Presence shows on the edge of a picture** — The online/away/busy dot sat inside your avatar. It now sits on the edge with a clean cut around it, on every screen and in both themes.
+
+**Fixed**
+
+- **Other people's calendars show Busy, not their meeting titles** — Searching for a colleague showed you every event on their calendar with its real title, description, location, attendees and attached files. You now see only that the time is taken. The exception is a meeting you are both on, which reads normally. Fixed on the server, so nothing sensitive is sent in the first place — and the same leak in the availability timeline is closed with it. A solo event's attached files were also downloadable by anyone who had the link.
+- **Meeting times are your times** — An event was stored as the organizer's wall clock with no timezone attached, so a 2pm New York meeting showed as 2pm to someone in London and 2pm in Delhi, and reminders fired hours out. Events now record the actual moment, so everyone sees it in their own timezone — and where it helps, the organizer's time too. All-day events stay on their date everywhere, as they should.
+- **Add people works in full screen** — The picker opened but never appeared, because a full-screen element only draws its own contents. The reactions picker had the same fault.
+- **Start a call from the Create button** — Create now starts a quick meeting; everything it used to offer is still one click away in its dropdown.
+- **A page's cover picker can be closed** — Opening it without choosing an image left no way out.
+- **Codex menus match the rest of the app** — The new-page, folder and page menus were hand-built popovers that did not flip near a screen edge or respect display scaling. They now use the app's own menu.
+- **A cleaner "writing…" indicator** — Generating a document showed a spinner unlike anything else in the chat; it now uses the same live indicator as every other step in the timeline.
+- **Exports carry what a file can hold** — A PDF no longer prints a dead screenshot of an interactive page or a frozen copy of a spreadsheet; it carries a link to the working one instead. HTML exports still run the page. Markdown export is gone from Codex — it could not express columns, spreadsheets or web-page blocks, so it quietly dropped exactly what people export a page for.
+- **"Open page" opens the page** — It reloaded the whole app and then landed on the dashboard instead of the page it had just made.
+- **The investigation question arrives in one piece** — The web-data question appeared first and your files list dropped in a couple of seconds later, moving the buttons under your cursor.
+- **A new initiative no longer claims 45% confidence** — When the grounding check couldn't run, "we didn't measure this" was being shown as a measured 45%. An unassessed initiative now says so, and a blank one no longer reads 0%.
+- **Files export as themselves** — Uploaded images broke in exported Markdown, and some blocks vanished from the file without a trace.
+- **Removed a Share button that never worked** — It was disabled from the day it shipped.
+
+---
+
 ## July 27 – 31, 2026 — The AI leaves the chat box
 
 Vernais now works wherever you do: tag it in team chat, hand it any file, ask it to write a page. Initiatives finally carry the whole investigation instead of losing it at creation.

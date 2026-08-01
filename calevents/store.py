@@ -110,6 +110,62 @@ def _can_see(ev):
     return uid in _event_uids(ev)
 
 
+_BUSY_TITLE = "Busy"
+
+
+def _visible_to(ev, uid):
+    """May this caller see the event's CONTENT, or only that the time is taken?
+
+    Full detail requires being ON the event — its organizer, or an invited member guest. The one
+    other way in is the organizer explicitly marking it `public`, which is what that visibility level
+    has always meant.
+
+    `_can_see` above answers a different question (does this event exist for me at all) and only
+    bites on `private`. Everything else was fully readable by every member of the workspace, which is
+    how one person's calendar showed another person their meeting titles."""
+    if (ev.get("visibility") or "default") == "public":
+        return True
+    if not uid:
+        # Unidentified caller: fail open ONLY outside production, matching _can_see's own rule.
+        return os.environ.get("ATMOS_ENV", "").lower() not in ("production", "prod")
+    if _is_super_admin():
+        return True
+    return uid in _event_uids(ev)
+
+
+def _redact(ev):
+    """A foreign event reduced to a BUSY BLOCK: when it is, whose it is, and nothing else.
+
+    The IDS are kept deliberately. `calUtils.eventOwnedBy` needs an organizer id or a guest user_id
+    to place the block in the right person's overlay lane, and `EventPopover`'s owner test treats an
+    event with neither as one the VIEWER owns — which would offer them Edit and Delete on somebody
+    else's meeting. The ids are the minimum that keeps free/busy working; every text field, the
+    guest names and emails, the meeting link, the attachments and the transcript reference are
+    dropped before the row is serialized.
+
+    This runs on the way OUT, never in `_shape` — `_shape` also feeds `update_event` and
+    `add_guests`, which would write the blanks straight back into the stored row."""
+    org = ev.get("organizer") if isinstance(ev.get("organizer"), dict) else {}
+    return {
+        "id": ev.get("id"), "redacted": True,
+        "title": _BUSY_TITLE,
+        "start": ev.get("start"), "end": ev.get("end"),
+        "start_utc": ev.get("start_utc"), "end_utc": ev.get("end_utc"), "tz": ev.get("tz"),
+        "all_day": ev.get("all_day"), "recurrence": ev.get("recurrence"),
+        "busy": True, "out_of_office": bool(ev.get("out_of_office")),
+        "visibility": ev.get("visibility") or "default",
+        "color": "",                       # a chosen colour is a weak signal, and the overlay recolours anyway
+        "location": "", "description": "", "meet_link": "",
+        "attachments": [], "notifications": [], "proposals": [], "rsvps": {},
+        "initiative_id": "", "initiative_name": "", "transcript_ref": {},
+        "is_meeting": False, "meeting_state": "scheduled", "from_task": "",
+        "organizer": {"id": str(org.get("id") or "")} if org.get("id") else {},
+        "guests": [{"user_id": str(g.get("user_id"))}
+                   for g in (ev.get("guests") or [])
+                   if isinstance(g, dict) and g.get("user_id")],
+    }
+
+
 def _can_manage(ev):
     """Write gate (update/delete): only the ORGANIZER (or a platform super-admin) may change or delete an
     event. Fail OPEN only when the caller is unidentified (auth off / single-user dev / an internal automated
@@ -239,6 +295,13 @@ def _shape(r):
         "title": r.get("title") or "",
         "start": r.get("starts_at"),     # ISO; date-only string when all_day
         "end": r.get("ends_at"),
+        # THE UNAMBIGUOUS INSTANT. `start`/`end` above are a naive wall clock with no zone, so they
+        # only ever meant the right thing to the person who created the event. These are what every
+        # reader should prefer; empty on an all-day event (floating by design) and on legacy rows
+        # written before this existed, where the client correctly falls back to the old behaviour.
+        "start_utc": r.get("starts_at_utc") or "",
+        "end_utc": r.get("ends_at_utc") or "",
+        "tz": r.get("tz") or "",         # the IANA zone it was scheduled in — lets a guest see "9am your time (2pm for the organizer)"
         "all_day": bool(r.get("all_day")),
         "color": r.get("color") or "#1a73e8",
         "location": r.get("location") or "",
@@ -308,7 +371,17 @@ def _meet_code():
 CALENDAR_SHOW_TASK_EVENTS = os.environ.get("CALENDAR_SHOW_TASK_EVENTS", "0") not in ("0", "false", "")
 
 
-def list_events(target=None):
+def list_events(target=None, redact=True):
+    """Every event this caller may see — with any event they are NOT on reduced to a busy block.
+
+    This is the SINGLE read path for the whole calendar, which is why the redaction lives here: the
+    calendar grid, global search and the AI's platform-state block all come through this one function,
+    so none of them needed changing and none of them can be forgotten later.
+
+    `redact=False` is for SERVER-SIDE COMPUTATION ONLY — code that needs the real rows to decide
+    something and never returns them to a caller (the out-of-office auto-decline). It must never be
+    used to build a response body.
+    """
     target = ensure_schema(target)
     try:
         rows = _arcade(f"SELECT FROM {_TYPE} ORDER BY starts_at ASC LIMIT {_CAP}", None, target)
@@ -317,7 +390,23 @@ def list_events(target=None):
         out = [ev for ev in (_shape(r) for r in rows) if _can_see(ev)]
         if not CALENDAR_SHOW_TASK_EVENTS:
             out = [ev for ev in out if not (ev.get("from_task") or "").strip()]
-        return _fresh_people(out)
+        out = _fresh_people(out)
+        if redact:
+            uid = _current_uid()
+            # REDACT LAST. `_fresh_people` rewrites organizer/guest names and avatars from the live
+            # users table, so redacting before it would have the name written straight back on.
+            red = []
+            for ev in out:
+                if _visible_to(ev, uid):
+                    red.append(ev)
+                elif ev.get("busy") is False:
+                    # A foreign event marked "free" blocks nothing, so the only thing it could convey
+                    # is its title. There is nothing left to show once that is gone.
+                    continue
+                else:
+                    red.append(_redact(ev))
+            out = red
+        return out
     except Exception as e:
         print("[calevents] list failed:", e)
         return []
@@ -333,11 +422,89 @@ def get_event(eid, target=None):
         return None
 
 
+def _clean_tz(v):
+    """An IANA zone name we can actually resolve, or ''. Validated rather than trusted: the value
+    comes from the browser and is used to compute an instant, so an unknown name must degrade to
+    "no zone" instead of silently producing a wrong time."""
+    s = str(v or "").strip()[:64]
+    if not s:
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(s)
+        return s
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
+def _utc_iso(naive_local, tz_name):
+    """A naive local wall-clock string + its IANA zone → the real UTC instant, as `...Z`.
+
+    This is the conversion that was missing entirely. `zoneinfo` is what makes it correct across DST:
+    the same wall time is a different instant in January and July, so an offset cannot be cached or
+    guessed — it has to be resolved against the date."""
+    s = str(naive_local or "").strip()
+    tz = _clean_tz(tz_name)
+    if not s or not tz or len(s) < 16:          # date-only (all-day) has no instant — see below
+        return ""
+    try:
+        from zoneinfo import ZoneInfo
+        dt = datetime.fromisoformat(s[:19])
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dt.replace(tzinfo=ZoneInfo(tz)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
+def _instants(data):
+    """The event's UNAMBIGUOUS start/end instants + the zone it was created in.
+
+    THE BUG THIS FIXES. `starts_at` has always been a NAIVE wall-clock string with no zone attached,
+    and three different layers each assumed a different meaning for it: the browser wrote the
+    ORGANIZER's local time, every other browser re-read it as ITS OWN local time (`calUtils.parseDT`
+    builds a Date with the local constructor), and the server read it as UTC
+    (`meetings/store._parse_iso` stamps `timezone.utc` on a naive value). So a 2pm New York meeting
+    showed as 2pm in London and fired its reminders five hours out. One string, three meanings.
+
+    An instant is now recorded alongside it. The naive columns are UNCHANGED so every existing reader
+    and every legacy row keeps working exactly as before — this only ADDS the information that was
+    missing, and a reader that knows about it gets the right answer.
+
+    ALL-DAY EVENTS ARE DELIBERATELY LEFT FLOATING. A birthday or a public holiday is the same DATE
+    everywhere; converting it to an instant would shift it a day for anyone far enough east or west,
+    which is the classic version of this same bug in the opposite direction.
+
+    THE WALL CLOCK WINS WHENEVER THE ZONE IS KNOWN, and that ordering is deliberate. It is tempting
+    to trust the client's `start_utc` first, since the browser owns the picker — but a caller that
+    RESCHEDULES by spreading the existing event and overriding only `start`/`end`
+    (`accept_proposal_ep` does exactly this) would then keep the OLD instant against the NEW wall
+    time, and the event would silently move for everyone except its author. Deriving instead makes
+    that impossible: the two fields cannot disagree, because only one of them is ever the source.
+
+    For a normal write the two agree anyway — `calUtils.withInstants` derives `start_utc` from the
+    same wall clock in the same browser — so this costs nothing and removes a whole class of bug.
+    The client's value is used only when the zone is missing and derivation is impossible.
+    """
+    if bool(data.get("all_day")):
+        return "", "", _clean_tz(data.get("tz"))
+    tz = _clean_tz(data.get("tz"))
+    su = _utc_iso(data.get("start"), tz) or str(data.get("start_utc") or "").strip()[:40]
+    eu = _utc_iso(data.get("end"), tz) or str(data.get("end_utc") or "").strip()[:40]
+    return su, eu, tz
+
+
 def _payload(data, want_meet):
+    starts_utc, ends_utc, tz = _instants(data)
     return {
         "title": (data.get("title") or "").strip()[:300],
         "starts_at": (data.get("start") or "").strip()[:40],
         "ends_at": (data.get("end") or "").strip()[:40],
+        # The real instants + the zone the event was authored in. Empty for an all-day event (which
+        # is a floating date by design) and for a legacy caller that sent neither.
+        "starts_at_utc": starts_utc,
+        "ends_at_utc": ends_utc,
+        "tz": tz,
         "all_day": bool(data.get("all_day")),
         "color": (data.get("color") or "#1a73e8").strip()[:16] or "#1a73e8",
         "location": (data.get("location") or "").strip()[:400],
@@ -403,6 +570,9 @@ def update_event(eid, data, target=None):
         p["title"] = existing.get("title") or "(no title)"
     params = {
         "p_title": p["title"], "p_start": p["starts_at"], "p_end": p["ends_at"],
+        # Rewritten with the times, never left behind: a reschedule that moved the wall clock but
+        # kept a stale instant would be worse than having no instant at all.
+        "p_sutc": p["starts_at_utc"], "p_eutc": p["ends_at_utc"], "p_tz": p["tz"],
         "p_allday": p["all_day"], "p_color": p["color"], "p_loc": p["location"],
         "p_descr": p["description"], "p_guests": p["guests"], "p_notif": p["notifications"],
         "p_atts": p["attachments"],
@@ -421,7 +591,8 @@ def update_event(eid, data, target=None):
         set_renotify += ", overtime_notified=false"
     try:
         _arcade(
-            f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, all_day=:p_allday, "
+            f"UPDATE {_TYPE} SET title=:p_title, starts_at=:p_start, ends_at=:p_end, "
+            f"starts_at_utc=:p_sutc, ends_at_utc=:p_eutc, tz=:p_tz, all_day=:p_allday, "
             f"color=:p_color, location=:p_loc, description=:p_descr, guests=:p_guests, "
             f"attachments=:p_atts, "
             f"notifications=:p_notif, busy=:p_busy, out_of_office=:p_ooo, visibility=:p_vis, recurrence=:p_recur, "

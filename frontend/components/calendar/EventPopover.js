@@ -12,7 +12,7 @@ import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
 import { openMeeting, eventAttachmentUrl, eventAttachmentThumbUrl, fmtBytes } from '@/lib/meetingsApi';
 import { confirmDialog } from '@/lib/notify';
-import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT } from './calUtils';
+import { WEEKDAYS_FULL, WEEKDAYS, MONTHS, MONTHS_SHORT, fmtTime, parseDT, eventStart, eventEnd, organizerTimeLabel } from './calUtils';
 
 const BADGE_ICON = { accepted: 'check', declined: 'x', maybe: 'help' };
 
@@ -23,8 +23,10 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   }, [onClose]);
 
   const me = String(myId || '');
-  const s = occ._start || parseDT(occ.start);
-  const e = occ._end || parseDT(occ.end) || s;
+  // `_start` is set by expandEvents (already zone-correct); eventStart covers an event opened
+  // directly, e.g. from a deep link, where nothing has expanded it yet.
+  const s = occ._start || eventStart(occ);
+  const e = occ._end || eventEnd(occ) || s;
   const org = String((occ.organizer || {}).id || '');
   const hasMemberGuests = Array.isArray(occ.guests) && occ.guests.some((g) => g.user_id);
   const amOrg = !me || org === me || (!org && !hasMemberGuests);
@@ -70,6 +72,39 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
   };
   const doDelete = async () => { if (await confirmDialog('Delete this event?', { title: 'Delete event', confirmLabel: 'Delete', danger: true })) onDelete(occ); };
 
+  /* SOMEBODY ELSE'S EVENT — the server already stripped it to a busy block (calevents `_redact`),
+     so there is no title, no description, no attendees and no link to render. This is an EXPLICIT
+     branch rather than a hope that the fields happen to be empty: the owner test above treats an
+     event with no organizer and no member guests as one the viewer owns, so a redacted row falling
+     through the main card would have been offered Edit and Delete on a stranger's meeting. */
+  if (occ.redacted) {
+    return (
+      <div className="cal-overlay-scrim" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
+        <div className="cal-evpop cal-evpop--busy" role="dialog" aria-label="Busy">
+          <div className="cal-evpop-top">
+            <span className="muted">Busy</span>
+            <IconButton variant="ghost" size="sm" icon="x" onClick={onClose} aria-label="Close" />
+          </div>
+          <div className="cal-evpop-body">
+            <div className="cal-evpop__hd">
+              <span className="cal-evpop-dot cal-evpop-dot--busy" />
+              <div className="cal-evpop__hd-main">
+                <h3 className="cal-evpop__title">Busy</h3>
+                <div className="cal-evpop__when">
+                  <span className="cal-evpop__when-date">{dateLabel}</span>
+                  {timeLabel && <span className="cal-evpop__when-time">{timeLabel}</span>}
+                </div>
+                <div className="cal-evpop__when-tz">
+                  You’re not on this event, so only the time is shown.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="cal-overlay-scrim" onMouseDown={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
       <div className="cal-evpop" role="dialog" aria-label="Event">
@@ -95,6 +130,16 @@ export default function EventPopover({ occ, myId, members, onRsvp, onEdit, onDel
                 <span className="cal-evpop__when-date">{dateLabel}</span>
                 {timeLabel && <span className="cal-evpop__when-time">{timeLabel}</span>}
               </div>
+              {/* The time above is now correctly YOURS. That is right, but on its own it hides
+                  something a guest in another country needs to know — what o'clock this is for the
+                  person who called the meeting, which is what they will say out loud and put in
+                  their message. Shown only when the two zones actually differ, so it never adds
+                  noise for a team sitting together. */}
+              {organizerTimeLabel(occ) && (
+                <div className="cal-evpop__when-tz">
+                  {organizerTimeLabel(occ)} for the organizer · {occ.tz}
+                </div>
+              )}
               <div className="cal-evpop__meta">
                 {occ.is_meeting && (
                   <span className={`cal-evpop__pill cal-evpop__pill--${ended ? 'ended' : occ.meeting_state === 'live' ? 'live' : 'meet'}`}>

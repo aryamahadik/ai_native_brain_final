@@ -396,7 +396,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const [reactAnchor, setReactAnchor] = useState(null);   // trigger rect — the popover is portaled, so it needs coords
   const [reactSearch, setReactSearch] = useState('');
   const [reactCat, setReactCat] = useState('');
-  const overlayRef = useRef(null);                        // portal target for the reactions popover (a body-level, unzoomed node)
+  const overlayRef = useRef(null);                        // the body-level, unzoomed overlay root — the popovers' host UNLESS fullscreen is active (see popHost)
   const reactPopRef = useRef(null);
   /* ── ADD PEOPLE (drop-up) ────────────────────────────────────────────────────────────────────
      A searchable multi-select of workspace members, opened from the control bar. The roster is
@@ -1031,6 +1031,29 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const minimized = win.mode === 'min';
   const expanded = win.mode === 'max' || win.isFull;
 
+  /* WHERE THE POPOVERS MOUNT — and why it cannot be a constant.
+     Both drop-ups portal out of the control row (it clips its overflow, and the room carries a
+     transform), and their natural home is the `.mtg-overlay` root. But NATIVE FULLSCREEN is
+     requested on `.mtg-room`, which is that root's CHILD — and a fullscreen element renders only
+     ITSELF AND ITS DESCENDANTS. Everything else in the document, including its own parent, is
+     hidden. So in fullscreen the panel was still being created and still had a real position; it
+     simply was not on screen, which reads exactly like a dead button.
+     Mounting into the fullscreen element instead keeps the popover inside the rendered subtree, and
+     because that element is itself a descendant of `.mtg-overlay`, every `.mtg-overlay .mtg-…` rule
+     and the `.atmos-ui` design tokens still apply. `position: fixed` also still resolves against the
+     viewport, which the fullscreen element covers, so the anchor maths is unchanged. */
+  const popHost = (win.isFull && typeof document !== 'undefined' && document.fullscreenElement)
+    || overlayRef.current;
+
+  /* A popover's position is frozen from the trigger's rect at open time, and entering or leaving
+     fullscreen moves every control on screen — so an open panel would hang at coordinates that no
+     longer mean anything. Close them on the transition rather than trying to re-anchor mid-flight. */
+  useEffect(() => {
+    setAddOpen(false);
+    setReactOpen(false);
+    setReactAnchor(null);
+  }, [win.isFull, win.mode]);
+
   // PORTALED TO <body> (outside `.app{zoom}`) so drag/resize pointer math is exact — see useCallWindow.
   // `.atmos-ui` re-establishes the design tokens outside the app subtree.
   return createPortal(
@@ -1227,7 +1250,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 so it escapes .mtg-ctlgroup's overflow clip AND .mtg-room's transform while keeping the
                 .mtg-overlay CSS scope. Positioned fixed from the trigger rect; pointer-events:auto in
                 case the base overlay layer is passthrough. */}
-            {reactOpen && reactAnchor && overlayRef.current && createPortal(
+            {reactOpen && reactAnchor && popHost && createPortal(
               <div ref={reactPopRef} className="cal-pop mtg-react-pop mtg-react-pop--portal"
                 style={{
                   position: 'fixed',
@@ -1264,7 +1287,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                   </>
                 )}
               </div>,
-              overlayRef.current,
+              popHost,
             )}
             <MeetingControl label="Hand" title={handUp ? 'Lower your hand' : 'Raise your hand'} active={handUp} badge={handsCount || null} onClick={toggleHand} disabled={status !== 'connected'}><Icon name="hand" size={17} /></MeetingControl>
             <MeetingControl label="Captions" title={showCaptions ? 'Turn captions off' : 'Turn captions on'} active={showCaptions} onClick={() => setShowCaptions((s) => !s)} disabled={status !== 'connected'}><Icon name="captions" size={17} /></MeetingControl>
@@ -1288,7 +1311,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
               }}
               disabled={status !== 'connected'}><Icon name="users" size={17} /></MeetingControl>
           </div>
-          {addOpen && addAnchor && overlayRef.current && createPortal(
+          {addOpen && addAnchor && popHost && createPortal(
             <div ref={addPopRef} className="cal-pop mtg-add-pop"
               style={{
                 position: 'fixed',
@@ -1336,7 +1359,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 </button>
               </div>
             </div>,
-            overlayRef.current,
+            popHost,
           )}
 
           <div className="mtg-ctlactions">

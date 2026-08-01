@@ -1034,13 +1034,6 @@
 .cal-side-grow{flex:1 1 auto;min-height:0;}
 .cal-today{border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--ink);font-weight:500;font-size:var(--t-sm);padding:7px 14px;border-radius:var(--r-sm);}
 .cal-today:hover{background:var(--hover);}
-/* Quick meeting — the one ACTION in a toolbar of navigation, so it carries the accent while
-   everything around it stays neutral. Sits with the right-hand controls, before the bell. */
-.cal-quickmeet{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;
-  background:var(--accent);color:var(--on-accent,#fff);font-weight:600;font-size:var(--t-sm);
-  padding:7px 13px;border-radius:var(--r-sm);cursor:pointer;white-space:nowrap;}
-.cal-quickmeet:hover{filter:brightness(1.06);}
-.cal-quickmeet:disabled{opacity:.6;cursor:default;filter:none;}
 .cal-nav{display:flex;gap:2px;}
 .cal-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:1px solid transparent;background:transparent;color:var(--ink-2);border-radius:var(--r-sm);}
 .cal-iconbtn:hover{color:var(--ink);}

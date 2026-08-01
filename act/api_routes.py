@@ -2189,7 +2189,11 @@ def register(app):
         """A person's full commitment timeline (calendar busy ∪ assigned Act tasks ∪ OOO/festival) + the
         computed CONFLICT (over-allocation) windows. The assigner overlay reads this before you assign."""
         _require_act_perm()
-        return {"ok": True, **calendar_sync.person_availability(uid, frm or None, to or None)}
+        # WHO IS ASKING. A title is only theirs to see when they are on the event too — without this
+        # the timeline hands back every meeting name on that person's calendar.
+        _viewer = str(((actx.active_user() if actx else {}) or {}).get("id") or "")
+        return {"ok": True, **calendar_sync.person_availability(uid, frm or None, to or None,
+                                                                viewer=_viewer)}
 
     @app.post("/api/act/tasks/{tid}/mirror-event")
     def act_mirror_event(tid: str):

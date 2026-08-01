@@ -26,7 +26,7 @@ import TocBlock from './TocBlock';
 import PageComments from './PageComments';
 import PageHistory from './PageHistory';
 import ReadonlyBlocks from './ReadonlyBlocks';
-import { exportPageMarkdown, exportPageHtml, exportPagePdf } from '@/lib/pageExport';
+import { exportPageHtml, exportPagePdf } from '@/lib/pageExport';
 import { writeClipboardRich } from '@/lib/clipboard';
 import {
   blocksToClipboardParts, readBlocksFromClipboard, markdownToBlocks,
@@ -832,7 +832,6 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
       </>)}
       {menu === 'export' && (<>
         <div className="menu__group">Export this block</div>
-        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'md'); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'html'); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onExport && onExport(block.id, 'pdf'); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
       </>)}
@@ -921,8 +920,24 @@ function SlashMenu({ state, onPick, onClose }) {
   // app.css `.app{zoom:...}`, which mis-scales a position:fixed popover left nested inside it) and
   // measured against its OWN real height so it flips above / clamps instead of running off-screen.
   return (
+    /* WHY THIS IS NOT `useMenu`, unlike every other Pages menu.
+       A slash menu filters from what the user is typing IN THE DOCUMENT — the query lives in the
+       block, not in the popover — and the imperative primitive opens with a fixed item list and its
+       own search box, which would fight that. It also needs `onMouseDown` + preventDefault so the
+       text selection and caret survive the click, which a generic menu item does not do.
+       So it keeps its own behaviour and adopts the primitive's MARKUP instead: the same emoji
+       visual, `.menu__item-t` for the label and `.menu__item-sub` for the hint, so it reads as the
+       same control rather than a look-alike with hand-rolled spans. */
     <Floating anchor={r} className="menu" zIndex={1100} gap={6} onDismiss={onClose} style={{ minWidth: 260, maxHeight: 320, overflowY: 'auto' }}>
-      {items.map((t) => (<div key={t.type} className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}><span style={{ width: 20, textAlign: 'center', flex: 'none' }}>{t.icon}</span><span className="menu__item-t"><span style={{ display: 'block' }}>{t.label}</span><span className="faint" style={{ display: 'block', fontSize: 'var(--t-xs)' }}>{t.hint}</span></span></div>))}
+      {items.map((t) => (
+        <div key={t.type} className="menu__item" role="button"
+             onMouseDown={(e) => { e.preventDefault(); onPick(state.id, t.type); }}>
+          <span className="menu__emoji" aria-hidden="true"
+                style={{ fontSize: 14, lineHeight: 1, width: 14, textAlign: 'center', flex: 'none' }}>{t.icon}</span>
+          <span className="menu__item-t">{t.label}</span>
+          {t.hint ? <span className="menu__item-sub">{t.hint}</span> : null}
+        </div>
+      ))}
     </Floating>
   );
 }
@@ -1092,6 +1107,16 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [commentsTick, setCommentsTick] = useState(0);
   const [coverBusy, setCoverBusy] = useState(false);
   const coverFileRef = useRef(null);
+
+  /* Escape closes the cover picker from ANYWHERE while it is open. It was bound only to the URL
+     input's own onKeyDown, so it stopped working the instant focus moved to the Upload button —
+     which is exactly when a user who has changed their mind reaches for it. */
+  useEffect(() => {
+    if (!coverEdit) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setCoverEdit(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [coverEdit]);
 
   // ── PAGE ZOOM + SIDE-PANEL FIT ────────────────────────────────────────────────────────────────
   // `zoom` is the user's own setting (⌘+ / ⌘- / ⌘0 and the % control top-right). `fit` is an
@@ -1894,8 +1919,9 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
     const meta = { title: label, pageId: pid };
     // awaited: the exporters PREFETCH any referenced workbook, so announcing success synchronously
     // would toast before the file exists (and before a failed fetch could fall back to the card)
-    if (fmt === 'md') { await exportPageMarkdown(picked, meta); toast('Exported as Markdown', { type: 'success' }); }
-    else if (fmt === 'html') { await exportPageHtml(picked, meta); toast('Exported as HTML', { type: 'success' }); }
+    // Markdown is deliberately NOT offered: it cannot express a column layout, a spreadsheet or a
+    // web-page block, so it silently loses exactly the content people export a page for.
+    if (fmt === 'html') { await exportPageHtml(picked, meta); toast('Exported as HTML', { type: 'success' }); }
     else await exportPagePdf(picked, meta);
   }, [orderedSelection, pid]);
   const copyWholePage = useCallback(() => { copyBlocks(blocksStateRef.current.map((b) => b.id)); }, [copyBlocks]);
@@ -2808,8 +2834,14 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           middle of the screen instead of the far right. This row is chrome, not document content, so
           it spans the pad and its right-hand group lands directly under the "Saved" indicator above. */}
       <div className="row gap2 pg-toolbar" style={{ marginTop: -2, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        {/* The label follows the state — a button that still says "Add cover" while the picker is
+            already open gives the user no clue that clicking it again is the way back. */}
         {!cover ? (
-          <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)} disabled={locked} title="Add a cover image">Add cover</Button>
+          <Button variant="ghost" size="sm" icon={<span>🖼</span>} onClick={() => setCoverEdit((v) => !v)}
+                  disabled={locked} aria-expanded={coverEdit}
+                  title={coverEdit ? 'Close the cover picker' : 'Add a cover image'}>
+            {coverEdit ? 'Cancel' : 'Add cover'}
+          </Button>
         ) : <span aria-hidden="true" />}
         <div className="row gap2" style={{ marginLeft: 'auto', flexWrap: 'wrap', alignItems: 'center' }}>
           {/* live collaborators currently in this page (presence avatars, colored to match their cursors) */}
@@ -2888,7 +2920,6 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                 {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
                     pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
                 <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
-                <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageMarkdown(blocks, { title, icon, cover, pageId: pid }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
                 <div className="menu__item" role="button" onClick={async () => { setMoreMenu(null); await exportPageHtml(blocks, { title, icon, cover, pageId: pid }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
                 <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon, cover, pageId: pid }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
               </Floating>
@@ -2900,6 +2931,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
           <div className="row gap2" style={{ width: '100%', flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
             <Button size="sm" variant="ghost" icon={<span>⬆</span>} disabled={locked || coverBusy} onClick={() => coverFileRef.current && coverFileRef.current.click()}>{coverBusy ? 'Uploading…' : 'Upload image'}</Button>
             <input className="input grow" style={{ minWidth: 160 }} autoFocus disabled={locked} placeholder="…or paste an image URL and press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && !locked) { const v = e.target.value.trim(); if (v) { setCover(v); saveMeta({ cover: v }); } setCoverEdit(false); } if (e.key === 'Escape') setCoverEdit(false); }} />
+            {/* AN EXPLICIT WAY OUT. Opening this row with no cover chosen left the user stuck: the
+                only exits were Escape (which is bound to the URL input, so it dies the moment focus
+                moves to the Upload button) and re-clicking a button still labelled "Add cover",
+                which does not read as "cancel". A picker you cannot close is worse than one you
+                cannot open. The document-level Escape below covers the same exit from anywhere. */}
+            <Button size="sm" variant="ghost" onClick={() => setCoverEdit(false)}>Cancel</Button>
             <input ref={coverFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={onCoverFile} />
           </div>
         )}
