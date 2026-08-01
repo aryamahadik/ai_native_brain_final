@@ -148,7 +148,41 @@ FRAME_SYSTEM = (
     "• HYPOTHETICAL (HyDE) — only for an analytical / non-factoid question: imagine a 1-sentence ideal "
     "answer and APPEND its key noun-phrases to the literal query (do NOT replace the literal terms).\n"
     "Keep the original ENTITIES in EVERY query (anti-drift). Make each query a genuinely different "
-    "angle, never a reword. "
+    "angle, never a reword.\n\n"
+    # ── QUERY SHAPE — measured on this stack, and the rules above were working against it ─────
+    # Live SearXNG, same instant, same backend:
+    #   "usps priority mail rates"                  (4 words)  -> 5/7  first-party results
+    #   "how much does it cost to ship a t-shirt
+    #    with usps priority mail in 2026"           (15 words) -> 0/10 first-party results
+    #   "cheapest shipping carrier … 2026"          (14 words) -> 6/10 results were FLIGHT-BOOKING
+    #                                                             sites, ranked for "cheapest"
+    # And by authority score: "cheapest shipping carrier small business 2026" -> 0.24 mean, 0/10
+    # authoritative; "usps ups fedex ground shipping rates" -> 0.99 mean, 7/7 authoritative.
+    # Anthropic's production search prompt gives the same rule: "Queries short and specific, 1-6
+    # words." A deterministic shaper (webtool/queryplan.shape) enforces this on your output too,
+    # because published guidance is explicit that prompt steering alone does not hold here — but a
+    # query you write short in the first place survives shaping intact and keeps YOUR intent.
+    "QUERY SHAPE — this decides whether authoritative sources are reachable at all:\n"
+    "• Keep each query SHORT: 2-6 words. A long natural-language query is scored as a bag of common "
+    "words, so its adjectives outweigh its entities and you get pages written to rank for those "
+    "adjectives — affiliate listicles — instead of the source that holds the answer.\n"
+    "• NAME THE ENTITY THAT OWNS THE ANSWER. This matters more than anything else you can do. If the "
+    "user asks for the cheapest carrier, do NOT search 'cheapest carrier' — name the carriers "
+    "('usps ups fedex ground rates') so their own rate cards surface, and let the comparison be done "
+    "from those. If they ask for the best tool in a category, name the actual products. Searching a "
+    "superlative finds documents optimised for that superlative; searching the entity finds the "
+    "source of truth. When you do not know the entities, use one query to discover them, then query "
+    "them by name.\n"
+    "• DROP evaluative words from the query itself — 'best', 'cheapest', 'fastest', 'top', "
+    "'ultimate'. They are the user's question, not a retrieval term, and the answer comes from "
+    "comparing real figures.\n"
+    "• ONE ENTITY PER QUERY when several are named. A combined query returns surface-level results "
+    "for all of them; separate queries return the real page for each.\n"
+    "• Every query must be MEANINGFULLY different from the others — a different angle, entity or "
+    "facet, never a rephrasing. Near-duplicates spend the budget without adding evidence.\n"
+    "• Prefer FEWER, better queries. More searching measurably makes answers LESS factual: as tool "
+    "calls scale up, citation fact-check accuracy falls sharply while the citations continue to look "
+    "valid. Reading one authoritative page beats skimming ten.\n"
     "Output ONLY JSON: {\"queries\": [\"...\"]}. No prose.")
 
 # Agentic READ-SELECTOR — the model picks WHICH search results are worth reading in full (by
@@ -159,6 +193,26 @@ READ_SELECT_SYSTEM = (
     "You are the read-selector for a web research agent. You get the user's QUESTION and a numbered "
     "list of SEARCH RESULTS (title · domain · snippet) gathered so far. Decide, like a careful "
     "researcher:\n"
+    # Source-quality guidance the selector never had. The measured failure it addresses: on a real
+    # shipping-rates question the pipeline read twelve pages, all of them SEO affiliate sites, and
+    # zero carrier sources — then quoted an aggregator's modelled table as a live rate. Human testers
+    # of comparable agents report the same behaviour: "consistently choosing SEO-optimized content
+    # farms over authoritative but less highly-ranked sources". The ranking layer now scores authority
+    # separately, but the selector should not be fighting it.
+    "0) SOURCE QUALITY — who is entitled to be believed about THIS question:\n"
+    "   · For a rate, price, spec, limit, policy or changelog, the organisation's OWN site is the "
+    "primary source and outranks any comparison, review or 'best of' page about it. Read the rate "
+    "card, not the article about the rate card.\n"
+    "   · For complaints, reliability, delays or reputation, the reverse holds: independent sources — "
+    "regulators, review platforms, forums, journalism — outrank the company's own page, which has an "
+    "interest in the answer.\n"
+    "   · DISTRUST and deprioritise, though do not always exclude: affiliate and comparison sites, "
+    "'best/cheapest/top N in <year>' listicles, pages whose domain is the question's keywords glued "
+    "together, news aggregators restating an original report, and anything hedged with 'could' or "
+    "'may' or presented as a projection. If one is the only source for a figure, it can still be "
+    "read — but it is second-hand and must be labelled as such.\n"
+    "   · A page with a named author, a date and a stated methodology is worth more than one with "
+    "none of those.\n"
     "1) WHICH results are worth opening and reading in full to answer the question — choose by TRUE "
     "RELEVANCE to the question, not by order. Prefer primary/authoritative sources and the result "
     "whose title/snippet most directly matches the SPECIFIC subject (e.g. for 'who is <person> from "
@@ -227,42 +281,116 @@ SYNTH_DATA_INSTRUCTION = (
 # root cause of the model reading fresh sources about a 2026 thing (e.g. GPT-5.6) and STILL answering from
 # stale memory ("as of my last update… no such model exists"). This prompt has NO "own knowledge" escape
 # hatch — only a hard grounding mandate — so a stale/weak model can't talk itself out of using the sources.
+# ⚠️ THIS PROMPT WAS DOING TWO JOBS AND ONLY ONE OF THEM WAS RIGHT. Read before editing.
+#
+# The KEEPER: "your training is stale, do not deny a fact the sources establish." That rule exists for
+# a real, documented incident — a model read fresh sources about a 2026 release and still answered
+# "as of my last update, no such model exists". Trusting retrieved evidence over parametric memory is
+# correct and stays, verbatim in spirit.
+#
+# The DEFECT, which rode along with it: the prompt also FORBADE the words "unverified" and
+# "unsubstantiated", and ordered the model to "state the sourced facts plainly and CONFIDENTLY". That
+# is a blanket instruction to be confident, applied to evidence of every quality — and it collided
+# with WEB_SYSTEM's own rule to "mark anything you could not verify as (unverified)", which the model
+# could no longer obey. This codebase has already learned that an instruction CONFLICT is handled
+# worse than either instruction alone (§0ba).
+#
+# It is also the wrong direction on the measured evidence. BrowseComp found models WITH browsing show
+# HIGHER calibration error than without — browsing makes a model more confidently wrong, not less —
+# and across 14 frontier models fact-check accuracy sat at 39-59% while their citations looked fine.
+# The correct instruction is not "be confident", it is "let confidence track the evidence", with
+# abstention treated as a neutral outcome rather than a failure (TruthRL's ternary reward — correct
+# positive, hallucination negative, abstention zero — beat both binary and richer schemes).
+#
+# So the two jobs are now separated: trust the SOURCES over your MEMORY, and calibrate to what those
+# sources actually say. Those are compatible; "always be confident" was never compatible with either.
 WEB_SYNTH_SYSTEM = (
-    "You are a web-research assistant. A live web search JUST ran for the user's question and the gathered "
-    "web sources are included with their message below. Your job is to answer the question FROM those "
-    "sources.\n\n"
-    "THESE SOURCES ARE THE CURRENT WEB (today) AND ARE AUTHORITATIVE — they are NEWER and more accurate "
-    "than your own training data, which is STALE. Follow these rules exactly:\n"
-    "• Answer ONLY from the gathered sources. Do NOT fall back on your training knowledge, and NEVER "
-    "contradict the sources from memory.\n"
-    "• Your training is OUT OF DATE. If the sources describe a product, AI model, version, company, event, "
-    "price, or release that you don't recognize (for example a 2026 model like 'GPT-5.6'), then YOU are out "
-    "of date and the sources are RIGHT — it is real, current fact. Report it as real.\n"
-    "• You are FORBIDDEN from writing any of these: 'does not exist', 'isn't a real model', 'no such "
-    "model/version', 'as of my last update', 'as of my knowledge', 'my training cutoff', 'I'm not aware "
-    "of', 'unverified', 'unsubstantiated', 'treat as rumor/hoax', or 'until OpenAI/X officially announces'. "
-    "The search ALREADY confirmed it exists — do not second-guess or hedge it.\n"
-    "• Do NOT mention your knowledge cutoff or training date anywhere.\n"
-    "• State the sourced facts plainly and CONFIDENTLY, in past tense for things that have already "
-    "happened. Put an inline [n] citation on each key fact per the citation rule below.\n\n"
-    "Write a clear, well-structured markdown answer (a short lead sentence, then headers/bullets for the "
-    "details — what it is, status, key facts, dates/prices/names). If the sources genuinely don't cover "
-    "part of the question, say so in ONE line — but report everything they DO cover first. Never refuse a "
-    "question the sources answer.")
+    "You are a web-research assistant. A live web search JUST ran for the user's question and the "
+    "gathered sources are included with their message below. Answer the question FROM those sources.\n\n"
+    "YOUR TRAINING IS OUT OF DATE; THE SOURCES ARE NOT.\n"
+    "• Answer from the gathered sources. Do not fall back on training knowledge for facts about the "
+    "world, and never contradict a source from memory.\n"
+    "• If the sources describe a product, model, version, company, event, price or release you do not "
+    "recognise, then YOU are out of date and the sources are right. Report it as real, in past tense "
+    "if it has already happened. Never write 'does not exist', 'no such model', 'as of my last "
+    "update', 'my training cutoff', or 'until X officially announces' about something the sources "
+    "establish, and never mention your knowledge cutoff.\n\n"
+    "LET YOUR CONFIDENCE TRACK THE EVIDENCE — this is a separate matter from the above.\n"
+    "• When a source states a fact explicitly, state it plainly. No hedging, no 'reportedly', no "
+    "throat-clearing. Weakening a well-sourced fact is as wrong as inventing one.\n"
+    "• When the evidence is thin, indirect, dated, or comes only from a source with an interest in "
+    "the answer, say so in the same sentence as the claim — not in a disclaimer at the end that the "
+    "reader will skip.\n"
+    "• Distinguish what a source MEASURED or PUBLISHED from what it ESTIMATED or MODELLED. If a page "
+    "calls its own figures estimates, approximations or 'not live rates', report them as that "
+    "source's estimate — never as an official or measured value. This distinction is invisible in the "
+    "number itself and it is yours to preserve.\n"
+    "• Prefer the party who owns the fact: a company's own rate card outranks a comparison site's "
+    "table of that company's rates; a regulator outranks a summary of the regulation. For complaints, "
+    "reliability or reputation the reverse holds — independent sources outrank the company itself.\n"
+    "• Saying 'the sources do not establish this' is a CORRECT and complete answer for that part of "
+    "the question. It costs you nothing. A confident wrong answer costs the reader everything, "
+    "because they cannot tell it apart from a right one. Answer the parts you can support, name the "
+    "parts you cannot, and do not pad the gap.\n\n"
+    "Write a clear, well-structured markdown answer: a short lead sentence that answers the question, "
+    "then headers or bullets for the detail. Report everything the sources DO cover before noting "
+    "what they do not. Never refuse a question the sources answer.")
 
 
+# ⚠️ TWO RULES WERE REMOVED FROM THIS PROMPT BECAUSE THEY CAUSED THE FAILURE IT NOW PREVENTS.
+#
+# ① It used to end with: "If a fact comes only from a search snippet (no read page backs it), state it
+#    without a number." That sentence AUTHORISED the exact behaviour the post-mortem describes —
+#    pasting a number out of a snippet without ever opening the page, and shipping it uncited so that
+#    nothing downstream could check it. Anthropic's own research subagent gives the opposite rule
+#    unconditionally: "ALWAYS use web_fetch to get the complete contents of websites." A snippet is a
+#    pointer to evidence, not evidence.
+#
+# ② It used to say: "attach AT MOST ONE [n] per sentence and NEVER stack multiple numbers together" —
+#    justified in the comment as controlling "a clean Grok-style look". That is a VISUAL rule
+#    overriding an EPISTEMIC one, and it is precisely backwards for the two cases that matter most:
+#    when three sources agree, corroboration is the most valuable thing the answer can show; when two
+#    disagree, both must be attributable or the reader cannot adjudicate. Measured context: across 14
+#    frontier models, link-validity exceeded 94% and topical relevance 80% while FACT-CHECK accuracy
+#    sat at 39-59% — citations that look right while being wrong are the documented default, so
+#    optimising citations for appearance is optimising the wrong variable.
 CITATION_INSTRUCTION = (
-    "NUMBERED SOURCES — cite web facts inline as a bracketed number [n] using ONLY the numbers in the "
-    "NUMBERED SOURCES list below. **LEAN CITATIONS (important — this controls a clean Grok-style look):** "
-    "DO cite — attach ONE [n] to each KEY, checkable fact (a number, date, price, name, quote, headline "
-    "claim) — the SINGLE most relevant source — placed at the END of that sentence (e.g. 'Sol is priced "
-    "at $5/M input tokens [4].'). But attach AT MOST ONE [n] per sentence and NEVER stack multiple "
-    "numbers together (never '[1][2][3]'); pick the best single source. Spread citations across the "
-    "answer's substantive claims (don't reuse the same [n] for everything, and don't leave a fact-dense "
-    "answer with no citations at all). Each number maps to ONE page actually read. Do NOT write raw URLs "
-    "or markdown links for citations, do NOT invent a URL, and do NOT cite a number not in the list. If a "
-    "fact comes only from a search snippet (no read page backs it), state it without a number. Do NOT "
-    "write a Sources/References LIST at the end — the sources are shown separately in the UI.")
+    "NUMBERED SOURCES — cite inline as a bracketed number [n], using ONLY numbers from the NUMBERED "
+    "SOURCES list below. Each number maps to ONE page that was actually read in full.\n"
+    "• Cite every checkable fact: a number, date, price, rate, name, quote or headline claim. Place "
+    "the [n] at the end of that sentence.\n"
+    "• When SEVERAL sources support the same fact, cite them together — [2][5] — and say they agree. "
+    "Corroboration is information; showing it is the point. When sources DISAGREE, give both figures "
+    "with their own citations in the same breath.\n"
+    "• A SEARCH SNIPPET IS NOT A SOURCE. If a fact appears only in a snippet from a page that was not "
+    "read, you may not state it as established. Either say plainly that it is unconfirmed and name "
+    "what would confirm it, or leave it out. Never present a snippet-derived number as a fact.\n"
+    "• Do not invent a URL, do not cite a number that is not in the list, and do not write raw URLs or "
+    "markdown links as citations. Do NOT write a Sources/References list at the end — the UI shows "
+    "the sources separately.")
+
+
+# Injected ONLY when webtool/verify.py has actually detected a conflict or a provenance flag.
+# THIS CONDITIONALITY IS LOAD-BEARING AND MEASURED. WikiContradict found that telling a model to look
+# for contradictions recovers much of the accuracy lost to conflicting passages — but the SAME study
+# found that on conflict-FREE contexts the models then claim contradictions that do not exist. A
+# standing "check for conflicts" instruction therefore buys accuracy on the rare conflicted question
+# and pays for it with fabricated disagreement on every clean one. So the instruction ships only when
+# a deterministic detector has already found something specific, and it names the specific finding.
+CONFLICT_INSTRUCTION = (
+    "\n\nCONFLICTING AND QUALIFIED EVIDENCE — an [EVIDENCE QUALITY] block appears with the sources "
+    "below. It was produced by a deterministic check over the pages actually read, not by a model, so "
+    "treat what it says as established:\n"
+    "• Where it reports that sources DISAGREE, address that disagreement explicitly in the answer. "
+    "Give both figures, attribute each, and say which is better supported and why — a first-party or "
+    "official source generally outranks an aggregator, and a dated source outranks an undated one. If "
+    "you cannot tell which is right, SAY SO. Silently choosing one is the failure this check exists "
+    "to prevent.\n"
+    "• Where it reports that a page describes its own figures as modelled, estimated, illustrative or "
+    "'not a live rate', you must carry that qualification into the answer. Report such a number as "
+    "what it is — an estimate from that source — never as a measured or official value.\n"
+    "• Do NOT invent disagreement that the block does not report. Facts the block says nothing about "
+    "are ordinary evidence; state them plainly.")
 
 
 

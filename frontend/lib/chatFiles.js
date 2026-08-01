@@ -78,6 +78,30 @@ export async function deleteChatAttachment(id) {
    no-op, so a locally-committed result would vanish on reload and the card would offer to export
    a page that already exists. */
 
+/** The stored HTML document behind an artifact id — what the sandboxed frame renders. */
+export async function getHtmlArtifact(aid) {
+  if (!aid) return null;
+  try {
+    const r = await fetch(`${API_BASE}/api/pages/html-artifact/${encodeURIComponent(aid)}`);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return d?.ok && d.artifact ? d.artifact : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Create a real page that RENDERS this artifact. Idempotent on `draft_id`, like the block export. */
+export async function exportHtmlPage({ artifact_id, title, draft_id }) {
+  const r = await fetch(`${API_BASE}/api/pages/export-html`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artifact_id, title, draft_id }),
+  });
+  if (!r.ok) return { ok: false, error: `export failed (${r.status})` };
+  return r.json();
+}
+
 /** Has this draft already been exported? Returns the page, or null. */
 export async function findExportedPage(draftId) {
   if (!draftId) return null;

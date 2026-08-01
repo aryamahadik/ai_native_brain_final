@@ -22,7 +22,12 @@ import {
 import { ScrapeConfigCard } from "@/components/assistant-ui/scrape-config-card";
 import { DockedQuestions } from "@/components/aichat/DockedQuestions";
 import { InvestigationScrapeConfigCard } from "@/components/assistant-ui/investigation-gate-card";
-import { PageDraftCard, PageDraftFooter, PageExportCard } from "@/components/assistant-ui/page-draft-card";
+import {
+  HtmlArtifactCard,
+  PageDraftCard,
+  PageDraftFooter,
+  PageExportCard,
+} from "@/components/assistant-ui/page-draft-card";
 import { GenerateInitiativeButton } from "@/components/assistant-ui/generate-initiative-button";
 import { MessageSources } from "@/components/assistant-ui/message-sources";
 import { SidePanel } from "@/components/assistant-ui/side-panel";
@@ -135,7 +140,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // node at all, rather than a phantom entry inside the "N tool calls" collapse.
     // `export_page` DOES render inline: it only ever fires on a turn the user opened by typing
     // "export it", so its card is that turn's whole content and belongs where it is.
-    if (name === "draft_page" || name === "export_page") return [];
+    if (name === "draft_page" || name === "export_page" || name === "render_html") return [];
     return ["group-chainOfThought", "group-tool"];
   }
   return [];
@@ -145,7 +150,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 // unchanged key serves the OLD group tree and a newly-ungrouped card silently stays buried.
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v5-page-draft";
+] = "atmos-cot-groupby-v6-html-artifact";
 
 /**
  * A collapsible tool-call group whose header keeps animating for as long as
@@ -364,6 +369,12 @@ const WebToolUIs: FC = () => {
   useAssistantToolUI({
     toolName: "export_page",
     render: PageExportCard,
+    display: "standalone",
+  });
+  // like draft_page: nothing inline — <PageDraftFooter/> draws its card after the message text
+  useAssistantToolUI({
+    toolName: "render_html",
+    render: HtmlArtifactCard,
     display: "standalone",
   });
   return null;

@@ -48,7 +48,7 @@ BLOCK_TYPES = ("paragraph", "heading_1", "heading_2", "heading_3", "bulleted_lis
                "numbered_list_item", "to_do", "toggle", "quote", "callout", "code", "divider",
                "table", "image", "bookmark", "database", "embed",
                "equation", "table_of_contents", "subpage", "synced", "columns",
-               "initiative_view", "storage_file", "spreadsheet")
+               "initiative_view", "storage_file", "spreadsheet", "html_artifact")
 _DB_PROP_TYPES = ("text", "number", "select", "status", "date", "checkbox", "url", "person", "multi_select",
                   "formula", "created_time", "last_edited_time", "email", "phone")
 _EMBED_KINDS = ("initiative", "report", "chat", "teammate", "product", "launch", "meeting")
@@ -302,6 +302,21 @@ def _clean_block(b):
         out["source_id"] = str(b.get("source_id") or "")[:80]
     elif t == "columns":
         pass
+    elif t == "html_artifact":
+        # A REFERENCE, never the document. The bytes live in `page_html_artifacts` (see
+        # pages/html_artifacts.py for why: revisions copy the whole block array, and the Yjs relay
+        # ships every non-`text` key as a whole value on each update).
+        #
+        # `""` and never None: `collab.Room.seed` SKIPS a None value, so the key would vanish from
+        # the Y.Doc and then from the materialized array on the next snapshot — the block would
+        # quietly lose its artifact and render as an empty frame.
+        out["artifact_id"] = str(b.get("artifact_id") or "")[:64]
+        out["title"] = str(b.get("title") or "")[:200]
+        try:
+            _h = int(b.get("height"))
+            out["height"] = max(120, min(2000, _h))
+        except (TypeError, ValueError):
+            pass
     elif t == "image":
         out["url"] = str(b.get("url") or "")[:2000]
         out["caption"] = str(b.get("caption") or "")[:400]
@@ -347,6 +362,18 @@ def _clean_block(b):
     _ai = b.get("ai")
     if isinstance(_ai, str) and _ai.strip():
         out["ai"] = _ai.strip()[:32]
+    # BACKGROUND TINT + ALIGNMENT. Both are set from the block menu / selection toolbar and both are
+    # read back when the block renders (the editor applies them to the block body), but neither was
+    # ever on this whitelist — so every save quietly dropped them and the formatting came back only
+    # until the next reload. They are universal, not text-only: a table, an image or a callout can
+    # carry a tint just as a paragraph can. Short opaque tokens, matched against the editor's own
+    # palettes when rendered, so an unknown value is inert rather than injected anywhere.
+    _bg = b.get("bg")
+    if isinstance(_bg, str) and _bg.strip():
+        out["bg"] = _bg.strip()[:24]
+    _align = b.get("align")
+    if _align in ("left", "center", "right"):
+        out["align"] = _align
     return out
 
 
@@ -556,6 +583,15 @@ def duplicate_page(pid, parent_id=None, target=None, _depth=0):
                 sheet_map = _sheets.clone_for_page(pid, copy["id"], target=target)
             except Exception as e:                            # never fail a duplicate over a sheet
                 print("[pages] sheet clone failed:", e)
+        # …and the SAME contract for an HTML artifact: `artifact_id` is a reference, so a verbatim
+        # copy would leave two pages editing one document.
+        html_map = {}
+        if any(isinstance(b, dict) and b.get("type") == "html_artifact" and b.get("artifact_id") for b in blocks):
+            try:
+                from . import html_artifacts as _hart
+                html_map = _hart.clone_for_page(pid, copy["id"], target=target)
+            except Exception as e:                            # never fail a duplicate over an artifact
+                print("[pages] html artifact clone failed:", e)
         fresh = []
         for b in blocks:
             if not isinstance(b, dict):
@@ -566,6 +602,8 @@ def duplicate_page(pid, parent_id=None, target=None, _depth=0):
                 # No clone (or a failed one) → drop the dangling reference rather than point the copy
                 # at the original's live workbook. The block renders its "sheet unavailable" state.
                 nb["sheet_id"] = sheet_map.get(nb.get("sheet_id") or "", "")
+            elif nb.get("type") == "html_artifact":
+                nb["artifact_id"] = html_map.get(nb.get("artifact_id") or "", "")
             fresh.append(nb)
         if fresh:
             save_blocks(copy["id"], fresh, rev=None, target=target, system=True)
@@ -1027,6 +1065,11 @@ def delete_page(pid, target=None):
             _sheets.delete_for_pages(ids, target=target)
         except Exception as e:
             print("[pages] sheet cascade failed:", e)
+        try:
+            from . import html_artifacts as _hart
+            _hart.delete_for_pages(ids, target=target)
+        except Exception as e:
+            print("[pages] html artifact cascade failed:", e)
         return True
     except Exception as e:
         print("[pages] delete failed:", e)

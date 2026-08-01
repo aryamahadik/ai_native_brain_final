@@ -253,6 +253,18 @@ export async function getSheet(sid) {
   return d.sheet;
 }
 
+/* Give THIS page its own copy of an HTML artifact, and return the new id ('' if it could not be
+   copied — the caller then leaves the block artifact-less rather than pointing it at someone
+   else's document). Exactly the `createSheet` contract, and for the same reason: an html_artifact
+   block carries a REFERENCE to a page-scoped, cascade-deleted row, so a copy/paste between pages
+   that shared it would render an empty frame the moment the source page was deleted. */
+export async function cloneHtmlArtifact(aid, pid) {
+  try {
+    const d = await call(`/api/pages/html-artifact/${encodeURIComponent(aid)}/clone`, { method: 'POST', body: { page_id: pid } });
+    return (d && d.ok && d.id) ? d.id : '';
+  } catch { return ''; }
+}
+
 // Autosave one workbook. `rev` is the optimistic-concurrency token (same contract as saveBlocks):
 // a stale token comes back as {conflict:true, rev, workbook} instead of clobbering a newer edit.
 export async function saveSheet(sid, workbook, { rev = null, title = null, keepalive = false } = {}) {

@@ -465,7 +465,16 @@ function parseCommand(
 // handler can emit `source-url` parts AFTER the run finishes — that is the only place the
 // USED-source set exists (deliberately not a broader "encountered" list, which is the
 // mistake that makes citation panels full of pages the model never read).
-export type SourceHit = { title?: string; url?: string; snippet?: string; domain?: string };
+// `read` is the honesty bit. The comment above says this set is deliberately NOT a broader
+// "encountered" list — but the search tool pushed EVERY result into it (up to 6 queries x 12 =
+// 72 rows), so the UI labelled "N sources used for this answer" over pages the model never opened,
+// and a claim taken from a single snippet presented as heavily sourced. Rather than drop search
+// results (which would leave a snippet-answered turn with no visible provenance at all), each hit
+// now records whether it was actually READ, and the UI states the difference.
+export type SourceHit = {
+  title?: string; url?: string; snippet?: string; domain?: string;
+  read?: boolean; date?: string | null; dateConfidence?: string | null;
+};
 
 /* The id of the most recent `draft_page` tool call in this conversation.
 
@@ -474,18 +483,23 @@ export type SourceHit = { title?: string; url?: string; snippet?: string; domain
    would mint a SECOND page for a draft already exported by the button. Recovering the id here
    makes both routes hit the same server-side idempotency key, so whichever happens second returns
    the page that already exists. */
-function lastDraftPageId(messages: unknown[]): string {
+function lastToolCallId(messages: unknown[], toolName: string): string {
+  const want = `tool-${toolName}`;
   for (let i = messages.length - 1; i >= 0; i--) {
     const parts = (messages[i] as { parts?: unknown[] })?.parts ?? [];
     for (let j = parts.length - 1; j >= 0; j--) {
       const p = parts[j] as { type?: string; toolCallId?: string };
-      if (p?.type === "tool-draft_page" && p.toolCallId) return p.toolCallId;
+      if (p?.type === want && p.toolCallId) return p.toolCallId;
     }
   }
   return "";
 }
 
-function makeTools(cookie: string, sink: SourceHit[], draftId = "") {
+function lastDraftPageId(messages: unknown[]): string {
+  return lastToolCallId(messages, "draft_page");
+}
+
+function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "") {
   return {
     lookup_integration_data: tool({
       description:
@@ -708,7 +722,8 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "") {
             max_results: input.max_results ?? 8,
           },
         });
-        for (const r of (d.results ?? []) as SourceHit[]) if (r?.url) sink.push(r);
+        // ENCOUNTERED, not used: a search result is a snippet the model has merely SEEN.
+        for (const r of (d.results ?? []) as SourceHit[]) if (r?.url) sink.push({ ...r, read: false });
         return {
           ok: !!d.ok,
           queries: d.queries ?? queries,
@@ -757,7 +772,13 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "") {
         );
         for (const pg of pages) {
           if (pg.ok !== false && pg.url) {
-            sink.push({ url: pg.url, title: (pg as SourceHit).title, domain: (pg as SourceHit).domain });
+            // ACTUALLY READ — this is the only thing that earns the word "used", and it carries the
+            // page's publication date so the UI (and the reader) can see how old the evidence is.
+            const p = pg as SourceHit & { date?: string | null; date_confidence?: string | null };
+            sink.push({
+              url: pg.url, title: p.title, domain: p.domain, read: true,
+              date: p.date ?? null, dateConfidence: p.date_confidence ?? null,
+            });
           }
         }
         return { ok: pages.some((p) => p.ok), pages };
@@ -840,6 +861,40 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "") {
           markdown: input.markdown,
           ...(d.error ? { error: d.error } : {}),
         };
+      },
+    }),
+
+    render_html: tool({
+      description:
+        "Build a web page / site / interactive thing and SHOW it running. Use whenever the user " +
+        "asks for something that IS a web page — a landing page, a site, a mockup, a form, a " +
+        "chart, a game, an animation, a drawing, 'make me a X in HTML'. Pass ONE complete " +
+        "self-contained HTML document. It renders live in a sandboxed preview beside the chat. " +
+        "Call it AGAIN with the whole revised document for any change they ask for. " +
+        "NEVER put the markup in your reply as well — the preview is how they see it; your reply " +
+        "should be a sentence or two about what you built.",
+      inputSchema: z.object({
+        title: z.string().describe("a short name for the page, e.g. 'Landing page' or 'Smiley face'"),
+        html: z
+          .string()
+          .describe(
+            "ONE complete HTML document: <!doctype html> through </html>, with all CSS in a " +
+              "<style> tag and all JS in a <script> tag, inline. It runs ISOLATED and OFFLINE — it " +
+              "cannot load anything over the network, so no CDN scripts, no external stylesheets, " +
+              "no web fonts and no remote images. Draw with CSS/SVG/canvas and use system fonts. " +
+              "Data URIs for images are fine.",
+          ),
+      }),
+      execute: async (input) => {
+        const d = await backendJson(cookie, "/api/pages/html-draft", {
+          method: "POST",
+          body: { title: input.title, html: input.html, draft_id: draftId2 || "" },
+        });
+        // METADATA ONLY. The document must not ride back into the model's context: a 100 KB page
+        // is ~30k tokens that would be replayed on every later turn of the conversation.
+        return d.ok
+          ? { ok: true, artifact_id: d.artifact?.id, title: d.artifact?.title, bytes: d.artifact?.bytes }
+          : { ok: false, error: d.error || "could not store the document" };
       },
     }),
 
@@ -1155,6 +1210,8 @@ const ROUTER_GUIDE = [
   "· NO NARRATION BETWEEN TOOLS: never write message text like 'Let me search…', 'Now let me read…', 'I'll check a source' between or before tool calls — that fragments the activity timeline. Call the tools silently (your private reasoning is fine), and put ALL prose into the SINGLE final answer at the very end.",
   "· The ONLY web exception is the USER'S OWN identity/account and their private workspace data: never web-search to answer \"who am I\", their role/employer, or anything that lives in their connected tools (a page someone published about themselves is not verification — use the account details and the data tools). This does NOT extend to anyone else: a question about ANY other named person, company or entity is an ordinary external question → web_search it. And if the user says don't search the web, honor that and answer from your own knowledge.",
   "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
+  "· NEVER PUT HTML IN YOUR REPLY. Markdown here does not render HTML — it prints the tags as literal text — so a reply containing markup shows the user a wall of <div> and </style> instead of a result. If they want a web page, a site, a mockup, a form, a chart, a game, a drawing or anything visual, call render_html and it appears running beside the chat; then write ONE or TWO sentences about what you made. The ONLY time markup belongs in your reply is when the user explicitly asks to SEE or LEARN the code (\'show me the html\', \'how would I write that\', \'explain this tag\') — then put it in a ```html fenced code block, which displays as code on purpose. The same applies to <svg>: render it, do not paste it.",
+  "· REVISING A PAGE: call render_html again with the COMPLETE revised document — never a fragment, never a diff, never \'here is the changed part\'. The preview replaces itself. The document is fully OFFLINE: no CDN <script src>, no external stylesheet, no Google Fonts, no remote images — any of those silently fail to load. Everything inline, system fonts, CSS/SVG/canvas for graphics, data: URIs for images.",
   "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. The draft card carries its own **Export to Pages** button, so tell them they can click it — that is the normal way to create the page, and you do NOT need to do anything for it. Call export_page ONLY if they ask you in words ('export it', 'create the page', 'save it'), passing the same title/icon/markdown as the draft they approved.",
   "· WHAT A PAGE CAN CONTAIN: headings, paragraphs, bullets (nestable), numbered lists, task checkboxes, quotes, callouts, collapsible toggles, code blocks, dividers and tables — expressed as markdown (see the draft_page schema). You CANNOT create images, file attachments, links to other pages, embedded databases, spreadsheets or slide decks: those all point at something that must already exist, and inventing one produces a broken block. If the user asks for one, say plainly which part you can't build and offer the closest thing you can (e.g. a table instead of a spreadsheet).",
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
@@ -1862,7 +1919,9 @@ export async function POST(req: Request) {
     // sanitizeForModel: text parts only. An attachment's extracted text is already among them; its
     // `file`/`image` part would be rejected by the provider (see the function's own comment).
     messages: await convertToModelMessages(sanitizeForModel(messages) as typeof messages),
-    tools: guardToolErrors(makeTools(cookie, sourceSink, lastDraftPageId(messages))),
+    tools: guardToolErrors(
+      makeTools(cookie, sourceSink, lastDraftPageId(messages), lastToolCallId(messages, "render_html")),
+    ),
     stopWhen: stepCountIs(MAX_STEPS),
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps
@@ -1913,12 +1972,24 @@ export async function POST(req: Request) {
       writer.merge(result.toUIMessageStream({ sendReasoning: true, sendFinish: false }));
       await result.finishReason;          // the run is over → sourceSink is complete
 
-      const seen = new Set<string>();
-      let i = 0;
+      // MERGE by URL, with READ winning. The sink is search-first, read-second, and a plain
+      // `seen` skip therefore kept the ENCOUNTERED copy of a page and discarded the READ one —
+      // so a page the model actually opened would still have rendered as a mere snippet hit.
+      // Read pages are emitted FIRST so the numbering the citation pills resolve against puts
+      // real evidence at the front.
+      const merged = new Map<string, SourceHit>();
       for (const hit of sourceSink) {
         const url = hit.url;
-        if (!url || seen.has(url)) continue;
-        seen.add(url);
+        if (!url) continue;
+        const prev = merged.get(url);
+        if (!prev) merged.set(url, hit);
+        else merged.set(url, { ...prev, ...hit, read: prev.read || hit.read });
+      }
+      const ordered = [...merged.values()].sort(
+        (a, b) => Number(Boolean(b.read)) - Number(Boolean(a.read)));
+      let i = 0;
+      for (const hit of ordered) {
+        const url = hit.url as string;
         i += 1;
         writer.write({
           type: "source-url",
@@ -1929,7 +2000,11 @@ export async function POST(req: Request) {
           // citation pill need ride in providerMetadata (which must be nested one level:
           // Record<string, Record<string, JSONValue>>).
           providerMetadata: {
-            atmos: { index: i, domain: hit.domain ?? "", snippet: hit.snippet ?? "" },
+            atmos: {
+              index: i, domain: hit.domain ?? "", snippet: hit.snippet ?? "",
+              read: Boolean(hit.read), date: hit.date ?? "",
+              dateConfidence: hit.dateConfidence ?? "",
+            },
           },
         });
       }

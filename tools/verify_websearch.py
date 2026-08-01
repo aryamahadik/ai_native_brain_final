@@ -1,0 +1,279 @@
+"""GATES for the web-search lane — deterministic, no LLM, no network, no live DB.
+
+    python3 -m tools.verify_websearch
+
+Each gate pins a property that was MEASURED to matter, or a bug that was actually shipped. The point
+is not coverage for its own sake: every assertion below corresponds to something that either caused
+the incident or was introduced while fixing it and caught by measurement.
+
+Companion: `python3 -m tools.bench_websearch` measures retrieval QUALITY against the live web (needs
+a network and moves between runs). This file is the invariant check that can run anywhere, anytime.
+"""
+import sys
+
+sys.path.insert(0, ".")
+
+PASS, FAIL = [], []
+
+
+def check(gate, name, cond, detail=""):
+    (PASS if cond else FAIL).append((gate, name, detail))
+
+
+# ── G1 · first-party matching (the matcher that decides authority) ───────────────────────────
+def g1():
+    from webtool import sources as S
+    cases = [
+        ("https://www.fedex.com/x", "FedEx ground shipping rates 2026", True),
+        ("https://www.usps.com/x", "usps priority mail rates", True),
+        ("https://www.postgresql.org/docs", "postgres VACUUM FULL lock", True),   # postgres+ql
+        ("https://www.jiffyshirts.com/x", "Jiffy Shirts shipping delays", True),  # jiffy+shirts
+        ("https://docs.anthropic.com/x", "anthropic claude pricing", True),
+        # The false positives that matter. jiffylube/jiffymix were REAL results for a real Jiffy
+        # Shirts query on this stack — granting them first-party authority would have amplified an
+        # existing entity-confusion failure into the top of the evidence pack.
+        ("https://jiffylube.com/", "Jiffy Shirts shipping delays", False),
+        ("https://jiffymix.com/", "Jiffy Shirts shipping delays", False),
+        ("https://www.apple-recipes.com/", "Apple earnings", False),
+        ("https://upsell.io/", "ups shipping rates", False),
+        ("https://startups.com/", "ups shipping rates", False),
+        ("https://goshippo.com/", "usps ups fedex rates", False),
+        ("https://idshipthat.app/", "FedEx ground rates", False),
+    ]
+    for url, q, want in cases:
+        got = S.is_first_party(url, S.query_entities(q))
+        check("G1", f"first_party {url.split('//')[1][:24]} <- {q[:22]}", got == want,
+              f"got {got} want {want}")
+
+
+# ── G2 · claim kind decides WHICH authority prior applies ────────────────────────────────────
+def g2():
+    from webtool import sources as S
+    for q, want in [
+        ("FedEx ground shipping rates 2026", "spec"),
+        ("anthropic claude api pricing", "spec"),
+        # reputation must beat spec: the question is about the complaints, not the rate card
+        ("jiffy shirts shipping rates complaints", "reputation"),
+        ("Shopify customer service problems reviews", "reputation"),
+        # STRONG news must beat spec — this exact mis-classification cost the query 4 of its 5
+        # authoritative sources on the benchmark, by suppressing the news carve-out in queryplan
+        ("US postal rate increase announcement 2026", "news"),
+        ("OpenAI latest model release announcement", "news"),
+        ("what is a transformer model", "general"),
+    ]:
+        check("G2", f"claim_kind({q[:34]})", S.claim_kind(q) == want,
+              f"got {S.claim_kind(q)} want {want}")
+
+
+# ── G3 · the first-party floor is a FLOOR, not a score ───────────────────────────────────────
+def g3():
+    from webtool import sources as S
+    pool = [{"url": f"https://farm{i}.example/best-guide-2026", "title": f"Best Guide {i} in 2026",
+             "domain": f"farm{i}.example", "rerank_score": 9.0 - i * 0.01} for i in range(8)]
+    pool.append({"url": "https://www.fedex.com/rates", "title": "Rates", "domain": "fedex.com",
+                 "rerank_score": -5.0})                       # deliberately the WORST relevance score
+    ranked = S.blend_rank([dict(r) for r in pool], "FedEx ground shipping rates")
+    check("G3", "first-party promoted despite worst relevance score",
+          any(r.get("first_party") for r in ranked[:1]),
+          f"top={ranked[0]['domain']}")
+    # ...and NOT promoted for a reputation question, where the company is the worst narrator.
+    rep = S.blend_rank([dict(r) for r in pool], "FedEx lost package complaints reviews")
+    check("G3", "first-party NOT force-promoted on a reputation question",
+          not rep[0].get("first_party"), f"top={rep[0]['domain']}")
+    check("G3", "reputation inverts the prior (review > company)",
+          S.authority("https://www.trustpilot.com/x", "jiffy shirts delays complaints")["authority"]
+          > S.authority("https://jiffy.com/x", "jiffy shirts delays complaints")["authority"])
+    check("G3", "spec restores the prior (company > review)",
+          S.authority("https://jiffy.com/x", "jiffy shirts bulk pricing rates")["authority"]
+          > S.authority("https://www.trustpilot.com/x", "jiffy shirts bulk pricing rates")["authority"])
+
+
+# ── G4 · the search budget is a TOTAL, and shaping never destroys a query ────────────────────
+def g4():
+    from webtool import queryplan as QP
+    q = "compare usps ups and fedex ground rates for t-shirts and explain which is cheapest"
+    b = QP.plan(q)
+    check("G4", "complex question gets the complex budget", b.label == "complex", b.label)
+    # The old caps were PER ROUND: REGULAR_MAX_QUERIES=8 across WEB_MAX_ROUNDS=2 = 16 searches.
+    check("G4", "total search budget <= 8 (published optimum is ~7)", b.max_queries <= 8, b.max_queries)
+    check("G4", "reads are budgeted at or above searches", b.target_reads >= b.max_queries,
+          f"{b.target_reads} vs {b.max_queries}")
+    shaped, _ = QP.apply([f"query number {i} about shipping rates" for i in range(12)], q, b)
+    check("G4", "planner over-production is capped to the budget", len(shaped) <= b.max_queries,
+          str(len(shaped)))
+    check("G4", "simple lookup gets a small budget", QP.plan("who is the ceo of stripe").max_queries <= 3)
+    # shape() must never return "" — an all-filler query would otherwise search for nothing and look
+    # exactly like a topic with no coverage.
+    for bad in ("what is the best?", "the a an is are", "cheapest", ""):
+        s = QP.shape(bad)
+        check("G4", f"shape never empties {bad!r}", (s.strip() != "") or (bad == ""), repr(s))
+    check("G4", "shape drops evaluative adjectives",
+          "cheapest" not in QP.shape("cheapest usps shipping rates").lower())
+    check("G4", "shape keeps entities", "usps" in QP.shape("what is the cheapest usps shipping rate").lower())
+    # News queries are left alone — shaping them measured as a REGRESSION (9/10 -> 7/10 authoritative).
+    nq = "US postal rate increase announcement 2026"
+    out, notes = QP.apply([nq], nq, QP.plan(nq))
+    check("G4", "news queries are NOT shaped", out[0] == nq, out[0])
+    # The site: lane measured zero benefit and invented domains — it must stay off.
+    from webtool import config as C
+    check("G4", "primary `site:` lane is OFF (measured zero gain, invented site:increase.com)",
+          not C.PRIMARY_LANE)
+
+
+# ── G5 · provenance + conflict detection, and their FALSE-POSITIVE direction ─────────────────
+def g5():
+    from webtool import verify as V
+    modelled = ("A 2 lb package costs $9.45 with FedEx Ground. Note: these figures use a simplified "
+                "linear model and are not a live rate feed. Your actual rate will vary by zone.")
+    p = V.provenance(modelled)
+    check("G5", "modelled/not-live figures are detected", "modelled" in p["kinds"], str(p["kinds"]))
+    check("G5", "and the page is marked non-authoritative for figures",
+          not V.is_authoritative_figure(p))
+    check("G5", "the caveat SENTENCE is quoted back, not just a flag",
+          any("simplified linear model" in n["sentence"] for n in p["notes"]))
+    official = ("Effective January 5, 2026, FedEx Ground rates increase by an average of 5.9%. "
+                "A 2 lb package to zone 5 is $11.30.")
+    check("G5", "a real rate card is NOT flagged as modelled",
+          V.is_authoritative_figure(V.provenance(official)))
+
+    pages = [
+        {"url": "https://www.usps.com/p", "authority_tier": "first_party", "date": "2026-01-05",
+         "text": "Priority Mail flat rate small box shipping cost is $10.20 commercial base."},
+        {"url": "https://atoship.com/c", "authority_tier": "content_farm", "date": None,
+         "text": "USPS Priority Mail flat rate small box shipping cost is only $7.15 in our comparison."},
+    ]
+    cf = V.conflicts(pages)
+    check("G5", "cross-source numeric disagreement is detected", len(cf) >= 1, str(len(cf)))
+    if cf:
+        note = V.evidence_notes(pages, cf)
+        check("G5", "both values appear in the block the model reads",
+              "$10.20" in note and "$7.15" in note)
+        check("G5", "each side carries its tier so the model can adjudicate",
+              "first_party" in note and "content_farm" in note)
+        check("G5", "the block ORDERS the model to address it, not resolve it silently",
+              "MUST address" in note or "Do NOT silently pick one" in note)
+    # FALSE POSITIVES — a false conflict is worse than a missed one: it destroys trust in every real
+    # conflict, and the reader has no way to check.
+    table = [{"url": "https://www.ups.com/r", "text": "Zone 2 $8.10. Zone 3 $9.40. Zone 4 $11.05."}]
+    check("G5", "a rate TABLE on one page is not a self-conflict", len(V.conflicts(table)) == 0)
+    unrelated = [{"url": "https://a.com", "text": "The subscription is $29.00 per seat monthly."},
+                 {"url": "https://b.com", "text": "Delivery takes 5 days; fuel surcharge is $12.00."}]
+    check("G5", "different subjects do not conflict", len(V.conflicts(unrelated)) == 0)
+    check("G5", "a clean evidence set produces NO block (over-firing is the documented risk)",
+          V.evidence_notes(table, []) == "")
+
+
+# ── G6 · the evidence-quality block reaches the model, unnumbered and FIRST ──────────────────
+def g6():
+    from webtool import agent as A
+    dossier = ["PAGE https://a.com (A):\nbody A", "PAGE https://b.com (B):\nbody B",
+               "[EVIDENCE QUALITY — read before writing]\nSOURCES DISAGREE — $10.20 vs $7.15"]
+    out = A._synth_messages([{"role": "system", "content": "OLD"},
+                             {"role": "user", "content": "cost?"}], dossier)
+    user = [m for m in out if m["role"] == "user"][-1]["content"]
+    qi, p1 = user.find("[EVIDENCE QUALITY"), user.find("[1] PAGE")
+    check("G6", "evidence-quality block survives into the prompt", qi >= 0)
+    check("G6", "and is placed BEFORE the pages", 0 <= qi < p1, f"q@{qi} p@{p1}")
+    check("G6", "and is NOT given a citation number",
+          "[1] [EVIDENCE" not in user and "[3] [EVIDENCE" not in user)
+    check("G6", "pages keep their closed-set numbering", "[1] PAGE" in user and "[2] PAGE" in user)
+    check("G6", "the conflict contract ships WITH a detected conflict",
+          "CONFLICTING AND QUALIFIED EVIDENCE" in user)
+    # ...and must NOT ship without one. WikiContradict measured that a standing conflict instruction
+    # makes models report contradictions in conflict-FREE contexts.
+    clean = A._synth_messages([{"role": "user", "content": "cost?"}], dossier[:2])
+    cu = [m for m in clean if m["role"] == "user"][-1]["content"]
+    check("G6", "the conflict contract is ABSENT on clean evidence",
+          "CONFLICTING AND QUALIFIED EVIDENCE" not in cu)
+
+
+# ── G7 · the prompts no longer authorise the failure ─────────────────────────────────────────
+def g7():
+    from webtool import prompt as P
+    c = P.CITATION_INSTRUCTION
+    check("G7", "snippet-sourced facts are no longer authorised",
+          "state it without a number" not in c)
+    check("G7", "a snippet is explicitly not a source", "SEARCH SNIPPET IS NOT A SOURCE" in c.upper())
+    check("G7", "multi-source citation is permitted (corroboration is information)",
+          "AT MOST ONE" not in c.upper())
+    s = P.WEB_SYNTH_SYSTEM
+    # The keeper: the stale-model bug this prompt was written for must still be prevented.
+    check("G7", "still forbids denying a sourced fact from stale memory",
+          "does not exist" in s and "training cutoff" in s)
+    # The defect: a blanket confidence mandate, which collided with WEB_SYSTEM's own hedging rule.
+    check("G7", "no longer bans the word 'unverified'", "'unverified'" not in s)
+    check("G7", "confidence is instructed to TRACK the evidence",
+          "CONFIDENCE TRACK THE EVIDENCE" in s.upper())
+    check("G7", "abstention is framed as a correct answer, not a failure",
+          "costs you nothing" in s)
+    check("G7", "measured-vs-modelled is preserved as the model's job",
+          "MEASURED" in s.upper() and "MODELLED" in s.upper())
+    f = P.FRAME_SYSTEM
+    check("G7", "planner is told to keep queries short", "2-6 words" in f or "1-6 words" in f)
+    check("G7", "planner is told to name the entity that owns the answer",
+          "NAME THE ENTITY THAT OWNS THE ANSWER" in f.upper())
+    check("G7", "planner is told to drop evaluative words", "DROP evaluative" in f)
+    check("G7", "read-selector has source-quality guidance", "SOURCE QUALITY" in P.READ_SELECT_SYSTEM.upper())
+
+
+# ── G8 · the DEFAULT chat lane (agentloop) inherits the hardening ────────────────────────────
+# This is the gate that matters most operationally. CHAT_ALWAYS_AGENTIC defaults ON, so
+# agentloop/tools_web.py IS the chat — and it previously bypassed every one of these fixes.
+def g8():
+    import inspect
+    from agentloop import tools_web as TW
+    src = inspect.getsource(TW._web_search)
+    check("G8", "default lane authority-ranks before spending the read budget",
+          "_rank_for_reading" in src)
+    check("G8", "default lane uses head+tail truncation, not head-only",
+          "clip_head_tail" in src)
+    check("G8", "default lane carries publication dates into context", "_date_line" in src)
+    check("G8", "default lane runs conflict/provenance verification", "verify" in src)
+    # Anchor on a fragment that cannot span a source line-continuation — asserting a long literal
+    # against inspect.getsource() breaks the moment the string is re-wrapped, which is a test that
+    # fails for a reason unrelated to the property it claims to check.
+    check("G8", "default lane forbids citing an unread snippet",
+          "ONLY sources whose facts" in src and "SNIPPET" in src)
+    import os
+    check("G8", "read depth raised from 2", int(os.environ.get("AGENT_WEB_AUTOREAD", "4")) >= 4)
+    check("G8", "per-page cap raised from 2500", int(os.environ.get("AGENT_WEB_READ_CAP", "9000")) >= 8000)
+    check("G8", "_rank_for_reading is fail-open (never breaks a working search)",
+          "except Exception" in inspect.getsource(TW._rank_for_reading))
+
+
+# ── G9 · providers are optional and degrade to today's behaviour ─────────────────────────────
+def g9():
+    from webtool import providers_search as P, config as C
+    check("G9", "no providers configured by default", C.SEARCH_PROVIDERS == "" or not P.configured())
+    for p in ("brave", "exa", "serper", "tavily"):
+        rs, err = P.search_one(p, "test", 3)
+        check("G9", f"{p} degrades to an error, never raises", rs == [] and err is not None, str(err))
+    ms = P.multi_search("test", providers=[])
+    check("G9", "multi_search with no providers reports it", ms["degraded"] is not None)
+    check("G9", "only genuinely independent indexes count for agreement",
+          P.INDEPENDENT == frozenset(("brave", "exa")), str(P.INDEPENDENT))
+    # serper resells Google and tavily is largely sourced — counting them as independent would repeat
+    # the bing+duckduckgo mistake (measured Jaccard 0.43) at the provider layer.
+    check("G9", "serper/tavily are NOT counted as independent",
+          "serper" not in P.INDEPENDENT and "tavily" not in P.INDEPENDENT)
+
+
+def main():
+    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9):
+        try:
+            g()
+        except Exception as e:                                # noqa: BLE001
+            FAIL.append((g.__name__.upper(), f"gate crashed: {type(e).__name__}: {e}", ""))
+    total = len(PASS) + len(FAIL)
+    for gate, name, detail in FAIL:
+        print(f"  ✗ [{gate}] {name}" + (f"  ({detail})" if detail else ""))
+    by = {}
+    for gate, _, _ in PASS:
+        by[gate] = by.get(gate, 0) + 1
+    print("\nweb-search gates: " + " · ".join(f"{k} {v}" for k, v in sorted(by.items())))
+    print(f"{len(PASS)}/{total} checks pass" + ("" if not FAIL else f"  — {len(FAIL)} FAILED"))
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

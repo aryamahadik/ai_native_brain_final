@@ -1,0 +1,292 @@
+"""Gates for the Pages WHOLE-BLOCK selection + clipboard (⌘A escalate · ⌘C/⌘X/⌘V on blocks).
+
+Why this file exists: the feature's correctness rests on invariants that live in FOUR different
+files and are each one small edit away from being silently undone — and every one of them fails
+QUIETLY rather than loudly.
+
+  • The client's BLOCK_TYPES must equal pages/store.py's. A type missing from the client set is
+    coerced to "paragraph" locally; a type missing from the SERVER set is coerced there and every
+    field except `text` is dropped WITHOUT an error — a pasted table/database/spreadsheet silently
+    becomes an empty paragraph on the next save.
+  • prepareBlocksForInsert must keep stripping identity: a duplicate block id is destructive
+    (collab's Room.blocks() keeps the FIRST of a duplicate pair and drops the later one), a shared
+    sheet_id parks a block permanently on "Changed elsewhere", and an inherited row/col splits a
+    column row into two groups with the same React key.
+  • blocksToHtml must EMBED the extracted body. It regressed exactly once already: the body was
+    factored out into blocksBodyHtml() for the clipboard, and the document template kept
+    referencing the now-out-of-scope `parts` — a ReferenceError that broke BOTH "Export HTML" and
+    "Export PDF" while everything still compiled and tsc stayed green.
+  • The document-level capture listeners must keep excluding every OTHER editing surface on the
+    page. If a guard selector stops matching, ⌘A/⌘C/Delete start firing inside spreadsheet cells,
+    database cells and the comment composer.
+
+    python3 -m tools.verify_block_clipboard
+"""
+
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FE = os.path.join(ROOT, "frontend")
+
+_p = _f = 0
+
+
+def group(name):
+    print(f"\n── {name} " + "─" * max(0, 66 - len(name)))
+
+
+def ok(label, cond, extra=""):
+    global _p, _f
+    if cond:
+        _p += 1
+        print(f"PASS  {label}" + (f" — {extra}" if extra else ""))
+    else:
+        _f += 1
+        print(f"FAIL  {label}" + (f" — {extra}" if extra else ""))
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+        return fh.read()
+
+
+EDITOR = read("frontend/components/pages/PageEditor.js")
+CLIP = read("frontend/components/pages/blockClipboard.js")
+SYSCLIP = read("frontend/lib/clipboard.js")
+EXPORT = read("frontend/lib/pageExport.js")
+CSS = read("frontend/components/pages/pages.css")
+STORE = read("pages/store.py")
+
+
+# ── G1: the client block vocabulary must equal the server's ──────────────────────────────────────
+group("g1_block_type_parity")
+m = re.search(r"^BLOCK_TYPES = \((.*?)\)", STORE, re.S | re.M)
+server_types = set(re.findall(r'"([a-z_0-9]+)"', m.group(1))) if m else set()
+m2 = re.search(r"export const BLOCK_TYPES = new Set\(\[(.*?)\]\)", CLIP, re.S)
+client_types = set(re.findall(r"'([a-z_0-9]+)'", m2.group(1))) if m2 else set()
+
+ok("server BLOCK_TYPES parsed", len(server_types) > 20, f"{len(server_types)} types")
+ok("client BLOCK_TYPES parsed", len(client_types) > 20, f"{len(client_types)} types")
+ok("client set == server set", server_types == client_types,
+   f"server-only={sorted(server_types - client_types)} client-only={sorted(client_types - server_types)}")
+
+m = re.search(r"_MAX_BLOCKS = (\d+)", STORE)
+m2 = re.search(r"MAX_PAGE_BLOCKS = (\d+)", EDITOR)
+ok("client page-block cap == server _MAX_BLOCKS",
+   bool(m and m2) and m.group(1) == m2.group(1),
+   f"server={m.group(1) if m else '?'} client={m2.group(1) if m2 else '?'}")
+ok("a paste over the cap is REFUSED, not silently truncated",
+   "block limit" in EDITOR and "MAX_PAGE_BLOCKS" in EDITOR)
+
+
+# ── G2: the export regression that already happened once ─────────────────────────────────────────
+group("g2_export_body_is_embedded")
+body_fn = re.search(r"export function blocksBodyHtml\(blocks\) \{(.*?)\n\}", EXPORT, re.S)
+doc_fn = re.search(r"export function blocksToHtml\(blocks,.*?\n\}", EXPORT, re.S)
+ok("blocksBodyHtml exists (the clipboard's HTML flavor comes from it)", bool(body_fn))
+ok("blocksBodyHtml returns the joined parts", bool(body_fn) and "parts.join" in body_fn.group(1))
+ok("blocksToHtml computes the body", bool(doc_fn) and "blocksBodyHtml(blocks)" in doc_fn.group(0))
+ok("blocksToHtml EMBEDS ${body} — the exact line that regressed",
+   bool(doc_fn) and "${body}" in doc_fn.group(0))
+ok("blocksToHtml does NOT reference the out-of-scope `parts`",
+   bool(doc_fn) and "parts" not in doc_fn.group(0),
+   "a leftover ${parts.join()} is a ReferenceError that breaks Export HTML *and* Export PDF")
+ok("the clipboard imports the shared serializer rather than forking it",
+   "blocksBodyHtml" in CLIP and "@/lib/pageExport" in CLIP)
+
+
+# ── G3: what a paste may never inherit ───────────────────────────────────────────────────────────
+group("g3_insert_strips_identity")
+prep = re.search(r"export function prepareBlocksForInsert\((.*?)\n\}", CLIP, re.S)
+ok("prepareBlocksForInsert exists", bool(prep))
+body = prep.group(1) if prep else ""
+ok("every block gets a FRESH id (a duplicate id is dropped by collab's Room.blocks())",
+   "out.id =" in body and "uid" in body)
+ok("row / col / span are deleted (a stale column identity splits a row)",
+   all(f"delete out.{k}" in body for k in ("row", "col", "span")))
+ok("page-AI provenance is deleted", "delete out.ai" in body)
+ok("a collapsed toggle is forced open (it would hide every following block)",
+   "collapsed = false" in body)
+ok("a spreadsheet never shares its source workbook", "sheet_id = ''" in body)
+ok("an html artifact never shares its source document", "artifact_id = ''" in body,
+   "page_html_artifacts rows are PAGE-scoped and cascade-deleted; a shared reference dies with the source page")
+ok("an unknown type is normalised client-side", "BLOCK_TYPES.has" in body)
+ok("the 1:1 length contract is documented (PageEditor zips it against sheetSourceIds)",
+   "1:1" in CLIP or "same length" in CLIP)
+ok("the caller re-points the workbook with its OWN page id",
+   "createSheet(pid" in EDITOR and "cloneSheetRef" in EDITOR)
+ok("the caller re-points the artifact onto THIS page too",
+   "cloneHtmlArtifact(artSrc[i], pid)" in EDITOR)
+ok("both owned-document remaps happen BEFORE the array is committed",
+   EDITOR.index("cloneHtmlArtifact(artSrc[i], pid)") < EDITOR.index("commit((prev) => {\n      let rest;"),
+   "a committed-then-fixed reference is visible to a collaborator in between")
+ok("html_artifacts exposes a single-artifact clone",
+   "def clone_one(" in read("pages/html_artifacts.py"))
+ok("clone_one reuses create() so the per-page cap still applies",
+   re.search(r"def clone_one\([\s\S]{0,900}?create\(", read("pages/html_artifacts.py")) is not None)
+ok("the clone endpoint exists", "/api/pages/html-artifact/{aid}/clone" in read("server.py"))
+ok("a failed clone leaves the reference EMPTY, never pointed at the source",
+   'return ""' in read("pages/html_artifacts.py") and "return ''" in read("frontend/lib/pagesApi.js"))
+
+
+# ── G3b: a CUT must never destroy more than it carried ───────────────────────────────────────────
+group("g3b_cut_never_exceeds_copy")
+ok("blocksToClipboardParts reports the ids it ACTUALLY wrote", "ids: clean.map" in CLIP)
+ok("copyBlocks cuts the RESULT, not the request",
+   "deleteBlocksRef.current(copiedIds)" in EDITOR,
+   "cutting the requested ids past the clipboard cap deleted blocks that were never copied")
+ok("copy and paste have SEPARATE caps",
+   "MAX_COPY_BLOCKS" in CLIP and "MAX_PASTE_BLOCKS" in CLIP)
+m = re.search(r"const MAX_COPY_BLOCKS = (\d+)", CLIP)
+m2 = re.search(r"MAX_PAGE_BLOCKS = (\d+)", EDITOR)
+ok("the COPY cap matches the page cap (a full page must copy whole)",
+   bool(m and m2) and m.group(1) == m2.group(1),
+   f"copy={m.group(1) if m else '?'} page={m2.group(1) if m2 else '?'}")
+ok("a truncated copy is reported rather than silent", "fit on the clipboard" in EDITOR)
+ok("no dangling MAX_BLOCKS after the rename", not re.search(r"[^_]\bMAX_BLOCKS\b", CLIP))
+ok("Duplicate goes through the same insert path (so it deep-copies + re-mints too)",
+   "action === 'duplicate'" in EDITOR and "insertBlocksRef.current" in EDITOR)
+
+
+# ── G4: the guards that keep other editing surfaces working ──────────────────────────────────────
+group("g4_scope_guards")
+guard = re.search(r"function inForeignEditor\(el\) \{(.*?)\n\}", EDITOR, re.S)
+ok("inForeignEditor exists", bool(guard))
+g = guard.group(1) if guard else ""
+ok("native form fields are excluded (page title, cover URL, search boxes)",
+   "input,textarea,select" in g)
+ok("Univer's PORTALED cell editor is excluded by element id",
+   '[id^="__editor_"]' in g,
+   "univer sets this._input.id = `__editor_${unitId}` and portals it to <body>")
+ok("Univer components are excluded by attribute", "[data-u-comp]" in g)
+ok("popovers and side panels are excluded",
+   all(s in g for s in (".menu", ".pg-seltb", ".pg-aigen", ".pc-root", ".pgh-panel")))
+ok("any OTHER contentEditable is excluded (MentionCell = database + simple-table cells)",
+   "contenteditable" in g and "doc-editable" in g)
+ok("the embedded spreadsheet grid is excluded before anything else", "inEmbeddedSheet" in EDITOR)
+ok("events outside this page's block container are ignored",
+   "root.contains(host)" in EDITOR)
+ok("the version-history diff view is ignored (its editable tree is gone)",
+   re.search(r"ownsEvent[\s\S]{0,400}histDiff", EDITOR) is not None)
+
+# MentionCell must NOT carry .doc-editable, or the guard above cannot tell it from a block island.
+MENTION = read("frontend/components/pages/MentionCell.js")
+ok("MentionCell renders a contentEditable", "contentEditable" in MENTION)
+ok("MentionCell does not hardcode .doc-editable", "doc-editable" not in MENTION)
+for site in re.findall(r"<MentionCell[^>]*className=\{?\"([^\"]*)\"", EDITOR + read("frontend/components/pages/PageDatabase.js")):
+    ok(f"MentionCell call site className={site!r} is not doc-editable", "doc-editable" not in site)
+
+
+# ── G5: copy must be reachable without a shortcut (the user's explicit ask) ──────────────────────
+group("g5_menu_entry_points")
+ok("the BLOCK ⋯ menu offers Copy block", "Copy block" in EDITOR)
+ok("…and it is wired to the one-block copy", "onCopy && onCopy(block.id)" in EDITOR)
+ok("…and BlockRow receives onCopy", re.search(r"function BlockRow\([^)]*onCopy", EDITOR) is not None)
+ok("…and the single render site passes it", "onCopy={copyOneBlock}" in EDITOR)
+ok("the PAGE ⋯ menu offers Copy page", "Copy page" in EDITOR and "copyWholePage" in EDITOR)
+ok("copy is NOT gated on `locked` (reading a view-only page is allowed)",
+   re.search(r"if \(cut && locked\) return;", EDITOR) is not None)
+ok("cut IS gated on `locked`", "if (locked || !ownsEvent(e)) return;" in EDITOR)
+ok("exactly one BlockRow render site (a second would silently miss the new props)",
+   EDITOR.count("<BlockRow") == 1, f"found {EDITOR.count('<BlockRow')}")
+
+
+# ── G6: ⌘A escalation + the block selection paint ────────────────────────────────────────────────
+group("g6_selection_model")
+ok("⌘A escalates rather than being swallowed at stage 1",
+   "isFullySelected" in EDITOR,
+   "stage 1 (select the text) is deliberately left to the browser")
+ok("the selection has a synchronous mirror for the document listeners", "selRef.current = selIds" in EDITOR)
+ok("visible order excludes blocks a collapsed toggle hides", "visibleIdsRef.current" in EDITOR)
+ok("`hidden` is computed ABOVE the early returns (hook order + the listeners read it)",
+   EDITOR.index("visibleIdsRef.current =") < EDITOR.index("if (err) return"))
+ok("a selection that outlived its blocks is pruned", "live.has(id)" in EDITOR)
+ok("locking a page clears the selection", "if (locked) clearBlockSel()" in EDITOR)
+ok("the wash is an ::after OVERLAY, not a background",
+   ".pg-colitem--sel::after" in CSS,
+   "callout/code/bookmark paint opaque fills; a background wash would be invisible on them")
+ok("the wash cannot eat clicks", re.search(r"\.pg-colitem--sel::after \{[^}]*pointer-events: none", CSS) is not None)
+ok("the native text caret/selection is muted while blocks are selected",
+   ".pg-blocks--sel" in CSS and "caret-color: transparent" in CSS)
+
+
+# ── G7: the system clipboard write ───────────────────────────────────────────────────────────────
+group("g7_system_clipboard")
+ok("both flavors are written as ONE entry", "ClipboardItem" in SYSCLIP and "text/html" in SYSCLIP and "text/plain" in SYSCLIP)
+ok("there is a non-secure-context fallback (navigator.clipboard is undefined over http://LAN)",
+   "execCommand" in SYSCLIP)
+ok("the fallback listener is bound on window+capture so it cannot re-enter the editor's own handler",
+   "addEventListener('copy', onCopy, true)" in SYSCLIP and "stopPropagation" in SYSCLIP)
+ok("the user's own selection is restored after the staged copy", "removeAllRanges" in SYSCLIP and "saved" in SYSCLIP)
+ok("a failed write is reported rather than claimed as success",
+   "return false" in SYSCLIP and "Could not reach the clipboard" in EDITOR)
+ok("the flavors are built SYNCHRONOUSLY before any await (transient user activation)",
+   re.search(r"blocksToClipboardParts\(picked\);[\s\S]{0,200}await writeClipboardRich", EDITOR) is not None)
+ok("the lossless payload rides on a data- attribute", "data-atmos-page-blocks" in CLIP)
+ok("a corrupt/foreign payload falls back instead of throwing",
+   "catch" in CLIP and "return null" in CLIP)
+
+
+# ── G8: security — an html_artifact must never be inlined by the shared serializer ───────────────
+group("g8_artifact_stays_inert")
+ok("blockHtml renders html_artifact as an inert card",
+   re.search(r"case 'html_artifact': return refCard\(", EXPORT) is not None,
+   "blocksBodyHtml now also feeds the CLIPBOARD, so inlining would put live markup on it")
+ok("the export path never emits a srcdoc", "srcDoc" not in EXPORT and "srcdoc" not in EXPORT)
+
+
+# ── G9: the adversarial-review fixes ─────────────────────────────────────────────────────────────
+group("g9_review_fixes")
+
+# align was the ONE block field interpolated raw into a style="…" attribute.
+ok("align is WHITELISTED through a lookup, like color/bg", "ALIGN_OK" in EXPORT)
+ok("…and never interpolated raw", "text-align:${b.align}" not in EXPORT,
+   "st is joined into style=\"…\" unescaped; exportPagePdf renders that in a SAME-ORIGIN iframe")
+ok("the whitelist matches the server's set (pages/store.py)",
+   set(re.findall(r"(\w+): '\w+'", re.search(r"const ALIGN_OK = \{(.*?)\}", EXPORT).group(1)))
+   == {"left", "center", "right"})
+ok("a forged align is also dropped at the paste boundary", "ALIGN_VALUES" in CLIP)
+
+# a markdown table cell may legitimately contain an (escaped) pipe
+ok("splitRow honours an escaped pipe", "s[i + 1] === '|'" in CLIP)
+# Scope the check to splitRow's BODY. Asserting over the whole file matches the comment above it,
+# which names the lookbehind it deliberately avoids — a check that fails on a correct file.
+_splitrow = re.search(r"const splitRow = \(line\) => \{(.*?)\n\};", CLIP, re.S)
+ok("splitRow parsed", bool(_splitrow))
+ok("…without relying on a lookbehind", bool(_splitrow) and "(?<!" not in _splitrow.group(1))
+
+# the text-only belt must not hijack an ordinary text copy
+ok("the lastCopied fallback only fires when there is NO html flavor", "if (!html && text && lastCopied" in CLIP)
+
+# a folded toggle's children are acted on with it
+ok("selections expand to a collapsed toggle's hidden children", "const expandHidden" in EDITOR)
+ok("…for copy/cut", "new Set(expandHidden(ids))" in EDITOR)
+ok("…and for delete", EDITOR.count("expandHidden(ids)") >= 2)
+
+# a selection must not outlive the user's attention (ownsEvent falls back to the live DOM range)
+ok("clicking outside the blocks clears the selection",
+   "document.addEventListener('mousedown', onDown, true)" in EDITOR)
+ok("…and so does focus moving away", "document.addEventListener('focusin', onFocusIn, true)" in EDITOR)
+ok("…but acting from a menu does not", "t.closest('.menu,.pg-seltb,.pg-aigen')" in EDITOR)
+
+# focus stays in the island, so a claimed key must not ALSO reach React's bubble handler
+ok("a claimed key stops propagation as well as the default",
+   "const claim = () => { e.preventDefault(); e.stopPropagation(); }" in EDITOR,
+   "without it one Tab press ran indentBlocks AND EditableText.onIndent — two levels")
+ok("every claimed branch goes through claim()", EDITOR.count("claim();") >= 8,
+   f"found {EDITOR.count('claim();')}")
+
+# typing over a selection must keep the column identity
+ok("the replacement paragraph inherits row/col",
+   "nb.row = prev[at].row; nb.col = prev[at].col || prev[at].id;" in EDITOR)
+
+# a block with no text island is still a block
+ok("⌘A on a non-text block selects THAT block, not the page", "if (ctx.blockId) { selAnchorRef.current = ctx.blockId;" in EDITOR)
+ok("⌘C on a non-text block copies it", "copyBlocks([ctx.blockId], { cut })" in EDITOR)
+
+
+print("\n" + "=" * 74)
+print(f"{_p} passed, {_f} failed")
+sys.exit(1 if _f else 0)

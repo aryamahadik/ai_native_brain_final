@@ -1,4 +1,4 @@
-"""File-attachment text extraction for the AI chat.
+r"""File-attachment text extraction for the AI chat.
 
 Two-engine, never-break pipeline:
 
@@ -15,13 +15,29 @@ Two-engine, never-break pipeline:
     images embedded in those documents. Kreuzberg is also the universal recovery path if PP-OCR is
     unavailable or fails. Plain UTF-8 decoding is the last resort.
 
+  • **Two built-in readers** for formats neither engine handles, both dependency-free:
+    OPENDOCUMENT (.odt/.ods/.odp) — MarkItDown answers `UnsupportedFormatException` for .ods/.odp
+    and Kreuzberg covers only .odt, so a LibreOffice spreadsheet or deck failed outright; an ODF
+    file is a ZIP holding `content.xml`, so it is read directly. RTF — nothing parsed it, so it fell
+    to the raw-bytes fallback and the model was handed `{\rtf1\ansi\deff0 …}` as the document's
+    contents, reported as a SUCCESS.
+
 Routing (every branch degrades, never dead-ends):
   SOURCE CODE / config / logs → exact UTF-8 bytes, no engine at all (see `_CODE_EXTS`).
   IMAGE                       → PP-OCR → Kreuzberg → plain.
   PDF                         → Kreuzberg native text → MarkItDown → PP-OCR (scanned/thin).
+  OPENDOCUMENT               → built-in ODF reader → MarkItDown → Kreuzberg → plain.
+  RTF                         → built-in RTF reader → MarkItDown → Kreuzberg → plain.
   OFFICE / html / epub / csv… → MarkItDown (clean markdown) → Kreuzberg → plain.
   ANYTHING ELSE               → MarkItDown → Kreuzberg → plain UTF-8.
 Both engines are local + free (no cloud, P2-private).
+
+THE LAST RESORT IS GUARDED. `_as_plain_text` used to accept anything that survived
+`decode(errors="ignore")` — which DELETES undecodable bytes, so a compressed archive came back as
+the scraps of ASCII in its header and a `.numbers` file reached the model as
+`PKgarbagenotreallyanumbersfile`, reported ok:true. A file we cannot read must SAY SO (see
+`_human_error`, which names the format instead of relaying a parser exception): a wrong answer
+presented as the document is worse than an honest failure.
 
 NEVER raises to the caller — always returns {ok, name, text|error, …}. The chat must not break because a
 file couldn't be parsed.
@@ -95,11 +111,13 @@ def _ppocr_available():
 def _as_plain_text(data):
     """If the bytes are really UTF-8 text (code, config, log, any odd extension), return them as a
     string — else None (binary). The last-resort fallback for files no engine could parse."""
+    lossy = False
     try:
         s = data.decode("utf-8")
     except UnicodeDecodeError:
         try:
             s = data.decode("utf-8", errors="ignore")
+            lossy = True
         except Exception:                                    # noqa: BLE001
             return None
     if not s.strip():
@@ -108,7 +126,149 @@ def _as_plain_text(data):
     ctrl = sum(1 for c in sample if ord(c) < 9 or 13 < ord(c) < 32)   # reject binary masquerading as text
     if sample and ctrl / len(sample) > 0.05:
         return None
+    # A LOSSY DECODE THAT KEPT ALMOST NOTHING IS A BINARY FILE, not a text file with a few bad bytes.
+    # `errors="ignore"` DELETES the undecodable bytes, so a compressed archive survives as the scraps
+    # of ASCII that happen to sit in its header — and those scraps passed the control-character check
+    # above, because they contain no control characters. A `.numbers` file was reaching the model as
+    # `PKgarbagenotreallyanumbersfile`, reported ok:true. Requiring most of the FILE to have survived
+    # separates the two cases: a real text file loses a handful of bytes, an archive loses nearly all.
+    if lossy and len(s) < len(data) * 0.60:
+        return None
+    # NOTE: there was also a "most characters must be letters/digits/punctuation" ratio here. It was
+    # the wrong instrument and it REJECTED REAL FILES — measured: a note that is mostly emoji, and a
+    # text file of mathematical notation (∀x∈ℝ: x²≥0 ∧ ∑ᵢ aᵢ ≤ ∞) both came back "not valid UTF-8
+    # text". Emoji and math symbols are ordinary Unicode; only the two checks above describe binary,
+    # and between them they still reject the archives this guard exists for.
     return s.strip()
+
+
+# ── OPENDOCUMENT (.odt/.ods/.odp) ────────────────────────────────────────────────────────────────
+# Neither engine handles these: MarkItDown answers `UnsupportedFormatException: no converter
+# attempted a conversion` for .ods and .odp, and Kreuzberg only covers .odt. Since an OpenDocument
+# file is just a ZIP with a `content.xml`, reading it directly is both cheaper and more reliable
+# than adding `odfpy` — and it covers the text, spreadsheet AND presentation flavours in one path.
+_ODF_EXTS = {".odt", ".ods", ".odp", ".odg", ".otp", ".ots", ".ott"}
+# tag LOCAL names that end a line / separate a cell, so a spreadsheet keeps its rows and columns
+# instead of collapsing into one run-on string
+_ODF_BREAK = {"p", "h", "table-row", "list-item", "page", "frame", "title", "subtitle"}
+_ODF_CELL = {"table-cell"}
+
+
+def _extract_odf(data, suffix=""):
+    """OpenDocument → text, straight from the archive's `content.xml`.
+
+    Structure is preserved where it carries meaning: a paragraph/heading/row ends a line and a
+    spreadsheet cell is tab-separated, so a table still reads as a table.
+    """
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = set(z.namelist())
+            if "content.xml" not in names:
+                return "", None, "not an OpenDocument archive"
+            xml = z.read("content.xml")
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"{type(e).__name__}: {str(e)[:120]}"
+    try:
+        root = ET.fromstring(xml)
+    except Exception as e:                                   # noqa: BLE001
+        return "", None, f"content.xml unreadable: {type(e).__name__}"
+
+    out = []
+
+    def local(t):
+        return t.rsplit("}", 1)[-1] if "}" in t else t
+
+    def walk(el):
+        tag = local(el.tag)
+        if el.text:
+            out.append(el.text)
+        for child in el:
+            walk(child)
+            if child.tail:
+                out.append(child.tail)
+        if tag in _ODF_BREAK:
+            out.append("\n")
+        elif tag in _ODF_CELL:
+            out.append("\t")
+
+    walk(root)
+    # collapse the blank lines the walk produces for empty frames/rows, and strip the trailing tab
+    # a row's last cell leaves behind
+    lines = [ln.rstrip("\t ").strip() for ln in "".join(out).split("\n")]
+    text = "\n".join(ln for ln in lines if ln)
+    return (text, "text/plain", None) if text.strip() else ("", None, "no text in this document")
+
+
+# ── RTF ──────────────────────────────────────────────────────────────────────────────────────────
+# WORSE THAN A FAILURE BEFORE THIS. Nothing parsed .rtf, so it fell to the raw-bytes fallback and
+# the model was handed `{\rtf1\ansi\deff0 {\fonttbl{\f0 Times;}}\f0\fs24 …` as "the file's
+# contents" — control codes presented as a document, reported ok:true. RTF is plain ASCII with a
+# small, well-defined control grammar, so unwrapping it needs no dependency.
+_RTF_DESTINATIONS = ("fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "themedata",
+                     "colorschememapping", "latentstyles", "datastore", "generator", "listtable",
+                     "listoverridetable", "rsidtbl", "xmlnstbl", "mmathPr", "wgrffmtfilter")
+_RTF_BREAK = {"par", "line", "sect", "page", "row", "cell", "nestcell", "nestrow"}
+_RTF_TOKEN = re.compile(r"\\([a-zA-Z]+)(-?\d+)?[ ]?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|([^\\{}]+)")
+
+
+def _extract_rtf(data, suffix=""):
+    """RTF → plain text. Skips control DESTINATIONS whose contents are metadata (font/colour/style
+    tables, embedded pictures), turns paragraph controls into newlines, and decodes `\\'xx` bytes."""
+    try:
+        src = data.decode("cp1252", errors="ignore") if isinstance(data, bytes) else str(data)
+    except Exception:                                        # noqa: BLE001
+        return "", None, "unreadable RTF"
+    if "\\rtf" not in src[:512]:
+        return "", None, "not an RTF document"
+    out, raw = [], bytearray()
+    depth, skip_to = 0, None                                 # `skip_to` = depth to stop skipping at
+
+    def flush_raw():
+        if raw:
+            out.append(raw.decode("cp1252", errors="ignore"))
+            raw.clear()
+
+    for m in _RTF_TOKEN.finditer(src):
+        word, _arg, hexb, sym, brace, text = m.groups()
+        if brace == "{":
+            depth += 1
+            continue
+        if brace == "}":
+            depth -= 1
+            if skip_to is not None and depth < skip_to:
+                skip_to = None
+            continue
+        if skip_to is not None:
+            continue
+        if word:
+            flush_raw()
+            if word in _RTF_DESTINATIONS:
+                skip_to = depth                              # drop this group entirely
+            elif word in _RTF_BREAK:
+                out.append("\t" if word in ("cell", "nestcell") else "\n")
+            elif word in ("tab",):
+                out.append("\t")
+            continue
+        if hexb:
+            raw.append(int(hexb, 16))                        # a byte, not a character — buffer it
+            continue
+        if sym:
+            flush_raw()
+            if sym == "~":
+                out.append(" ")
+            elif sym in ("\\", "{", "}"):
+                out.append(sym)
+            continue
+        if text:
+            flush_raw()
+            out.append(text)
+    flush_raw()
+    lines = [ln.rstrip("\t ").strip() for ln in "".join(out).split("\n")]
+    txt = "\n".join(ln for ln in lines if ln)
+    return (txt, "text/plain", None) if txt.strip() else ("", None, "no text in this RTF")
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -287,6 +447,36 @@ def _pdf_pages(data):
 PDF_SCAN_BYTES_PER_CHAR = int(os.environ.get("CHAT_PDF_SCAN_BYTES_PER_CHAR", "3000"))
 
 
+# Formats that are genuinely closed to us, so the reason can be stated plainly instead of relaying a
+# parser's exception. Apple's iWork files are archives of IWA protobuf streams with no readable text
+# part; the rest are containers, not documents.
+_CLOSED_FORMATS = {
+    ".numbers": "Apple Numbers", ".pages": "Apple Pages", ".key": "Apple Keynote",
+    ".zip": "a ZIP archive", ".rar": "a RAR archive", ".7z": "a 7-Zip archive",
+    ".tar": "a TAR archive", ".gz": "a gzip archive", ".tgz": "a gzip archive",
+    ".dmg": "a disk image", ".exe": "an executable", ".bin": "a binary file",
+    ".mp4": "a video", ".mov": "a video", ".mp3": "an audio file", ".wav": "an audio file",
+}
+
+
+def _human_error(err, ext):
+    """A reason a person can act on. The engines raise their own jargon — MarkItDown answers an
+    unreadable file with `UnsupportedFormatException: Could not convert stream to Markdown. No
+    converter attempted a conversion…` — and that string is shown to the user AND handed to the
+    model as the explanation for the attachment. Name the format instead."""
+    closed = _CLOSED_FORMATS.get(ext or "")
+    if closed:
+        return (f"{closed} files store their content in a format that can't be read as text — "
+                "export it as PDF, XLSX, DOCX or CSV and attach that instead")
+    e = str(err or "")
+    if "UnsupportedFormat" in e or "No converter attempted" in e:
+        return (f"no text could be read from this {(ext or '').lstrip('.').upper() or 'file'} — "
+                "it may be an unsupported format, empty, or password-protected")
+    if "password" in e.lower() or "encrypt" in e.lower():
+        return "this file appears to be password-protected"
+    return e[:200] or "no extractable text"
+
+
 def extract_text(filename, data):
     """Extract plain text from an uploaded file's bytes. See the module docstring for the routing table.
 
@@ -365,6 +555,16 @@ def extract_text(filename, data):
                   (_extract_kreuzberg, "kreuzberg", "text/plain"))
         if ext not in _MARKITDOWN_EXTS:
             _order = tuple(reversed(_order))
+        # FORMATS NEITHER ENGINE HANDLES CORRECTLY GO FIRST, and both engines still run after them
+        # if they come back empty — so these are additive, never a new dead end.
+        #   · OpenDocument — MarkItDown returns `UnsupportedFormatException` for .ods/.odp and
+        #     Kreuzberg only covers .odt, so a spreadsheet or deck failed outright.
+        #   · RTF — nothing parsed it, so it fell through to the raw-bytes fallback and the model was
+        #     handed `{\rtf1\ansi\deff0 …}` as the document's contents, reported as a SUCCESS.
+        if ext in _ODF_EXTS:
+            _order = ((_extract_odf, "odf", "text/plain"),) + _order
+        elif ext == ".rtf":
+            _order = ((_extract_rtf, "rtf", "text/plain"),) + _order
         for _fn, _eng, _fallback_mime in _order:
             if text:
                 break
@@ -393,7 +593,7 @@ def extract_text(filename, data):
             text, engine, mime = plain, "text", (mime or "text/plain")
 
     if not text:
-        return {"ok": False, "name": name, "kind": kind, "error": err or "no extractable text"}
+        return {"ok": False, "name": name, "kind": kind, "error": _human_error(err, ext)}
 
     truncated = len(text) > MAX_CHARS
     if truncated:

@@ -119,6 +119,15 @@ export default function ReadonlyBlocks({ blocks, diffStatus }) {
             <tbody>{(b.rows || []).map((r, ri) => <tr key={ri}>{(r || []).map((c, ci) => <td key={ci}>{inline(c)}</td>)}</tr>)}</tbody>
           </table>
         </div>);
+    } else if (b.type === 'html_artifact') {
+      // A read-only SUMMARY view (version history, initiative previews). It deliberately does NOT
+      // render the document — this component is mounted in contexts with no iframe posture, and an
+      // artifact only ever runs inside HtmlArtifactFrame.
+      node = (
+        <div key={i} className="card card--fill" style={{ padding: '10px 12px' }}>
+          <div style={{ fontWeight: 600 }}>🌐 {b.title || 'Web page'}</div>
+          <div className="faint" style={{ fontSize: 'var(--t-sm)' }}>Interactive page — open it in Pages to run it</div>
+        </div>);
     } else node = <p key={i} style={{ fontSize: 'var(--t-sm)' }}>{inline(b.text)}</p>;
     if (node) out.push(wrap(i, node, b));
     i++;

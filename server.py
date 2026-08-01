@@ -12657,6 +12657,129 @@ def page_export_ep(req: PageExportReq):
     return {"ok": True, "page": pg}
 
 
+# ── HTML ARTIFACTS (a self-contained document the AI authored) ───────────────────────────────────
+# The chat drafts one, previews it in a sandboxed iframe, and may export it as a page. The bytes
+# live in `page_html_artifacts` (pages/html_artifacts.py explains why they must not sit on the
+# block). Registered above `/api/pages/{pid}` for the same reason every literal route here is.
+class HtmlDraftReq(BaseModel):
+    html: str = ""
+    title: str = ""
+    # the `render_html` tool-call id — makes the draft idempotent (a revision UPDATES rather than
+    # orphaning the previous row) and lets the card re-find its artifact after a reload
+    draft_id: str = ""
+
+
+@app.post("/api/pages/html-draft")
+def page_html_draft_ep(req: HtmlDraftReq):
+    """Store a drafted HTML document. Creates nothing in Pages — this is the preview artifact."""
+    try:
+        from pages import html_artifacts as _hart
+        res = _hart.create(req.html or "", title=req.title or "", draft_id=req.draft_id or "")
+        if not res or res.get("error"):
+            return {"ok": False, "error": (res or {}).get("error") or "could not store the document"}
+        # metadata only — the HTML itself must NOT ride back into the model's context (a 100 KB
+        # document is ~30k tokens replayed on every subsequent turn of the conversation)
+        return {"ok": True, "artifact": {k: res[k] for k in ("id", "title", "bytes", "rev") if k in res}}
+    except Exception as e:                                    # noqa: BLE001
+        print("html draft failed:", e)
+        return _err(e)
+
+
+@app.get("/api/pages/html-artifact/{aid}")
+def page_html_artifact_ep(aid: str):
+    """The document itself — what the sandboxed iframe renders. Workspace-scoped by the active DB."""
+    try:
+        from pages import html_artifacts as _hart
+        a = _hart.get(aid)
+        return {"ok": True, "artifact": a} if a else {"ok": False, "error": "not found"}
+    except Exception as e:                                    # noqa: BLE001
+        print("html artifact read failed:", e)
+        return _err(e)
+
+
+class HtmlCloneReq(BaseModel):
+    page_id: str = ""
+
+
+@app.post("/api/pages/html-artifact/{aid}/clone")
+def page_html_artifact_clone_ep(aid: str, req: HtmlCloneReq):
+    """Give the DESTINATION page its own copy of an artifact.
+
+    The block clipboard's counterpart to what `duplicate_page` already does: an `html_artifact`
+    block holds only a reference, and rows are page-scoped + cascade-deleted, so a copy/paste
+    between pages must not share one document (see html_artifacts.clone_one)."""
+    try:
+        from pages import html_artifacts as _hart
+        nid = _hart.clone_one(aid, req.page_id or "")
+        return {"ok": True, "id": nid} if nid else {"ok": False, "error": "could not copy the document"}
+    except Exception as e:                                    # noqa: BLE001
+        print("html artifact clone failed:", e)
+        return _err(e)
+
+
+@app.get("/api/pages/html-draft/{draft_id}")
+def page_html_by_draft_ep(draft_id: str):
+    """Re-find a chat draft's artifact after a reload — the chat history adapter persists no tool
+    results, so the card and panel have nothing of their own to remember it by."""
+    try:
+        from pages import html_artifacts as _hart
+        a = _hart.by_draft(draft_id)
+        return {"ok": True, "artifact": a} if a else {"ok": False}
+    except Exception as e:                                    # noqa: BLE001
+        return {"ok": False, "error": str(e)[:120]}
+
+
+class HtmlExportReq(BaseModel):
+    artifact_id: str = ""
+    title: str = ""
+    draft_id: str | None = None
+    parent_id: str | None = None
+
+
+@app.post("/api/pages/export-html")
+def page_export_html_ep(req: HtmlExportReq):
+    """Create a real page whose single block RENDERS the artifact. Idempotent on `draft_id`, the
+    same contract `/api/pages/export` has, so a double-click cannot mint two pages."""
+    try:
+        from pages import html_artifacts as _hart
+        _existing = _page_for_draft(req.draft_id)
+        if _existing:
+            return {"ok": True, "already": True, "page": _existing}
+        art = _hart.get(req.artifact_id or "")
+        if not art:
+            return {"ok": False, "error": "that document is no longer available — re-draft it"}
+        title = (req.title or art.get("title") or "").strip()[:300] or "Untitled"
+        pg = pages_store.create_page(title=title, icon="🌐",
+                                     parent_id=req.parent_id or None, visibility="private")
+        pid = pg.get("id")
+        blocks = pages_store.normalize_blocks([
+            {"type": "html_artifact", "artifact_id": art["id"], "title": title},
+        ])
+        res = pages_store.save_blocks(pid, blocks, rev=None)
+        if not (res or {}).get("ok"):
+            try:
+                pages_store.delete_page(pid)                  # never leave a half-made page behind
+            except Exception:                                 # noqa: BLE001
+                pass
+            return {"ok": False, "error": (res or {}).get("error") or "could not write the page"}
+        # Bind the artifact to its page so the delete cascade can find it.
+        _hart.attach_to_page(art["id"], pid)
+        if (req.draft_id or "").strip():
+            try:
+                arcade_command("UPDATE pages SET source_draft_id = :p_did WHERE id = :p_id",
+                               {"p_did": req.draft_id.strip()[:64], "p_id": pid})
+            except Exception as _e:                           # noqa: BLE001
+                print("[pages] html draft stamp failed:", _e)
+        pg["blocks"] = res.get("blocks") or blocks
+    except Exception as e:                                    # noqa: BLE001
+        print("html export failed:", e)
+        return _err(e)
+    activity.record("page.created", title="Created a page with AI", detail=pg.get("title") or "",
+                    target_type="page", target_id=pg.get("id"),
+                    target_label=pg.get("title") or "", meta={"source": "ai_chat_html"})
+    return {"ok": True, "page": pg}
+
+
 @app.get("/api/pages/transcript-folder")
 def transcript_folder_ep():
     """Find (or create) the pinned per-workspace Transcript folder."""
@@ -22432,8 +22555,15 @@ def api_websearch(req: WebSearchToolReq):
         pass
 
     top = fused[: max(n, min(n * len(qs), 24))]
+    # SURFACE BACKEND DEGRADATION instead of swallowing it. The SearXNG container sat Exited(0) for six
+    # days while every search silently fell through to DuckDuckGo-only and still returned ok=True with a
+    # plausible list — nothing told anyone the search backend was dead, and answer quality quietly
+    # collapsed because RRF's cross-engine agreement ranking needs more than one responding engine.
+    # `engines` and `degraded` make that visible to the caller rather than invisible.
+    engines = sorted({e for o in outs for e in (o.get("engines") or [])})
+    degraded = next((o.get("degraded") for o in outs if o.get("degraded")), None)
     return {"ok": bool(top), "queries": qs, "error": None if top else (err or "no results"),
-            "reranked": bool(_rerank.available()),
+            "reranked": bool(_rerank.available()), "engines": engines, "degraded": degraded,
             "results": [{"title": r.get("title"), "url": r.get("url"),
                          "snippet": r.get("snippet"), "domain": r.get("domain")} for r in top]}
 
@@ -22445,13 +22575,30 @@ def api_webread(req: WebReadToolReq):
     Text re-capped to max_chars so a long article can't blow the model context."""
     _ratelimit_heavy("webread", limit=int(os.environ.get("RL_WEBREAD_LIMIT", "60")), window=60)
     from webtool.search import read_page as _rp
+    from webtool.extract import clip_head_tail as _clip_ht
     out = _rp(req.url)
     text = out.get("text") or ""
+    full = len(text)
     cap = max(500, min(int(req.max_chars or 6000), 20000))
-    if len(text) > cap:
-        text = text[:cap].rstrip() + "…"
+    # HEAD+TAIL, not head-only. A page's methodology note, "these are estimates / not live rates"
+    # disclaimer and footnotes live at the BOTTOM; head-only truncation deleted them silently, which is
+    # exactly how a modelled estimate gets quoted as a measured fact. Measured before this change: 37.9%
+    # of successful reads exceeded the cap. `truncated`/`chars`/`full_chars` are returned so the model is
+    # TOLD material was dropped instead of inferring the page simply ended.
+    truncated = full > cap
+    if truncated:
+        text = _clip_ht(text, cap)
     return {"ok": bool(out.get("ok")), "url": out.get("url"), "domain": out.get("domain"),
-            "title": out.get("title"), "text": text, "error": out.get("error")}
+            "title": out.get("title"), "text": text, "error": out.get("error"),
+            # PUBLICATION DATE + its receipt. The old payload carried no date at all (measured 0/30
+            # reads), so the model could not tell a 2019 page from a 2026 one and could not flag a
+            # stale figure. `date_confidence` is 'high' only for a publisher-declared field (JSON-LD /
+            # meta) and 'medium' for an inferred one — an inferred date must not be trusted like a
+            # declared one (htmldate returned 2019-01-01 for a live 2026 docs page in testing).
+            "date": out.get("date"), "date_confidence": out.get("date_confidence"),
+            "date_source": out.get("date_source"),
+            "chars": len(text), "full_chars": full, "truncated": truncated,
+            "extract_method": out.get("extract_method")}
 
 
 class WebScrapeSearchReq(BaseModel):

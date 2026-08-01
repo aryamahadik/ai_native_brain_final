@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import config
+from . import config, extract
 
 try:
     # F113: shared outbound-read RPS ceiling + per-turn/per-domain fetch budget (enforced at the
@@ -305,6 +305,44 @@ def web_search(query, max_results=None, time_range=None):
     url = f"{config.SEARXNG_URL}/search"
     recipe = {"endpoint": url, "params": dict(params), "max_results": n}
 
+    # ── PAID PROVIDERS FIRST, when the operator configured any ───────────────────────────────
+    # This is an ADDITIVE fast path, not a replacement: with no keys set `configured()` is empty and
+    # execution falls straight through to the SearXNG+DDG code below, byte-for-byte as before. The
+    # reason it leads rather than merges-at-the-end is corroboration — Brave and Exa crawl their OWN
+    # indexes, so two of them agreeing on a URL is genuine independent support, whereas our SearXNG
+    # engines are bing and a Bing-derived DuckDuckGo (measured Jaccard 0.43) agreeing with themselves.
+    # SearXNG is still merged underneath for recall; it is demoted from the answer's backbone to a
+    # free supplementary tier, which is what its measured reliability supports.
+    prov_meta = None
+    if getattr(config, "SEARCH_PROVIDERS", ""):
+        try:
+            from . import providers_search
+            if providers_search.configured():
+                pr = providers_search.multi_search(query, n=n, time_range=time_range)
+                prov_meta = {"providers_used": pr["providers_used"],
+                             "independent_count": pr["independent_count"],
+                             "errors": pr["errors"]}
+                if pr["degraded"]:
+                    _warn_degraded(pr["degraded"])
+                if pr["results"]:
+                    prov_rows = [{"title": r.get("title", ""), "url": r["url"],
+                                  "snippet": r.get("snippet", ""), "domain": domain_of(r["url"]),
+                                  "favicon": favicon_for(r["url"]), "engine": r.get("provider", ""),
+                                  "providers": r.get("providers") or [],
+                                  "independent_agreement": r.get("independent_agreement", 0)}
+                                 for r in pr["results"] if r.get("url")]
+                    if len(prov_rows) >= n:
+                        return {"ok": True, "query": query, "results": prov_rows[:n],
+                                "count": min(len(prov_rows), n), "source": "+".join(pr["providers_used"]),
+                                "error": None, "recipe": {**recipe, "providers": pr["providers_used"]},
+                                "engines": pr["providers_used"], "degraded": pr["degraded"],
+                                "providers": prov_meta}
+                    # Short of quota → keep them and let SearXNG top up below.
+                    params["_prov_rows"] = prov_rows
+        except Exception as e:                                 # noqa: BLE001 — a provider fault must never
+            _warn_degraded(f"search providers failed ({type(e).__name__}) — falling back to searxng")
+    prov_rows = params.pop("_prov_rows", [])
+
     # SPEED: fire SearXNG and the direct-DuckDuckGo source CONCURRENTLY. SearXNG's google/brave/startpage
     # engines are frequently CAPTCHA/rate-suspended, so DDG nearly always merges — running them in parallel
     # makes ONE search cost max(searxng, ddg) instead of the SUM (the old sequential merge). If SearXNG alone
@@ -320,8 +358,13 @@ def web_search(query, max_results=None, time_range=None):
             except Exception:                                  # noqa: BLE001 — DDG is a bonus source, never fatal
                 ddg = []
 
+    # Provider rows lead (independent indexes); SearXNG fills the remainder for recall.
+    if prov_rows:
+        have = {r["url"] for r in prov_rows}
+        out = prov_rows + [r for r in out if r["url"] not in have]
     seen = {r["url"] for r in out}
-    src = "searxng" if out else ""
+    src = ("+".join(prov_meta["providers_used"]) + "+searxng") if prov_meta and prov_rows else (
+        "searxng" if out else "")
     # MERGE DDG for NEW urls — recall doesn't collapse when SearXNG's other engines are suspended.
     if ddg and len(out) < n:
         added = 0
@@ -337,8 +380,40 @@ def web_search(query, max_results=None, time_range=None):
     if not out:
         return {"ok": False, "query": query, "results": [], "count": 0, "source": "searxng",
                 "error": sx_err or "no results", "recipe": recipe}
+    # DEGRADATION IS REPORTED, NOT SWALLOWED. This is the fix for the incident that produced this code:
+    # the SearXNG container sat Exited(0) for SIX DAYS and every search silently fell through to
+    # DuckDuckGo-only — still returning ok=True with a plausible result list, so nothing anywhere said
+    # the search backend was dead. That is this codebase's documented worst bug class, "a failure that
+    # looks like a success". `degraded` names the condition, `engines` counts distinct responding
+    # engines, and a single-engine result is logged ONCE per condition so it is visible in the server log
+    # without spamming it. Callers may surface it; nothing is hidden.
+    engines = {r.get("engine") for r in out if r.get("engine")}
+    degraded = None
+    if sx_err:
+        degraded = f"searxng unavailable ({sx_err}) — results are DuckDuckGo-only"
+    elif len(engines) <= 1:
+        degraded = f"only one search engine responded ({', '.join(engines) or 'unknown'}) — " \
+                   "cross-engine agreement ranking is inactive"
+    if degraded:
+        _warn_degraded(degraded)
     return {"ok": True, "query": query, "results": out, "count": len(out),
-            "source": src or "searxng", "error": None, "recipe": recipe}
+            "source": src or "searxng", "error": None, "recipe": recipe,
+            "engines": sorted(e for e in engines), "degraded": degraded}
+
+
+_DEGRADED_SEEN = {}
+_DEGRADED_LOCK = threading.Lock()
+
+
+def _warn_degraded(msg, every=300.0):
+    """Log a search-degradation condition at most once per `every` seconds per distinct message — loud
+    enough to notice a dead backend the same day, quiet enough not to drown the log on every query."""
+    now = time.time()
+    with _DEGRADED_LOCK:
+        if now - _DEGRADED_SEEN.get(msg, 0.0) < every:
+            return
+        _DEGRADED_SEEN[msg] = now
+    print(f"[webtool.search] DEGRADED: {msg}", flush=True)
 
 
 def _searxng_results(query, n, params, url):
@@ -384,6 +459,16 @@ def _searxng_results(query, n, params, url):
     return out, None
 
 
+def _norm_engine(name):
+    """Canonical engine identity for agreement counting: 'duckduckgo-direct' and 'duckduckgo' are the
+    SAME upstream engine reached two ways, not two independent votes."""
+    e = (name or "").strip().lower()
+    for suf in ("-direct", " direct"):
+        if e.endswith(suf):
+            e = e[: -len(suf)]
+    return e.strip()
+
+
 def rrf_fuse(result_lists, k=60):
     """Reciprocal Rank Fusion over multiple ranked result lists (model-free, ~0 cost). A URL that
     surfaces across MORE query angles — and from more engines — floats to the top. Returns the
@@ -396,7 +481,11 @@ def rrf_fuse(result_lists, k=60):
             if not u:
                 continue
             scores[u] = scores.get(u, 0.0) + 1.0 / (k + rank)
-            eng = (s.get("engine") or "")
+            # NORMALISE the engine label before counting agreement. SearXNG labels its DuckDuckGo
+            # results "duckduckgo" while our merged direct-DDG source labels them "duckduckgo-direct";
+            # treating those as two distinct engines would award a cross-engine AGREEMENT bonus to a URL
+            # that only ONE engine ever found. Agreement must mean independent corroboration.
+            eng = _norm_engine(s.get("engine") or "")
             if eng:
                 engines.setdefault(u, set()).add(eng)
             if u not in by_url:
@@ -436,10 +525,18 @@ def _strip_html(raw):
     return raw.strip()
 
 
-def _result(url, ok, title="", text="", error=None, via=None):
+def _result(url, ok, title="", text="", error=None, via=None,
+            date=None, date_source="none", date_confidence="none", extract_method=None):
+    """A read result. The date fields are ADDITIVE (older callers ignore them) and carry a RECEIPT:
+    `date_confidence` is 'high' only for a publisher-declared field (JSON-LD / meta), 'medium' for an
+    inferred one. A model must be able to tell "published 2026-07-20" from "we guessed 2026-07-20" —
+    the pipeline previously returned NO date at all (measured 0/30 reads), which is why a fluctuating
+    figure could be quoted with no sense of how old it was."""
     return {"ok": ok, "url": url, "domain": domain_of(url), "favicon": favicon_for(url),
             "title": title or (domain_of(url) if ok else ""), "text": text,
-            "chars": len(text), "error": error, "via": via}
+            "chars": len(text), "error": error, "via": via,
+            "date": date, "date_source": date_source, "date_confidence": date_confidence,
+            "extract_method": extract_method}
 
 
 _BLOCK_HINTS = ("sign in to continue", "join now", "authwall", "log in to linkedin",
@@ -620,10 +717,11 @@ def read_page(url, budget=None):
     if config.USE_JINA and not _url_is_sensitive(url):
         j = _jina_read(url)
         if j:
-            text = j["text"]
-            if len(text) > config.READ_MAX_CHARS:
-                text = text[: config.READ_MAX_CHARS].rstrip() + "…"
-            return _result(url, True, title=j["title"], text=text, via="jina")
+            # Same head+tail rule as the in-house path — Jina returns rendered markdown (no HTML), so no
+            # date can be recovered here; the result is honestly marked undated rather than assumed fresh.
+            text = extract.clip_head_tail(j["text"], config.READ_MAX_CHARS)
+            return _result(url, True, title=j["title"], text=text, via="jina",
+                           extract_method="jina")
 
     # 2) raw httpx fallback
     last_err = None
@@ -660,10 +758,23 @@ def read_page(url, budget=None):
 
     m = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
     title = _clip(_html.unescape(m.group(1)) if m else "", 200)
-    text = _strip_html(raw)
+    # MAIN-CONTENT EXTRACTION (trafilatura, regex as the fallback) + the page's PUBLICATION DATE.
+    # Measured on 12 live result pages: 21% less text overall with tables preserved, nav-word hits in the
+    # opening 600 chars halved (16 -> 8), and a date recovered on 12/12 where the old path returned none.
+    # The regex text is still computed and handed in so `extract` can keep it when trafilatura's precision
+    # filter under-extracts a page (some doc/SPA sites) — we pick the better result per page, not per faith.
+    regex_text = _strip_html(raw)
+    ex = extract.extract(raw, url=url, regex_fallback=regex_text)
+    text = ex.get("text") or regex_text
+    title = ex.get("title") or title
     low = text[:1500].lower()
     if len(text) < 200 and any(h in low for h in _BLOCK_HINTS):
         return _result(url, False, error="page requires login / blocks automated reading (only a snippet is public)")
-    if len(text) > config.READ_MAX_CHARS:
-        text = text[: config.READ_MAX_CHARS].rstrip() + "…"
-    return _result(url, True, title=title, text=text, via="httpx")
+    # HEAD+TAIL truncation: a page's methodology note, disclaimer and footnotes live at the BOTTOM, and
+    # head-only truncation was silently deleting them on 37.9% of successful reads — the exact mechanism
+    # by which a modelled estimate gets quoted as a live measured rate.
+    text = extract.clip_head_tail(text, config.READ_MAX_CHARS)
+    return _result(url, True, title=title, text=text, via="httpx",
+                   date=ex.get("date"), date_source=ex.get("date_source", "none"),
+                   date_confidence=ex.get("date_confidence", "none"),
+                   extract_method=ex.get("method"))

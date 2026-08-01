@@ -49,6 +49,9 @@ const BG_TINT = {
   orange: 'rgba(184,116,47,.15)', yellow: 'rgba(184,134,47,.16)', green: 'rgba(47,158,107,.15)',
   blue: 'rgba(59,125,216,.14)', purple: 'rgba(122,91,216,.14)', pink: 'rgba(192,86,143,.14)',
 };
+// A LOOKUP, so alignment is structurally as unforgeable as the two maps above. Mirrors the server's
+// own whitelist (pages/store.py `_clean_block`: align ∈ left|center|right) — see wrapBlock.
+const ALIGN_OK = { left: 'left', center: 'center', right: 'right' };
 
 // ── INLINE MARKS → HTML — the SAME priority/regex as mentionRender.marksHtml (bold › strike › code ›
 //    italic › link). An incomplete pair stays literal (matches nothing), exactly like the editor. Plain
@@ -156,6 +159,9 @@ export function blocksToMarkdown(blocks, { title, icon } = {}) {
       // over the block array, so the cells are genuinely not reachable here. Emit a NAMED marker
       // rather than nothing — an export that silently drops a sheet reads as lost data.
       case 'spreadsheet': out.push(`- 𝚺 ${b.title || 'Spreadsheet'} *(spreadsheet — open the page to view)*`, ''); break;
+      // Named, not inlined — markdown is pasted into other tools, and the artifact's markup does
+      // not belong in someone's clipboard any more than it belongs in the PDF (see blockHtml).
+      case 'html_artifact': out.push(`- 🌐 ${b.title || 'Web page'} *(interactive page — open the page to view)*`, ''); break;
       case 'embed': case 'initiative_view': if (b.label) out.push(`> ${b.label}`, ''); break;
       case 'table': out.push(...tableMd(b.header, b.rows), ''); break;
       case 'database': out.push(...databaseMd(b), ''); break;
@@ -416,6 +422,14 @@ function blockHtml(b, headings) {
     case 'subpage': return refCard(esc(b.icon || '📄'), b.label || 'Untitled', '', '›');
     case 'storage_file': return storageCard(b);
     case 'spreadsheet': return refCard('𝚺', b.title || 'Spreadsheet', 'Spreadsheet', '');
+    /* AN HTML ARTIFACT EXPORTS AS AN INERT CARD — NEVER AS ITS MARKUP.
+       `exportPagePdf` writes this string into a SAME-ORIGIN, UNSANDBOXED iframe and calls print();
+       `exportPageHtml` downloads the same string as a .html file. Inlining the artifact there would
+       execute its <script> at the app's own origin with full DOM / localStorage / authenticated-
+       fetch access — the exact thing the sandboxed frame exists to prevent — and the downloaded
+       file would be a self-contained phishing document wearing our branding, outside any CSP we
+       control. The document is only ever safe inside HtmlArtifactFrame. Do not "improve" this. */
+    case 'html_artifact': return refCard('🌐', b.title || 'Web page', 'Interactive page — open it in Pages to run it', '');
     case 'embed': return embedCard(b);
     case 'initiative_view': return refCard('🎯', b.label || 'Initiative', 'Initiative dashboard · live counts', '');
     case 'paragraph': default:
@@ -434,7 +448,16 @@ function wrapBlock(b, inner) {
   if (col) st.push(`--blk-c:${col}`);
   const bg = b.bg && BG_TINT[b.bg];
   if (bg) st.push(`background:${bg};border-radius:6px;padding:3px 10px`);
-  if (b.align) st.push(`text-align:${b.align}`);
+  /* WHITELIST, never interpolate. `color`/`bg` are already safe because they are LOOKED UP in
+     COLOR_HEX/BG_TINT and `depth` is coerced to a number — `align` was the one value written
+     straight through, and `st` is joined into a double-quoted style="…" attribute with no escaping.
+     A block whose align is `"><script>…` therefore closes the attribute and injects markup into a
+     document that `exportPagePdf` writes into a SAME-ORIGIN, UNSANDBOXED iframe (full DOM,
+     localStorage and authenticated-fetch access), that `exportPageHtml` hands the user as a file,
+     and that `blocksBodyHtml` now also puts on the CLIPBOARD. The server whitelists align on save
+     (pages/store.py:374) but this runs on the IN-MEMORY array, so a pasted block reaches it first. */
+  const al = b.align && ALIGN_OK[b.align];
+  if (al) st.push(`text-align:${al}`);
   const s = st.length ? ` style="${st.join(';')}"` : '';
   return `<div class="pgx-blk"${s}>${inner}</div>`;
 }
@@ -451,7 +474,11 @@ function listHtml(type, items) {
     if (col) st.push(`color:${col}`);
     const bg = b.bg && BG_TINT[b.bg];
     if (bg) st.push(`background:${bg};border-radius:6px;padding:1px 8px`);
-    if (b.align) st.push(`text-align:${b.align}`);
+    // SAME whitelist as wrapBlock, and it matters just as much here: a list item is rendered by
+    // this function INSTEAD of wrapBlock (blocksBodyHtml calls listHtml directly), so this is a
+    // second, independent path from a pasted block to a raw style="…" interpolation.
+    const lal = b.align && ALIGN_OK[b.align];
+    if (lal) st.push(`text-align:${lal}`);
     const s = st.length ? ` style="${st.join(';')}"` : '';
     if (type === 'to_do') {
       const box = `<span class="pgx-check${b.checked ? ' pgx-check--on' : ''}">${b.checked ? '✓' : ''}</span>`;
@@ -463,7 +490,13 @@ function listHtml(type, items) {
   return `<${tag} class="${cls}">${lis}</${tag}>`;
 }
 
-export function blocksToHtml(blocks, { title, icon, cover } = {}) {
+/* The BODY of a page as HTML — the block loop on its own, with no <html>/<head>/<style> around it.
+   Extracted so the block CLIPBOARD (components/pages/blockClipboard.js) can put real HTML on the
+   text/html flavor without forking this renderer; `blocksToHtml` below is this plus the document
+   shell, so the exported file, the printed PDF and a paste into Word all come from ONE serializer.
+   The markup is semantic (real <h1>/<ul>/<blockquote>/<pre><code>/<table>) and carries only inline
+   styles (wrapBlock), which is exactly what survives a paste into an app that has none of our CSS. */
+export function blocksBodyHtml(blocks) {
   const arr = blocks || [];
   const headings = collectHeadings(arr);
   const parts = [];
@@ -481,9 +514,14 @@ export function blocksToHtml(blocks, { title, icon, cover } = {}) {
     if (html) parts.push(wrapBlock(b, html));
     i += 1;
   }
+  return parts.join('\n');
+}
+
+export function blocksToHtml(blocks, { title, icon, cover } = {}) {
+  const body = blocksBodyHtml(blocks);
   const coverHtml = cover ? `<div class="pgx-cover" style="background-image:url('${esc(cover)}')"></div>` : '';
   const head = `<header class="pgx-head">${icon ? `<div class="pgx-icon">${esc(icon)}</div>` : ''}<div class="pgx-title">${esc(title || 'Untitled')}</div></header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx">${coverHtml}${head}<div class="pgx-body">${parts.join('\n')}</div></article></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title || 'Page')}</title><style>${PRINT_CSS}</style></head><body><article class="pgx">${coverHtml}${head}<div class="pgx-body">${body}</div></article></body></html>`;
 }
 
 // ── downloads / print ─────────────────────────────────────────────────────────────

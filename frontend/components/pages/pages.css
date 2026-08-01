@@ -154,6 +154,34 @@
   .pg-dropghost { transition: none; }
 }
 
+/* ── WHOLE-BLOCK selection (⌘A escalation · a drag across blocks · shift-click) ──
+   An OVERLAY, not a background. Several block types paint fully OPAQUE fills inside
+   .pg-blockbody — a callout, a code block, a spreadsheet, a bookmark card — and the
+   per-block colour tint is written as an INLINE style, so a wash painted in the
+   background layer would be invisible on exactly the blocks that most need it.
+   It lives on .pg-colitem (already position:relative, and full width regardless of
+   the block's depth indent, which is inline padding on .doc__row) as a ::after —
+   a PSEUDO-element, never a child, because the drag hit-test walks `:scope >`
+   selectors over this element's real children.
+   z-index 2 sits above the block content (0) and below the drag layers (3/4/5),
+   the remote-cursor layer (6) and the AI dot field (8). */
+.pg-colitem--sel::after {
+  content: '';
+  position: absolute; inset: -2px; z-index: 2;
+  pointer-events: none;                       /* the block stays clickable underneath */
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--accent) 13%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* While whole blocks are selected the native text range is deliberately left ALIVE (so a
+   browser-menu Copy still has something to fire on) — but it must not READ as a text
+   selection: the block wash is the one that says what ⌘C will copy. Mute the accent
+   ::selection paint and the blinking caret for the duration. */
+.pg-blocks--sel .doc-editable::selection,
+.pg-blocks--sel .doc-editable ::selection { background: transparent; }
+.pg-blocks--sel .doc-editable { caret-color: transparent; }
+
 /* ── per-block gutter controls (the + add-block button and the ⋮ drag/menu
    button that live in the block's left gutter, .doc__handle) ──
    The gutter span already carries .doc__handle (position:absolute; left:-40px),
@@ -803,3 +831,22 @@ html[data-theme="dark"] .pg-code .doc-editable, :root[data-theme="dark"] .pg-cod
   box-shadow: 0 0 0 1px var(--hairline);
 }
 .pg-sheet--full .pg-sheet-body{ flex: 1 1 auto; height: auto; min-height: 0; }
+
+/* ── HTML ARTIFACT (a model-authored document, rendered isolated) ──────────────────────────────
+   Chrome only. Everything inside the frame is governed by HtmlArtifactFrame's sandbox + CSP; these
+   rules deliberately style only the OUTSIDE, so a document can never restyle its own provenance. */
+.hart { border: 1px solid var(--hairline); border-radius: 10px; overflow: hidden; background: var(--bg-elev); }
+.hart-frame { display: block; width: 100%; border: 0; background: #fff; }
+.hart--empty {
+  padding: 14px 16px; font-size: var(--t-sm); color: var(--text-2);
+  border: 1px dashed var(--hairline); border-radius: 10px; background: none;
+}
+.hart--poster { display: flex; align-items: center; justify-content: center; padding: 22px 16px; }
+.hart-poster-in { text-align: center; max-width: 380px; }
+.hart-poster-title { font-weight: 650; margin-bottom: 4px; }
+.hart-poster-sub { font-size: var(--t-sm); color: var(--text-2); line-height: 1.5; margin-bottom: 12px; }
+.hart-run {
+  border: 1px solid var(--hairline); border-radius: 8px; padding: 6px 14px;
+  background: var(--bg); color: var(--text); font-size: var(--t-sm); font-weight: 600; cursor: pointer;
+}
+.hart-run:hover { background: var(--bg-elev); }

@@ -16,10 +16,10 @@ import json
 import re
 import time
 
-from . import config, providers, search, rerank
+from . import config, providers, search, rerank, extract, sources, queryplan, verify
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
-                     CITATION_INSTRUCTION, PAGE_DISTILL_SYSTEM, FACTCHECK_SYSTEM, WEB_SYNTH_SYSTEM,
-                     today_line, route_hint)
+                     CITATION_INSTRUCTION, CONFLICT_INSTRUCTION, PAGE_DISTILL_SYSTEM,
+                     FACTCHECK_SYSTEM, WEB_SYNTH_SYSTEM, today_line, route_hint)
 
 
 def _distill(wspec, objective, title, text):
@@ -144,11 +144,26 @@ def _fmt_search(res):
     return "\n".join(lines)
 
 
+def _date_line(res):
+    """The one line that lets a model reason about staleness at all. Carries the CONFIDENCE and the
+    SOURCE of the date, because an inferred date must not be trusted like a publisher-declared one
+    (htmldate returned 2019-01-01 for a live 2026 docs page in testing). 'undated' is stated explicitly
+    rather than left blank — silence reads as 'recent' to a model, which is exactly the failure where a
+    fluctuating figure (a fuel surcharge, a price) gets quoted with no sense of its age."""
+    d = res.get("date")
+    if not d:
+        return "[PUBLISHED: unknown — this page carries no machine-readable date; do NOT assume it is current]"
+    conf = res.get("date_confidence") or "none"
+    if conf == "high":
+        return f"[PUBLISHED: {d} (publisher-declared, {res.get('date_source')})]"
+    return f"[PUBLISHED: ~{d} (INFERRED, not publisher-declared — treat as approximate)]"
+
+
 def _fmt_read(res):
     if not res.get("ok"):
         return (f"read_page({res.get('url')!r}) failed (error: {res.get('error')}). "
                 f"Use the search snippet, or try a different source.")
-    return f"Read {res['url']} — {res['title']}:\n{res['text']}"
+    return f"Read {res['url']} — {res['title']}:\n{_date_line(res)}\n{res['text']}"
 
 
 # ── execute one tool call, yielding its timeline step(s), returning the model-facing result ────
@@ -517,11 +532,36 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
     queries = _frame_search_queries(dspec, query, context, force_search)   # LLM decides the count (1..N), decontextualized
     if not queries:
         return                                              # greeting / own-data / capability → no search
+    # SEARCH BUDGET + QUERY SHAPING (queryplan). The LLM proposes; this bounds. Two measured reasons:
+    # citation fact-check accuracy falls ~42% as tool calls scale 2→150 while link-validity stays >92%
+    # (the citations keep LOOKING right), and the old caps were PER ROUND — REGULAR_MAX_QUERIES=8 across
+    # WEB_MAX_ROUNDS=2 is a 16-search turn against 5 reads/round. `plan` caps TOTAL searches and sets
+    # reads at or above searches, because the failure being fixed is breadth substituting for depth.
+    plan = queryplan.plan(query, context, force_search)
+    q_kind = sources.claim_kind(query)
+    queries, shape_notes = queryplan.apply(queries, query, plan)
+    if shape_notes:
+        trace.append(("queryplan", f"{plan.label}: " + "; ".join(shape_notes[:3])))
+    yield {"type": "step", "step": {"kind": "plan", "title": f"Research plan · {plan.label}",
+                                    "detail": f"{plan.why} — up to {plan.max_queries} searches, "
+                                              f"~{plan.target_reads} pages read in full",
+                                    "budget": plan.as_dict(), "claim_kind": q_kind}}
     all_results, by_url, read_urls = [], {}, set()
+    read_pages = []                                         # successfully-read pages → verify.assess
     budget = _OutboundBudget()                              # per-turn outbound-read cap (F113): bound how many
     #                                                         distinct URLs / per-host fetches this turn can drive
-    rounds = max(1, config.WEB_MAX_ROUNDS)
+    rounds = max(1, min(plan.max_rounds, config.WEB_MAX_ROUNDS))
+    searches_used = 0
     for rnd in range(rounds):
+        # TOTAL-search ceiling, enforced ACROSS rounds. A per-round cap silently multiplies by the
+        # round count, which is how "8 queries" became sixteen searches.
+        room = max(0, plan.max_queries - searches_used)
+        if room <= 0:
+            trace.append(("budget", f"search-cap {plan.max_queries} reached"))
+            break
+        if len(queries) > room:
+            queries = queries[:room]
+        searches_used += len(queries)
         # SEARCH this round's MULTI-LANE queries IN PARALLEL — the lanes are independent, so wall-clock =
         # the SLOWEST single search, not the SUM. Emit every query step up front (Claude-style "searching N
         # things at once"), run them concurrently, then stream each lane's sources as it lands. RRF fusion
@@ -556,13 +596,27 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
         # most keyword-/agreement-ranked. Fail-open (degrades to RRF order). The precision lever Perplexity uses.
         unread = [r for r in all_results if r.get("url") and r["url"] not in read_urls]
         unread = rerank.rerank(query, unread, top_k=config.RERANK_POOL)
+        # AUTHORITY-AWARE ORDERING. The cross-encoder ranks TOPICAL RELEVANCE, and a content farm's
+        # entire business is matching the query text — MEASURED on the real pool for "cheapest
+        # shipping carrier …" the reranker's top-10 was 8 content farms and 0 primary sources. So
+        # blend in an authority prior and enforce a hard first-party floor. Measured over 5 live
+        # queries: authoritative sources in the top-5 went 4 -> 13 and first-party 4 -> 11, with
+        # farms unchanged (this re-orders what exists; it cannot create a source retrieval missed).
+        if config.AUTHORITY_ENABLED:
+            unread = sources.blend_rank(unread, query, kind=q_kind)
         candidates, enough, more = _select_reads(dspec, query, unread)
         candidates = [c for c in candidates if c.get("url") and c["url"] not in read_urls]
+        # RE-ORDER the LLM's picks by authority. The selector filters for on-topic-ness (which it is
+        # good at) but returns them in ITS order, and the read budget is spent top-down — so without
+        # this the guarantee above is discarded at the last step. Composition is deliberate: the model
+        # decides what is RELEVANT, this decides what gets READ FIRST.
+        if config.AUTHORITY_ENABLED and candidates:
+            candidates = sources.blend_rank(candidates, query, kind=q_kind)
         # READ DOWN the candidate list until we hit REGULAR_READ_N *successful* reads — a blocked page
         # (LinkedIn 999, login wall) does NOT count and does NOT stop us; we just read the next
         # candidate. Read in CONCURRENT batches (optimize wall-clock). This is the root fix for shallow
         # results: the best pages often block scrapers, so we must read PAST them, not give up.
-        target = max(1, config.REGULAR_READ_N)
+        target = max(1, plan.target_reads)
         batch = max(1, config.READ_CONCURRENCY)
         got, ci = 0, 0
         while ci < len(candidates) and got < target and not budget.exhausted():
@@ -591,12 +645,26 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
             # so "raw" = clean readable text (not HTML soup); a per-page cap keeps the combined dossier sane.
             for src, pg in pages:
                 if pg.get("ok"):
-                    got += 1
-                    trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
-                    body = (pg.get("text") or "").strip()[:config.RAW_PAGE_MAX_CHARS]
+                    body = (pg.get("text") or "").strip()
+                    # A CONTENT-FREE READ IS NOT A SUCCESSFUL READ. `got` is the counter that decides
+                    # when we stop reading, and incrementing it before checking the body meant a page
+                    # that returned ok=True with zero extractable text (measured 6.7% of reads — e.g.
+                    # tiktok.com returning 0 chars) consumed one of the REGULAR_READ_N evidence slots
+                    # and pushed a real source out. Count it only if it actually carried something.
                     if body:
-                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n{body}")
+                        got += 1
+                        trace.append(("read", f"{src.get('domain', '')}({pg.get('via', '')})"))
+                        body = extract.clip_head_tail(body, config.RAW_PAGE_MAX_CHARS)
+                        # Keep the FULL text for verification (conflict detection needs the whole
+                        # page, and a disclaimer usually sits below the point a summary would stop).
+                        read_pages.append({"url": pg["url"], "title": pg.get("title", ""),
+                                           "text": body, "date": pg.get("date"),
+                                           "authority": src.get("authority"),
+                                           "authority_tier": src.get("authority_tier")})
+                        dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}):\n"
+                                       f"{_date_line(pg)}\n{body}")
                     else:                               # read OK but no extractable body → keep the snippet
+                        trace.append(("read-empty", src.get("domain", "")))
                         dossier.append(f"PAGE {pg['url']} ({pg.get('title', '')}): (no extractable page text) "
                                        f"search snippet: {src.get('snippet', '')}")
                 else:
@@ -613,6 +681,32 @@ def _gather(wspec, msgs, trace, dossier, force_search=False):
             break
         trace.append(("round", f"{rnd + 2}:{len(more)}q"))
         queries = more
+
+    # ── VERIFY the gathered evidence before the model ever sees it ────────────────────────────
+    # Two things the lane could not previously do, both straight from the post-mortem: notice that a
+    # page describes its own figures as modelled/estimated ("I read that sentence and did exactly the
+    # opposite"), and notice that two sources disagree ("I never use tool outputs to challenge other
+    # tool outputs"). Published measurement puts the cost of the second at 82.9-97.6% correct on a
+    # single passage vs 2.1-10% on two contradictory ones with a naive prompt — and most of that loss
+    # is recovered simply by TELLING the model the conflict is there. So the findings are written into
+    # the dossier as prose, not just attached to a dict the model never reads.
+    if config.VERIFY_ENABLED and read_pages:
+        read_pages, conflict_list, notes = verify.assess(read_pages)
+        if conflict_list:
+            trace.append(("conflict", f"{len(conflict_list)} numeric disagreement(s)"))
+            yield {"type": "step", "step": {
+                "kind": "web_conflict", "title": f"Sources disagree · {len(conflict_list)}",
+                "detail": "; ".join(f"{c['a']['span']} vs {c['b']['span']} on {c['about']}"
+                                    for c in conflict_list[:3]),
+                "conflicts": [{"about": c["about"], "a": {"value": c["a"]["span"], "url": c["a"]["url"],
+                                                          "tier": c["a"].get("tier")},
+                               "b": {"value": c["b"]["span"], "url": c["b"]["url"],
+                                     "tier": c["b"].get("tier")}} for c in conflict_list]}}
+        hedged = [p for p in read_pages if not p.get("figures_authoritative", True)]
+        if hedged:
+            trace.append(("provenance", f"{len(hedged)} page(s) publish modelled/estimated figures"))
+        if notes:
+            dossier.append(notes)                            # kept by _synth_messages, placed FIRST
 
 
 # CLOSED-SET, URL-KEYED CITATIONS — the citation set is ONLY the pages we actually READ (the dossier's
@@ -671,14 +765,25 @@ def _synth_messages(msgs, dossier, reads=None):
     # number each citable read [n] so the inline [n] anchors to the exact content block. Failed-read entries
     # ('PAGE … COULD NOT BE READ … snippet:') survive as (uncitable) context. _factcheck keeps the FULL dossier.
     _url_n = {r["url"]: i + 1 for i, r in enumerate(reads)}
-    _pages = []
+    _pages, _quality = [], []
     for _d in dossier:
-        if not (isinstance(_d, str) and _d.startswith("PAGE ")):
+        if not isinstance(_d, str):
+            continue
+        # The EVIDENCE QUALITY block (verify.evidence_notes) is not a page and must never be given a
+        # citation number — but it also must not be filtered out with the raw search listings. It is
+        # hoisted to the FRONT so the model reads "these two sources disagree" BEFORE the eight pages
+        # it would otherwise skim, which is the whole point of detecting the conflict.
+        if _d.lstrip().startswith("[EVIDENCE QUALITY"):
+            _quality.append(_d)
+            continue
+        if not _d.startswith("PAGE "):
             continue
         _m = _PAGE_RX.match(_d)
         _n = _url_n.get(_m.group(1).strip()) if _m else None
         _pages.append(f"[{_n}] {_d}" if _n else _d)
-    data = ("\n\n---\n\n".join(_pages or dossier))[:config.DOSSIER_MAX_CHARS]
+    data = ("\n\n---\n\n".join(_pages or [d for d in dossier if isinstance(d, str)]))[:config.DOSSIER_MAX_CHARS]
+    if _quality:
+        data = "\n".join(_quality) + "\n\n---\n\n" + data
     cite = ""
     if reads:
         # the model keeps its normal INLINE [n] citations in the body; only the appended end-of-answer
@@ -686,6 +791,12 @@ def _synth_messages(msgs, dossier, reads=None):
         srcblock = "\n".join(f"[{i + 1}] {(r['title'] or r['url'])} — {r['url']}" for i, r in enumerate(reads))
         cite = ("\n\n" + CITATION_INSTRUCTION
                 + "\n\nNUMBERED SOURCES (the ONLY pages you may cite, as [n]):\n" + srcblock)
+    # The conflict contract ships ONLY when the deterministic checker actually found something.
+    # WikiContradict measured that a standing "look for contradictions" instruction makes models
+    # report contradictions in conflict-FREE contexts, so the instruction is bound to a specific,
+    # already-detected finding rather than left running on every turn.
+    if _quality:
+        cite += CONFLICT_INSTRUCTION
     out = [dict(m) for m in (msgs or [])]
     # REPLACE the system prompt for the web-synth turn (do NOT just append an override). The app's
     # CHAT_SYSTEM_PROMPT tells the model to answer 'general/public knowledge' from its OWN training — and a

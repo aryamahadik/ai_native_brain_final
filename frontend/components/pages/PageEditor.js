@@ -12,7 +12,7 @@ import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, mem
 import { createPortal } from 'react-dom';
 import Floating from './Floating';
 import AiDotField from './AiDotField';
-import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives, pageAssetUrl, unfurlUrl } from '@/lib/pagesApi';
+import { getPage, saveBlocks, updatePageMeta, uploadPageDoc, uploadPageCover, pageAi, listComments, tagPageToInitiatives, pageAssetUrl, unfurlUrl, getSheet, createSheet, cloneHtmlArtifact } from '@/lib/pagesApi';
 import { listInitiatives, onInitiativesChanged } from '@/lib/initiativesApi';
 import { toast, toastLoading } from '@/lib/notify';
 import PageDatabase from './PageDatabase';
@@ -20,12 +20,18 @@ import EmbedBlock from './EmbedBlock';
 import InitiativeView from './InitiativeView';
 import StorageFileBlock from './StorageFileBlock';
 import SheetBlock from './SheetBlock';
+import HtmlBlock from './HtmlBlock';
 import EquationBlock from './EquationBlock';
 import TocBlock from './TocBlock';
 import PageComments from './PageComments';
 import PageHistory from './PageHistory';
 import ReadonlyBlocks from './ReadonlyBlocks';
 import { exportPageMarkdown, exportPageHtml, exportPagePdf } from '@/lib/pageExport';
+import { writeClipboardRich } from '@/lib/clipboard';
+import {
+  blocksToClipboardParts, readBlocksFromClipboard, markdownToBlocks,
+  prepareBlocksForInsert, sheetSourceIds, artifactSourceIds, normalizeBlockPayload,
+} from './blockClipboard';
 import EmojiPicker from './EmojiPicker';
 import MentionMenu, { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
@@ -113,6 +119,7 @@ function aiBlockText(block) {
   // The workbook lives outside the block (pages/sheets.py), so only its label is reachable here —
   // the AI context gets the sheet's NAME, never fabricated cell values.
   if (block.type === 'spreadsheet') return block.title ? `Spreadsheet: ${block.title}` : 'Spreadsheet';
+  if (block.type === 'html_artifact') return block.title ? `Web page: ${block.title}` : 'Web page';
   return '';
 }
 function pageAiText(blocks, limit = 24000) {
@@ -383,7 +390,11 @@ function summaryEnd(arr) {
   while (i < arr.length && (arr[i].ai === 'page_summary' || (i === 0 && arr[i].type === 'callout' && arr[i].icon === '📝'))) i += 1;
   return i;
 }
-const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage', 'spreadsheet'];
+const NON_TEXT_TYPES = ['divider', 'table', 'database', 'embed', 'initiative_view', 'storage_file', 'image', 'bookmark', 'equation', 'table_of_contents', 'subpage', 'spreadsheet', 'html_artifact'];
+// Mirrors pages/store.py `_MAX_BLOCKS`. The server TRUNCATES the tail of the array past this, so a
+// paste that would cross it is refused here instead — silently losing the bottom of someone's page
+// to make room for a paste is the worse failure.
+const MAX_PAGE_BLOCKS = 5000;
 const isNonText = (t) => NON_TEXT_TYPES.includes(t) || (typeof t === 'string' && t.startsWith('embed:'));
 const PLACEHOLDER = {
   paragraph: "Type '/' for commands…", heading_1: 'Heading 1', heading_2: 'Heading 2', heading_3: 'Heading 3',
@@ -741,7 +752,7 @@ function DotGrid({ size = 11 }) {
 // "AI is working" = <AiDotField> (a wave of tiny dots spread over the box being changed). The old
 // labelled pill that lived here is gone — see AiDotField.js.
 
-function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate, pid }) {
+function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onSlash, onIndent, onMd, onSelToolbar, onMention, members, onAction, onCopy, onToggleCollapse, registerEl, dragging, onMoveStart, dragMovedRef, headings, onJump, onAi, onAiGen, aiBusy, locked, onOpenPage, onNavigate, pid }) {
   const [menu, setMenu] = useState(null);   // null | 'main' | 'turn' | 'color' | 'ai'
   const [menuRect, setMenuRect] = useState(null);   // fixed-position anchor for the block menu (escapes column/gutter clipping)
   const text = <EditableText block={block} n={n} ph={ph} locked={locked} members={members} onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow} onSlash={onSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={onMention} registerEl={registerEl} />;
@@ -752,6 +763,7 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
   else if (block.type === 'initiative_view') body = <InitiativeView block={block} onChange={locked ? undefined : onChange} locked={locked} />;
   else if (block.type === 'storage_file') body = <StorageFileBlock block={block} onChange={locked ? undefined : onChange} onNavigate={onNavigate} locked={locked} />;
   else if (block.type === 'spreadsheet') body = <SheetBlock block={block} pid={pid} onChange={onChange} locked={locked} />;
+  else if (block.type === 'html_artifact') body = <HtmlBlock block={block} />;
   else if (block.type === 'subpage') body = <SubpageBlock block={block} onOpenPage={onOpenPage} />;
   else if (block.type === 'equation') body = <EquationBlock block={block} onChange={onChange} locked={locked} />;
   else if (block.type === 'table_of_contents') body = <TocBlock headings={headings} onJump={onJump} />;
@@ -795,6 +807,11 @@ function BlockRow({ block, n, ph, drag, onChange, onEnter, onMerge, onArrow, onS
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('turn'); }}><span>⇄</span><span className="menu__item-t">Turn into</span><span className="faint">›</span></div>
         {isColorable(block.type) ? <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu('color'); }}><span>A</span><span className="menu__item-t">Color</span><span className="faint">›</span></div> : null}
         <div className="menu__sep" />
+        {/* Copy the WHOLE block to the system clipboard — the block, not the text inside it. Pasting
+            it back into a page rebuilds the block; pasting it anywhere else gives readable
+            markdown/HTML. Offered for every type, and (unlike everything below it) NOT gated on
+            `locked`: reading a page you may only view is allowed. */}
+        <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); setMenu(null); onCopy && onCopy(block.id); }}><span>⧉</span><span className="menu__item-t">Copy block</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘C</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'duplicate'); setMenu(null); }}><span>⧉</span><span className="menu__item-t">Duplicate</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'up'); setMenu(null); }}><span>↑</span><span className="menu__item-t">Move up</span></div>
         <div className="menu__item" role="button" onMouseDown={(e) => { e.preventDefault(); onAction(block.id, 'down'); setMenu(null); }}><span>↓</span><span className="menu__item-t">Move down</span></div>
@@ -855,6 +872,25 @@ const nextIcon = (cur) => ICONS[(ICONS.indexOf(cur) + 1) % ICONS.length];
 function inEmbeddedSheet(e) {
   const hit = (el) => !!(el && el.closest && (el.closest('.pg-sheet') || el.closest('[class*="univer"]')));
   return hit(e && e.target) || hit(typeof document !== 'undefined' ? document.activeElement : null);
+}
+
+/* Is this element some OTHER editing surface than a block's own text island?
+   A page holds many of them and every one must keep its native ⌘A / ⌘C / ⌘V: the page title, the
+   cover-URL box, simple-table headers, database cells and their title, the equation textarea, the
+   sheet title, the comment composer, the slash/mention search boxes, the "Generate with AI" prompt.
+   Univer additionally PORTALS its cell editor to <body>, where it is identified by id, not class —
+   `inEmbeddedSheet`'s `.pg-sheet` / `[class*="univer"]` selectors do not see it there, so the two
+   id/attribute selectors below are the ones that actually protect a spreadsheet cell. */
+function inForeignEditor(el) {
+  if (!el || !el.closest) return false;
+  if (el.closest('input,textarea,select')) return true;
+  if (el.closest('[data-u-comp],[id^="__editor_"]')) return true;         // Univer, portaled to <body>
+  if (el.closest('.menu,.pg-seltb,.pg-aigen,.pc-root,.pgh-panel')) return true;   // popovers + side panels
+  // Any OTHER contentEditable — chiefly MentionCell (database / simple-table cells), which shares
+  // `role="textbox"` and `isContentEditable` with a block island and is only told apart by the class
+  // `.doc-editable`, which EditableText emits at exactly one site.
+  const ce = el.closest('[contenteditable="true"],[contenteditable=""]');
+  return !!(ce && !ce.classList.contains('doc-editable'));
 }
 
 
@@ -1008,6 +1044,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const [coverEdit, setCoverEdit] = useState(false);
   const [saved, setSaved] = useState('saved');
   const [tb, setTb] = useState(null);   // selection toolbar
+  // ── WHOLE-BLOCK selection ──────────────────────────────────────────────────────────────────────
+  // The ids currently selected AS BLOCKS (⌘A escalation · a drag across blocks · shift-click), as
+  // opposed to a text range inside one block. This is what ⌘C/⌘X/⌘V and Delete act on, and what the
+  // accent wash paints. Focus deliberately STAYS in the block island the user came from, so the
+  // browser still fires copy/cut/paste there and no hidden focus-catcher is needed.
+  const [selIds, setSelIds] = useState([]);
   const [dragId, setDragId] = useState(null);
   const [visibility, setVisibility] = useState('public');
   const [canManage, setCanManage] = useState(true);   // only the page's creator may change sharing / lock
@@ -1108,6 +1150,17 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   const hlBlockRef = useRef(null);   // the block currently washed yellow for the selected comment (fallback path)
   const hist = useRef({ past: [], future: [], lastT: 0 });   // block-array undo/redo history (Ctrl/Cmd+Z)
   const blocksStateRef = useRef([]);   // latest committed blocks (read synchronously by undo/redo)
+  // Synchronous mirrors for the document-level clipboard/keyboard handlers. They are assigned during
+  // render (the same pattern `applyRemoteRef` uses below) so the listeners can stay bound once and
+  // still read the current value — re-registering them on every keystroke would be the alternative.
+  const selRef = useRef([]);            // the live block selection
+  const visibleIdsRef = useRef([]);     // rendered block order, minus anything a collapsed toggle hides
+  const selAnchorRef = useRef(null);    // the fixed end of a shift-extended block range
+  const clipBusyRef = useRef(false);    // one clipboard write at a time (⌘C autorepeat)
+  // `onAction` (Duplicate) is defined above insertBlocks, so it reaches it through this ref rather
+  // than forcing either callback to be redeclared when the other's dependencies change.
+  const insertBlocksRef = useRef(null);
+  selRef.current = selIds;
   const [importing, setImporting] = useState(false);
   const overId = useRef(null);
   const importRef = useRef(null);
@@ -1651,11 +1704,19 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
       if (!isNonText(arg)) setTimeout(() => { const el = blockEls.current.get(id); if (el) setCaret(el, (el.textContent || '').length); }, 0);
       return;
     }
+    // Duplicate goes through the same path as a paste, which is what makes the copy INDEPENDENT of
+    // its original: a deep copy (not `{...block}`, which would leave a duplicated table sharing the
+    // source's `rows`/`props` arrays), its own workbook for a spreadsheet (a shared `sheet_id` leaves
+    // both blocks permanently conflicted), and no inherited page-AI provenance marker.
+    if (action === 'duplicate') {
+      const srcBlock = blocksStateRef.current.find((b) => b.id === id);
+      if (srcBlock && insertBlocksRef.current) insertBlocksRef.current([srcBlock], { atId: id });
+      return;
+    }
     const nid = uid();          // minted OUTSIDE the updater — see the StrictMode note on onEnter
     commit((prev) => {
       const i = prev.findIndex((b) => b.id === id); if (i < 0) return prev; const arr = [...prev];
       if (action === 'delete') { if (arr.length <= 1) return [{ id: uid(), type: 'paragraph', text: '' }]; const fid = (arr[i - 1] || arr[i + 1] || {}).id; if (fid) focusAfter.current = { id: fid, caret: null }; return arr.filter((b) => b.id !== id); }
-      if (action === 'duplicate') { const copy = { ...arr[i], id: nid }; arr.splice(i + 1, 0, copy); focusAfter.current = { id: copy.id, caret: null }; return arr; }
       if (action === 'add') { const nb = { id: nid, type: 'paragraph', text: '', depth: arr[i].depth }; arr.splice(i + 1, 0, nb); focusAfter.current = { id: nb.id, caret: 0 }; pickAfter.current = nb.id; return arr; }
       if (action === 'up' && i > 0) { [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]]; return arr; }
       if (action === 'down' && i < arr.length - 1) { [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]]; return arr; }
@@ -1684,6 +1745,521 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   }, [onAction, commit, locked]);
 
   const addAtEnd = useCallback(() => { if (locked) return; const nb = { id: uid(), type: 'paragraph', text: '' }; focusAfter.current = { id: nb.id, caret: 0 }; commit((prev) => [...prev, nb]); }, [commit, locked]);
+
+  /* ═══ WHOLE-BLOCK SELECTION + CLIPBOARD ═════════════════════════════════════════════════════════
+     ⌘A escalates (the block's text → the block → every block); ⌘C/⌘X/⌘V then act on BLOCKS, so a copy
+     carries the block itself — its type, checkbox state, colour, table rows, code language — and not
+     just the characters inside it. The same operations are on the block's ⋯ menu and the page's ⋯ menu
+     for anyone who does not reach for a shortcut.
+
+     Scope: every handler below resolves WHERE the keystroke happened and returns untouched unless it
+     landed inside this page's block container. That is load-bearing — the Pages RAIL binds its own
+     ⌘A/⌘C/⌘V/Delete/Escape for multi-selecting pages (PagesPage.js), an embedded spreadsheet owns all
+     of them inside the grid, and every other field on the page (title, table cells, database cells,
+     the equation box, the comment composer) must keep its native behaviour. */
+
+  const blockIdOfEl = useCallback((el) => {
+    const host = el && el.closest ? el.closest('[data-bid]') : null;
+    return host ? host.getAttribute('data-bid') : null;
+  }, []);
+  const focusedIsland = useCallback(() => {
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    return ae && ae.classList && ae.classList.contains('doc-editable') ? ae : null;
+  }, []);
+  const clearBlockSel = useCallback(() => { selAnchorRef.current = null; setSelIds((p) => (p.length ? [] : p)); }, []);
+  /* A selection ACTS on what a collapsed toggle is hiding, even though the selection was built from
+     the VISIBLE order. Selecting a folded toggle plainly means its contents too: without this,
+     ⌘A + Delete removed the toggle and left its children behind as orphans at a depth whose parent
+     no longer exists, and ⌘A + ⌘C copied strictly less than "Copy page" did on the same document.
+     Returns ids in DOCUMENT order with no duplicates (a child can sit under two nested toggles). */
+  const expandHidden = useCallback((ids) => {
+    const want = new Set(ids || []);
+    if (!want.size) return [];
+    const arr = blocksStateRef.current;
+    const add = new Set();
+    for (let i = 0; i < arr.length; i += 1) {
+      const b = arr[i];
+      if (!want.has(b.id) || b.type !== 'toggle' || !b.collapsed) continue;
+      const d = b.depth || 0;
+      for (let j = i + 1; j < arr.length && (arr[j].depth || 0) > d; j += 1) add.add(arr[j].id);
+    }
+    if (!add.size) return arr.filter((b) => want.has(b.id)).map((b) => b.id);
+    return arr.filter((b) => want.has(b.id) || add.has(b.id)).map((b) => b.id);
+  }, []);
+
+  // ids → the actual blocks, in DOCUMENT order (a selection can be built in any order)
+  const orderedSelection = useCallback((ids) => {
+    const want = new Set(expandHidden(ids));
+    return want.size ? blocksStateRef.current.filter((b) => want.has(b.id)) : [];
+  }, [expandHidden]);
+
+  /* Which blocks does the live DOM selection touch? Each block is its own contentEditable host, so a
+     drag across several of them produces a native range that cannot be edited coherently — Notion
+     treats that gesture as a BLOCK selection and so do we. Tested against `.pg-colitem`, which exists
+     for every block type (a divider or an image has no text island to intersect). */
+  const blocksInDomSelection = useCallback(() => {
+    const root = blocksRef.current;
+    if (!root || typeof window === 'undefined') return [];
+    const s = window.getSelection();
+    if (!s || s.rangeCount === 0 || s.isCollapsed) return [];
+    const range = s.getRangeAt(0);
+    const hit = new Set();
+    for (const el of root.querySelectorAll('.pg-colitem[data-bid]')) {
+      let on = false;
+      try { on = range.intersectsNode(el); } catch { on = false; }
+      if (on) hit.add(el.getAttribute('data-bid'));
+    }
+    return visibleIdsRef.current.filter((id) => hit.has(id));
+  }, []);
+
+  // ── copy / cut ──
+  const copyBlocks = useCallback(async (ids, { cut = false } = {}) => {
+    if (clipBusyRef.current) return false;
+    const picked = orderedSelection(ids);
+    if (!picked.length) return false;
+    // Build BOTH flavors synchronously: navigator.clipboard.write() needs the transient user
+    // activation of the keystroke/click we are inside, and an await before it would spend it.
+    // `copiedIds` is what the clipboard ACTUALLY took, which is not always what was asked for.
+    const { html, text, count, ids: copiedIds } = blocksToClipboardParts(picked);
+    clipBusyRef.current = true;
+    let ok = false;
+    try { ok = await writeClipboardRich(html, text); } finally { clipBusyRef.current = false; }
+    if (!ok) { toast('Could not reach the clipboard', { type: 'error' }); return false; }
+    const noun = `${count} block${count === 1 ? '' : 's'}`;
+    // A CUT DELETES ONLY WHAT IT CARRIED. Cutting `ids` (the request) rather than `copiedIds` (the
+    // result) is how a selection past the clipboard cap destroyed the blocks it had not copied.
+    if (cut && !locked) { deleteBlocksRef.current(copiedIds); toast(`Cut ${noun}`, { type: 'success' }); }
+    else toast(`Copied ${noun}`, { type: 'success' });
+    // Say so when the two differ, rather than reporting a whole-page copy that was partial.
+    if (count < picked.length) toast(`Only the first ${count} blocks fit on the clipboard`, { type: 'error' });
+    return true;
+  }, [orderedSelection, locked]);
+  const copyOneBlock = useCallback((id) => { copyBlocks([id]); }, [copyBlocks]);
+  const copyWholePage = useCallback(() => { copyBlocks(blocksStateRef.current.map((b) => b.id)); }, [copyBlocks]);
+
+  // ── delete a set of blocks ──
+  const deleteBlocks = useCallback((ids) => {
+    if (locked) return;
+    // deleting a folded toggle takes its hidden children with it — see expandHidden
+    const want = new Set(expandHidden(ids)); if (!want.size) return;
+    hist.current.lastT = 0;   // a block delete is its own undo step, never folded into typing
+    const nid = uid();
+    commit((prev) => {
+      const keep = prev.filter((b) => !want.has(b.id));
+      if (!keep.length) { focusAfter.current = { id: nid, caret: 0 }; return [{ id: nid, type: 'paragraph', text: '' }]; }
+      const at = prev.findIndex((b) => want.has(b.id));
+      // put the caret on the block just above the deleted run, else the one just below
+      const before = at > 0 ? prev.slice(0, at).reverse().find((b) => !want.has(b.id)) : null;
+      const after = prev.slice(at).find((b) => !want.has(b.id));
+      const focus = (before || after || {}).id;
+      if (focus) focusAfter.current = { id: focus, caret: null };
+      // removing blocks can leave a row with one column left — normalizeSpans returns it to full width
+      return normalizeSpans(keep);
+    });
+    clearBlockSel();
+  }, [commit, locked, normalizeSpans, clearBlockSel]);
+  // copyBlocks is defined above deleteBlocks (cut needs it) — bridge them through a ref rather than
+  // reordering, so neither callback has to be redefined when the other's deps change.
+  const deleteBlocksRef = useRef(deleteBlocks);
+  deleteBlocksRef.current = deleteBlocks;
+
+  /* A spreadsheet block holds a REFERENCE to a `page_sheets` row, not the workbook. Copying that
+     reference verbatim would leave two blocks editing one document: both mount at the same rev, the
+     second autosave comes back {conflict:true} and that block parks forever on "Changed elsewhere".
+     So a copy gets its own workbook, seeded from the source's snapshot — the same thing duplicating a
+     whole page does server-side. A failure returns '' (a fresh empty grid), never the source id. */
+  const cloneSheetRef = useCallback(async (sheetId) => {
+    try {
+      const src = await getSheet(sheetId);
+      if (!src) return '';
+      const made = await createSheet(pid, { title: src.title || '', workbook: src.workbook || {} });
+      return (made && made.id) || '';
+    } catch { return ''; }
+  }, [pid]);
+
+  /* Splice a run of blocks into the document. `replaceIds` swaps out a block selection; `atId` lands
+     after that block (or in its place when it is an empty text placeholder and `overEmpty` is set —
+     the paste-into-a-blank-line case). Everything that must not be inherited is stripped by
+     prepareBlocksForInsert; this function owns the two things that depend on the DESTINATION: the
+     spreadsheet workbook clone, and the column identity. */
+  const insertBlocks = useCallback(async (payload, { replaceIds = null, atId = null, overEmpty = false } = {}) => {
+    if (locked) return false;
+    // DEEP-copy first. The payload may be live blocks from this very document (Duplicate) or a
+    // clipboard entry about to be pasted several times — either way the copy must not share the
+    // source's `rows` / `props` / `header` / `meta` arrays with it.
+    const src = normalizeBlockPayload(payload);
+    if (!src.length) return false;
+    const cur = blocksStateRef.current;
+    const anchor = (replaceIds && replaceIds.length ? cur.find((b) => replaceIds.includes(b.id)) : null)
+      || (atId ? cur.find((b) => b.id === atId) : null);
+    if (cur.length + src.length > MAX_PAGE_BLOCKS) {
+      toast('This page is at its block limit — nothing was pasted', { type: 'error' });
+      return false;
+    }
+    const prepared = prepareBlocksForInsert(src, { uid, baseDepth: anchor ? (anchor.depth || 0) : 0 });
+    /* Re-point every OWNED document BEFORE the array is committed, so no block is ever briefly
+       pointed at the source's row (SheetBlock would mint a stray workbook for a blank one, and a
+       committed-then-fixed artifact reference would be visible to a collaborator in between).
+       Both kinds are page-scoped and cascade-deleted with their page, so a copy must own its own —
+       the same remap `pages/store.py::duplicate_page` does. A failure leaves the reference EMPTY
+       (a blank block), never pointed at the source: a broken copy is better than one that edits,
+       or is destroyed by, someone else's page. */
+    const sheetSrc = sheetSourceIds(src);
+    const artSrc = artifactSourceIds(src);
+    for (let i = 0; i < prepared.length; i += 1) {
+      if (prepared[i].type === 'spreadsheet' && sheetSrc[i]) {
+        prepared[i].sheet_id = await cloneSheetRef(sheetSrc[i]);   // eslint-disable-line no-await-in-loop
+      } else if (prepared[i].type === 'html_artifact' && artSrc[i]) {
+        prepared[i].artifact_id = await cloneHtmlArtifact(artSrc[i], pid);   // eslint-disable-line no-await-in-loop
+      }
+    }
+    const lastText = [...prepared].reverse().find((b) => !isNonText(b.type));
+    hist.current.lastT = 0;
+    const replace = replaceIds && replaceIds.length ? new Set(replaceIds) : null;
+    commit((prev) => {
+      let rest; let at;
+      if (replace) {
+        const first = prev.findIndex((b) => replace.has(b.id));
+        rest = prev.filter((b) => !replace.has(b.id));
+        // nothing before `first` is selected, so it indexes `rest` unchanged
+        at = first < 0 ? rest.length : first;
+      } else if (atId) {
+        const ti = prev.findIndex((b) => b.id === atId);
+        if (ti < 0) { rest = prev.slice(); at = prev.length; } else {
+          const blank = overEmpty && !isNonText(prev[ti].type) && !String(prev[ti].text || '').trim();
+          rest = prev.slice();
+          if (blank) { rest.splice(ti, 1); at = ti; } else at = ti + 1;
+        }
+      } else { rest = prev.slice(); at = prev.length; }
+      let run = prepared;
+      // Landing a ROWLESS block inside a multi-column row would split that row into two groups with
+      // the SAME React key (rows are grouped by scanning for adjacent, equal `row` ids). Adopt the
+      // anchor's row + column instead — the rule applyDrop already uses when a drag lands in a column.
+      if (anchor && anchor.row) {
+        const cid = anchor.col || anchor.id;
+        rest = rest.map((b) => (b.id === anchor.id && !b.col ? { ...b, col: cid } : b));
+        run = prepared.map((b) => ({ ...b, row: anchor.row, col: cid }));
+      }
+      return normalizeSpans([...rest.slice(0, at), ...run, ...rest.slice(at)]);
+    });
+    if (lastText) focusAfter.current = { id: lastText.id, caret: null };
+    clearBlockSel();
+    return true;
+    // `pid` is listed explicitly: the artifact clone reads it directly, and inheriting it only
+    // through cloneSheetRef's identity would be a stale-closure bug waiting for someone to reorder.
+  }, [commit, locked, normalizeSpans, clearBlockSel, cloneSheetRef, pid]);
+  insertBlocksRef.current = insertBlocks;
+
+  // Replace a block selection with plain typed text (typing while blocks are selected acts on the
+  // selection — otherwise the keystroke would silently edit whichever island still holds focus).
+  const replaceSelectionWithText = useCallback((ch) => {
+    if (locked) return;
+    const want = new Set(selRef.current); if (!want.size) return;
+    hist.current.lastT = 0;
+    const nid = uid();
+    commit((prev) => {
+      const at = prev.findIndex((b) => want.has(b.id));
+      if (at < 0) return prev;
+      const nb = { id: nid, type: 'paragraph', text: ch || '' };
+      if (prev[at].depth) nb.depth = prev[at].depth;
+      /* Inherit the replaced block's COLUMN identity — the same rule insertBlocks applies. A rowless
+         block spliced into a multi-column row splits it into two groups carrying the SAME `row` id,
+         which the render loop (which groups by scanning for ADJACENT equal ids) emits as two
+         siblings with an identical React key. normalizeSpans cannot repair that: it counts distinct
+         columns across the whole array, sees the row is still 2 wide, and keeps both. */
+      if (prev[at].row) { nb.row = prev[at].row; nb.col = prev[at].col || prev[at].id; }
+      const before = prev.slice(0, at);                                  // `at` is the FIRST selected index
+      const after = prev.slice(at + 1).filter((b) => !want.has(b.id));
+      focusAfter.current = { id: nid, caret: (ch || '').length };
+      return normalizeSpans([...before, nb, ...after]);
+    });
+    clearBlockSel();
+  }, [commit, locked, normalizeSpans, clearBlockSel]);
+
+  const indentBlocks = useCallback((ids, dir) => {
+    if (locked) return;
+    const want = new Set(ids || []); if (!want.size) return;
+    commit((prev) => prev.map((b) => (want.has(b.id) ? { ...b, depth: Math.max(0, Math.min(6, (b.depth || 0) + dir)) } : b)));
+  }, [commit, locked]);
+
+  // Insert plain characters at the caret inside the focused island (a single-line paste — the block
+  // stays one block). Mirrors what onMark/onMentionPick do: repaint the island, commit the text, and
+  // put the caret after what was inserted.
+  const insertTextAtCaret = useCallback((raw) => {
+    if (locked || !raw) return false;
+    const el = focusedIsland(); if (!el) return false;
+    const id = blockIdOfEl(el); if (!id) return false;
+    const block = blocksStateRef.current.find((b) => b.id === id);
+    const t = el.textContent || '';
+    const r = selRange(el) || { start: t.length, end: t.length };
+    const s = Math.min(r.start, r.end); const e = Math.max(r.start, r.end);
+    const nt = t.slice(0, s) + raw + t.slice(e);
+    renderInto(el, nt, members, (block && block.type) === 'code');
+    onChange(id, { text: nt });
+    setCaret(el, s + raw.length);
+    return true;
+  }, [locked, focusedIsland, blockIdOfEl, onChange, members]);
+
+  // ── selection geometry (shift-extend · arrow-collapse) ──
+  const selectRangeTo = useCallback((toId) => {
+    const all = visibleIdsRef.current;
+    const cur = selRef.current;
+    const anchor = (selAnchorRef.current && all.includes(selAnchorRef.current)) ? selAnchorRef.current : cur[0];
+    const ai = all.indexOf(anchor); const ti = all.indexOf(toId);
+    if (ai < 0 || ti < 0) return;
+    selAnchorRef.current = anchor;
+    setSelIds(all.slice(Math.min(ai, ti), Math.max(ai, ti) + 1));
+  }, []);
+  const extendSelection = useCallback((dir) => {
+    const all = visibleIdsRef.current; const cur = selRef.current;
+    if (!all.length || !cur.length) return;
+    const anchor = (selAnchorRef.current && all.includes(selAnchorRef.current)) ? selAnchorRef.current : cur[0];
+    const ai = all.indexOf(anchor); if (ai < 0) return;
+    const idxs = cur.map((id) => all.indexOf(id)).filter((i) => i >= 0).sort((a, b) => a - b);
+    if (!idxs.length) return;
+    const head = idxs[0] === ai ? idxs[idxs.length - 1] : idxs[0];       // the end that is NOT the anchor
+    selectRangeTo(all[Math.max(0, Math.min(all.length - 1, head + dir))]);
+  }, [selectRangeTo]);
+  const collapseSelection = useCallback((dir) => {
+    const all = visibleIdsRef.current;
+    const idxs = selRef.current.map((id) => all.indexOf(id)).filter((i) => i >= 0).sort((a, b) => a - b);
+    clearBlockSel();
+    if (!idxs.length) return;
+    const at = dir > 0 ? Math.min(all.length - 1, idxs[idxs.length - 1] + 1) : Math.max(0, idxs[0] - 1);
+    const el = blockEls.current.get(all[at]);
+    if (el) { el.focus(); setCaret(el, dir > 0 ? 0 : (el.textContent || '').length); }
+  }, [clearBlockSel]);
+
+  /* Does this event belong to us? Returns the resolved island (or null for a non-text block) when the
+     keystroke landed inside this page's blocks, and `false` when it did not. */
+  const ownsEvent = useCallback((e) => {
+    if (histDiff) return false;                       // viewing a past version — the editable tree is gone
+    const root = blocksRef.current; if (!root) return false;
+    if (inEmbeddedSheet(e)) return false;             // the embedded grid owns its own clipboard
+    const ae = typeof document !== 'undefined' ? document.activeElement : null;
+    let host = (ae && ae !== document.body) ? ae : null;
+    if (!host) {                                      // a click-drag selection leaves focus on <body>
+      const s = window.getSelection();
+      const n = s && s.rangeCount ? s.anchorNode : null;
+      host = n ? (n.nodeType === 1 ? n : n.parentElement) : null;
+    }
+    if (!host || host.nodeType !== 1 || !host.closest) return false;
+    if (!root.contains(host)) return false;           // the rail, the title, a portaled popover → theirs
+    if (inForeignEditor(host)) return false;
+    const bid = host.closest('[data-bid]');
+    return { island: host.closest('.doc-editable'), blockId: bid ? bid.getAttribute('data-bid') : null };
+  }, [histDiff]);
+
+  // ── the keyboard model ──
+  useEffect(() => {
+    const isFullySelected = (el) => {
+      const len = (el.textContent || '').length;
+      const r = selRange(el);
+      if (!r) return len === 0;
+      return r.start === 0 && r.end === len;
+    };
+    const onKey = (e) => {
+      const ctx = ownsEvent(e); if (!ctx) return;
+      const island = ctx.island;
+      const sel = selRef.current;
+      const meta = e.metaKey || e.ctrlKey;
+      /* CLAIM the key: prevent the browser's default AND stop it reaching React's bubble-phase
+         handlers. `stopPropagation` is load-bearing, not tidiness — focus deliberately stays in the
+         block island, so without it the still-focused EditableText.onKeyDown ALSO handled the key
+         and applied it a second time (one Tab press indented TWO levels, each through its own
+         commit). This listener is on document/capture, so stopping here is before React dispatches. */
+      const claim = () => { e.preventDefault(); e.stopPropagation(); };
+
+      // ⌘A — escalate. First press selects the text you are writing (the browser already does that,
+      // so it is deliberately NOT intercepted); pressing it again selects the BLOCK; again, the page.
+      if (meta && !e.altKey && (e.key === 'a' || e.key === 'A')) {
+        const all = visibleIdsRef.current;
+        if (sel.length) {
+          claim();
+          if (sel.length < all.length) { selAnchorRef.current = all[0]; setSelIds(all); }
+          return;
+        }
+        /* No text island — a divider, an image, or the ⋯ gutter button holding focus. That is still
+           a block, and stage 2 means THIS block; jumping straight to the whole page skipped a step
+           the user never asked for. Only a genuinely unresolvable target selects everything. */
+        if (!island) {
+          claim();
+          if (ctx.blockId) { selAnchorRef.current = ctx.blockId; setSelIds([ctx.blockId]); }
+          else { selAnchorRef.current = all[0]; setSelIds(all); }
+          return;
+        }
+        if (!isFullySelected(island)) return;                    // stage 1 — leave it to the browser
+        const id = blockIdOfEl(island); if (!id) return;
+        claim(); selAnchorRef.current = id; setSelIds([id]);
+        return;
+      }
+
+      // ⌘C / ⌘X — on the selected blocks, or (with a collapsed caret and nothing selected) on the
+      // block the caret sits in. A real text selection inside one block still copies as text.
+      if (meta && !e.altKey && (e.key === 'c' || e.key === 'C' || e.key === 'x' || e.key === 'X')) {
+        const cut = e.key === 'x' || e.key === 'X';
+        if (cut && locked) return;
+        if (sel.length) { claim(); copyBlocks(sel, { cut }); return; }
+        if (!island) {                                           // a non-text block still copies itself
+          if (!ctx.blockId) return;
+          claim(); copyBlocks([ctx.blockId], { cut });
+          return;
+        }
+        const r = selRange(island);
+        if (r && r.start !== r.end) return;                      // text is selected → native copy/cut
+        const id = blockIdOfEl(island); if (!id) return;
+        claim(); copyBlocks([id], { cut });
+        return;
+      }
+
+      if (!sel.length) return;                                   // everything below acts on a selection
+
+      if (e.key === 'Escape') { claim(); clearBlockSel(); return; }
+      if (e.key === 'Backspace' || e.key === 'Delete') { claim(); deleteBlocks(sel); return; }
+      if (e.key === 'Tab') { claim(); indentBlocks(sel, e.shiftKey ? -1 : 1); return; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        claim();
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        if (e.shiftKey) extendSelection(dir); else collapseSelection(dir);
+        return;
+      }
+      if (meta || e.altKey) return;                              // ⌘Z / ⌘B / ⌘V … keep their meaning
+      // A printable key or Enter replaces the selection, which is what the user is acting on. Without
+      // this the keystroke would land in whichever island still holds focus, invisibly.
+      if (e.key === 'Enter' || (e.key.length === 1 && !e.repeat)) {
+        claim();
+        replaceSelectionWithText(e.key === 'Enter' ? '' : e.key);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [ownsEvent, blockIdOfEl, copyBlocks, deleteBlocks, indentBlocks, extendSelection, collapseSelection, replaceSelectionWithText, clearBlockSel, locked]);
+
+  // ── the clipboard events ──
+  // ⌘C/⌘X are already answered in keydown (deterministic, and it does not depend on the browser
+  // choosing to fire a copy event for an empty selection). These listeners cover the paths keydown
+  // cannot see: the browser's own Edit ▸ Copy / right-click ▸ Copy, and a drag-selection that spans
+  // several blocks. Paste can ONLY be done here — reading the clipboard any other way needs a
+  // permission prompt, while the paste event hands us the data for free.
+  useEffect(() => {
+    const writeInto = (e, ids) => {
+      const picked = orderedSelection(ids);
+      if (!picked.length) return false;
+      const { html, text } = blocksToClipboardParts(picked);
+      try {
+        e.clipboardData.setData('text/html', html);
+        e.clipboardData.setData('text/plain', text);
+        e.preventDefault();
+        return true;
+      } catch { return false; }
+    };
+    const targetIds = () => {
+      if (selRef.current.length) return selRef.current;
+      const spanned = blocksInDomSelection();
+      return spanned.length > 1 ? spanned : [];     // one block = an ordinary text copy, leave it native
+    };
+    const onCopyEv = (e) => { if (!ownsEvent(e)) return; const ids = targetIds(); if (ids.length) writeInto(e, ids); };
+    const onCutEv = (e) => {
+      if (locked || !ownsEvent(e)) return;
+      const ids = targetIds(); if (!ids.length) return;
+      if (writeInto(e, ids)) deleteBlocks(ids);
+    };
+    const onPasteEv = (e) => {
+      if (locked) return;
+      const ctx = ownsEvent(e); if (!ctx) return;
+      const dt = e.clipboardData; if (!dt) return;
+      const html = dt.getData('text/html') || '';
+      const text = dt.getData('text/plain') || '';
+      const sel = selRef.current;
+      const island = ctx.island;
+      const atId = ctx.blockId;          // the block the caret is in — an island, or a non-text block
+
+      const blocksIn = readBlocksFromClipboard(html, text);
+      if (blocksIn && blocksIn.length) {           // our own payload → rebuild the blocks exactly
+        e.preventDefault();
+        insertBlocks(blocksIn, { replaceIds: sel.length ? sel : null, atId, overEmpty: true });
+        return;
+      }
+      if (!text) return;                           // an image / file paste — nothing to do with blocks
+      e.preventDefault();
+      if (sel.length) { insertBlocks(markdownToBlocks(text), { replaceIds: sel }); return; }
+      if (!island) { insertBlocks(markdownToBlocks(text), { atId }); return; }   // e.g. focus on an image block
+      const block = blocksStateRef.current.find((b) => b.id === atId);
+      // A code block takes the characters verbatim — newlines and all — never re-parsed as markdown.
+      if (block && block.type === 'code') { insertTextAtCaret(text); return; }
+      const parsed = markdownToBlocks(text);
+      // One plain line stays text: it belongs at the caret, inside the sentence being written. (The
+      // RAW text, not the parsed copy, so leading/trailing spacing survives.)
+      if (!parsed.length || (parsed.length === 1 && parsed[0].type === 'paragraph' && !/\n/.test(text))) {
+        insertTextAtCaret(text);
+        return;
+      }
+      insertBlocks(parsed, { atId, overEmpty: true });
+    };
+    document.addEventListener('copy', onCopyEv, true);
+    document.addEventListener('cut', onCutEv, true);
+    document.addEventListener('paste', onPasteEv, true);
+    return () => {
+      document.removeEventListener('copy', onCopyEv, true);
+      document.removeEventListener('cut', onCutEv, true);
+      document.removeEventListener('paste', onPasteEv, true);
+    };
+  }, [ownsEvent, orderedSelection, blocksInDomSelection, blockIdOfEl, deleteBlocks, insertBlocks, insertTextAtCaret, locked]);
+
+  // Pointer: a plain click anywhere in the document drops the block selection; shift-click extends it;
+  // and a drag that ended across several blocks BECOMES one (the native cross-host range is left in
+  // place so a browser-menu Copy still has something to fire on).
+  const onBlocksMouseDown = useCallback((e) => {
+    if (!selRef.current.length) return;
+    if (e.shiftKey) {
+      const id = blockIdOfEl(e.target);
+      if (id) { e.preventDefault(); selectRangeTo(id); return; }
+    }
+    clearBlockSel();
+  }, [blockIdOfEl, selectRangeTo, clearBlockSel]);
+  const onBlocksMouseUp = useCallback(() => {
+    if (selRef.current.length) return;
+    const ids = blocksInDomSelection();
+    if (ids.length > 1) { selAnchorRef.current = ids[0]; setSelIds(ids); }
+  }, [blocksInDomSelection]);
+  /* A block selection must not outlive the user's attention, and the reason is DESTRUCTIVE rather
+     than cosmetic. `ownsEvent` falls back to the live DOM selection whenever focus sits on <body>,
+     and the native range is deliberately left alive underneath a block selection (so a browser-menu
+     Copy still has something to fire on) — so after clicking away from the editor, a printable
+     keystroke still resolved INTO this page and `replaceSelectionWithText` deleted the selected
+     blocks. Clearing on any interaction outside the block container closes that, and also stops the
+     accent wash sitting over blocks that no shortcut still acts on.
+     `onBlocksMouseDown` already owns clicks INSIDE; the popovers are excluded because acting on the
+     selection from the block/page ⋯ menu is not the user leaving it. */
+  useEffect(() => {
+    if (!selIds.length) return undefined;
+    const outside = (t) => {
+      const root = blocksRef.current;
+      if (!root || !t || !t.closest) return false;
+      if (root.contains(t)) return false;
+      return !t.closest('.menu,.pg-seltb,.pg-aigen');
+    };
+    const onDown = (e) => { if (outside(e.target)) clearBlockSel(); };
+    const onFocusIn = (e) => { if (outside(e.target)) clearBlockSel(); };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [selIds.length, clearBlockSel]);
+
+  // A selection that outlived its blocks (undo, a remote edit, a version restore) must not keep
+  // painting rows that are gone.
+  useEffect(() => {
+    setSelIds((prev) => {
+      if (!prev.length) return prev;
+      const live = new Set(blocks.map((b) => b.id));
+      const next = prev.filter((id) => live.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [blocks]);
+  useEffect(() => { if (locked) clearBlockSel(); }, [locked, clearBlockSel]);
 
   // ── selection toolbar (Notion-style: turn-into · marks · link · color · align · comment · AI) ──
   const onSelToolbar = useCallback((id, el) => {
@@ -1988,6 +2564,22 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
 
   const wordCount = blocks.reduce((s, b) => s + (b.text ? stripMarks(b.text).trim().split(/\s+/).filter(Boolean).length : 0), 0);
 
+  /* Which blocks a collapsed toggle is hiding. Computed HERE — above the loading/error early returns
+     — because it is a hook and because the block-selection handlers need the same answer the render
+     uses: "select all blocks" must mean the blocks you can actually see, and an arrow key must not
+     step into a block that is folded away. `visibleIdsRef` is the synchronous copy those
+     document-level listeners read. */
+  const hidden = useMemo(() => {
+    const out = new Set(); let hideUnder = null;
+    for (const b of blocks) {
+      if (hideUnder != null) { if ((b.depth || 0) > hideUnder) { out.add(b.id); continue; } hideUnder = null; }
+      if (b.type === 'toggle' && b.collapsed) hideUnder = (b.depth || 0);
+    }
+    return out;
+  }, [blocks]);
+  visibleIdsRef.current = blocks.filter((b) => !hidden.has(b.id)).map((b) => b.id);
+  const selSet = useMemo(() => new Set(selIds), [selIds]);
+
   const onImportFile = useCallback(async (e) => {
     if (locked) return;
     const f = e.target.files && e.target.files[0]; if (e.target) e.target.value = '';
@@ -2029,12 +2621,8 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
   if (err) return <div className="view__pad" style={{ marginInline: 'auto' }}><div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r)', background: 'var(--danger-weak)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: 'var(--t-sm)' }}>{err}</div></div>;
   if (!page) return <div className="view__pad" style={{ paddingTop: 18, marginInline: 'auto' }}><span className="skel" style={{ height: 40, width: 240, marginBottom: 20 }} />{[...Array(4)].map((_, i) => <span key={i} className="skel" style={{ height: 22, marginBottom: 10 }} />)}</div>;
 
-  // compute toggle-collapsed hidden blocks
-  const hidden = new Set(); let hideUnder = null;
-  for (const b of blocks) {
-    if (hideUnder != null) { if ((b.depth || 0) > hideUnder) { hidden.add(b.id); continue; } else hideUnder = null; }
-    if (b.type === 'toggle' && b.collapsed) hideUnder = (b.depth || 0);
-  }
+  // (`hidden` — the blocks a collapsed toggle folds away — is computed above the early returns,
+  //  because the block-selection handlers need the same visible-order answer this render uses.)
   // headings → table-of-contents entries (level 1-3)
   const headings = blocks
     .filter((b) => ['heading_1', 'heading_2', 'heading_3'].includes(b.type) && (b.text || '').trim())
@@ -2231,7 +2819,10 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                   </div>
                   {/* EXPORT (Notion-style) — client-side, works even on a view-only/locked page (read-only). */}
                   <div className="menu__sep" />
-                  <div className="menu__group">Export</div>
+                  <div className="menu__group">Copy &amp; export</div>
+                  {/* Copy the WHOLE page as blocks. Pasting it into another page rebuilds every block;
+                      pasting it anywhere else gives the same markdown/HTML the exports below produce. */}
+                  <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); copyWholePage(); }}><span>⧉</span><span className="menu__item-t">Copy page</span><span className="faint mono" style={{ fontSize: 'var(--t-2xs)' }}>⌘A ⌘C</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageMarkdown(blocks, { title, icon }); toast('Exported as Markdown', { type: 'success' }); }}><span>📝</span><span className="menu__item-t">Markdown (.md)</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPageHtml(blocks, { title, icon }); toast('Exported as HTML', { type: 'success' }); }}><span>🌐</span><span className="menu__item-t">HTML (.html)</span></div>
                   <div className="menu__item" role="button" onClick={() => { setMoreMenu(null); exportPagePdf(blocks, { title, icon }); }}><span>📄</span><span className="menu__item-t">PDF (print)</span></div>
@@ -2349,7 +2940,12 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
         ) : (
         <>
         <CollabCaretCtx.Provider value={collabCaretValue}>
-        <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}>
+        {/* `pg-blocks--sel` mutes the native text selection + caret while whole blocks are selected:
+            the browser range is deliberately left alive (so a browser-menu Copy still fires on it),
+            but it must not read as "you are editing this text". */}
+        <div style={{ marginTop: 10, position: 'relative' }} ref={blocksRef}
+          className={`pg-blocks${selIds.length ? ' pg-blocks--sel' : ''}`}
+          onMouseDown={onBlocksMouseDown} onMouseUp={onBlocksMouseUp}>
           {collabOn ? <RemoteCursorsLayer cursors={remoteCursors} blockEls={blockEls} containerRef={blocksRef} layoutTick={blocks} /> : null}
           {/* The AI indicator is a BLANK ROW where the new content will land (see aiRowEl above) — it used
               to be one dot field stretched over the WHOLE document even though summarize inserts a
@@ -2375,7 +2971,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                     const ghostW = dz === 'left' || dz === 'right'
                       ? `${(100 * row.cols.length) / nAfter}%` : undefined;
                     return (
-                      <div className={`pg-colitem${dz ? ' pg-colitem--target' : ''}`} data-bid={b.id} key={b.id}>
+                      <div className={`pg-colitem${dz ? ' pg-colitem--target' : ''}${selSet.has(b.id) ? ' pg-colitem--sel' : ''}`} data-bid={b.id} key={b.id}>
                         {/* the AI placeholder sits on the line ABOVE this block — inside the col item so
                             the map keeps ONE keyed root; it carries no data-bid, so drag/drop ignores it */}
                         {aiRowBefore === b.id ? aiRowEl : null}
@@ -2386,7 +2982,7 @@ export default function PageEditor({ pid, onMeta, crumbs, onOpenCrumb, onAddSubp
                           onMoveStart={(e) => startColMove(e, b)} dragMovedRef={dragMovedRef}
                           onChange={onChange} onEnter={onEnter} onMerge={onMerge} onArrow={onArrow}
                           onSlash={setSlash} onIndent={onIndent} onMd={onMd} onSelToolbar={onSelToolbar} onMention={setMention} members={members}
-                          onAction={onAction} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
+                          onAction={onAction} onCopy={copyOneBlock} onToggleCollapse={onToggleCollapse} registerEl={registerEl}
                           headings={headings} onJump={onJump} onAi={onAi} onAiGen={openAiGen} aiBusy={aiBusy && aiBusy.id === b.id ? (aiBusy.action || 'improve') : null} locked={locked} onOpenPage={onOpenCrumb} onNavigate={onNavigate} pid={pid} />
                       </div>
                     );

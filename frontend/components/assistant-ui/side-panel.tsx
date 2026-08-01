@@ -36,6 +36,7 @@ import { useResizable, ResizeHandle, RAIL_WIDTH_PREFIX } from "@/lib/useResizabl
 import { getGraphNode } from "@/lib/graphApi";
 import { cleanLabel, detailKind } from "@/lib/kgNode";
 import NodeDetailBody from "@/components/data/NodeDetailBody";
+import HtmlArtifactFrame from "@/components/common/HtmlArtifactFrame";
 import {
   artifactUrls,
   getChatAttachment,
@@ -760,6 +761,38 @@ function RecordBody() {
 
 /* One entry per PanelKind. Typed as Record<PanelKind, …> so adding a kind to the union without
    adding its body is a COMPILE error instead of a blank panel. */
+/* A MODEL-AUTHORED HTML DOCUMENT, rendered live. Everything about the isolation lives in
+   HtmlArtifactFrame — this body only supplies the chrome around it, which is deliberately OUTSIDE
+   the frame so the document can never paint over its own provenance label. */
+function HtmlBody() {
+  const { htmlTitle, htmlDoc } = usePanel();
+  return (
+    <>
+      <div className="aui-panel-head">
+        <div className="min-w-0 flex-1">
+          <div className="aui-panel-title" id="aui-panel-title" title={htmlTitle}>
+            {htmlTitle || "Preview"}
+          </div>
+          <div className="aui-panel-sub">
+            <span className="truncate">Live preview · runs isolated, offline</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="aui-panel-x"
+          aria-label="Close panel"
+          onClick={() => usePanel.getState().close()}
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
+      <div className="aui-side-panel-body">
+        <HtmlArtifactFrame html={htmlDoc} title={htmlTitle || "Preview"} autoRun />
+      </div>
+    </>
+  );
+}
+
 /* THE DRAFTED PAGE. Read-only by construction: `pageBlocks` is plain data the store already holds,
    and `BlocksPreview` is a pure renderer — no editor, no refs, no fetch, and critically no path
    that can mint a `page_sheets` row the way a live `SheetBlock` does. "Export to Pages" lives on
@@ -806,6 +839,7 @@ const PANEL_BODIES: Record<PanelKind, () => React.ReactNode> = {
   record: () => <RecordBody />,
   artifact: () => <ArtifactBody />,
   page: () => <PageDraftBody />,
+  html: () => <HtmlBody />,
 };
 
 export function SidePanel() {
@@ -866,6 +900,10 @@ export function SidePanel() {
       ? { storageKey: "chat-side-panel-artifact", defaultWidth: 520, min: 320, max: 900 }
       : kind === "page"
         ? { storageKey: "chat-side-panel-page", defaultWidth: 560, min: 340, max: 900 }
+        : kind === "html"
+          // A rendered web page needs the most room of any panel body, and its OWN key so resizing
+          // a preview never resizes the file/page rails (sharing a key makes two rails fight).
+          ? { storageKey: "chat-side-panel-html", defaultWidth: 680, min: 360, max: 1100 }
         : { storageKey: "chat-side-panel", defaultWidth: 340, min: 280, max: 640 };
   const rail = useResizable({
     ...railCfg, side: "right", label: "Resize the detail panel",

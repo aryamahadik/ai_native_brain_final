@@ -129,9 +129,20 @@ function normalizeUrl(u?: string): string {
     const x = new URL(u);
     x.hash = "";
     x.search = "";
-    return (x.origin + x.pathname).replace(/\/+$/, "").toLowerCase();
+    // Compare on HOST+PATH, dropping the scheme and a leading `www.`. The old form compared
+    // `origin + pathname`, so http/https or www/non-www variants of the SAME page failed to match and
+    // fell through to the broad domain fallback. Now that the fallback is (correctly) narrow, exact
+    // matching has to absorb those benign variants itself or genuine citations would silently
+    // downgrade to plain links.
+    const host = x.hostname.replace(/^www\./i, "").toLowerCase();
+    return (host + x.pathname).replace(/\/+$/, "").toLowerCase();
   } catch {
-    return (u || "").replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
+    return (u || "")
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .replace(/[#?].*$/, "")
+      .replace(/\/+$/, "")
+      .toLowerCase();
   }
 }
 
@@ -142,12 +153,29 @@ const CitationLink: FC<React.ComponentProps<"a">> = ({ className, href, children
   const hit = useMemo(() => {
     if (!href || sources.length === 0) return null;
     const n = normalizeUrl(href);
-    // exact URL first, then host — a trailing slash or a utm_ tail must still resolve
-    return (
-      sources.find((s) => normalizeUrl(s.url) === n) ??
-      sources.find((s) => s.domain && s.domain === hostOf(href)) ??
-      null
-    );
+    // ① EXACT URL (normalized: scheme/host-case/`www.`/trailing slash/utm tail all tolerated).
+    const exact = sources.find((s) => normalizeUrl(s.url) === n);
+    if (exact) return exact;
+    // ② HOST fallback — DELIBERATELY NARROW. It used to be `sources.find(s => s.domain === hostOf(href))`,
+    // which certified ANY same-host source as the citation and then rendered the pill pointing at THAT
+    // source (`href={hit.url}` below). So a model writing [nytimes.com](https://nytimes.com/2026/invented)
+    // produced a numbered, favicon'd, aria-labelled citation that opened a REAL BUT DIFFERENT article —
+    // a reader auditing the claim landed on a plausible page and could not detect the substitution.
+    // That is worse than an uncited claim: it manufactures the appearance of verification.
+    // A host match is now honoured ONLY when the model cited the SITE ITSELF (root/near-root path) and
+    // exactly ONE source carries that host, so there is no ambiguity about what it referred to. A cited
+    // DEEP PATH that matches nothing we retrieved is treated as unresolved and rendered as a plain link.
+    const host = hostOf(href);
+    if (!host) return null;
+    let path = "";
+    try {
+      path = new URL(href, "https://x.invalid").pathname.replace(/\/+$/, "");
+    } catch {
+      path = "";
+    }
+    if (path !== "") return null;                       // a specific page we never retrieved → not a citation
+    const sameHost = sources.filter((s) => s.domain && s.domain === host);
+    return sameHost.length === 1 ? sameHost[0] : null;  // ambiguous host → unresolved, never guess
   }, [href, sources]);
 
   const kgMatch = href ? KG_NODE_HREF_RX.exec(href) : null;

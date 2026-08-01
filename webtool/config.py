@@ -24,9 +24,95 @@ WEB_SEARCH = _flag("READ_WEB_SEARCH", "1")
 # The JSON API: <URL>/search?q=...&format=json . The instance MUST have `json` enabled in its
 # settings.yml (`search.formats: [html, json]`) or it returns 403 on format=json.
 SEARXNG_URL = os.environ.get("READ_WEB_SEARXNG_URL", "http://localhost:8080").rstrip("/")
-SEARXNG_ENGINES = os.environ.get("READ_WEB_SEARXNG_ENGINES", "")   # e.g. "google,duckduckgo,bing"; "" = instance default
+# ENGINES: explicitly ask for the full set rather than leaving it to the instance default. MEASURED
+# 2026-07-31 on the live instance for one query: instance-default ("") answered with duckduckgo ONLY
+# (10 results, 1 engine); this explicit list answered with bing + duckduckgo (11 fused results, 2
+# engines). That difference is load-bearing — search.rrf_fuse awards a cross-engine AGREEMENT bonus, so
+# with a single responding engine the entire agreement half of our ranking is a no-op. The scraper
+# (ai_web_scraper.py) has carried this exact list since §0w-k-2 while the chat lane never got it.
+# HONEST LIMIT: google is CAPTCHA-blocked and brave/startpage/qwant are rate-limit "Suspended" on a
+# single residential IP, so in practice 2 of these 7 answer. More engines here cannot fix that; only a
+# paid search API or rotating egress can. See §0bq.
+SEARXNG_ENGINES = os.environ.get("READ_WEB_SEARXNG_ENGINES",
+                                 "google,bing,duckduckgo,brave,startpage,mojeek,qwant")
 SAFESEARCH = int(os.environ.get("READ_WEB_SAFESEARCH", "1"))       # 0 off · 1 moderate · 2 strict
 SEARCH_LANG = os.environ.get("READ_WEB_LANGUAGE", "en")
+
+# ── PAID SEARCH PROVIDERS (webtool/providers_search.py) — OPTIONAL, OFF UNLESS A KEY IS SET ──
+# MEASURED 2026-07-31: of the 7 engines requested above, only bing + duckduckgo answer, and their
+# result sets overlap at mean Jaccard 0.43 (0.67-0.82 on commercial queries) because DDG's index is
+# largely Bing-derived — so the cross-engine AGREEMENT half of our ranking is one index agreeing with
+# itself. google and mojeek return 0 results with an EMPTY unresponsive list (a silent failure).
+# An independently-crawled index is the only real fix; it cannot be configured into existence.
+#   RECOMMENDED:  BRAVE_SEARCH_API_KEY=...  READ_WEB_SEARCH_PROVIDERS=brave
+#   Brave is $5/1k requests, 50 QPS, and has its OWN crawl — a genuine cross-check rather than a
+#   cheaper path to the same Bing results. Add `exa` for neural retrieval whose `highlights` can
+#   substitute for a page fetch. ~$0.05 per carefully-researched question, all in.
+# WITH NO KEYS SET this is inert and search behaviour is byte-identical to today.
+# ⚠️ Do NOT design against Bing (retired 11 Aug 2025) or Google CSE (closed to new customers, EOL
+#    1 Jan 2027 — a new key cannot be obtained).
+SEARCH_PROVIDERS = os.environ.get("READ_WEB_SEARCH_PROVIDERS", "")   # csv, e.g. "brave,exa"
+PROVIDER_AGREEMENT_BONUS = float(os.environ.get("READ_WEB_PROVIDER_AGREEMENT_BONUS", "0.25"))
+EXA_CONTENTS = _flag("READ_WEB_EXA_CONTENTS", "1")                 # ask Exa for relevant highlights
+TAVILY_DEPTH = os.environ.get("READ_WEB_TAVILY_DEPTH", "basic")    # basic | advanced
+
+# ── QUERY SHAPING + SEARCH BUDGET (webtool/queryplan.py) ─────────────────────────────────
+# MEASURED 2026-07-31 on the live instance: a 4-word query returned 5/7 primary-source results while
+# the same question at 15 words returned 0/10, and a 14-word "cheapest …" query returned SIX flight-
+# booking sites. Long queries are scored as a bag of common words, so the adjectives outweigh the
+# entities. prompt.FRAME_SYSTEM was producing exactly those long queries; `shape` bounds them
+# deterministically because prompt steering alone is documented as insufficient for this.
+QUERY_SHAPE = _flag("READ_WEB_QUERY_SHAPE", "1")                   # master switch for query compression
+QUERY_MAX_TERMS = int(os.environ.get("READ_WEB_QUERY_MAX_TERMS", "6"))   # content tokens kept per query
+# Drop superlatives ("cheapest", "best") from the RETRIEVAL string — they are the user's intent, which
+# the ANSWER must still honour, but as search terms they select for documents written to rank for them.
+# MEASURED: "cheapest shipping carrier small business 2026" -> mean authority 0.24 (0/10 authoritative);
+# "usps ups fedex ground shipping rates" -> 0.99 (7/7). See the note at the top of queryplan.py, incl.
+# the honest limit that compression ALONE moved first-party hits only 0/57 -> 1/57.
+QUERY_DROP_EVALUATIVE = _flag("READ_WEB_QUERY_DROP_EVALUATIVE", "1")
+# ⚠️ OFF: MEASURED to add nothing. Head-to-head over 8 queries, shaped-query-alone vs +site: lanes gave
+# IDENTICAL evidence sets (authoritative 18 vs 18, first-party 13 vs 13). When the query names a real
+# brand the plain query already reaches that brand's site; when it does not, the lane is noise. It also
+# INVENTED domains ("US postal rate increase…" -> site:postal.com, site:increase.com), spending 2 of a
+# 7-query budget on a common noun. Do not re-enable without re-measuring. See queryplan.primary_lane.
+PRIMARY_LANE = _flag("READ_WEB_PRIMARY_LANE", "0")
+PRIMARY_LANE_MAX = int(os.environ.get("READ_WEB_PRIMARY_LANE_MAX", "2"))  # at most N first-party lanes per turn
+
+# TOTAL searches per turn, across ALL rounds (the old REGULAR_MAX_QUERIES was PER ROUND — 8 × 2 rounds
+# = 16 searches). Published measurement: from 2 → 150 tool calls, citation fact-check accuracy falls
+# ~42% while link-validity stays above 92% (the citations keep LOOKING right), with the optimum near
+# seven searches. Reads are budgeted at or above searches on purpose — the failure being fixed is an
+# agent that searched broadly and read nothing carefully.
+BUDGET_SIMPLE_QUERIES = int(os.environ.get("READ_WEB_BUDGET_SIMPLE_Q", "2"))
+BUDGET_SIMPLE_READS = int(os.environ.get("READ_WEB_BUDGET_SIMPLE_R", "3"))
+BUDGET_MODERATE_QUERIES = int(os.environ.get("READ_WEB_BUDGET_MODERATE_Q", "4"))
+BUDGET_MODERATE_ROUNDS = int(os.environ.get("READ_WEB_BUDGET_MODERATE_ROUNDS", "2"))
+BUDGET_MODERATE_READS = int(os.environ.get("READ_WEB_BUDGET_MODERATE_R", "5"))
+BUDGET_COMPLEX_QUERIES = int(os.environ.get("READ_WEB_BUDGET_COMPLEX_Q", "7"))
+BUDGET_COMPLEX_ROUNDS = int(os.environ.get("READ_WEB_BUDGET_COMPLEX_ROUNDS", "2"))
+BUDGET_COMPLEX_READS = int(os.environ.get("READ_WEB_BUDGET_COMPLEX_R", "8"))
+
+# ── SOURCE AUTHORITY (webtool/sources.py) ────────────────────────────────────────────────
+# MEASURED: the ms-marco cross-encoder, given the real pool for "cheapest shipping carrier for
+# t-shirts small business 2026", reordered it to a top-10 of 8 content farms and 0 primary sources.
+# Relevance ranking cannot see authority — a content farm's whole business is matching the query
+# text — so authority is a separate signal blended in here rather than another reranker prompt.
+AUTHORITY_ENABLED = _flag("READ_WEB_AUTHORITY", "1")
+AUTHORITY_WEIGHT = float(os.environ.get("READ_WEB_AUTHORITY_WEIGHT", "0.45"))   # blend vs relevance
+RELEVANCE_WEIGHT = float(os.environ.get("READ_WEB_RELEVANCE_WEIGHT", "0.55"))
+# A HARD floor, not a score boost: if the pool contains the subject's own source, this many of the
+# top slots are guaranteed to include one. Blending alone is still a score and can be out-weighed by
+# eight well-optimised content farms — which is exactly the measured 12/12-SEO-pages failure. Does
+# not apply to reputation questions (a company is the worst source on its own complaints).
+FIRST_PARTY_FLOOR = int(os.environ.get("READ_WEB_FIRST_PARTY_FLOOR", "1"))
+
+# ── EVIDENCE VERIFICATION (webtool/verify.py) ────────────────────────────────────────────
+# Published measurement: one supporting passage -> 82.9-97.6% correct; two CONTRADICTORY passages
+# with a naive prompt -> 2.1-10%. The model does not get confused, it silently picks the value
+# matching its prior. Explicitly telling it conflicts exist recovers most of that loss.
+VERIFY_ENABLED = _flag("READ_WEB_VERIFY", "1")
+VERIFY_CONFLICT_TOL = float(os.environ.get("READ_WEB_VERIFY_TOL", "0.15"))   # relative divergence = conflict
+VERIFY_MAX_CONFLICTS = int(os.environ.get("READ_WEB_VERIFY_MAX_CONFLICTS", "6"))
 
 # ── Result shaping ───────────────────────────────────────────────────────────────────────
 MAX_RESULTS = int(os.environ.get("READ_WEB_MAX_RESULTS", "30"))    # results returned per search — a DEEPER pool so RRF fusion + the cross-encoder reranker have real candidates to rank (10 starves both)

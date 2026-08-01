@@ -78,11 +78,24 @@ def _frame_variations(query, n):
     return ordered[:n]
 
 
+def _date_line(res):
+    """Staleness is invisible without this. A fluctuating figure — a fuel surcharge, a price, a rate —
+    read off an undated page and reported as current is the exact shape of the failure this lane
+    produced. Silence reads as 'recent' to a model, so 'unknown' is stated rather than omitted, and
+    the CONFIDENCE is carried because an inferred date must not be trusted like a declared one."""
+    d = res.get("date")
+    if not d:
+        return "[PUBLISHED: unknown — this page carries no machine-readable date; do NOT assume it is current]"
+    if (res.get("date_confidence") or "") == "high":
+        return f"[PUBLISHED: {d} (publisher-declared, {res.get('date_source')})]"
+    return f"[PUBLISHED: ~{d} (INFERRED, not publisher-declared — treat as approximate)]"
+
+
 def _fmt_read(res):
     if not res.get("ok"):
         return (f"read_page({res.get('url')!r}) failed (error: {res.get('error')}). "
                 f"Use the search snippet, or try a different source.")
-    return f"Read {res['url']} — {res['title']}:\n{res['text']}"
+    return f"Read {res['url']} — {res['title']}:\n{_date_line(res)}\n{res['text']}"
 
 
 # Domains that serve a login/consent WALL instead of readable content — never worth a read_page (they
@@ -94,6 +107,29 @@ _UNREADABLE_DOMAINS = {"linkedin.com", "facebook.com", "instagram.com", "twitter
 def _norm_dom(d):
     d = (d or "").lower().strip()
     return d[4:] if d.startswith("www.") else d
+
+
+def _rank_for_reading(merged, query):
+    """Order the merged pool by AUTHORITY as well as relevance before spending the read budget.
+
+    THIS LANE IS THE DEFAULT CHAT LANE (`CHAT_ALWAYS_AGENTIC=1` — "the single agentic loop IS the
+    chat"), and until now it picked which pages to open in raw SEARCH-ENGINE ORDER: the first N
+    distinct domains the engines happened to return. That is precisely how a research turn ends up
+    reading twelve SEO affiliate pages and zero carrier sources.
+
+    MEASURED over 5 live queries on the sibling lane, this ordering moved authoritative sources in the
+    top-5 from 4 to 13 and first-party from 4 to 11, with content farms unchanged — it re-orders what
+    was already retrieved rather than inventing anything. Fail-open: any error keeps the input order,
+    because a ranking improvement must never be able to break a working search.
+    """
+    try:
+        from webtool import config as wcfg, rerank, sources
+        if not getattr(wcfg, "AUTHORITY_ENABLED", True):
+            return merged
+        ranked = rerank.rerank(query, [dict(r) for r in merged], top_k=len(merged))
+        return sources.blend_rank(ranked, query)
+    except Exception:                                        # noqa: BLE001 — never break the search
+        return merged
 
 
 def _pick_reads(merged, n):
@@ -154,16 +190,25 @@ def _web_search(args, trace):
         yield ("__result__", f"web_search({q!r}) and its variations returned no usable results. Do NOT "
                              f"fabricate — tell the user you couldn't find reliable current info on this.")
         return
+    # AUTHORITY-ORDER the pool before anything downstream spends the read budget on it.
+    merged = _rank_for_reading(merged, q)
     lines = [f"web_search — {len(variations)} quer{'y' if len(variations) == 1 else 'ies'} "
              f"({', '.join(repr(v) for v in variations)}), {len(merged)} unique results:"]
     for i, r in enumerate(merged, 1):
-        lines.append(f"[{i}] {r.get('title', '')} — {r.get('domain', '')}\n    {r.get('url', '')}\n    {r.get('snippet', '')}")
+        tier = r.get("authority_tier")
+        # Show the tier so the model can weigh a source rather than treating every row as equivalent.
+        tag = f" · {tier}" if tier else ""
+        lines.append(f"[{i}] {r.get('title', '')} — {r.get('domain', '')}{tag}\n    {r.get('url', '')}\n    {r.get('snippet', '')}")
     out = ["\n".join(lines)]
     # 4) OPEN (read) the top merged pages from DISTINCT, readable domains → visible web_read steps + text.
-    n_read = int(os.environ.get("AGENT_WEB_AUTOREAD", "2"))
-    cap = int(os.environ.get("AGENT_WEB_READ_CAP", "2500"))
+    # DEPTH: 2 pages × 2,500 head-truncated characters was FIVE THOUSAND characters of evidence for an
+    # entire research turn, in the default chat lane. `clip_head_tail` exists because head-only
+    # truncation was measured firing on 37.9% of reads, and a page's methodology note, disclaimer and
+    # footnotes live at the BOTTOM — which is exactly how a modelled estimate gets read as a live rate.
+    n_read = int(os.environ.get("AGENT_WEB_AUTOREAD", "4"))
+    cap = int(os.environ.get("AGENT_WEB_READ_CAP", "9000"))
     _num = {r.get("url"): i for i, r in enumerate(merged, 1)}   # url → its [n] citation number
-    reads = []
+    reads, read_pages = [], []
     for r in _pick_reads(merged, n_read):
         u = r.get("url")
         pg = search.read_page(u)
@@ -173,11 +218,40 @@ def _web_search(args, trace):
             "detail": pg.get("title") or u, "url": u, "domain": pg.get("domain", ""),
             "favicon": pg.get("favicon", ""), "read": bool(pg.get("ok")), "error": pg.get("error")}}
         if pg.get("ok") and pg.get("text"):
-            reads.append(f"--- Read [{_num.get(u, '?')}] {pg.get('title') or u} ({pg.get('domain', '')}) ---\n{pg['text'][:cap]}")
+            try:
+                from webtool import extract as _ex
+                body = _ex.clip_head_tail(pg["text"], cap)
+            except Exception:                                # noqa: BLE001
+                body = pg["text"][:cap]
+            reads.append(f"--- Read [{_num.get(u, '?')}] {pg.get('title') or u} ({pg.get('domain', '')}) ---\n"
+                         f"{_date_line(pg)}\n{body}")
+            read_pages.append({"url": u, "title": pg.get("title", ""), "text": body,
+                               "date": pg.get("date"), "authority_tier": r.get("authority_tier")})
     if reads:
-        out.append("\nFULL PAGE CONTENT (read from the top results — cite each fact as a plain [n] by its "
-                   "result number above; if this still doesn't answer the question, web_search again with a "
-                   "DIFFERENT angle):\n\n" + "\n\n".join(reads))
+        # THE SNIPPET-CITATION CONTRACT IS NOW EXPLICIT. Every merged result above carries an [n], and
+        # the old text told the model to "cite each fact as a plain [n] by its result number" — which
+        # authorised citing a page that was never opened. A snippet is a POINTER to evidence, not
+        # evidence; a number lifted from one and cited is unverifiable by construction, and that is
+        # the documented failure ("numbers pasted from tables without reading the methodology").
+        out.append("\nFULL PAGE CONTENT — these are the ONLY sources whose facts you may state as "
+                   "established, and the ONLY [n] you may cite. A result above that was NOT read is a "
+                   "SNIPPET: you may follow it with another read_page, but you may not report a number "
+                   "or claim from it as fact. If the answer needs a page you have not opened, open it.\n\n"
+                   + "\n\n".join(reads))
+    # CONFLICT + PROVENANCE over what was actually read. Deterministic (no model call): a page that
+    # calls its own figures modelled/estimated, and two sources whose numbers disagree, are both
+    # invisible to a model reading eight pages of prose. Published measurement: one supporting passage
+    # -> 82.9-97.6% correct; two CONTRADICTORY passages with a naive prompt -> 2.1-10%, most of which
+    # is recovered simply by telling the model the conflict is there.
+    if len(read_pages) > 1:
+        try:
+            from webtool import verify as _v
+            _pages, conflicts, notes = _v.assess(read_pages)
+            if notes:
+                out.append(notes)
+                trace.append(("conflict", f"{len(conflicts)} numeric disagreement(s)"))
+        except Exception:                                    # noqa: BLE001 — never sink a good search
+            pass
     yield ("__result__", "\n".join(out))
 
 

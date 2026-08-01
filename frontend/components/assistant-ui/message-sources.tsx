@@ -33,6 +33,11 @@ export function collectSources(parts: readonly any[] | undefined): PanelSource[]
       domain,
       snippet: String(meta.snippet || ""),
       index: Number(meta.index) || out.length + 1,
+      // Was this page actually OPENED, or only seen as a search snippet? The strip used to call
+      // every encountered result a "source used for this answer".
+      read: Boolean(meta.read),
+      date: String(meta.date || "") || null,
+      dateConfidence: String(meta.dateConfidence || "") || null,
     });
   }
   return out;
@@ -56,13 +61,25 @@ export const MessageSources: FC = () => {
   const shown = domains.slice(0, 4);
   const rest = domains.length - shown.length;
 
+  // "Read" is the honest count. Everything else was only SEEN as a search snippet, and calling
+  // 72 unopened results "sources used for this answer" is how a single-snippet claim came to look
+  // heavily sourced. Show the read count when we have one, and keep the rest as "found".
+  const readN = sources.filter((s) => s.read).length;
+  const label = readN > 0
+    ? `${readN} read${sources.length > readN ? ` · ${sources.length - readN} found` : ""}`
+    : `${sources.length} found`;
+  const aria = readN > 0
+    ? `Show sources: ${readN} page${readN === 1 ? "" : "s"} read` +
+      (sources.length > readN ? `, ${sources.length - readN} more found in search but not opened` : "")
+    : `Show the ${sources.length} search result${sources.length === 1 ? "" : "s"} found — none were opened`;
+
   return (
     <button
       type="button"
       className="aui-sources-strip"
       onClick={() => usePanel.getState().openSources(sources)}
       title={domains.join(" · ")}
-      aria-label={`Show the ${sources.length} sources used for this answer`}
+      aria-label={aria}
     >
       <span className="aui-sources-stack">
         {shown.map((d) => (
@@ -74,9 +91,7 @@ export const MessageSources: FC = () => {
           <span className="aui-sources-stack-item aui-sources-more">+{rest}</span>
         )}
       </span>
-      <span className="aui-sources-count">
-        {sources.length} source{sources.length === 1 ? "" : "s"}
-      </span>
+      <span className="aui-sources-count">{label}</span>
       <ChevronRightIcon className="aui-sources-chev" aria-hidden />
     </button>
   );

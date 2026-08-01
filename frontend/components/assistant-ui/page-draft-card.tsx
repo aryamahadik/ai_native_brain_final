@@ -21,12 +21,17 @@
  * "export it" all resolve to the one page.
  */
 
-import { useEffect, useMemo, useRef, useState, type FC } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
 import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon } from "lucide-react";
+import { CodeIcon, FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon } from "lucide-react";
 
 import { usePanel, type DraftBlock } from "@/components/aichat/panel-store";
-import { exportPageDraft, findExportedPage } from "@/lib/chatFiles";
+import {
+  exportHtmlPage,
+  exportPageDraft,
+  findExportedPage,
+  getHtmlArtifact,
+} from "@/lib/chatFiles";
 import { cn } from "@/lib/utils";
 
 type ExportedPage = { id: string; title?: string; icon?: string };
@@ -289,6 +294,115 @@ export const PageExportCard: ToolCallMessagePartComponent = ({ result, status })
   );
 };
 
+type HtmlResult = { ok?: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string };
+
+/** A model-authored HTML document: preview it, or turn it into a real page.
+ *  Same shape as the page card — export runs IN PLACE and its durable memory is server-side. */
+const HtmlArtifactBody = ({ toolCallId, result, status }: CardProps) => {
+  const r = (result ?? {}) as HtmlResult;
+  const openHtml = usePanel((s) => s.openHtml);
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [page, setPage] = useState<ExportedPage | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!toolCallId) return undefined;
+    let ok = true;
+    findExportedPage(toolCallId).then((p) => { if (ok && p) setPage(p); }).catch(() => {});
+    return () => { ok = false; };
+  }, [toolCallId]);
+
+  /* Fetch the document and show it. The tool result carries only metadata ON PURPOSE — the HTML
+     must never ride back into the model's context, where a 100 KB page is ~30k tokens replayed on
+     every later turn — so the bytes are fetched here, once, when there is something to show. */
+  const show = useCallback(async () => {
+    if (!r.artifact_id) return;
+    const a = await getHtmlArtifact(r.artifact_id);
+    if (a?.html && alive.current) {
+      openHtml({ id: toolCallId, title: r.title || a.title || "Preview", html: a.html });
+    }
+  }, [r.artifact_id, r.title, toolCallId, openHtml]);
+
+  const announced = useRef(false);
+  useEffect(() => {
+    if (announced.current || !r.ok || !r.artifact_id) return;
+    announced.current = true;
+    void show();
+  }, [r.ok, r.artifact_id, show]);
+
+  if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
+    return (
+      <div className="aui-pgcard">
+        <Loader2Icon className="size-3.5 animate-spin" />
+        <span className="aui-pgcard-title">Building the page…</span>
+      </div>
+    );
+  }
+  if (!r.ok) {
+    return (
+      <div className="aui-pgcard aui-pgcard--err">
+        <CodeIcon className="size-3.5" />
+        <span className="aui-pgcard-title">Couldn’t build the page</span>
+        {r.error ? <span className="aui-pgcard-sub">{r.error}</span> : null}
+      </div>
+    );
+  }
+
+  const exportIt = async () => {
+    if (!alive.current || sent || page || !r.artifact_id) return;
+    setSent(true);
+    setErr(null);
+    try {
+      const d = await exportHtmlPage({
+        artifact_id: r.artifact_id,
+        title: r.title || "Untitled",
+        draft_id: toolCallId,
+      });
+      if (!alive.current) return;
+      if (d?.ok && d.page?.id) setPage(d.page);
+      else setErr(d?.error || "Couldn’t create the page.");
+    } catch {
+      if (alive.current) setErr("Couldn’t reach the server.");
+    } finally {
+      if (alive.current) setSent(false);
+    }
+  };
+
+  const kb = r.bytes ? `${Math.max(1, Math.round(r.bytes / 1024))} KB` : "";
+  return (
+    <div className={cn("aui-pgcard", page && "aui-pgcard--done")}>
+      {page ? <CheckIcon className="size-3.5 aui-pgcard-ico" /> : <CodeIcon className="size-3.5 aui-pgcard-ico" />}
+      <div className="aui-pgcard-main">
+        <div className="aui-pgcard-title">{r.title || "Untitled"}</div>
+        <div className="aui-pgcard-sub">
+          {err ? <span className="aui-pgcard-errtext">{err}</span>
+            : page ? "Created in Pages"
+            : `Web page${kb ? ` · ${kb}` : ""} · runs isolated`}
+        </div>
+      </div>
+      <button type="button" className="aui-pgcard-btn" onClick={() => void show()}>Preview</button>
+      {page ? (
+        <a className="aui-pgcard-btn aui-pgcard-btn--go"
+           href={`/?section=pages&page=${encodeURIComponent(page.id)}`}>
+          Open page <ExternalLinkIcon className="size-3" />
+        </a>
+      ) : (
+        <button type="button" className="aui-pgcard-btn aui-pgcard-btn--go" onClick={exportIt} disabled={sent}>
+          {sent ? <Loader2Icon className="size-3 animate-spin" /> : null}
+          {sent ? "Creating…" : err ? "Try again" : "Export to Pages"}
+        </button>
+      )}
+    </div>
+  );
+};
+
+export const HtmlArtifactCard: ToolCallMessagePartComponent = () => null;
+
 /** The inline tool part — deliberately renders nothing; `PageDraftFooter` draws the card at the end
  *  of the message instead (see the note above). Still REGISTERED, because without a registration the
  *  part falls through to `ToolFallback` and shows a raw "Called draft_page tool" box. */
@@ -307,17 +421,27 @@ export const PageDraftFooter: FC = () => {
      the turn, so it waits for the turn. Only `running` is suppressed — a stopped or errored message
      still shows the draft it managed to produce, rather than silently swallowing it. */
   const running = useAuiState((s: any) => s.message?.status?.type === "running");
+  /* HTML TAKES PRECEDENCE. A turn can produce both (the model drafts a page AND renders it), and
+     both cards would fight over the one side panel — whichever mounted first would win the auto-
+     open, non-deterministically. The rendered document is the thing the user asked to SEE, so it
+     wins outright and only one card is drawn. */
   const last = useMemo(() => {
     const list: any[] = parts ?? [];
+    let page = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
-      if (p?.type === "tool-call" && p.toolName === "draft_page" && p.toolCallId) return p;
+      if (p?.type !== "tool-call" || !p.toolCallId) continue;
+      if (p.toolName === "render_html") return { part: p, html: true };
+      if (p.toolName === "draft_page" && !page) page = p;
     }
-    return null;
+    return page ? { part: page, html: false } : null;
   }, [parts]);
   if (!last || running) return null;
-  return (
-    <PageDraftBody toolCallId={last.toolCallId} result={last.result} status={last.status} />
+  const { part, html } = last;
+  return html ? (
+    <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status} />
+  ) : (
+    <PageDraftBody toolCallId={part.toolCallId} result={part.result} status={part.status} />
   );
 };
 /* eslint-enable @typescript-eslint/no-explicit-any */
