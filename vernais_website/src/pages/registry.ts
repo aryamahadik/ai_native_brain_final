@@ -173,6 +173,18 @@ export const PAGES: PageDef[] = [
     Component: page(() => import('./docs/DocsPage'), 'DocsPage'),
   },
 
+  // ---- Changelog (main nav + footer 'Resources') ----
+  {
+    path: '/changelog',
+    label: 'Changelog',
+    nav: 'main',
+    footer: 'Resources',
+    title: 'Changelog | Vernais',
+    description:
+      'Every change we ship to Vernais, newest first. New capabilities, measured improvements and the bugs we fixed, written for the people who use it.',
+    Component: page(() => import('./changelog/ChangelogPage'), 'ChangelogPage'),
+  },
+
   // ---- Company (footer only) ----
   // TEMPORARILY HIDDEN (2026-07-29): the "Founding team" page is commented out so it does NOT
   // appear on the site or in the footer. Nothing is deleted — the page component, CSS and markup
