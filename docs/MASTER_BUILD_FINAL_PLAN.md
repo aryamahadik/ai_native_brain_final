@@ -371,6 +371,17 @@ Illuminating, and someone else's.
 - A distance/labeling oracle solves multi-hop — refuted (small-world diameter 3.6–7.7).
 - **"Hierarchical embedding escapes the LIMIT ceiling"** — refuted, §L1 **[M]**.
 - **"Relevance propagation is a multigrid problem"** — refuted, below **[M]**.
+- **"Elias-Fano is only affordable at MLP ≥ 10"** — refuted, Stage 1 E4 **[M]**: interleaving buys
+  ≤6% and saturates at 4 streams; decode is 0.08 ms per 3,000 arcs against a ~1 ms budget. The
+  *contract* may survive on SSD-latency grounds, but **not on the reason the plan gave for it**.
+- **"Reference/copy coding is the largest untested upside (est. −15%)"** — refuted, E1b **[M]**:
+  **−2.5%**. A KG's intra-community adjacency overlap is real but far thinner than a web graph's,
+  which is where BV earns that number.
+- **"varint→ANS is worth −15%"** — refuted, E1b **[M]**: the *entire* best-code gain over varint is
+  **−3.6%** on the full graph, and it narrows with N. ANS could only claw back the residual.
+
+**The scoreboard on my own ideas is now 11 refuted.** Three of those refutations landed in Stage 1
+alone, all against numbers this document previously asserted with confidence.
 
 ### The multigrid result — a closed direction, and why it stays closed
 
@@ -472,26 +483,54 @@ artifact that does not exist. Deferring 3 and 6 to Stage 3 avoids migrating the 
 
 ---
 
-## 8. STAGE 1 — THE TEST DAY (< 12 hours, one sitting)
+## 8. STAGE 1 — THE TEST DAY — **SHIPPED**
 
-MPS and CPU run concurrently — embedding uses the GPU, graph building does not.
+Run on **soc-LiveJournal1** (4.85 M nodes / 69.0 M arcs, SNAP) and on our own KG. Every gating
+question is now answered by a measurement, and **three of the answers contradicted the plan**.
 
-| hour | task |
-|---|---|
-| ~~0.0~~ | ~~measure the query encoder~~ — **DONE: 24.0 ms**, end-to-end ~27 ms |
-| 0.0–0.5 | download Twitter-2010 (2.5 GB) |
-| **0.5 →** | **start embedding 1M MS MARCO subset on MPS (3.4 h, background)** |
-| 0.5–3.5 | build CSR under 5 orderings (CPU); recursive bisection dominates |
-| 3.5–4.0 | **measure bits/arc** + Elias-Fano decode benchmark |
-| 4.0–4.5 | push flatness at 1M / 5M / 20M / 41.7M |
-| 4.5–5.0 | conductance profile — is there community structure |
-| 5.0–5.5 | MS MARCO download + BM25 index (17 min, measured 8,695/s) |
-| 5.5–6.5 | accuracy eval on the 1M subset |
-| 6.5–10.5 | ClueWeb09 → the 2 B topology run *(optional; proves the headline)* |
-| 10.5–12 | slack |
+| # | experiment | tool | outcome |
+|---|---|---|---|
+| **E1** | does bits/arc grow with N? | `measure_topology_scaling` · `stage1_complete` | **YES: +0.96/doubling** with density pinned to 14.00 arcs/node → **27.4 bpa at 2×10⁹**. An earlier, only partially density-matched run said +0.83 and was optimistic |
+| **E1b** | how much is the *encoder* costing us? | `measure_codecs` | **ζ₄ is best** of {varint, γ, δ, ζ₂, ζ₃, ζ₄}: −5.5% at 320 k, −3.6% on the full graph. **Reference/copy coding is worth only −2.5%**, not the −15% assumed |
+| **E2** | does reordering pay? | `bisect_bp` | **−22.3% / −20.7% / −21.8%** at 100 k / 320 k / 1 M, vs a published −26.6%. My first implementation was **worse than natural order** — see below |
+| **E3** | does demotion cost recall? | `ablate_demotion` | **No detectable cost.** 9 of 12 queries byte-identical, sign test p = 1.000, R@20 rose, MRR unchanged. Set size confirmed structurally at **37.6%** |
+| **E4** | what is the real decode rate, and does MLP help? | `zeta_codec.c` · `measure_decode` | Round trip **byte-identical** over 3 M real gaps. **Interleaving buys ≤6% and saturates at S=4** — the MLP ≥ 10 justification is refuted |
+| **B** | is ACL push flat as the corpus grows? | `stage1_complete` | **YES, at 16× scale.** 3,520 → 3,742 → 3,291 pushes while touched% collapses **17.95% → 5.93% → 1.71%** |
+| **C** | is there structure for bisection to exploit? | `stage1_complete` | **YES** — 80.5% of edges stay inside communities, median conductance 0.379. The pre-registered kill criterion did **not** fire |
+| **★** | **does retrieval survive compression?** | `build_l0` | **the capstone — below** |
 
-**~6.5 h for everything that gates the architecture. ~10.5 h with the 2 B proof.**
-Fast variant: skip embeddings on pass one (BM25-only eval = 17 min) → **~4 hours.**
+### The capstone: retrieve THROUGH the compressed artifact
+
+Every experiment above validates one piece in isolation. This builds the real thing on our own KG —
+adjacency → bisection ordering → per-list ζ₄ bitstream + offsets → decode → retrieve:
+
+| ordering | bytes | bits/arc | vs raw CSR |
+|---|---|---|---|
+| natural | 267,630 | 12.63 | 2.04× |
+| **bisection** | **233,517** | **10.26** | **2.34×** |
+| raw CSR (int32) | 545,856 | 38.00 | 1.00× |
+
+**Round trip: 21,541 / 21,541 lists identical.**
+
+| source of adjacency | nDCG@10 | R@20 | MRR | ms/query |
+|---|---|---|---|---|
+| scipy CSR (uncompressed) | 0.8552 | 0.362 | 0.903 | 7.9 |
+| **ζ₄ + bisection** | **0.8552** | **0.362** | **0.903** | **8.0** |
+
+Compression here is lossless **by construction** — the same adjacency, re-encoded — so identical
+rankings are the **pass condition**, not a nice-to-have. Any drift means an encoding, ordering or
+offset bug, and a *near*-miss is the dangerous result; the harness refuses to run retrieval if the
+round trip fails. Two bugs were caught this way, both of which returned **plausible** answers: a
+`_blit` carry writing one byte past the bit span, and pairing each decoded neighbour with someone
+else's weight because the decoded list is sorted by *new* id while the CSR row is in *original*
+order.
+
+⚠️ **NOT DONE, and named rather than buried:** the 2×10⁹ topology run itself (ClueWeb09) and the
+MS MARCO accuracy arm. Everything above is measured on 69 M arcs and extrapolated to 2×10⁹ through
+the E1 slope, which is the single largest remaining source of error in this document.
+⚠️ **Absolute timings from this session are unreliable** — load average hit **21 on 10 cores** and
+the same decoder measured 69.4 then 36.8 M arcs/s. Ratios measured within one run are sound; the
+wall-clock figures are not. *(Fourth time this repo has been bitten by this.)*
 
 ---
 
