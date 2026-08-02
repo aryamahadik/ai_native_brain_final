@@ -250,6 +250,26 @@ describe.skipIf(!built)('the built output', () => {
     }
   });
 
+  it('ships a favicon Google will actually accept', () => {
+    // The mark beside a search result. Google requires a SQUARE MULTIPLE OF 48px — the site shipped
+    // only a 32x32, which is below the documented minimum, so no icon appeared at all.
+    const html = read('index.html');
+    const icons = [...html.matchAll(/<link rel="icon"[^>]*href="\/([^"]+)"/g)].map((m) => m[1]);
+    const dims = icons.map((f) => {
+      const png = readFileSync(join(DIST, f));
+      expect(png.subarray(1, 4).toString(), `${f} is not a PNG`).toBe('PNG');
+      return { f, w: png.readUInt32BE(16), h: png.readUInt32BE(20) };
+    });
+    const qualifying = dims.filter((d) => d.w === d.h && d.w % 48 === 0);
+    expect(
+      qualifying.length,
+      `no square multiple-of-48 icon declared (have ${JSON.stringify(dims)})`,
+    ).toBeGreaterThan(0);
+    // The manifest must point at icons that exist, or an install gets a broken tile.
+    for (const i of JSON.parse(read('site.webmanifest')).icons)
+      expect(existsSync(join(DIST, i.src.slice(1))), `${i.src} missing`).toBe(true);
+  });
+
   it('the SPA host fallback does not reinstate the soft 404', () => {
     // Caddy ignores _redirects, but it ships in dist/ and Netlify/Cloudflare Pages honour it. A
     // `/* /index.html 200` line there answers every unknown URL with the shell and a SUCCESS status,

@@ -87,6 +87,14 @@ def main():
         # 32px runs tighter padding, it has too few pixels to spare.
         save(icon(mark, 32, 0.10), f"{b['icon_dir']}/favicon-32.png")
         save(icon(mark, 180, 0.18), f"{b['icon_dir']}/apple-touch-icon.png")
+
+        # GOOGLE'S SEARCH FAVICON — the mark shown beside the result, next to the site name.
+        # It must be a SQUARE MULTIPLE OF 48px; a 32x32 is below the documented minimum and simply
+        # does not qualify, which is why the site had no icon in search. 48 is the floor, the larger
+        # sizes cover high-DPI results, Android home screens and PWA installs from one source of
+        # truth. Google picks whichever it likes best from the declared set.
+        for size in (48, 96, 144, 192, 512):
+            save(icon(mark, size, 0.18), f"{b['icon_dir']}/icon-{size}.png")
         print()
 
 

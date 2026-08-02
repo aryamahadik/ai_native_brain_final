@@ -3,8 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- GOOGLE'S SEARCH FAVICON is the mark beside the result, next to the site name. Google requires
+         a SQUARE MULTIPLE OF 48px — a 32x32 is below the documented minimum, so declaring only that
+         one meant no icon in search at all. 48 is the floor; the rest cover high-DPI results and
+         Android/PWA installs. The 32 stays for browser tabs, which prefer it. All generated from the
+         brand master by `python3 scripts/build-brand-assets.py`. -->
+    <link rel="icon" type="image/png" sizes="48x48" href="/icon-48.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/icon-96.png" />
+    <link rel="icon" type="image/png" sizes="144x144" href="/icon-144.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <title>Vernais by Atmosphor: ask why, get a cited answer.</title>
     <meta
       name="description"
