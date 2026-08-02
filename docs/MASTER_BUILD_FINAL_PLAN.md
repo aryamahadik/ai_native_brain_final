@@ -317,8 +317,17 @@ extrapolated (measured at 3×10⁵–4.8×10⁶ nodes and degree 1.5–22; the t
 
 | | 2 B | 3 B |
 |---|---|---|
-| **degree 1.72** — one direction stored (the plan's figure) | **14.5 – 15.3 GB** | 21.7 – 23.0 GB |
-| **degree 3.33** — both directions, which our own undirected traversal actually needs | 23.9 – 25.4 GB | 35.9 – 38.2 GB |
+| degree 1.72 — one direction stored *(what the plan assumed)* | 14.5 – 15.3 GB | 21.7 – 23.0 GB |
+| **degree 3.33 — both directions, and this is the real line** | **23.9 – 25.4 GB** | 35.9 – 38.2 GB |
+
+**WHY 3.33 IS THE REAL LINE — settled against the data, not left open.** The plan's **2.76
+arcs/node is the UNIQUE-EDGE count**, and our KG measures **2.67**, so they agree. But
+`kgstore.ensure_adjacency` builds the traversal graph **undirected on purpose**
+(`for a, b in ((f, t), (t, f))`), and the stored artifact is symmetric — verified: **20 asymmetric
+entries out of 114,922, i.e. float rounding**. An undirected traversal must carry **both** arcs of
+every edge, so the artifact holds **5.34 arcs/node**, and **the budget under-counted stored arcs by
+exactly 2×.** There is no cheaper encoding of this: a "reverse index" over a compressed CSR *is* a
+second compressed CSR.
 
 ⚠️ **A 16 GB machine cannot give one process 16 GB** — the OS, the embedder and the query encoder
 are resident too, so **~13 GB is the practical ceiling**. Solving for what actually fits (a fixed
@@ -329,16 +338,28 @@ point, since raising N raises bits/arc which raises the footprint again):
 | one direction | 1.07 B | 1.32 B | **1.70 B** | 2.08 B | 3.08 B | 4.0 B |
 | both directions | 0.66 B | 0.82 B | **1.05 B** | 1.28 B | 1.89 B | 2.49 B |
 
-**HONEST BOTTOM LINE: on measured numbers, 2 B does not fit a 16 GB machine, and 3 B is not close.**
-Earlier revisions of this section claimed 12.3 GB and then 15.6 GB for 2 B; both omitted a term.
-The reachable target on this hardware is **~1.0–1.7 B nodes**, depending on whether the traversal
-structure stores one direction or two — and that single choice is worth **1.6×**, larger than every
-codec lever in §4 combined. **It is now the most important open decision in the plan.**
+**HONEST BOTTOM LINE: on measured numbers 2 B does not fit a 16 GB machine, and 3 B is not close.
+The reachable target on this hardware is ~1.05 B nodes.** Three revisions of this section claimed
+12.3 GB, then 15.6 GB, then 14.5 GB for 2 B; each omitted a term, and every correction ran the
+same way. The remaining error bar is the two compounded extrapolations, not the arithmetic.
 
-**The lever that is left is architectural, not encoding.** §1 SETTLED *"disk in traversal: zero"*,
-which forces full residency and is what caps this. The competing design streams compressed pages
-from SSD precisely so it does not have to hold the graph. That is a design choice we ruled out,
-not a physical limit.
+### The two levers that are actually left — both architectural, neither encoding
+
+§4's codec work is spent: ζ₄ is −3.6%, reference coding −2.5%, and bisection −14% at this degree.
+Together they do not move a 24 GB number to 13 GB. What could:
+
+1. **THE DECISIVE OPEN EXPERIMENT — does retrieval need an UNDIRECTED graph?** This is worth
+   **exactly 2×**, more than every codec lever combined. `kgstore` symmetrises by choice, and
+   nobody has tested whether the choice pays. **How to run it:** rebuild the adjacency without the
+   `((f, t), (t, f))` symmetrisation, then `python3 -m tools.ablate_demotion` — the same paired
+   per-query sign test that settled demotion. It needs ArcadeDB up (the cached `adj.npz` is already
+   symmetrised, so the direction is not recoverable from it). If directed retrieval holds, the
+   reachable target moves **1.05 B → 1.70 B**. If it does not, 3.33 is final and the answer is
+   lever 2 or more RAM.
+2. **Admit paging.** §1 SETTLED *"disk in traversal: zero"*, which forces full residency and is
+   what caps this. The competing design streams compressed pages from SSD precisely so it does not
+   have to hold the graph. That is a design decision we ruled out, **not a physical limit** — and
+   at this point it is the only lever that reaches 3 B on 16 GB.
 
 ### Lever 1 validated for ACCURACY — the one that is ours (`tools/ablate_demotion.py`)
 
