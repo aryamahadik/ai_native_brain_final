@@ -176,16 +176,20 @@ def order_bisection(indptr, targets, n, depth=8):
     deg = np.diff(indptr)
     order = np.argsort(-deg, kind="stable").astype(np.int64)   # seed with a decent order
 
-    def gains(part, other_set):
-        """How much each vertex wants to move: (neighbours in other half) - (neighbours in own)."""
+    # Membership MASK, not a set scan. The first version called np.isin(nb, other_half) per
+    # vertex, which is O(deg * n/2) each and ~7e9 operations at only 20k nodes — it did not
+    # finish. A boolean mask over the whole vertex space makes it O(deg).
+    inother = np.zeros(n, dtype=bool)
+
+    def gains(part):
         g = np.empty(len(part), dtype=np.int64)
         for i, u in enumerate(part):
-            nb = targets[indptr[u]:indptr[u + 1]]
-            if len(nb) == 0:
+            a, b = indptr[u], indptr[u + 1]
+            if b <= a:
                 g[i] = 0
                 continue
-            inother = int(np.isin(nb, other_set, assume_unique=False).sum())
-            g[i] = inother - (len(nb) - inother)
+            k = int(inother[targets[a:b]].sum())
+            g[i] = 2 * k - (b - a)               # (in other) - (in own)
         return g
 
     def rec(vs, d):
@@ -194,16 +198,18 @@ def order_bisection(indptr, targets, n, depth=8):
         mid = len(vs) // 2
         left, right = vs[:mid].copy(), vs[mid:].copy()
         for _ in range(3):                       # BP does a handful of refinement rounds
-            ls, rs = set(left.tolist()), set(right.tolist())
-            gl = gains(left, np.fromiter(rs, dtype=np.int64, count=len(rs)))
-            gr = gains(right, np.fromiter(ls, dtype=np.int64, count=len(ls)))
-            li = np.argsort(-gl)
-            ri = np.argsort(-gr)
+            inother[:] = False
+            inother[right] = True
+            gl = gains(left)                     # left vertices: "other" is right
+            inother[:] = False
+            inother[left] = True
+            gr = gains(right)                    # right vertices: "other" is left
+            li, ri = np.argsort(-gl), np.argsort(-gr)
             k = min(len(left), len(right), max(1, len(vs) // 20))
-            swaps = [(i, j) for i, j in zip(li[:k], ri[:k]) if gl[i] + gr[j] > 0]
-            if not swaps:
+            pairs = [(i, j) for i, j in zip(li[:k], ri[:k]) if gl[i] + gr[j] > 0]
+            if not pairs:
                 break
-            for i, j in swaps:
+            for i, j in pairs:
                 left[i], right[j] = right[j], left[i]
         return np.concatenate([rec(left, d - 1), rec(right, d - 1)])
 
