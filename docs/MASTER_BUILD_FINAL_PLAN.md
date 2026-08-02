@@ -343,6 +343,57 @@ The reachable target on this hardware is ~1.05 B nodes.** Three revisions of thi
 12.3 GB, then 15.6 GB, then 14.5 GB for 2 B; each omitted a term, and every correction ran the
 same way. The remaining error bar is the two compounded extrapolations, not the arithmetic.
 
+### ⚠️ SUPERSEDED BY E6/E7 — 2 B DOES fit, at ~12.7 GB. The lever was never the encoder.
+
+Everything above optimises **bits/arc**, and 25.9 → 11.8 is not reachable that way: ζ₄ is −3.6%,
+reference coding −2.5%, bisection −14% at our degree. **E5's degree slope says to attack the other
+factor instead.** Because bits/arc rises only **−1.38 per doubling of degree**:
+
+```
+halve the ARC COUNT   ->  arcs x0.50, bits/arc x1.05  =  net -47%
+halve the BITS/ARC    ->  no encoder in the literature does this
+```
+
+**E6 first killed the obvious idea.** The +0.96/doubling slope was measured under *natural and BFS*
+orderings only, while the artifact ships **bisection-ordered**. I predicted a locality-preserving
+ordering would flatten the slope to ~+0.2 (intra-community gaps are bounded by community size,
+which does not grow with n). Measured at degree 3.33, density pinned: **natural +1.03, bisection
++0.89.** Bisection lowers the *level* by 2.7 bits and leaves the *slope* alone. **Tenth hypothesis
+of mine killed by my own experiment** — and it is what forced the reframing.
+
+**E7 (`tools/ablate_prune.py`) then asked the accuracy question**: how many arcs does retrieval
+actually need? Scored against the 987 judged labels, with the **graph leg isolated** — RRF fusion
+masks the effect, since the leg is worth only ~0.035 fused, below what 12 queries can resolve.
+
+| cut | arcs/node | fused | **graph leg** | GB @ 2×10⁹ |
+|---|---|---|---|---|
+| full (demoted only) | 3.33 | 0.845 | 0.319 | 24.5 |
+| **directed — 1 arc/edge** | **1.66** | 0.839–0.847 | **−0.004** | 13.6 |
+| **directed + degree cap 48** | **1.50–1.55** | 0.839–0.847 | **−0.004** | **12.6–12.9 — FITS** |
+| directed + cap 32 | 1.44–1.50 | " | −0.008 … −0.013 | 12.2–12.6 |
+| degree cap 3 (no directed) | 1.68 | 0.836 | −0.070 | 13.7 |
+
+Three results, in descending confidence:
+1. **Halving arcs by orientation is free.** −0.004 on the graph leg, identical across **three
+   independent random orientations** — i.e. −1.3% relative on a leg worth 0.319.
+2. **Degree capping does cost**, with a clean monotonic dose-response (−0.046 / −0.062 / −0.070 /
+   −0.081 at caps 8/5/3/2) that 12 queries could not produce by chance. But at **cap 48 the cost is
+   zero** — it only touches extreme hubs.
+3. **Weight pruning is a non-lever**: dropping the bottom 60% of arcs by weight removes only **6%**
+   of arcs, because the weight distribution is massively tied.
+
+⚠️ **A ROBUSTNESS CHECK OVERTURNED MY FIRST READING.** The first run showed directed at **+0.011**
+("removing half the arcs makes it *better*"), and `mask_directed`'s `seed` was silently ignored —
+it built an unused Generator and hashed with a fixed multiplier, so every "seed" gave the identical
+orientation and the check existed in name only. Fixed: across three real orientations the graph-leg
+delta is **−0.004 every time** while the *fused* number swings ±0.007. **The fused number was the
+noisy one; the isolated leg was the signal.**
+
+⚠️ **STILL NOT THE REAL EXPERIMENT.** "Directed" orients each edge **at random**, because the cached
+adjacency is already symmetrised and the true direction is unrecoverable without ArcadeDB. A random
+orientation cannot be *better* than the semantically correct one, so this is a **lower bound** — but
+it is a bound, not the answer. Plus: 12 queries, and a 21,541-node graph extrapolated to 2×10⁹.
+
 ### The two levers that are actually left — both architectural, neither encoding
 
 §4's codec work is spent: ζ₄ is −3.6%, reference coding −2.5%, and bisection −14% at this degree.
