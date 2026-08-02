@@ -211,8 +211,13 @@ def bind_embed(fn):
         _embed_fn = fn
 
 
-def _embed_texts(texts):
-    fn = _embed_fn
+def _embed_texts(texts, fn=None):
+    # The `embed_fn=` argument threaded through CodeIndex/get_index/search_code was
+    # inert: the gate in _rebuild_vectors tested self.embed_fn while the call here
+    # only ever read the module global, so an index constructed with an explicit
+    # client silently produced no vectors. Prefer the caller's client, fall back to
+    # the globally bound one.
+    fn = fn or _embed_fn
     if not fn or not texts:
         return None
     try:
@@ -363,10 +368,6 @@ class CodeIndex:
             keep_chunks = [c for c in old_chunks if c["path"] in current
                            and c["path"] not in changed
                            and current.get(c["path"], {}).get("mtime") == files_meta.get(c["path"], {}).get("mtime")]
-            # index keep_chunks by path for vector reuse
-            keep_by_path = {}
-            for c in keep_chunks:
-                keep_by_path.setdefault(c["path"], []).append(c)
             new_chunks = []
             for rel in sorted(changed):
                 ap = os.path.join(self.root, rel)
@@ -377,7 +378,7 @@ class CodeIndex:
             # BM25 (cheap, rebuild always)
             self.bm25 = _BM25(self.tokens)
             # dense vectors: reuse kept, embed changed (and the query-relevant ones)
-            self._rebuild_vectors(keep_by_path, set(changed), man)
+            self._rebuild_vectors(keep_chunks, set(changed), man)
             # save manifest
             self._save_manifest({"root": self.root, "files": new_meta,
                                  "chunks": [{"path": c["path"], "start": c["start"], "end": c["end"],
@@ -390,7 +391,7 @@ class CodeIndex:
                   f"dense={'on' if self.vectors is not None else 'off'} "
                   f"in {time.time()-t0:.1f}s", flush=True)
 
-    def _rebuild_vectors(self, keep_by_path, changed_set, man):
+    def _rebuild_vectors(self, keep_chunks, changed_set, man):
         if np is None or self.embed_fn is None:
             self.vectors, self.dim = None, 0
             return
@@ -402,28 +403,38 @@ class CodeIndex:
             except Exception:                                  # noqa: BLE001
                 old_vecs = None
         old_chunks = man.get("chunks", []) if man else []
-        # map old chunk index → vector row (only valid for unchanged chunks, same order as keep_chunks)
-        # The kept vectors are the rows whose chunk path is NOT in changed_set, in old order.
-        keep_rows = []
+        # Map old chunk index → vector row. `self.chunks` is assembled by build() as
+        # `keep_chunks + new_chunks`, so row i of `base` MUST be the vector for
+        # keep_chunks[i] or every dense score is attributed to the wrong chunk.
+        #
+        # Selecting rows by "path not in changed_set" is NOT the same predicate build()
+        # used: it also keeps chunks of REMOVED files and of files whose mtime no longer
+        # matches. That yields more rows than there are kept chunks and silently shifts
+        # the whole matrix. Select on the chunks build() actually kept instead — they are
+        # a sublist of old_chunks in old order, so the rows line up by construction.
+        keep_ids = {(c["path"], c["start"], c["end"]) for c in keep_chunks}
         if old_vecs is not None and old_vecs.shape[0] == len(old_chunks):
-            for i, oc in enumerate(old_chunks):
-                if oc["path"] in changed_set:
-                    continue
-                keep_rows.append(i)
-            base = old_vecs[keep_rows] if keep_rows else np.zeros((0, old_vecs.shape[1]), dtype="float32")
+            keep_rows = [i for i, oc in enumerate(old_chunks)
+                         if (oc["path"], oc["start"], oc["end"]) in keep_ids]
+            base = (old_vecs[keep_rows] if keep_rows
+                    else np.zeros((0, old_vecs.shape[1]), dtype="float32"))
         else:
             base = np.zeros((0, 0), dtype="float32")
-        # embed the NEW chunks (the tail we just chunked) in batches
-        new_texts = [c["text"] for c in self.chunks[len(keep_chunks):]] if keep_chunks else [c["text"] for c in self.chunks]
-        # (when keep_chunks is empty — first build or full rebuild — new = all chunks)
-        if not keep_chunks:
+        # Only trust the reused block if it really is one row per kept chunk; otherwise
+        # re-embed everything rather than ship a misaligned index.
+        if base.shape[0] != len(keep_chunks):
+            base = np.zeros((0, 0), dtype="float32")
             new_texts = [c["text"] for c in self.chunks]
+        else:
+            # embed the NEW chunks (the tail build() just chunked) in batches;
+            # an empty keep set makes this the whole list, which is the full-rebuild case
+            new_texts = [c["text"] for c in self.chunks[len(keep_chunks):]]
         new_vecs = None
         if new_texts:
             rows = []
             for i in range(0, len(new_texts), EMBED_BATCH):
                 batch = new_texts[i:i + EMBED_BATCH]
-                v = _embed_texts(batch)
+                v = _embed_texts(batch, self.embed_fn)
                 if v is None:
                     break
                 try:
@@ -465,7 +476,7 @@ class CodeIndex:
         bm = self.bm25.score(q_tokens) if self.bm25 else [0.0] * len(self.chunks)
         dense = None
         if self.vectors is not None and np is not None:
-            qv = _embed_texts([query])
+            qv = _embed_texts([query], self.embed_fn)
             if qv is not None:
                 try:
                     qv = np.asarray(qv, dtype="float32")

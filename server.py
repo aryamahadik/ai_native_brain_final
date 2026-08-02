@@ -84,6 +84,12 @@ ARCADE_URL = os.environ.get("ARCADEDB_URL", "http://localhost:2480").rstrip("/")
 ARCADE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")
 # The knowledge graph (§2–§3 build) lives in a separate DB so the chat DB stays clean.
 ARCADE_KG_DB = os.environ.get("ARCADEDB_KG_DATABASE", "atmos_kg")
+# The GLOBAL auth/workspace registry. This was read as a bare `AUTH_DB` inside
+# `_measure_poll_tick` while only ever being assigned as a LOCAL in three other
+# functions, so the continuous-monitoring Measure daemon raised NameError on every
+# tick — swallowed by its `except Exception` and reported as "workspace enum failed",
+# which reads like a database outage rather than a typo. Defined once here.
+AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 from security.db_creds import get_arcade_auth  # dev-identical (root/playwithdata when env unset); prod fails closed
 from security.subproc_env import brain_env, untrusted_env  # least-privilege env for spawned subprocesses
 ARCADE_AUTH = get_arcade_auth()
@@ -16031,14 +16037,14 @@ class TokensReq(BaseModel):
 
 
 def _chat_prompt_extras():
-    """The non-webtool prompts the chat stack carries, keyed for the prompt registry + token meter
-    (CHAT_SYSTEM_PROMPT + the router prompt). webtool.prompt constants are auto-discovered on top."""
-    extras = {"CHAT_SYSTEM_PROMPT": ("chat", CHAT_SYSTEM_PROMPT)}
-    try:
-        extras["ROUTER_SYSTEM"] = ("router", _ROUTER_SYSTEM_PROMPT)
-    except Exception:
-        pass
-    return extras
+    """The non-webtool prompts the chat stack carries, keyed for the prompt registry + token
+    meter. webtool.prompt constants are auto-discovered on top.
+
+    The pre-turn router was deleted when chat became a single agentic loop, and its
+    `_ROUTER_SYSTEM_PROMPT` went with it — but the registration line stayed, wrapped in a
+    bare `except: pass` that turned the resulting NameError into a permanent silent no-op.
+    """
+    return {"CHAT_SYSTEM_PROMPT": ("chat", CHAT_SYSTEM_PROMPT)}
 
 
 @app.post("/api/chat/tokens")
@@ -18411,16 +18417,12 @@ def _platform_sections_context(focus="", per_cap=8):
                 for m in _mets if isinstance(m, dict)))
     except Exception as e:                                     # noqa: BLE001
         print("platform sections launches error:", e)
-    # 4) TEAM — members + roles
-    try:
-        _team = _team_payload() if "_team_payload" in globals() else None
-        _mem = (_team or {}).get("members") if isinstance(_team, dict) else None
-        if _mem:
-            out.append("[TEAM] " + "; ".join(
-                f"{(x.get('name') or x.get('email') or 'member')} ({x.get('role') or 'member'})"
-                for x in _mem[:20] if isinstance(x, dict)))
-    except Exception as e:                                     # noqa: BLE001
-        print("platform sections team error:", e)
+    # 4) TEAM — NOT BUILT. This slot held a `_team_payload()` call guarded by
+    #    `if "_team_payload" in globals()`, which is permanently False: the function lives in
+    #    auth/routes.py, not here, and takes a `ctx` the call never passed. So the [TEAM]
+    #    section has never appeared in the platform context. Removed rather than left as a
+    #    branch that reads as working. Populating it needs a request ctx this helper is not
+    #    given, which is a feature change, not a cleanup.
     # 5) CALENDAR — upcoming meetings (title + when)
     try:
         from calevents import store as _cal
