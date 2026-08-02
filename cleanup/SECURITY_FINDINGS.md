@@ -114,6 +114,46 @@ which is a product decision, so nothing was changed.
 
 ---
 
+### F6 · Impersonation-token binding failed OPEN  *(HIGH — account takeover)*
+`admin/routes.py::_redeem_impersonation`. SEC-017 binds the one-time impersonation token
+to the **issuing admin's session id**, and the docstring claims *"a DIFFERENT
+authenticated session is refused"*. True, but incomplete: the whole check sat inside
+`if caller_tok:`, so a request carrying **no session cookie at all** skipped it and
+redeemed the token. The exchange is also CSRF-exempt.
+
+Anyone holding a leaked link — screen-share, a paste into Slack, a shared machine —
+could redeem it while signed out and receive a session **as the target user**.
+
+Fixed to compare unconditionally. A failed attempt still **re-arms** the token within
+its TTL, so a wrong-browser click does not burn the link.
+**Proven:** no session → REFUSED (and re-armed) · correct admin → REDEEMED · different
+admin → REFUSED.
+
+### F7 · A platform-wide shared token could write into any tenant's database  *(MEDIUM)*
+`server.py::meeting_agent_caption_ep` is in the middleware's public-exact set, so it gets
+no session, no workspace gate and no workspace-DB contextvar — its only auth is a
+**platform-wide** shared token. It took `db` straight from the request body, and an empty
+value fell back to the **global default database**.
+
+Its sibling (the LiveKit webhook) already validates with `_valid_workspace_db` and says
+in-comment that this is exactly what it prevents. The agent parses `db` out of the room
+name `mtg_<db>__<eid>` and always sends it, so the guard rejects nothing legitimate.
+**Proven:** `ws_evil` / `''` / `atmos` → `invalid-workspace`; a real workspace → proceeds.
+
+### F8 · SQL injection in the avatar lookup  *(MEDIUM)*
+`auth/avatars.py::people_for` built an f-string SQL `IN` list over user ids whose only
+sanitisation was stripping single quotes. **Backslashes survived**, so a stored id could
+escape the literal and rewrite the SELECT against the global `atmos_auth.users` table.
+Now binds `:p0..:pN`, matching `auth/store.get_presence_many`.
+**Proven:** emitted SQL is `IN [:p0, :p1, :p2]` with the payloads in params.
+
+### F9 · Non-constant-time secret compare  *(LOW)*
+The same agent-caption route compared `MEETING_AGENT_TOKEN` with `!=`, which
+short-circuits on the first differing byte, while the identical secret is checked with
+`hmac.compare_digest` one handler away. Now constant-time.
+
+---
+
 ## NEEDS YOUR CALL
 
 ### N1 · The AI chat section is never permission-gated  *(authorization + seat entitlement)*
@@ -169,3 +209,44 @@ code, but it is 411 MB of orphaned dependency cache.
 
 Not deleted: removing 411 MB of your disk is irreversible and outside "clean the dead code
 in the codebase". Say the word and it goes.
+
+---
+
+### N4 · Signup confirms whether an email is registered  *(LOW — user enumeration)*
+`auth/routes.py:395` returns **409 "An account with that email already exists."**
+`login` and `forgot` were deliberately made generic and timing-equalised to avoid exactly
+this, so signup is an inconsistency, not an oversight elsewhere. An attacker can test a
+list of emails for membership.
+
+Not changed because the fix alters a real UX: the honest version returns a generic
+"check your inbox" for both cases and drives the truth through email verification, which
+means a user who genuinely forgot they had an account gets a less helpful message.
+**Your call on which you want.**
+
+### N5 · `/api/favicon` rate limit is one global bucket, not per-IP
+`_ratelimit_heavy("favicon", …)` derives its key from the active workspace/user, and this
+route is public — so every anonymous caller shares one bucket. One client can exhaust it
+for everyone (a cheap denial of service against a cosmetic endpoint), or evade it.
+The correct helper already exists: `security.ratelimit._client_key`, used by the per-IP
+`rate_limit()` dependency. Left alone because changing a limiter's key affects live
+traffic shaping.
+
+---
+
+## DEFERRED DEAD CODE — verified dead, deliberately NOT removed
+
+Each of these is provably unreachable. Each was left because removing it is a **product
+decision or an API change**, not a cleanup.
+
+| # | What | Size | Why deferred |
+|---|---|---|---|
+| **X1** | The scraper's Supabase persistence cluster (`push_signals_to_supabase`, `update_scrape_run_in_supabase`, the two `load_seen_*` loaders, `normalize_scrape_url`) | ~330 LOC | Unreachable — all three callers pass `product_id=None, scrape_id=None`, one commented *"no Supabase — file output only"*. But removing it means editing the **live `ai_web_scraper()` body** and dropping two parameters from its **public signature**. |
+| **X2** | `livechat/matrix_adapter.py` | 143 LOC | Zero code imports; `LIVECHAT_MATRIX` absent from `.env` and `deploy/`. But `LIVECHAT.md:95` documents it as an optional Matrix/Tuwunel federation bridge and points readers at its header for setup. Deleting it removes a **documented capability**. |
+| **X3** | 7 orphan `act/` HTTP routes (`act_set_meta`, `act_gantt`, `act_workflows`, `act_mirror_event`, `act_github_link`, `act_person_availability`, `act_earliest`) | ~64 LOC | No frontend caller — but the evidence is **client-side only**, and these are public HTTP endpoints. Removing them changes the API surface (and the route sha1 the gate pins). `POST /api/act/{iid}/meta` is the riskiest: a generic patch-shaped mutation endpoint whose absent caller could mean the UI regressed. |
+| **X4** | `ingest` `save_bulk`, livechat `thread_summary` / emoji / `unfurl` routes, `lc_meta` | ~74 LOC | Same reason as X3 — public route surface. (The `_unfurl` **helper** is live and imported by name from `server.py`; only the route is dead.) |
+| **X5** | `livekit_agent/` | 144 LOC | Verifier returned **UNCERTAIN**. Only `meetings/transcribe_agent.py` is installed by `deploy/setup.sh`, but two transcription agents existing is a deployment question. |
+| **X6** | `memory/llm.py`'s `model=` parameter, `memory.grounding` casefile_ledger | ~14 LOC | A parameter is a public signature; the ledger came back UNCERTAIN. |
+| **X7** | 24 ruff `F841` unused variables | ~24 LOC | Several are deliberate discards or assignments whose **call has a side effect**; the classification exists in the workflow output but the payoff is one line each and the false-positive rate is the highest of any category. |
+
+**Recommendation:** X1 and X2 are the two worth deciding — together ~470 LOC. X3/X4 are
+API-surface calls best made as one batch with a route-baseline refresh.
