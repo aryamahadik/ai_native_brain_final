@@ -97,6 +97,21 @@ dead `atmos.generated.css` / `build-css.mjs` / `tokens.css` / `.design-reference
 `atmos-ui/index.js`). Not done because it changes rendered output and there is no browser
 here to confirm it improves rather than regresses the Settings layout.
 
+### F5 · The correlations card in `HypothesesView` is unstyled
+`HypothesesView.js:1435-1452` renders `iv-cor__glyph`, `iv-cor__chip`, `iv-cor__shared`
+and 6 siblings. At `HEAD` **every one of their 11 CSS rules** was scoped
+`.iv-page .iv-live-cor .iv-cor__…` — and `.iv-live-cor` is rendered by **no source in
+the repo**. It went away with `CorrelationsView.js`, which was deleted before this
+campaign.
+
+So those rules could never match and the elements have been rendering unstyled. Measured
+per class: 11 rules total, **0** of them outside the dead ancestor.
+
+Found because the dead-CSS strip removed those never-matching rules and the post-check
+flagged the 9 classes; chasing it down proved the loss was already real. Restoring the
+rules would not fix anything — either the selector scope or the markup has to change,
+which is a product decision, so nothing was changed.
+
 ---
 
 ## NEEDS YOUR CALL
