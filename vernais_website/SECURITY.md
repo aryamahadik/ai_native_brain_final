@@ -26,7 +26,7 @@ and keep you updated on the resolution.
   no server, no loaders or actions, no RSC entry point. The affected code path does not ship.
   There is no fixed release: the advisory range runs to 8.2.0 and 7.18.2 is the newest published.
 - `7.11.0` sits inside **GHSA-wrjc-x8rr-h8h6** (open redirect via a backslash in `<Link>` /
-  `useNavigate`), which we *were* exposed to. `src/lib/useSpaLinks.ts` is a document-level click
+  `useNavigate`), which we _were_ exposed to. `src/lib/useSpaLinks.ts` is a document-level click
   handler, and its old "starts with `/` but not `//`" test admitted `/\evil.com` — one leading
   slash, not `//`, and it resolves to `https://evil.com`.
 

@@ -15,7 +15,8 @@
     "test": "vitest run",
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm run test && npm run build",
     "scope-css": "node scripts/scope-css.mjs",
-    "sync-motion": "node scripts/sync-motion.mjs"
+    "sync-motion": "node scripts/sync-motion.mjs",
+    "audit:check": "node scripts/audit-check.mjs"
   },
   "engines": {
     "node": ">=20"
