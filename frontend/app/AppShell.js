@@ -54,7 +54,6 @@ import ProfileSetup from '@/components/auth/ProfileSetup';
 import DomainVerification from '@/components/auth/DomainVerification';
 import PlanSelection from '@/components/billing/PlanSelection';
 import WorkspaceSelect from '@/components/auth/WorkspaceSelect';
-import AccountModal from '@/components/auth/AccountModal';
 import WorkspaceTransition from '@/components/WorkspaceTransition';
 import VernaisLoader from '@/components/VernaisLoader';
 import authApi from '@/lib/authApi';
@@ -144,7 +143,6 @@ export default function AppShell() {
   const [iam, setIam] = useState(null);
   const iamRequestRef = useRef(0);
   const [showAddWorkspace, setShowAddWorkspace] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
   const [transition, setTransition] = useState(null);   // {name,logo,slug,kind,phase} while a workspace transition plays
   const [onbError, setOnbError] = useState('');          // create/join error surfaced back to the Onboarding form
   const [entered, setEntered] = useState(false);         // has the user entered a workspace (→ show the shell)?
@@ -1276,13 +1274,6 @@ export default function AppShell() {
     <>
       {gate}
       {entered && addOverlay}
-      {showAccount && session?.user && (
-        <AccountModal
-          user={session.user}
-          onClose={() => setShowAccount(false)}
-          onLogout={() => { setShowAccount(false); onLogout(); }}
-        />
-      )}
       {transition && <WorkspaceTransition key="wst" {...transition} />}
       <NotifyHost />
       <MeetingHost />
