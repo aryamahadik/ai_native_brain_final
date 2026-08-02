@@ -13,14 +13,40 @@
     <meta property="og:site_name" content="Vernais" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta property="og:image" content="/assets/og/social-card.png" />
-    <meta name="twitter:image" content="/assets/og/social-card.png" />
+    <!-- ABSOLUTE, not relative. Open Graph does not resolve a relative og:image against the page
+         URL, so `/assets/...` means the card has no image at all on Slack, LinkedIn, X, iMessage.
+         The prerenderer replaces these per route; this is the value the raw shell ships with, and
+         the shell is what serves anything the prerender ever misses. Keep it absolute. -->
+    <meta property="og:image" content="https://vernais.com/assets/og/social-card.png" />
+    <meta property="og:image:width" content="1376" />
+    <meta property="og:image:height" content="768" />
+    <meta property="og:image:alt" content="Vernais by Atmosphor" />
+    <meta name="twitter:image" content="https://vernais.com/assets/og/social-card.png" />
+    <!-- FONTS, LOADED WITHOUT BLOCKING THE FIRST PAINT.
+         A plain <link rel="stylesheet"> to fonts.googleapis.com is render-blocking, and worse than
+         it looks: the browser cannot even DISCOVER the actual font files on fonts.gstatic.com until
+         that first request comes back, so it is a serialised two-origin round trip sitting directly
+         in front of Largest Contentful Paint — on the very pages that are now prerendered and could
+         otherwise paint immediately.
+         `media="print"` makes the browser fetch the sheet at low priority without applying it;
+         `onload` flips it to `all` once it has arrived. Text paints straight away in the fallback
+         face and swaps when Inter lands (the URL already carries `display=swap`). <noscript> keeps
+         the original blocking behaviour for anything that does not run JS, so the font is never
+         simply lost. -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <!-- Google tag (gtag.js) — GA4. send_page_view:false because this is a
          client-routed SPA: page_view is sent per route change from
          src/lib/gtag.ts (see usePageviews) so views are counted once and

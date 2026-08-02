@@ -1,1 +1,11 @@
-/*    /index.html   200
+# Netlify / Cloudflare Pages fallback rules. Caddy (the real host, see deploy/Caddyfile) ignores this
+# file, but it ships inside dist/ and would be honoured verbatim on either of those platforms.
+#
+# It used to be `/*  /index.html  200` — a catch-all answering EVERY unknown URL with the app shell
+# and a SUCCESS status. That is exactly the soft 404 the prerender work removes: an unlimited supply
+# of indexable 200-status copies of the home page, with crawl budget spent on them instead of the 25
+# real pages. It was right when the SPA shell was the only thing being served; it is wrong now that
+# every route is its own file on disk.
+#
+# Real 404 status, so an unknown URL is honestly unknown on whichever host serves this build.
+/*    /404.html   404

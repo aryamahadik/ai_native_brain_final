@@ -12,18 +12,59 @@
 # no cross-site cookie juggling. Every one of these origins is in ATMOS_CORS_ORIGINS.
 # ═══════════════════════════════════════════════════════════════════════════════
 
-vernais.com, www.vernais.com {
+# ONE canonical hostname. Both names used to answer 200 with identical content and no canonical
+# tag, which is duplicate content: Google picks a winner on its own and the ranking signals that
+# should have accrued to one URL are split across two. A 301 to the apex makes the choice ours and
+# passes the signal; it also matches the <link rel="canonical"> the build writes into every page.
+www.vernais.com {
+	redir https://vernais.com{uri} permanent
+}
+
+vernais.com {
 	encode gzip zstd
 
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8000
 	}
 
-	# marketing SPA (Vite static build) — SPA fallback to index.html
+	# marketing site (Vite static build, PRERENDERED per route by scripts/prerender.mjs)
 	handle {
 		root * __REPO__/vernais_website/dist
-		try_files {path} /index.html
+
+		# `{path}/index.html` is what serves the prerendered pages, and it MUST come before any
+		# fallback: the build writes /pricing/index.html, /docs/asking/index.html and so on, and
+		# without this line a request for /pricing would skip straight past them to the generic
+		# shell — every crawler would still get one title for the whole site and the prerender
+		# would be dead weight.
+		#
+		# THERE IS DELIBERATELY NO `/index.html` FALLBACK. Every route the site serves, including
+		# all eight /docs/:section pages, is now a real file, so an unmatched path is genuinely
+		# unknown — and answering it with the SPA shell meant a 200 status on every typo'd, stale
+		# or invented URL. Google calls that a soft 404: an unlimited supply of indexable 200-status
+		# pages, and crawl budget spent on them instead of the 27 real ones. `handle_errors` serves
+		# the prerendered 404 page WITH a 404 status, which is the honest answer and the one every
+		# crawler, monitor and link checker is asking for.
+		try_files {path} {path}/index.html
 		file_server
+	}
+
+	# `handle_errors` belongs to the SITE block, not inside a `handle` — it defines the routes that
+	# run when a handler above returns an error, which for a static site is "that file is not there".
+	#
+	# SCOPED TO 404 on purpose: this block also sees errors from the /api/* reverse_proxy above, and
+	# a backend 502 must keep whatever the backend said rather than being handed an HTML marketing
+	# page. `status 404` is what makes the response an actual 404 — `file_server` writes 200 for any
+	# file it successfully serves, so without it this would serve the not-found PAGE with a success
+	# STATUS, which is the soft 404 again wearing better copy.
+	handle_errors {
+		@notfound expression {err.status_code} == 404
+		handle @notfound {
+			root * __REPO__/vernais_website/dist
+			rewrite * /404.html
+			file_server {
+				status 404
+			}
+		}
 	}
 }
 

@@ -139,8 +139,16 @@ fi
 
 # ── 6. Caddy (if you edited routing) ─────────────────────────────────────────
 if changed '^deploy/Caddyfile$'; then
-  say "Caddyfile changed → rendering + reloading Caddy…"
-  run "sed 's#__REPO__#$REPO#g' '$REPO/deploy/Caddyfile' > /etc/caddy/Caddyfile && systemctl reload caddy"
+  say "Caddyfile changed → rendering + validating + reloading Caddy…"
+  # VALIDATE BEFORE INSTALLING. This used to render straight over /etc/caddy/Caddyfile and then
+  # reload: a bad config left the reload failing (site stays up on the old one, fine) but the BROKEN
+  # file sitting on disk — so the next restart or reboot would refuse to start Caddy and take every
+  # site down, hours later and with no obvious cause. Render to a temp file, validate, and only then
+  # install. `caddy validate` also catches a directive the installed Caddy is too old to know.
+  run "sed 's#__REPO__#$REPO#g' '$REPO/deploy/Caddyfile' > /tmp/Caddyfile.new \
+    && caddy validate --config /tmp/Caddyfile.new --adapter caddyfile \
+    && install -m 0644 /tmp/Caddyfile.new /etc/caddy/Caddyfile \
+    && systemctl reload caddy"
   ok "Caddy reloaded."
 fi
 

@@ -133,8 +133,22 @@ export function navigateTo(to: string, replace = false): void {
   window.dispatchEvent(new Event(NAV_EVENT));
 }
 
-export function BrowserRouter({ children }: { children: ReactNode }) {
-  const [location, setLocation] = useState<Location>(readLocation);
+export function BrowserRouter({
+  children,
+  location: initial,
+}: {
+  children: ReactNode;
+  /** Prerendering only: the URL being rendered, since there is no `window` at build time. */
+  location?: string;
+}) {
+  const [location, setLocation] = useState<Location>(() => {
+    if (initial) {
+      const [p, rest = ''] = initial.split('#');
+      const [pathname, search = ''] = p.split('?');
+      return { pathname, search: search ? `?${search}` : '', hash: rest ? `#${rest}` : '' };
+    }
+    return readLocation();
+  });
   useEffect(() => {
     const sync = () => setLocation(readLocation());
     window.addEventListener('popstate', sync);

@@ -22,14 +22,33 @@ export interface PageDef {
   title?: string;
   /** Per-route meta description + og:description. */
   description?: string;
+  /**
+   * Keep this route out of the sitemap and mark it `noindex`. For pages that exist for a person who
+   * already knows the URL, not for a searcher — a login form ranking for anything is a bad result
+   * for whoever clicks it.
+   */
+  noindex?: boolean;
 }
+
+/**
+ * A page component whose module can also be loaded EAGERLY. The extra `load` is for the build-time
+ * prerenderer: `renderToString` does not await `React.lazy`, so rendering the route tree directly
+ * would emit the Suspense fallback for every page — which is exactly what it did, 23 identical
+ * 1KB shells. Awaiting `load()` and rendering the resolved component is the supported way to get
+ * the real markup, without reaching into React's lazy internals.
+ */
+export type LoadableComponent = ComponentType & { load: () => Promise<ComponentType> };
 
 /** Wrap a named export in a lazily-loaded, code-split chunk. */
 function page(
   loader: () => Promise<Record<string, ComponentType>>,
   exportName: string,
-): ComponentType {
-  return lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+): LoadableComponent {
+  const Lazy = lazy(() =>
+    loader().then((mod) => ({ default: mod[exportName] })),
+  ) as unknown as LoadableComponent;
+  Lazy.load = () => loader().then((mod) => mod[exportName]);
+  return Lazy;
 }
 
 export const PAGES: PageDef[] = [
@@ -264,6 +283,10 @@ export const PAGES: PageDef[] = [
   {
     path: '/sign-in',
     label: 'Sign in',
+    // The one page with nothing for a searcher: invite-only, so a result here can only disappoint
+    // whoever clicks it. Still prerendered (it is a real page and gets shared directly), just kept
+    // out of the sitemap and marked noindex.
+    noindex: true,
     title: 'Sign in | Vernais',
     description:
       "Vernais is invite-only. Enter your invite code to reach your workspace, or request an invite or book a demo if you don't have one yet.",
