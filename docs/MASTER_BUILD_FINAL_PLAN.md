@@ -286,27 +286,59 @@ degree is the regime a knowledge graph lives in, and it inverts which term domin
 Elias-Fano, implemented and measured (`tools/elias_fano.py`, select index **counted**, not omitted):
 **86,164 → 22,109 B, 3.90×**, taking the whole artifact **−27%** to 3.22× vs raw CSR.
 
-**The corrected budget, with every column counted:**
+**This section's own numbers were already inconsistent, and the budget used the wrong half.** The
+Stage 0 list in §8 says *"Elias-Fano CSR offsets — **44.6%** of topology cost at degree 2.76"*.
+The measured 37% at degree 5.34 sits exactly between that and §4's 7%. The correct figure was in
+the document the whole time.
 
-| | stream | EF offsets | MPH | centroids | **total** | |
+### E5 — the SECOND axis: bits/arc vs DEGREE (`tools/measure_degree.py`)
+
+E1 pinned density at 14.00 arcs/node and measured the slope in **N**; the budget then applied that
+slope at **1.765**. Holding N fixed at 300,000 and sweeping degree instead:
+
+| degree | 1.50 | 2.00 | 3.00 | 5.00 | 8.00 | 14.00 | 22.00 |
+|---|---|---|---|---|---|---|---|
+| natural | 19.96 | 19.49 | 18.76 | 17.76 | 16.78 | 15.59 | 14.61 |
+| + bisection | 17.14 | 16.63 | 16.03 | 14.84 | 13.92 | 12.75 | 11.79 |
+
+**−1.38 bits/arc per doubling of degree**, identical for both orderings — so the two axes separate
+cleanly, and the correction from degree 14 to 1.765 is **+4.12 bits/arc** the budget was not
+carrying. A sparser list crosses the same id space in fewer, **larger** jumps.
+
+**A second result in the same data: bisection's gain also shrinks with degree** — **−19.3%** at
+degree 22 but only **−14.1%** at degree 1.5. The −22.3% headline (measured on a degree-35 BFS ball)
+does not hold at the budget's operating point either.
+
+### The budget, recomputed — `python3 -m tools.budget`
+
+Two independent paths through the same measurements, reported as a **range** because both axes are
+extrapolated (measured at 3×10⁵–4.8×10⁶ nodes and degree 1.5–22; the target is 2×10⁹ at degree
+1.7–3.3, and the N-slope was only ever measured *at* degree 14):
+
+| | 2 B | 3 B |
+|---|---|---|
+| **degree 1.72** — one direction stored (the plan's figure) | **14.5 – 15.3 GB** | 21.7 – 23.0 GB |
+| **degree 3.33** — both directions, which our own undirected traversal actually needs | 23.9 – 25.4 GB | 35.9 – 38.2 GB |
+
+⚠️ **A 16 GB machine cannot give one process 16 GB** — the OS, the embedder and the query encoder
+are resident too, so **~13 GB is the practical ceiling**. Solving for what actually fits (a fixed
+point, since raising N raises bits/arc which raises the footprint again):
+
+| RAM for the graph | 8 | 10 | **13** | 16 | 24 | 32 |
 |---|---|---|---|---|---|---|
-| **2 B**, ζ₄ only | 11.25 | 1.77 | 0.70 | 1.19 | **14.9 GB** | tight |
-| **2 B**, + bisection | 8.75 | 1.68 | 0.70 | 1.19 | **12.3 GB** | **fits** |
-| **3 B**, ζ₄ only | 16.88 | 2.65 | 1.05 | 1.79 | **22.4 GB** | no |
-| **3 B**, + bisection | 13.12 | 2.53 | 1.05 | 1.79 | **18.5 GB** | **no** |
+| one direction | 1.07 B | 1.32 B | **1.70 B** | 2.08 B | 3.08 B | 4.0 B |
+| both directions | 0.66 B | 0.82 B | **1.05 B** | 1.28 B | 1.89 B | 2.49 B |
 
-**2 B fits at 12.3 GB. 3 B does NOT fit 16 GB — 18.5 GB, and the stream alone is 13.1 of it.**
-An earlier revision of this section said 3 B fit at 15.6 GB; that figure omitted the offsets.
-Reaching 3 B needs ~14.6 bits/arc, which is *published BV quality at 4.85 M nodes* — and our own
-E1 slope says bits/arc **rises** with N, so it is not reachable by encoder work alone.
+**HONEST BOTTOM LINE: on measured numbers, 2 B does not fit a 16 GB machine, and 3 B is not close.**
+Earlier revisions of this section claimed 12.3 GB and then 15.6 GB for 2 B; both omitted a term.
+The reachable target on this hardware is **~1.0–1.7 B nodes**, depending on whether the traversal
+structure stores one direction or two — and that single choice is worth **1.6×**, larger than every
+codec lever in §4 combined. **It is now the most important open decision in the plan.**
 
-⚠️ **AND A SECOND AXIS THE BUDGET IS STILL NOT CARRYING.** E1 pinned density at **14.00 arcs/node**
-and measured the slope in **N**; the budget then applies that slope at **1.76 arcs/node**. The data
-already hints the error runs the unsafe way — 320 k @ degree 35.5 → 13.48 bits/arc, but 4.85 M @
-degree 14.2 → **16.25**. N rose and degree *fell*, and E1 credited all of it to N. A sparser list
-crosses the same id space in fewer, **larger** jumps, so bits/arc should RISE as degree falls.
-`tools/measure_degree.py` (E5) holds N fixed and sweeps degree to read that axis directly.
-**Until E5 lands, treat even the 2 B figure as optimistic.**
+**The lever that is left is architectural, not encoding.** §1 SETTLED *"disk in traversal: zero"*,
+which forces full residency and is what caps this. The competing design streams compressed pages
+from SSD precisely so it does not have to hold the graph. That is a design choice we ruled out,
+not a physical limit.
 
 ### Lever 1 validated for ACCURACY — the one that is ours (`tools/ablate_demotion.py`)
 
