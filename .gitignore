@@ -80,3 +80,4 @@ kg_backups/
 
 # TypeScript incremental build artifact — regenerated, never commit
 *.tsbuildinfo
+tools/libzeta.dylib

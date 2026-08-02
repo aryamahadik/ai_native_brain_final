@@ -101,9 +101,28 @@ Do not size the pyramid by `n_crit`; size it by fan-out cost and measured routin
 | parallelism | chunked `parallel_for` + atomic chunk index, 64 B padded counters | SETTLED — not work-stealing |
 | disk in traversal | **zero** | SETTLED |
 
-MLP ≥ 10 is written into the **L0 API**, not left as advice: Elias-Fano's 10.3 bits/arc saving is
-only affordable at that concurrency, so anyone who later "simplifies" the push to a serial walk
-converts the largest compression win into a **13.9 ms** latency regression.
+~~MLP ≥ 10 is written into the **L0 API**, not left as advice: Elias-Fano's 10.3 bits/arc saving is
+only affordable at that concurrency.~~ **STATED REASON REFUTED — Stage 1 E4** (`tools/zeta_codec.c`
++ `tools/measure_decode.py`). A real bit-level ζ₄ codec was written in C and round-tripped
+byte-identically over 3 M real gaps, then interleaved decoding was measured against a **same-loop
+one-cursor baseline**, so harness overhead could not be mistaken for the effect:
+
+| streams | 1 | 2 | 4 | 8 | 10 | 16 | 32 |
+|---|---|---|---|---|---|---|---|
+| vs S=1 | 1.00× | 1.04× | **1.06×** | 0.87× | **0.96×** | 1.04× | 1.04× |
+
+**Interleaving buys ≤6%, saturates at S=4, and S=10 is no better than S=1** — the extra cursors
+thrash cache faster than they hide dependent loads. And decode is nowhere near the budget anyway:
+3,000 arcs cost **~0.08 ms** against a ~1 ms traversal budget, two orders of magnitude of slack.
+
+⚠️ **This does not refute the contract, only its stated justification.** MLP exists to hide **SSD**
+latency and every number here is in RAM. The contract must be re-argued on I/O grounds in Stage 2
+or dropped — it may not be defended on decode cost. *(Ninth hypothesis of mine killed by my own
+experiment.)*
+
+**Bonus correction, in our favour:** the real encoder spends **1.44% fewer bits** than the numpy
+length model every other measurement in this document used, so every bits/arc figure here is
+slightly **pessimistic** (27.4 → ~27.0 at 2×10⁹).
 
 **Caveat carried forward, not hidden:** ACL's error guarantee is vacuous precisely at hubs, and hub
 *capping* is not covered by it at all — capping modifies the graph, so the output is an accurate PPR
