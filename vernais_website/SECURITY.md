@@ -14,22 +14,33 @@ Please include:
 Do not open a public issue for security reports. We will acknowledge your report
 and keep you updated on the resolution.
 
-## Known `npm audit` output — do not "fix" it by downgrading
+## Dependency advisories
 
-`npm audit` reports **GHSA-qwww-vcr4-c8h2** (React Router, "RSC Mode CSRF Bypass") against
-`react-router-dom@7.18.2`, and offers `npm audit fix --force` to install `7.11.0`.
+`npm audit` reports **zero vulnerabilities**, and `npm run audit:check` fails the build on any new
+one. Run it before pushing; `npm run verify` covers typecheck, lint, format, tests and build.
 
-**Do not take that suggestion.** It trades an advisory we are not exposed to for one we are:
+### Why there is no router dependency
 
-- The RSC advisory needs React Router's **RSC / framework mode** — a server, server actions and
-  `@react-router/dev`. This site is a static Vite SPA: `createRoot` + `BrowserRouter` + `Routes`,
-  no server, no loaders or actions, no RSC entry point. The affected code path does not ship.
-  There is no fixed release: the advisory range runs to 8.2.0 and 7.18.2 is the newest published.
-- `7.11.0` sits inside **GHSA-wrjc-x8rr-h8h6** (open redirect via a backslash in `<Link>` /
-  `useNavigate`), which we _were_ exposed to. `src/lib/useSpaLinks.ts` is a document-level click
-  handler, and its old "starts with `/` but not `//`" test admitted `/\evil.com` — one leading
-  slash, not `//`, and it resolves to `https://evil.com`.
+The site has its own ~200-line router (`src/lib/router.tsx`) instead of `react-router-dom`. That was
+a security decision, not a preference. Two live advisories covered `6.0.0 - 7.17.0` (open redirect
+via a backslash in `<Link>` / `useNavigate`) and `7.12.0 - 8.2.0` (RSC-mode CSRF). Their union is
+every published version, so **no release satisfied both** — and the downgrade `npm audit fix --force`
+recommended was measured to report **nine** advisories, including an XSS and several DoS, before
+pointing back at the version it came from.
 
-That call site now resolves each href with the URL parser and navigates only when the result is
-same-origin, so the redirect is closed in our own code as well as in the library. Re-check this note
-if a React Router release ever clears both advisories.
+The reason advisories kept landing is that a static marketing site was carrying an application
+framework. React Router v7 ships server rendering, RSC mode, data routers, loaders, actions and a
+manifest endpoint; this site uses 25 hardcoded routes, one `:param`, and no server. Every recent
+advisory was in a code path the site never executed. Removing the dependency removed the exposure,
+and took ~38 kB off the vendor bundle.
+
+If a router with real routing needs is ever required, use a maintained one — do not grow that file.
+
+### The open redirect that was real
+
+`src/lib/useSpaLinks.ts` is a document-level click handler that turns internal anchors into SPA
+navigations. Its old test was `startsWith('/') && !startsWith('//')`, which admitted `/\evil.com`:
+one leading slash, not `//`, and browsers normalise the backslash so it resolves to
+`https://evil.com`. It now resolves each href with the URL parser and navigates only when the result
+is same-origin, and `navigateTo` in the router applies the same rule — so an off-site target can
+never be pushed into history from either path.

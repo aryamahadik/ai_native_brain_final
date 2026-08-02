@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { NavLink, Link, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation } from '@/lib/router';
 import { PAGES } from '@/pages/registry';
 import { NavAccount } from './NavAccount';
 import './SiteNav.css';

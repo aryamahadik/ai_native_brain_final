@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route } from '@/lib/router';
 import { PAGES } from '@/pages/registry';
 import { useSpaLinks } from '@/lib/useSpaLinks';
 import { useScrollToTop } from '@/lib/useScrollToTop';

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from '@/lib/router';
 import { SiteNav } from '@/components/SiteNav/SiteNav';
 import { Footer } from '@/components/Footer/Footer';
 import { useBodyBackground } from '@/lib/useBodyBackground';

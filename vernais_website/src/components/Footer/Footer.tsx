@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/router';
 import { PAGES, FOOTER_GROUPS } from '@/pages/registry';
 import './Footer.css';
 

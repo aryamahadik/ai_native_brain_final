@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/router';
 import { useSession } from '@/lib/session';
 
 /** Compact account mark: always show the profile's first initial, never an image avatar. */

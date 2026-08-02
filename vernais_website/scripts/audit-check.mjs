@@ -20,23 +20,17 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-/** Advisories we have looked at and consciously accepted, each with an expiry. */
-const ACCEPTED = [
-  {
-    ghsa: 'GHSA-qwww-vcr4-c8h2',
-    what: 'React Router: RSC Mode CSRF Bypass',
-    why: [
-      'Needs React Router RSC / framework mode: a server, server actions and @react-router/dev.',
-      'This site is a static Vite SPA (createRoot + BrowserRouter + Routes) with none of those,',
-      'so the affected code path is not shipped and cannot be reached.',
-      'There is also nothing to upgrade to: the range runs to 8.2.0 and no 8.x exists.',
-      'npm offers react-router-dom@7.11.0, which is INSIDE GHSA-wrjc-x8rr-h8h6 (open redirect via',
-      'a backslash in <Link>/useNavigate) — an issue this site WAS reachable for. Taking that',
-      'downgrade would trade a bug we cannot hit for one we could. See SECURITY.md.',
-    ],
-    reviewBy: '2026-11-01',
-  },
-];
+/**
+ * Advisories we have looked at and consciously accepted, each with an expiry.
+ *
+ * DELIBERATELY EMPTY. The site currently has zero advisories, so this gate is simply "any advisory
+ * fails" — which is the strongest and simplest thing it can be. The list exists for the case where
+ * an advisory genuinely cannot be acted on; entries must carry a reason and a `reviewBy` date so an
+ * accepted risk expires instead of becoming permanent. Prefer removing the dependency: the one entry
+ * this list ever held was React Router, and deleting that dependency was both the real fix and a
+ * smaller bundle.
+ */
+const ACCEPTED = [];
 
 const accepted = new Map(ACCEPTED.map((a) => [a.ghsa, a]));
 const idOf = (url) => (String(url || '').match(/GHSA-[a-z0-9-]+/i) || [''])[0];

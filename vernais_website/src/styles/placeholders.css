@@ -114,7 +114,12 @@
   margin: 0;
 }
 .vph-label--quote {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
   font-size: 22px;
   font-weight: 400;
   line-height: 1.3;
