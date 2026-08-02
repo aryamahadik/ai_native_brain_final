@@ -579,7 +579,7 @@ question is now answered by a measurement, and **three of the answers contradict
 |---|---|---|---|
 | **E1** | does bits/arc grow with N? | `measure_topology_scaling` · `stage1_complete` | **YES: +0.96/doubling** with density pinned to 14.00 arcs/node → **27.4 bpa at 2×10⁹**. An earlier, only partially density-matched run said +0.83 and was optimistic |
 | **E1b** | how much is the *encoder* costing us? | `measure_codecs` | **ζ₄ is best** of {varint, γ, δ, ζ₂, ζ₃, ζ₄}: −5.5% at 320 k, −3.6% on the full graph. **Reference/copy coding is worth only −2.5%**, not the −15% assumed |
-| **E2** | does reordering pay? | `bisect_bp` | **−22.3% / −20.7% / −21.8%** at 100 k / 320 k / 1 M, vs a published −26.6%. My first implementation was **worse than natural order** — see below |
+| **E2** | does reordering pay? | `bisect_bp` | **−22.3% / −20.7% / −21.8% / −22.1%** at 100 k / 320 k / 1 M / **the full 4.85 M-node graph** (16.25 → 12.66), vs a published −26.6% whose encoder also carries the reference coding E1b measured separately at −2.5%. My first implementation was **worse than natural order** — see below |
 | **E3** | does demotion cost recall? | `ablate_demotion` | **No detectable cost.** 9 of 12 queries byte-identical, sign test p = 1.000, R@20 rose, MRR unchanged. Set size confirmed structurally at **37.6%** |
 | **E4** | what is the real decode rate, and does MLP help? | `zeta_codec.c` · `measure_decode` | Round trip **byte-identical** over 3 M real gaps. **Interleaving buys ≤6% and saturates at S=4** — the MLP ≥ 10 justification is refuted |
 | **B** | is ACL push flat as the corpus grows? | `stage1_complete` | **YES, at 16× scale.** 3,520 → 3,742 → 3,291 pushes while touched% collapses **17.95% → 5.93% → 1.71%** |
