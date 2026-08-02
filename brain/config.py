@@ -596,7 +596,6 @@ LLM_MAX_TOKENS  = int(os.environ.get("READ_LLM_MAX_TOKENS", "1024"))
 # the FINAL answer runs at 0.73 so a repeated query reads close, not identical.
 # Threaded per call in brain/read/llm.py (WS-A); inert until that lands.
 ROUTER_TEMP  = float(os.environ.get("READ_ROUTER_TEMP", "1.0"))   # R0 router — default / intelligent
-STAGE_TEMP   = float(os.environ.get("READ_STAGE_TEMP",  "0.0"))   # all inner LLM stages — deterministic
 SYNTH_TEMP   = float(os.environ.get("READ_SYNTH_TEMP",  "0.0"))   # R10 final answer — 0 (was 0.73→0.4) to KILL run-to-run PROSE drift (version string, recomputed %s); the (query,KG-sig) result cache makes a re-run identical anyway, and temp 0 makes even a first/uncached run's wording stable. Substance was already deterministic-given-input
 CHAT_TEMP    = float(os.environ.get("READ_CHAT_TEMP",   "1.0"))   # chit-chat responder — conversational
 GPTOSS_TOP_P = float(os.environ.get("READ_GPTOSS_TOP_P", "1.0"))  # nucleus sampling for gpt-oss
@@ -1042,7 +1041,6 @@ RECALL_TEXT_MIN_COSINE = float(os.environ.get("READ_RECALL_TEXT_MIN_COSINE", "0.
 RECALL_REF_MAX         = int(os.environ.get("READ_RECALL_REF_MAX", "400"))
 RECALL_UNIVERSE_MAX    = int(os.environ.get("READ_RECALL_UNIVERSE_MAX", "5000"))
 RECALL_PREFILTER_TOPK  = int(os.environ.get("READ_RECALL_PREFILTER_TOPK", "200"))
-RECALL_SAFETY_NET      = os.environ.get("READ_RECALL_SAFETY_NET", "1") not in ("0", "false", "")
 # Frontier loosening now FOLLOWS RECALL_WIDE unless explicitly pinned (Phase 3): the old
 # default pair (WIDE=1, LOOSEN=0) clamped R6 to the tiny topic scope while recall ran wide —
 # the expansion mechanism could never add a signal (audit-verified inert).

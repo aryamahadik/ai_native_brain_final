@@ -322,10 +322,6 @@ _PROBLEM_WORDS = frozenset(
     "lost reject rejected declined cannot unable wrong incorrect invalid stuck blocked "
     "abandon abandoned complaint refund refunded chargeback degraded degradation 500 throttle "
     "throttled stockout shortage backorder overdue past_due void canceled cancelled".split())
-# generic phrase tokens that make a weak topic name on their own → down-weighted as the FULL name
-_WEAK_NAME_TOKENS = frozenset(
-    "event events events. com thumb update request common factor but page view item record "
-    "thing data signal signals integration value status type total number id".split())
 _CAND_RE = re.compile(r"[a-z][a-z0-9][a-z0-9-]*")
 
 

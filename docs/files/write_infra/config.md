@@ -308,7 +308,9 @@ LLM_SEED        = int(os.environ.get("READ_LLM_SEED", "0"))
 **Per-stage temperatures:**
 ```python
 ROUTER_TEMP  = 1.0   # R0 router — max reasoning over ambiguous queries
-STAGE_TEMP   = 0.0   # all inner LLM stages — deterministic structure
+# STAGE_TEMP was REMOVED — it was never read. Inner stages pass no temperature= and
+# fall back to LLM_TEMPERATURE (0.0), which is numerically identical, so READ_STAGE_TEMP
+# was a silently-inert operator knob. Per-stage control needs wiring, not a constant.
 SYNTH_TEMP   = 0.4   # R10 final answer — lowered 0.73→0.4 to cut run-to-run prose drift
 CHAT_TEMP    = 1.0   # chit-chat responder — conversational
 ```

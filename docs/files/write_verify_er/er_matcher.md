@@ -13,7 +13,7 @@
 ## Where it sits
 
 **Upstream callers:**
-- `brain/stage2_er.py` — the main Stage 2.ER matchmaker loop. Imports all six public symbols (`normalize`, `is_droppable`, `canonical_key`, `alias_keys`, `strategy_for`, `match_exact`). Every entity mention collected from `candidate_triples` passes through these helpers before any DB write.
+- `brain/stage2_er.py` — the main Stage 2.ER matchmaker loop. Imports the public symbols (`normalize`, `is_droppable`, `canonical_key`, `alias_keys`, `strategy_for`, `match_exact_candidates`). Every entity mention collected from `candidate_triples` passes through these helpers before any DB write.
 - `brain/embed_nodes.py` — uses `er_matcher.normalize` to clean entity labels before embedding them.
 
 **Imports only:**
@@ -153,7 +153,7 @@ elif "." in n and " " not in n and entity_type in ("company", "customer"):
 
 A mention like `acme.com` (no email prefix, no spaces, contains a dot) is treated as a bare domain and its head (`acme`) is added as a company/customer alias. Only for `company` and `customer` types.
 
-**Return:** a `set` of string keys, possibly empty. The caller (`match_exact` and `stage2_er._new_node`) unions this with `{canonical_key}` to get the complete alias set for a node.
+**Return:** a `set` of string keys, possibly empty. The caller (`match_exact_candidates` and `stage2_er._new_node`) unions this with `{canonical_key}` to get the complete alias set for a node.
 
 ---
 
@@ -175,27 +175,12 @@ A one-line passthrough that looks up the matching strategy for a given entity ty
 
 ---
 
-### `match_exact(entity_type, name, index)` — lines 104–115
+### `match_exact(entity_type, name, index)` — REMOVED
 
-```python
-def match_exact(entity_type, name, index):
-    ck = canonical_key(entity_type, name)
-    if ck in index:
-        return index[ck]
-    if strategy_for(entity_type) == "alias":
-        for ak in alias_keys(entity_type, name):
-            if ak in index:
-                return index[ak]
-    return None
-```
-
-**Purpose:** tries the cheapest possible match — a dict lookup — before any embedding or review-queue logic. The `index` argument is the in-memory `key_index` built from the live `kg_nodes` table by `stage2_er._load_entities()`.
-
-Step 1: compute the canonical key and check the index. This catches every case where the same string (normalized) has been seen before, regardless of casing or punctuation variation.
-
-Step 2: only if the entity type uses the `"alias"` strategy, iterate over the alias keys. The iteration order over `alias_keys()`'s returned `set` is non-deterministic in theory, but since the index returns the first match, and an ambiguous alias (same alias pointing to two different nodes) cannot exist (the index is built with `setdefault` in the caller, meaning first-writer wins), the result is stable.
-
-Returns the matched `node_id` string, or `None` if no exact/alias match found.
+This was a thin single-hit wrapper around `match_exact_candidates` that returned only the
+first candidate. It had no callers anywhere in the repo — `stage2_er` has always called
+`match_exact_candidates` directly — so it was deleted. Its own docstring called it a
+"compatibility" wrapper, and nothing consumed the compatibility.
 
 ---
 

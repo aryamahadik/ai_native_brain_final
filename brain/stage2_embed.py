@@ -23,7 +23,6 @@ both embedding and embed_text.
 """
 import argparse
 import json
-import math
 
 import numpy as np
 

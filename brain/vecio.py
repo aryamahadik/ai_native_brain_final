@@ -97,16 +97,3 @@ def decode(value, dim=None):
         return arr if arr.size == want else None
     except Exception:
         return None
-
-
-def decode_many(values, dim=None):
-    """Decode a sequence, dropping unusable entries. Returns (ndarray[n, dim], kept_indices)."""
-    vecs, keep = [], []
-    for i, v in enumerate(values):
-        d = decode(v, dim)
-        if d is not None:
-            vecs.append(d)
-            keep.append(i)
-    if not vecs:
-        return np.zeros((0, int(dim or config.EMBED_DIM)), dtype="float32"), []
-    return np.vstack(vecs), keep

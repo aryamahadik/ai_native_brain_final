@@ -159,15 +159,6 @@ def _as_vector(value):
     return vecio.decode(value)
 
 
-def _as_vector_legacy(value):
-    try:
-        raw = json.loads(value) if isinstance(value, str) else value
-        vec = np.asarray(raw, dtype="float32")
-        return vec if vec.size == config.EMBED_DIM else None
-    except Exception:
-        return None
-
-
 def _signal_contexts(signal_ids):
     """Load the semantic context vector for each source signal in bounded reads."""
     out = {}

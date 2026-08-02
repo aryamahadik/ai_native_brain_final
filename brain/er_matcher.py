@@ -126,7 +126,3 @@ def match_exact_candidates(entity_type, name, index):
     return out
 
 
-def match_exact(entity_type, name, index):
-    """Compatibility single-hit wrapper around :func:`match_exact_candidates`."""
-    hits = match_exact_candidates(entity_type, name, index)
-    return hits[0] if hits else None

@@ -276,7 +276,6 @@ def content_insert_sql(table, doc):
     return f"INSERT INTO {table} CONTENT " + json.dumps(doc, ensure_ascii=False, default=str)
 
 
-_PARAM_TOKEN = ":{}"
 
 
 class BatchWriter:

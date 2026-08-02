@@ -145,15 +145,6 @@ def _as_vector(value):
     return vecio.decode(value)
 
 
-def _as_vector_legacy(value):
-    try:
-        raw = json.loads(value) if isinstance(value, str) else value
-        vec = np.asarray(raw, dtype="float32")
-        return vec if vec.size == config.EMBED_DIM else None
-    except Exception:
-        return None
-
-
 def _fact_stmt(node_id, predicate, value, value_type, sig_id, evidence, conf, check):
     return (
         "INSERT INTO kg_node_facts SET fact_id=:fid, node_id=:nid, predicate=:p, value=:v, "

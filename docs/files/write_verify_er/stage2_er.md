@@ -140,7 +140,7 @@ This closure holds the full resolution logic. Steps in order:
 
 3. **Compute canonical key.** `ck = er_matcher.canonical_key(etype, name)` returns `f"{entity_type}::{normalize(name)}"` — always namespaced by type, so a `"checkout"` service node is distinct from a `"checkout"` product node.
 
-4. **Exact / alias match (all strategies).** `er_matcher.match_exact(etype, name, key_index)` first tries the canonical key directly in `key_index`. For `alias` strategy types (person, company, customer), it also tries every alias key from `er_matcher.alias_keys()`:
+4. **Exact / alias match (all strategies).** `er_matcher.match_exact_candidates(etype, name, key_index)` first tries the canonical key directly in `key_index`. For `alias` strategy types (person, company, customer), it also tries every alias key from `er_matcher.alias_keys()`:
    - Email address → local-part alias (same entity type only; links `"a.mahadik@acme.com"` ↔ `"A Mahadik"`).
    - Domain head → company/customer alias (e.g., `"acme.com"` → `"company::acme"`).
    - A person's email domain never emits a `company::` key — this is explicit in `er_matcher.alias_keys()` and prevents collapsing two different people from the same company into the company node.
@@ -227,7 +227,7 @@ Inserts into `review_queue` with `stage='2.ER'`, `reason='ambiguous_entity'`, th
 - `alias`: `customer`, `company`, `person` (email/domain/name cross-forms)
 - `embed`: `incident`, `feature`, `service`, `product`, `metric` (descriptive phrases need semantic similarity)
 
-**`match_exact(entity_type, name, index)`** — tries canonical key, then alias keys (if strategy is `"alias"`). Returns `node_id` or None.
+**`match_exact_candidates(entity_type, name, index)`** — tries canonical key, then alias keys (if strategy is `"alias"`). Returns the list of candidate node ids. (The thin single-hit wrapper `match_exact` was removed — it had no callers.)
 
 ---
 
