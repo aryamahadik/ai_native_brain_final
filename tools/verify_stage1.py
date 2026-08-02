@@ -296,10 +296,43 @@ def g9():
     return ok
 
 
+# ── G10 — Elias-Fano offsets ─────────────────────────────────────────────────
+def g10():
+    """The offset column is 37% of the L0 artifact at our degree, so EF is a 27% lever, not the
+    ~1.5% the plan assumed. Two properties have to hold or the saving is fictional: it must be
+    RANDOM-ACCESS (an adjacency list must be reachable without decoding its predecessors) and its
+    select index must be COUNTED in the reported size."""
+    print("\nG10 — Elias-Fano offsets: round trip, random access, honest size")
+    from tools.elias_fano import EliasFano
+    rng = np.random.default_rng(31)
+    ok = True
+    for name, v in (("realistic offsets", np.cumsum(np.r_[0, rng.integers(0, 90, 21_540)])),
+                    ("all equal (zero-degree runs)", np.zeros(500, dtype=np.int64)),
+                    ("heavy skew", np.cumsum(np.r_[0, (rng.pareto(1.1, 5000) * 20).astype(np.int64)]))):
+        ef = EliasFano(v)
+        ok &= chk(np.array_equal(ef.to_array(), v), f"{name:<30} bulk decode exact")
+        idx = rng.choice(len(v), min(150, len(v)), replace=False)
+        ok &= chk(all(ef[int(i)] == int(v[i]) for i in idx),
+                  f"{name:<30} random access == bulk (select works)")
+    # the select index must be inside the reported size, or the lever is overstated
+    ef = EliasFano(np.cumsum(np.r_[0, rng.integers(0, 90, 21_540)]))
+    floor = ef.n * ef.l + ef.hi_len
+    ok &= chk(ef.size_bits() > floor, f"size_bits includes the select index "
+                                      f"({ef.size_bits():,} > {floor:,} bits of payload)")
+    ok &= chk(ef.size_bits() < ef.n * 32, f"still beats flat 32-bit "
+                                          f"({ef.n*32/ef.size_bits():.2f}x)")
+    try:
+        EliasFano([0, 5, 3])
+        ok &= chk(False, "non-monotone input rejected")
+    except ValueError:
+        ok &= chk(True, "non-monotone input rejected (monotonicity is a precondition)")
+    return ok
+
+
 def main():
     print("STAGE 1 GATES — no LLM, no ArcadeDB, no dataset")
     print("=" * 70)
-    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9):
+    for g in (g1, g2, g3, g4, g5, g6, g7, g8, g9, g10):
         try:
             g()
         except Exception as ex:
