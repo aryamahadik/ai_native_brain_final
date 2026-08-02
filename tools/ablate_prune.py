@@ -103,16 +103,18 @@ def mask_directed(A, seed=17):
 
     A LOWER BOUND on directed storage, not the real thing — see the module docstring.
     """
-    rng = np.random.default_rng(seed)
     src = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
     dst = A.indices
-    # a deterministic-but-arbitrary coin per undirected pair, so both arcs of an edge agree
+    # A deterministic-but-arbitrary coin per undirected PAIR, so both arcs of one edge agree on
+    # which survives. `seed` really varies it — an earlier version built an unused Generator and
+    # hashed with a fixed multiplier, so every "seed" produced the IDENTICAL orientation and the
+    # robustness check it existed for was silently a no-op.
     lo, hi = np.minimum(src, dst).astype(np.int64), np.maximum(src, dst).astype(np.int64)
-    h = (lo * np.int64(1000003) + hi) % np.int64(2 ** 31 - 1)
+    mult = np.int64(1000003 + 2 * seed)
+    h = (lo * mult + hi * np.int64(31 + seed)) % np.int64(2 ** 31 - 1)
     coin = (h % 2).astype(bool)
     keep = np.where(coin, src < dst, src > dst)
     keep |= (src == dst)
-    del rng
     return keep
 
 
@@ -191,12 +193,14 @@ def main():
           f"(fused {ref_mean:.3f}; dense-only 0.811 — the leg is worth ~0.035 fused)")
 
     cuts = [("full (demoted only)", mask_all(A))]
-    cuts.append(("+ directed, 1 arc/edge", mask_directed(A)))
-    cuts.append(("+ weight, keep top 55%", mask_weight(A, 0.55)))
-    for c in (8, 3):
-        cuts.append((f"+ degree cap {c}", mask_degcap(A, c)))
-    for c in (24, 16, 12, 8, 5, 3, 2):
-        cuts.append((f"+ directed AND cap {c}", mask_directed(A) & mask_degcap(A, c)))
+    for sd in (17, 4242):
+        d = mask_directed(A, seed=sd)
+        cuts.append((f"+ directed s{sd}", d))
+        for c in (128, 96, 64, 48, 32):
+            cuts.append((f"+ directed s{sd} + cap {c}", d & mask_degcap(A, c)))
+
+
+
 
     print(f"\n{'cut':<26}{'arcs/nd':>8}{'FUSED':>8}{'delta':>7}{'p':>6}"
           f"{'GRAPH-ONLY':>12}{'delta':>8}{'p':>6}{'GB@2e9':>9}")
