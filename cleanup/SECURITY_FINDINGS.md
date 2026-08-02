@@ -74,6 +74,31 @@ Ruff `F821` went **6 → 0**.
 
 ---
 
+## FOUND, NOT FIXED (a one-line fix, but it is a visual change I cannot verify here)
+
+### F4 · `.au-list` and `.au-tooltip` are unstyled in the live product
+`frontend/components/atmos-ui/atmos-ui.local.css` is the **only** definition of
+`.atmos-ui .au-list` and `.atmos-ui .au-tooltip` — and **nothing imports the sheet**.
+
+It is not sandbox-only: `frontend/components/settings/SettingsPage.js:1427` renders
+`<div className="au-list">` in the shipped Settings page, and
+`components/atmos-ui/overlays/Tooltip.js:34` renders `.au-tooltip`. `MergedList.js:4`'s
+own comment even says *"Generic `.au-list` (local.css)"* — the code knows where its
+styles are supposed to come from; the import was never added.
+
+So both render with no styling today. This is pre-existing, not caused by the cleanup.
+
+**Why it nearly got worse:** the plan lists this file for deletion (S10c/S12-B) because
+it is unimported. Deleting it would have made an existing visual bug permanent and
+removed the styles needed to fix it. **I kept the file** and deleted only the genuinely
+dead `atmos.generated.css` / `build-css.mjs` / `tokens.css` / `.design-reference/`.
+
+**Fix:** one import line (e.g. in `app/layout.js` beside the other global sheets, or in
+`atmos-ui/index.js`). Not done because it changes rendered output and there is no browser
+here to confirm it improves rather than regresses the Settings layout.
+
+---
+
 ## NEEDS YOUR CALL
 
 ### N1 · The AI chat section is never permission-gated  *(authorization + seat entitlement)*
