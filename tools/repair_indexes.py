@@ -53,6 +53,12 @@ def _indexes(db):
     return out
 
 
+# A column with at most this many distinct values is probed EXHAUSTIVELY, which makes the verdict
+# a proof rather than a sample. Above it, no sampling budget is honest (see _check) and the check
+# reports INCONCLUSIVE instead of "consistent".
+EXHAUSTIVE_MAX = 400
+
+
 def _check(db, table, col, verbose=True):
     """Compare indexed equality counts against GROUP BY truth. Returns (ok, detail)."""
     try:
@@ -66,17 +72,50 @@ def _check(db, table, col, verbose=True):
     truth = {k: v for k, v in truth.items() if k is not None}
     if not truth:
         return None, "no data"
+
+    # WHICH VALUES TO PROBE — and, more importantly, when to admit we cannot tell.
+    #
+    # The original probed the 6 most COMMON values ("the biggest few are enough to expose a stale
+    # index"). That is sound for a LOW-cardinality column (`lane`, `edge_type`: the top 6 IS the
+    # column) and unsound for a high-cardinality one.
+    #
+    # MEASURED FAILURE, 2026-08-02, atmos_kg: `kg_edges[to_node_id]` returned 658 rows for a value
+    # whose true count was 628 — a FALSE-POSITIVE index returning rows that do not satisfy the
+    # predicate. `to_node_id` has ~22,000 distinct values, the corrupted one was a 31-member topic
+    # nowhere near the top 6, and this tool printed "no stale indexes" while
+    # tools/verify_edge_queries was failing on exactly that column.
+    #
+    # A WIDER SAMPLE DOES NOT FIX THIS, and it is worth stating plainly because it was the first
+    # thing tried: probing k of N values finds a single corrupted value with probability k/N. A
+    # 46-value stride over 22,000 keys was measured missing the planted corruption outright. There
+    # is no sampling budget that makes "consistent" mean consistent on a 22k-key column.
+    #
+    # So the verdict is now honest about its own scope:
+    #   cardinality <= EXHAUSTIVE_MAX -> probe EVERY value; "consistent" is a proof.
+    #   cardinality >  EXHAUSTIVE_MAX -> INCONCLUSIVE. Sampling cannot certify this column, and
+    #     the authoritative check is a full result-set comparison against the traversal form —
+    #     tools/verify_edge_queries.py, which is what actually caught this bug.
+    ordered = sorted(truth.items(), key=lambda kv: (-(kv[1] or 0), repr(kv[0])))
+    if len(ordered) > EXHAUSTIVE_MAX:
+        return None, (f"INCONCLUSIVE — {len(ordered):,} distinct values; sampling cannot certify "
+                      f"this column (run tools/verify_edge_queries for a full comparison)")
+    probe = ordered
+
     bad = []
-    # cap the probe: the biggest few values are enough to expose a stale index
-    for val, n in sorted(truth.items(), key=lambda kv: -(kv[1] or 0))[:6]:
+    for val, n in probe:
         try:
             got = arcade.query_on(db, f"SELECT count(*) as c FROM {table} WHERE {col} = :v",
                                   {"v": val})[0]["c"]
         except Exception:
             continue
         if got != n:
-            bad.append(f"{col}={val!r} indexed {got} vs scan {n}")
-    return (not bad), ("; ".join(bad) if bad else "consistent")
+            # direction matters when reading the report: fewer than truth = the index lost rows;
+            # MORE than truth = it is returning rows that do not match, which is the worse case
+            # because every count and every DELETE built on it is silently wrong.
+            way = "MISSING" if got < n else "FALSE-POSITIVE"
+            bad.append(f"{col}={val!r} indexed {got} vs scan {n} [{way}]")
+    detail = "consistent" if not bad else f"{len(bad)}/{len(probe)} probed values wrong: " + "; ".join(bad[:3])
+    return (not bad), detail
 
 
 def repair(db, table, col):
@@ -100,23 +139,29 @@ def repair(db, table, col):
 def scan_db(db, fix=False):
     print(f"\n=== {db}")
     idx = _indexes(db)
-    stale, checked = [], 0
+    stale, checked, unknown = [], 0, []
     for table, cols in _WATCH.items():
         for col in cols:
             if (table, col) not in idx:
                 continue
             checked += 1
             ok, detail = _check(db, table, col)
-            if ok is None:
-                continue
             dupes = len(idx[(table, col)])
-            tag = "OK   " if ok else "STALE"
             extra = f"   [{dupes} indexes on this column]" if dupes > 1 else ""
+            # An unknown verdict used to be `continue`d, which meant the columns this tool is
+            # LEAST able to certify were the ones it said nothing about — while still printing
+            # "no stale indexes". Silence read as a pass. They are now reported.
+            tag = "OK   " if ok else ("STALE" if ok is False else "?????")
             print(f"  {tag}  {table}.{col:<20} {detail[:70]}{extra}")
-            if not ok:
+            if ok is False:
                 stale.append((table, col))
+            elif ok is None:
+                unknown.append(f"{table}.{col}")
     if not checked:
         print("  (no watched indexes present)")
+    if unknown:
+        print(f"\n  {len(unknown)} column(s) NOT CERTIFIED by this tool: {', '.join(unknown)}")
+        print("  -> run  python3 -m tools.verify_edge_queries  for a full result-set comparison")
     if stale and fix:
         print(f"\n  repairing {len(stale)} stale index(es)...")
         for table, col in stale:
@@ -127,7 +172,7 @@ def scan_db(db, fix=False):
     elif stale:
         print(f"\n  {len(stale)} STALE — re-run with --fix to repair "
               f"(drop+create; cannot change any row)")
-    return len(stale)
+    return len(stale), len(unknown)
 
 
 def main():
@@ -154,15 +199,21 @@ def main():
 
     print("ArcadeDB stale-index check" + ("  [--fix ON]" if args.fix else "  (report only)"))
     print("=" * 78)
-    total = 0
+    total, uncertified = 0, 0
     for db in dbs:
         try:
-            total += scan_db(db, args.fix)
+            bad, unk = scan_db(db, args.fix)
+            total += bad
+            uncertified += unk
         except Exception as e:
             print(f"\n=== {db}\n  ERROR {type(e).__name__}: {str(e)[:120]}")
     print("\n" + ("=" * 78))
-    print("no stale indexes" if not total else
-          (f"{total} repaired" if args.fix else f"{total} STALE — run with --fix"))
+    # The summary must not read as a clean bill of health for columns that were never certified.
+    head = ("no stale indexes among the columns this tool CAN certify" if not total else
+            (f"{total} repaired" if args.fix else f"{total} STALE — run with --fix"))
+    if uncertified:
+        head += f"; {uncertified} high-cardinality column(s) NOT certified (see above)"
+    print(head)
     return 0
 
 

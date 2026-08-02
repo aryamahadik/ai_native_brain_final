@@ -3633,6 +3633,48 @@ the second is the real one:
    (Always on), efforts: 0}` · AFTER `{toggle: SHOWN, efforts: 6}`; server meta present → server wins; an
    unknown model id → still fully usable.
 
+## 0bw. STALE INDEX #3 — a FALSE-POSITIVE index, and a detector that structurally could not see it (2026-08-02)
+
+Baselining before CARTOGRAPH Stage 0 (`python3 -m tools.verify_all`) found the tree **already red**:
+`[FAIL] kg_edges indexed queries == traversal`. It was pre-existing, and worth writing down because
+both halves of it will recur.
+
+**THE BUG.** `SELECT ... FROM kg_edges WHERE edge_type='HAS_TOPIC' AND to_node_id = :t` returned a
+row whose `to_node_id` was a **different topic entirely**. Not a missing column, not a dangling
+edge — verified: `to_node_id != inV().node_id` → 0 rows, `inV().node_id IS NULL` → 0 rows, one
+vertex per node_id. The index simply returned a row that does not satisfy the predicate, and adding
+a second conjunct made it correctly vanish (`count = 0`). MEASURED on `atmos_kg`: for one topic,
+traversal **31** vs column **32**; dropping the `edge_type` conjunct, traversal **628** vs column
+**658** — a **~5% false-positive rate** on the materialized-endpoint fast path that §0az introduced
+for a 12–66× speedup. Fix: `REBUILD INDEX` on `kg_edges[to_node_id]`, then `[from_node_id]` and
+`[edge_type]` (which had the same defect, surfacing as `_entity_topic_votes` "only-new 5"). Row
+count 111,047 before and after — an index is derived data and a rebuild cannot change a row.
+Gate went **11/12 → 12/12**.
+
+**THE WORSE HALF — `tools/repair_indexes` reported "no stale indexes" throughout.** Its check probed
+the **6 most common values** of each column ("the biggest few are enough to expose a stale index").
+True for `lane`/`edge_type` (a handful of distinct values, so the top 6 IS the column); false for
+`to_node_id`, which has ~22k distinct values — it sampled **0.03%**, and the corrupted value was a
+31-member topic nowhere near the top 6.
+
+⚠️ **A WIDER SAMPLE DOES NOT FIX THIS, and the first fix attempt proved it.** Probing k of N values
+finds one corrupted value with probability k/N. A 46-value stride over 22,000 keys was
+mutation-tested and **missed the planted corruption outright**. There is no sampling budget that
+makes "consistent" mean consistent on a high-cardinality column. The tool now:
+· probes **exhaustively** when cardinality ≤ `EXHAUSTIVE_MAX` (400) — the verdict is then a proof;
+· returns **INCONCLUSIVE** above it, names the columns, and points at `tools/verify_edge_queries`
+  (full result-set comparison, which is what actually caught this);
+· no longer `continue`s on an unknown verdict — silently skipping the columns it is least able to
+  certify, while printing "no stale indexes", is how this stayed invisible.
+Mutation-tested 4/4: low-cardinality corruption caught, high-cardinality reported inconclusive
+rather than clean.
+
+**THE LESSON, which is the same one as §0h and §0az:** a check that samples must report its own
+coverage. "Consistent" after inspecting 0.03% of the key space is not a weaker result than a proof —
+it is a **different kind of statement**, and printing it in the same column as a proof is what let a
+5% wrong-row rate sit under a green tool for weeks. Also: **run the gates BEFORE changing anything.**
+Had this been found after Stage 0's edits, it would have looked like our regression.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.
