@@ -200,40 +200,90 @@ Ranked by how much of the plan stops being true if the finding holds.
 
 ---
 
-## 4. THE EFFICIENCY PROGRAMME — par → exceptional
+## 4. THE EFFICIENCY PROGRAMME — MEASURED (Stage 1, soc-LiveJournal1)
 
-Without this we land at **par**: 13.60 bits/arc against a published best of **11.62** (Twitter,
-recursive bisection + BV, KDD 2016). Efficient, unremarkable. Five levers, compounding.
+Revision 1 asserted three independent ×0.85 levers compounding to 0.61. **Two of the three were
+wrong by 3–6×, and the one I nearly skipped is carrying the entire win.** Every row below is now a
+measurement on soc-LiveJournal1 (4.85 M nodes / 69.0 M arcs), not an estimate.
 
-| # | lever | effect | whose |
-|---|---|---|---|
-| 1 | **Demote `TOPIC_AFFINITY`/`HAS_TOPIC`/`ENTITY_TOPIC` to L1 posting lists** | **−36.1% of arcs** | **ours** — all three are *"which cluster is this node in, with what score"*, which is what an L1 posting list **is**. Not compression; deleting a duplicate |
-| 2 | **Reference / copy encoding** | est. −15% | **UNTESTED — my error.** We measured *interval* coding hurting a KG and rejected the whole BV family. Too broad: BV's win comes mostly from **reference** encoding, and a KG has heavy adjacency overlap inside a community. Largest untested upside |
-| 3 | **ANS / arithmetic coding instead of varint** | est. −15% | varint pads to byte boundaries, wasting up to 7 bits/value; ANS lands within ~0.5 bits of entropy |
-| 4 | **Partitioned Elias-Fano offsets** | −22% on the offset term | published: Gov2 3.12 → 2.44 bits/posting |
-| 5 | **Co-access ordering from the query log** | unmeasured | **ours** — every published ordering optimises a *structural proxy*; we own the workload and can optimise the true access distribution. No graph engine can do this; none of them sees the questions |
+| # | lever | est. | **MEASURED** | verdict |
+|---|---|---|---|---|
+| 1 | **Demote `TOPIC_AFFINITY`/`HAS_TOPIC`/`ENTITY_TOPIC` to L1 posting lists** | −36.1% arcs | **−36.1% arcs** [M, our own `kg_edges`] | **holds** — all three are *"which cluster is this node in, with what score"*, which is what an L1 posting list **is**. Not compression; deleting a duplicate |
+| 2 | **Reference / copy encoding** | −15% | **−2.5%** (natural) / −2.7% (BFS) | **6× over-estimated.** A KG's adjacency overlap inside a community is real but far thinner than a web graph's, where BV earns this. Keep it — it is nearly free at decode — but it is a rounding error, not a lever |
+| 3 | **Better integer code instead of varint** | −15% (ANS) | **−5.5%** at 320 k, **−3.6%** on the full graph — ζ₄, the best of {γ, δ, ζ₂, ζ₃, ζ₄} | **3–4× over-estimated,** and the gap *narrows* with N. varint's byte padding costs less than assumed because our gaps are large; ANS would claw back at most the ~0.5 bit/value residual, so it is not worth the decode complexity |
+| 4 | **Partitioned Elias-Fano offsets** | −22% on the offset term | untested here | published (Gov2 3.12 → 2.44 bits/posting); offsets are ~7% of the footprint, so this is worth ≈1.5% overall |
+| 5 | **Recursive graph bisection** | −15% | **−22.3%** | **the programme.** Everything else combined is −8%. See below — my first implementation *lost* to natural order, and the reason is instructive |
+| 6 | ~~Co-access ordering from the query log~~ | — | — | already published: SHP-2 (VLDB 2017) + Dhulipala (KDD 2016). Worth building, not worth claiming |
+
+### The bisection rewrite — a min-cut gain is the wrong objective
+
+My first bisection scored **19.96 bits/arc where natural order scored 12.25** — worse than doing
+nothing. The cause was neither depth nor codec: the move gain was `2k − deg`, i.e. *minimise the
+cut*. Compression does not pay for crossing edges, it pays for the **spread** of each adjacency
+list, and BP's objective is
 
 ```
-13.60 bits/arc  [M]
- × 0.85  recursive graph bisection   -> 11.56
- × 0.85  reference/copy encoding     ->  9.83
- × 0.85  ANS instead of varint       ->  8.35
-
-arcs/node 2.76 -> 1.76 after demotion   ->  gap stream 1.84 B/node
-offsets  plain EF 0.44 -> partitioned EF 0.34 B/node
-+ MPH 0.38  + centroid share 0.64
-                                        --------
-TOTAL 3.20 bytes/node   (vs 4.02 today, −20%)
+cost(d1, d2) = d1·log2(n1/(d1+1)) + d2·log2(n2/(d2+1))     summed over every adjacency list
 ```
 
-| | today | after §4 |
+Min-cut and this objective agree often enough to look correct and disagree precisely on the hub
+vertices that dominate a power-law graph — which is why the wrong one still produced a
+plausible-looking layout that compressed badly. With the published objective, gains scattered onto
+vertices via one `bincount` per iteration and pairwise swaps preserving |V1| = |V2|:
+**12.25 → 9.51 bits/arc, −22.3%,** against a published −26.6%. *(§0az's lesson again: the
+measurement was fine; the thing being measured was wrong.)*
+
+### The compounded chain, measured
+
+```
+16.25 bits/arc   [M] zeta_4, natural order, full graph
+ × 0.975   reference/copy encoding        -> 15.84   [M, was assumed 0.85]
+ × 0.777   recursive graph bisection      -> 12.31   [M, was assumed 0.85]
+                                             ^ 0.757 total, vs the 0.614 revision 1 claimed
+```
+
+⚠️ **THE SLOPE, NOT THE LEVERS, IS WHAT MOVES THE ANSWER.** bits/arc is not a constant — it grows
+with N. Measured with **density pinned to exactly 14.00 arcs/node** so only N moves
+(50 k → 200 k → 800 k): **+0.96 bits/arc per doubling**, projecting **27.4 bits/arc at 2×10⁹**.
+An earlier, only partially density-matched measurement said +0.83 → 22.6 and was optimistic.
+
+| after demotion | ζ₄ today, 27.4 bpa | + bisection (−22.3%), 21.3 bpa |
 |---|---|---|
-| 2 B nodes | 7.49 GB | **5.96 GB** |
-| **3 B nodes** | 11.23 GB | **8.93 GB — fits a 16 GB Mac** |
+| **2 B nodes** (3.53e9 arcs) | **13.1 GB** — fits 16 GB, tight | **10.4 GB — comfortable** |
+| **3 B nodes** (5.29e9 arcs) | 19.7 GB — **does not fit** | **15.6 GB — fits, no headroom** |
 
-⚠️ Each ×0.85 is an **estimate, not a measurement** — grounded, but the least-verified numbers here.
-Levers 1 and 4 are near-certain; **2 and 3 carry the most uncertainty and the most upside.** Measure
-those first.
+**So 2 B is safe with or without bisection; 3 B exists only because bisection works.** That is the
+single load-bearing result of Stage 1.
+
+### Lever 1 validated for ACCURACY — the one that is ours (`tools/ablate_demotion.py`)
+
+Lever 1 is 37.6% of all arcs, larger than every codec and ordering lever combined, and it was the
+only one never tested for **recall**. A compression lever that quietly costs accuracy is worse than
+no lever. Measured on the real KG against the 987 independently-judged labels:
+
+| arm | nDCG@10 | R@20 | MRR |
+|---|---|---|---|
+| shipped (full graph) | 0.855 | 0.362 | 0.903 |
+| **demoted** (topic-incident arcs removed) | **0.845** | **0.364** | **0.903** |
+
+The −0.011 mean is the same size as the instrument's own reproduction error, so the mean cannot
+decide it. Paired per query: **9 of 12 byte-identical, 2 better, 1 worse, sign test p = 1.000**.
+The whole mean is one query (`stripe failed payments`, −0.136) whose evidence is genuinely reached
+*through* a shared topic node. R@20 **rose**; MRR was **unchanged**.
+
+⚠️ **THE TEST IS STRICTLY HARSHER THAN THE LEVER.** It DELETES those arcs; the actual lever *moves*
+them to an L1 posting list, where the topic→members lookup is still available. So this is an upper
+bound on the damage, and the real cost is at most this. **Verdict: take the 37.6%.** n=12 cannot
+prove a small loss is absent — only that none is visible at this scale.
+
+**Independent size check:** identifying the demoted set *structurally* (arcs incident to a
+topic/umbrella node, from `meta.json` node types) gives **37.6%**, against the **36.1%** measured
+by edge type on `kg_edges`. Two different methods, 1.5 points apart — the lever's size is real.
+
+⚠️ **The benchmark now replays fully offline** — cached vectors, adjacency, BM25 index and labels —
+so it needs no ArcadeDB, no LLM, and the main database stays stopped. It **refuses to report an
+ablation whose baseline does not reproduce the shipped path** (`dense_only` reproduces to 0.000,
+the two graph-bearing arms to within 0.011).
 
 ---
 
