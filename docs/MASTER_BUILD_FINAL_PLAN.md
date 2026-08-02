@@ -389,10 +389,34 @@ orientation and the check existed in name only. Fixed: across three real orienta
 delta is **−0.004 every time** while the *fused* number swings ±0.007. **The fused number was the
 noisy one; the isolated leg was the signal.**
 
-⚠️ **STILL NOT THE REAL EXPERIMENT.** "Directed" orients each edge **at random**, because the cached
-adjacency is already symmetrised and the true direction is unrecoverable without ArcadeDB. A random
-orientation cannot be *better* than the semantically correct one, so this is a **lower bound** — but
-it is a bound, not the answer. Plus: 12 queries, and a 21,541-node graph extrapolated to 2×10⁹.
+### The decisive result: direction is not a coin flip
+
+The random-orientation arm was a lower bound, and it turned out to be hiding the finding. **72.7% of
+non-demoted arcs are signal↔entity**, and MENTIONS runs signal→entity — so for nearly three quarters
+of the graph the **true direction is recoverable from node types alone**, no database required:
+
+| orientation | arcs/node | **graph leg** | p | GB @ 2×10⁹ |
+|---|---|---|---|---|
+| TRUE **signal→entity** | 1.66 | **0.089 (−0.230)** | **0.04** | 13.6 |
+| random coin | 1.66 | 0.315 (−0.004) | 1.00 | 13.6 |
+| TRUE **entity→signal** | 1.66 | **0.324 (+0.005)** | 1.00 | 13.6 |
+| **TRUE entity→signal + degree cap 48** | **1.44** | **0.324 (+0.005)** | 1.00 | **12.2 — FITS** |
+
+**p = 0.04 is the only statistically significant result in the entire ablation**, and the effect is
+2.6× everything else combined. The random coin sat *exactly between the two real orientations* and
+would have concealed it completely — a reminder that a "conservative" proxy can be conservative in
+the wrong dimension.
+
+**Mechanism, and it is not a pooling artefact — checked.** The judged pool contains **731 entity
+candidates** judged relevant at **19.4%**, against 1,858 signals at 23.5%. Entities were seen by the
+judges in volume and rated fairly. What kills the signal→entity orientation is that a signal has
+only ~1.9 entity neighbours, so eight seeds reach ~15 candidates instead of 100 — a short, weak list.
+
+⚠️ **SCOPE — this measures the SHIPPED 1-HOP graph leg only.** Entities are the cross-integration
+glue (§2), so the *valuable* path is 2-hop signal→entity→signal, which needs signal→entity to exist
+somewhere. **Do not read this as "delete the signal→entity arcs"** — read it as "the fast lane's
+1-hop expansion should not follow them". The investigation's multi-hop path is NOT validated here.
+Plus, unchanged: 12 queries, and a 21,541-node graph extrapolated to 2×10⁹.
 
 ### The two levers that are actually left — both architectural, neither encoding
 
