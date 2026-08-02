@@ -141,21 +141,42 @@ def main():
     print(f"recursive bisection ordering [{time.perf_counter()-t0:.1f}s]")
 
     # ── encode, natural vs bisection ─────────────────────────────────────────
-    print(f"\n{'ordering':<22}{'bytes':>12}{'bits/arc':>11}{'vs raw CSR':>13}")
+    from tools.elias_fano import EliasFano
+    print(f"\n{'ordering':<22}{'stream B':>11}{'offsets B':>11}{'total B':>11}"
+          f"{'bits/arc':>10}{'vs CSR':>9}")
     raw = A.indices.nbytes + A.indptr.nbytes
     results = {}
     for name, o in (("natural", np.arange(n, dtype=np.int64)), ("bisection", order)):
         t0 = time.perf_counter()
         blob, offs, cnts, arcs = encode_graph(lib, indptr, indices, o, n, args.k)
-        # the offset column is part of the artifact and must be counted, not quietly omitted
-        off_bytes = n * 4                       # 32-bit bit-offsets suffice below 512 MB of stream
-        tot = len(blob) + off_bytes
-        bpa = len(blob) * 8 / max(arcs, 1)
-        print(f"{name:<22}{tot:>12,}{bpa:>11.2f}{raw/tot:>12.2f}x   [{time.perf_counter()-t0:.0f}s]")
-        results[name] = (blob, offs, cnts, o, bpa, tot)
-    print(f"{'raw CSR (int32)':<22}{raw:>12,}{raw*8/A.nnz:>11.2f}{1.0:>12.2f}x")
+        # THE OFFSET COLUMN IS PART OF THE ARTIFACT AND IS COUNTED, NOT QUIETLY OMITTED — at this
+        # graph's degree it is the LARGER half, which is the whole reason Elias-Fano matters here.
+        flat = n * 4
+        tot = len(blob) + flat
+        bpa = tot * 8 / max(arcs, 1)
+        print(f"{name:<22}{len(blob):>11,}{flat:>11,}{tot:>11,}{bpa:>10.2f}{raw/tot:>8.2f}x"
+              f"   [{time.perf_counter()-t0:.0f}s]")
+        results[name] = (blob, offs, cnts, o, bpa, tot, arcs)
+    print(f"{'raw CSR (int32)':<22}{A.indices.nbytes:>11,}{A.indptr.nbytes:>11,}{raw:>11,}"
+          f"{raw*8/A.nnz:>10.2f}{1.0:>8.2f}x")
 
-    blob, offs, cnts, o, bpa, tot = results["bisection"]
+    # ── the offset column, priced properly ───────────────────────────────────
+    blob0, offs0, _, _, _, tot0, arcs0 = results["bisection"]
+    ef = EliasFano(np.asarray(offs0[:n], dtype=np.int64))
+    if not np.array_equal(ef.to_array(), np.asarray(offs0[:n], dtype=np.int64)):
+        print("*** Elias-Fano offsets do not round-trip — not reported ***")
+        return 1
+    ef_tot = len(blob0) + ef.size_bytes()
+    print(f"\nOFFSETS ARE {100*(n*4)/tot0:.0f}% OF THIS ARTIFACT — the plan assumed ~7% and priced")
+    print(f"the lever at ~1.5% overall. That holds for a WEB graph at degree 30+, where one offset")
+    print(f"amortises over 30 arcs; this graph is degree {A.nnz/n:.2f}.")
+    print(f"  {'flat 32-bit offsets':<26}{n*4:>10,} B   {n*4*8/arcs0:>6.2f} bits/arc")
+    print(f"  {'Elias-Fano (index counted)':<26}{ef.size_bytes():>10,} B   "
+          f"{ef.size_bytes()*8/arcs0:>6.2f} bits/arc   {(n*4)/ef.size_bytes():.2f}x")
+    print(f"  {'-> whole artifact':<26}{tot0:>10,} -> {ef_tot:,} B   "
+          f"({100*(1-ef_tot/tot0):.0f}% smaller, {raw/ef_tot:.2f}x vs raw CSR)")
+
+    blob, offs, cnts, o, bpa, tot, _arcs = results["bisection"]
     newid = np.empty(n, dtype=np.int64)
     newid[o] = np.arange(n, dtype=np.int64)
 
