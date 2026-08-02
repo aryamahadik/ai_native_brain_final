@@ -41,4 +41,28 @@ export default tseslint.config(
     files: ['scripts/**/*.{js,mjs,cjs}'],
     languageOptions: { globals: globals.node },
   },
+  {
+    /* APP CODE IS BROWSER-ONLY, and now nothing else says so.
+       `@types/node` had to be declared for the test files (they read the built output from disk), but
+       declaring it makes Node's globals typecheck EVERYWHERE — so `process.env.FOO` in a component
+       would compile cleanly and then be undefined in the browser, which the compiler used to catch.
+       This rule is the replacement for what the type system stopped enforcing. Vite's own env is
+       `import.meta.env`. Tests and scripts are exempt below; they really do run in Node. */
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        { name: 'process', message: 'App code runs in the browser. Use import.meta.env.' },
+        { name: 'Buffer', message: 'App code runs in the browser — Buffer does not exist there.' },
+        { name: '__dirname', message: 'App code runs in the browser.' },
+        { name: '__filename', message: 'App code runs in the browser.' },
+      ],
+    },
+  },
+  {
+    // Test files legitimately read the build output off disk.
+    files: ['src/**/*.test.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+  },
 );
