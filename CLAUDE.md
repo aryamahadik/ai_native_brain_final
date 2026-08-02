@@ -1034,8 +1034,8 @@ per-page RELEVANCE GATE in `ai_web_scraper.scrape_and_extract` (the `is_page_rel
 loop branch + the `gate_relevance` param) — every fetched page is now extracted; (3) all `match_keywords`
 plumbing (`_parse_scrape_config` returns `match_keywords:[]`, the orchestrator forces `[]`). KEPT: the
 `gather_urls` + `ai_filter_urls` URL-QUALITY filter (the user wanted quality, query-relevant URLs) — that is a
-SEED-URL quality filter, NOT the per-page keyword gate. `is_page_relevant`/`_embed_one`/`RELEVANCE_MIN_COSINE`
-remain defined but UNUSED (dead, harmless). Verified: 2-question wizard; scrape logs clean "Extracting content
+SEED-URL quality filter, NOT the per-page keyword gate. `is_page_relevant`/`_embed_one` were already gone before the 2026-08 dead-code campaign, and
+`RELEVANCE_MIN_COSINE`/`_cosine`/the captcha-probe cluster were removed by it — none of them remain. Verified: 2-question wizard; scrape logs clean "Extracting content
 with AI…" (no "relevant: keyword/semantic" suffix), every page extracted, no IRRELEVANT skips.
 
 **More-premium URL retrieval + Google probe (2026-06-17k-2).** Probed the SearXNG instance (`atmos-searxng`
