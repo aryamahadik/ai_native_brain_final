@@ -1256,11 +1256,34 @@ def _kg_prewarm_async():
 
 # ── Thread endpoints ─────────────────────────────────────────────────────────
 def _chat_uid():
-    """Current user id for per-user chat ownership (None when unscoped/global)."""
+    """Current user ID for per-user chat ownership (None when unscoped/global).
+
+    THE ID, not the user. This returned `active_user()` — the whole user record — and that value was
+    both STORED on every conversation and COMPARED against on every read. A user record is a mutable
+    profile: it carries `avatar`, `title`, `bio` and, fatally, `last_login_at`. So the identity a
+    thread was filed under changed every time the person signed in, and `stored == current` went
+    false for everything they had ever written. Measured on the live workspace: 107 threads filed
+    under FIVE different snapshots of the same account, differing only by avatar and login time — and
+    after a deploy, which forces a fresh login, the whole sidebar read as empty.
+    An identity comparison must be made on something that cannot drift. That is the id."""
     try:
-        return _auth_ctx.active_user()
+        u = _auth_ctx.active_user()
     except Exception:
         return None
+    return _uid_of(u)
+
+
+def _uid_of(v):
+    """The user id inside whatever shape an identity arrived in — a plain id, a user record, or the
+    legacy whole-record `user_id` written on conversations before the fix above. Returns None for
+    'no owner', which is distinct from '' and must stay that way: `_chat_uid()` returning None means
+    UNSCOPED (no gate at all), while a row with no owner is simply unowned."""
+    if isinstance(v, dict):
+        v = v.get("id") or v.get("user_id")
+    if v is None:
+        return None
+    v = str(v).strip()
+    return v or None
 
 
 def _thread_owned(tid):
@@ -1275,7 +1298,9 @@ def _thread_owned(tid):
         return False
     if not rows:
         return True   # message-only / drift thread (rare); the id is a UUID, nothing on the row to gate
-    return rows[0].get("user_id") == uid
+    # Compare IDS. `_uid_of` also reads the legacy whole-record shape, so threads written before the
+    # fix are reachable by their real owner instead of being locked away from everyone.
+    return _uid_of(rows[0].get("user_id")) == uid
 
 
 @app.get("/api/chat/threads")
@@ -1326,7 +1351,7 @@ def list_threads():
     # threads (no user_id) are hidden here rather than leaked. Only applies when scoped to a user.
     _uid = _chat_uid()
     if _uid is not None:
-        rows = [r for r in rows if r.get("user_id") == _uid]
+        rows = [r for r in rows if _uid_of(r.get("user_id")) == _uid]
     return rows
 
 
