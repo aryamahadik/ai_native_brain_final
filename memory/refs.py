@@ -49,19 +49,3 @@ def index_case_file(handle, version, payload):
                {"id": str(uuid.uuid4()), "h": handle, "v": version, "rf": ref, "nid": (str(nid) if nid else None),
                 "q": (quote or "")[:2000], "ts": ts, "src": src, "k": kind}, kind="command")
     return len(rows)
-
-
-
-
-
-
-# ── micro-tool 1: exact node-id lookup ──────────────────────────────────────
-
-# ── micro-tool 2: exact evidence-ref (F#/E#) lookup ─────────────────────────
-
-# ── micro-tool 3: section lookup (reads the artifact directly) ──────────────
-_SECTIONS = ("answer", "root_cause", "evidence_chain", "ruled_out", "counter_evidence", "timeline")
-
-
-
-

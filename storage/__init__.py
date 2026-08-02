@@ -16,6 +16,5 @@ from . import store  # noqa: F401
 
 register = store.register
 register_for = store.register_for
-unregister_source = store.unregister_source
 
-__all__ = ["store", "register", "register_for", "unregister_source"]
+__all__ = ["store", "register", "register_for"]

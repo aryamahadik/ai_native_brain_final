@@ -82,8 +82,6 @@ def active_user_id():
     return USER_ID
 
 # ── LLM (NVIDIA free endpoint; reused for extraction / reconcile / compaction) ──
-NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 EXTRACT_MODEL = os.environ.get("MEMORY_EXTRACT_MODEL", "openai/gpt-oss-120b")
 
 # ── Knobs ──────────────────────────────────────────────────────────────────────

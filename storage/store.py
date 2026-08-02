@@ -348,20 +348,6 @@ def register_for(db, name, **kw):
     return register(name, **kw)
 
 
-def unregister_source(source, source_id, *, db=None):
-    """Soft-delete the registry item(s) for an underlying object that was deleted elsewhere."""
-    if not STORAGE_ENABLED or not source_id:
-        return
-    target = db or _active_db() or ARCADE_DB
-    try:
-        ensure_schema(target)
-        _arcade(f"UPDATE {_ITEMS} SET deleted=true, updated_at=:u WHERE source=:s AND source_id=:sid",
-                {"u": _now(), "s": source, "sid": str(source_id)}, target, kind="command")
-        _touch_stats(target)
-    except Exception as e:
-        print("[storage] unregister failed:", e)
-
-
 # ── reads (for the Storage section) ───────────────────────────────────────────
 def _shape_item(r):
     meta = r.get("meta")

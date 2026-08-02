@@ -58,11 +58,6 @@ def _cache_put(text, vec):
             _vec_cache.popitem(last=False)
 
 
-def clear_cache():
-    with _vec_lock:
-        _vec_cache.clear()
-
-
 def _embedder():
     """Lazy import so merely importing the package never loads the (~1GB) model."""
     from brain import embedder
