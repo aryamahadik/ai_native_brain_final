@@ -2393,9 +2393,23 @@ def meeting_agent_caption_ep(req: AgentCaptionIn, request: Request):
     It has NO browser session, so it authenticates with MEETING_AGENT_TOKEN instead of a cookie. Appends to
     the SAME transcript buffer the browser captions use — gated on recording being ON, scoped to the
     meeting's workspace DB (both carried in the room name mtg_<db>__<eid> the agent parsed)."""
-    if not MEETING_AGENT_TOKEN or (request.headers.get("X-Meeting-Agent-Token", "") != MEETING_AGENT_TOKEN):
+    # Constant-time compare: the same shared secret is checked with hmac.compare_digest on the
+    # LiveKit webhook path, and a plain `!=` short-circuits on the first differing byte.
+    # (hmac is imported locally here, matching the webhook handler — it is not a module import.)
+    import hmac
+    _tok = request.headers.get("X-Meeting-Agent-Token", "")
+    if not MEETING_AGENT_TOKEN or not hmac.compare_digest(_tok, MEETING_AGENT_TOKEN):
         raise HTTPException(status_code=401, detail="unauthorized")
-    db = (req.db or "").strip() or None
+    # The target database must be a REAL workspace, exactly as the LiveKit webhook requires.
+    # This route is in the middleware's public-exact set, so it never gets a session, a
+    # workspace gate, or the workspace-DB contextvar — its only auth is a PLATFORM-WIDE shared
+    # token. Taking `db` from the body unvalidated let any holder of that token append
+    # transcript text into an arbitrary workspace's database, and an empty value fell back to
+    # the global default DB. The agent derives db by parsing the room name mtg_<db>__<eid>
+    # (meetings/transcribe_agent.py:57) and always sends it, so this rejects nothing legitimate.
+    db = (req.db or "").strip()
+    if not _valid_workspace_db(db):
+        return {"ok": False, "error": "invalid-workspace"}
     ev = meetings.store.get_event_raw(req.eid, target=db)
     if not ev:
         return {"ok": False, "error": "not-found"}

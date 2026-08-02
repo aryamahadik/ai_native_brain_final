@@ -714,18 +714,27 @@ def _redeem_impersonation(token, request):
         return None, _err(400, "This impersonation link has expired.")
     bound_sid = rec.get("admin_sid")
     if bound_sid:
+        # SEC-017 must FAIL CLOSED. This check used to be nested inside `if caller_tok:`, so a
+        # request carrying NO session cookie skipped the binding entirely and redeemed the
+        # token — the exact case the binding exists to stop. The docstring's "a DIFFERENT
+        # authenticated session is refused" was true and incomplete: NO session was not
+        # refused, and this exchange is CSRF-exempt, so anyone holding a leaked one-time link
+        # could redeem it while signed out and receive the target user's session.
+        # An unusable/mismatched attempt RE-ARMS the token within its TTL, so a wrong-browser
+        # click does not burn the link — the issuing admin can still redeem it correctly.
         ctx = auth_deps.get_auth(request)
         caller_tok = (ctx or {}).get("token")
+        caller_sid = None
         if caller_tok:
             try:
                 caller_sid = sec.sha256_hex(caller_tok)
             except Exception:
                 caller_sid = None
-            if caller_sid and caller_sid != bound_sid:
-                if rec["expires"] >= time.time():
-                    _IMPERSONATE[token] = rec   # re-arm within TTL so the correct admin can still redeem
-                return None, _err(403, "This impersonation link is bound to the admin who created it. "
-                                       "Open it while signed in as that admin.")
+        if caller_sid != bound_sid:
+            if rec["expires"] >= time.time():
+                _IMPERSONATE[token] = rec   # re-arm within TTL so the correct admin can still redeem
+            return None, _err(403, "This impersonation link is bound to the admin who created it. "
+                                   "Open it while signed in as that admin.")
     ip, ua = deps.client_meta(request)
     audit.record("user.impersonation_begin",
                  actor={"id": rec.get("admin_id"), "admin_role": ""},

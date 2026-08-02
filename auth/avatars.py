@@ -110,8 +110,15 @@ def people_for(ids) -> dict:
         return known
     try:
         from . import db as _db
-        lit = ",".join("'" + str(m).replace("'", "") + "'" for m in missing)
-        rows = _db.aq(f"SELECT id, name, avatar FROM users WHERE id IN [{lit}]") or []
+        # Ids are BOUND, never interpolated. This built an f-string IN-list whose only
+        # sanitisation was stripping single quotes — backslashes survived, so a stored id
+        # containing one could escape the literal and rewrite this SELECT against the
+        # GLOBAL atmos_auth.users table. Mirrors auth/store.get_presence_many, which
+        # already binds the same shape correctly.
+        ordered = list(missing)
+        ph = ", ".join(f":p{i}" for i in range(len(ordered)))
+        params = {f"p{i}": str(v) for i, v in enumerate(ordered)}
+        rows = _db.aq(f"SELECT id, name, avatar FROM users WHERE id IN [{ph}]", params) or []
         found = {
             str(r.get("id")): {"name": (r.get("name") or ""), "avatar": (r.get("avatar") or "")}
             for r in rows if r.get("id")
