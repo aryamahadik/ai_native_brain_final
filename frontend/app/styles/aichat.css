@@ -41,6 +41,16 @@
      nothing without the token, so a failed attachment rendered in plain body grey and read as a
      normal chip. #e5484d is the red the panel's own `.aui-panel-err` already uses. */
   --aui-destructive: #e5484d;
+  /* ── THE COMPOSER, AND THE SURFACE IT SITS ON ──────────────────────────────
+     `--composer-bg` was REFERENCED by the composer shell and the docked question but never
+     DECLARED, so both fell through to `--aui-background` — the same colour as the page behind them.
+     The bar was therefore invisible except for its 1px border, in both themes.
+     A message box has to read as a raised object, and the way every chat product does that is to sit
+     a white (or lighter) bar on a surface that is a shade away from it. So the page carries the
+     shade and the bar stays clean. `--aui-background` is deliberately NOT touched: it is also the
+     fill of cards, popovers and the panel, and those should stay white. */
+  --aui-surface: #f9f9f9;      /* the thread's own page */
+  --composer-bg: #ffffff;      /* the bar, one step above it */
 }
 
 [data-theme="dark"] {
@@ -59,6 +69,11 @@
   --aui-popover-foreground: #fafafa;
   /* lifted for contrast on the near-black dark surface */
   --aui-destructive: #ff6369;
+  /* Dark inverts the relationship: the page goes to true black and the bar is the LIGHTER of the
+     two. Same principle as light — the bar is a step away from its surface — but reached from the
+     other side, which is why the two values are not simply swapped. */
+  --aui-surface: #000000;
+  --composer-bg: #303030;
 }
 
 /* ---- section shell: the chat card must not double-scroll (the thread owns
@@ -122,7 +137,9 @@
        utilities (tooltip bg-foreground, popover bg-popover) still win.
        (No asterisk-globs in this comment: "bg-*" + slash once ended it early
        and the parser silently dropped the background declaration below.) */
-    background: var(--aui-background);
+    /* The THREAD's page, not the card fill — see --aui-surface. Falls back to --aui-background so a
+       theme that never sets it renders exactly as it did before. */
+    background: var(--aui-surface, var(--aui-background));
     color: var(--aui-foreground);
     /* Reset the app body's inherited type tuning (13.5px / -.011em / antialiased).
        Base size is 14.5px, not the demo's 16px — inside the app shell (×1.075 zoom)

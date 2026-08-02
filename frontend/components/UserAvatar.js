@@ -1,6 +1,6 @@
 'use client';
 
-import { Avatar } from '@/lib/avatars';
+import { Avatar, isAgentAvatarId } from '@/lib/avatars';
 import { openUserProfile } from '@/lib/userProfile';
 import StatusDot, { dotAnchor } from '@/components/StatusDot';
 
@@ -15,6 +15,12 @@ import StatusDot, { dotAnchor } from '@/components/StatusDot';
 // the initiative row, where a 24-26px avatar with an 8px dot reads too loud.
 export default function UserAvatar({ user, size = 40, rounded = true, className, style, title, showStatus = true, dotRing, dotSize, avatarStyle }) {
   const u = user || {};
+  /* The AI is a member row, so it reaches every one of these surfaces — but it has no presence to
+     report and nothing ever publishes one for it, so the live lookup always answers "offline". A
+     grey Offline dot on the assistant is simply untrue, and it is the kind of small wrongness a
+     reader notices before anything else. Suppressed here rather than at each caller, so the Team
+     list, the activity feed and everything else that draws a member get it for free. */
+  if (isAgentAvatarId(u.avatar)) showStatus = false;
   const inner = (
     <Avatar id={u.avatar} seed={u.email || u.name || u.id} size={size} rounded={rounded}
               title={title || u.name} style={avatarStyle} />

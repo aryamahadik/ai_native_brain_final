@@ -279,25 +279,78 @@ function svgFor(id) {
   return svg;
 }
 
+/* ── THE AI's OWN MARK ─────────────────────────────────────────────────────────
+   @Vernais is a real member row, so it flows through every people surface in the app: the Team
+   table, the activity feed, profile cards, mention chips, calendar guests, settings. All of those
+   render THIS component from the member's stored `avatar`, and the agent's was empty — so
+   `resolveAvatarId` fell through to `avatarIdForSeed` and invented a HUMAN CARTOON FACE for the AI,
+   deterministically, in every one of them. (Live chat looked right only because it has its own
+   Avatar that short-circuits on the agent's user id; nothing outside that file knew.)
+
+   Fixing it in the seed is not possible — this component is handed an avatar id, not a user id, so
+   it cannot know who it is drawing. So the agent gets a RESERVED avatar id, stored on its row like
+   anyone else's, and every existing call site renders the mark with no change at all.
+
+   IT CANNOT BE WORN BY A PERSON. `auth/routes.py::_valid_avatar` accepts only `a1…a100` and
+   `ph:<32 hex>`, so the profile endpoint rejects this id outright — a user cannot set it and
+   masquerade as the AI. That allowlist is what makes a reserved id safe; do not loosen it. */
+export const AGENT_AVATAR_ID = 'vernais';
+export const AGENT_AVATAR_SRC = '/vernais-avatar.png';
+export function isAgentAvatarId(id) { return id === AGENT_AVATAR_ID; }
+
 export function avatarIdForSeed(seed) {
   return `a${(hashStr(seed) % AVATAR_COUNT) + 1}`;
 }
 export function resolveAvatarId(id, seed) {
   // An uploaded photo id passes straight through — it is a real, resolved identity, not a miss.
-  if (indexOfId(id) >= 0 || isPhotoId(id)) return id;
+  if (indexOfId(id) >= 0 || isPhotoId(id) || isAgentAvatarId(id)) return id;
   return avatarIdForSeed(seed || id || 'user');
 }
 // the raw SVG string for an avatar — for places that build DOM directly (e.g. mention chips in contentEditable)
 // A photo id has no SVG, so those callers get the seed-derived generated character instead of a crash.
 export function avatarSvgString(id, seed) {
   const real = resolveAvatarId(id, seed);
-  return svgFor(isPhotoId(real) ? avatarIdForSeed(seed || id || 'user') : real);
+  // The agent's mark is a PNG, not a generated SVG. Callers that need a URL must go through
+  // `avatarImageUrl` FIRST; if one gets here anyway, give it a character rather than a crash — the
+  // seed cannot resolve `vernais` to a spec and would render whatever specFor(-1) happens to be.
+  if (isPhotoId(real) || isAgentAvatarId(real)) return svgFor(avatarIdForSeed(seed || id || 'user'));
+  return svgFor(real);
+}
+
+/* The URL for an avatar that IS an image — an uploaded photo, or the agent's mark. Returns '' for a
+   generated character, which has no URL and must be drawn as an SVG. Exists because the places that
+   build a CSS `url(...)` (mention chips, database cells) already had a photo branch and would
+   otherwise fall through to the generated-character path and draw a human face for the AI. */
+export function avatarImageUrl(id, seed) {
+  const real = resolveAvatarId(id, seed);
+  if (isAgentAvatarId(real)) return AGENT_AVATAR_SRC;
+  if (isPhotoId(real)) return photoUrl(real);
+  return '';
 }
 
 /** An avatar. `id` = a1…a100 (generated character) OR `ph:<hex>` (an uploaded photo); anything
  *  else falls back to a seed-derived default. Renders inside a sized box that clips to its radius. */
 export function Avatar({ id, seed, size = 40, rounded = true, className, style, title }) {
   const real = resolveAvatarId(id, seed);
+  /* The AI's mark, ALWAYS a circle — every human avatar in this app is a rounded square, so the
+     shape is what tells you at a glance that this is not a person, which is the one thing an agent's
+     avatar has to communicate. `rounded` is deliberately ignored for the same reason. The asset
+     already carries its own dark disc, so the box only needs the same colour underneath it for the
+     moment before it loads. */
+  if (isAgentAvatarId(real)) {
+    return (
+      <span
+        className={className} role="img" aria-label={title || 'Vernais'} title={title || undefined}
+        style={{
+          display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,
+          background: '#1a1a1e', overflow: 'hidden', ...style, borderRadius: '50%',
+        }}
+      >
+        <img src={AGENT_AVATAR_SRC} alt="" draggable={false}
+             style={{ display: 'block', width: '100%', height: '100%', borderRadius: 'inherit' }} />
+      </span>
+    );
+  }
   const photo = isPhotoId(real);
   const box = {
     display: 'inline-block', width: size, height: size, flex: 'none', lineHeight: 0,

@@ -56,15 +56,23 @@ export function isAgentId(id) {
 export function AgentAvatar({ size = 34, title }) {
   const [broken, setBroken] = React.useState(false);
   return (
+    /* IT CARRIES THE `avatar` CLASS, and that is not cosmetic — it is the alignment fix.
+       Live chat's layout nudges people into place through that class: `.lc__msg .avatar` adds
+       `margin-top: 2px` to every avatar in a message row, and the stacked face groups
+       (`.lc__faces`, `.lc-compose__faces`) give theirs an overlap ring. Without the class the agent
+       sat TWO PIXELS HIGHER than every human in the list, on its own baseline, in the one surface
+       people look at most. Being the same element the CSS was written for is what keeps it aligned —
+       including against rules nobody has written yet — rather than matching a magic number here.
+       The inline `border: none` mirrors what the human avatar in util.js does to the same class. */
     <span
-      className="lc-agent-av"
+      className="avatar lc-agent-av"
       title={title || AGENT_NAME}
       aria-label={title || AGENT_NAME}
       role="img"
       style={{
         width: size, height: size, flex: 'none', display: 'inline-flex',
         alignItems: 'center', justifyContent: 'center', borderRadius: '50%',
-        background: '#1a1a1e', overflow: 'hidden', lineHeight: 0, verticalAlign: 'middle',
+        background: '#1a1a1e', border: 'none', overflow: 'hidden', lineHeight: 0, verticalAlign: 'middle',
       }}
     >
       {broken ? (

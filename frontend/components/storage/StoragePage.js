@@ -718,13 +718,20 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
           of the bar shows THAT source's label · count · size (the old always-on legend is gone). */}
       {capOpen && <CapacityStrip usage={usage} pct={pct} usedGb={usedGb} totalGb={totalGb} />}
 
-      {/* SCOPE — the rail's four smart views, now the page's tab strip. */}
-      <Tabs
-        className="stg-scope"
-        value={SMART_IDS.includes(view) ? view : ''}
-        onChange={(v) => { setView(v); setSelected(null); }}
-        tabs={SMART_VIEWS.map((v) => ({ value: v.id, label: v.label }))}
-      />
+      {/* SCOPE — the rail's four smart views, now the page's tab strip, with the workspace's
+          storage meter sitting at the end of the same row. The full breakdown is still behind the
+          header toggle; this is the one number an admin wants without asking for it, and clicking it
+          opens that breakdown, so the two are the same control at two levels of detail. */}
+      <div className="stg-scoperow">
+        <Tabs
+          className="stg-scope"
+          value={SMART_IDS.includes(view) ? view : ''}
+          onChange={(v) => { setView(v); setSelected(null); }}
+          tabs={SMART_VIEWS.map((v) => ({ value: v.id, label: v.label }))}
+        />
+        <StorageMeter usage={usage} pct={pct} usedGb={usedGb} totalGb={totalGb}
+                      open={capOpen} onToggle={() => setCapOpen((v) => !v)} />
+      </div>
 
       {/* Inside a folder the h1 above names it, and the breadcrumb bar carries the way back up
           (setShellNav supplies both the trail and a labelled Back), so the body needs no header. */}
@@ -917,6 +924,41 @@ export default function StoragePage({ onNavigate, openFileId, onConsumeOpen, onO
    gone — hovering a colored SEGMENT of the bar shows that source's label · count ·
    size in a floating tip anchored to the segment. Members without `can_view_all`
    see only their own uploaded total (a single line, no plan bar).                */
+/* The always-visible usage figure — "3.2 GB of 50 GB" with a hairline bar.
+   ADMINS ONLY, and that is the endpoint's own answer rather than a second opinion: `can_view_all` is
+   true exactly when the caller may see the WHOLE workspace's usage and the plan limit. A member sees
+   only what they uploaded themselves and has no plan number to be measured against, so a bar would be
+   measuring them against nothing. Renders nothing at all until the figure arrives — a meter that
+   flashes 0 of 50 GB on every visit reads as data loss.
+   It is a button because it opens the full breakdown; the header toggle stays, so neither entry point
+   is the only way in. */
+function StorageMeter({ usage, pct, usedGb, totalGb, open, onToggle }) {
+  if (!usage || !usage.can_view_all) return null;
+  const used = usedGb < 1 ? fmtBytes(usage.used_bytes) : `${usedGb.toFixed(usedGb < 10 ? 2 : 0)} GB`;
+  const cap = usage.unlimited ? '' : (totalGb != null ? `${totalGb} GB` : '');
+  // Colour only where it means something: near the limit, and over it. Otherwise it is just a number.
+  const tone = usage.over_bytes > 0 ? 'over' : (pct >= 85 ? 'warn' : '');
+  return (
+    <button
+      type="button"
+      className={`stg-meter${tone ? ` stg-meter--${tone}` : ''}`}
+      onClick={onToggle}
+      aria-expanded={!!open}
+      title={cap ? `${used} of ${cap} used · click for the breakdown` : `${used} used · click for the breakdown`}
+    >
+      {cap ? (
+        <span className="stg-meter__bar" aria-hidden="true">
+          <span className="stg-meter__fill" style={{ width: `${Math.max(pct, pct > 0 ? 2 : 0)}%` }} />
+        </span>
+      ) : null}
+      <span className="stg-meter__txt">
+        <span className="num">{used}</span>
+        <span className="stg-meter__of">{cap ? `of ${cap}` : 'used'}</span>
+      </span>
+    </button>
+  );
+}
+
 function CapacityStrip({ usage, pct, usedGb, totalGb }) {
   const [tip, setTip] = useState(null);   // {label,color,count,bytes,x} — x rel. to the strip
   const wrapRef = useRef(null);

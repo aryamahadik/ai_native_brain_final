@@ -16,13 +16,18 @@ import AiDotField from './AiDotField';
 import { evalFormula, FORMULA_FUNCS } from './dbFormula';
 import { dbAutofill } from '@/lib/pagesApi';
 import { toast } from '@/lib/notify';
-import { avatarSvgString } from '@/lib/avatars';
+import { avatarSvgString, avatarImageUrl } from '@/lib/avatars';
 import { loadMembers, cachedMembers } from './MentionMenu';
 import MentionCell from './MentionCell';
 import { Icon, Button, IconButton, Chip, Select } from '@/components/atmos-ui';
 
 // avatar as a background-image (no text node — the inline SVG carries license metadata text we don't want in the cell)
-const avatarBg = (id, seed) => `url("data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(id, seed))}")`;
+// An uploaded photo or the AI's mark is a plain URL; only a generated character becomes a data-URI SVG.
+const avatarBg = (id, seed) => {
+  const url = avatarImageUrl(id, seed);
+  if (url) return `url("${url.replace(/"/g, '%22')}")`;
+  return `url("data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(id, seed))}")`;
+};
 
 // Floating — portals a popover to <body> and pins it to an anchor element, so it is NEVER clipped by the
 // table's overflow:auto. Flips above / shifts left when it would overflow the viewport. Closes on outside

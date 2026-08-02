@@ -51,10 +51,50 @@ export const RELEASES: Release[] = [
     iso: '2026-08-01',
     date: 'August 1, 2026',
     short: 'Aug 1',
-    title: 'Hand it a page, and every file actually opens',
+    title: 'Meetings you can see and hear',
     summary:
-      'Attach a Codex page to the AI the same way you attach a file, and pick either from one menu. PDFs and spreadsheets, which quietly failed to open on the server, now read everywhere.',
+      'Screen shares carry their sound, calls are loud enough to hear, and a stopped share no longer leaves everyone staring at a black screen. Attach a Codex page to the AI the same way you attach a file, and the document formats that quietly failed on the server now read everywhere.',
     items: [
+      {
+        kind: 'new',
+        lead: 'Share your screen with its sound',
+        text: 'A shared tab or window now carries its audio, so a video, a demo or a recording is heard by everyone instead of played in mime. Music and soundtracks are sent at full stereo quality rather than as speech, and your local screen recording captures the sound too.',
+      },
+      {
+        kind: 'new',
+        lead: 'Change your microphone, speaker or camera mid-call',
+        text: 'A small arrow on the Mute and Camera buttons opens the device list, so you can pick a headset you plugged in after joining, switch to the other camera, or send the sound to a different speaker without leaving and rejoining. Devices that appear or disappear during the call update the list on their own.',
+      },
+      {
+        kind: 'new',
+        lead: 'Calendar privacy is a setting, not a rule',
+        text: 'A switch under Settings, Members and permissions controls whether admins can see more than Busy on events they are not part of. It is off by default, so an admin sees exactly what everyone else sees, and only someone who can manage the workspace sees the switch or is affected by it.',
+      },
+      {
+        kind: 'improved',
+        lead: 'Meetings are loud enough to hear',
+        text: 'Calls came through too quietly, and turning your volume up did not help because the meeting was already playing at full. Everyone now comes through louder and the quietest people gain the most, so a colleague on a laptop microphone across the room rises to meet someone on a headset.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'A stopped screen share no longer leaves a black screen',
+        text: 'When you stopped presenting, your own window cleared but everybody else kept a full size black rectangle labelled Presenting for the rest of the call, with nothing to click to remove it. The share now disappears for everyone the moment it ends, and the call re-checks itself so it can never stay stuck.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'Everyone sees the same meeting layout',
+        text: 'With two people in a call the tiles could be laid out as two full width bands that cut off the top and bottom of the picture, and which one you got depended on the exact size of your window, so the same call looked right for one person and broken for the other. Two people now sit side by side, and no tile can be stretched wider than the picture it holds.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'Blocked meeting audio can be switched back on',
+        text: 'Browsers refuse to play sound that nobody has clicked to allow, and when that happened the call was simply silent with nothing to say why. There is now a button that turns it on.',
+      },
+      {
+        kind: 'fixed',
+        lead: 'Vernais looks like itself everywhere',
+        text: 'Outside Wire the assistant was drawn with a generated human face, so the Team list, the activity feed and its own profile card showed a stranger. It now carries its own mark on every surface, sits in line with everyone else in a conversation, and its profile no longer reports it as offline.',
+      },
       {
         kind: 'new',
         lead: 'Attach a Codex page',

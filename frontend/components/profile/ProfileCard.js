@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar } from '@/lib/avatars';
+import { Avatar, isAgentAvatarId } from '@/lib/avatars';
 import { getMember, openDMWith, openOwnProfileSettings } from '@/lib/userProfile';
 import StatusDot, { usePresenceStatus } from '@/components/StatusDot';
 import { getUserCustom } from '@/lib/presence';
@@ -33,6 +33,11 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
     catch { /* clipboard blocked — ignore */ }
   };
   const role = (user.role || '').toLowerCase();
+  /* The AI gets no presence. It has none to report — nothing ever publishes a status for it — so the
+     live lookup always answers "offline", and a grey Offline dot on the assistant is simply untrue:
+     it is available whenever the workspace is. Identified by its reserved avatar id, which every
+     caller already carries, rather than by threading an is-agent flag through each of them. */
+  const isAgent = isAgentAvatarId(user.avatar);
   const liveStatus = usePresenceStatus(user.id) || 'offline';   // subscribes → re-renders on change
   const cs = getUserCustom(user.id) || {};
   const toneClass = liveStatus === 'online' ? 'success'
@@ -78,7 +83,7 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
               88px hero — 2px would read as a hairline at this scale. */}
           <span className="sd-host" style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14, '--sd-dot': '22px', '--sd-gap': '3px' }}>
             <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={88} rounded={false} style={{ borderRadius: '50%' }} />
-            <StatusDot status={liveStatus} size={22} ring="var(--over)" />
+            {!isAgent && <StatusDot status={liveStatus} size={22} ring="var(--over)" />}
           </span>
           <h2 style={{ fontSize: 'var(--t-h3)', fontWeight: 600, margin: 0, lineHeight: 1.25, color: 'var(--text-strong)' }}>{user.name || 'Member'}</h2>
           {user.title ? <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 3 }}>{user.title}</div> : null}
@@ -86,12 +91,16 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
             display: 'inline-flex', alignItems: 'center', gap: 7, marginTop: 12, padding: '4px 12px',
             border: '1px solid var(--hairline)', borderRadius: 999, fontSize: 'var(--t-xs)', color: 'var(--text-2)',
           }}>
-            <span className={`dot${toneClass ? ' dot--' + toneClass : ''}`} />
-            <span>{statusText}</span>
+            {isAgent
+              ? <span>Always available</span>
+              : <><span className={`dot${toneClass ? ' dot--' + toneClass : ''}`} /><span>{statusText}</span></>}
           </span>
-          {(role || isMe) ? (
+          {(role || isMe || isAgent) ? (
             <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-              {role ? <Chip mono>{cap(role)}</Chip> : null}
+              {/* say what it is before what it can do — a reader should never have to work out
+                  whether the thing they are about to message is a person */}
+              {isAgent ? <Chip mono accent>AI</Chip> : null}
+              {role && !isAgent ? <Chip mono>{cap(role)}</Chip> : null}
               {isMe ? <Chip mono accent>You</Chip> : null}
             </div>
           ) : null}

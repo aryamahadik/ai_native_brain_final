@@ -1,4 +1,4 @@
-import { avatarSvgString, isPhotoId, photoUrl, resolveAvatarId } from '@/lib/avatars';
+import { avatarSvgString, avatarImageUrl } from '@/lib/avatars';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -35,10 +35,9 @@ function avatarUri(m) {
   let uri = _uriCache.get(key);
   if (uri === undefined) {
     try {
-      const real = resolveAvatarId(m.avatar, avatarSeed(m));
-      uri = isPhotoId(real)
-        ? photoUrl(real)
-        : `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(m.avatar, avatarSeed(m)))}`;
+      // an uploaded photo OR the AI's mark is a real image URL; everything else is a generated SVG
+      uri = avatarImageUrl(m.avatar, avatarSeed(m))
+        || `data:image/svg+xml;utf8,${encodeURIComponent(avatarSvgString(m.avatar, avatarSeed(m)))}`;
     } catch { uri = ''; }   // never let an avatar failure take the whole block's rendering down
     _uriCache.set(key, uri);
   }

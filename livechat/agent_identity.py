@@ -41,6 +41,11 @@ from auth.security import hash_password
 
 AGENT_EMAIL = os.environ.get("LC_AGENT_EMAIL", "vernais-agent@vernais.local")
 AGENT_NAME = os.environ.get("LC_AGENT_NAME", "Vernais")
+# The agent's reserved avatar id. MUST match `AGENT_AVATAR_ID` in frontend/lib/avatars.js — that is
+# what turns a stored id into the brand mark on every people surface in the app. Deliberately not an
+# env knob: the two halves have to agree, and a deployment that changed one would silently give the
+# AI a human cartoon face everywhere outside live chat.
+AGENT_AVATAR_ID = "vernais"
 # Sorted LONGEST-FIRST: regex alternation is first-match-wins, so `vern` listed before `vernais` would
 # match the prefix and leave "ais" dangling in the stripped text.
 AGENT_HANDLES = tuple(sorted(
@@ -78,7 +83,17 @@ def _create_agent_user():
 
 
 def _stamp_agent_flags(uid):
-    """Mark the row as an agent and pre-verify it so no verification gate ever holds it up.
+    """Mark the row as an agent, pre-verify it so no verification gate ever holds it up, and give it
+    its own avatar.
+
+    THE AVATAR IS NOT COSMETIC. The agent is a real member row, so it appears in the Team table, the
+    activity feed, profile cards, mention chips and calendar guests — and every one of those renders
+    from `users.avatar` through the shared component in `lib/avatars`. That component is handed an
+    avatar id, not a user id, so it has no way to know it is drawing the AI: with the column empty it
+    fell through to the seed-derived default and invented a HUMAN CARTOON FACE for Vernais in all of
+    them. `AGENT_AVATAR_ID` is a reserved id that renders the brand mark instead. It is safe to store
+    on a user row because `auth/routes.py::_valid_avatar` accepts only `a1…a100` and `ph:<32 hex>`,
+    so no person can set it on themselves and pose as the AI.
 
     Separate from creation so an EXISTING row (created before this module, or by a future migration)
     is repaired on the next call rather than left half-provisioned.
@@ -86,8 +101,8 @@ def _stamp_agent_flags(uid):
     try:
         _auth_db.ac(
             "UPDATE users SET is_agent = true, email_verified = true, code_verified = true, "
-            "onboarded = true WHERE id = :id",
-            {"id": uid},
+            "onboarded = true, avatar = :agentav WHERE id = :id",
+            {"id": uid, "agentav": AGENT_AVATAR_ID},
         )
     except Exception as e:
         print("[lc-agent] could not stamp agent flags:", e, flush=True)
@@ -110,7 +125,9 @@ def agent_user_id():
                 print(f"[lc-agent] provisioned agent user {u.get('id')} <{AGENT_EMAIL}>", flush=True)
             if not u:
                 return None
-            if not u.get("is_agent"):
+            # Repair on the avatar too, not only the flag — an agent row provisioned before the
+            # avatar existed is already flagged, so a flag-only check would never heal it.
+            if not u.get("is_agent") or (u.get("avatar") or "") != AGENT_AVATAR_ID:
                 _stamp_agent_flags(u.get("id"))
             _agent_uid = u.get("id")
             return _agent_uid
@@ -166,7 +183,7 @@ def agent_author():
     uid = agent_user_id()
     if not uid:
         return None
-    return {"id": uid, "name": AGENT_NAME, "avatar": ""}
+    return {"id": uid, "name": AGENT_NAME, "avatar": AGENT_AVATAR_ID}
 
 
 def is_agent_user(user):
@@ -232,5 +249,5 @@ def roster_entry(uid=None):
     uid = uid or _agent_uid
     if not uid:
         return None
-    return {"id": uid, "name": AGENT_NAME, "email": "", "avatar": "",
+    return {"id": uid, "name": AGENT_NAME, "email": "", "avatar": AGENT_AVATAR_ID,
             "role": "viewer", "tag": "agent", "is_agent": True}

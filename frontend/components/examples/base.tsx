@@ -502,7 +502,10 @@ const ThreadScrollToBottom: FC = () => {
 const ThreadWelcome: FC = () => {
   return (
     <div className="aui-thread-welcome-root mx-auto mb-6 flex w-full max-w-(--thread-max-width) flex-col items-center px-4 text-center">
-      <h1 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-semibold duration-200">
+      {/* LIGHT, not semibold. This is a greeting, not a section heading — it is the largest thing on
+          an otherwise empty screen, and at 2xl a 600 weight shouts. Every chat product sets this one
+          line light for the same reason. */}
+      <h1 className="aui-thread-welcome-message-inner fade-in slide-in-from-bottom-1 animate-in fill-mode-both text-2xl font-light duration-200">
         How can I help you today?
       </h1>
     </div>

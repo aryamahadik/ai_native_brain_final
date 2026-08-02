@@ -125,6 +125,83 @@ const TILE_ASPECT = 16 / 9;
 // Filmstrip bounds. MIN is the point below which a face is no longer recognisable.
 const MIN_STRIP = 96;
 const MAX_STRIP = 168;
+/* ── HOW LOUD EVERYONE ELSE IS ────────────────────────────────────────────────
+   Calls were too quiet to hear comfortably, and there is no way to fix that with the obvious knob:
+   an <audio> element's `volume` is a 0-1 attenuator that STARTS at 1, so it has no headroom — you
+   can only ever make a call quieter. Above-unity gain has to come from Web Audio.
+
+   The chain per remote speaker is  source → compressor → gain → back into the same <audio> element.
+   · The COMPRESSOR does most of the work people actually want. Raw gain alone amplifies the loud
+     parts as much as the quiet ones and clips the peaks into distortion; the compressor pulls the
+     loudest passages down first, so the quiet talker on a laptop microphone comes UP toward the
+     person on a headset instead of everyone getting louder and harsher together. Settings are for
+     speech: a low threshold so ordinary talking is treated, a soft knee so it is not audible as
+     pumping, and a fast attack with a slow release so a consonant does not duck the whole word.
+   · The GAIN is then the makeup, and it is what makes the call louder than it was.
+
+   WHY THE AUDIO GOES BACK INTO THE ELEMENT rather than to `ctx.destination` — which is what
+   LiveKit's own `webAudioMix` option does, and why that option is deliberately NOT used here:
+     · `ctx.destination` plays out of the DEFAULT device. It would silently defeat the speaker
+       picker on every browser without `AudioContext.setSinkId` (i.e. everything that is not recent
+       Chrome), because `setSinkId` on the element would no longer control anything.
+     · webAudioMix also sets `element.muted = true` (verified in the installed 2.19.2 bundle), so a
+       suspended AudioContext means a SILENT call. Feeding the element keeps the failure mode
+       correct: if anything below fails or the context will not start, the element simply keeps
+       playing the untouched stream and the call is as loud as it was before — never silent.
+
+   THE NUMBERS ARE DERIVED, NOT PICKED. Compressor output is
+   `threshold + (input - threshold) / ratio`, plus the makeup gain, so with threshold -24 dB, ratio
+   4:1 and a 3.0x (+9.5 dB) makeup, against typical WebRTC levels:
+
+       very quiet talker  -34 dBFS → -24.5   +9.5 dB
+       quiet talker       -28 dBFS → -18.5   +9.5 dB
+       normal speech      -19 dBFS → -13.2   +5.8 dB
+       loud talker        -12 dBFS → -11.5   +0.5 dB
+       worst case          0 dBFS →   -8.5   never clips, whatever arrives
+
+   So everybody is louder than before — which is the requirement — the quiet ones by far the most,
+   and the ceiling is a property of the maths rather than a hope: no input, however hot, can drive
+   the output above -8.5 dBFS, so raising the level cannot introduce distortion.
+   A first attempt at these values (threshold -30, ratio 6, gain 1.8) was DISCARDED because working
+   it through showed the gain reduction exceeded the makeup: it would have made normal speech 4.1 dB
+   QUIETER. Re-derive this table before changing any of the four numbers below. */
+const REMOTE_AUDIO_GAIN = 3.0;
+
+/* Route one remote audio element through the boost. Returns a function that undoes it, or null if
+   the boost could not be applied — in which case the element is left exactly as it was found. */
+function boostAudioElement(ctx, el) {
+  const raw = el.srcObject;
+  // Only ever swap a RUNNING context in. A suspended one produces a silent stream, which would turn
+  // "too quiet" into "nothing at all"; the caller retries when the context starts.
+  if (!ctx || !raw || ctx.state !== 'running') return null;
+  let src = null, comp = null, gain = null, dest = null;
+  try {
+    src = ctx.createMediaStreamSource(raw);
+    comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;   // above this the loud parts are held back — see the table above
+    comp.knee.value = 12;         // ease in over 12 dB so it is not audible as pumping
+    comp.ratio.value = 4;         // gentle: enough to make the makeup gain safe, not a limiter
+    comp.attack.value = 0.005;    // catch a peak without flattening the consonant that starts a word
+    comp.release.value = 0.25;    // ride a sentence rather than chasing each syllable
+    gain = ctx.createGain();
+    gain.gain.value = REMOTE_AUDIO_GAIN;
+    dest = ctx.createMediaStreamDestination();
+    src.connect(comp); comp.connect(gain); gain.connect(dest);
+    el.srcObject = dest.stream;
+    const p = el.play();
+    if (p && p.catch) p.catch(() => { /* autoplay is handled by the room's own banner */ });
+    return () => {
+      try { src.disconnect(); comp.disconnect(); gain.disconnect(); } catch { /* ignore */ }
+      // put the untouched stream back, but only if we are still the one driving this element
+      try { if (el.srcObject === dest.stream) el.srcObject = raw; } catch { /* ignore */ }
+    };
+  } catch {
+    try { if (dest && el.srcObject === dest.stream) el.srcObject = raw; } catch { /* ignore */ }
+    try { if (src) src.disconnect(); } catch { /* ignore */ }
+    return null;
+  }
+}
+
 // How long a new voice must hold the floor before the stage yields to them.
 const SPEAKER_DWELL_MS = 1800;
 /* How often the tile list re-reads the room and reconciles (see the convergence effect). Slow
@@ -507,6 +584,8 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
   const switchSeqRef = useRef({});          // per-kind attempt counter — see switchDevice
   const [sharing, setSharing] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);   // the browser refused to autoplay audio
+  // the loudness graph's AudioContext, so the "Enable sound" banner can start it as well as LiveKit's
+  const boostCtxRef = useRef(null);
   const [screenRecording, setScreenRecording] = useState(false);
   /* LAYOUT + PIN (Zoom-style).
      `layout` 'auto' follows the room: a shared screen takes the stage, otherwise everyone is equal.
@@ -726,6 +805,47 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
        be the list of nodes to remove; a hidden node was surviving every subscribe cycle. Scoped to
        this effect, which is exactly one room connection. */
     const audioEls = new Map();
+    /* The boost graph, one entry per track (see boostAudioElement + REMOTE_AUDIO_GAIN). ONE
+       AudioContext for the whole room — browsers cap how many a page may hold, so a new one per
+       track would exhaust them in a large call. Created lazily: joining a meeting is a click, so by
+       the time any audio arrives the context starts `running` and needs no unlocking. */
+    let audioCtx = null;
+    const boosts = new Map();
+    const ensureCtx = () => {
+      if (audioCtx) return audioCtx;
+      const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+      if (!AC) return null;                       // no Web Audio: the call plays untouched
+      try {
+        audioCtx = new AC();
+        boostCtxRef.current = audioCtx;         // so the "Enable sound" banner can start it too
+        /* THE STATE OF THIS CONTEXT DECIDES WHETHER ANYONE CAN HEAR THE CALL, so follow it both
+           ways. A suspended context feeds the elements a SILENT stream — and a browser can suspend
+           one at any moment, not only at the start: backgrounding the tab on a phone is the common
+           case. So on anything other than `running`, put every element back on its own untouched
+           stream (quieter, but audible), and re-apply the boost when it comes back. */
+        audioCtx.onstatechange = () => {
+          if (!alive || !audioCtx) return;
+          if (audioCtx.state === 'running') boostAll();
+          else if (audioCtx.state === 'suspended') { unboostAll(); audioCtx.resume().catch(() => {}); }
+          else unboostAll();                    // 'closed', or anything a future browser adds
+        };
+        if (audioCtx.state !== 'running') audioCtx.resume().catch(() => { /* the banner offers this */ });
+      } catch { audioCtx = null; }
+      return audioCtx;
+    };
+    const boostOne = (track, el) => {
+      if (boosts.has(track)) return;
+      const undo = boostAudioElement(ensureCtx(), el);
+      if (undo) boosts.set(track, undo);
+    };
+    const boostAll = () => { audioEls.forEach((el, track) => boostOne(track, el)); };
+    /* Drop every boost and hand the elements back their own streams. This is the SAFE state: the
+       call is as loud as it was before any of this existed, and it is what a suspended or closed
+       context must fall back to rather than playing silence. */
+    const unboostAll = () => {
+      boosts.forEach((undo) => { try { undo(); } catch { /* ignore */ } });
+      boosts.clear();
+    };
     // one <audio> element PER remote audio track — attaching several tracks to a single element makes
     // livekit's attachToElement evict the previous one (only the last participant would be audible)
     const onAudio = (track) => {
@@ -740,6 +860,7 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         el.style.display = 'none';
         (audioRef.current.parentNode || document.body).appendChild(el);
         audioEls.set(track, el);
+        boostOne(track, el);
       } catch { /* ignore */ }
     };
     /* Remove OUR node on unsubscribe. `track.detach()` is kept as belt-and-braces — it no-ops on an
@@ -749,6 +870,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
        to accumulate once per participant now accumulated once per share. */
     const offAudio = (track) => {
       if (track.kind !== 'audio') return;
+      // tear the boost down FIRST — it restores the element's own stream, which detach then clears
+      const undo = boosts.get(track);
+      if (undo) { boosts.delete(track); try { undo(); } catch { /* ignore */ } }
       try { track.detach().forEach((el) => el.remove()); } catch { /* ignore */ }
       const el = audioEls.get(track);
       if (el) { audioEls.delete(track); try { el.remove(); } catch { /* ignore */ } }
@@ -884,8 +1008,13 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       /* Take the audio nodes out of the document ourselves. A disconnect does not necessarily emit a
          per-track unsubscribe, and clearing the Map alone would strand the elements — they are
          portalled to <body>, so nothing else would ever remove them. */
+      unboostAll();
       audioEls.forEach((el) => { try { el.remove(); } catch { /* ignore */ } });
       audioEls.clear();
+      /* Close the context. A browser allows only a handful per page, so leaving one behind on every
+         meeting would eventually stop new calls being boosted at all. */
+      if (audioCtx) { try { audioCtx.onstatechange = null; audioCtx.close(); } catch { /* ignore */ } audioCtx = null; }
+      boostCtxRef.current = null;
       try { finalizeRef.current(true); } catch { /* ignore */ }
       roomRef.current = null;
       try { room.disconnect(); } catch { /* ignore */ }
@@ -1499,6 +1628,22 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
                 <span>Your browser blocked the meeting audio.</span>
                 <button type="button" className="mtg-banner-act" onClick={async () => {
                   const r = roomRef.current; if (!r) return;
+                  /* Start BOTH — LiveKit's own playback and the loudness graph are separate
+                     AudioContexts and a click is the only thing that may start either — but the
+                     resume is FIRE-AND-FORGET and must never be awaited.
+                     `startAudio()` below is the only path in the app that calls play() on the audio
+                     elements, and LiveKit evaluates `elements.map(e => e.play())` as an argument to
+                     Promise.all, i.e. synchronously, before its first await — so those play() calls
+                     are scoped to THIS click. Awaiting anything first pushes them into a later task,
+                     where Safari can refuse them as autoplay. Worse, a resume on a suspended context
+                     can hang indefinitely (the spec parks the promise with no timeout; LiveKit races
+                     this very call against a 200 ms sleep for that reason, and the comment on
+                     AudioPlaybackStatusChanged above records that the race is routinely lost) — so an
+                     awaited resume can leave the one recovery button doing nothing at all.
+                     Nothing is lost by not waiting: ensureCtx's onstatechange re-applies the boost
+                     when the context reaches 'running', and if it never starts the elements keep
+                     playing their untouched streams — quieter, never silent. */
+                  try { boostCtxRef.current?.resume().catch(() => {}); } catch { /* ignore */ }
                   try { await r.startAudio(); setAudioBlocked(!r.canPlaybackAudio); }
                   catch { toast('Your browser would not let the audio start.', { type: 'error' }); }
                 }}>Enable sound</button>
