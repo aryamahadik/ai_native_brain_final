@@ -40,7 +40,6 @@ export { default as Bars } from './data/Bars';
 export { default as Spark } from './data/Spark';
 export { default as Ladder } from './data/Ladder';
 export { default as KPIs, KPI, Delta } from './data/KPIs';
-export { default as Cluster, ClusterList } from './data/Cluster';
 
 // Surfaces:
 export { default as Card, Tile, TileGrid } from './surfaces/Card';
@@ -55,9 +54,6 @@ export { default as Table, ActTable } from './data/Table';
 // Nav:
 export { default as Tabs } from './nav/Tabs';
 export { PhaseNav, StepRail } from './nav/Steppers';
-export { default as SettingsNav } from './nav/SettingsNav';
-export { default as Metastrip } from './nav/Metastrip';
-export { default as Breadcrumb } from './nav/Breadcrumb';
 export { default as Subnav, SubnavShell, SubnavGroup, SubItem } from './nav/Subnav';
 export { default as AppShell, Sidebar, NavGroup, NavItem, Brand, Account, Topbar } from './nav/AppShell';
 
