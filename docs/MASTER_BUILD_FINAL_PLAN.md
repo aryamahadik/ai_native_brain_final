@@ -266,13 +266,47 @@ with N. Measured with **density pinned to exactly 14.00 arcs/node** so only N mo
 (50 k → 200 k → 800 k): **+0.96 bits/arc per doubling**, projecting **27.4 bits/arc at 2×10⁹**.
 An earlier, only partially density-matched measurement said +0.83 → 22.6 and was optimistic.
 
-| after demotion | ζ₄ today, 27.4 bpa | + bisection (−22.3%), 21.3 bpa |
-|---|---|---|
-| **2 B nodes** (3.53e9 arcs) | **13.1 GB** — fits 16 GB, tight | **10.4 GB — comfortable** |
-| **3 B nodes** (5.29e9 arcs) | 19.7 GB — **does not fit** | **15.6 GB — fits, no headroom** |
+### ⚠️ CORRECTION — the budget above omitted the OFFSET COLUMN, and it is not small
 
-**So 2 B is safe with or without bisection; 3 B exists only because bisection works.** That is the
-single load-bearing result of Stage 1.
+The table originally printed here counted the gap stream, the MPH and the centroid share, and
+**silently left out the per-node offset index**. Measured on the real L0 artifact (`build_l0`):
+
+| component | bytes | bits/arc | share |
+|---|---|---|---|
+| ζ₄ gap stream (bisection order) | 147,353 | 10.26 | 63% |
+| **flat 32-bit offsets** | **86,164** | **6.00** | **37%** |
+| raw CSR, for reference | 545,856 | 38.00 | — |
+
+§4 lever 4 assumed offsets were ~7% of the footprint and priced partitioned Elias-Fano at "≈1.5%
+overall". **That is right for a WEB graph at degree 30+**, where one 32-bit offset amortises over
+30 arcs. This KG is **degree 5.34**, and the plan's own post-demotion operating point is **1.76
+arcs/node** — at which a flat offset column costs **more than the gap stream it indexes**. Low
+degree is the regime a knowledge graph lives in, and it inverts which term dominates.
+
+Elias-Fano, implemented and measured (`tools/elias_fano.py`, select index **counted**, not omitted):
+**86,164 → 22,109 B, 3.90×**, taking the whole artifact **−27%** to 3.22× vs raw CSR.
+
+**The corrected budget, with every column counted:**
+
+| | stream | EF offsets | MPH | centroids | **total** | |
+|---|---|---|---|---|---|---|
+| **2 B**, ζ₄ only | 11.25 | 1.77 | 0.70 | 1.19 | **14.9 GB** | tight |
+| **2 B**, + bisection | 8.75 | 1.68 | 0.70 | 1.19 | **12.3 GB** | **fits** |
+| **3 B**, ζ₄ only | 16.88 | 2.65 | 1.05 | 1.79 | **22.4 GB** | no |
+| **3 B**, + bisection | 13.12 | 2.53 | 1.05 | 1.79 | **18.5 GB** | **no** |
+
+**2 B fits at 12.3 GB. 3 B does NOT fit 16 GB — 18.5 GB, and the stream alone is 13.1 of it.**
+An earlier revision of this section said 3 B fit at 15.6 GB; that figure omitted the offsets.
+Reaching 3 B needs ~14.6 bits/arc, which is *published BV quality at 4.85 M nodes* — and our own
+E1 slope says bits/arc **rises** with N, so it is not reachable by encoder work alone.
+
+⚠️ **AND A SECOND AXIS THE BUDGET IS STILL NOT CARRYING.** E1 pinned density at **14.00 arcs/node**
+and measured the slope in **N**; the budget then applies that slope at **1.76 arcs/node**. The data
+already hints the error runs the unsafe way — 320 k @ degree 35.5 → 13.48 bits/arc, but 4.85 M @
+degree 14.2 → **16.25**. N rose and degree *fell*, and E1 credited all of it to N. A sparser list
+crosses the same id space in fewer, **larger** jumps, so bits/arc should RISE as degree falls.
+`tools/measure_degree.py` (E5) holds N fixed and sweeps degree to read that axis directly.
+**Until E5 lands, treat even the 2 B figure as optimistic.**
 
 ### Lever 1 validated for ACCURACY — the one that is ours (`tools/ablate_demotion.py`)
 
