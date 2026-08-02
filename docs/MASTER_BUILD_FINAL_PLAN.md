@@ -1,0 +1,494 @@
+# CARTOGRAPH — Master Build Plan (FINAL)
+
+**2 Aug 2026.** The single source of truth. Consolidates `BUILD_PLAN.md` and
+`engine-research/MASTER_PLAN.md`; supersedes both.
+
+Backing research: [`CARTOGRAPH_RESEARCH.md`](CARTOGRAPH_RESEARCH.md) (architecture + 8 original
+experiments) · [`ENGINE_RESEARCH_PROGRAM.md`](ENGINE_RESEARCH_PROGRAM.md) (gap analysis) ·
+[`engine-research/`](engine-research/) (67 chapters, 4 adversarial reviews).
+
+`[M]` measured · `[D]` derived from measured inputs · `[E]` extrapolated ≥2 orders · `[P]` proposed
+
+---
+
+## 1. THE TARGET
+
+> **BASE** — 2 billion nodes · **7.5 GB RAM** · 2–4 ms retrieval · nDCG@10 **0.80–0.85** · 16 GB Mac
+> **STRETCH** (efficiency programme, §4) — **3 billion nodes · 8.9 GB** · same latency
+
+And the property nothing else ships: **every answer states what it missed.**
+
+**Honest claim we will be able to defend:**
+
+> First implementation of a topology-resident, hierarchically-routed, bounded-push graph retriever
+> with a calibrated coverage certificate, validated at 2×10⁹ nodes on commodity hardware.
+
+Every individual technique is someone else's — SPANN (routing), DiskANN (disk layout), ACL (push),
+WebGraph (compression), TAR (certification). **The system is the contribution, not the parts.**
+Validation ceiling: **topology at 2×10⁹, retrieval quality at 10⁷, the combination argued by
+mechanism.** No 2-billion-node corpus with human relevance judgments exists anywhere — that
+constrains every competitor identically.
+
+---
+
+## 2. THE ARCHITECTURE
+
+### L0 — Immutable topology artifact
+
+| parameter | value | status |
+|---|---|---|
+| graph model | **simple graph** over distinct `(from,to)` pairs + type-set column | **SETTLED** — the single largest correction; it is what makes the RAM budget close |
+| d̄ | **2.7595** | **[M]** |
+| adjacency coding | gap-coded, hubs-first + community order | **[M]** 13.60 b/arc |
+| offsets | **Elias-Fano**, 1.26 b/arc | SETTLED — stop pursuing offset-side compression; ≤1.29 b/arc remains |
+| type column | **36-set dictionary, 2.831 b/arc** | **[M]** — new line item, no capacity model had counted it |
+| node ordinals | **u32** (3×10⁹ < 2³²) | SETTLED |
+| node→ordinal | BBHash MPH, 3 bits/key | SETTLED |
+| reverse CSR | **NVMe by default**; RAM only at the 40 GB rung | **OPEN** — gated on E2 |
+| access | `MAP_POPULATE` + `mlock` + 1 GB hugepages | SETTLED — **L0 is never evicted, so the CIDR'22 mmap collapse does not bind.** io_uring is for the *payload*, not the topology |
+| `neighbours()` | **batched by contract; the scalar form is not offered** | SETTLED — see L2 |
+| publication | one epoch = one MPH generation = one `rename(2)` | SETTLED |
+
+**Deduplication moves into the build as a correctness step**, not a cleanup: 43.8% of `kg_edges`
+rows are redundant, and 10.48× of it is `TOPIC_AFFINITY` alone.
+
+### L1 — Routing pyramid
+
+| parameter | value | status |
+|---|---|---|
+| centroids | MRL-64 int8, ~1.8 GB @3e9 | SETTLED |
+| beam | **M ≥ 3 with boundary replication** | SETTLED — M=1 costs 8 recall points *per level* **[M]** |
+| levels | 4, under challenge by a 2-level MRL-96 alternative | **OPEN** — E5 |
+| fan-out rule | LIMIT crit-n at centroid dim | **SETTLED AGAINST US — see below** |
+| full-precision rerank in-sector | **REQUIRED, not an optimisation** | **[M]** — it is what preserves quality, since capacity does not compose |
+| tenancy | **strictly per-namespace, never pooled** | SETTLED — pooling is an ACORN-mechanism timing side channel |
+| leaf postings | Extended RaBitQ, B under test | **OPEN** — E6 |
+
+Boundary replication is *the* lever for pyramid recall loss — the loss is beam-recoverable, so it is
+navigability-bound, not capacity-bound. Dimensionality and level count are second-order.
+
+**⚠️ CORRECTION — "the hierarchy escapes the LIMIT ceiling" is REFUTED. [M]**
+Earlier revisions of this plan justified L1 by arguing that a vector which only ranks ~100 siblings
+stays inside `n_crit(d)`, so capacity composes multiplicatively across levels. **Measured on our
+own vectors, ground truth = top-10 under the full 768-d representation:**
+
+| d | corpus / n_crit | FLAT recall | HIERARCHICAL recall | gain |
+|---|---|---|---|---|
+| 16 | 274× past | 0.436 | 0.425 | **−0.011** |
+| 32 | 77× past | 0.557 | 0.527 | −0.031 |
+| 64 | 15.8× past | 0.653 | 0.635 | **−0.018** |
+| 128 | 2.5× past | 0.743 | 0.745 | +0.002 |
+| 768 | inside | 1.000 | 0.998 | −0.002 |
+
+**A hierarchy does not rescue a low-dimensional vector.** A centroid must summarise its entire
+subtree, so the information it carries scales with **descendants, not siblings** — the descendant
+reading is operative, exactly as the risk register warned.
+
+**What this changes.** The pyramid is a **routing structure only**; it buys locality, not capacity.
+Quality is preserved by the **full-precision rerank co-located in the 4 KB sector** (DiskANN's
+trick), which is therefore a **correctness requirement, not an optimisation** — remove it and the
+64-d truncation loss (0.653 vs 1.000 against the 768-d ranking) lands directly in the answer.
+Do not size the pyramid by `n_crit`; size it by fan-out cost and measured routing recall.
+
+### L2 — Bounded traversal
+
+| parameter | value | status |
+|---|---|---|
+| algorithm | ACL local push over the resident forward CSR | SETTLED |
+| frontier | **29,411 pushes, flat across 11× growth** → ~81k @3e9 | **[M]** / **[E]** |
+| batching | **wave-batched, MLP ≥ 10** | **CORRECTNESS CONTRACT, not an optimisation** |
+| hub caps | **asymmetric — separate in-side and out-side** | deduped in-degree maxes at 2,863 vs out-degree 75 **[M]** |
+| parallelism | chunked `parallel_for` + atomic chunk index, 64 B padded counters | SETTLED — not work-stealing |
+| disk in traversal | **zero** | SETTLED |
+
+MLP ≥ 10 is written into the **L0 API**, not left as advice: Elias-Fano's 10.3 bits/arc saving is
+only affordable at that concurrency, so anyone who later "simplifies" the push to a serial walk
+converts the largest compression win into a **13.9 ms** latency regression.
+
+**Caveat carried forward, not hidden:** ACL's error guarantee is vacuous precisely at hubs, and hub
+*capping* is not covered by it at all — capping modifies the graph, so the output is an accurate PPR
+of a *different* graph. We ship it; we do not claim it is bounded.
+
+### L3 — Evidence pack
+
+| parameter | value | status |
+|---|---|---|
+| depth | **60** | **[M]** optimum — 85% vs 82% at full context |
+| drop unit | whole units at `fact_group_id` | **[P]** — E8 |
+| compression | **unit-dropping only, ~2× budget, never token-level** | SETTLED by contract |
+| ordering | position-aware, highest-confidence first | SETTLED |
+| contradictions | **undroppable — a pre-compression hard constraint** | CHANGED — `verify.py` already emits the signal and nothing consumes it |
+| grounding gate | **MiniCheck out of the online path** (async audit lane) | CHANGED — in-band it is ~4,200 ms, 42× the budget |
+| coverage | **TAR sampled estimator = the certificate**; Chao's f₁²/(2f₂) = a ceiling only | **CHANGED — the most consequential redesign** |
+
+**⚠️ THE COVERAGE CERTIFICATE IS PROVABLY IMPOSSIBLE AS DESIGNED. This was our flagship claim.**
+
+**Anthony & Salehzadeh Nobari, arXiv:2607.21480** (23 Jul 2026 — ten days before this revision;
+abstract fetched and verified):
+
+> *"No procedure using exclusively labels from within the candidate set can establish any meaningful
+> bound on undetected relevant items. Audits must sample the excluded pool."*
+> *"Any valid audit that certifies fewer than m missed relevant items with high probability when
+> none are present, **even if adaptive and permitted to label the entire included pool**, must
+> inspect on the order of **N₀/m excluded-pool labels**."*
+
+Distribution-free. Covers adaptive audits. RAG retrieval is a named application.
+
+`agentic/probe.py::check_coverage` estimates the relevant population by Chapman capture-recapture
+over the **overlap of three retrieval legs** — every label it consumes is an item at least one leg
+retrieved, i.e. **inside** the candidate set. It therefore **certifies nothing**, and this is not a
+calibration bug that a better estimator fixes. Three prior defects compound it: the `max()` floor
+inverts it under dependence; our graph leg is a deterministic function of the dense leg's hits, so
+the "three-list" estimator is a two-list estimator wearing a third; and the dependence we measured
+biases Chapman to *overestimate* coverage.
+
+**And the lower bound closes it at our scale:** certifying ≤100 missed items at 2×10⁹ requires
+~2×10⁷ excluded-pool labels. Infeasible for us and for everyone.
+
+**THE ESCAPE, and it is legitimate rather than a dodge.** The theorem is about the **excluded**
+pool. **Answer-sufficiency — "is what I hold enough to answer this question?" — is an INCLUDED-pool
+question and is provably not blocked by it.** So:
+
+| | |
+|---|---|
+| **REMOVED** | any claim to certify coverage of the relevant population |
+| **KEPT** | capture-recapture as a **direction-certified alarm only** — may raise THIN and continue a sweep, may **never** authorise a stop |
+| **NEW OBJECTIVE** | **answer-sufficiency@k**, certified on the included pool, which is also what G2 independently demanded |
+| honest output line | *"60 records; sufficiency 0.93; **coverage of the corpus is not certified and cannot be**"* |
+
+### L4 — Tenancy, delta, maintenance
+
+| parameter | value | status |
+|---|---|---|
+| isolation | namespace-per-tenant; base+extent handle bound once at request entry | SETTLED |
+| base | immutable + **one** delta level | SETTLED — read amplification exactly 2 |
+| delta index | SPFresh/LIRE local rebalancing | SETTLED — reject FreshDiskANN-shaped full merges |
+| tombstones | **roaring bitmap over base ordinals** | inherits community locality, stays LLC-resident |
+| payload | one 4 KB sector per record, arithmetic extent map | SETTLED |
+| rerank vector | Extended RaBitQ B=7 vs full precision | **OPEN** — E6, decides ~$2.5k/month |
+| promotion gate | canary panel + PPI; refuse if 95% CI excludes incumbent | SETTLED |
+
+**Hard architectural constraint (security):** a unified base with namespaces *inside* removes the
+incidental tenant protection per-workspace databases give us today. If ER runs across the unified
+base, identical canonical keys merge **across tenants, below the index partition**. **ER runs
+strictly per-namespace.** Not a tuning choice.
+
+**Unresolved, flagged not hidden:** atomic per-subject DEK destruction spanning an immutable base
+and a mutable delta. A genuine open consistency problem with a regulatory deadline. Scheduled as a
+design spike, not an experiment.
+
+---
+
+## 3. WHERE THE PLAN FALLS SHORT
+
+Ranked by how much of the plan stops being true if the finding holds.
+
+| # | severity | gap |
+|---|---|---|
+| **G1** | **CRITICAL** | **"No accuracy loss" is false *and* unfalsifiable with today's instruments.** Two of our own measurements compound to a −16.2% floor (0.887 × 0.945). And both instruments are confirmed blind in code: `bench_retrieval.py:29` is recall-*within-pool*, so loss in the substrate all three legs share is invisible; `probe.py:245`'s floor inverts the coverage certificate. **Nothing in the accuracy programme can be trusted until the instrument is fixed first.** |
+| **G2** | **CRITICAL** | **The objective is wrong.** Our own sweep: zero-retrieval-loss (full context, 82%) is **3 points worse** than the lossy config we ship (depth 60, 85%). At 3e9 the relevant population extrapolates to 29–140M/query, putting recall@60 at 4×10⁻⁷ regardless of quality. Correct objective: **answer-sufficiency@k scoped to the tenant namespace** (9,680–46,700 relevant, flat in corpus size). |
+| **G3** | **CRITICAL** | **The query encoder is unmeasured and plausibly dominates.** Only figure anywhere is 97 ms on a loaded machine; compute-bound estimate is 13.7 ms. Engineered retrieval totals 2–4 ms. If it is 97 ms it is **96% of the budget**. A 0.5-day measurement never taken. |
+| **G4** | **CRITICAL** | **MiniCheck in-band cannot coexist with sub-100 ms** — 770M params over 60 units on 8 cores ≈ **4,200 ms, 42×** the budget. One of the two targets must move. Resolved: async audit lane. |
+| **G5** | HIGH | **Bidirectional connection queries do not fit.** 39.5 GB needed at 3e9, unrecoverable from symmetry. Either the 24/32 GB rungs or the feature. A silently deferred product decision. |
+| **G6** | HIGH | **The write path has no scale mechanism and a live quadratic.** `stage2_er.py::_VecIndex.best()` is a full linear scan per mention with `np.vstack` churn — O(E²). All four "argued to 3e9 by mechanism" arguments are **read-path** arguments. ER's literature best is 1.88M entities — **1,596× short.** |
+| **G7** | HIGH | **ER false merges corrupt four numbers we trust, and the monitor is inverted.** A supernode-corrupted graph plausibly compresses **better**. Our evidence for the 0.88 merge threshold is five hand-picked cosine pairs; 3e9 needs a per-pair FP rate below ~2×10⁻⁷. |
+| **G8** | HIGH | **Most novelty claims are already published.** C-RAG (ICML'24), TRAQ (NAACL'24), capture-recapture for relevant-population estimation (IP&M **1982**), and TAR has certified stopping under court standards for a decade. Breaks the *contribution* claim; not the engineering. |
+| **G9** | MEDIUM | **LIMIT's fan-out rule may be applied to the wrong quantity** — siblings vs descendants. Under sibling reading all 4 levels pass; under descendant reading 3 of 4 fail, the root by 2,097,359×. Our measured 11.3% recall loss is consistent with the descendant reading. |
+| **G10** | MEDIUM | One box budgeted for two mutually exclusive jobs — the quiet timing bench and 39–64 machine-days of corpus construction. |
+| **G11** | MEDIUM | Type-partitioned CSR settled, but the *reason* was wrong: only **1.780 types per pair**, so partitioning shatters a 2.76-degree adjacency into ~17 fragments of degree ≈0.16. |
+| **G12** | LOW | **43.8% of `kg_edges` rows are redundant** — `TOPIC_AFFINITY` alone at 10.48× duplication. A live defect inflating every graph statistic we quote. |
+
+---
+
+## 4. THE EFFICIENCY PROGRAMME — par → exceptional
+
+Without this we land at **par**: 13.60 bits/arc against a published best of **11.62** (Twitter,
+recursive bisection + BV, KDD 2016). Efficient, unremarkable. Five levers, compounding.
+
+| # | lever | effect | whose |
+|---|---|---|---|
+| 1 | **Demote `TOPIC_AFFINITY`/`HAS_TOPIC`/`ENTITY_TOPIC` to L1 posting lists** | **−36.1% of arcs** | **ours** — all three are *"which cluster is this node in, with what score"*, which is what an L1 posting list **is**. Not compression; deleting a duplicate |
+| 2 | **Reference / copy encoding** | est. −15% | **UNTESTED — my error.** We measured *interval* coding hurting a KG and rejected the whole BV family. Too broad: BV's win comes mostly from **reference** encoding, and a KG has heavy adjacency overlap inside a community. Largest untested upside |
+| 3 | **ANS / arithmetic coding instead of varint** | est. −15% | varint pads to byte boundaries, wasting up to 7 bits/value; ANS lands within ~0.5 bits of entropy |
+| 4 | **Partitioned Elias-Fano offsets** | −22% on the offset term | published: Gov2 3.12 → 2.44 bits/posting |
+| 5 | **Co-access ordering from the query log** | unmeasured | **ours** — every published ordering optimises a *structural proxy*; we own the workload and can optimise the true access distribution. No graph engine can do this; none of them sees the questions |
+
+```
+13.60 bits/arc  [M]
+ × 0.85  recursive graph bisection   -> 11.56
+ × 0.85  reference/copy encoding     ->  9.83
+ × 0.85  ANS instead of varint       ->  8.35
+
+arcs/node 2.76 -> 1.76 after demotion   ->  gap stream 1.84 B/node
+offsets  plain EF 0.44 -> partitioned EF 0.34 B/node
++ MPH 0.38  + centroid share 0.64
+                                        --------
+TOTAL 3.20 bytes/node   (vs 4.02 today, −20%)
+```
+
+| | today | after §4 |
+|---|---|---|
+| 2 B nodes | 7.49 GB | **5.96 GB** |
+| **3 B nodes** | 11.23 GB | **8.93 GB — fits a 16 GB Mac** |
+
+⚠️ Each ×0.85 is an **estimate, not a measurement** — grounded, but the least-verified numbers here.
+Levers 1 and 4 are near-certain; **2 and 3 carry the most uncertainty and the most upside.** Measure
+those first.
+
+---
+
+## 5. NOVELTY, RANKED BY DEFENSIBILITY
+
+The measured prior on this programme's own novelty claims is poor — the hostile review killed most
+of revision 1's flagship claims. The bar is "survives a prior-art search", not "feels new".
+
+**Tier 1 — defensible, measured, no prior art located**
+- **N1. ER false merges are compression-favourable and retrieval-catastrophic.** Hubs-first ordering
+  *exploits* degree skew, so supernode corruption plausibly improves bits/edge while destroying
+  traversal. No published work relates ER error to topology compressibility — **the field's implicit
+  health monitor points the wrong way.** Cheap to test, and it produces a *negative result about a
+  metric*, the most citable kind.
+- **N2. The simple-graph/multigraph adjudication + type-set entropy column.** The choice moves
+  resident memory by **1.78×**, and no capacity model in the reader set counted the label column at
+  all. Measured: 36 type-sets, 2.831 bits/arc.
+
+**Tier 2 — defensible only as a composition or a measurement**
+- The whole-system assembly at 2×10⁹ on commodity hardware, with published numbers.
+- The demotion insight (§4 lever 1).
+- ~~Co-access ordering from the query log~~ — **already published**: SHP-2 (VLDB 2017) +
+  recursive graph bisection (Dhulipala, KDD 2016). Still worth *building*; not worth claiming.
+
+### The breakthrough hunt — outcome: zero, plus one refutation of our own flagship
+
+Eight theory directions, two adversarial reviewers, and every one closed:
+
+| direction | outcome |
+|---|---|
+| certified coverage / anytime-valid stopping | **REFUTED by arXiv:2607.21480** — see L3 |
+| PPR as algebraic multigrid | **dead** — measured 9.6× the work; and damped PPR contracts at α independent of n, so AMG's motivating regime does not exist |
+| LIMIT capacity composing across a hierarchy | **refuted by our own measurement**; the argument is also a known product-quantisation capacity result |
+| co-access / learned layout | already published (SHP-2, Dhulipala) |
+| evidence packs as submodular maximisation | dead — **Horel & Singer (NeurIPS 2016)**: past ε > n^(−1/2) approximate submodularity there is an exponential query-complexity lower bound, and our measured non-monotonicity is far past it. No multiplicative guarantee exists |
+| per-query cost-based retrieval optimiser | inert — it predicts the architecture we already chose |
+| why structure bounds where geometry fails | **explained, not novel** — see below |
+
+**The asymmetry is finally explained, and it is ∀ versus ∃.** Metric pruning must certify that an
+entire unvisited set contains nothing better — a **∀-statement** requiring separation, and
+concentration in high dimensions destroys exactly that separation (our measured median cluster
+radius 0.70–0.84 rad against a π/2 maximum *is* that destruction). Traversal needs only that **one**
+monotone-improving path exists — an **∃-statement**, which concentration does not destroy. Plus
+amortisation: **the kNN graph is itself precomputed metric search; the curse is paid once, offline.**
+Illuminating, and someone else's.
+
+**⚠️ Two corrections to how we have been quoting our own numbers.**
+1. **ACL's flat 29,411 pushes is a mass-conservation identity on a *given* graph — a WORK bound, not
+   a QUALITY bound.** It is silent on whether the right nodes are among those 29,411. I have been
+   citing it as evidence of retrieval quality. It is not.
+2. **Graphs do not generically escape the curse.** Diwan, Gou, Musco, Musco & Suel
+   (arXiv:2405.18680, verified): a navigable graph with average degree O(√n log n) exists for *any*
+   point set — but for **random** points in O(log n) dimensions, no navigable graph exists with
+   average degree O(n^α) for α < ½, i.e. ~54,772/node at 3×10⁹ against our design degree ~64
+   (**856×**). The lower bound is explicitly for *random* point sets and the paper does not address
+   clustered data — so this is **an un-retired risk, not a refutation**: our flat push cost is
+   attributable to a *community-structure property of our data that has never been measured as the
+   corpus grows and heterogenises.* **New kill criterion in §11.**
+
+**Tier 3 — dead; do not claim** *(six are our own ideas, killed by our own measurements)*
+- Capture-recapture + conformal certified retrieval (C-RAG, TRAQ, TAR, IP&M 1982).
+- "ACL frontier as scoping primitive" (database cracking 2007 + PPRGo 2020).
+- **Exact top-k by geometric pruning** — refuted: 73–75% scanned at *every* dimension **[M]**.
+- **"Fusion repairs an approximate leg"** — refuted: fused agreement tracks the dense leg's **[M]**.
+- **Per-type id spaces compress a KG** — refuted: 25.99 → 36.81 bits/arc **[M]**.
+- A distance/labeling oracle solves multi-hop — refuted (small-world diameter 3.6–7.7).
+- **"Hierarchical embedding escapes the LIMIT ceiling"** — refuted, §L1 **[M]**.
+- **"Relevance propagation is a multigrid problem"** — refuted, below **[M]**.
+
+### The multigrid result — a closed direction, and why it stays closed
+
+PPR is `π = α(I − (1−α)W)⁻¹s`, a linear system; graph coarsening is algebraic multigrid; AMG has
+provable O(n) convergence. So: solve on the coarse pyramid, prolongate, smooth. Measured on our
+real graph, recall@50 against exact power iteration, work counted in edge traversals:
+
+| method | recall@50 | edge traversals |
+|---|---|---|
+| **ACL push ε=1e-5** | **0.885** | **302,293** |
+| V-cycle, 5 smoothing steps | 0.883 | **2,907,942 (9.6×)** |
+| V-cycle, no smoothing | 0.565 | 2,284,152 |
+
+Same accuracy, **9.6× the work**. Two reasons, and the second closes the whole direction:
+
+1. **PPR from a sparse seed set is a localised, high-frequency solution; multigrid accelerates
+   low-frequency error.** Aggregation averages away exactly the locality that *is* the answer —
+   which is why no-smoothing loses 44% of the ranking.
+2. **ACL push is O(1/(αε)), independent of n. Nothing costing O(n) can beat something costing
+   O(1) in n.** This is a general argument, not a property of our graph.
+
+**Consequence for the programme: stop trying to make traversal faster.** It is already
+corpus-independent and running at **4.4% of its own theoretical bound**. Remaining headroom is in
+the encoder (§G3), the pack, and the write path (§G6) — not in the walk.
+
+---
+
+## 6. HARDWARE, DATA, DISK
+
+| | |
+|---|---|
+| machine | 16 GB Mac, ~10 GB free RAM · **~12 GB disk total** |
+| **Twitter-2010** (41.7 M / 1.5 B arcs) | **2.5 GB** — the gating test; social-shaped like our KG; published target **11.62 bits/arc** |
+| ClueWeb09 (2 B / 8 B arcs) | 2.8 GB — proves the 2-billion claim |
+| MS MARCO (8.8 M passages + qrels) | 3.0 GB text + 0.8 GB binary embeddings |
+| HotpotQA / MuSiQue / 2Wiki / LongMemEval / BEAM | < 2 GB |
+| **not on this machine** | Hyperlink2012 (78.6 GB) · MAG240M (202 GB) · any fp32 embedding set (25 GB) |
+
+No GPU rental, no cloud, **no training**. Deterministic algorithms plus encoders we already have.
+
+---
+
+## 7. STAGE 0 — QUICK WINS (1–2 sessions, minutes of compute)
+
+| # | change | win |
+|---|---|---|
+| 1 | cap `TOPIC_AFFINITY` fan-out on the **destination** side | **43.8% of `kg_edges` is redundant** — 44,006 rows over 4,200 pairs |
+| 2 | `BRAIN_VECTOR_FORMAT` → base64 | flag exists; production is 100% on the lossy JSON path. 7,964 → 4,100 B/vector |
+| 3 | Elias-Fano CSR offsets | **44.6%** of topology cost at degree 2.76 |
+| 4 | ArcadeDB page size 64 KB → 8 KB | today: 64 KB transferred to use ~200 B |
+| 5 | dedupe vectors | 24% are exact duplicates |
+| 6 | DeBERTa-MNLI → MiniCheck | **+8–12 pts** balanced accuracy, same size and cost |
+| 7 | repack provenance | 440 B/edge → ~12 B, lossless |
+| 8 | fast lane → `kgstore`; collapse 3 fusion implementations into 1 | kills a full-corpus matmul per query |
+| 9 | retrieval depth 30 → 60 | **+5 pts** measured on LoCoMo |
+
+---
+
+## 8. STAGE 1 — THE TEST DAY (< 12 hours, one sitting)
+
+MPS and CPU run concurrently — embedding uses the GPU, graph building does not.
+
+| hour | task |
+|---|---|
+| **0.0** | **measure the query encoder** — 10 min; decides whether end-to-end is 16 ms or 101 ms |
+| 0.0–0.5 | download Twitter-2010 (2.5 GB) |
+| **0.5 →** | **start embedding 1M MS MARCO subset on MPS (3.4 h, background)** |
+| 0.5–3.5 | build CSR under 5 orderings (CPU); recursive bisection dominates |
+| 3.5–4.0 | **measure bits/arc** + Elias-Fano decode benchmark |
+| 4.0–4.5 | push flatness at 1M / 5M / 20M / 41.7M |
+| 4.5–5.0 | conductance profile — is there community structure |
+| 5.0–5.5 | MS MARCO download + BM25 index (17 min, measured 8,695/s) |
+| 5.5–6.5 | accuracy eval on the 1M subset |
+| 6.5–10.5 | ClueWeb09 → the 2 B topology run *(optional; proves the headline)* |
+| 10.5–12 | slack |
+
+**~6.5 h for everything that gates the architecture. ~10.5 h with the 2 B proof.**
+Fast variant: skip embeddings on pass one (BM25-only eval = 17 min) → **~4 hours.**
+
+---
+
+## 9. STAGES 2–8 — THE BUILD
+
+| # | stage | my sessions | compute |
+|---|---|---|---|
+| 2 | **Fix the instruments** — remove the `probe.py` floor · independent third net · TAR sampled estimator · fix recall-within-pool | 1–2 | minutes |
+| 3 | **L0 storage engine** — CSR artifact (u32 ordinals, MPH, Elias-Fano offsets, type-set column, bisection order) + reader | **4–6** | hours/build |
+| **3b** | **Efficiency programme (§4)** — reference encoding · ANS · PEF · demotion · co-access ordering | **3–4** | hours/build |
+| 4 | **L1 routing pyramid** — hierarchy · MRL-64 centroids · beam 3 + boundary replication · RaBitQ postings | 3–4 | hours |
+| 5 | **L2 traversal** — ACL push on the artifact · MLP ≥ 10 · asymmetric hub caps · fan-discounted weights | 2–3 | minutes |
+| 6 | **L3 answer pack** — saturating sweep · position-aware packing · undroppable contradictions · coverage line | 1–2 | minutes |
+| 7 | **Validation** — ClueWeb09 2 B topology · MS MARCO accuracy at 8.8 M | 1 | ~4 h |
+| 8 | **LIKELY upgrades** — independent BM25 leg + weight re-sweep · supersession index · certificate | 3–4 | ~3 h |
+
+**With testing: ~20–29 sessions ≈ 4–6 weeks.**
+**Build only: ~16–23 sessions ≈ 3–5 weeks.**
+
+Skipping tests saves about **one week** and costs the ability to claim any number. A compressed CSR
+reader fails **silently** — an off-by-one in bit unpacking returns a plausible wrong neighbour list
+with no error anywhere. **Cheapest guard: decode the artifact and assert set-equality with the
+source edge list, every node.** Minutes to write, seconds to run, kills the whole bug class.
+
+---
+
+## 10. EXPECTED PERFORMANCE
+
+| | **DEFINITELY** | **LIKELY (target)** | **STRETCH** | **IMPOSSIBLE** |
+|---|---|---|---|---|
+| nodes | 2.0 B **[D]** | 2.0 B | **3.0 B after §4** | 3 B resident in 16 GB *without* §4 |
+| RAM | 8–9 GB (holds at 17 b/arc) | **7.5 GB** | **5.96 GB @2B / 8.93 GB @3B** | < 5 GB |
+| NVMe payload | 3.09 TB | 2.2 TB | 1.5 TB | < 1 TB fp32 |
+| L1 routing | 10–20 µs **[D]** | 10 µs | < 10 µs | — |
+| L2 push | 1.4–2.2 ms **[D]** | 1.2 ms | < 1 ms | — |
+| L3 pack | 0.5–1.0 ms | 0.5 ms | 0.3 ms | — |
+| **retrieval total** | **2.0–4.0 ms** | **< 3 ms** | **< 2 ms** | sub-ms |
+| query encoder | 13.7–97 ms ⚠️ | ~14 ms | < 10 ms | 0 |
+| **end-to-end** | **15.7–101 ms** | **< 50 ms** | < 25 ms | < 10 ms at 768-d |
+| **nDCG@10** | **0.71–0.80 [E]** | **0.80–0.85** | 0.85 | > 0.85 — unmeasurable by anyone |
+| routing recall@10 | **0.887 [M]** | 0.91 | 0.94 | 1.00 |
+| loss vs exact | **−16.2% floor [D]** | −10% | −5% | zero — **[M]** fusion doesn't repair it |
+| coverage | reported estimate | **honest certificate** | per-query | per-query *certified* — open research |
+| topology validated | 41.7 M | **2.0 B** | 3.5 B | — |
+| accuracy validated | 22.6 k | **8.8 M** | + BEIR | 2 B — benchmark doesn't exist |
+| index build | 8.5 d / 10 GPUs | 4 d | 2 d | LLM-per-node: 320 pipeline-years |
+| index cost | $2.6 k–14.4 k **[D]** | $2.6 k | $1.5 k | — |
+
+**Accuracy derivation, checkable:**
+```
+0.846 [M, pooled qrels] × 0.887 [M, routing recall] × 0.945 [M, fused/dense R@20] = 0.709
+```
+The 0.71 floor charges **zero** for quantisation, hub caps, ε-truncation, ER error, staleness or
+drift. LIKELY reaches 0.80–0.85 because a genuinely independent BM25 leg breaks the 0.945 term —
+that term exists *because* our current lexical leg is not independent.
+
+### Benchmarks
+At these sizes the engine runs in **exact mode**, so the −16.2% loss does **not** apply.
+
+| | now **[M]** | after LIKELY **[D]** | confidence |
+|---|---|---|---|
+| LongMemEval-S R@15 | **98.8%** | 99.0–99.5% | high — at ceiling, no room |
+| LongBench v2 | **61.7%** | 62–66% | **low** — n=60, ±12 pt CI |
+| BEAM-1M recall | **66.5%** | ~70% | medium |
+| **BEAM-1M judged** | **52.4%** | **58–64%** | medium |
+| LoCoMo @60 | **85%** | 85–88% | low — 6.4% corrupted labels |
+
+BEAM moves because the supersession index attacks the two abilities owning the 14-point
+recall→judged gap: knowledge_update (81.8% recall → 41.7% judged) and contradiction_resolution
+(58.9% → 16.7%). Both are **answering** failures, not retrieval failures.
+⚠️ Judged scores carry **±6 pp run-to-run variance** **[M]**. Any claim needs a paired test on
+identical items, never a before/after.
+
+---
+
+## 11. KILL CRITERIA — pre-registered
+
+| if | then |
+|---|---|
+| **encoder ≥ 50 ms on a quiet box** | stop all traversal micro-optimisation; retrieval is ≤8% of the budget. Reallocate to encoder distillation |
+| **bits/arc > 17 after reordering** | 2 B does not fit 10 GB. Re-target to 1.3 B or raise the RAM floor |
+| **removing the `_chapman` floor makes coverage exceed 1.0** | capture-recapture is structurally wrong for our dependence regime. Go straight to the TAR sampled estimator |
+| **conductance profile is flat** | no exploitable community structure; skip recursive bisection, bank the time |
+| **page-hit rate implies > 8,000 page reads/query** | paging is not viable; topology must be fully resident |
+| **EF decode > 4 ms even at MLP ≥ 10** | Elias-Fano is a net loss; revert to a sampled directory and accept +10.3 bits/arc |
+| **ER cannot be made sub-quadratic without blocking-quality loss** | the 10⁷ corpus is unbuildable on this hardware. Descope to 10⁶ and **state the ceiling** — do not quietly extend |
+| **injected false merges improve bits/edge while degrading nDCG** | **confirms N1.** Ban bits/edge as a health metric; ship conductance + degree-tail monitoring |
+| **artifact decode ≠ source adjacency, any node** | stop everything. Silent corruption |
+| **push touched-node count grows faster than ~N^0.65 as the corpus heterogenises** | the community-structure property the whole traversal budget rests on is eroding. Diwan et al.'s Ω(n^(1/2−δ)) worst case starts to bind; re-cost L2 before building further |
+| **sufficiency and human judgment disagree on >20% of packs** | answer-sufficiency is not a usable substitute objective; we have no certifiable quality claim at all and must say so |
+
+---
+
+## 12. STILL UNMEASURED
+
+1. **query encoder latency** — half a day; moves end-to-end from 16 ms to 101 ms
+2. **bits/arc on a real graph** — one day; moves capacity from 1.3 B to 2.0 B
+3. **page-hit rate under community ordering** — 104 pages/query if clustered, 81,174 if not (**780× spread**)
+4. **reference-encoding and ANS gains** — the two least-verified numbers in §4
+5. **MRL-64 truncation delta on our corpus** — advertised −1.9% hides −7.7% retrieval-specific
+6. **leg dependence (p₂₁ vs p₂₂)** — the load-bearing premise of the coverage redesign
+7. **supersession fraction f on real claim-slot history** — spans 12.6–48.5 GB of resident cost
+
+Items 1 and 2 are Stage 1. **Nothing in the build depends on knowing them first, provided bits/arc
+is a runtime parameter and not a hard-coded assumption.**
+
+---
+
+## 13. START HERE
+
+**Stage 0, then hour zero of Stage 1.** One session removes 43.8% of the edge table. Ten minutes of
+measurement tells you whether the next month belongs in traversal or in the encoder.
