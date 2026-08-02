@@ -79,21 +79,9 @@
 
 /* ============================ BOARD (rounded board box, sharp tickets inside) ============================ */
 .kb-cap{ display:flex; align-items:center; gap:9px; padding:10px 0 11px; }
-.kb-cap__l{ font-size:10px; letter-spacing:.06em; font-family:var(--mono); color:var(--text-3); }
-.kb-cap__n{ font-size:13px; color:var(--text-strong); letter-spacing:-.01em; }
-.kb-cap__edit{ display:inline-flex; align-items:center; gap:5px; border:0; background:transparent; color:var(--text-2); font:inherit; font-size:11.5px; cursor:pointer; }
 .kb-cap__edit svg{ opacity:.7; }
-.kb-cap__edit:hover{ color:var(--accent); }
 
 .kb{ border:1px solid var(--frame); border-radius:var(--r); overflow:auto; background:transparent; }
-.kb-cols{ display:flex; align-items:stretch; min-height:340px; }
-.kb-col{ flex:1 0 244px; min-width:244px; display:flex; flex-direction:column; border-right:1px solid var(--hairline); }
-.kb-col:last-child{ border-right:0; }
-.kb-col__h{ display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; border-bottom:1px solid var(--hairline); background:var(--bg-elev); position:sticky; top:0; z-index:1; }
-.kb-col__t{ display:inline-flex; align-items:center; gap:7px; font-size:11px; color:var(--text-strong); letter-spacing:.02em; text-transform:uppercase; }
-.kb-col__n{ font-family:var(--mono); font-size:10.5px; color:var(--text-3); }
-.kb-col__body{ display:flex; flex-direction:column; gap:7px; padding:9px; flex:1; min-height:80px; }
-.kb-col__body.is-over{ background:var(--accent-weak); box-shadow:inset 0 0 0 1.5px var(--accent); }
 
 .kb-card{ background:var(--over); border:1px solid var(--border); border-radius:var(--r-lg); padding:9px 10px; cursor:pointer; transition:border-color .12s, box-shadow .12s; }
 .kb-card:hover{ border-color:var(--text-3); box-shadow:0 2px 8px rgba(20,14,4,.08); }
@@ -158,9 +146,7 @@
 
 .kb-flag{ display:inline-flex; color:var(--danger); }
 .kb-block{ display:inline-flex; color:var(--warn); }
-.kb-add{ display:flex; align-items:center; justify-content:center; gap:5px; width:100%; padding:7px 8px; border:1px dashed var(--frame); background:transparent; color:var(--text-3); font:inherit; font-size:11px; cursor:pointer; margin-top:1px; }
 .kb-add svg{ opacity:.7; }
-.kb-add:hover{ color:var(--text); border-color:var(--text-3); background:var(--hover); }
 
 /* ============================ LIST ============================ */
 .lst{ display:flex; flex-direction:column; }
@@ -498,23 +484,13 @@
 
 /* ---- flow diagram (states + branching arrows) ---- */
 .fd{ display:block; }
-.fd-empty{ font-size:11px; padding:8px 2px; }
-.fd-node{ fill:var(--bg); stroke:var(--border); stroke-width:1; }
-.fd-tx{ font-size:10.5px; fill:var(--text); }
-.fd-arrow{ fill:none; stroke:var(--text-3); stroke-width:1.4; }
-.fd-head{ fill:var(--text-3); }
 
 /* ---- product-page workflow cards (read-only) ---- */
 .pwf-list{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; margin-top:6px; }
-.pwf-card{ border:1px solid var(--hairline); border-radius:var(--r-lg); padding:14px 15px; background:var(--over); box-shadow:var(--shadow-sm); min-width:0; }
-.pwf-card__h{ display:flex; align-items:center; gap:8px; }
-.pwf-card__n{ font-size:13px; color:var(--text-strong); letter-spacing:-.01em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.pwf-card__d{ overflow-x:auto; margin-top:10px; }
 /* official, company-published workflow cards */
 .pwf-card--official{ border-color:var(--accent-line); }
 .wfo-badge{ display:inline-flex; align-items:center; gap:3px; height:16px; padding:0 7px 0 5px; border-radius:99px; font-size:9.5px; font-weight:600; letter-spacing:.03em; text-transform:uppercase; color:var(--accent); background:var(--accent-weak); border:1px solid var(--accent-line); white-space:nowrap; }
 .wfo-badge svg{ width:10px; height:10px; }
-@media (max-width:1100px){ .pwf-list{ grid-template-columns:1fr; } }
 
 /* ---- board card badges ---- */
 .kb-att{ display:inline-flex; color:var(--text-3); }
@@ -742,14 +718,8 @@ a.dev-row__main:hover .dev-row__label, button.dev-row__main:hover .dev-row__labe
    scrolls normally (no .act-fill parent) and add the cross-initiative atoms.
    ========================================================================== */
 .mt-head{ border-bottom:1px solid var(--hairline); margin-bottom:18px; }
-.mt-head .actx-top{ gap:10px 12px; }
-.mt-head .actx-search{ margin-left:auto; }
-.mt-head .actx-kpis{ padding-bottom:14px; }
-.mt-head .actx-kpi:first-child{ padding-left:0; }
 .actx-body--page{ min-height:200px; }
 .kb-card__due{ font-family:var(--mono); font-size:10px; color:var(--text-3); }
-.kb-empty{ padding:10px 2px; font-size:11px; text-align:center; }
-.mt-foot{ font-size:var(--t-xs); line-height:1.5; color:var(--text-3); margin-top:16px; max-width:760px; }
 
 /* ============================ WORKFLOW CANVAS (drag-to-connect node editor) ============================ */
 .wfm-canvas{ position:relative; margin-top:14px; border:1px solid var(--hairline); border-radius:var(--r); background-color:var(--bg-elev); background-image:radial-gradient(var(--hairline) 1px, transparent 1px); background-size:18px 18px; background-position:9px 9px; overflow:auto; min-height:200px; max-height:360px; }

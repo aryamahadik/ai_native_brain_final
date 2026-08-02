@@ -32,7 +32,6 @@
 .rail-sec:not([open]) .rail-sec__caret{ transform:rotate(-90deg); }
 .rail-sec:not([open]) .rail-sec__h{ margin-bottom:0; }
 
-
 /* ============== SHARED (formerly under CHAT; used by Live chat, reports, data, MasterPanel) ===== */
 /* composer box + bar — Live chat's Composer reuses these */
 .composer{ max-width:640px; margin:0 auto; padding:0 28px; }
@@ -99,10 +98,6 @@
 
 /* kind tag in list row */
 .ntag{ font-family:var(--mono); font-size:var(--t-2xs); letter-spacing:.04em; text-transform:uppercase; color:var(--text-3); }
-.ntag--accent{ color:var(--accent); }
-.ntag--warn{ color:var(--warn); }
-.ntag--success{ color:var(--success); }
-.ntag--danger{ color:var(--danger); }
 
 /* inbox shell — list + reading pane are TWO independent scroll regions */
 .inbox-split{ height:var(--shell-h); overflow:hidden; }
@@ -139,18 +134,11 @@
 
 /* centered opening header */
 .nhead{ display:flex; flex-direction:column; align-items:center; text-align:center; gap:0; padding-bottom:20px; border-bottom:1px solid var(--hairline); margin-bottom:22px; }
-.nhead__medal{ width:54px; height:54px; margin-bottom:15px; }
-.nhead__main{ width:100%; min-width:0; }
-.nhead__main > .row{ justify-content:center; flex-wrap:wrap; }
-.nhead__title{ font-size:23px; font-weight:500; letter-spacing:-.03em; line-height:1.2; margin:9px 0 9px; color:var(--text-strong); }
-.nhead__src{ align-items:center; justify-content:center; flex-wrap:wrap; row-gap:4px; }
-.nhead__src .avatar{ width:18px; height:18px; font-size:8px; flex:none; }
 
 /* inner panels flatten to fills so the card never reads as box-in-box */
 .nread .card,.nread .nhero{ border-color:transparent; background:var(--fill); }
 .nhero{ margin-bottom:16px; }
 .nread .nhero--risk{ background:color-mix(in srgb,var(--danger) 7%,var(--fill)); border:1px solid color-mix(in srgb,var(--danger) 26%,transparent); }
-.nread .nquote__body{ background:var(--bg); }
 .nbanner{ display:flex; align-items:center; gap:7px; font-size:var(--t-xs); font-weight:500; padding:8px 11px; border-radius:7px; margin-bottom:14px; }
 .nbanner--risk{ background:color-mix(in srgb,var(--danger) 10%,transparent); color:var(--danger); }
 .nstats{ align-items:flex-start; justify-content:space-between; gap:14px; }
@@ -904,8 +892,6 @@
 
 /* detail header + toolbar */
 .ig-back{ display:inline-flex; align-items:center; gap:5px; font-size:var(--t-xs); color:var(--text-3); cursor:pointer; transition:color var(--d1); }
-.ig-back:hover{ color:var(--text); }
-.ig-toolbar{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 28px; border-bottom:1px solid var(--hairline); }
 /* header action group — one segmented box: buttons flush, divided by hairlines, softly rounded outer corners (per html spec --r-sm) */
 .ig-actions{ display:inline-flex; align-items:stretch; gap:0; flex-wrap:nowrap; flex:none; border:1px solid var(--border); border-radius:var(--r-sm); overflow:hidden; }
 .ig-actions .btn{ flex:none; border-radius:0; border:0; border-left:1px solid var(--border); }
@@ -1875,8 +1861,6 @@
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0; text-transform:none; }
 .dx-cmd__empty{ padding:26px 12px; text-align:center; font-size:var(--dx-t-ui); color:var(--text-3); }
 
-
-
 /* ═════════════════════════════════════════════════════════════════════════════
    INITIATIVE TIMELINE — premium monitoring-grade chart
    (Vercel / Linear / Datadog feel). Header figure + segmented type picker + a
@@ -1953,7 +1937,6 @@
 .dchart-empty__ico{ display:grid; place-items:center; width:42px; height:42px; border-radius:var(--r-xl); background:var(--fill); border:1px solid var(--hairline); color:var(--text-3); margin-bottom:4px; }
 .dchart-empty__t{ font-size:var(--t-sm); font-weight:550; color:var(--text-strong); }
 .dchart-empty__s{ font-size:var(--t-xs); color:var(--text-3); max-width:280px; line-height:1.5; }
-
 
 /* ═════════════════════════════════════════════════════════════════════════════
    "Where time goes" — three aligned graph modes (bars / donut / rank) sharing a

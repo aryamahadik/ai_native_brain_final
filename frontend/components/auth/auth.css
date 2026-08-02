@@ -46,7 +46,6 @@
   display:flex; align-items:center; justify-content:center;
 }
 
-
 /* ── auth / onboarding two-pane shell ── */
 /* fixed full-screen takeover used when onboarding opens OVER the app (in-shell "add workspace"),
    so it covers the shell instead of stacking below it in normal flow. */
@@ -127,7 +126,6 @@
 .auth-or { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
 .auth-or::before, .auth-or::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
 .auth-or span { font-family: var(--mono); font-size: 9.5px; letter-spacing: .12em; color: var(--text-3); }
-
 
 /* ── premium text buttons (replace the [ bracketed ] mono links) ── */
 .auth-link { font: inherit; font-size: var(--t-sm); font-weight: 500; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; transition: color var(--d1); }

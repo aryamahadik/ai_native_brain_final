@@ -60,7 +60,15 @@ def selector_classes(sel: str) -> list[str] | None:
     return re.findall(r"\.([-\w]+)", s)
 
 
+EXACT = False
+
+
 def is_dead(cls: str, prefixes: list[str]) -> bool:
+    if EXACT:
+        # Exact mode: the caller has already proven THESE class names have zero
+        # occurrence anywhere. A prefix would over-reach onto a live sibling
+        # (stripping "gseg" must not take "gseg-live"), so match only equality.
+        return cls in prefixes
     return any(cls == p or cls.startswith(p + "-") or cls.startswith(p + "_")
                or cls.startswith(p + "--") for p in prefixes)
 
@@ -123,8 +131,13 @@ def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__)
         return 2
+    global EXACT
     sheet = argv[1]
+    EXACT = "--exact" in argv
     prefixes = [argv[i + 1] for i, a in enumerate(argv) if a == "--dead-prefix"]
+    for i, a in enumerate(argv):
+        if a == "--dead-file":                     # one class name per line
+            prefixes += [l.strip() for l in open(argv[i + 1]) if l.strip()]
     if not prefixes:
         print("need at least one --dead-prefix")
         return 2

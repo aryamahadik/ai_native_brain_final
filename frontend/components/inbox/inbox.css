@@ -248,12 +248,6 @@ html[data-theme='light'] .inbox-split .nread-wrap--photo .nread-bg::after{ backg
 .nhero--ann { border-left: 2px solid var(--accent); }
 .nhero--ann.nhero--warn { border-left-color: var(--warn, #d08700); }
 .nhero--ann.nhero--danger { border-left-color: var(--danger, #c0392b); }
-.nann__mark {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; border-radius: 5px;
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
 .nann__badge {
   font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
   padding: 2px 8px; border-radius: 999px; white-space: nowrap;
