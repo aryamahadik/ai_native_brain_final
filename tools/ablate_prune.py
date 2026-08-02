@@ -118,6 +118,31 @@ def mask_directed(A, seed=17):
     return keep
 
 
+def mask_directed_semantic(A, types, ids, entity_first=False, seed=17):
+    """Directed storage using the TRUE direction wherever the node types determine it.
+
+    Measured on our graph: **72.7% of non-demoted arcs are signal<->entity**, and MENTIONS runs
+    signal -> entity, so for nearly three quarters of the graph the original direction is known
+    without touching the database. The remaining signal<->signal (23.7%) and entity<->entity (3.7%)
+    are genuinely ambiguous and fall back to the random coin.
+
+    THIS IS THE HARDER TEST, NOT THE EASIER ONE. A random orientation keeps roughly half of each
+    direction, so every node retains some reach. Storing the true direction keeps ALL signal->entity
+    and NO entity->signal, which means an entity can no longer reach the signals that mention it —
+    and "which records mention this thing" is the single most common traversal this graph serves.
+    `entity_first` flips it, because which direction you keep is itself a design decision.
+    """
+    src = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
+    dst = A.indices
+    ts = np.asarray([types.get(i, "?") for i in ids])
+    s_src, s_dst = ts[src] == "signal", ts[dst] == "signal"
+    e_src, e_dst = ts[src] == "entity", ts[dst] == "entity"
+    determined = (s_src & e_dst) | (e_src & s_dst)
+    want = (e_src & s_dst) if entity_first else (s_src & e_dst)
+    rand = mask_directed(A, seed=seed)
+    return np.where(determined, want, rand)
+
+
 def mask_weight(A, frac):
     """Drop the lowest-weight `1-frac` of arcs (symmetrically, so an edge is kept or dropped whole)."""
     src = np.repeat(np.arange(A.shape[0]), np.diff(A.indptr))
@@ -193,11 +218,14 @@ def main():
           f"(fused {ref_mean:.3f}; dense-only 0.811 — the leg is worth ~0.035 fused)")
 
     cuts = [("full (demoted only)", mask_all(A))]
-    for sd in (17, 4242):
-        d = mask_directed(A, seed=sd)
-        cuts.append((f"+ directed s{sd}", d))
-        for c in (128, 96, 64, 48, 32):
-            cuts.append((f"+ directed s{sd} + cap {c}", d & mask_degcap(A, c)))
+    cuts.append(("+ directed RANDOM (s17)", mask_directed(A, seed=17)))
+    sem_f = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=False)
+    sem_e = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=True)
+    cuts.append(("+ directed TRUE signal->entity", sem_f))
+    cuts.append(("+ directed TRUE entity->signal", sem_e))
+    for c in (64, 48, 32):
+        cuts.append((f"+ TRUE sig->ent + cap {c}", sem_f & mask_degcap(A, c)))
+        cuts.append((f"+ TRUE ent->sig + cap {c}", sem_e & mask_degcap(A, c)))
 
 
 
