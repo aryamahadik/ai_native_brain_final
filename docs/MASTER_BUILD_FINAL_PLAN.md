@@ -187,7 +187,7 @@ Ranked by how much of the plan stops being true if the finding holds.
 |---|---|---|
 | **G1** | **CRITICAL** | **"No accuracy loss" is false *and* unfalsifiable with today's instruments.** Two of our own measurements compound to a −16.2% floor (0.887 × 0.945). And both instruments are confirmed blind in code: `bench_retrieval.py:29` is recall-*within-pool*, so loss in the substrate all three legs share is invisible; `probe.py:245`'s floor inverts the coverage certificate. **Nothing in the accuracy programme can be trusted until the instrument is fixed first.** |
 | **G2** | **CRITICAL** | **The objective is wrong.** Our own sweep: zero-retrieval-loss (full context, 82%) is **3 points worse** than the lossy config we ship (depth 60, 85%). At 3e9 the relevant population extrapolates to 29–140M/query, putting recall@60 at 4×10⁻⁷ regardless of quality. Correct objective: **answer-sufficiency@k scoped to the tenant namespace** (9,680–46,700 relevant, flat in corpus size). |
-| **G3** | **CRITICAL** | **The query encoder is unmeasured and plausibly dominates.** Only figure anywhere is 97 ms on a loaded machine; compute-bound estimate is 13.7 ms. Engineered retrieval totals 2–4 ms. If it is 97 ms it is **96% of the budget**. A 0.5-day measurement never taken. |
+| ~~G3~~ | **CLOSED 2026-08-02** | **The query encoder is measured: 24.0 ms [M]** (median of 60 cache-busted queries, EmbeddingGemma on mps:0, load average 2.04; min 19.4 / p10 20.2 / p90 31.0). The 97 ms figure was a loaded-machine artefact. It is **89% of the ~27 ms budget** — dominant, but the ≥50 ms kill criterion is NOT triggered, so traversal work stays worthwhile. |
 | **G4** | **CRITICAL** | **MiniCheck in-band cannot coexist with sub-100 ms** — 770M params over 60 units on 8 cores ≈ **4,200 ms, 42×** the budget. One of the two targets must move. Resolved: async audit lane. |
 | **G5** | HIGH | **Bidirectional connection queries do not fit.** 39.5 GB needed at 3e9, unrecoverable from symmetry. Either the 24/32 GB rungs or the feature. A silently deferred product decision. |
 | **G6** | HIGH | **The write path has no scale mechanism and a live quadratic.** `stage2_er.py::_VecIndex.best()` is a full linear scan per mention with `np.vstack` churn — O(E²). All four "argued to 3e9 by mechanism" arguments are **read-path** arguments. ER's literature best is 1.88M entities — **1,596× short.** |
@@ -409,7 +409,7 @@ MPS and CPU run concurrently — embedding uses the GPU, graph building does not
 
 | hour | task |
 |---|---|
-| **0.0** | **measure the query encoder** — 10 min; decides whether end-to-end is 16 ms or 101 ms |
+| ~~0.0~~ | ~~measure the query encoder~~ — **DONE: 24.0 ms**, end-to-end ~27 ms |
 | 0.0–0.5 | download Twitter-2010 (2.5 GB) |
 | **0.5 →** | **start embedding 1M MS MARCO subset on MPS (3.4 h, background)** |
 | 0.5–3.5 | build CSR under 5 orderings (CPU); recursive bisection dominates |
@@ -460,8 +460,8 @@ source edge list, every node.** Minutes to write, seconds to run, kills the whol
 | L2 push | 1.4–2.2 ms **[D]** | 1.2 ms | < 1 ms | — |
 | L3 pack | 0.5–1.0 ms | 0.5 ms | 0.3 ms | — |
 | **retrieval total** | **2.0–4.0 ms** | **< 3 ms** | **< 2 ms** | sub-ms |
-| query encoder | 13.7–97 ms ⚠️ | ~14 ms | < 10 ms | 0 |
-| **end-to-end** | **15.7–101 ms** | **< 50 ms** | < 25 ms | < 10 ms at 768-d |
+| query encoder | **24.0 ms [M]** | ~14 ms distilled | < 10 ms | 0 |
+| **end-to-end** | **~27 ms [M+D]** | **< 20 ms** | < 15 ms | < 10 ms at 768-d |
 | **nDCG@10** | **0.71–0.80 [E]** | **0.80–0.85** | 0.85 | > 0.85 — unmeasurable by anyone |
 | routing recall@10 | **0.887 [M]** | 0.91 | 0.94 | 1.00 |
 | loss vs exact | **−16.2% floor [D]** | −10% | −5% | zero — **[M]** fusion doesn't repair it |
@@ -518,7 +518,9 @@ identical items, never a before/after.
 
 ## 12. STILL UNMEASURED
 
-1. **query encoder latency** — half a day; moves end-to-end from 16 ms to 101 ms
+1. ~~query encoder latency~~ — **MEASURED 24.0 ms**; end-to-end ~27 ms. The remaining question is
+   whether it can be distilled, since it is now 89% of the budget and MRL truncation does NOT help
+   (the cost is the transformer, not the output dimension)
 2. **bits/arc on a real graph** — one day; moves capacity from 1.3 B to 2.0 B
 3. **page-hit rate under community ordering** — 104 pages/query if clustered, 81,174 if not (**780× spread**)
 4. **reference-encoding and ANS gains** — the two least-verified numbers in §4

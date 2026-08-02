@@ -81,11 +81,53 @@ def plan(db):
     return rows, groups, doomed, by_type
 
 
+def selftest():
+    """Prove the survivor rule is a DETERMINISTIC TOTAL ORDER — needs no database.
+
+    Idempotence cannot be demonstrated on an already-clean graph: with zero duplicates left there
+    is nothing for the rule to choose between, so "re-run removes 0 rows" proves nothing about the
+    rule itself. The property that actually makes a re-run a no-op is that the survivor does not
+    depend on the order rows came back from the DB, which is not guaranteed between runs.
+    """
+    import random
+    cases = [
+        ("most-recent wins", [{"edge_id": "a", "valid_from": "2026-01-01", "score": 0.99},
+                              {"edge_id": "b", "valid_from": "2026-08-01", "score": 0.10}], "b"),
+        ("score breaks a time tie", [{"edge_id": "a", "valid_from": "2026-08-01", "score": 0.30},
+                                     {"edge_id": "b", "valid_from": "2026-08-01", "score": 0.90}], "b"),
+        ("edge_id breaks a full tie", [{"edge_id": "zzz", "valid_from": "2026-08-01", "score": 0.5},
+                                       {"edge_id": "aaa", "valid_from": "2026-08-01", "score": 0.5}], "aaa"),
+        ("null valid_from/score", [{"edge_id": "a", "valid_from": None, "score": None},
+                                   {"edge_id": "b", "valid_from": None, "score": 0.1}], "b"),
+    ]
+    ok = True
+    for name, rows, want in cases:
+        got = sorted(rows, key=_sort_key, reverse=True)[0]["edge_id"]
+        ok &= (got == want)
+        print(f"  [{'PASS' if got == want else 'FAIL'}] {name:<28} survivor={got!r}")
+
+    rnd = random.Random(0)
+    grp = [{"edge_id": f"e{i}", "valid_from": "2026-08-01" if i % 2 else "2026-07-01",
+            "score": round(rnd.random(), 3)} for i in range(12)]
+    survivors = {sorted(random.Random(s).sample(grp, len(grp)), key=_sort_key,
+                        reverse=True)[0]["edge_id"] for s in range(200)}
+    stable = len(survivors) == 1
+    ok &= stable
+    print(f"  [{'PASS' if stable else 'FAIL'}] permutation-invariant       "
+          f"200 orderings -> {len(survivors)} survivor(s)")
+    print("\n" + ("survivor rule is a deterministic total order — a re-run is a genuine no-op"
+                  if ok else "*** FAIL — a re-run could delete a DIFFERENT row ***"))
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=None)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--selftest", action="store_true", help="prove the survivor rule; no DB needed")
     args = ap.parse_args()
+    if args.selftest:
+        return selftest()
     db = args.db or os.environ.get("BRAIN_DB") or config.ARCADE_DB
 
     print(f"kg_edges de-duplication · {db}   ({'APPLY' if args.apply else 'dry-run'})")
