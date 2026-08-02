@@ -344,7 +344,50 @@ No GPU rental, no cloud, **no training**. Deterministic algorithms plus encoders
 
 ---
 
-## 7. STAGE 0 — QUICK WINS (1–2 sessions, minutes of compute)
+## 7. STAGE 0 — SHIPPED 2026-08-02. Outcome vs plan.
+
+**Baseline first, and it was already red.** `verify_all` failed on `kg_edges indexed queries ==
+traversal` before a line was changed — `kg_edges[to_node_id]` was an LSM index returning rows that
+do not satisfy their own predicate (**658 vs a true 628**, ~5% false positives on the materialized
+fast path). Rebuilt three indexes → **11/12 → 12/12**. Had this been found *after* Stage 0's edits
+it would have looked like our regression. `tools/repair_indexes` had reported "no stale indexes"
+throughout, because it probed the 6 most common values of a 22k-cardinality column; **a wider
+sample does not fix that** (a 46-value stride was mutation-tested and still missed), so it now
+probes exhaustively below 400 distinct values and reports **INCONCLUSIVE** above it. See §0bw.
+
+| # | item | outcome |
+|---|---|---|
+| 1 | base64 vectors | ✅ **shipped** — 7,964 → 4,100 B/vector, exact round-trip, legacy JSON still decodes |
+| 2 | depth 55 → 60 | ✅ **shipped** — the cap sat under our own measured LoCoMo optimum |
+| 4 | `TOPIC_AFFINITY` | ✅ **shipped** as a *migration*, not a code fix — the live code was already clean (`--dry-run` writes nothing); **40,513 rows (36.5%) removed at ZERO retrieval change** (0.866 → 0.866) |
+| 7 | fast lane | ✅ **shipped** — the dense matrix was rebuilt per query (~140 MB of allocation); cached on the KG object. **26.7 ms → 1.0 ms (27×)**, byte-identical over 15 trials |
+| 5 | MiniCheck | ⚠️ **measured, deliberately NOT flipped** — see below |
+| 3 | vector dedup | ⏭ **deferred to Stage 3** — verified real (24.1%, 33.5 MB today) but it is a `kg_nodes` schema migration |
+| 6 | provenance repack | ⏭ **deferred to Stage 3** — verified real (**470 B/row** measured, `evidence_span` copies source text) but a `kg_edges` schema migration |
+| 8 | Elias-Fano offsets | ⏭ **mis-filed** — there is no CSR artifact to put offsets on. It is Stage 3 by definition |
+| — | bench mislabel | ✅ **fixed** — the arm named `shipped` was uniform RRF while production was named `weighted`; the report understated our own system by **9.3 nDCG** |
+
+**Item 5 is the most useful negative result.** The plan claimed +8–12 balanced-accuracy points from
+MiniCheck. Measured on *our* corpus (`tools/compare_grounding_models`, 300 real / 300 mismatched):
+
+| model | AUC | bal-acc | optimal threshold |
+|---|---|---|---|
+| DeBERTa-v3-MNLI (current) | 0.9627 | 0.9333 | **0.313** |
+| MiniCheck-DeBERTa-v3-Large | **0.9755** | **0.9500** | **0.026** |
+
+**+1.7 points, not +8–12** — that figure is from LLM-AggreFact (summary-vs-document); §2.V scores a
+short triple against short text, and our gate is already at AUC 0.96 with little headroom. And the
+trap the measurement caught: MiniCheck's optimal threshold is **0.026 against our
+`NLI_ENTAIL_KEEP=0.55`** — flipping the model while carrying the threshold would have rejected
+nearly every true triple and silently collapsed the write path. Shipped the *enabling* change
+(`_is_supported_label`, since hard-coding `"entailment"` makes any binary grounding model return
+0.0 for every pair); left the default alone.
+
+**Honest read of the plan itself: Stage 0 contained four genuine quick wins and four mis-filed
+items** — three storage-format migrations that belong with the L0 artifact, and one that needed an
+artifact that does not exist. Deferring 3 and 6 to Stage 3 avoids migrating the same data twice.
+
+### Original Stage 0 list (for reference)
 
 | # | change | win |
 |---|---|---|
