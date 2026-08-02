@@ -13,7 +13,6 @@ answers a follow-up. Self-contained (DB only) to avoid an import cycle with case
 """
 
 import re
-import json
 import uuid
 
 from .store import arcade, ensure_schema

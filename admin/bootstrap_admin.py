@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import sys
 
 from auth import security, store as auth_store
 from . import schema as admin_schema

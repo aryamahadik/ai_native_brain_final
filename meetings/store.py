@@ -14,7 +14,6 @@ import threading
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
-import httpx
 
 from brain import arcade   # pooled, keep-alive, retrying ArcadeDB client (see _arcade)
 from dotenv import load_dotenv

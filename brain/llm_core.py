@@ -46,7 +46,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 import httpx
 

@@ -13,11 +13,8 @@ OpenRouter branch) so it works in any thread without importing the server. Any f
 sections, just without the AI intro.
 """
 
-import time
 
-import httpx
 
-from brain import config as _cfg
 from brain.read.report import contract as C
 
 

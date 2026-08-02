@@ -41,7 +41,6 @@ PROVIDER FACTS (verified against first-party documentation on 2026-07-31 — re-
      verbatim) and existing keys return no data. Google Custom Search JSON API is CLOSED TO NEW
      CUSTOMERS with a hard EOL of 1 Jan 2027 — a new key cannot be obtained at all.
 """
-import json
 import os
 import threading
 import time

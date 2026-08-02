@@ -11,7 +11,6 @@ busy block for EVERYONE. The festival/region wire is an OPEN SEAM: when region r
 until then all all_day OOO events count as festivals for all people.
 """
 import os
-import httpx
 
 from brain import arcade   # pooled, keep-alive ArcadeDB client
 from pathlib import Path

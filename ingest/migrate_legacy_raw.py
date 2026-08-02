@@ -18,7 +18,6 @@ from datetime import datetime, timezone
 
 from brain import arcade
 
-from . import db
 
 AUTH_DB = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
 SOURCE_DB = os.environ.get("ARCADEDB_DATABASE", "atmos")

@@ -15,7 +15,6 @@ import time
 import random
 import threading
 
-import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -2499,7 +2498,6 @@ def register(app):
         if not t:
             return {"ok": False, "error": "not_found"}
         try:
-            from activity import store as _act_store
             db = store._active_db()
             raw = store._arcade(
                 "SELECT FROM activity_events WHERE target_id=:tid ORDER BY seq DESC LIMIT 100",

@@ -17,7 +17,6 @@ because every one of these has a documented precedent in this codebase:
   G10 self-reply guards      — three independent ones
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -153,7 +152,7 @@ def gate_context():
 # ── G6 tool scope ─────────────────────────────────────────────────────────────
 def gate_tool_scope():
     print("\nG6 tool scope is delivery-context, not model-supplied")
-    import agentloop
+    import agentloop   # noqa: F401 — importing it IS this gate's check
     from agentloop import registry
     for name in ("lc_read_thread", "lc_search_channel"):
         check("G6", registry.has(name), f"{name} registered")

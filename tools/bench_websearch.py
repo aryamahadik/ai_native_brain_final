@@ -39,7 +39,7 @@ from collections import Counter
 
 sys.path.insert(0, ".")
 
-from webtool import config, queryplan, rerank, sources, verify   # noqa: E402
+from webtool import config, queryplan, rerank, sources
 
 GOOD_TIERS = ("first_party", "official", "reference", "news")
 BAD_TIERS = ("content_farm", "aggregator")

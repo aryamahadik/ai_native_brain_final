@@ -31,7 +31,6 @@ LIST with per-signal receipts, never a single verdict.
 import math
 import os
 import re
-from collections import defaultdict
 
 # ── knobs ────────────────────────────────────────────────────────────────────
 ONSET_MIN_EVENTS = int(os.environ.get("CAUSAL_ONSET_MIN_EVENTS", "8"))   # below this -> first-occurrence

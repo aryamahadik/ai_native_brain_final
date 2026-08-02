@@ -115,7 +115,6 @@ class SparseIndex:
         if not toks:
             return []
         try:
-            import numpy as np
             res, scores = self.retriever.retrieve(
                 [toks], k=min(int(k), len(self.ids)), show_progress=False)
             out = []

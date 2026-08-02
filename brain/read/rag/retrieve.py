@@ -28,7 +28,7 @@ from collections import Counter
 
 import numpy as np
 
-from .corpus import _STOP, norm, surface_tokens
+from .corpus import _STOP, norm
 
 W_DENSE = float(os.environ.get("RAG_W_DENSE", "1.0"))
 W_SPARSE = float(os.environ.get("RAG_W_SPARSE", "0.8"))

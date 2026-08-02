@@ -7060,7 +7060,6 @@ def _validate_custom_window(raw):
 
 def _measure_reading_window(metric, req):
     """Resolve the window for a reading → (window_list_or_dict_or_None, source_label)."""
-    from datetime import datetime, timedelta, timezone
     if req.window is not None:
         win, why = _validate_custom_window(req.window)
         if win is None:
@@ -24180,7 +24179,6 @@ def webscrape_stop(request: Request, scrape_id: str | None = None, thread_id: st
     # EVERY read below is against the RESOLVED job. Reading the global here would SIGTERM whichever
     # scrape started most recently — i.e. pressing Stop in one conversation would kill another's.
     if SCRAPE_DETACHED and _job and _job.get("pid"):
-        import signal
         sf = _job.get("stop_file")
         if sf:
             try:

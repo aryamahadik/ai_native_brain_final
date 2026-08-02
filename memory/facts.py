@@ -23,9 +23,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from . import embed, llm
-from .store import (arcade, ensure_schema, now, USER_ID, active_user_id, RECALL_K, RECALL_FLOOR,
-                    DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS,
-                    ARCADE_DB, _active_db)
+from .store import arcade, ensure_schema, now, active_user_id, RECALL_K, RECALL_FLOOR, DEDUP, SAME_SUBJECT, MAX_FACTS_PER_TURN, FACT_HALFLIFE_DAYS, ARCADE_DB, _active_db
 
 _EXTRACT_SYS = (
     "You distill DURABLE, PERSONAL memory facts about THE USER from one chat turn — things worth "

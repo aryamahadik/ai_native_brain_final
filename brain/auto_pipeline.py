@@ -22,7 +22,6 @@ uses BRAIN_PYTHON (system python3, has the models).
 import json
 import os
 import subprocess
-import sys
 import threading
 from security.subproc_env import brain_env
 from datetime import datetime, timezone

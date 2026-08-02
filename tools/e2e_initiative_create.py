@@ -7,7 +7,6 @@ document is written and read back, so a shape that only looks right in isolation
 
 Creates and DROPS its own database. Touches nothing else.
 """
-import json
 import os
 import sys
 import uuid

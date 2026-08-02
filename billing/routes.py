@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from auth import deps, store as auth_store, roles as roles_mod
+from auth import deps, store as auth_store
 from . import plans, entitlements as ent, store as bstore
 
 router = APIRouter()

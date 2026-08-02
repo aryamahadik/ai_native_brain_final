@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse, urljoin, parse_qs
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from dotenv import load_dotenv
 from mistralai import Mistral
 from ddgs import DDGS

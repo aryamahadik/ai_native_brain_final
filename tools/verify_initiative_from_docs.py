@@ -201,7 +201,7 @@ def g4():
 # result must never be scored by that fallback: either a real NLI rate exists, or the factor is 0
 # and says "not checked".
 def g5():
-    from initiatives import from_docs as fd
+    from initiatives import from_docs as fd   # noqa: F401 — importing it IS this gate's check
     import server
     dcode = _code(server._build_validate_confidence_docs)
     ck("G5", "else 0.7" not in dcode,

@@ -25,7 +25,7 @@ import time
 # namespace, where __init__ also binds `analyze` to the FUNCTION — so which object you get
 # depends on __init__'s line order. That is a landmine, and it is the second time this package
 # has stepped on it (see the note in __init__ about `retrieve`). Names cannot be shadowed.
-from . import ledger as _ledger
+from . import ledger as _ledger   # noqa: F401 — binds the SUBMODULE name (see the shadowing note above)
 from .planner import EXHAUSTIVE as _EXHAUSTIVE
 from .planner import analyze as _analyze_fn
 from . import answer as _answer

@@ -17,10 +17,9 @@ changing the one `stt=` line and the requirement. Pin versions in requirements.t
 """
 import os
 import asyncio
-import datetime
 
 import httpx
-from livekit import agents, rtc
+from livekit import agents
 from livekit.agents import AgentSession
 from livekit.plugins import deepgram   # swap for: openai, assemblyai, … (see requirements.txt)
 

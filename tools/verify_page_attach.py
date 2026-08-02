@@ -21,7 +21,6 @@ WHAT IT PINS, and why each one is here rather than trusted:
 
 No LLM, no live DB, no network.
 """
-import json
 import os
 import re
 import sys

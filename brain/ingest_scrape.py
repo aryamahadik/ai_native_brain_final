@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from . import arcade, config, schema
+from . import arcade, schema
 # THE signal-id namespace — imported (never re-declared) so a scraped signal's id is derived by
 # exactly the same rule as every other signal. Re-declaring the constant here would let the two
 # drift apart silently, which is the whole failure this import prevents.

@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from auth import db, store as auth_store, workspaces
+from auth import db, workspaces
 from . import store as admin_store
 
 CONFIRM = "CLEAN_UNVERIFIED_ACCOUNTS"
