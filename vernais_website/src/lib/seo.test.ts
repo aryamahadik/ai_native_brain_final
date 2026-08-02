@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { concreteRoutes, routeMeta } from '@/lib/routeMeta';
+import { concreteRoutes, routeMeta, matchPage } from '@/lib/routeMeta';
+import { cssHrefs, routeModules } from '../../scripts/page-css.mjs';
 import {
   SITE_ORIGIN,
   absoluteUrl,
@@ -222,6 +223,30 @@ describe.skipIf(!built)('the built output', () => {
       // The handle RouteHead takes over on a client navigation — without it, hydration appends a
       // SECOND breadcrumb and the page keeps describing wherever the visitor first landed.
       expect(html, `${path} breadcrumb is not addressable`).toContain('data-route-ld');
+    }
+  });
+
+  it('every page links its OWN stylesheet, not just the shared one', () => {
+    // THE UNSTYLED FLASH. Vite splits CSS per route, so the served markup used to paint with only the
+    // 1.8 KB shared sheet and restyle when the JS chunk pulled the real CSS in.
+    // Expectation computed the SAME way the build computes it (scripts/page-css.mjs). An earlier
+    // version of this test asserted merely "some non-index stylesheet is linked" — which a SHARED
+    // chunk's sheet satisfied, so it stayed green with a page's own CSS deleted.
+    const manifest = JSON.parse(read('.vite/manifest.json'));
+    const modules = routeModules(manifest, process.cwd());
+    for (const path of routes) {
+      const pattern = matchPage(path)?.page.path;
+      const key = pattern ? modules.get(pattern) : undefined;
+      expect(key, `${path}: no page module resolved`).toBeTruthy();
+      const expected = [...new Set(cssHrefs(key!, manifest))];
+      expect(expected.length, `${path}: build found no stylesheet for it`).toBeGreaterThan(0);
+      const html = read(fileFor(path));
+      for (const href of expected) {
+        expect(html, `${path} does not link ${href} — it would flash unstyled`).toContain(
+          `href="/${href}"`,
+        );
+        expect(existsSync(join(DIST, href)), `${href} is linked but absent`).toBe(true);
+      }
     }
   });
 

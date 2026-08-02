@@ -27,6 +27,11 @@ export default defineConfig({
     // Hidden sourcemaps: emitted for error-tracker symbolication but not
     // referenced from the shipped JS, so they aren't exposed to visitors.
     sourcemap: 'hidden',
+    // The manifest maps each page module to the CSS chunk vite split out for it. The prerenderer
+    // reads it to put that <link> in the page's own <head> — without it the markup arrives styled
+    // only by the 1.8 KB shared sheet and the page's real CSS turns up later with the JS, which is
+    // the unstyled flash. Emitting it costs one small JSON file that is never served.
+    manifest: true,
     rollupOptions: {
       output: {
         // Keep React (incl. react-dom + scheduler) and the router in their own

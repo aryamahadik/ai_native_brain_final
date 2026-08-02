@@ -11,7 +11,7 @@
 #
 #   Backend (any *.py or requirements.txt) → pip (if reqs changed) + restart atmos-backend
 #   Product app (frontend/)                → npm install + next build + restart atmos-app
-#   Marketing site (vernais_website/)      → npm install + vite build   (Caddy serves dist/, no restart)
+#   Marketing site (vernais_website/)      → npm ci + vite build        (Caddy serves dist/, no restart)
 #   Admin portal (admin-portal/)           → npm install + vite build   (Caddy serves dist/, no restart)
 #
 # DB schema migrations run automatically when the backend restarts (ensure_*_schema on boot).
@@ -44,15 +44,35 @@ APP_URL="${APP_URL:-https://app.vernais.com}"     # the Next product host
 SITE_URL="${SITE_URL:-https://vernais.com}"       # the marketing site host
 
 # ── 1. pull ──────────────────────────────────────────────────────────────────
+# WHAT "CHANGED" IS MEASURED FROM: the last commit that DEPLOYED SUCCESSFULLY, not the commit this
+# machine happened to be sitting on. Those differ the moment a deploy fails part-way — and when they
+# did, work was silently lost: a run pulled a Caddyfile change, aborted at the marketing build, and
+# the NEXT run diffed from the already-pulled commit, so the Caddyfile was no longer "changed" and
+# Caddy was never reloaded. The site sat half-deployed with a green deploy log and no way to notice.
+# `set -euo pipefail` means the stamp below is only written when every step succeeded, so a failed
+# deploy re-runs its steps next time instead of skipping them for good.
+STATE_FILE="${DEPLOY_STATE:-/var/lib/atmos-deploy/last-deployed}"
+mkdir -p "$(dirname "$STATE_FILE")"
+
 say "Pulling latest from $(git rev-parse --abbrev-ref HEAD)…"
 BEFORE="$(git rev-parse HEAD)"
+LAST_OK="$(cat "$STATE_FILE" 2>/dev/null || true)"
+# Fall back to the pre-pull HEAD when there is no stamp yet (first run after this change) or it names
+# a commit this clone does not have (a rebase, a fresh clone) — i.e. exactly the old behaviour.
+if [ -n "$LAST_OK" ] && git cat-file -e "${LAST_OK}^{commit}" 2>/dev/null; then
+  BASE="$LAST_OK"
+  [ "$BASE" = "$BEFORE" ] || say "Last successful deploy was $BASE — including everything since."
+else
+  BASE="$BEFORE"
+fi
+
 git pull --ff-only
 AFTER="$(git rev-parse HEAD)"
 
 if [ -n "$FORCE" ]; then
   CHANGED="$(git ls-files)"
   say "Force mode (--all): treating everything as changed."
-elif [ "$BEFORE" = "$AFTER" ]; then
+elif [ "$BASE" = "$AFTER" ]; then
   # DON'T exit here. dist/ and .next/ are gitignored (they never come down with a pull), so a
   # frontend whose build output is MISSING must still be built even when the commit didn't move —
   # e.g. a component added after the last `setup.sh`, or a server sitting on the latest commit with
@@ -60,8 +80,8 @@ elif [ "$BEFORE" = "$AFTER" ]; then
   CHANGED=""
   ok "Already up to date ($AFTER) — will still (re)build any MISSING frontend build output."
 else
-  CHANGED="$(git diff --name-only "$BEFORE" "$AFTER")"
-  say "Changed files ($BEFORE → $AFTER):"
+  CHANGED="$(git diff --name-only "$BASE" "$AFTER")"
+  say "Changed files ($BASE → $AFTER):"
   echo "$CHANGED" | sed 's/^/    /'
 fi
 
@@ -119,11 +139,17 @@ fi
 
 # ── 4. marketing site — Vite static (vernais_website/) ───────────────────────
 if needs_build '^vernais_website/' "$REPO/vernais_website/dist"; then
-  say "Marketing site (vernais_website/) → npm install + vite build…"
+  # `npm ci`, NOT `npm install`. On this box `npm install` REWRITES package-lock.json (npm resolves
+  # optional platform packages differently to the machine the lock was generated on), so the working
+  # tree ends up dirty and the NEXT deploy aborts on `git pull` with "local changes would be
+  # overwritten" — which is exactly what happened. `npm ci` installs strictly from the lock, never
+  # writes to it, and fails loudly if the lock and package.json have drifted apart. It is the correct
+  # command for a deploy: reproducible by definition.
+  say "Marketing site (vernais_website/) → npm ci + vite build…"
   # PRICES: the marketing page publishes "Coming soon" in place of every figure. That lives in the
   # markup itself (src/pages/pricing/pricing.markup.html), not behind a build flag, so there is
   # nothing to remember to export here. Revert that file to publish the real prices again.
-  run "( cd '$REPO/vernais_website' && npm install && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build )"
+  run "( cd '$REPO/vernais_website' && npm ci && VITE_API_BASE='$SITE_URL' VITE_PRODUCT_URL='$APP_URL/' npm run build )"
   ok "Marketing site rebuilt (Caddy serves vernais_website/dist — no restart needed)."
 fi
 
@@ -151,6 +177,10 @@ if changed '^deploy/Caddyfile$'; then
     && systemctl reload caddy"
   ok "Caddy reloaded."
 fi
+
+# Only reached when every step above succeeded (`set -e`). This is what makes a FAILED deploy re-run
+# its work next time rather than lose it.
+run "printf '%s' '$AFTER' > '$STATE_FILE'"
 
 say "Done. Quick health check:"
 run "systemctl --no-pager --lines=0 status atmos-backend atmos-app | grep -E 'Active:' || true"

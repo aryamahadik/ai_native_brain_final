@@ -38,6 +38,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cssHrefs, routeModules } from './page-css.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
@@ -70,7 +71,7 @@ import { concreteRoutes, routeMeta, matchPage } from '@/lib/routeMeta';
 import { NotFoundPage } from '@/pages/not-found/NotFoundPage';
 import * as seo from '@/lib/seo';
 
-export { concreteRoutes, routeMeta, seo };
+export { concreteRoutes, routeMeta, matchPage, seo };
 
 /** The same 404 the router shows for an unmatched URL (\`path="*"\`), rendered to a real file. */
 export function renderNotFound() {
@@ -185,7 +186,7 @@ function put(html, find, value) {
   return html.replace(find, () => value);
 }
 
-function buildPage(shell, meta, body, seo) {
+function buildPage(shell, meta, body, seo, css = []) {
   const { tags } = headFor(meta, seo);
   let html = shell;
 
@@ -216,7 +217,18 @@ function buildPage(shell, meta, body, seo) {
     .filter(Boolean)
     .join('\n    ');
 
-  html = put(html, '</head>', `  ${tags.join('\n    ')}\n    ${jsonLd}\n  </head>`);
+  // AFTER the shell's shared sheet, so page rules still win the cascade. Skipped if the shell
+  // already links it — a duplicate <link> is harmless but says the wrong thing about intent.
+  const sheets = css
+    .filter((href) => !shell.includes(`/${href}"`))
+    .map((href) => `<link rel="stylesheet" crossorigin href="/${esc(href)}" />`)
+    .join('\n    ');
+
+  html = put(
+    html,
+    '</head>',
+    `  ${tags.join('\n    ')}\n    ${sheets ? sheets + '\n    ' : ''}${jsonLd}\n  </head>`,
+  );
   html = put(html, '<div id="root"></div>', `<div id="root">${body}</div>`);
   return html;
 }
@@ -321,9 +333,31 @@ async function main() {
     process.exit(1);
   }
 
+  const manifestPath = join(DIST, '.vite', 'manifest.json');
+  if (!existsSync(manifestPath)) {
+    console.error(
+      'prerender: dist/.vite/manifest.json is missing — set `build.manifest: true` in vite.config.ts.\n' +
+        '           Without it a page cannot be told which stylesheet is its own.',
+    );
+    process.exit(1);
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
   const app = await bundleForRender();
-  const { concreteRoutes, routeMeta, seo, renderRoute, renderNotFound } = app;
+  const { concreteRoutes, routeMeta, matchPage, seo, renderRoute, renderNotFound } = app;
   const routes = concreteRoutes();
+  const modules = routeModules(manifest, ROOT);
+  const cssFor = (path) => {
+    const pattern = matchPage(path)?.page.path;
+    const key = pattern ? modules.get(pattern) : null;
+    if (!key) {
+      throw new Error(
+        `prerender: cannot resolve the stylesheet for ${path} (route pattern ${pattern ?? 'none'}).\n` +
+          `           It would ship styled only by the shared sheet — an unstyled flash on first paint.`,
+      );
+    }
+    return [...new Set(cssHrefs(key, manifest))];
+  };
 
   console.log(`\nprerendering ${routes.length} routes\n`);
   let written = 0;
@@ -346,7 +380,7 @@ async function main() {
       log(`head   ${path}  (render failed: ${String(err.message).slice(0, 60)})`);
     }
     if (!body) empty += 1;
-    pages.push({ path, meta, body, html: buildPage(shell, meta, body, seo) });
+    pages.push({ path, meta, body, html: buildPage(shell, meta, body, seo, cssFor(path)) });
   }
 
   if (empty > pages.length / 2) {
@@ -381,7 +415,8 @@ async function main() {
   } catch (err) {
     log(`404    render failed: ${String(err.message).slice(0, 60)}`);
   }
-  const nfHtml = buildPage(shell, nf, nfBody, seo)
+  const nfCss = [...new Set(cssHrefs('src/pages/not-found/NotFoundPage.tsx', manifest))];
+  const nfHtml = buildPage(shell, nf, nfBody, seo, nfCss)
     .replace(/\n?\s*<link rel="canonical"[^>]*\/>/i, '')
     .replace(/\n?\s*<meta property="og:url"[^>]*\/>/i, '');
   writeFileSync(join(DIST, '404.html'), nfHtml);
