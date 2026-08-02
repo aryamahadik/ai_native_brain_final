@@ -467,6 +467,38 @@ def _h_who_is(args):
     return "\n".join(lines), steps, receipt, data
 
 
+_DENSE_MX = {"kg": None, "ids": None, "M": None}
+
+
+def _dense_matrix(kg, np):
+    """(ids, unit-normalised (N,768) matrix) for the loaded KG, built once.
+
+    Keyed on the KG OBJECT: a reload produces a different object and therefore a fresh matrix, so
+    there is no corpus signature to keep in sync and no way to serve a stale one. Nodes without an
+    embedding are skipped, exactly as the per-query build did.
+    """
+    if _DENSE_MX["kg"] is kg and _DENSE_MX["M"] is not None:
+        return _DENSE_MX["ids"], _DENSE_MX["M"]
+    ids, mat = [], []
+    for nid, n in kg.nodes.items():
+        e = n.get("emb")
+        if e is None:
+            continue
+        ids.append(nid)
+        mat.append(e)
+    if not mat:
+        _DENSE_MX.update(kg=kg, ids=None, M=None)
+        return None, None
+    M = np.asarray(mat, dtype="float32")
+    nrm = np.linalg.norm(M, axis=1, keepdims=True)
+    nrm[nrm == 0] = 1.0
+    M = M / nrm
+    _DENSE_MX.update(kg=kg, ids=ids, M=M)
+    print(f"[kg_worker] dense matrix cached: {M.shape[0]:,} x {M.shape[1]} "
+          f"({M.nbytes / 1024**2:.0f} MB)", flush=True)
+    return ids, M
+
+
 def _h_graph_search(args):
     """THE FAST LANE — real-time graph traversal, no jury, no debate, no LLM in this call.
 
@@ -514,20 +546,28 @@ def _h_graph_search(args):
             qv = np.asarray(embedder.embed([q])[0], dtype="float32")
         nq = float(np.linalg.norm(qv)) or 1.0
         qv = qv / nq
-        ids, mat = [], []
-        for nid, n in nodes.items():
-            e = n.get("emb")
-            if e is None:
-                continue
-            if integrations and (n.get("integration") or "").lower() not in integrations:
-                continue
-            ids.append(nid)
-            mat.append(e)
-        if mat:
-            M = np.asarray(mat, dtype="float32")
-            nrm = np.linalg.norm(M, axis=1, keepdims=True)
-            nrm[nrm == 0] = 1.0
-            sims = (M / nrm) @ qv
+        # The unit-normalised node matrix is a pure function of the loaded KG, but this used to be
+        # rebuilt on EVERY query: an O(N) Python walk over the node dict, then two (N,768) float32
+        # allocations (~140 MB at 22,607 nodes) and a full re-normalisation, to produce a byte-
+        # identical array each time. Built once per KG instead, and keyed on the KG object so a
+        # reload gets a fresh cache automatically with no signature to keep in sync.
+        #
+        # EXACTNESS: rows are normalised INDEPENDENTLY, so normalise-then-mask and mask-then-
+        # normalise give the same numbers. The integration filter therefore becomes a row select
+        # over the cached matrix rather than a reason to rebuild it.
+        all_ids, Mn = _dense_matrix(KG, np)
+        if all_ids is not None:
+            if integrations:
+                keep = [i for i, nid in enumerate(all_ids)
+                        if (nodes[nid].get("integration") or "").lower() in integrations]
+                ids = [all_ids[i] for i in keep]
+                M = Mn[keep]
+            else:
+                ids, M = all_ids, Mn
+        else:
+            ids, M = [], None
+        if len(ids):
+            sims = M @ qv
             # Every node's cosine to the query, kept rather than discarded. The graph leg below needs
             # exactly this to weight edges by the QUERY, and recomputing it would be the expensive part.
             sim_of = dict(zip(ids, sims.tolist()))
