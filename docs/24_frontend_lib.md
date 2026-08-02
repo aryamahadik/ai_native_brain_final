@@ -64,13 +64,10 @@ All modules share a single base-URL convention (`NEXT_PUBLIC_API_BASE || 'http:/
 
 | File | Role | Moat in one line |
 |---|---|---|
-| [investigateStream.js](files/frontend_lib/investigateStream.md) | SSE client for `POST /api/investigate`; drives the full RJR pipeline stream + `fetchNode` citation expansion | Double-isolated dispatch + `sawTerminal` guard closes the "UI freezes forever" failure class completely |
-| [chatStream.js](files/frontend_lib/chatStream.md) | SSE client for `POST /api/chat`; handles follow-up chat with CoT streaming | Canonical `\n\n`-split SSE parser with UTF-8 boundary safety, zero library dependency |
 | [chatApi.js](files/frontend_lib/chatApi.md) | REST client for threads, brain pipeline control, walkthrough, and token-budget | `getThreadMessages` fetches the `investigation` blob so follow-up coherence is fast and reproducible, never re-run |
 | [graphApi.js](files/frontend_lib/graphApi.md) | REST client for the react-force-graph-2d KG explorer | Three-call architecture enforces FOCUS+CONNECT so every filtered view is connected, never an orphan scatter |
 | [integrationsApi.js](files/frontend_lib/integrationsApi.md) | REST client for the Airbyte-style field-selection and sync UI over all 18 integrations | `saveStreamSelection` writes `connection_streams.field_map` — the PM's choices directly control what enters the KG |
 | [parseCaseFile.js](files/frontend_lib/parseCaseFile.md) | Client-side parser: section splitter, citation index builder, inline prose tokenizer | Makes provenance interactive — `buildEvidenceCitations` turns NLI-verified `(F1)`/`(E3)` refs into hover-to-inspect footnotes |
-| [mockInvestigation.js](files/frontend_lib/mockInvestigation.md) | Static placeholder data for the ContextMeter token-budget gauge | `source: 'estimated'` flag forces ContextMeter to surface the caveat until server-exact counts arrive |
 | [report-preview/page.js](files/frontend_lib/page.md) | Dev harness: renders `ReportView` + `InvestigationFlow` against a static fixture | `Boundary` with `id="__rperr"` makes renderer failures DOM-queryable; keeps citation-chip provenance chain testable without a 45 s live run |
 
 ---

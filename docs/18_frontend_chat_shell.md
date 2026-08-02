@@ -82,14 +82,7 @@ User selects a past thread in Sidebar.js
 
 | File | Role | Moat in one line |
 |---|---|---|
-| [`Timeline.js`](files/frontend_chat_shell/Timeline.md) | Live router CoT + route decision rail, shown pre-answer | Exposes gpt-oss-120b's real routing reasoning as a first-class UI artifact, permanently saved per thread |
-| [`ContextMeter.js`](files/frontend_chat_shell/ContextMeter.md) | Token-budget pill + stacked breakdown popover in the composer bar | Uses the real mistral-tekken tokenizer and surfaces the Atmos-specific investigation-memory slice that generic chat UIs omit entirely |
-| [`EffortSelector.js`](files/frontend_chat_shell/EffortSelector.md) | Five-tier reasoning-effort picker in the composer toolbar | Extends the cost principle to the user layer — per-query LLM depth control with portal-safe dropdown and full ARIA semantics |
-| [`Sidebar.js`](files/frontend_chat_shell/Sidebar.md) | Conversation history panel + model selector | Restores the full RJR investigation anchor (12k chars + [MEASURED NUMBERS]) from ArcadeDB on thread-select, keeping follow-up context grounded |
 | [`MasterPanel.js`](files/frontend_chat_shell/MasterPanel.md) | Top-level section navigation (Chat / Integrations / Review / Graph) | The Review badge is the hallucination firewall dashboard — a live count of unresolved KG quarantine items awaiting human sign-off |
-| [`LookupResults.js`](files/frontend_chat_shell/LookupResults.md) | Grouped record-browser panel for the R0 `lookup` route | Renders the fast evidence-tool path with KG provenance per row — every record is a doorway into the graph, not a flat search result |
-| [`CitationDetailPanel.js`](files/frontend_chat_shell/CitationDetailPanel.md) | Slide-in drawer that shows the KG node behind any citation token | Closes the last gap of the hallucination firewall: raw `normalized_text` + NLI-verified `kg_node_facts` from `atmos_kg`, verbatim, on demand |
-| [`WelcomeScreen · InvSpinner · AtmosThinkingMark · AtmosphorLogo`](files/frontend_chat_shell/small_chrome_components.md) | Brand identity, ambient-state indicators, and empty-canvas landing | `AtmosThinkingMark` reconstructs the Atmosphor A in inline SVG with streaming signal-lines — the brand's data-flow metaphor made literal during 45–60 s investigations |
 
 ---
 

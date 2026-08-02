@@ -81,7 +81,6 @@ The frontend never writes to ArcadeDB directly. All mutations flow through serve
 
 | File | Role | Moat in one line |
 |---|---|---|
-| [`GraphPage.js`](files/frontend_graph_integrations/GraphPage.md) | Interactive force-graph explorer for the full two-layer KG | Integration filter uses server-side neighbor-expansion so topic/umbrella nodes are never dropped; every node click audits provenance to the raw payload and ER receipts |
 | [`IntegrationsPage.js`](files/frontend_graph_integrations/IntegrationsPage.md) | Write-path control panel: Run AI Brain + live pipeline walkthrough + sources grid | 15-stage run log shows each stage's REAL stat line (survivors/entities/coverage_pct) polled from the ArcadeDB brain_status doc the pipeline itself writes |
 | [`IntegrationConnect.js`](files/frontend_graph_integrations/IntegrationConnect.md) | Airbyte-style catalog, stream config, and field-selection shell for all 18 integrations | Sync button is hard-wired to dry_run:true; field inventory is grounded in real discovered payloads (589 fields / 106 streams), not API docs alone |
 | [`FieldSelector.js`](files/frontend_graph_integrations/FieldSelector.md) | Recursive tri-state field-selection tree for one integration stream | Search matches across name + description + descendant paths; `null` = all-fields compact sentinel avoids storing 50–100 explicit paths per stream at 917k-row scale |

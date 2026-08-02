@@ -66,11 +66,6 @@ app/page.js  →  calls vizTheme.refreshTokens() on theme toggle
 | File | Role | Moat in one line |
 |---|---|---|
 | [vizTheme.js](files/frontend_viz/vizTheme.md) | Shared design-token resolver, 18-integration palette, formatters, and Markdown stripper | Single `getComputedStyle` bridge makes Canvas + SVG + DOM track live CSS tokens; golden-angle palette guarantees perceptual separation across all 18 integrations |
-| [ImpactCharts.js](files/frontend_viz/ImpactCharts.md) | Five-panel recharts metrics dashboard (KPI row, outcome donut, version failure bars, cross-integration stacked bars, success-type breakdown) | Every number is KG-scoped and outcome-classified by `evidence_tools.classify_events`; never renders on zero data |
-| [EvidenceGraph.js](files/frontend_viz/EvidenceGraph.md) | Interactive react-force-graph-2d canvas showing the PCST-bounded evidence subgraph with trust-coded edge colors | `linkColor` encodes the full KG trust hierarchy (SHARED_ENTITY → accent 0.7, TEMPORAL_NEAR → success 0.55, MENTIONS → ink 0.5); edge tooltip surfaces the verbatim `evidence_span` |
-| [BlockFlowDiagram.js](files/frontend_viz/BlockFlowDiagram.md) | Horizontally scrollable topological-sort chain of KG nodes with labeled directional connectors | Zero-dependency DFS linearization makes cross-tool causal chains (jira → github → stripe) legible as a left-to-right flow; each connector labels its KG edge type explicitly |
-| [TimelineDiagram.js](files/frontend_viz/TimelineDiagram.md) | Timestamped evidence table of reasoner-cited KG records with Role badges (causal / falsifier / pre_trigger / background / impact) | Rows are selected from the synth model's own `(F#)`/`(E#)` inline citations via the Case-File Contract, not a heuristic scan; Role badges expose the reasoning classification directly |
-| [HypothesisBoard.js](files/frontend_viz/HypothesisBoard.md) | Competing-theory funnel (likely / possible / ruled_out cards) with NLI-verified verdict panel | `data.root_cause` is the One-Brain synthesizer output that passed the DeBERTa-NLI gate, not the raw R8 hypothesis; ruled-out theories are shown, not suppressed |
 
 ---
 

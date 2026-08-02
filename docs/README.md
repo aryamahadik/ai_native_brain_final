@@ -182,32 +182,18 @@ server.py is the single FastAPI application that is the API surface for the enti
 ### 17 · [Frontend · Chat & Investigation Core UI](17_frontend_chat_core.md)  —  *8 files*
 The Chat & Investigation Core UI is the glass pane over the RJR reasoning engine: it transforms a 45-second, 11-stage server-side investigation into a live, auditable conversation a PM can trust and act on.
 
-- [`ChatInput`](files/frontend_chat_core/ChatInput.md) — Composer bar that gates every query entering the RJR investigator
-- [`Investigation`](files/frontend_chat_core/Investigation.md) — Live RJR pipeline renderer and cited-answer UI — streams the investigation timeline, renders the grounded evidence panel, and enables inline KG citation expansion
-- [`InvestigationAnswer`](files/frontend_chat_core/InvestigationAnswer.md) — Cited case-file prose renderer for RJR investigation results — tokenises the synthesis text into structured sections and inline cite/timestamp chips linked to live KG nodes
 - [`InvestigationFlow`](files/frontend_chat_core/InvestigationFlow.md) — Streaming woven answer renderer that interleaves RJR investigation prose with inline report visuals, revealing each chart cluster the moment its anchoring prose segment finishes typing.
-- [`InvestigationViz`](files/frontend_chat_core/InvestigationViz.md) — Tabbed evidence-panel shell that renders the five investigation diagram types (timeline, flow, graph, metrics, hypotheses) and wires live KG node-detail fetching to every clickable node.
-- [`Message`](files/frontend_chat_core/Message.md) — Chat message renderer and investigation display core — routes AI answers through four display modes, plays sequential block-reveal animations with inline LLM-placed charts, and renders clickable citation chips that ground every fact to its source KG signal.
 - [`app_layout_iconsprite`](files/frontend_chat_core/app_layout_iconsprite.md)
-- [`page`](files/frontend_chat_core/page.md) — Dev harness that renders the full RJR report renderer against a static fixture to verify every visual block and citation code path without a live investigation
 
 ### 18 · [Frontend · Chat Shell & Chrome](18_frontend_chat_shell.md)  —  *8 files*
 The Chat Shell & Chrome subsystem is the user-facing half of the hallucination firewall.
 
-- [`CitationDetailPanel`](files/frontend_chat_shell/CitationDetailPanel.md) — Slide-in drawer that surfaces the exact KG node — provenance, normalized text, and NLI-verified facts — behind any cited claim in the AI case file.
-- [`ContextMeter`](files/frontend_chat_shell/ContextMeter.md) — Live context-window usage gauge in the chat input bar — pill + popover breakdown by category with real Mistral tokenizer counts
-- [`EffortSelector`](files/frontend_chat_shell/EffortSelector.md) — Controlled dropdown in the chat composer toolbar for selecting one of five thinking-effort tiers (Low → Max) that will route to the backend reasoning_effort parameter
-- [`LookupResults`](files/frontend_chat_shell/LookupResults.md) — Grouped, clickable record browser rendered inline in the chat shell when the R0 router classifies a query as a data-lookup rather than a deep investigation.
 - [`MasterPanel`](files/frontend_chat_shell/MasterPanel.md) — Primary navigation sidebar that unifies Chat, Integrations, Review, and Graph under a single collapsible app shell
-- [`Sidebar`](files/frontend_chat_shell/Sidebar.md) — Persistent left-rail panel that lists investigation threads by recency and hosts the synthesis model picker
-- [`Timeline`](files/frontend_chat_shell/Timeline.md) — Router chain-of-thought + route decision rail shown in the chat window before an investigation or answer arrives
-- [`small_chrome_components`](files/frontend_chat_shell/small_chrome_components.md)
 
 ### 19 · [Frontend · KG Graph Explorer + Integrations Tool](19_frontend_graph_integrations.md)  —  *4 files*
 The KG Graph Explorer and Integrations Tool are the transparency layer of Atmos: one lets you see and audit the knowledge graph the brain built; the other controls exactly what data flows into it.
 
 - [`FieldSelector`](files/frontend_graph_integrations/FieldSelector.md) — Airbyte-style recursive tri-state field-selection tree for one integration stream, driving exactly which fields flow into the company brain
-- [`GraphPage`](files/frontend_graph_integrations/GraphPage.md) — Eight component-level CSS files forming the complete design system and theming layer for the Atmos investigator UI — live investigation timeline, cited case-file report, KG explorer, integrations tool, chat composer, and sidebar.
 - [`IntegrationConnect`](files/frontend_graph_integrations/IntegrationConnect.md) — Airbyte-style catalog, stream config, and field-selection shell for all 18 integrations
 - [`IntegrationsPage`](files/frontend_graph_integrations/IntegrationsPage.md) — PM-facing control panel that launches the 15-stage write-path pipeline and renders a per-signal step-by-step walkthrough of every stage from raw ingest through KG write to topic assignment.
 
@@ -241,22 +227,14 @@ The report charts subsystem renders the AI Investigator's grounded evidence outp
 ### 23 · [Frontend · Investigation Vizzes](23_frontend_viz.md)  —  *6 files*
 The Investigation Vizzes subsystem is the proof layer of the Atmos Investigator: six tightly coordinated React components that turn the read path's grounded, NLI-verified, PCST-bounded evidence into interactive, inspectable visuals.
 
-- [`BlockFlowDiagram`](files/frontend_viz/BlockFlowDiagram.md) — Horizontal chain renderer for cross-tool signal flows in the investigation Evidence panel
-- [`EvidenceGraph`](files/frontend_viz/EvidenceGraph.md) — Trust-ordered force-directed graph renderer for the R7-bounded investigation evidence network, with per-edge-type visual trust hierarchy and live cross-integration node coloring.
-- [`HypothesisBoard`](files/frontend_viz/HypothesisBoard.md) — Competing-theory funnel with verdict panel for investigation hypothesis display
-- [`ImpactCharts`](files/frontend_viz/ImpactCharts.md) — Grounded telemetry dashboard rendered inside the Investigation Evidence panel as the "Metrics" tab
-- [`TimelineDiagram`](files/frontend_viz/TimelineDiagram.md) — Timestamped evidence table with reasoner-role badges that renders only the KG records the AI actually cited, tagged by their causal role
 - [`vizTheme`](files/frontend_viz/vizTheme.md) — Shared design-token resolver and chart utilities for investigation diagrams — bridges the CSS cascade gap so Canvas and SVG renderers track the live dark/light theme exactly.
 
 ### 24 · [Frontend · API Clients & Streaming](24_frontend_lib.md)  —  *8 files*
 The eight modules in `frontend/lib/` are the nervous system connecting the Next.js chat shell to every backend capability Atmos exposes — live streaming investigations, follow-up chat, the KG explorer, the ingest pipeline, and the report renderer.
 
 - [`chatApi`](files/frontend_lib/chatApi.md) — Thin fetch wrapper for thread persistence, pipeline control, and budget telemetry — the frontend's sole channel to server.py for all non-SSE operations
-- [`chatStream`](files/frontend_lib/chatStream.md) — SSE client that streams FastAPI /api/chat responses to the frontend chat box
 - [`graphApi`](files/frontend_lib/graphApi.md) — Browser-side API client that wires the KG Explorer UI to the three /api/graph* FastAPI endpoints
 - [`integrationsApi`](files/frontend_lib/integrationsApi.md) — Thin HTTP client for the Airbyte-style integration field-selection and sync UI — seven named async exports mapping 1:1 to the FastAPI ingest backend's catalog, field-schema, selection-persistence, and sync endpoints.
-- [`investigateStream`](files/frontend_lib/investigateStream.md) — SSE client and KG node fetcher for the read-path Investigator
-- [`mockInvestigation`](files/frontend_lib/mockInvestigation.md) — Static placeholder data for the UI shell — sidebar thread list and ContextMeter token-budget gauge — replaced by live backend data immediately on mount
 - [`page`](files/frontend_lib/page.md) — Dev harness that renders the full RJR report renderer against a static fixture to verify every visual block and citation code path without a live investigation
 - [`parseCaseFile`](files/frontend_lib/parseCaseFile.md) — Client-side parser that splits the LLM investigation narrative into structured sections and tokenizes prose into React-renderable citation/date/bold tokens
 

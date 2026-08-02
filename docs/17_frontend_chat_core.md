@@ -109,14 +109,8 @@ layout.js + IconSprite.js  (root shell)
 
 | File | Role | Moat in one line |
 |---|---|---|
-| [page.md](files/frontend_chat_core/page.md) | Root app shell; owns all investigation state, SSE event dispatch, thread/context management | `buildContext` anchors the full prior investigation answer (12k chars, `middleTrim` head+tail) as an immovable context block so follow-ups cite real numbers, not LLM fabrications |
 | [app_layout_iconsprite.md](files/frontend_chat_core/app_layout_iconsprite.md) | Root Next.js layout; theme bootstrap, font loading, global SVG sprite | Synchronous pre-paint `themeInit` IIFE + 63-symbol `currentColor` sprite parsed once — zero flash-of-wrong-theme, zero per-icon RTT |
-| [Message.md](files/frontend_chat_core/Message.md) | Per-message renderer; typewriter, citation chips, inline chart placement, route dispatch | Citation chip system enforces the hallucination firewall at the glass pane: a claim with no KG `node_id` renders as an inert badge, never a broken link |
-| [ChatInput.md](files/frontend_chat_core/ChatInput.md) | Composer bar; character limits, file attachments, effort selector, token meter | Two-layer double-submission prevention (component hard-lock + `sendMessage` mutex) guards the 45-60s SSE pipeline from concurrent fork |
-| [Investigation.md](files/frontend_chat_core/Investigation.md) | Live RJR timeline renderer; stage cards, jury funnel, evidence chain, telemetry, inline node expansion | Full 14-stage reasoning audit trail + per-claim NLI verdict marks + `NodeDetailInline` citation drill-down — zero black-box answers |
 | [InvestigationFlow.md](files/frontend_chat_core/InvestigationFlow.md) | Woven answer renderer; prose segments + report visuals interleaved at LLM-chosen positions | Offset-preserving `segmentCaseFile` + streaming `segDone` gate means charts appear exactly when their anchoring prose finishes typing — never before, never after |
-| [InvestigationAnswer.md](files/frontend_chat_core/InvestigationAnswer.md) | Cited case-file prose renderer; `F*`/`E*` citation chips, date badges, structured sections | 4-pass overlap-guarded `tokenizeProse` lexer handles every LLM cite form; `F*` (blue, graph facts) vs `E*` (amber, telemetry counts) color split encodes evidence class without prose |
-| [InvestigationViz.md](files/frontend_chat_core/InvestigationViz.md) | Tabbed evidence-panel shell; 5 diagram types, node-click KG detail, RAF render gate | `NodeDetail` fetches live `normalized_text` from `atmos_kg` on every node click — the user reads the exact jury-scored evidence span, not a paraphrase |
 
 ---
 
