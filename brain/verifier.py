@@ -74,8 +74,34 @@ def _pair_input(premise, hypothesis):
     return {"text": premise, "text_pair": hypothesis}
 
 
+# Which output label means "the premise SUPPORTS the hypothesis".
+#
+# This was hard-coded to "entailment", which is the generic-NLI convention and silently makes the
+# gate return 0.0 for every pair under any model that does not use it — a total gate failure that
+# looks like "nothing is entailed" rather than an error. Purpose-built grounding checkers are
+# binary: MiniCheck exposes id2label {0:'0', 1:'1'} with 1 = supported.
+#
+# MEASURED before generalising (tools/compare_grounding_models, 300 real + 300 mismatched pairs
+# from our own candidate_triples):
+#     DeBERTa-v3-MNLI (current)      AUC 0.9627   balanced-acc 0.9333 @ threshold 0.313
+#     MiniCheck-DeBERTa-v3-Large     AUC 0.9755   balanced-acc 0.9500 @ threshold 0.026
+# i.e. a real but SMALL win: +1.7 balanced-accuracy points, not the +8-12 reported on
+# LLM-AggreFact. That benchmark scores summary-vs-document; §2.V scores a short schema-guided
+# triple against short normalized_text, and our gate is already at AUC 0.96 with little headroom.
+#
+# ⚠️ The default is therefore NOT flipped here. MiniCheck's optimal threshold is 0.026 against our
+# NLI_ENTAIL_KEEP=0.55 — swapping the model without re-deriving the thresholds would reject nearly
+# every true triple, and those thresholds gate what enters the KG. This change only makes the swap
+# POSSIBLE; doing it is a calibration study, not a config edit.
+_SUPPORTED = {"entailment", "entail", "supported", "support", "true", "1", "label_1"}
+
+
+def _is_supported_label(label):
+    return str(label or "").strip().lower() in _SUPPORTED
+
+
 def entailment_score(premise, hypothesis):
-    """Return P(entailment) of hypothesis given premise (0..1). Empty premise -> 0."""
+    """Return P(supported) of hypothesis given premise (0..1). Empty premise -> 0."""
     premise = (premise or "").strip()[:config.NLI_MAX_CHARS]
     hypothesis = (hypothesis or "").strip()
     if not premise or not hypothesis:
@@ -83,7 +109,7 @@ def entailment_score(premise, hypothesis):
     out = get_pipe()(_pair_input(premise, hypothesis))
     rows = out[0] if (out and isinstance(out[0], list)) else out
     for d in rows:
-        if str(d.get("label", "")).lower() == "entailment":
+        if _is_supported_label(d.get("label")):
             return float(d.get("score", 0.0))
     return 0.0
 
@@ -150,7 +176,7 @@ def entailment_scores(pairs, batch_size=None):
     writes = []
     for j, rows in enumerate(res):
         for d in (rows if isinstance(rows, list) else [rows]):
-            if str(d.get("label", "")).lower() == "entailment":
+            if _is_supported_label(d.get("label")):
                 sc = float(d.get("score", 0.0))
                 out[idx[j]] = sc
                 if j in ckey:
