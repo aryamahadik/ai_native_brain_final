@@ -200,10 +200,11 @@ class Engine:
             return self.bm25(q, k)
         if name == "dense+bm25":
             return _rrf({"d": self.dense(q, POOL_DEPTH), "b": self.bm25(q, POOL_DEPTH)})[:k]
-        if name == "shipped":                     # dense + bm25 + graph hop, uniform RRF
+        if name == "uniform_rrf":                 # dense + bm25 + graph hop, UNWEIGHTED — a baseline,
+            #                                       NOT what we ship. See `shipped` below.
             return _rrf({"d": self.dense(q, POOL_DEPTH), "b": self.bm25(q, POOL_DEPTH),
                          "g": self.graph_hop(q, POOL_DEPTH)})[:k]
-        if name == "weighted":
+        if name == "shipped":
             # The SHIPPED weights, imported — not a hard-coded copy. A bench that scores a config we do
             # not ship is worse than no bench: it was g=0.5 here while kg_worker ships g=0.3.
             return _rrf({"d": self.dense(q, POOL_DEPTH), "b": self.bm25(q, POOL_DEPTH),
@@ -316,7 +317,11 @@ def main():
     labelled = [q for q in QUERIES
                 if any(qrels.get(_key(q, n), 0) >= 1 for n in eng.pool(q))]
     print(f"\n  {len(labelled)}/{len(QUERIES)} queries have at least one relevant label")
-    arms = ["dense_only", "bm25_only", "dense+bm25", "shipped", "weighted", "asym_query"]
+    # NOTE: the arm named `shipped` MUST be the one production runs. It previously named the
+    # UNIFORM arm "shipped" and the production arm "weighted", so the report read as though the
+    # product scored 0.773 when kg_worker.py:617-621 applies W_DENSE/W_LEXICAL/W_GRAPH and scores
+    # 0.866 — a 9.3-point misattribution against our own system.
+    arms = ["dense_only", "bm25_only", "dense+bm25", "uniform_rrf", "shipped", "asym_query"]
     rows = score(eng, qrels, arms, labelled, k=a.k)
     print(f"\n  {'arm':<14} {'nDCG@'+str(a.k):>9} {'Recall@20':>10} {'MRR':>7} {'ms':>7}")
     base = rows.get("shipped", (0, 0, 0, 0))

@@ -35,8 +35,11 @@ from .corpus import norm
 
 EXCERPT = int(os.environ.get("RAG_EXCERPT_CHARS", "160"))
 MAX_TIMELINE = int(os.environ.get("RAG_TIMELINE_MAX", "40"))
-# Past ~60 full-text units the model gets worse, not better (our own LoCoMo depth sweep).
-MAX_EVIDENCE = int(os.environ.get("RAG_MAX_EVIDENCE", "55"))
+# Past ~60 full-text units the model gets worse, not better (our own LoCoMo depth sweep):
+#   depth 30 -> 80%   depth 60 -> 85%   depth 90 -> 83%   depth 120 -> 82%   full context -> 82%
+# The cap was 55, which sat just under our own measured optimum for no recorded reason. Set to the
+# measured peak. (Raising it further is measurably WORSE, so this is a maximum, not a floor.)
+MAX_EVIDENCE = int(os.environ.get("RAG_MAX_EVIDENCE", "60"))
 # A negation must be within this many chars of the anchor to count as negating IT.
 NEG_WINDOW = int(os.environ.get("RAG_NEG_WINDOW", "90"))
 

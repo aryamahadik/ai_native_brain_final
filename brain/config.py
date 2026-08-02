@@ -108,9 +108,15 @@ EMBED_BATCH_CPU = int(os.environ.get("BRAIN_EMBED_BATCH_CPU", "16"))
 # (raw float32 — MEASURED 156x faster to encode, 1.85x smaller, and EXACT rather than
 # rounded). brain/vecio.decode() reads BOTH regardless of this setting, so switching it —
 # in either direction — is safe on a live database and needs no migration.
-# Default stays "json" so an existing deployment's format does not change under it; set
-# BRAIN_VECTOR_FORMAT=base64 to shrink the widest column in the DB (recommended at 100k+).
-VECTOR_FORMAT = os.environ.get("BRAIN_VECTOR_FORMAT", "json").lower()   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
+# DEFAULT FLIPPED TO base64, 2026-08-02 (CARTOGRAPH Stage 0). Measured per 768-d vector:
+#   JSON-6dp  1002.9 us encode / 7,964 B / lossy ~5e-7
+#   base64    9.8 us            / 4,100 B / EXACT
+# i.e. 102x cheaper to write, 1.94x smaller, and lossless. The old default was "json" purely so an
+# existing deployment's format would not change under it — but `decode()` reads BOTH formats, so
+# flipping the WRITER is safe on a live DB with no migration: old rows stay readable, new rows are
+# smaller and exact. Verified: no reader parses the embedding column outside vecio.
+# Set BRAIN_VECTOR_FORMAT=json to go back.
+VECTOR_FORMAT = os.environ.get("BRAIN_VECTOR_FORMAT", "base64").lower()   # PERF: 64->128 saturates MPS better; per-text vectors are batch-independent (byte-identical), 20-40% off encode
 # sentence-transformers prompt name. EmbeddingGemma's "Classification" prompt gave
 # the cleanest dedup separation on real data (same-meaning ~0.84 vs different ~0.47),
 # far better than no-prompt (~0.73/0.38) or "Clustering" (compresses everything up).
