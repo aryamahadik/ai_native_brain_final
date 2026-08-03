@@ -22,7 +22,17 @@ import FileThumb from '@/components/common/FileThumb';
 import { toFileItem } from '@/components/common/fileRecord';
 
 const xs = { fontSize: 'var(--t-xs)' };
-const ENGINE_LABEL = { ppocrv5: 'PP-OCRv5', kreuzberg: 'Kreuzberg', text: 'text' };
+// Keys must match what chat_files.py actually emits, or the raw engine string renders instead of
+// the label. The complete set it can assign is ppocr / pypdf / markitdown / kreuzberg / text
+// (grep `engine, mime =` there). Kept identical to components/assistant-ui/side-panel.tsx —
+// these two have already drifted twice ('ppocrv5' here never matched anything).
+const ENGINE_LABEL = {
+  ppocr: 'PP-OCRv6 medium (OCR)',
+  pypdf: 'pypdf (PDF text layer)',
+  markitdown: 'MarkItDown',
+  kreuzberg: 'Kreuzberg',
+  text: 'read as text',
+};
 
 /* An initiative file is stored as a Notion-like PAGE — the raw bytes are never written
    (initiatives/files.py), so there is nothing to rasterize and /thumbnail can only 404.

@@ -48,6 +48,10 @@ selenium-driverless==1.9.4        # the AI web scraper drives real headless Chro
 
 # ── media (character avatars, inline email logos) ──
 pillow==12.2.0
+# HEIC/HEIF/AVIF decoder. chat_artifacts._IMAGE_EXT and chat_files declare these as image types,
+# but Pillow ships no decoder for them — a .heic from an iPhone routed to OCR and came back
+# 'no text found', which is a lie about the file. BSD-3, consistent with the permissive-stack rule.
+pillow-heif==1.1.0
 
 # ── AI-chat FILE ATTACHMENTS: document text extraction (chat_files.py) ──
 #

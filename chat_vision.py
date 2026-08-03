@@ -21,12 +21,19 @@ is answered from this description rather than by looking again. That is why the 
 detail and for concrete values rather than a one-line caption.
 
 ⚠️ PRIVACY — THIS IS THE ONE PART OF THE EXTRACTION PIPELINE THAT LEAVES THE MACHINE.
-`chat_files` is deliberately all-local (PaddleOCR, Kreuzberg, MarkItDown). This module sends the
-image bytes to Fireworks. That is a real change in data handling for uploaded images, so it is
-behind `CHAT_VISION_ENABLED` (default on — the feature was asked for) and set to off it degrades
-cleanly to OCR-only, exactly as before.
+`chat_files` is deliberately all-local (PaddleOCR, Kreuzberg, MarkItDown). This module would send
+the image bytes to whatever gateway `brain.provider` resolves. See the ORPHANED note below: it is
+not called and has no model configured, so nothing leaves the machine today.
 
 NEVER raises: a failure returns ok:False and the attachment keeps whatever OCR found.
+
+
+⚠️ ORPHANED 2026-08-02 — NOTHING IMPORTS THIS MODULE. The upload path
+(`chat_artifacts.py:267-273`) reads images with LOCAL PaddleOCR only, and `vision_model` is ''
+on every provider profile, so `describe()` would return {'ok': False} even if it were called.
+Corrections to the text above, which predates that change: CHAT_VISION_ENABLED defaults to OFF
+(see the ENABLED assignment below, not 'default on'), and the gateway is whatever brain.provider resolves (DeepInfra by
+default), not Fireworks. Kept on disk as the reference implementation for restoring vision.
 """
 import base64
 import io
@@ -35,9 +42,20 @@ import os
 # kimi-k3 measured against the account's other image-capable models (kimi-k2p6, inkling,
 # qwen3p7-plus) on a real photo: clean, accurate, 4.7s. qwen3p7-plus was rejected — it leaks its
 # chain of thought into `content` ("The user wants a factual description… 1. Identify the type…").
-MODEL = os.environ.get("CHAT_VISION_MODEL", "accounts/fireworks/models/kimi-k3")
-API_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1") + "/chat/completions"
-ENABLED = os.environ.get("CHAT_VISION_ENABLED", "1") != "0"
+# Vision runs on the SAME gateway as everything else (brain/provider.py) — switch both with
+# LLM_PROVIDER, or point vision alone somewhere else with CHAT_VISION_PROVIDER/CHAT_VISION_MODEL.
+from brain import provider as _provider
+
+VISION_PROVIDER = (os.environ.get("CHAT_VISION_PROVIDER") or _provider.PRIMARY).strip().lower()
+MODEL = _provider.vision_model(VISION_PROVIDER)
+API_URL = _provider.chat_url(VISION_PROVIDER)
+# ⚠️ DEFAULT OFF. Image understanding is handled by the LOCAL PaddleOCR (PP-OCRv6 medium, §0bk) —
+# it stays on the machine, costs nothing, and is what a PM actually attaches (screenshots, dashboards,
+# error dialogs, documents: all text-bearing). A remote vision model is the ONLY component here that
+# would send image bytes off the box, so it is opt-in, not opt-out.
+# HONEST LIMIT: OCR transcribes CHARACTERS, it does not describe pictures. A photo or a chart with no
+# labels yields "no text found" rather than a description. Set CHAT_VISION_ENABLED=1 to add that back.
+ENABLED = os.environ.get("CHAT_VISION_ENABLED", "0") == "1"
 TIMEOUT = float(os.environ.get("CHAT_VISION_TIMEOUT", "60"))
 MAX_TOKENS = int(os.environ.get("CHAT_VISION_MAX_TOKENS", "900"))
 # Longest edge sent to the model. A 4000px phone photo carries no more MEANING than a 1600px one for
@@ -97,7 +115,8 @@ def _shrink(data, mime):
 
 
 def _key():
-    return os.environ.get("FIREWORKS_API_KEY", "").strip()
+    # LAZY — never snapshot at import (that would capture a pre-dotenv empty string).
+    return _provider.api_key(VISION_PROVIDER).strip()
 
 
 async def describe(data, mime="", name=""):
@@ -108,8 +127,10 @@ async def describe(data, mime="", name=""):
     """
     if not ENABLED:
         return {"ok": False, "error": "vision disabled"}
+    if not MODEL:
+        return {"ok": False, "error": f"no vision model configured for provider {VISION_PROVIDER!r}"}
     if not _key():
-        return {"ok": False, "error": "FIREWORKS_API_KEY not set"}
+        return {"ok": False, "error": f"{_provider.profile(VISION_PROVIDER)['key_env']} not set"}
     if not data:
         return {"ok": False, "error": "empty image"}
     try:

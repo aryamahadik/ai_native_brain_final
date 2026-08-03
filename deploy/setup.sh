@@ -41,6 +41,8 @@ echo "▸ Installing torch (CPU wheel — no CUDA on this VPS)…"
 "$PY" -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
 echo "▸ Installing the rest of requirements.txt…"
 "$PY" -m pip install -r requirements.txt
+# pillow-heif comes from requirements.txt; it is what makes an iPhone .heic readable at all.
+# Without it those files route to OCR, fail to open, and report 'no text found' — a lie.
 
 # ── 1b. OCR for chat attachments (images + SCANNED PDFs) ─────────────────────
 # NOTHING provisioned this before, and the consequence was a silent production-only failure: the
@@ -63,8 +65,9 @@ echo "▸ Installing the rest of requirements.txt…"
 #
 # NON-FATAL BY DESIGN (`|| true`): a box that cannot spare the disk or the download should still get
 # a working deployment. EVERYTHING except images and scanned PDFs works without OCR — chat_files
-# reports the absence honestly rather than blaming the file, and an attached image is still
-# described by the vision model (chat_vision), so images remain useful in chat either way.
+# reports the absence honestly rather than blaming the file. ⚠️ SINCE 2026-08-02 THIS IS THE ONLY
+# IMAGE READER: the remote vision description was retired (brain/provider.py vision_model=''), so
+# declining OCR means images are UNREADABLE in chat, not merely un-transcribed. Documents are fine.
 # Set SKIP_OCR=1 to skip deliberately.
 if [ "${SKIP_OCR:-0}" = "1" ]; then
   echo "▸ Skipping OCR engine (SKIP_OCR=1) — images and scanned PDFs will not be readable."

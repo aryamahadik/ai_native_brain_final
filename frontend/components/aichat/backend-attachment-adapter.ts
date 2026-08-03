@@ -25,7 +25,10 @@
       holding a base64 data URL; `toCreateMessage` turns it into an AI-SDK `file` part and
       `convertToModelMessages` ships it as OpenAI vision syntax. Every hop is correct — and every
       model in the pinned chain is TEXT-ONLY. Probed against the live provider APIs:
-        · accounts/fireworks/models/deepseek-v4-flash → HTTP 400 "This model does not support image inputs"
+        · deepseek-ai/DeepSeek-V4-Flash-0731 (DeepInfra, the primary) → no image input. Images are
+          read at upload time by the LOCAL PaddleOCR (chat_files.py) and arrive as text. A remote
+          vision path exists (chat_vision.py) but is RETIRED as of 2026-08-02: no model is configured on
+          any provider profile and the upload path no longer calls it. Local OCR is the only image reader.
         · nvidia/nemotron-3-ultra-550b-a55b:free      → HTTP 404 "No endpoints found that support image input"
         · nvidia/nemotron-3-super-120b-a12b:free      → HTTP 404 (same)
       The thumbnail rendered fine right up until the answer failed, which is why it read as "images

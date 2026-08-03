@@ -264,43 +264,23 @@ def register(app):
                     "error": f"file too large ({len(data) // (1024 * 1024)} MB · "
                              f"max {MAX_BYTES // (1024 * 1024)} MB)"}
 
-        # OCR and the vision description run CONCURRENTLY for an image: OCR is a CPU-bound subprocess
-        # (tens of seconds) and the description is a network wait (~5s), so overlapping them makes the
-        # upload cost max(a, b) instead of a + b. The mime is guessed from the FILENAME here because
-        # vision only needs it for the data URL, and the authoritative one is derived from `res` below.
-        import chat_vision
-        _pre_mime = _guess_mime(name, ext, None)
-        _wants_vision = _preview_kind(ext, _pre_mime, None) == "image"
-
-        async def _describe():
-            return await chat_vision.describe(data, _pre_mime, name) if _wants_vision else {"ok": False}
-
+        # IMAGES ARE READ LOCALLY, BY OCR ONLY (2026-08-02). This used to run a remote vision
+        # description CONCURRENTLY with OCR and merge the two. That model is retired: it was a paid
+        # call for a job PP-OCRv6 already does on-box, and it was the only step in the upload path
+        # that sent user image bytes off the machine. `chat_files.extract_text` routes an image to
+        # PaddleOCR itself, so there is nothing to overlap and nothing to merge.
+        # To restore: name a `vision_model` in brain/provider.py, set CHAT_VISION_ENABLED=1, and
+        # re-add the gather + `chat_vision.merge` here (the module is still on disk).
         async with _gate():                       # see EXTRACT_CONCURRENCY
-            res, vis = await asyncio.gather(
-                run_in_threadpool(chat_files.extract_text, name, data),
-                _describe(),
-            )
+            res = await run_in_threadpool(chat_files.extract_text, name, data)
         res = res or {}
         mime = _guess_mime(name, ext, res)
         kind = _preview_kind(ext, mime, res.get("kind"))
 
-        # FOLD THE DESCRIPTION INTO THE TEXT. Everything downstream — the model, the lanes, Storage
-        # search, the artifact panel — consumes one text field, so an image that OCR found nothing in
-        # now still carries real, readable content instead of being an empty attachment.
-        if vis.get("ok"):
-            merged = chat_vision.merge(vis.get("text") or "", res.get("text") or "")
-            if merged:
-                res = dict(res)
-                res["text"] = merged
-                res["chars"] = len(merged)
-                res["ok"] = True
-                # Name BOTH engines. The adapter puts this in `extracted_by=` and the system prompt
-                # tells the model what each one means, so "vision+ppocr" vs "vision" is the difference
-                # between "some of this is literal characters" and "all of this is a description".
-                res["engine"] = "vision+ppocr" if (res.get("engine") == "ppocr") else "vision"
-                res.pop("error", None)
-        elif _wants_vision and vis.get("error"):
-            print("[chat_artifacts] vision description unavailable:", vis.get("error"))
+        # No description to fold in — `res["engine"]` is whatever chat_files used ("ppocr" for an
+        # image it read, or the honest failure note when an image genuinely carries no text. That
+        # note matters: OCR reports ABSENCE of characters, which is not the same as "nothing is in
+        # this picture", and the system prompt tells the model to say so rather than guess).
 
         # KEEP THE BYTES. sync=True because we need the id back in THIS response — the composer must be
         # able to point its preview at a real item before the user sends. `search_text` is what makes
@@ -333,8 +313,16 @@ def register(app):
                 source_id="",
                 content_ref=f"chat_thread:{(thread_id or '').strip()}",
                 preview=text[:600], search_text=text, content_b64=b64, sync=True,
+                # CARRY THE REAL REASON. Without `note` the investigation lane (server.py) and the
+                # panel both fall back to a generic "no text could be extracted" — so "this server
+                # has no OCR engine installed" (operator fault, fixable) and "this photo has no
+                # writing in it" (a fact about the file) were indistinguishable. Since the vision
+                # description was retired every textless image lands here, so that mattered more.
                 meta={"thread_id": (thread_id or "").strip(), "engine": res.get("engine") or "",
-                      "chars": len(text), "kind": kind, "truncated": bool(res.get("truncated"))},
+                      "chars": len(text), "kind": kind, "truncated": bool(res.get("truncated")),
+                      "note": ("" if text.strip() else (res.get("error") or "")),
+                      "operator_error": bool(res.get("operator_error")),
+                      "engines_missing": res.get("engines_missing") or []},
             ) or ""
 
         try:
@@ -411,7 +399,11 @@ def register(app):
         mime = r.get("mime") or ""
         out = _record(item_id, name, mime, ext, r.get("size_bytes"),
                       {"text": text, "engine": meta.get("engine"),
-                       "truncated": meta.get("truncated")},
+                       "truncated": meta.get("truncated"),
+                       # replayed so a RELOADED attachment explains itself exactly as it did on upload
+                       "error": meta.get("note") or None,
+                       "operator_error": bool(meta.get("operator_error")),
+                       "engines_missing": meta.get("engines_missing") or []},
                       meta.get("kind") or _preview_kind(ext, mime, None))
         out["has_bytes"] = bool(r.get("has_content"))
         # THE PANEL LABELS THIS "what the AI read", so it must not quietly show less than the model

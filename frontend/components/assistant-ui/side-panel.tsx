@@ -416,13 +416,17 @@ type ArtifactRec = {
   text_truncated?: boolean;
 };
 
+// The complete set chat_files.py can assign (grep `engine, mime =` there). Kept identical to
+// components/initiatives/FilesView.js. The `vision` / `vision+ppocr` keys are retained ONLY to
+// label attachments STORED before 2026-08-02 — the pipeline cannot emit them any more.
 const ENGINE_LABEL: Record<string, string> = {
   ppocr: "PP-OCRv6 medium (OCR)",
-  "vision+ppocr": "AI vision + OCR",
-  vision: "AI vision",
+  pypdf: "pypdf (PDF text layer)",
   markitdown: "MarkItDown",
   kreuzberg: "Kreuzberg",
   text: "read as text",
+  "vision+ppocr": "AI vision + OCR (retired)",
+  vision: "AI vision (retired)",
 };
 
 function prettyBytes(n: number | undefined) {

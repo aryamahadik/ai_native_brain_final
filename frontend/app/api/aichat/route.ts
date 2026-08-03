@@ -33,12 +33,27 @@ import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
 //   deepseek-v4-flash → Fireworks (paid, default) · nemotron ultra/super → OpenRouter :free.
 export const maxDuration = 900;
 
-type ProviderName = "fireworks" | "openrouter";
+type ProviderName = "deepinfra" | "fireworks" | "openrouter";
+
+// THE single switch for the frontend half. Mirrors brain/provider.py (LLM_PROVIDER) — change
+// this one line (and the matching key in .env) to move the primary lane to another gateway.
+//
+// ⚠️ The MODEL ID must move with it. The same DeepSeek model is addressed differently per gateway
+// ("deepseek-ai/DeepSeek-V4-Flash-0731" on DeepInfra vs "accounts/fireworks/models/…" on
+// Fireworks), so a hardcoded id turned the advertised one-line rollback into a 404 on every chat
+// turn. Keyed off the provider, exactly as brain/provider.py's PROFILES does.
+const PRIMARY_PROVIDER: ProviderName = "deepinfra";
+
+const PRIMARY_MODEL_ID: Record<ProviderName, string> = {
+  deepinfra: "deepseek-ai/DeepSeek-V4-Flash-0731",
+  fireworks: "accounts/fireworks/models/deepseek-v4-flash-0731",
+  openrouter: "nvidia/nemotron-3-ultra-550b-a55b:free",
+};
 
 const CHAT_MODELS: Record<string, { provider: ProviderName; id: string }> = {
   "deepseek-v4-flash": {
-    provider: "fireworks",
-    id: "accounts/fireworks/models/deepseek-v4-flash",
+    provider: PRIMARY_PROVIDER,
+    id: PRIMARY_MODEL_ID[PRIMARY_PROVIDER],
   },
   "nemotron-3-ultra": {
     provider: "openrouter",
@@ -57,6 +72,10 @@ const DEFAULT_MODEL = DEFAULT_MODEL_ID;
 const FALLBACK_MODEL_IDS = ["nemotron-3-ultra", "nemotron-3-super"];
 
 const PROVIDERS: Record<ProviderName, { baseURL: string; keyEnv: string }> = {
+  deepinfra: {
+    baseURL: "https://api.deepinfra.com/v1/openai",
+    keyEnv: "DEEPINFRA_API_KEY",
+  },
   fireworks: {
     baseURL: "https://api.fireworks.ai/inference/v1",
     keyEnv: "FIREWORKS_API_KEY",
@@ -73,6 +92,12 @@ const PROVIDERS: Record<ProviderName, { baseURL: string; keyEnv: string }> = {
 // So we allow the union here and drop provider-unsupported levels below.
 const EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const UNSUPPORTED_EFFORT: Record<ProviderName, ReadonlySet<string>> = {
+  // ⚠️ DeepInfra accepts EVERY effort string, including ones the model does nothing with — it
+  // validates nothing and fails SILENTLY, unlike Fireworks which 400s. Probed 2026-08-02: the
+  // rungs are noise anyway (low/medium/high/max overlap and are not monotonic); ON vs OFF is the
+  // only control that reliably changes the output. "minimal" is listed so we never send a level
+  // that would be a hard 400 if LLM_PROVIDER is flipped back to Fireworks.
+  deepinfra: new Set(["minimal"]),
   fireworks: new Set(["minimal"]), // hard 400 on Fireworks
   openrouter: new Set(),
 };
@@ -1217,7 +1242,7 @@ const ROUTER_GUIDE = [
   "· You may chain multiple tool calls (e.g. overview → targeted search, or web_search → read_web_page) before answering.",
   "GROUNDING: any number or record about the workspace MUST come from a tool result this turn, and any current/external claim from a web result. If a tool returns nothing, say so — never invent data.",
   "ATTACHED FILES: a `<attachment name=… type=… chars=… extracted_by=…>` block inside a user message IS a file they uploaded — that text is the file's actual contents, already extracted server-side. Treat it as the document itself: read it, quote it, and refer to it by its filename. NEVER tell the user you cannot see or open attachments, and never ask them to re-upload or to paste the contents — you are being given those contents as text.",
-  "ATTACHED FILES — WHAT `extracted_by` MEANS, because the kinds of evidence differ: `text` / `markitdown` / `kreuzberg` = read exactly, quote it verbatim with confidence. `ppocr` = OCR, so a single odd character may be a recognition error, though the words are reliable. `vision` or `vision+ppocr` = an IMAGE, and the block is labelled internally: the `[What the image shows …]` section is an AI's DESCRIPTION of the picture (accurate about what is there, but do not quote it as if it were text printed on the screen, and do not treat a number it mentions as a reading you took), while the `[Text read from the image by OCR …]` section IS the literal characters and can be quoted. Answer image questions from the description naturally — describe what is in it, do not narrate that you are reading a description. If the block says no text could be extracted, say plainly that you could not read the file rather than guessing.",
+  "ATTACHED FILES — WHAT `extracted_by` MEANS, because the kinds of evidence differ: `text` / `markitdown` / `kreuzberg` = read exactly, quote it verbatim with confidence. `ppocr` = OCR, so a single odd character may be a recognition error, though the words are reliable. On an IMAGE, `ppocr` is the DEFAULT and only image reader: it gives you the literal text but NOT the layout, so do not infer which label pairs with which bar/row/column, and do not describe visual things it cannot see (colours, shapes, trends, where something sits on screen). If the user asks about those, say the image was read as text only. If OCR found no text (a photo, an unlabelled chart), say plainly that you could not read anything from the image rather than guessing what it depicts. If the block says no text could be extracted, say plainly that you could not read the file rather than guessing.",
   "A leading `:command[...]` directive on other commands (e.g. translate) is the user's picked mode — honor it in your answer.",
 ].join("\n");
 

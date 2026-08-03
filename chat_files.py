@@ -41,7 +41,8 @@ THE LADDER, best renderer first, and every layer optional except the last:
     IMAGES and SCANNED PDFs. Runs in its OWN venv via the `ppocr_extract.py` SUBPROCESS, so
     PaddlePaddle can never clash with the brain's torch and its model memory is freed on exit.
     ~1.3 GB installed, so `deploy/setup.sh` provisions it non-fatally: without it images and scans
-    report the absence honestly (and an attached image is still described by `chat_vision`).
+    report the absence honestly — and since 2026-08-02 there is no other image path, so an image
+    is simply unreadable without it (the remote vision description was retired).
 
 Routing — every branch degrades, none dead-ends:
   SOURCE CODE / config / logs → exact UTF-8 bytes, no engine at all (`_CODE_EXTS`). Lossless, and an
@@ -608,6 +609,28 @@ def missing_engines():
 # in this image", which is a lie about the picture rather than about the decoder. Pillow opens all of
 # them, so the bytes are re-encoded to a plain RGB PNG first. PNG is lossless from already-decoded
 # pixels, so a format that was already working is handed pixel-identical input.
+_HEIF_READY: "bool | None" = None
+
+
+def _register_heif() -> bool:
+    """Teach Pillow to decode HEIC/HEIF/AVIF, once. Returns whether the decoder is available.
+
+    `_IMAGE_EXT` (here and in chat_artifacts) DECLARES heic/heif/avif as image types, but Pillow
+    ships no decoder for them — so an iPhone photo routed into OCR, failed to open, and came back
+    "no text was found in this image". That reads as a fact about the picture when it is really a
+    missing dependency, which is exactly the confusion `operator_error` exists to prevent.
+    No-op and harmless when pillow-heif is not installed."""
+    global _HEIF_READY
+    if _HEIF_READY is None:
+        try:
+            import pillow_heif                               # noqa: PLC0415
+            pillow_heif.register_heif_opener()
+            _HEIF_READY = True
+        except Exception:                                    # noqa: BLE001
+            _HEIF_READY = False
+    return _HEIF_READY
+
+
 def _normalize_image_for_ocr(data, suffix):
     """(bytes, suffix) → (bytes, suffix) that PP-OCR can definitely decode. Never raises."""
     try:
@@ -615,6 +638,7 @@ def _normalize_image_for_ocr(data, suffix):
         from PIL import Image
     except Exception:                                        # noqa: BLE001 — no Pillow: send as-is
         return data, suffix
+    _register_heif()                                         # before any Image.open of a .heic/.avif
     try:
         im = Image.open(io.BytesIO(data))
         try:

@@ -48,7 +48,7 @@ export const UserCopyAction: FC<{ copiedDuration?: number }> = ({
       if (p?.type !== "text" || typeof p.text !== "string" || !p.text) continue;
       // STRIP THE ATTACHMENT ENVELOPE TOO, not just the :command[] directive.
       // An image attachment rides in the user's message as
-      // `<attachment name=… extracted_by=vision+ppocr>…</attachment>` carrying the OCR text AND the
+      // `<attachment name=… extracted_by=ppocr>…</attachment>` carrying the OCR text AND the
       // vision description — thousands of characters. `directiveTextToPlain` removes the directive
       // and leaves that block, so copying an image query put the model's own extracted description
       // on the clipboard instead of the sentence the user typed. Rendering already strips it
