@@ -29,11 +29,14 @@ HTTP_TIMEOUT_WRITE = float(os.environ.get("ARCADE_HTTP_TIMEOUT_WRITE", "600"))
 HTTP_RETRIES = 3          # connection-level retries (not SQL errors)
 HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 
+# Which provider serves the primary is decided in ONE place — see brain/provider.py (LLM_PROVIDER).
+from . import provider as _provider          # noqa: E402  (dependency-free, stdlib only)
+
 # ── Models: DeepSeek V4 Flash is THE read-path PRIMARY (with a silent fallback chain) ──
 # Every non-jury read-path LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5 agent,
 # R9 debate, R10 cited synth, the metric sidecar, topic naming) funnels through
 # `brain.llm_core.call_llm_with_fallback` — the product chain:
-#   accounts/fireworks/models/deepseek-v4-flash (Fireworks)
+#   deepseek-ai/DeepSeek-V4-Flash-0731 (DeepInfra — switch with LLM_PROVIDER, see brain/provider.py)
 #     → nvidia/nemotron-3-ultra-550b-a55b:free → nvidia/nemotron-3-super-120b-a12b:free (OpenRouter)
 # The Node-Jury stays on Mistral ministral-3b (JURY_MODEL) — its dedicated 3B swarm is untouched.
 # The constant name GPTOSS_MODEL is kept for minimal blast radius (~10 downstream READ_* pins
@@ -41,9 +44,7 @@ HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 # ignores the specific slug for non-jury models and walks the chain.
 # MUST contain a slash: read/llm.py treats a slash-less slug as a Mistral JURY model and would
 # route it OFF the chain onto the Mistral key pool.
-GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL",
-                                os.environ.get("FIREWORKS_DEEPSEEK_MODEL",
-                                               "accounts/fireworks/models/deepseek-v4-flash"))
+GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL") or _provider.MODEL
 NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
 # OpenRouter — OpenAI-compatible gateway that serves the FALLBACK models (Nemotron 3 Ultra/Super :free).
@@ -54,7 +55,13 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")  # set in .env —
 # reasoning control: Fireworks takes a TOP-LEVEL `reasoning_effort` STRING; OpenRouter's `reasoning:{...}`
 # object is rejected outright (400 "Extra inputs are not permitted, field: 'reasoning'"). See FIREWORKS_EFFORTS.
 FIREWORKS_API_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
-FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")  # set in .env — required for the DeepSeek primary
+FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")  # only if LLM_PROVIDER=fireworks
+# DeepInfra — OpenAI-compatible, the DEFAULT primary gateway (see brain/provider.py).
+DEEPINFRA_API_URL = os.environ.get("DEEPINFRA_API_URL", "https://api.deepinfra.com/v1/openai/chat/completions")
+DEEPINFRA_API_KEY = os.environ.get("DEEPINFRA_API_KEY", "")  # set in .env — required for the primary
+# The ACTIVE primary gateway, whichever provider that is. Prefer these over the per-vendor names.
+PRIMARY_API_URL = _provider.CHAT_URL
+PRIMARY_KEY_ENV = _provider.KEY_ENV
 
 # ── Stage 0 · drift ──────────────────────────────────────────────────────────
 # Soda-Core-equivalent assertion thresholds (spec: missing < 5% AND invalid < 1%

@@ -25,6 +25,7 @@ from queue import Queue, Empty
 from threading import Thread, BoundedSemaphore, Lock
 
 from . import config, providers, research_core, agent, cancel as cancel_mod
+from brain import provider as _provider   # the ONE provider registry (stdlib-only)
 from .prompt import (DEEP_PLAN_SYSTEM, DEEP_LEAD_SYSTEM, DEEP_EXTRACT_SYSTEM, DEEP_SYNTH_SYSTEM,
                      FACTCHECK_SYSTEM, today_line, route_hint)
 
@@ -212,8 +213,8 @@ def _synthesize_stream(spec, query, results, sources, cancel):
         gen = providers.stream_turn_gemini(spec, contents, system, tools=None, mode="NONE")
     elif prov == "mistral":
         gen = providers.stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
-    elif prov == "fireworks":   # the DEFAULT chat model (deepseek) — else it hits NVIDIA → 404 → no report
-        gen = providers.stream_turn_fireworks(spec, messages, tools=None, tool_choice="none", light=True)
+    elif _provider.is_primary(prov):   # the DEFAULT chat model — else it hits NVIDIA → 404 → no report
+        gen = providers.stream_turn_primary(spec, messages, tools=None, tool_choice="none", light=True)
     else:
         gen = providers.stream_turn_nvidia(spec, messages, tools=None, tool_choice="none")
     for kind, data in gen:

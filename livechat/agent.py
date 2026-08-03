@@ -422,9 +422,9 @@ def _spec():
             return spec, key
     except Exception as e:                                    # noqa: BLE001
         print(f"[lc-agent] spec lookup failed: {type(e).__name__}: {e}")
-    return {"provider": "fireworks", "id": os.environ.get(
-        "FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash"),
-        "max_tokens": 8192}, "fallback"
+    from brain import provider as _provider          # the ONE provider registry
+    return {"provider": _provider.PRIMARY, "id": _provider.MODEL,
+            "max_tokens": _provider.cap_output(8192)}, "fallback"
 
 
 def _cancel_for(mid, workspace_id):

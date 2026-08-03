@@ -17,6 +17,7 @@ import re
 import time
 
 from . import config, providers, search, rerank, extract, sources, queryplan, verify
+from brain import provider as _provider   # the ONE provider registry (stdlib-only)
 from .prompt import (WEB_SYSTEM, FRAME_SYSTEM, READ_SELECT_SYSTEM, SYNTH_DATA_INSTRUCTION,
                      CITATION_INSTRUCTION, CONFLICT_INSTRUCTION, EVIDENCE_DISCIPLINE, PAGE_DISTILL_SYSTEM,
                      FACTCHECK_SYSTEM, WEB_SYNTH_SYSTEM, today_line, route_hint)
@@ -317,8 +318,8 @@ def _synth_stream(spec, messages):
     if prov == "openrouter":   # nemotron/gemma/laguna — else an openrouter id hits NVIDIA → 404 → no-data fallback
         # light=True → low reasoning so a heavy reasoner (nemotron) WRITES fast instead of thinking ~90s first
         return providers.stream_turn_openrouter(spec, messages, tools=None, tool_choice="none", light=True)
-    if prov == "fireworks":    # deepseek (the PRIMARY) — same rationale as the openrouter branch above
-        return providers.stream_turn_fireworks(spec, messages, tools=None, tool_choice="none", light=True)
+    if _provider.is_primary(prov):    # the PRIMARY gateway — same rationale as the openrouter branch above
+        return providers.stream_turn_primary(spec, messages, tools=None, tool_choice="none", light=True)
     return providers.stream_turn_nvidia(spec, messages, tools=None, tool_choice="none")
 
 

@@ -22,7 +22,8 @@ _SURFACES = ["work_items", "pull_requests", "support", "chats", "docs"]
 
 def ensure_env():
     """Load .env keys if a standalone run hasn't (llm_core reads env lazily)."""
-    if os.environ.get("FIREWORKS_API_KEY") or os.environ.get("OPENROUTER_API_KEY"):
+    from brain import provider as _provider          # the ONE provider registry
+    if os.environ.get(_provider.KEY_ENV) or os.environ.get("OPENROUTER_API_KEY"):
         return
     env = Path(config.__file__).resolve().parents[1] / ".env"
     if env.exists():

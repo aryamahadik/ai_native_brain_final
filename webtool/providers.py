@@ -19,6 +19,7 @@ import threading
 import httpx
 
 from . import config
+from brain import provider as _provider   # the ONE provider registry (stdlib-only)
 
 
 # ── the tool catalog (single source of truth) ─────────────────────────────────────────────
@@ -248,54 +249,64 @@ def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effor
             stream.__exit__(None, None, None)
 
 
-# ── Fireworks (OpenAI-compatible) — the PRIMARY chat model (DeepSeek V4 Flash) ────────────────
-def stream_turn_fireworks(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
-    """Fireworks mirror of `stream_turn_openrouter` — same body, same backoff, same stream parser
-    (`_parse_openai_stream` already reads `delta.reasoning_content`, which is what Fireworks emits).
+# ── The PRIMARY gateway (OpenAI-compatible) — DeepInfra by default, see brain/provider.py ──────
+def stream_turn_primary(spec, messages, tools=None, tool_choice="auto", effort=None, light=False):
+    """Mirror of `stream_turn_openrouter` — same body, same backoff, same stream parser
+    (`_parse_openai_stream` already reads `delta.reasoning_content`, which is what both DeepInfra
+    and Fireworks emit). The endpoint, key and reasoning SHAPE come from the provider registry, so
+    switching providers is `LLM_PROVIDER=` and nothing in this function changes.
 
-    The ONE difference is the reasoning control, and it is not interchangeable: Fireworks takes a
-    TOP-LEVEL `reasoning_effort` STRING and hard-400s OpenRouter's `reasoning:{...}` object
-    ("Extra inputs are not permitted, field: 'reasoning'"). It has NO token-budget form — int/bool
-    are rejected at the gateway ("expected 'string'") — so the OpenRouter `{max_tokens: N}` cap
-    maps to the cheapest thinking RUNG (config.FIREWORKS_AGENT_EFFORT) instead.
+    The ONE genuinely provider-specific field is the reasoning control, and the shapes are not
+    interchangeable: a string-effort gateway takes a TOP-LEVEL `reasoning_effort` STRING and
+    Fireworks hard-400s OpenRouter's `reasoning:{...}` object ("Extra inputs are not permitted").
+    Neither has a token-budget form, so OpenRouter's `{max_tokens: N}` cap maps to a thinking RUNG.
 
-    Verified live (2026-07-15): native tool_calls ✓, streamed tool_calls ✓, `reasoning_effort:'none'`
-    → 0 reasoning ✓. Accepted enum: none|low|medium|high|xhigh|max — NO 'minimal' (400s)."""
+    Verified live on DeepInfra (2026-08-02) AND Fireworks (2026-07-15): native tool_calls ✓,
+    streamed tool_calls ✓, `reasoning_effort:'none'` → exactly 0 reasoning ✓, field order
+    reasoning → content → tool_calls ✓."""
     extra = dict(spec.get("extra") or {})
-    # A caller's OpenRouter-shaped reasoning would 400 here — drop it and use the string form below.
-    extra.pop("reasoning", None)
-    extra.pop("provider", None)          # OpenRouter-only provider pin — not a Fireworks field
+    extra.pop("provider", None)          # OpenRouter-only provider pin — not a primary-gateway field
+    _pname = spec.get("provider") if not _provider.is_primary(spec.get("provider")) else None
     body = {
         "model": spec["id"], "messages": messages,
         "temperature": config.TEMPERATURE, "top_p": 1.0,
-        "max_tokens": min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT),
+        # Two ceilings: the web turn's own budget AND the provider's hard output cap. DeepInfra
+        # returns 200 for an over-cap request and clamps SILENTLY, so the provider cap is enforced
+        # here rather than trusted to the gateway.
+        "max_tokens": _provider.cap_output(
+            min(spec.get("max_tokens", config.MAX_TOKENS_OUT), config.MAX_TOKENS_OUT), _pname),
         "stream": True, **extra,
     }
     _tools_on = bool(tools) and tool_choice != "none"
     if light:
-        # WEB SYNTH (a writing task) — thinking OFF so the model WRITES immediately (same rationale
-        # as the OpenRouter branch; on Fireworks 'none' is a verified 0-reasoning switch).
-        body["reasoning_effort"] = "none"
-    elif _tools_on and "reasoning_effort" not in body:
-        # Tool round with NO explicit user choice → the cheap planning rung (the analogue of the
-        # OpenRouter budget cap). The chat picker's choice arrives via spec['extra'] and wins.
-        body["reasoning_effort"] = config.FIREWORKS_AGENT_EFFORT
+        # WEB SYNTH (a writing task) — thinking OFF so the model WRITES immediately. DELIBERATE and
+        # NOT raised to the product max pin: 'none' is the one verified 0-reasoning switch, and
+        # turning it on here only adds latency to a pass that is not reasoning about anything.
+        _provider.apply_reasoning(body, "none", on=False, name=_pname)
+    elif _tools_on and "reasoning_effort" not in body and "reasoning" not in body:
+        # Tool round with NO explicit user choice → the pinned planning rung. The chat picker's
+        # choice arrives via spec['extra'] and wins.
+        _provider.apply_reasoning(body, config.PRIMARY_AGENT_EFFORT, name=_pname)
     if _tools_on:
         body["tools"] = tools
         body["tool_choice"] = tool_choice
-    # Prompt-cache affinity (see config.FIREWORKS_CACHE_KEY) — without it Fireworks re-prefills our
-    # ~14k-token prefix on EVERY turn. setdefault so an explicit spec value always wins.
-    if config.FIREWORKS_CACHE_KEY:
+    # Prompt-cache affinity (§0ax) — without it the gateway re-prefills our ~14k-token prefix on
+    # EVERY turn. setdefault so an explicit spec value always wins.
+    if _provider.profile(_pname)["cache_key"] and config.FIREWORKS_CACHE_KEY:
         body.setdefault("user", config.FIREWORKS_CACHE_KEY)
-    headers = {"Authorization": f"Bearer {config.FIREWORKS_API_KEY}",
-               "Content-Type": "application/json", "Accept": "text/event-stream"}
+    # Key read LAZILY at call time — a module-level snapshot would capture a pre-dotenv empty string.
+    headers = _provider.headers(_pname, stream=True)
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     with httpx.Client(timeout=timeout) as c:
-        stream, r = _open_with_backoff(c, "POST", config.FIREWORKS_CHAT_URL, headers=headers, json=body)
+        stream, r = _open_with_backoff(c, "POST", _provider.chat_url(_pname), headers=headers, json=body)
         try:
             yield from _parse_openai_stream(r)
         finally:
             stream.__exit__(None, None, None)
+
+
+# Back-compat: the historical name for "the primary gateway streamer".
+stream_turn_fireworks = stream_turn_primary
 
 
 # ── Mistral (OpenAI-compatible) — the WORKER tier, multi-key rate-limited pool ───────────────
@@ -519,8 +530,8 @@ def complete_text(spec, messages, effort=None):
         gen = stream_turn_mistral(spec, messages, tools=None, tool_choice="none")
     elif prov == "openrouter":
         gen = stream_turn_openrouter(spec, messages, tools=None, tool_choice="none")
-    elif prov == "fireworks":
-        gen = stream_turn_fireworks(spec, messages, tools=None, tool_choice="none")
+    elif _provider.is_primary(prov):
+        gen = stream_turn_primary(spec, messages, tools=None, tool_choice="none")
     else:
         gen = stream_turn_nvidia(spec, messages, tools=None, tool_choice="none", effort=effort)
     for kind, data in gen:

@@ -266,15 +266,28 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # pipeline). Default reasoning is ~90s/round (unusable). A CAP gives it enough to PLAN tool calls without the
 # burn. 0 = fully disable (fastest, dumbest). ~1500 tok ≈ 25s/round with real planning.
 OPENROUTER_AGENT_REASONING_MAX = int(os.environ.get("READ_WEB_OPENROUTER_AGENT_REASONING", "2500"))
-# Fireworks (OpenAI-compatible) — serves the PRIMARY chat model (DeepSeek V4 Flash). Same rationale as the
-# OpenRouter block above: a fireworks spec MUST have its own streamer, else it falls through to NVIDIA → 404.
-FIREWORKS_CHAT_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
-FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")
-# Agent-loop reasoning level for Fireworks tool rounds. Fireworks has NO token-budget form (`reasoning_effort`
-# is a STRING enum — int/bool are rejected at the gateway: "expected 'string'"), so the OpenRouter max_tokens
-# cap has no analogue: the nearest equivalent is the cheapest thinking rung. 'none' = fully off (fastest,
-# dumbest — same planning-collapse risk documented for OpenRouter above).
-FIREWORKS_AGENT_EFFORT = os.environ.get("READ_WEB_FIREWORKS_AGENT_EFFORT", "low")
+# The PRIMARY chat gateway (DeepInfra by default — see brain/provider.py, switch with LLM_PROVIDER).
+# Same rationale as the OpenRouter block above: a primary spec MUST have its own streamer, else it
+# falls through to NVIDIA → 404. URL/key/model/ceiling all come from the ONE registry.
+from brain import provider as _provider          # noqa: E402  (stdlib-only module, no torch, no cycle)
+
+PRIMARY_PROVIDER = _provider.PRIMARY
+PRIMARY_CHAT_URL = _provider.CHAT_URL
+PRIMARY_MODEL = _provider.MODEL
+PRIMARY_MAX_OUTPUT = _provider.MAX_OUTPUT
+# Back-compat names — several modules still import FIREWORKS_*; they now mean "the ACTIVE primary".
+FIREWORKS_CHAT_URL = _provider.CHAT_URL
+# ⚠️ Read the key LAZILY via _provider.api_key(); this module-level snapshot is kept only for the
+# legacy import and is refreshed by webtool.providers at call time (it would otherwise capture a
+# pre-dotenv empty string in any process that loads .env after import).
+FIREWORKS_API_KEY = _provider.api_key()
+# Agent-loop reasoning level for PRIMARY tool rounds. Pinned MAX by product decision (thinking is
+# max everywhere). ⚠️ MEASURED on DeepInfra 2026-08-02 (n=5/level, one fixed prompt): the rungs are
+# NOISE — low 1469 · medium 1256 · high 773 · max 1218 reasoning chars, overlapping and not
+# monotonic. So this buys thinking-ON, not measurably more thinking; 'none' is the only setting
+# that changes anything for certain (and collapses tool planning — see the OpenRouter note above).
+FIREWORKS_AGENT_EFFORT = os.environ.get("READ_WEB_FIREWORKS_AGENT_EFFORT", "max")
+PRIMARY_AGENT_EFFORT = FIREWORKS_AGENT_EFFORT
 # PROMPT-CACHE AFFINITY — the single biggest latency win on the chat lane, and it is opt-IN.
 # Fireworks serverless caches per account, but only if consecutive requests reach the SAME replica; with
 # no affinity hint it round-robins and every turn re-prefills our ~14k-token prefix (the 27k-char system

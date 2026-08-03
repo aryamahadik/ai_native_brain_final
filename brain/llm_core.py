@@ -4,7 +4,7 @@ call across the platform (initiatives, reports, pages, investigation, act, scrap
 metric derivation, everything).
 
 The chain (PRIMARY on Fireworks, FALLBACKS on OpenRouter):
-    accounts/fireworks/models/deepseek-v4-flash   (Fireworks)
+    deepseek-ai/DeepSeek-V4-Flash-0731   (DeepInfra — the PRIMARY; see brain/provider.py)
       →  nvidia/nemotron-3-ultra-550b-a55b:free   (OpenRouter)
       →  nvidia/nemotron-3-super-120b-a12b:free   (OpenRouter)
 
@@ -50,36 +50,42 @@ from typing import Any, Callable
 
 import httpx
 
+from . import provider
+
 
 # ── The chain (order = capability descending) ───────────────────────────────────
-# HEAD = DeepSeek V4 Flash on FIREWORKS (primary). TAIL = the unchanged OpenRouter :free fallbacks.
-DEEPSEEK_MODEL = os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash")
+# HEAD = the PRIMARY provider's model (`brain/provider.py` — DeepInfra by default).
+# TAIL = the unchanged OpenRouter :free fallbacks. Switch the head with LLM_PROVIDER; the
+# slug, URL, key env, output ceiling and reasoning shape all move with it.
+DEEPSEEK_MODEL = provider.MODEL          # name kept: ~6 modules import it by this name
+PRIMARY_MODEL = provider.MODEL           # preferred, provider-neutral alias
 PRODUCT_CHAIN: list[str] = [
-    DEEPSEEK_MODEL,
+    PRIMARY_MODEL,
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3-super-120b-a12b:free",
 ]
 
-# Per-model REAL API caps (OpenRouter entries verified vs /api/v1/models 2026-07-14; the Fireworks
-# entry verified live 2026-07-15 — max_tokens 131072 accepted). max_out = the model's ACTUAL
-# max_completion_tokens; requesting higher will 400.
+# Per-model REAL API caps. max_out = the model's ACTUAL max_completion_tokens.
+# ⚠️ The primary's entry comes from the provider profile, NOT a literal — the ceiling is
+# provider-specific (Fireworks 131,072 vs DeepInfra 65,536 for the SAME DeepSeek model) and
+# DeepInfra returns HTTP 200 for an over-ceiling request then clamps silently, so a stale
+# literal here truncates long generations with no error anywhere.
 _MODEL_META: dict[str, dict[str, int]] = {
-    DEEPSEEK_MODEL:                              {"context": 1_048_576, "max_out": 131_072},
+    PRIMARY_MODEL:                               {"context": provider.CONTEXT,
+                                                  "max_out": provider.MAX_OUTPUT},
     "nvidia/nemotron-3-ultra-550b-a55b:free":     {"context": 1_000_000, "max_out":  65_536},
     "nvidia/nemotron-3-super-120b-a12b:free":     {"context": 1_000_000, "max_out": 262_144},
 }
 _DEFAULT_MAX_OUT = 32_768   # fallback for a model absent from the meta table
 
-OPENROUTER_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
-FIREWORKS_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
+OPENROUTER_URL = provider.PROFILES["openrouter"]["url"]
+FIREWORKS_URL = provider.CHAT_URL        # name kept for back-compat; value = the ACTIVE primary URL
 
-# Fireworks `reasoning_effort` — the REAL accepted enum for deepseek-v4-flash, PROBED value-by-value
-# (2026-07-15). NOT what the 400 message advertises: it lists a pydantic UNION ('…or adaptive', plus int
-# and bool) that this model rejects at a second layer. Ground truth, one call each:
-#   none 0 chars · low 1450 · medium 1388 · high 1222 · xhigh 1649 · max 2009   ('minimal' → 400)
-FIREWORKS_EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
-# Reasoning level for every NON-CHAT product call (see module docstring). Pinned MAX by product decision.
-FIREWORKS_PRODUCT_EFFORT = os.environ.get("LLMCORE_FIREWORKS_EFFORT", "max")
+# The primary provider's accepted `reasoning_effort` enum, from the profile.
+FIREWORKS_EFFORTS = provider.EFFORTS      # back-compat name
+PRIMARY_EFFORTS = provider.EFFORTS
+# Reasoning level for every NON-CHAT product call (see module docstring). Pinned MAX.
+FIREWORKS_PRODUCT_EFFORT = provider.PRODUCT_EFFORT
 # PERF (#8): a stable Fireworks prompt-cache affinity key for the product chain (investigation
 # synthesize/hypothesize/debate/metric, initiatives, reports, …). §0ax measured that WITHOUT it
 # Fireworks round-robins replicas and re-prefills our stable system prefix on EVERY call (cached=0),
@@ -97,26 +103,46 @@ class LLMCoreError(RuntimeError):
 
 
 # ── provider routing ────────────────────────────────────────────────────────────
-def is_fireworks(model: str) -> bool:
-    """Fireworks models are addressed as `accounts/<org>/models/<name>` — an unambiguous prefix
-    (OpenRouter slugs are `org/model`, Mistral's have no slash)."""
-    return str(model or "").startswith("accounts/")
+def _provider_for(model: str) -> str:
+    """Which provider serves `model`. DECLARED, never inferred from the slug shape.
+
+    The old rule ("starts with accounts/" = Fireworks, any other slash = OpenRouter) cannot
+    decide this any more: DeepInfra addresses the primary as `deepseek-ai/DeepSeek-V4-Flash-0731`,
+    which is shaped exactly like an OpenRouter slug. Under that rule the primary would have been
+    given OpenRouter's key and its `reasoning:{...}` body — a hard 400 on a string-effort gateway.
+
+    Order matters: the ACTIVE primary wins first (whatever its slug looks like), then an
+    unambiguous legacy Fireworks path, then the OpenRouter fallback family."""
+    m = str(model or "")
+    if m == provider.MODEL:
+        return provider.PRIMARY
+    if m.startswith("accounts/"):          # unambiguous Fireworks addressing
+        return "fireworks"
+    return "openrouter"
+
+
+def is_primary(model: str) -> bool:
+    """True when `model` is served by the PRIMARY provider (vs the OpenRouter fallbacks)."""
+    return _provider_for(model) != "openrouter"
+
+
+# Back-compat: this used to mean "served by the string-effort primary gateway", which is exactly
+# what is_primary means now. Kept so no caller has to change.
+is_fireworks = is_primary
 
 
 # ── key + endpoint ──────────────────────────────────────────────────────────────
 def _api_key(model: str = "") -> str:
     """Read the provider key for `model` LAZILY — never at module import (would snapshot pre-dotenv)."""
-    if is_fireworks(model):
-        return os.environ.get("FIREWORKS_API_KEY", "") or ""
-    return os.environ.get("OPENROUTER_API_KEY", "") or ""
+    return provider.api_key(_provider_for(model))
 
 
 def _key_name(model: str = "") -> str:
-    return "FIREWORKS_API_KEY" if is_fireworks(model) else "OPENROUTER_API_KEY"
+    return provider.profile(_provider_for(model))["key_env"]
 
 
 def _endpoint(model: str) -> str:
-    return FIREWORKS_URL if is_fireworks(model) else OPENROUTER_URL
+    return provider.chat_url(_provider_for(model))
 
 
 def __getattr__(name: str):
@@ -128,59 +154,79 @@ def __getattr__(name: str):
 
 
 def _headers(model: str = "") -> dict:
-    h = {"Authorization": f"Bearer {_api_key(model)}",
-         "Content-Type": "application/json"}
-    if not is_fireworks(model):
-        # OpenRouter-only attribution headers (Fireworks ignores them; kept scoped to avoid noise).
-        h["HTTP-Referer"] = "https://atmosphor.local"
-        h["X-Title"] = "Vernais"
-    return h
+    # Attribution headers are an OpenRouter-only concern; the profile owns that flag.
+    return provider.headers(_provider_for(model))
 
 
-def _cap_max_tokens(model: str, requested: int | None) -> int:
-    """Clamp the caller's max_tokens to the model's REAL cap (from /api/v1/models)."""
+# Extra completion budget granted ON TOP of the caller's max_tokens when thinking is ON.
+# WHY (measured, and it fails SILENTLY): reasoning tokens are billed against the COMPLETION budget,
+# so a small max_tokens is spent THINKING and the answer comes back empty. Live on
+# deepseek-v4-flash-0731 at reasoning_effort=max, one fixed classify prompt:
+#     max_tokens=60  -> reasoning 85 chars, content '{}'          <-- valid JSON, NO answer
+#     max_tokens=150 -> reasoning 39 chars, content '{"s":"negative"}'
+# and `finish_reason` is **"stop"** in BOTH cases, so nothing downstream can tell the difference.
+# Reasoning length is also highly variable (measured 405-6209 chars ≈ 100-1550 tokens on a harder
+# prompt), so a 160-token caller is not merely at risk — it is the common case for a hard input.
+# ~18 call sites pass max_tokens <= 400 (act/people, memory/profile, read/decompose, read/scope …).
+# This is the §0bc "a 400-token budget for a model that must think" defect, and it PRE-DATES the
+# provider swap — `LLMCORE_FIREWORKS_EFFORT` has defaulted to 'max' since §0aw.
+# HEADROOM rather than read/llm.py's flat 6000-token FLOOR on purpose: a floor discards the caller's
+# intent (a 160-token cap means "answer briefly"), while headroom gives thinking its own room and
+# leaves the answer budget exactly as the caller set it. Still clamped by the provider ceiling.
+REASONING_HEADROOM = int(os.environ.get("LLMCORE_REASONING_HEADROOM", "2048"))
+
+
+def _cap_max_tokens(model: str, requested: int | None, reasoning_on: bool = False) -> int:
+    """Clamp the caller's max_tokens to the model's REAL cap, plus thinking headroom.
+
+    `reasoning_on` adds REASONING_HEADROOM so thinking cannot eat the answer (see above)."""
     meta = _MODEL_META.get(model) or {}
     cap = int(meta.get("max_out") or _DEFAULT_MAX_OUT)
     if requested is None or requested <= 0:
         return cap
-    return min(int(requested), cap)
+    want = int(requested) + (REASONING_HEADROOM if reasoning_on else 0)
+    return min(want, cap)
 
 
-def _fireworks_effort(reasoning_effort: str | None) -> str:
-    """The `reasoning_effort` string to send to Fireworks for a NON-CHAT product call.
+def _product_effort(reasoning_effort: str | None, model: str = "") -> str:
+    """The reasoning level for a NON-CHAT product call.
 
-    Product decision: everything outside AI chat reasons at MAX (`FIREWORKS_PRODUCT_EFFORT`). An
+    Product decision: everything outside AI chat reasons at MAX (`provider.PRODUCT_EFFORT`). An
     explicit OFF from the caller is still honored — 'thinking at max' must not switch thinking ON
     where a caller deliberately disabled it (e.g. a pure writing/formatting pass). Any other
-    caller level is RAISED to the pin. This also makes an unsupported level ('minimal', which
-    Fireworks 400s) unreachable from the product path."""
-    if str(reasoning_effort or "").lower() in ("off", "none"):
+    caller level is RAISED to the pin. This also keeps a level the gateway would reject
+    (Fireworks 400s on 'minimal') or silently ignore (DeepInfra accepts any string) off the wire."""
+    if str(reasoning_effort or "").strip().lower() in ("off", "none", "disabled", "false"):
         return "none"
-    eff = str(FIREWORKS_PRODUCT_EFFORT or "max").lower()
-    return eff if eff in FIREWORKS_EFFORTS else "max"
+    return provider.normalize_effort(provider.PRODUCT_EFFORT,
+                                     default="max", name=_provider_for(model))
+
+
+_fireworks_effort = _product_effort          # back-compat alias
 
 
 def _build_body(model: str, messages: list, *, max_tokens: int | None,
                 reasoning_effort: str | None, seed: int | None,
                 json_mode: bool, temperature: float, top_p: float,
                 stream: bool, extra: dict | None) -> dict:
+    # REASONING — the one genuinely provider-specific field (see module docstring). The two shapes
+    # are mutually fatal, so the profile writes it rather than an if-ladder here. Resolved BEFORE
+    # the body so max_tokens can be given thinking headroom (see _cap_max_tokens).
+    _pname = _provider_for(model)
+    _eff = _product_effort(reasoning_effort, model)
+    _thinking = _eff != "none"
     body: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "temperature": temperature,
         "top_p": top_p,
-        "max_tokens": _cap_max_tokens(model, max_tokens),
+        "max_tokens": _cap_max_tokens(model, max_tokens, _thinking),
         "stream": bool(stream),
     }
-    # REASONING — the one genuinely provider-specific field (see module docstring). Sending the
-    # wrong shape is a hard 400 on both sides, so it is never built generically.
-    if is_fireworks(model):
-        body["reasoning_effort"] = _fireworks_effort(reasoning_effort)
-        # PERF (#8): prompt-cache affinity — setdefault so an explicit spec value always wins.
-        if FIREWORKS_CACHE_KEY:
-            body.setdefault("user", FIREWORKS_CACHE_KEY)
-    elif reasoning_effort not in (None, "", "off", "none"):
-        body["reasoning"] = {"effort": reasoning_effort}
+    provider.apply_reasoning(body, _eff, on=_thinking, name=_pname)
+    # PERF (#8): prompt-cache affinity — setdefault so an explicit spec value always wins.
+    if provider.profile(_pname)["cache_key"] and FIREWORKS_CACHE_KEY:
+        body.setdefault("user", FIREWORKS_CACHE_KEY)
     if seed is not None:
         body["seed"] = int(seed)
     if json_mode:
