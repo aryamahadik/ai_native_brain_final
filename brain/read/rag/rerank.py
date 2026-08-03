@@ -27,8 +27,18 @@ import hashlib
 import json
 import os
 
+# ⚠️ RERANK IS FIREWORKS-ONLY, AND ONLY `RAG_RERANK` KEEPS IT OFF. Probed 2026-08-02: DeepInfra
+# serves ZERO rerank models and has no /rerank endpoint — but that does NOT disable this path.
+# `_RERANK_PROVIDER` below defaults to 'fireworks' REGARDLESS of LLM_PROVIDER, so `URL` resolves to
+# the live https://api.fireworks.ai/inference/v1/rerank even on DeepInfra (measured). The single
+# thing holding it shut is RAG_RERANK, which defaults to 0. Setting RAG_RERANK=1 is therefore NOT a
+# no-op on DeepInfra: it spends a FIREWORKS_API_KEY. (An earlier version of this comment claimed
+# the URL was empty on DeepInfra. It never was.)
+from ... import provider as _provider
+
+_RERANK_PROVIDER = os.environ.get("RAG_RERANK_PROVIDER", "fireworks").strip().lower()
 MODEL = os.environ.get("RAG_RERANK_MODEL", "accounts/fireworks/models/qwen3-reranker-8b")
-URL = os.environ.get("FIREWORKS_RERANK_URL", "https://api.fireworks.ai/inference/v1/rerank")
+URL = os.environ.get("FIREWORKS_RERANK_URL") or _provider.rerank_url(_RERANK_PROVIDER)
 ENABLED = os.environ.get("RAG_RERANK", "0") not in ("0", "", "false", "no")
 POOL = int(os.environ.get("RAG_RERANK_POOL", "120"))
 TIMEOUT = float(os.environ.get("RAG_RERANK_TIMEOUT", "45"))
@@ -65,7 +75,7 @@ def scores(query, docs):
                 return v
         except Exception:
             pass
-    key = os.environ.get("FIREWORKS_API_KEY", "")
+    key = _provider.api_key(_RERANK_PROVIDER)
     if not key:
         return None
     try:

@@ -312,10 +312,28 @@ def main():
     print("loading …", flush=True)
     eng = Engine()
     qrels = _load_qrels()
-    if a.judge or not qrels:
+    # JUDGING IS EXPLICIT-ONLY. This used to read `if a.judge or not qrels:` — so a plain no-flag
+    # run SILENTLY spent ~1,440 paid LLM calls the moment the label cache was missing (a new
+    # machine, a cleared ~/.cache, a different user, or an edited JUDGE_PROMPT_V / BENCH_JUDGE_MODEL,
+    # both of which change the cache key and orphan every existing label). A benchmark that bills
+    # you for forgetting a flag is a trap, not a default.
+    if not qrels and not a.judge:
+        print(f"no qrel cache at {QRELS} — rerun with --judge to build it "
+              f"(~{len(QUERIES)} queries x pool, one paid LLM call per pair). Nothing judged.")
+        # STOP. Without labels every arm scores 0.000 and the table below reads like a measurement
+        # that found nothing, rather than a run that measured nothing. Exit non-zero so a script notices.
+        return 1
+    if a.judge:
         qrels = judge(eng, QUERIES)
     labelled = [q for q in QUERIES
                 if any(qrels.get(_key(q, n), 0) >= 1 for n in eng.pool(q))]
+    # A PRESENT-BUT-ORPHANED cache is the same failure as a missing one: changing JUDGE_PROMPT_V or
+    # BENCH_JUDGE_MODEL rewrites the key, so every lookup misses and every arm scores 0.000 while the
+    # file sits there looking healthy. Bail on the real condition — no labels — not just on no file.
+    if not labelled and not a.judge:
+        print(f"{len(qrels)} cached labels but none match this pool — the cache key changed "
+              f"(JUDGE_PROMPT_V / BENCH_JUDGE_MODEL). Rerun with --judge. Nothing measured.")
+        return 1
     print(f"\n  {len(labelled)}/{len(QUERIES)} queries have at least one relevant label")
     # NOTE: the arm named `shipped` MUST be the one production runs. It previously named the
     # UNIFORM arm "shipped" and the production arm "weighted", so the report read as though the

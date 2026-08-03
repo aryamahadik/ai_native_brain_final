@@ -451,14 +451,17 @@ def _rebind_workflow(t, *, workflow_id="", flow=""):
 # immediately with code_analysis.status='analyzing'; the thread re-binds the workspace contextvar (a fresh
 # thread does NOT inherit contextvars), synthesizes issues, runs the in-process code agent to LOCATE the code,
 # and persists the result (status→done|failed). The frontend polls until status leaves 'analyzing'.
-_NVIDIA_URL = os.environ.get("NVIDIA_CHAT_URL", "https://integrate.api.nvidia.com/v1/chat/completions")
-_NVIDIA_KEY = os.environ.get("NVIDIA_API_KEY", "")
-# The AI TASK PLAN (classify flow + decompose the chosen solution into tasks) runs on NVIDIA Nemotron 3 Super
-# via OpenRouter (1M context, fast MoE) — the old gpt-oss-120b @ medium-reasoning was the slow part. Reasoning
-# defaults to LOW so the structured plan stays snappy; swap the model via ACT_PLAN_MODEL, effort via
-# ACT_PLAN_REASONING (low|medium|high|off). Drop the ':free' suffix for the paid tier (higher RPS/lower latency).
-_OPENROUTER_URL = os.environ.get("OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions")
-_OPENROUTER_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# NOTE (2026-08-02): act makes NO direct HTTP call of its own any more. `_llm` and the code chain
+# both dispatch through llm_core / agentloop, which own the URL and key for whichever provider is
+# active. The four constants that used to live here (_NVIDIA_URL/_NVIDIA_KEY/_OPENROUTER_URL/
+# _OPENROUTER_KEY) were orphaned when the classify gate moved to _provider_api_key(), and are
+# deleted rather than left to imply act still talks to NVIDIA. NOTE this does NOT make
+# NVIDIA_API_KEY unread repo-wide — webtool/config.py:258 still defines it and
+# webtool/providers.py:194 builds a header from it. That path is DORMANT (the default
+# DECISION_MODEL is a ':free' slug, which providers.py routes to OpenRouter before the NVIDIA
+# branch is reached), but 'dormant' is not 'gone' — do not claim the key is unused.
+# The AI TASK PLAN model is still selectable via ACT_PLAN_MODEL / ACT_PLAN_REASONING, but the
+# model NAME is advisory only — `_llm` ignores it and runs llm_core.PRODUCT_CHAIN.
 _ACT_PLAN_MODEL = os.environ.get("ACT_PLAN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
 _ACT_PLAN_REASONING = os.environ.get("ACT_PLAN_REASONING", "low")
 _CODE_TOOLS = ["code_search", "read_file", "list_dir", "find_files", "code_outline"]
@@ -472,38 +475,111 @@ def _github_repo_url(repo):
     return f"https://github.com/{full}" if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full) else ""
 
 
-# Which model drives agentic code analysis. Nemotron 3 Ultra is the primary reasoning pass; Laguna XS.2 and
-# Laguna M.1 are independent OpenRouter fallbacks. The configured chain remains overrideable for operations.
-_CODE_MODELS = {
-    "nemotron-ultra": {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free", "max_tokens": 32768, "extra": {}},
-    "laguna-xs2": {"provider": "openrouter", "id": "poolside/laguna-xs-2.1:free", "max_tokens": 32768, "extra": {}},
-    "laguna-m1": {"provider": "openrouter", "id": "poolside/laguna-m.1:free", "max_tokens": 32768, "extra": {}},
-    "kimi": {"provider": "nvidia", "id": "moonshotai/kimi-k2.6", "max_tokens": 262144, "extra": {}},
-    "minimax": {"provider": "nvidia", "id": "minimaxai/minimax-m3", "max_tokens": 131072, "extra": {}},
-    "gpt-oss": {"provider": "nvidia", "id": "openai/gpt-oss-120b", "max_tokens": 131072,
-                "extra": {"reasoning_effort": "medium"}},
-    "glm": {"provider": "nvidia", "id": "z-ai/glm-5.1", "max_tokens": 131072,
-            "extra": {"chat_template_kwargs": {"enable_thinking": True}}},
+# Which model drives agentic code analysis.
+#
+# ONE CHAIN FOR THE WHOLE PLATFORM (2026-08-02). This used to run its own private chain
+# (nemotron-ultra -> laguna-xs2 -> laguna-m1) with four NVIDIA-hosted alternates behind
+# ACT_CODE_MODEL. It now DERIVES from `llm_core.PRODUCT_CHAIN`, so code analysis uses exactly what
+# every other AI call in the product uses: the PRIMARY provider's model (DeepInfra DeepSeek by
+# default, moves with LLM_PROVIDER) then the two OpenRouter nvidia/nemotron :free fallbacks.
+#
+# Derived, not copied, deliberately: a hand-maintained duplicate of the chain is how this file
+# drifted to a different set of models in the first place, and the stale docstrings below (which
+# still said "kimi -> minimax -> gpt-oss") are what that drift looked like. Changing the platform
+# chain now changes this one too, with nothing to keep in sync.
+#
+# The head carries provider "primary" — `provider.is_primary()` accepts it as an alias, so the
+# spec follows LLM_PROVIDER instead of naming a gateway that could go stale.
+# Bounded by webtool/config.MAX_TOKENS_OUT (14000) inside BOTH streamers — `webtool/providers.py:210`
+# and `:277` each do `min(spec["max_tokens"], config.MAX_TOKENS_OUT)`. So this is a per-lane LOWER
+# bound only: raising it above 14000 does nothing on its own; raise READ_WEB_MAX_TOKENS_OUT too.
+_CODE_MAX_TOKENS = int(os.environ.get("ACT_CODE_MAX_TOKENS", "32768"))
+
+# Retired registry KEYS, kept ONLY to translate a pre-existing ACT_CODE_MODEL/_CHAIN value. Before
+# 2026-08-02 those env vars took these short names, and the old code DROPPED an unrecognised one so a
+# bad value degraded to the working default. Without this map an existing deployment setting
+# ACT_CODE_MODEL_CHAIN=nemotron-ultra,laguna-xs2,laguna-m1 would now build three specs whose "id" is
+# a short key no gateway has ever heard of, and every code analysis would fail. A retired name maps
+# to None (dropped, with a warning) rather than silently pinning a model the platform no longer uses.
+_RETIRED_CODE_KEYS = {
+    "nemotron-ultra": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nemotron-super": "nvidia/nemotron-3-super-120b-a12b:free",
+    "laguna-xs2": None, "laguna-m1": None,
+    "kimi": None, "minimax": None, "gpt-oss": None, "glm": None,
 }
-_CODE_MODEL = _CODE_MODELS.get((os.environ.get("ACT_CODE_MODEL", "nemotron-ultra") or "nemotron-ultra").strip().lower(),
-                               _CODE_MODELS["nemotron-ultra"])
+_warned_retired: set[str] = set()
+
+
+def _resolve_code_id(token, primary_id):
+    """Map one ACT_CODE_MODEL/_CHAIN token to a real model id, or None to drop it.
+
+    A slug (contains '/') is taken as-is so an operator can still pin any model the agentloop
+    dispatcher understands. A bare word is looked up in the retired-key map; anything unknown is
+    dropped with a one-time warning, preserving the old degrade-to-default behaviour."""
+    t = (token or "").strip()
+    if not t:
+        return None
+    if "/" in t:
+        return t
+    key = t.lower()
+    if key in _RETIRED_CODE_KEYS:
+        mapped = _RETIRED_CODE_KEYS[key]
+        if mapped is None and key not in _warned_retired:
+            _warned_retired.add(key)
+            print(f"[act] ACT_CODE_MODEL/_CHAIN value {t!r} is retired — code analysis follows "
+                  f"llm_core.PRODUCT_CHAIN; pass a full model slug to pin one.", flush=True)
+        return mapped
+    if key in ("primary", "default"):
+        return primary_id
+    if key not in _warned_retired:
+        _warned_retired.add(key)
+        print(f"[act] ignoring unknown ACT_CODE_MODEL/_CHAIN value {t!r}", flush=True)
+    return None
+
+
+def _code_spec(model_id, primary_id):
+    """One agentloop spec for a chain model id.
+
+    Provider is "primary" for the chain head (an alias `provider.is_primary()` accepts, so the spec
+    follows LLM_PROVIDER rather than naming a gateway that can go stale) and "openrouter" for
+    everything else — the two branches `agentloop/loop.py:529-531` actually dispatches on."""
+    return {"provider": "primary" if model_id == primary_id else "openrouter",
+            "id": model_id, "max_tokens": _CODE_MAX_TOKENS, "extra": {}}
 
 
 def _code_model_chain():
-    """The code-analysis model fallback chain: the configured primary first, then the alternates. If the primary
-    fails with a HARD (non-rate-limit) error, _locate_code tries the next independent model. Order is overridable
-    via ACT_CODE_MODEL_CHAIN=nemotron-ultra,laguna-xs2,laguna-m1 (rate-limits are waited out, not failed over)."""
+    """The code-analysis model fallback chain = the platform chain (primary -> nemotron fallbacks).
+
+    If the head fails with a HARD (non-rate-limit) error, _locate_code tries the next model; a
+    rate-limit propagates so the caller waits and retries instead of failing over.
+
+    Overrides, both still honoured: ACT_CODE_MODEL pins the head, ACT_CODE_MODEL_CHAIN replaces the
+    whole chain. Each accepts a full model slug ('org/model') or one of the retired short keys, which
+    is translated or dropped by `_resolve_code_id` — an override that resolves to nothing falls back
+    to PRODUCT_CHAIN rather than shipping a chain of ids no gateway recognises.
+
+    llm_core is imported INSIDE the function, matching `_llm` below: this module is imported during
+    app start-up and a module-scope import here would pull the provider registry into that path for
+    no benefit. It also keeps the chain live — a test that patches PRODUCT_CHAIN is seen."""
+    from brain import llm_core
+    primary_id = llm_core.PRIMARY_MODEL
+    default = list(llm_core.PRODUCT_CHAIN)
     env = (os.environ.get("ACT_CODE_MODEL_CHAIN", "") or "").strip()
     if env:
-        keys = [k.strip().lower() for k in env.split(",") if k.strip().lower() in _CODE_MODELS]
+        # A PARTIAL resolve must not cost the fallbacks. 'nemotron-ultra,laguna-xs2' resolves to one
+        # model; shipping that alone would leave code analysis with no fallback at all, which is
+        # strictly worse than the chain it replaced. Honour what resolved, then append the rest of
+        # PRODUCT_CHAIN behind it (de-duped below).
+        _res = [r for r in (_resolve_code_id(t, primary_id) for t in env.split(",")) if r]
+        ids = (_res + [m for m in default if m not in _res]) if _res else default
     else:
-        primary = (os.environ.get("ACT_CODE_MODEL", "nemotron-ultra") or "nemotron-ultra").strip().lower()
-        keys = [primary] + [k for k in ("nemotron-ultra", "laguna-xs2", "laguna-m1") if k != primary]
+        head = _resolve_code_id(os.environ.get("ACT_CODE_MODEL", ""), primary_id)
+        ids = ([head] + [m for m in default if m != head]) if head else default
     seen, chain = set(), []
-    for k in keys:
-        if k in _CODE_MODELS and k not in seen:
-            seen.add(k); chain.append(_CODE_MODELS[k])
-    return chain or [_CODE_MODEL]
+    for m in ids:
+        if m and m not in seen:
+            seen.add(m); chain.append(_code_spec(m, primary_id))
+    return chain or [_code_spec(primary_id, primary_id)]
 
 
 # ── rate-limit handling for the code-analysis pipeline (429 → wait & retry, never fabricate) ──
@@ -526,10 +602,18 @@ def _is_rate_limited(exc):
     return code == 429 or (isinstance(code, int) and 500 <= code < 600)
 
 
-def _is_openrouter_model(model):
-    """An org/model slug served by OpenRouter (Nemotron) rather than NVIDIA-hosted (gpt-oss/kimi/minimax/glm)."""
-    m = (model or "").lower()
-    return m.startswith(("nvidia/nemotron", "poolside/")) or "nemotron" in m or m.endswith(":free")
+def _provider_api_key() -> str:
+    """The API key the PRIMARY provider actually uses, resolved lazily (moves with LLM_PROVIDER).
+
+    Lazy + fail-soft: act is imported during app start-up and must not hard-depend on brain."""
+    try:
+        from brain import provider as _p
+        return _p.api_key() or ""
+    except Exception:                                            # noqa: BLE001
+        # All three, in registry order: if brain.provider cannot be imported we still must not
+        # report a configured deployment as unconfigured just because it is not on DeepInfra.
+        return (os.environ.get("DEEPINFRA_API_KEY", "") or os.environ.get("FIREWORKS_API_KEY", "")
+                or os.environ.get("OPENROUTER_API_KEY", ""))
 
 
 def _llm(messages, max_tokens=800, model=None, retries=4, reasoning=None):
@@ -562,7 +646,12 @@ def _classify_flow(statement, solution):
     """LLM flow-type classification (the keyword heuristic misses UI tasks like 'disable the Apply Pay button').
     'tech' = needs CODE changes; 'design' = visual/UX; 'nontech' = process/comms/docs. Returns '' on error so the
     caller falls back to the heuristic draft flow. ONE short call — the user expects an LLM in task creation."""
-    if not (_OPENROUTER_KEY if _is_openrouter_model(_ACT_PLAN_MODEL) else _NVIDIA_KEY):
+    # GATE ON THE KEY THE CALL ACTUALLY USES. `_llm` ignores its `model=` and dispatches through
+    # llm_core's chain, whose head is the PRIMARY provider — so testing OPENROUTER_API_KEY (chosen
+    # because _ACT_PLAN_MODEL happens to be a ':free' slug) refused to classify on a box that was
+    # perfectly able to. `_llm` already returns '' on total chain failure, so this only needs to
+    # catch 'no provider configured at all'.
+    if not _provider_api_key():
         return ""
     txt = f"{statement}\n{(solution or {}).get('detail', '')}"[:1200]
     sys = ("Classify a product task into ONE flow. 'tech' = needs CODE changes (UI buttons/components, styling, "
@@ -777,12 +866,13 @@ def _located_from_reads(trace):
 def _locate_code(issues, focus="", repo=None):
     """Drive the in-process code-analysis agent (agentloop.run over the code tools) to LOCATE the code for each
     issue, against the workspace-approved PRODUCT codebase only.  There is no local checkout fallback.
-    Tries the model fallback chain (kimi → minimax → gpt-oss) on a HARD error; a rate-limit PROPAGATES so the
+    Tries the platform model chain (primary → nemotron fallbacks) on a HARD error; a rate-limit PROPAGATES so the
     caller waits & retries. Returns (summary_text, located[]). Raises only when every model fails hard."""
     if not agentloop or not issues:
         return "", []
     # lane="agentic" (NOT "code") — this is the lane the chat agent uses; its stronger tool-use discipline makes
-    # Kimi/MiniMax actually CALL the code tools instead of narrating (verified: code-lane → narrate & locate
+    # the chain models actually CALL the code tools instead of narrating (measured on Kimi/MiniMax,
+    # which are retired; NOT re-measured on the current chain) (verified: code-lane → narrate & locate
     # nothing; agentic-lane → grep/read & locate the real file:line).
     sys = agentloop.prompts.assemble(lane="agentic")
     bullets = "\n".join(f"- {i}" for i in issues)
@@ -840,7 +930,7 @@ def _locate_code(issues, focus="", repo=None):
             located = _located_from_reads(trace)             # …else the files it READ during the run
         if located:
             break                                            # SUCCESS with this model → stop the chain
-        # nothing located with this model → try the NEXT (kimi → minimax → gpt-oss)
+        # nothing located with this model → try the NEXT in the platform chain
     if not located and not text and last_exc is not None:
         raise last_exc                                       # every model failed hard → surface to the caller
     text = _clean_summary(text)                              # strip any leaked tool-call markup from the summary

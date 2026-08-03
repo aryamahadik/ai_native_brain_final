@@ -167,8 +167,6 @@ def _ssrf_pin(url: str):
     return host, pinned
 
 # API Keys for Mistral
-API_KEYS = [os.getenv(f"MISTRAL_API_KEY_{i}", os.getenv("MISTRAL_API_KEY", "")) for i in range(1, 6)]
-API_KEYS = [k for k in API_KEYS if k]
 
 # Search configuration
 QUERY_VARIATION_SUFFIXES = [

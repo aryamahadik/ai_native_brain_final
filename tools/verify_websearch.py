@@ -246,7 +246,18 @@ def g8():
 def g9():
     from webtool import providers_search as P, config as C
     check("G9", "no providers configured by default", C.SEARCH_PROVIDERS == "" or not P.configured())
+    # ⚠️ ONLY probe a provider whose key is ABSENT. `search_one` does no key check of its own — it
+    # dispatches straight into ADAPTERS[provider], and the adapters key-guard today, so this loop is
+    # free RIGHT NOW. But the day anyone adds BRAVE_SEARCH_API_KEY (or any of the others), this
+    # supposedly-pure gate starts issuing BILLED search queries on every single run, including in CI.
+    # A gate must never be able to spend money; skip the keyed ones and say so.
+    _KEY_ENV = {"brave": "BRAVE_SEARCH_API_KEY", "exa": "EXA_API_KEY",
+                "serper": "SERPER_API_KEY", "tavily": "TAVILY_API_KEY"}
     for p in ("brave", "exa", "serper", "tavily"):
+        if os.environ.get(_KEY_ENV[p], "").strip():
+            check("G9", f"{p} SKIPPED — {_KEY_ENV[p]} is set and probing it would bill a real query",
+                  True, "skipped by design")
+            continue
         rs, err = P.search_one(p, "test", 3)
         check("G9", f"{p} degrades to an error, never raises", rs == [] and err is not None, str(err))
     ms = P.multi_search("test", providers=[])

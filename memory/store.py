@@ -82,7 +82,7 @@ def active_user_id():
     return USER_ID
 
 # ── LLM (NVIDIA free endpoint; reused for extraction / reconcile / compaction) ──
-EXTRACT_MODEL = os.environ.get("MEMORY_EXTRACT_MODEL", "openai/gpt-oss-120b")
+# DEAD (2026-08-02): grep-verified no reader. Memory extraction runs on llm_core.PRODUCT_CHAIN.
 
 # ── Knobs ──────────────────────────────────────────────────────────────────────
 MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") != "0"

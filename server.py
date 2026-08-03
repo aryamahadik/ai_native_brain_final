@@ -73,8 +73,8 @@ from pages import sheets as pages_store_sheets  # Univer workbooks behind the `s
 from initiatives import source_links as _source_links  # per-integration deep links for signal rows
 
 # ── Models ───────────────────────────────────────────────────────────────────
-SMALL_MODEL = "mistral-small-2506"    # reasoning / routing (chain-of-thought)
-MEDIUM_MODEL = "mistral-medium-2505"  # responder
+# DEAD (2026-08-02): grep-verified as having no reader anywhere in the tree. NOT the same as
+# brain/config.py SMALL_MODEL, which IS read by brain/read/llm.py — do not "tidy" that one away.
 
 API_KEY = os.environ.get("MISTRAL_API_KEY") or os.environ.get("MISTRAL_API_KEY_1") or ""
 client = Mistral(api_key=API_KEY)
@@ -8566,7 +8566,11 @@ def _classify_statement_stance(statement_text, hyp_statement):
     user = f"HYPOTHESIS:\n{h[:400]}\n\nSTATEMENT:\n{t[:800]}"
     msgs = [{"role": "system", "content": sys}, {"role": "user", "content": user}]
     stance = "neutral"
-    for _model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+    # ONE ATTEMPT, NOT TWO. This used to loop [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL],
+    # but both constants default to the SAME slug AND `_nvidia_complete` ignores `model=` entirely —
+    # so the 'fallback' pass re-sent a byte-identical request and paid for it. Real fallback is
+    # llm_core's chain, one layer down.
+    for _model in [DECIDE_CLASSIFY_MODEL]:
         if not _model:
             continue
         try:
@@ -9479,11 +9483,16 @@ _DEC_BUILD_VERSION = 5   # bump → rebuild solution cards (v5 carries the card-
 DECIDE_INTAKE_ENABLED = os.environ.get("DECIDE_INTAKE", "1") == "1"
 DECIDE_GEN_MODEL = os.environ.get("DECIDE_GEN_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")        # one-time at create → strong model OK
 DECIDE_CLASSIFY_MODEL = os.environ.get("DECIDE_CLASSIFY_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")   # returns valid JSON with the existing call format
-DECIDE_CLASSIFY_FALLBACK_MODEL = os.environ.get("DECIDE_CLASSIFY_FALLBACK_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")  # robust classify when the primary is DEGRADED/down — a fast model so a signal never silently falls back to 'statement'
+# RETIRED 2026-08-02 — kept only so an existing env override does not become an unknown-name error.
+# It defaulted to the SAME slug as the primary above, and `_nvidia_complete` discards `model=` anyway,
+# so the "fallback" pass was a byte-identical duplicate call. Fallback lives in llm_core's chain.
+DECIDE_CLASSIFY_FALLBACK_MODEL = os.environ.get("DECIDE_CLASSIFY_FALLBACK_MODEL", "")  # unused
 DECIDE_CLASSIFY_TEXT_CAP = int(os.environ.get("DECIDE_CLASSIFY_TEXT_CAP", "4000"))  # analyze the WHOLE page/note (not just the first lines) when deciding solution vs statement
 DECIDE_SOLUTION_MATCH_COSINE = float(os.environ.get("DECIDE_SOLUTION_MATCH_COSINE", "0.66"))  # BACKSTOP (LLM DOWN): ≥ this vs an existing solution = treat as that solution (measured: same-meaning paraphrase ≈ 0.67-0.86, unrelated ≈ 0.43)
 DECIDE_SOLUTION_STRONG_COSINE = float(os.environ.get("DECIDE_SOLUTION_STRONG_COSINE", "0.80"))  # STRONG restatement: ≥ this vs an existing solution = it IS that solution even if the LLM confidently said 'statement' (a near-verbatim restatement)
-DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# DEAD (2026-08-02): passed as `model=` into _nvidia_complete, which DISCARDS it — the call runs on
+# llm_core.PRODUCT_CHAIN. Kept so an existing env override is not an unknown-name error.
+DECIDE_PROSE_MODEL = os.environ.get("DECIDE_PROSE_MODEL", "")  # unused
 DECIDE_DUPE_COSINE = float(os.environ.get("DECIDE_DUPE_COSINE", "0.90"))     # ≥ this vs an existing solution-signal = a duplicate (bump count)
 DECIDE_ALIGN_COSINE = float(os.environ.get("DECIDE_ALIGN_COSINE", "0.52"))   # ≥ this vs a solution = aligns
 DECIDE_SAME_SOLUTION_COSINE = float(os.environ.get("DECIDE_SAME_SOLUTION_COSINE", "0.55"))   # cosine ≥ this AND not a contradiction (NLI) = the SAME solution (different words) → fold into it, don't create a new one
@@ -10957,7 +10966,11 @@ def _decide_classify(text, ctx="", ctx_key=None, it=None):
     # ROBUST: try the primary (GLM) then a FAST fallback (gpt-oss) — a DEGRADED/down primary must NOT silently
     # collapse every signal to 'statement' (the bug behind 'my solution page classified as a statement').
     obj, _err = {}, None
-    for _model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+    # ONE ATTEMPT, NOT TWO. This used to loop [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL],
+    # but both constants default to the SAME slug AND `_nvidia_complete` ignores `model=` entirely —
+    # so the 'fallback' pass re-sent a byte-identical request and paid for it. Real fallback is
+    # llm_core's chain, one layer down.
+    for _model in [DECIDE_CLASSIFY_MODEL]:
         if not _model:
             continue
         try:
@@ -12233,6 +12246,22 @@ INITIATIVE_AUTO_UPDATE = os.environ.get("INITIATIVE_AUTO_UPDATE", "1") == "1"
 # reasoning model whose `content` comes back empty — unusable for JSON; mistral-small isn't on the NVIDIA
 # endpoint — both verified. The DECISION is deterministic cosine anyway; the model only writes the 'why'.)
 INITIATIVE_CORRELATE_MODEL = os.environ.get("INITIATIVE_CORRELATE_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+
+
+def _llm_chain_head() -> str:
+    """The model that a `_nvidia_complete` call ACTUALLY runs on.
+
+    `_nvidia_complete` ignores its `model=` argument and dispatches through
+    `llm_core.call_llm_with_fallback`, so any constant passed as `model=` is decorative. Anything
+    RECORDING which model produced an output must ask this, not the constant it passed in — that
+    mismatch is how initiative correlation receipts came to name a model that was never called.
+    Lazy import + read: the chain head moves with LLM_PROVIDER, so this must not be frozen at
+    import time. Falls back to the requested constant only if llm_core is somehow unavailable."""
+    try:
+        from brain import llm_core
+        return llm_core.PRIMARY_MODEL
+    except Exception:                                            # noqa: BLE001
+        return INITIATIVE_CORRELATE_MODEL
 # when the primary fails (e.g. a 429), fall back to a SECOND reasoning model before the cosine/heuristic —
 # so a transient outage still yields a real AI verdict.
 INITIATIVE_CORRELATE_ENABLED = os.environ.get("INITIATIVE_CORRELATE", "1") == "1"
@@ -12473,7 +12502,11 @@ def _classify_signal_v3(it, text, source="chat"):
            "Never invent facts not present in the signal.")
     usr = (f"INITIATIVE CONTEXT:\n{ctx or '(none)'}\n\nSIGNAL (from {source}):\n{t[:DECIDE_CLASSIFY_TEXT_CAP]}")
     obj, err = {}, None
-    for model in [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL]:
+    # ONE ATTEMPT, NOT TWO. This used to loop [DECIDE_CLASSIFY_MODEL, DECIDE_CLASSIFY_FALLBACK_MODEL],
+    # but both constants default to the SAME slug AND `_nvidia_complete` ignores `model=` entirely —
+    # so the 'fallback' pass re-sent a byte-identical request and paid for it. Real fallback is
+    # llm_core's chain, one layer down.
+    for model in [DECIDE_CLASSIFY_MODEL]:
         if not model:
             continue
         try:
@@ -12602,7 +12635,11 @@ def _correlate_signal_to_initiative(it, signal_text, source="chat", fid="", db=N
         "kind": kind,                                            # solution | statement | yapping (mirrors solution_meta)
         "corr_v": _CORR_VERDICT_V,                               # verdict version → drives a one-time re-score of stale signals
         "confidence": v3.get("confidence"),
-        "model": INITIATIVE_CORRELATE_MODEL,
+        # RECORD WHAT RAN, NOT WHAT WAS REQUESTED (fixed 2026-08-02). This used to store
+        # INITIATIVE_CORRELATE_MODEL, but `_nvidia_complete` IGNORES its `model=` argument and
+        # dispatches through llm_core's chain — so every correlation receipt named a model that was
+        # never called. A provenance field that lies is worse than no provenance field.
+        "model": _llm_chain_head(),
         "fits_hypothesis": fits or None,
         "evidence_direction": "for",
         "new_hypothesis": (new_hyp if (related and not fits) else None),
@@ -14391,7 +14428,8 @@ class DbAutofillReq(BaseModel):
     initiative_ids: list = []  # initiative(s) this page is about → their RAW data rides along (optional)
 
 
-PAGES_AI_MODEL = os.environ.get("PAGES_AI_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# DEAD: see DECIDE_PROSE_MODEL — _nvidia_complete ignores `model=`.
+PAGES_AI_MODEL = os.environ.get("PAGES_AI_MODEL", "")  # unused
 _PAGE_DB_TYPES = {"text", "number", "select", "status", "multi_select", "date", "checkbox", "url", "email", "phone"}
 PAGES_AI_TEXT_LIMIT = int(os.environ.get("PAGES_AI_TEXT_LIMIT", "24000"))
 PAGES_AI_CONTEXT_LIMIT = int(os.environ.get("PAGES_AI_CONTEXT_LIMIT", "4000"))
@@ -15624,21 +15662,28 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # OpenRouter — OpenAI-compatible gateway (e.g. google/gemma-4-31b-it:free). Reuses the same SSE streamer shape.
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
-# Fireworks — serves the PRIMARY chat model (DeepSeek V4 Flash). OpenAI-compatible, so it shares
+# The PRIMARY chat gateway. WHICH provider that is lives in ONE place — brain/provider.py (switch
+# with LLM_PROVIDER=deepinfra|fireworks). OpenAI-compatible either way, so it shares
 # `_stream_openrouter`; only the endpoint/key/reasoning-shape differ (see the CHAT_MODELS block).
-FIREWORKS_CHAT_URL = os.environ.get("FIREWORKS_API_URL", "https://api.fireworks.ai/inference/v1/chat/completions")
-FIREWORKS_API_KEY = os.environ.get("FIREWORKS_API_KEY", "")
-# The DeepSeek slug, used by BOTH the chat model registry and the read-path env pins. Reads the SAME
-# env var + default as the product chain head in brain/llm_core.py, so one override moves both together
-# (llm_core is imported lazily inside functions here, so it cannot be referenced at module scope).
-FIREWORKS_DEEPSEEK_MODEL = os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash")
+# brain.provider is stdlib-only (no torch, no DB), so importing it at module scope here is safe.
+from brain import provider as _llm_provider
+
+PRIMARY_PROVIDER = _llm_provider.PRIMARY
+FIREWORKS_CHAT_URL = _llm_provider.CHAT_URL          # back-compat name = the ACTIVE primary URL
+# ⚠️ Key snapshot for the legacy name only. `_stream_openrouter` reads it LAZILY via the registry —
+# a module-scope snapshot captures a pre-dotenv empty string in any process that loads .env later.
+FIREWORKS_API_KEY = _llm_provider.api_key()
+# The primary model slug, used by BOTH the chat model registry and the read-path env pins — one
+# registry moves them together (llm_core is imported lazily inside functions here, so it cannot be
+# referenced at module scope, but brain.provider can).
+FIREWORKS_DEEPSEEK_MODEL = _llm_provider.MODEL
 # Prompt-cache affinity for the chat lane. Fireworks serverless caches per account but round-robins
 # replicas, so with NO affinity hint our ~14k-token prefix (system prompt + tool schemas) is re-prefilled
 # on EVERY turn: MEASURED cached_tokens 0/13,974 every time. With this key: 13,973/13,974 (99.99%) and
 # first-token median 3.51s -> 1.18s (interleaved A/B, n=10). A CONSTANT is deliberate — the cached prefix
 # is our SHARED system prompt, so one key maximises reuse and no real user id is sent to the provider.
 # Mirrors webtool/config.FIREWORKS_CACHE_KEY (same env var). '' disables.
-FIREWORKS_CACHE_KEY = os.environ.get("FIREWORKS_CACHE_KEY", "atmos-chat")
+FIREWORKS_CACHE_KEY = _llm_provider.CACHE_KEY
 CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.6"))
 CHAT_SYSTEM_PROMPT = (
     "You are Vernais, a helpful AI assistant having a natural conversation. Answer clearly and "
@@ -15787,16 +15832,28 @@ AGENT_KG_WORKER_BOOT_SEC = float(os.environ.get("AGENT_KG_WORKER_BOOT_SEC", "90"
 # models' natural ~300-700 reasoning tokens so the low rungs genuinely bite and the high ones let go.
 _EFFORT_BUDGET = {"minimal": 128, "low": 256, "medium": 640, "high": 1280, "xhigh": 2048, "max": 4096}
 
-# Fireworks' REAL accepted enum for deepseek-v4-flash (probed — see above). NO 'minimal'.
-_FIREWORKS_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# The primary gateway's accepted enum, from the registry (Fireworks hard-400s 'minimal'; DeepInfra
+# accepts any string SILENTLY, which is worse — so the enum is enforced here either way).
+_FIREWORKS_EFFORTS = tuple(e for e in _llm_provider.EFFORTS if e != "none")
 # Default reasoning when the client sends no thinking hint. Per provider, because the shapes differ.
 # _apply_thinking overrides both per-turn from the chat bar — in chat, the USER's pick wins.
 _MAX_REASONING = {"reasoning": {"max_tokens": _EFFORT_BUDGET["high"]}}          # OpenRouter models
-_FIREWORKS_DEFAULT_EFFORT = os.environ.get("CHAT_FIREWORKS_DEFAULT_EFFORT", "high")
+# CHAT gets its own knob. PRODUCT_EFFORT is documented (brain/provider.py) as the pin for NON-CHAT
+# product calls; reusing it here meant raising the product pin silently changed what every chat
+# user gets by default, in a lane whose whole point is that the USER picks the effort.
+# Falls back to PRODUCT_EFFORT so behaviour is unchanged until someone sets CHAT_DEFAULT_EFFORT.
+_CHAT_DEFAULT_EFFORT = (os.environ.get("CHAT_DEFAULT_EFFORT")
+                        or os.environ.get("CHAT_FIREWORKS_DEFAULT_EFFORT")
+                        or _llm_provider.PRODUCT_EFFORT)
+_FIREWORKS_DEFAULT_EFFORT = _CHAT_DEFAULT_EFFORT
 CHAT_MODELS = {
-    "deepseek-v4-flash":  {"provider": "fireworks",
+    # max_tokens = the provider's REAL output ceiling (DeepInfra 65,536 vs Fireworks 131,072 for the
+    # SAME model). DeepInfra returns 200 for an over-cap request and clamps silently, so this must
+    # track the registry or long answers truncate with no error anywhere.
+    "deepseek-v4-flash":  {"provider": PRIMARY_PROVIDER,
                            "id": FIREWORKS_DEEPSEEK_MODEL,
-                           "max_tokens": int(os.environ.get("CHAT_DEEPSEEK_MAX", "131072")),
+                           "max_tokens": _llm_provider.cap_output(
+                               int(os.environ.get("CHAT_DEEPSEEK_MAX", "0") or 0)),
                            "extra": {"reasoning_effort": _FIREWORKS_DEFAULT_EFFORT}},
     "nemotron-3-ultra":   {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
                            "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "65536")),
@@ -15814,7 +15871,8 @@ CHAT_FALLBACK_CHAIN = ["deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-supe
 # to plain chat). Point it at the working OpenRouter Nemotron; the ':free' slug auto-routes through
 # _nvidia_complete's OpenRouter branch. Verified: correct lanes (hi→chat, weather→web, counts→lookup,
 # why→investigation), valid JSON, ~2-4s. Knob CHAT_ROUTER_MODEL.
-CHAT_ROUTER_MODEL = os.environ.get("CHAT_ROUTER_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# DEAD: see DECIDE_PROSE_MODEL — _nvidia_complete ignores `model=`.
+CHAT_ROUTER_MODEL = os.environ.get("CHAT_ROUTER_MODEL", "")  # unused
 
 
 def _resolve_chat_model(name):
@@ -15926,7 +15984,7 @@ _OPENROUTER_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"]
 # CHAT_MODELS block). Its levels therefore come from _FIREWORKS_EFFORTS, and its mech builds the STRING
 # form. The nemotron fallbacks are unchanged on OpenRouter's object form.
 THINKING_CAPS = {
-    "deepseek-v4-flash": {"off": True, "levels": list(_FIREWORKS_EFFORTS), "mech": "fireworks", "default_on": True, "default_level": "high"},
+    "deepseek-v4-flash": {"off": True, "levels": list(_FIREWORKS_EFFORTS), "mech": "fireworks", "default_on": True, "default_level": _CHAT_DEFAULT_EFFORT},
     "nemotron-3-ultra":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
     "nemotron-3-super":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
 }
@@ -15956,14 +16014,14 @@ def _apply_thinking(model_id, spec, thinking, effort):
     elif mech == "gemini":                                 # hints consumed by _stream_gemini
         new["_think_on"] = on
         new["_think_level"] = eff or cap["default_level"] or "high"
-    elif mech == "fireworks":                             # Fireworks top-level `reasoning_effort` STRING
-        # The user's pick is forwarded VERBATIM — Fireworks grades the levels itself (probed: none 0 ·
-        # low 1450 · medium 1388 · high 1222 · xhigh 1649 · max 2009 chars), so unlike the OpenRouter
-        # branch there is nothing for us to map. OFF → 'none' (verified → exactly 0 reasoning tokens).
-        # A stale/unsupported level ('minimal') is already filtered out by the `eff in cap["levels"]`
-        # guard above and falls back to default_level — it must never reach the API (hard 400).
-        extra["reasoning_effort"] = (eff or cap["default_level"] or "high") if on else "none"
-        extra.pop("reasoning", None)                      # OpenRouter's object form 400s on Fireworks
+    elif mech == "fireworks":                             # the PRIMARY gateway (string reasoning_effort)
+        # The user's pick is forwarded VERBATIM — the gateway grades the levels itself, so unlike the
+        # OpenRouter branch there is nothing for us to map. OFF → 'none' (verified on BOTH DeepInfra
+        # and Fireworks → exactly 0 reasoning tokens). A stale/unsupported level ('minimal') is already
+        # filtered out by the `eff in cap["levels"]` guard above and falls back to default_level — it
+        # must never reach the API (Fireworks hard-400s it; DeepInfra ignores it SILENTLY, which is
+        # worse). The registry writes the shape so this stays correct if LLM_PROVIDER changes.
+        _llm_provider.apply_reasoning(extra, (eff or cap["default_level"] or "max"), on=on)
     elif mech == "openrouter":                             # OpenRouter unified `reasoning` param
         # Send the level as a TOKEN BUDGET, not as `effort` — see _EFFORT_BUDGET. These models ACCEPT
         # `effort` but ignore it (measured: overlapping, non-monotonic), while `max_tokens` is honored
@@ -16434,10 +16492,13 @@ def _stream_openrouter(spec, msgs):
     FREE models (…:free) get rate-limited upstream intermittently (HTTP 429) but succeed on a short retry,
     so we transparently retry a 429/5xx BEFORE any content is yielded (safe — nothing emitted yet). A
     persistent 429 raises a CLEAR rate-limit message (not the generic 'unavailable')."""
-    _fw = (spec.get("provider") == "fireworks")
-    _url = FIREWORKS_CHAT_URL if _fw else OPENROUTER_CHAT_URL
-    _key = FIREWORKS_API_KEY if _fw else OPENROUTER_API_KEY
-    _plabel = "Fireworks" if _fw else "OpenRouter"
+    # The PRIMARY gateway is whatever brain/provider.py says it is; `is_primary` also accepts the
+    # legacy "fireworks" label so a spec persisted before the switch still routes correctly.
+    _fw = _llm_provider.is_primary(spec.get("provider"))
+    _url = _llm_provider.chat_url() if _fw else OPENROUTER_CHAT_URL
+    # LAZY key read — the module-scope snapshot can predate .env being loaded.
+    _key = _llm_provider.api_key() if _fw else OPENROUTER_API_KEY
+    _plabel = _llm_provider.LABEL if _fw else "OpenRouter"
     body = {"model": spec["id"], "messages": msgs, "temperature": CHAT_TEMPERATURE,
             "top_p": 1.0, "max_tokens": spec["max_tokens"], "stream": True, **spec.get("extra", {})}
     if _fw and FIREWORKS_CACHE_KEY:
@@ -17685,7 +17746,8 @@ def _worker_db_ok(health, want):
 
 _KG_WORKER_DEP_FILES = [PROJECT_ROOT / "brain" / "read" / "kg_worker.py",
                         PROJECT_ROOT / "brain" / "read" / "evidence_tools.py",
-                        PROJECT_ROOT / "brain" / "read" / "lookup_tools.py"]
+                        PROJECT_ROOT / "brain" / "read" / "lookup_tools.py",
+                        PROJECT_ROOT / "brain" / "read" / "kg_sweep.py"]
 
 
 def _kg_worker_code_sig():
@@ -18175,7 +18237,7 @@ def _deep_investigate_handler(args, trace):
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                "READ_FINAL_MODEL"):
         # PRIMARY of the product fallback chain — the subprocess's read/llm.py routes non-jury
-        # slugs through `brain.llm_core.call_llm_with_fallback` (deepseek on FIREWORKS →
+        # slugs through `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model (brain/provider.py) →
         # nemotron-ultra:free → nemotron-super:free), so setting the primary here is enough; the
         # chain (and its per-provider body) is automatic. Must keep a slash — read/llm.py treats a
         # slash-less slug as a Mistral JURY model and would route it off the chain.
@@ -18523,6 +18585,8 @@ def _agent_tool_names():
     names = ["graph_search",
              "kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
              "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup", "kg_who_is"]
+    if os.environ.get("RAG_SWEEP_TOOL", "0") == "1":
+        names.append("graph_sweep")      # exhaustive counterpart to graph_search (default OFF)
     if webtool.web_enabled():
         names += ["web_search", "read_page"]
     names += ["conversation_search", "recent_chats",
@@ -19362,18 +19426,20 @@ def chat_complete(req: CompleteReq):
 
     # THINKING POLICY (per-lane): the WORK lanes — data lookup, web search, AI web scraping + the agent,
     # and the deep investigation — reason with thinking ON so the user sees the model work through the task.
-    # Under ALWAYS-AGENTIC every turn (incl. a trivial 'hi') runs through the loop, so forcing HIGH on all of
-    # them is wasteful + slower + flakier on the free tier; MEDIUM is the measured sweet spot — deliberate
-    # enough to pick the right tools, fast + steady enough to feel live. The legacy per-lane work path keeps
-    # HIGH. Knob CHAT_AGENTIC_EFFORT.
+    # Pinned MAX by explicit product decision (thinking is max everywhere), matching the non-chat product
+    # pin in brain/provider.PRODUCT_EFFORT. ⚠️ HONEST: this costs latency and buys thinking-ON, not
+    # measurably more thinking — a fresh n=5/level probe on DeepInfra (2026-08-02) and §0av/§0aw on
+    # Fireworks BOTH found the rungs overlapping and non-monotonic (low 1469 · medium 1256 · high 773 ·
+    # max 1218 reasoning chars). ON vs OFF is the only control that reliably changes anything.
+    # Set CHAT_AGENTIC_EFFORT=medium to restore the previous latency/quality trade.
     # THE USER'S CHAT-BAR CHOICE WINS. This used to pass a literal `True` + the lane default, IGNORING
     # `req.thinking` / `req.effort` entirely — so the picker's thinking toggle and effort level were dead on
     # every turn (and under ALWAYS-AGENTIC that is EVERY turn). Now the lane default is only the FALLBACK for
     # when the user hasn't touched the control (None). Turning thinking OFF is the one reasoning control that
     # verifiably works on these models (→ 0 reasoning tokens), and it was unreachable from the UI.
-    _agentic_effort = os.environ.get("CHAT_AGENTIC_EFFORT", "medium")
+    _agentic_effort = os.environ.get("CHAT_AGENTIC_EFFORT") or _llm_provider.PRODUCT_EFFORT
     if route_investigation or is_dl or route_web or route_agent:
-        _lane_effort = _agentic_effort if (CHAT_ALWAYS_AGENTIC and route_agent) else "high"
+        _lane_effort = _agentic_effort if (CHAT_ALWAYS_AGENTIC and route_agent) else _llm_provider.PRODUCT_EFFORT
         spec = _apply_thinking(req.model, spec,
                                req.thinking if req.thinking is not None else True,
                                req.effort or _lane_effort)
@@ -19935,8 +20001,8 @@ def chat_complete(req: CompleteReq):
             yield sse({"type": "error", "message": "NVIDIA_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if provider == "openrouter" and not OPENROUTER_API_KEY:
             yield sse({"type": "error", "message": "OPENROUTER_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
-        if provider == "fireworks" and not FIREWORKS_API_KEY:
-            yield sse({"type": "error", "message": "FIREWORKS_API_KEY is not set on the server (.env)."}); yield sse({"type": "done"}); return
+        if _llm_provider.is_primary(provider) and not _llm_provider.api_key():
+            yield sse({"type": "error", "message": f"{_llm_provider.KEY_ENV} is not set on the server (.env)."}); yield sse({"type": "done"}); return
         if len(msgs) <= 1:
             yield sse({"type": "error", "message": "empty message"}); yield sse({"type": "done"}); return
         if not started:
@@ -22087,7 +22153,7 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                        "READ_FINAL_MODEL"):
                 # PRIMARY of the product fallback chain — read/llm.py routes non-jury slugs through
-                # `brain.llm_core.call_llm_with_fallback` (deepseek on FIREWORKS → nemotron-ultra:free
+                # `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model (brain/provider.py) → nemotron-ultra:free
                 # → nemotron-super:free); pinning the primary here is enough, the chain is automatic.
                 _inv_env[_k] = FIREWORKS_DEEPSEEK_MODEL
             _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"    # the ONLY Mistral pin — jury path preserved

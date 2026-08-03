@@ -25,8 +25,7 @@ from collections import Counter
 
 CACHE_DIR = Path(os.path.expanduser("~/.cache/atmos_kg"))
 MAX_LIST = int(os.environ.get("DATALOOKUP_MAX_LIST", "50"))
-_NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-_PLAN_MODEL = os.environ.get("DATAQUERY_PLAN_MODEL", "openai/gpt-oss-120b")
+# DEAD (2026-08-02): grep-verified no reader; the NVIDIA endpoint beside it is unreachable too.
 
 _OUT_WORD = {"success": "successful", "failure": "failed", "neutral": "neutral"}
 _VALID_OPS = {"count", "list", "latest", "earliest", "breakdown", "distinct", "time_span", "rate",
