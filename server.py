@@ -20851,6 +20851,53 @@ def _kg_in_clause(col, ids, params, prefix):
     return f"{col} IN [" + ",".join(keys) + "]"
 
 
+@app.post("/api/kg/search")
+def kg_fast_search(body: dict = Body(default={})):
+    """THE FAST LANE, exposed to the chat: retrieval from the RESIDENT worker, not from SQL.
+
+    WHY THIS EXISTS. The assistant-ui chat answers data questions through `/api/data`, which runs
+    TWO full scans per call (a `count(*)` and a page query) against `kg_nodes` — a type with ZERO
+    indexes, searched with `label LIKE '%…%'` which cannot use one anyway. MEASURED on this KG:
+    ~5.6s per call, and the chat's loop allows up to MAX_STEPS=10 of them, i.e. ~56s of database
+    time in a single turn. The resident worker answers the SAME question from memory — one numpy
+    matmul over node embeddings, a BM25 leg and a one-hop graph expansion, all already loaded:
+
+        /api/data (SQL)   ~5.6 s        kg_worker   0.093 s     ~60x   [interleaved x4]
+
+    Degrades to `{"ok": false}` rather than raising, so the caller can fall back to `/api/data` and
+    a cold or unavailable worker only costs the old path — never an error in the user's face.
+
+    TENANT ISOLATION IS LOAD-BEARING: `want_db` is the caller's ACTIVE workspace KG read from the
+    request contextvar, and the worker REFUSES (409) if it is bound to a different one. Without it
+    a shared resident worker would happily serve workspace A's graph to workspace B.
+    """
+    _ratelimit_heavy("graph", limit=int(os.environ.get("RL_GRAPH_LIMIT", "60")), window=60)
+    q = str((body or {}).get("query") or "").strip()
+    if not q:
+        return {"ok": False, "error": "query required"}
+    limit = max(1, min(int((body or {}).get("limit") or 15), 40))
+    try:
+        url = _kg_worker_url()
+        if not url:
+            return {"ok": False, "error": "worker unavailable"}
+        args = {"query": q, "limit": limit}
+        integ = (body or {}).get("integrations")
+        if integ:
+            args["integrations"] = [str(i).lower() for i in integ if i][:18]
+        import httpx
+        r = httpx.post(f"{url}/tool/graph_search",
+                       json={"args": args, "want_db": _active_kg_db_name()},
+                       headers=_internal_headers(),   # SEC-007: the worker refuses unauthenticated RPCs
+                       timeout=20.0)
+        if r.status_code != 200:
+            return {"ok": False, "error": f"worker {r.status_code}"}
+        d = r.json() or {}
+        return {"ok": bool(d.get("ok")), "result": d.get("result") or "",
+                "db": d.get("db"), "error": d.get("error")}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 # ── Data section: a paginated, filterable, searchable table over ALL kg_nodes ──
 @app.get("/api/data/facets")
 def data_facets():

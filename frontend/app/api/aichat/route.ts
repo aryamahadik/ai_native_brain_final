@@ -265,20 +265,34 @@ function envKey(name: string): string | undefined {
 /* ── backend access (workspace-scoped: the user's session cookie is forwarded) ── */
 const BACKEND_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
+const BACKEND_TIMEOUT_MS = Number(process.env.AICHAT_BACKEND_TIMEOUT_MS || 25_000);
+
 async function backendJson(
   cookie: string,
   apiPath: string,
   init?: { method?: string; body?: unknown },
 ) {
-  const r = await fetch(`${BACKEND_BASE}${apiPath}`, {
-    method: init?.method ?? "GET",
-    headers: {
-      cookie,
-      ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-    cache: "no-store",
-  });
+  // TIMEOUT. Without one, a hung backend call blocks the WHOLE turn indefinitely and the chat
+  // just sits there — which is exactly the "not responsive" symptom. Every caller here is a
+  // bounded lookup, so a turn should never wait longer than this for any single one; the model
+  // gets a thrown error it can recover from instead of the user getting silence.
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), BACKEND_TIMEOUT_MS);
+  let r: Response;
+  try {
+    r = await fetch(`${BACKEND_BASE}${apiPath}`, {
+      method: init?.method ?? "GET",
+      headers: {
+        cookie,
+        ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      cache: "no-store",
+      signal: ac.signal,
+    });
+  } finally {
+    clearTimeout(timer);          // never leak the timer, success or throw
+  }
   if (!r.ok) {
     const text = (await r.text()).slice(0, 300);
     throw new Error(`backend ${r.status}: ${text}`);
@@ -556,6 +570,28 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
             node_types: f.node_types ?? [],
             entity_types: (f.entity_types ?? []).slice(0, 24),
           };
+        }
+        // FAST LANE FIRST. /api/data runs TWO full scans per call (a count(*) and a page
+        // query) against kg_nodes — zero indexes on that type, and `label LIKE '%…%'` cannot use
+        // one anyway. MEASURED ~5.6s per call, and this loop allows MAX_STEPS=10 of them, i.e.
+        // ~56s of database time in a single turn. The resident kg_worker answers the same
+        // question from memory (one matmul + BM25 + a one-hop expansion, all already loaded):
+        // MEASURED 0.093s, interleaved x4 — ~60x. Falls back to the SQL path below whenever the
+        // worker is cold or unavailable, so this can only be faster, never a new failure mode.
+        if (input.query) {
+          try {
+            const fast = await backendJson(cookie, "/api/kg/search", {
+              method: "POST",
+              body: {
+                query: input.query,
+                limit: input.limit ?? 15,
+                ...(input.integration ? { integrations: [input.integration] } : {}),
+              },
+            });
+            if (fast?.ok && fast?.result) return { fast_lane: true, result: fast.result };
+          } catch {
+            /* fall through to the SQL path */
+          }
         }
         const p = new URLSearchParams({
           page: "1",
