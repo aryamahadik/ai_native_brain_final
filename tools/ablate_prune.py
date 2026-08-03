@@ -59,9 +59,22 @@ FIXED_GB = 3.85                     # Elias-Fano offsets + MPH + centroid share 
 
 
 def gb_at_2e9(degree):
-    """Footprint at 2e9 nodes for a given stored degree, using the measured degree slope."""
-    bpa = BPA_AT_333 - DEG_SLOPE * math.log2(degree / 3.33)
+    """Footprint at 2e9 nodes for a given stored degree, using the measured degree slope.
+
+    ⚠️ SIGN. E5 fits bpa(d) = bpa(d0) + slope*log2(d/d0) with slope = -1.38, so a LOWER degree gives
+    a HIGHER bits/arc — a sparser list crosses the same id space in fewer, larger jumps. The first
+    version of this function wrote `- DEG_SLOPE *`, which made bits/arc FALL as arcs were cut and
+    reported every pruned arm ~1 GB cheaper than it is. Self-check below pins the direction, because
+    the error is invisible in the output: the table still looked monotone and plausible.
+    """
+    bpa = BPA_AT_333 + DEG_SLOPE * math.log2(degree / 3.33)
     return (2e9 * degree * bpa / 8) / GB + FIXED_GB, bpa
+
+
+# The sign error above survived a full run and three re-runs because a wrong-signed slope still
+# produces a monotone, believable table. Assert the direction at import; it costs nothing.
+assert gb_at_2e9(1.5)[1] > gb_at_2e9(3.33)[1] > gb_at_2e9(22.0)[1], \
+    "degree slope inverted: lower degree MUST give higher bits/arc"
 
 
 class PrunedEngine(OfflineEngine):

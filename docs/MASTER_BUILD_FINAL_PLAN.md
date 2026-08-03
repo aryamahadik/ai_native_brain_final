@@ -397,10 +397,19 @@ of the graph the **true direction is recoverable from node types alone**, no dat
 
 | orientation | arcs/node | **graph leg** | p | GB @ 2×10⁹ |
 |---|---|---|---|---|
-| TRUE **signal→entity** | 1.66 | **0.089 (−0.230)** | **0.04** | 13.6 |
-| random coin | 1.66 | 0.315 (−0.004) | 1.00 | 13.6 |
-| TRUE **entity→signal** | 1.66 | **0.324 (+0.005)** | 1.00 | 13.6 |
-| **TRUE entity→signal + degree cap 48** | **1.44** | **0.324 (+0.005)** | 1.00 | **12.2 — FITS** |
+| full (demoted only) | 3.33 | 0.319 | — | 24.5 |
+| TRUE **signal→entity** | 1.66 | **0.089 (−0.230)** | **0.04** | 14.7 |
+| random coin | 1.66 | 0.315 (−0.004) | 1.00 | 14.7 |
+| TRUE **entity→signal** | 1.66 | **0.324 (+0.005)** | 1.00 | 14.7 |
+| + degree cap 48 | 1.44 | 0.324 (+0.005) | 1.00 | 13.3 |
+| **+ degree cap 32** | **1.36** | 0.315 (−0.005) | 0.69 | **12.8 — FITS** |
+
+⚠️ **A SIGN ERROR OF MINE MADE AN EARLIER VERSION OF THIS TABLE ~1 GB TOO CHEAP** (it read 12.2 GB
+at cap 48). `gb_at_2e9` wrote `BPA − slope·log2(d/d₀)` where E5 fits `BPA + slope·log2(d/d₀)` with
+slope = −1.38, so **bits/arc FELL as arcs were cut** instead of rising. It survived a full run and
+three re-runs because a wrong-signed slope still yields a monotone, entirely believable table —
+there was nothing to notice. There is now an import-time assertion that lower degree must give
+higher bits/arc, mutation-tested to fire.
 
 **p = 0.04 is the only statistically significant result in the entire ablation**, and the effect is
 2.6× everything else combined. The random coin sat *exactly between the two real orientations* and
