@@ -176,6 +176,26 @@
   color: var(--text-3);
   font-family: var(--mono, ui-monospace, monospace);
 }
+/* Someone in the app right now reads at full strength; everyone else stays quiet metadata. */
+.tm-page .tm-last__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  /* `--success` is the real token here (atmosphor.css); `--ok` is the ADMIN portal's name for it and
+     would silently fall through to a hardcoded literal that ignores dark mode. */
+  color: var(--success);
+}
+.tm-page .tm-last__live i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  animation: tm-last-pulse 2.4s ease-in-out infinite;
+}
+@keyframes tm-last-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .tm-page .tm-last__live i { animation: none; } }
 .tm-page .tm-actions { display: flex; justify-content: flex-end; }
 /* trailing member-row action icon-button — flat glyph, no box at rest OR hover */
 .tm-page .tm-actions .btn--icon,

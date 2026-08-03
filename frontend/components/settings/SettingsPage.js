@@ -74,7 +74,13 @@ const ALL_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
 
 const fmtDate = (iso) => {
   if (!iso) return '';
-  const d = new Date(iso.includes?.('T') ? iso : String(iso).replace(' ', 'T'));
+  // Backend timestamps are UTC but carry no zone marker (auth.store.now_iso writes
+  // "2026-08-03T12:00:00"), and bare `new Date(...)` on that reads it as LOCAL time — so the value was
+  // being shifted by the viewer's offset before being rendered back into their local zone. Mark it as
+  // UTC first; toLocaleDateString then does the (correct) conversion.
+  let s = String(iso).trim().replace(' ', 'T');
+  if (s.includes('T') && !/[zZ]$/.test(s) && !/[+-]\d\d:?\d\d$/.test(s)) s += 'Z';
+  const d = new Date(s);
   if (isNaN(d)) return '';
   return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
 };
@@ -983,7 +989,10 @@ function SecurityPane({ user, notify, onLogout }) {
                     {s.label}
                     {s.current && <span className="set-cur-tag" style={{ marginLeft: 8 }}>This device</span>}
                   </span>
-                  <span className="mono faint set-meta">{s.ip} · signed in {fmtDate(s.created_at)}</span>
+                  <span className="mono faint set-meta">
+                    {s.ip} · signed in {fmtDate(s.created_at)}
+                    {s.last_seen_at ? ` · last used ${fmtDate(s.last_seen_at)}` : ''}
+                  </span>
                 </div>
               </div>
               <IconButton variant="ghost" size="sm" icon="logout" title={s.current ? 'Sign out' : 'Revoke session'}

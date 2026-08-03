@@ -1,14 +1,32 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
-import { timeAgo, initials, fmtInt } from '../lib/format.js'
-import { Badge, Loading, Empty, StatCard } from '../ui/bits.jsx'
+import { initials, fmtInt } from '../lib/format.js'
+import { Badge, Loading, Empty, StatCard, LastActive } from '../ui/bits.jsx'
+
+const LIVE_REFRESH_MS = 30000
 
 export default function Access({ toast }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('staff')
   const [q, setQ] = useState('')
-  useEffect(() => { api.admins().then(setData).catch((e) => toast.error(e)) }, [])
+  useEffect(() => {
+    let alive = true
+    // first load reports failures; the background refresh (which keeps "Last active" true) stays
+    // silent so a transient blip can't fire a toast at an idle operator.
+    const load = (quiet) => api.admins()
+      .then((d) => { if (alive) setData(d) })
+      .catch((e) => { if (alive && !quiet) toast.error(e) })
+    load(false)
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      load(true)
+    }
+    const id = setInterval(tick, LIVE_REFRESH_MS)
+    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { alive = false; clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+  }, [])
   if (!data) return <Loading rows={4} />
 
   const roleMeta = (k) => data.roles.find((r) => r.key === k) || { label: k, color: 'var(--ink-3)' }
@@ -69,7 +87,7 @@ export default function Access({ toast }) {
                             <Icon name="shield" size={11} />{rm.label}
                           </span>
                         </td>
-                        <td className="muted">{a.last_login_at ? timeAgo(a.last_login_at) : 'Never'}</td>
+                        <td><LastActive at={a.last_active_at} source={a.last_active_source} online={a.online} /></td>
                         <td><Badge tone={a.status === 'active' ? 'ok' : 'warn'}>{a.status}</Badge></td>
                       </tr>
                     )

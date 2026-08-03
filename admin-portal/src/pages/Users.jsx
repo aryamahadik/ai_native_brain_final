@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
-import { fmtInt, fmtDate, timeAgo, initials } from '../lib/format.js'
+import { fmtInt, fmtDate, initials } from '../lib/format.js'
 import { Select } from '../ui/Select.jsx'
 import { Modal } from '../ui/Modal.jsx'
 import { ConfirmModal } from '../ui/Confirm.jsx'
-import { StatusBadge, PlanBadge, Badge, Checkbox, Spinner, Loading, Empty, Pager } from '../ui/bits.jsx'
+import { StatusBadge, PlanBadge, Badge, Checkbox, Spinner, Loading, Empty, Pager, LastActive } from '../ui/bits.jsx'
 import UserDrawer from './UserDrawer.jsx'
+
+// How often the visible page re-reads itself so "Last active" stays true while you watch it. The
+// backend answer is already live (a heartbeat lands every 35s); without this the table would just be
+// a snapshot from whenever it was opened.
+const LIVE_REFRESH_MS = 30000
 
 const STATUS_OPTS = [
   { value: 'all', label: 'All statuses' },
@@ -17,7 +22,7 @@ const STATUS_OPTS = [
 const SORT_OPTS = [
   { value: 'created_desc', label: 'Newest' },
   { value: 'created_asc', label: 'Oldest' },
-  { value: 'last_login_desc', label: 'Last active' },
+  { value: 'last_active_desc', label: 'Last active' },
   { value: 'name_asc', label: 'Name A–Z' },
   { value: 'email_asc', label: 'Email A–Z' },
 ]
@@ -114,17 +119,39 @@ export default function Users({ can, toast }) {
     { value: 'internal', label: 'Internal' },
   ]), [])
 
-  const fetchUsers = useCallback(() => {
-    setLoading(true)
-    api.users({ q, status, plan, relationship: rel, sort, admins_only: adminsOnly ? 1 : '', page, page_size: 25 })
-      .then(setData).catch((e) => toast.error(e)).finally(() => setLoading(false))
+  // `quiet` = the background liveness poll: no spinner (the table must not flicker every 30s) and no
+  // toast on failure (a transient blip during a poll is not something to interrupt an operator with —
+  // the visible rows simply stay as they were until the next tick succeeds).
+  const fetchUsers = useCallback(({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true)
+    return api.users({ q, status, plan, relationship: rel, sort, admins_only: adminsOnly ? 1 : '', page, page_size: 25 })
+      .then(setData)
+      .catch((e) => { if (!quiet) toast.error(e) })
+      .finally(() => { if (!quiet) setLoading(false) })
   }, [q, status, plan, rel, sort, adminsOnly, page])
 
   useEffect(() => {
     clearTimeout(debounce.current)
-    debounce.current = setTimeout(fetchUsers, q ? 260 : 0)
+    debounce.current = setTimeout(() => fetchUsers(), q ? 260 : 0)
     return () => clearTimeout(debounce.current)
   }, [fetchUsers])
+
+  // Keep "Last active" true while the page is open. Held in a ref so changing a filter re-points the
+  // poll at the current query without tearing down and restarting the interval.
+  const refreshRef = useRef(fetchUsers)
+  useEffect(() => { refreshRef.current = fetchUsers }, [fetchUsers])
+  useEffect(() => {
+    if (bulkBusy) return undefined   // never re-read the list out from under a running bulk action
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      refreshRef.current({ quiet: true })
+    }
+    const id = setInterval(tick, LIVE_REFRESH_MS)
+    // Coming back to the tab should show the truth immediately, not up to 30s of stale rows.
+    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+  }, [bulkBusy])
 
   useEffect(() => { setPage(1) }, [q, status, plan, rel, sort, adminsOnly])
   // the visible row set just changed — a stale selection would silently act on the wrong accounts
@@ -187,6 +214,14 @@ export default function Users({ can, toast }) {
         <button className={`chip ${adminsOnly ? 'on' : ''}`} onClick={() => setAdminsOnly((v) => !v)}>
           <Icon name="shield" size={12} /> Admins <b>{fmtInt(counts.admins || 0)}</b>
         </button>
+        {/* Live, and read-only on purpose — "online" is a fact about right now, not a filter you
+            can hold: the set would change under you between the click and the next poll. */}
+        {data?.online_now > 0 && (
+          <span className="chip chip--live" title="Accounts with a heartbeat in the last 90 seconds">
+            <span className="lastact__dot" aria-hidden="true" />
+            Online now <b>{fmtInt(data.online_now)}</b>
+          </span>
+        )}
       </div>
 
       <div className="tablewrap">
@@ -278,7 +313,7 @@ export default function Users({ can, toast }) {
                     <td><PlanCell u={u} /></td>
                     <td><AccessCell u={u} /></td>
                     <td className="muted">{fmtDate(u.created_at)}</td>
-                    <td className="muted">{u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
+                    <td><LastActive at={u.last_active_at} source={u.last_active_source} online={u.online} /></td>
                     <td className="right"><Icon name="chevRight" size={15} /></td>
                   </tr>
                 ))}

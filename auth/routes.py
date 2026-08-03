@@ -1280,10 +1280,13 @@ def list_sessions(ctx=Depends(deps.require_user)):
             "label": _ua_label(s.get("ua")),
             "ip": s.get("ip") or "—",
             "created_at": s.get("created_at"),
+            # When this device was last USED, not just when it signed in — the thing that tells you
+            # whether an unfamiliar row is a forgotten laptop or someone on your account right now.
+            "last_seen_at": store.epoch_to_iso(store.to_epoch(s.get("last_seen_at"))),
             "expires_at": s.get("expires_at"),
             "current": s.get("id") == cur,
         })
-    out.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    out.sort(key=lambda x: (x.get("last_seen_at") or x.get("created_at") or ""), reverse=True)
     out.sort(key=lambda x: 0 if x["current"] else 1)   # current device first
     return JSONResponse({"sessions": out})
 
@@ -1727,17 +1730,31 @@ def _team_payload(ctx):
     # MANAGEMENT payload below (plan, seat budget, invitations, invite code) is gated on team.manage.
     _eff = _authz.effective_for_ctx(ctx)
     can_manage = "team.manage" in _eff
+    roster = store.list_members_with_users(wid)
+    # The "Last active" column used to render the JOIN DATE because no last-active field existed in
+    # this payload. It exists now — the merged presence/request/sign-in answer, the same one the admin
+    # back-office reads, so the two can never disagree about a person.
+    #
+    # respect_invisible=True because this is a PEER surface: the status dot in the very same row runs
+    # through _effective_presence, which collapses 'invisible' to offline. Without this the column
+    # would read "Online now" beside a dot saying offline — a visible contradiction, and a broken
+    # promise ("appear offline to EVERYONE").
+    activity = store.last_active_map([mu["user"] for mu in roster], respect_invisible=True)
     members = []
-    for mu in store.list_members_with_users(wid):
+    for mu in roster:
         m, u = mu["member"], mu["user"]
         m_owner = bool(ws_row and u["id"] == ws_row.get("owner_id"))
         pcount = _total_perms if m_owner else len(_authz.member_permission_set(u["id"], wid))
+        act = activity.get(u["id"]) or {}
         members.append({
             "user_id": u["id"], "name": u.get("name"), "email": u.get("email"),
             "avatar": u.get("avatar"), "title": u.get("title") or "", "bio": u.get("bio") or "",
             "tag": m.get("tag"), "joined_at": m.get("joined_at"),
             "seat_type": (m.get("seat_type") or "chat"),   # 'chat' (Max) | 'power'
             "is_owner": m_owner, "is_me": u["id"] == ctx["user_id"],
+            "last_active_at": act.get("at_iso"),
+            "last_active_source": act.get("source"),
+            "online": bool(act.get("online")),
             "perm_count": pcount, "total_perms": _total_perms,
         })
     can_manage_billing = "billing.manage" in _eff

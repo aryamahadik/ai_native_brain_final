@@ -5,7 +5,7 @@ import { fmtInt, fmtDate, fmtLimit, fmtMoney, timeAgo, initials, titleCase } fro
 import { Drawer, Modal } from '../ui/Modal.jsx'
 import { Select } from '../ui/Select.jsx'
 import { ConfirmModal } from '../ui/Confirm.jsx'
-import { StatusBadge, PlanBadge, Badge, Spinner, Copyable, Loading, Empty } from '../ui/bits.jsx'
+import { StatusBadge, PlanBadge, Badge, Spinner, Copyable, Loading, Empty, LastActive, ACTIVITY_SOURCE } from '../ui/bits.jsx'
 
 const TABS = [
   { key: 'profile', label: 'Profile' },
@@ -148,7 +148,18 @@ function ProfileTab({ d, can, setModal }) {
         ...(u.account_kind === 'verification_required' ? [['Billing', 'Blocked until the work mailbox is verified']] : u.company && u.account_kind !== 'company_owner' ? [['Billing', 'Managed by the company owner']] : []),
         ...(u.status_reason ? [['Status reason', u.status_reason]] : []),
         ['Joined', fmtDate(u.created_at, true)],
-        ['Last active', u.last_login_at ? `${fmtDate(u.last_login_at, true)} · ${timeAgo(u.last_login_at)}` : 'Never'],
+        // Two DIFFERENT facts that were previously shown as one. "Last active" is the merged answer
+        // (heartbeat / signed-in request / sign-in, whichever is latest); "Last sign-in" is the raw
+        // login moment, which on a 30-day session can be a month behind real use.
+        ['Last active', (
+          <span className="row gap8 wrap">
+            <LastActive at={u.last_active_at} source={u.last_active_source} online={u.online} />
+            {u.last_active_at && !u.online && u.last_active_source && (
+              <span className="muted" style={{ fontSize: 11.5 }}>from {ACTIVITY_SOURCE[u.last_active_source] || 'recorded activity'}</span>
+            )}
+          </span>
+        )],
+        ['Last sign-in', u.last_login_at ? `${fmtDate(u.last_login_at, true)} · ${timeAgo(u.last_login_at)}` : 'Never'],
         ['Tags', u.tags?.length ? <span className="chiprow">{u.tags.map((t) => <span key={t} className="chip">{t}</span>)}</span> : '—'],
       ]} />
 
@@ -335,8 +346,12 @@ function SecurityTab({ d, can, setModal, toast, reload }) {
           d.sessions.map((s) => (
             <div key={s.id} className="row between" >
               <div className="row gap8"><Icon name="key" size={15}  />
-                <div><div  className="truncate">{(s.ua || 'Unknown device').slice(0, 54)}</div>
-                  <div className="muted mono" >{s.ip || 'no ip'} · {timeAgo(s.created_at)}</div></div></div>
+                <div><div  className="truncate">{(s.ua || 'Unknown device').slice(0, 54)}
+                  {s.is_impersonation && <Badge tone="warn">impersonation</Badge>}</div>
+                  {/* signed in WHEN vs last used WHEN — the second is what says which device they
+                      are actually on, and it is the per-device half of the merged "Last active". */}
+                  <div className="muted mono" >{s.ip || 'no ip'} · signed in {timeAgo(s.created_at)}
+                    {s.last_seen_at ? ` · last used ${timeAgo(s.last_seen_at)}` : ''}</div></div></div>
             </div>
           ))}
       </div>

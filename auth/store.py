@@ -4,6 +4,7 @@ All writes are parameterized (escape-safe). Timestamps: `created_at` etc. are IS
 humans; expiry fields are epoch seconds (numbers) for trivial comparison. Session/token rows are
 keyed by the SHA-256 of the secret, never the secret itself.
 """
+import os
 import time
 import uuid
 import re
@@ -29,6 +30,11 @@ def _now():
 # SEC-P4 (F088/F090): the sliding-idle-window refresh writes at most one UPDATE per this many seconds
 # per session (a valid read stays valid without a DB write on EVERY authenticated request).
 _SLIDE_MIN_DELTA_SECONDS = 60
+
+# The activity stamp (`sessions.last_seen_at`) rides the SAME write budget: at most one UPDATE per
+# session per this many seconds. It carries its own throttle rather than piggybacking on the expiry
+# condition above — see get_session_by_token() for why that distinction is load-bearing.
+_SEEN_MIN_DELTA_SECONDS = 60
 
 
 def _legacy_abs_cap(row):
@@ -518,6 +524,225 @@ def get_presence_many(ids):
         return {}
 
 
+# ── last active — ONE authoritative answer, merged from every real activity signal ────────────
+#
+# `users.last_login_at` is NOT "last active". It is written once, at sign-in, and a session lives for
+# up to 30 days — so somebody who opens the product every morning can carry a month-old value, and
+# somebody signed in on a still-valid cookie from before this column existed reads as "Never". That
+# is precisely how the admin People table came to show stale dates for accounts that were in use the
+# same day: the column was labelled "Last active" and fed `last_login_at`.
+#
+# THREE signals actually record USE, and the truth is the LATEST of them:
+#
+#   presence  `user_presence.last_active`  the browser heartbeat, every 35s while an app tab is open
+#                                          (frontend/lib/presence.js). Finest grained, and the only
+#                                          one that can establish LIVENESS — but it exists only while
+#                                          the main app shell is mounted.
+#   request   `sessions.last_seen_at`      stamped server-side on any authenticated request, at most
+#                                          once a minute per session (get_session_by_token). Covers
+#                                          everything the heartbeat cannot see: the admin portal, an
+#                                          API client, a tab that never reached the app shell, a
+#                                          browser that blocked the beacon. Impersonation sessions are
+#                                          excluded at the write site.
+#   login     `users.last_login_at`        the sign-in itself. The floor, and all we had before.
+#
+# Every read here is best-effort: a missing table or a transient drops that ONE signal rather than the
+# answer. A merged value built from two of three still beats the login date, and a listing must never
+# fail because presence was briefly unavailable.
+ONLINE_WINDOW_SECONDS = float(os.environ.get("AUTH_ONLINE_WINDOW", "90"))
+# Above this many accounts a scoped `IN [...]` lookup stops being the cheaper shape, so fall back to
+# one capped table scan filtered in Python. Both paths feed the identical merge.
+_ACTIVITY_SCOPED_MAX = int(os.environ.get("AUTH_ACTIVITY_SCOPED_MAX", "300"))
+_ACTIVITY_SCAN_CAP = int(os.environ.get("AUTH_ACTIVITY_SCAN_CAP", "50000"))
+_ACTIVITY_READ_WARNED = set()   # one log line per table, not one per request
+
+
+# 9999-12-31T23:59:59Z — the ceiling datetime can represent. Anything at or past it (including inf,
+# which float("1e400") happily produces from a corrupt row) is not a timestamp.
+_MAX_EPOCH = 253_402_300_799.0
+
+
+def _usable_epoch(epoch):
+    """A timestamp we can both compare AND render. `epoch == epoch` is the NaN test — NaN compares
+    False against everything, so without this a corrupt row would sort unpredictably and then render
+    as blank, which reads as 'never active' rather than as bad data."""
+    if epoch is None or epoch != epoch:
+        return None
+    return epoch if 0 < epoch < _MAX_EPOCH else None
+
+
+def to_epoch(value):
+    """Epoch seconds from an epoch number, a numeric string, or an ISO timestamp. None if unusable.
+
+    Needed because the three signals genuinely disagree on representation: presence/session stamps are
+    epoch floats (cheap comparison) while `last_login_at` is an ISO string (human readable) — the
+    convention this module's own docstring sets out. A naive ISO value is UTC, which is what now_iso()
+    writes."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _usable_epoch(float(value))
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return _usable_epoch(float(text))
+    except ValueError:
+        pass
+    iso = text.replace(" ", "T")
+    if iso.endswith("Z"):
+        iso = iso[:-1] + "+00:00"
+    for candidate in (iso, iso[:19]):
+        try:
+            parsed = datetime.fromisoformat(candidate)
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        try:
+            return _usable_epoch(parsed.timestamp())
+        except (OSError, OverflowError, ValueError):
+            return None
+    return None
+
+
+def epoch_to_iso(epoch):
+    """Epoch → the same ISO shape now_iso() writes, so a merged timestamp is indistinguishable from a
+    stored one to every existing formatter."""
+    if not epoch:
+        return None
+    try:
+        return datetime.fromtimestamp(float(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _in_clause(ids):
+    """(placeholder-list, params) for an `IN [...]` lookup — the shape get_presence_many already uses."""
+    holders = ", ".join(f":p{i}" for i in range(len(ids)))
+    return holders, {f"p{i}": v for i, v in enumerate(ids)}
+
+
+def _activity_rows(table, columns, wanted):
+    """Rows of `table` for `wanted` user ids. Scoped `IN [...]` while the set is small (exact, index
+    backed), one capped scan above that. Never raises.
+
+    `table`/`columns` are module-internal literals from the two call sites below — never caller input —
+    and the ids always travel as bound params, so nothing user-supplied is ever interpolated."""
+    select = ", ".join(columns)
+    try:
+        if len(wanted) <= _ACTIVITY_SCOPED_MAX:
+            ids = sorted(wanted)
+            holders, params = _in_clause(ids)
+            return db.aq(f"SELECT {select} FROM {table} WHERE user_id IN [{holders}]", params) or []
+        rows = db.aq(f"SELECT {select} FROM {table} LIMIT :cap", {"cap": _ACTIVITY_SCAN_CAP}) or []
+        if len(rows) >= _ACTIVITY_SCAN_CAP:
+            # Say it rather than silently understating someone's last-active. A truncated read can only
+            # ever make a person look LESS recently active, never more, but a quiet wrong answer here is
+            # exactly the failure this whole change exists to remove.
+            print(f"[auth.store] last_active: {table} read hit the {_ACTIVITY_SCAN_CAP}-row cap — "
+                  f"some accounts may show an older activity time than the truth "
+                  f"(raise AUTH_ACTIVITY_SCAN_CAP)")
+        return rows
+    except Exception as exc:
+        # Degrading to the other signals is the right behaviour (a listing must not fail because one
+        # read did), but degrading SILENTLY is the failure mode this whole change exists to remove —
+        # it would look exactly like "that person has not been active". Say it once per table.
+        if table not in _ACTIVITY_READ_WARNED:
+            _ACTIVITY_READ_WARNED.add(table)
+            print(f"[auth.store] last_active: {table} read failed ({type(exc).__name__}: {exc}) — "
+                  f"that activity signal is being skipped, so a 'last active' value may be older "
+                  f"than the truth")
+        return []
+
+
+def last_active_map(users=None, *, now=None, respect_invisible=False):
+    """{user_id: {at, at_iso, source, online, seconds_ago}} — the LATEST activity per account.
+
+    `users` accepts the user ROWS a caller already read (so nothing pays for a second users query), a
+    list of ids, or None to resolve every account. `source` names which signal won, so a surface can
+    tell an operator where a number came from instead of asking them to trust it.
+
+    `respect_invisible` is for PEER surfaces (the workspace Team list). The product's own status
+    picker promises 'Invisible — appear offline to everyone', and `_effective_presence` already
+    delivers that for the status DOT. Showing the same person's heartbeat as "Online now" in the
+    column beside that dot would both contradict it and break the promise, so on those surfaces the
+    presence signal is dropped for anyone who chose invisible and their last-active falls back to the
+    coarse signals. The BACK-OFFICE deliberately passes False: an operator looking at accounts they
+    issued needs the fact, and a status choice inside the product is not a claim on the platform's own
+    audit surface.
+    """
+    now = float(now if now is not None else _now())
+
+    rows = []
+    if users is None:
+        rows = db.aq("SELECT id, last_login_at FROM users LIMIT :cap", {"cap": _ACTIVITY_SCAN_CAP}) or []
+    else:
+        for entry in users:
+            if isinstance(entry, dict):
+                rows.append(entry)
+            elif entry:
+                rows.append({"id": str(entry)})
+    wanted = {r.get("id") for r in rows if r.get("id")}
+    if not wanted:
+        return {}
+
+    best = {}
+
+    def offer(uid, at, source):
+        # `>=` so an exact tie resolves to the LAST signal offered. The offers below run
+        # login -> request -> presence, i.e. coarsest first, so a tie lands on the most precise source.
+        if not uid or at is None or uid not in wanted:
+            return
+        current = best.get(uid)
+        if current is None or at >= current[0]:
+            best[uid] = (at, source)
+
+    for r in rows:
+        offer(r.get("id"), to_epoch(r.get("last_login_at")), "login")
+
+    for s in _activity_rows("sessions", ("user_id", "last_seen_at"), wanted):
+        offer(s.get("user_id"), to_epoch(s.get("last_seen_at")), "request")
+
+    beats = {}
+    for p in _activity_rows("user_presence", ("user_id", "last_active", "status"), wanted):
+        uid, at = p.get("user_id"), to_epoch(p.get("last_active"))
+        if respect_invisible and (p.get("status") or "") == "invisible":
+            continue
+        if uid and at:
+            beats[uid] = at
+        offer(uid, at, "presence")
+
+    out = {}
+    for uid in wanted:
+        hit = best.get(uid)
+        at = hit[0] if hit else None
+        # ONLINE is a claim about right now, so only the heartbeat can establish it. The request stamp
+        # is throttled to one write a minute — reading it as liveness would call a 59-second-old row
+        # idle, and reading it as "online" would keep someone lit up long after they closed the tab.
+        beat = beats.get(uid)
+        out[uid] = {
+            "at": at,
+            "at_iso": epoch_to_iso(at),
+            "source": hit[1] if hit else None,
+            "online": bool(beat and (now - beat) <= ONLINE_WINDOW_SECONDS),
+            "seconds_ago": (max(0.0, now - at) if at else None),
+        }
+    return out
+
+
+def last_active_for(user_id, *, user_row=None):
+    """One account's merged last-active. Same answer as last_active_map, for the single-user surfaces."""
+    if not user_id:
+        return {"at": None, "at_iso": None, "source": None, "online": False, "seconds_ago": None}
+    row = dict(user_row) if isinstance(user_row, dict) else None
+    if row is None:
+        row = get_user_by_id(user_id) or {}
+    row = {"id": user_id, "last_login_at": row.get("last_login_at")}
+    return last_active_map([row]).get(
+        user_id, {"at": None, "at_iso": None, "source": None, "online": False, "seconds_ago": None})
+
+
 # ── sessions ─────────────────────────────────────────────────────────────────
 def create_session(user_id, workspace_id=None, ip=None, ua=None, ttl_seconds=None):
     """Mint a session; return the RAW token (only its hash is stored).
@@ -550,7 +775,10 @@ def get_session_by_token(token):
     the idle window slides forward (capped by the immutable `abs_expires_at`) so an active session
     survives while an idle/stolen cookie dies after the idle window. The refresh is best-effort +
     throttled (≤1 write/min/session). Impersonation sessions (deliberately tightened to a short
-    `expires_at`) are NOT slid — their expiry is authoritative and must never be extended."""
+    `expires_at`) are NOT slid — their expiry is authoritative and must never be extended.
+
+    The same read also stamps `last_seen_at` (the account's real "last active"), in the SAME statement
+    and on the same one-write-per-minute budget. See the comment at the write site."""
     if not token:
         return None
     sid = sec.sha256_hex(token)
@@ -563,6 +791,8 @@ def get_session_by_token(token):
         return None
     if not row.get("is_impersonation"):
         try:
+            now = _now()
+            sets, params = [], {"id": sid}
             abs_exp = row.get("abs_expires_at")
             if not abs_exp:
                 # Legacy session minted before SEC-P4: no absolute cap recorded and its `expires_at` is
@@ -571,16 +801,34 @@ def get_session_by_token(token):
                 # timeout applies retroactively (the throttled slide-forward below would never fire here
                 # because the legacy expires_at is far in the future).
                 abs_exp = _legacy_abs_cap(row)
-                new_exp = sec.sliding_session_expiry(abs_exp)
-                db.ac("UPDATE sessions SET abs_expires_at=:abs, expires_at=:exp WHERE id=:id",
-                      {"abs": abs_exp, "exp": new_exp, "id": sid})
+                new_exp = sec.sliding_session_expiry(abs_exp, now)
+                sets += ["abs_expires_at=:abs", "expires_at=:exp"]
+                params.update({"abs": abs_exp, "exp": new_exp})
                 row["abs_expires_at"] = abs_exp
                 row["expires_at"] = new_exp
             else:
-                new_exp = sec.sliding_session_expiry(abs_exp)
+                new_exp = sec.sliding_session_expiry(abs_exp, now)
                 if new_exp - float(row.get("expires_at") or 0) > _SLIDE_MIN_DELTA_SECONDS:
-                    db.ac("UPDATE sessions SET expires_at=:exp WHERE id=:id", {"exp": new_exp, "id": sid})
+                    sets.append("expires_at=:exp")
+                    params["exp"] = new_exp
                     row["expires_at"] = new_exp
+            # ACTIVITY STAMP — the only server-side record that this account did something, and what
+            # "Last active" reads (see last_active_map). It rides the slide's write budget (still one
+            # UPDATE at most, one per minute) but keeps its OWN throttle instead of living inside the
+            # expiry branch above: near the absolute cap `new_exp` clamps to `abs_expires_at` and stops
+            # advancing, so that condition goes permanently false and a stamp nested inside it would
+            # freeze for the session's final week. Impersonation sessions are excluded along with the
+            # slide, which is exactly right — an admin acting AS a user must not fake their activity.
+            try:
+                seen_prev = float(row.get("last_seen_at") or 0)
+            except (TypeError, ValueError):
+                seen_prev = 0.0
+            if now - seen_prev > _SEEN_MIN_DELTA_SECONDS:
+                sets.append("last_seen_at=:lastseen")   # neutral param name (no reserved-word collision)
+                params["lastseen"] = now
+                row["last_seen_at"] = now
+            if sets:
+                db.ac(f"UPDATE sessions SET {', '.join(sets)} WHERE id=:id", params)
         except Exception:
             pass
     return row

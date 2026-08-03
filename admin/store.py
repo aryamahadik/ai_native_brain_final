@@ -601,9 +601,10 @@ def _resolve_affiliation(u, subs, idx):
     return relationship, eff, plan_source, sponsor, seat_summary, company_label
 
 
-def _shape_row(u, subs, idx):
+def _shape_row(u, subs, idx, activity=None):
     uid = u.get("id")
     sub = subs.get(uid) or {}
+    act = (activity or {}).get(uid) or {}
     plan_key = sub.get("plan")
     ov = _parse_overrides(sub)
     (relationship, eff_plan, plan_source, sponsor, seat,
@@ -640,14 +641,28 @@ def _shape_row(u, subs, idx):
         "workspaces_owned": int(idx["owned"].get(uid, 0)),
         "memberships": int(idx["memberships"].get(uid, 0)),
         "created_at": u.get("created_at"),
+        # `last_login_at` stays exactly what it always was — the SIGN-IN moment — so nothing that
+        # already reads it changes meaning. The three fields below are the additive, correct answer to
+        # "when did this person last use the product" (auth_store.last_active_map).
         "last_login_at": u.get("last_login_at"),
+        "last_active_at": act.get("at_iso"),
+        "last_active_source": act.get("source"),      # presence | request | login
+        "online": bool(act.get("online")),
     }
+
+
+# `last_login_desc` keeps its key (an existing client, a bookmark and the CSV export all send it) but
+# now sorts by the merged last-active — which is what its own UI label, "Last active", always claimed.
+def _last_active_key(r):
+    return r.get("last_active_at") or r.get("last_login_at") or ""
 
 
 _SORTS = {
     "created_desc": (lambda r: r.get("created_at") or "", True),
     "created_asc": (lambda r: r.get("created_at") or "", False),
-    "last_login_desc": (lambda r: r.get("last_login_at") or "", True),
+    "last_login_desc": (_last_active_key, True),
+    "last_active_desc": (_last_active_key, True),
+    "last_active_asc": (_last_active_key, False),
     "name_asc": (lambda r: (r.get("name") or "").lower(), False),
     "email_asc": (lambda r: (r.get("email") or "").lower(), False),
 }
@@ -665,7 +680,9 @@ def all_user_rows(*, with_meta=False):
     subs = _subs_map()
     idx = _affiliation_index()
     idx["_users"] = {u.get("id"): u for u in users if u.get("id")}
-    rows = [_shape_row(u, subs, idx) for u in users]
+    # One merged activity read for the whole listing (two queries total, not two per row).
+    activity = auth_store.last_active_map(users)
+    rows = [_shape_row(u, subs, idx, activity) for u in users]
     if not with_meta:
         return rows
     return rows, {"truncated": len(users) >= LIST_CAP, "cap": LIST_CAP}
@@ -703,6 +720,9 @@ def list_users(*, q=None, status=None, plan=None, role=None, admins_only=False,
     rows.sort(key=keyfn, reverse=rev)
 
     total = len(rows)
+    # Free: every row is already in hand, so the live count costs no extra read. It counts the whole
+    # FILTERED set, not the visible page — "3 online now" on page 1 of 40 would be a lie.
+    online_now = sum(1 for r in rows if r.get("online"))
     page = max(1, int(page or 1))
     page_size = max(1, min(int(page_size or 25), 200))
     start = (page - 1) * page_size
@@ -711,6 +731,7 @@ def list_users(*, q=None, status=None, plan=None, role=None, admins_only=False,
         "rows": page_rows, "total": total, "page": page, "page_size": page_size,
         "total_pages": max(1, (total + page_size - 1) // page_size),
         "has_more": start + page_size < total,
+        "online_now": online_now,
     }
 
 
@@ -735,10 +756,13 @@ def export_users_csv(*, q=None, status=None, plan=None, role=None, admins_only=F
                       relationship=relationship, sort=sort, page=1, page_size=LIST_CAP)
     buf = io.StringIO()
     writer = csv.writer(buf)
+    # New columns are APPENDED, never inserted — a saved import mapping keyed on column position
+    # keeps working. `last_login_at` still means sign-in; `last_active_at` is the merged truth.
     writer.writerow(["id", "name", "email", "status", "relationship", "plan", "effective_plan",
                      "plan_source", "sponsor", "seat_workspace", "seat_type", "email_verified",
                      "is_admin", "admin_role", "workspaces_owned", "memberships", "tags",
-                     "created_at", "last_login_at"])
+                     "created_at", "last_login_at",
+                     "last_active_at", "last_active_source", "online_now"])
     for r in data["rows"]:
         sponsor, seat = r.get("sponsor") or {}, r.get("seat") or {}
         writer.writerow([
@@ -748,6 +772,7 @@ def export_users_csv(*, q=None, status=None, plan=None, role=None, admins_only=F
             r.get("email_verified"), r.get("is_admin"), r.get("admin_role") or "",
             r.get("workspaces_owned"), r.get("memberships"),
             ";".join(r.get("tags") or []), r.get("created_at") or "", r.get("last_login_at") or "",
+            r.get("last_active_at") or "", r.get("last_active_source") or "", bool(r.get("online")),
         ])
     return buf.getvalue()
 
@@ -773,12 +798,18 @@ def user_360(user_id):
                 "created_at": w.get("created_at"), "is_owner": w.get("owner_id") == user_id}
         (owned if item["is_owner"] else joined).append(item)
 
+    activity = auth_store.last_active_for(user_id, user_row=u)
+
     sessions = []
     for s in auth_store.list_user_sessions(user_id):
         # No "current" flag here — this is an admin viewing ANOTHER user, so none of these is the
         # admin's own session. (A misleading always-true flag was removed.)
         sessions.append({"id": s.get("id"), "ip": s.get("ip"), "ua": s.get("ua"),
-                         "created_at": s.get("created_at")})
+                         "created_at": s.get("created_at"),
+                         # per-device activity: which of their sessions is the live one
+                         "last_seen_at": auth_store.epoch_to_iso(auth_store.to_epoch(s.get("last_seen_at"))),
+                         "is_impersonation": bool(s.get("is_impersonation"))})
+    sessions.sort(key=lambda s: (s.get("last_seen_at") or s.get("created_at") or ""), reverse=True)
     usage = {
         "signals_today": bstore.usage_sum(billing_owner_id, "signals"),
         "signals_month": bstore.usage_sum(billing_owner_id, "signals", month=bstore.month_prefix()),
@@ -801,6 +832,9 @@ def user_360(user_id):
             "suspended_until": u.get("suspended_until"),
             "tags": _load_tags(u),
             "created_at": u.get("created_at"), "last_login_at": u.get("last_login_at"),
+            "last_active_at": activity.get("at_iso"),
+            "last_active_source": activity.get("source"),
+            "online": bool(activity.get("online")),
             "account_kind": company_state.get("kind") or "individual",
             "company": _company_admin_view(company),
             "billing_owner_id": billing_owner_id,
@@ -999,14 +1033,20 @@ def company_360(company_id):
     fee = float((plan or {}).get("platform_fee") or 0) if plan else 0.0
     mrr = admin_metrics._discounted_fee(fee, discount)
 
+    member_activity = auth_store.last_active_map(
+        [users_by_id.get(m.get("id")) or {"id": m.get("id")} for m in (view.get("members") or [])])
     members = []
     for m in (view.get("members") or []):
         u = users_by_id.get(m.get("id")) or {}
         msub = subs.get(m.get("id")) or {}
+        act = member_activity.get(m.get("id")) or {}
         members.append({
             **m,
             "status": effective_status(u) if u else None,
             "last_login_at": u.get("last_login_at"),
+            "last_active_at": act.get("at_iso"),
+            "last_active_source": act.get("source"),
+            "online": bool(act.get("online")),
             "avatar": u.get("avatar"),
             "plan": msub.get("plan"),
         })
@@ -1388,11 +1428,22 @@ def integration_report():
 # ── admins ───────────────────────────────────────────────────────────────────
 def list_admins():
     rows = db.aq("SELECT FROM users WHERE is_admin = true LIMIT 500") or []
-    return [{"id": r.get("id"), "email": r.get("email"),
-             "name": r.get("name") or (r.get("email") or "").split("@")[0],
-             "admin_role": r.get("admin_role") or "support", "avatar": r.get("avatar"),
-             "last_login_at": r.get("last_login_at"), "status": effective_status(r)}
-            for r in rows]
+    # Staff mostly live in THIS back-office, which never mounts the product's presence heartbeat — so
+    # for an admin the session request-stamp is usually the only signal that isn't their sign-in date.
+    activity = auth_store.last_active_map(rows)
+    out = []
+    for r in rows:
+        act = activity.get(r.get("id")) or {}
+        out.append({"id": r.get("id"), "email": r.get("email"),
+                    "name": r.get("name") or (r.get("email") or "").split("@")[0],
+                    "admin_role": r.get("admin_role") or "support", "avatar": r.get("avatar"),
+                    "last_login_at": r.get("last_login_at"),
+                    "last_active_at": act.get("at_iso"),
+                    "last_active_source": act.get("source"),
+                    "online": bool(act.get("online")),
+                    "status": effective_status(r)})
+    out.sort(key=lambda a: (a.get("last_active_at") or a.get("last_login_at") or ""), reverse=True)
+    return out
 
 
 # ── announcements ────────────────────────────────────────────────────────────
@@ -1468,23 +1519,27 @@ def _days_since(iso):
         return None
 
 
-def _last_active_map():
-    """user_id → days since the last presence heartbeat.
+def _last_active_map(rows=None):
+    """user_id → days since they last USED the product (not since they last signed in).
 
     `users.last_login_at` is NOT last-active: it is written only at login and sessions are long
     lived, so a daily user can carry a month-old value. Targeting "dormant" on it would email active
-    customers. `user_presence.last_active` is the real signal; when a user has no presence row we
-    fall back to last_login_at and label the whole filter a proxy in the UI.
+    customers. The merged signal (`auth_store.last_active_map`: presence heartbeat ∪ authenticated
+    request ∪ sign-in) is the real answer, and the shaped rows already carry it as `last_active_at` —
+    so pass them in and this costs nothing. Reading it here rather than re-deriving keeps the
+    dormancy filter and the People table's "Last active" column showing the SAME fact; they used to
+    disagree, which is how "inactive for 30 days" could include someone who was in the app that hour.
     """
+    if rows is None:
+        rows = [{"id": uid, "last_active_at": a.get("at_iso")}
+                for uid, a in auth_store.last_active_map().items()]
+    now = time.time()
     out = {}
-    for r in db.aq("SELECT user_id, last_active FROM user_presence") or []:
-        uid, la = r.get("user_id"), r.get("last_active")
-        if not uid or not la:
-            continue
-        try:
-            out[uid] = max(0.0, (time.time() - float(la)) / 86400.0)
-        except Exception:
-            continue
+    for r in rows:
+        uid = r.get("id")
+        at = auth_store.to_epoch(r.get("last_active_at") or r.get("last_login_at"))
+        if uid and at:
+            out[uid] = max(0.0, (now - at) / 86400.0)
     return out
 
 
@@ -1591,7 +1646,7 @@ def resolve_audience(filters=None, *, cap=None):
     """
     f = dict(filters or {})
     rows, meta = all_user_rows(with_meta=True)
-    presence = _last_active_map()
+    presence = _last_active_map(rows)
     bypass = _bypass_emails()
     stats = {"total_accounts": len(rows), "excluded": {}}
     if meta["truncated"]:
@@ -1870,7 +1925,7 @@ def list_recipients(*, filters=None, q=None, page=1, page_size=50):
     """
     f = dict(filters or {})
     rows = all_user_rows()
-    presence = _last_active_map()
+    presence = _last_active_map(rows)
     bypass = _bypass_emails()
 
     term = (q or "").strip().lower()

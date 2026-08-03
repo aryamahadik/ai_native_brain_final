@@ -3928,6 +3928,93 @@ lexical leg under `.venv` makes it degrade silently and look like a code fault (
 run under system python3, so production is fine. `verify_kg_sweep` now prints a NOTE when its
 interpreter lacks bm25s. Compare `sys.prefix`, never realpath (§0bu).
 
+## 0bz. "LAST ACTIVE" — the column was fed the SIGN-IN date, everywhere it appeared (2026-08-03)
+
+User: *"in admin portal in peoples and other places i cant see the real time last active — i have given
+our platform accounts to others and i cant see their last active; it should pick the LATEST."* Verify:
+**`python3 -m tools.verify_last_active`** — 9 gate groups, 159 checks, no LLM/DB/browser.
+
+**THE BUG IS ONE SUBSTITUTION, REPEATED ON FOUR SURFACES.** Every "Last active" column rendered
+`users.last_login_at`, which `touch_login()` writes **once, at sign-in**, on sessions that live 30
+days (idle 7). So a person who opens the product every morning carried a month-old value, and a
+person still riding a valid cookie read **"Never"**. `admin/store.py` already DOCUMENTED this in
+`_last_active_map`'s docstring — *"`users.last_login_at` is NOT last-active … a daily user can carry
+a month-old value"* — and used the real signal for the broadcast-email dormancy filter, while the
+table beside it kept showing the login date. **The dormancy filter and the column disagreed about the
+same person**, which is how "inactive for 30 days" could include someone who was in the app that hour.
+The workspace **Team page was worse**: it had no such field at all and rendered the **JOIN DATE**
+under a "Last active" header, with a code comment admitting it.
+
+**THE FIX — `auth.store.last_active_map()`, one resolver, three signals, take the LATEST:**
+| signal | source | covers | granularity |
+|---|---|---|---|
+| `presence` | `user_presence.last_active` | browser heartbeat, every 35s while an app tab is open | finest; the ONLY one that can establish liveness |
+| `request` | **`sessions.last_seen_at` (NEW)** | any authenticated request — admin portal, API client, a tab that never reached the app shell | ≤1 write/min/session |
+| `login` | `users.last_login_at` | the sign-in itself | the floor, and all we had before |
+
+Returns `{at, at_iso, source, online, seconds_ago}`. **`source` ships to the UI** so an operator is
+told where a number came from instead of being asked to trust it — "their sign-in, nothing recorded
+since" reads very differently from a heartbeat 20 seconds ago.
+
+**THE NEW WRITE COSTS NOTHING.** `sessions.last_seen_at` is stamped inside `get_session_by_token`'s
+EXISTING throttled slide — same one UPDATE, one extra `SET`, still ≤1 write/min/session, and
+`sessions` is schemaless (`is_impersonation`/`impersonated_by` are already written undeclared), so no
+migration. Two details are load-bearing:
+- ⚠️ **The stamp carries its OWN throttle instead of living inside the expiry-slide branch.** Near the
+  absolute cap `sliding_session_expiry` CLAMPS to `abs_expires_at` and stops advancing, so that
+  condition goes permanently false — a stamp nested inside it would **freeze for the session's final
+  week**. This is the §0ba/§0bb/§0bc nested-budget defect class in miniature, caught before shipping.
+- **Impersonation sessions are excluded** (they already skip the slide): an admin acting AS a user
+  must never fake that user's activity. For the same reason `create_session` deliberately does NOT
+  pre-stamp — an impersonation session is minted through it and only marked afterwards.
+
+**`online` COMES ONLY FROM THE HEARTBEAT.** The request stamp is throttled to one write a minute:
+reading it as liveness would call a 59-second-old row idle, and reading it as "online" would keep
+somebody lit up long after they closed the tab.
+
+**⚠️ THE PEER-vs-OPERATOR SPLIT (`respect_invisible`).** The status picker promises *"Invisible —
+appear offline to EVERYONE"*, and `_effective_presence` delivers that for the status DOT. On the Team
+page the dot and the new column sit in the SAME ROW, so without this the column would say "Online now"
+beside a dot saying offline — a visible contradiction and a broken promise. `_team_payload` therefore
+passes `respect_invisible=True` (the presence signal is dropped for anyone who chose invisible; they
+fall back to the coarse signals). The **back-office passes False on purpose**: an operator looking at
+accounts they issued needs the fact, and a status choice inside the product is not a claim on the
+platform's own audit surface. A gate asserts both directions.
+
+**SURFACES (all now read the merged value):** admin **People** (+ a live `online_now` chip, computed
+free from rows already in hand, over the FILTERED set not the visible page) · **Admins & roles**
+(staff live in the back-office, which never mounts the heartbeat — the request stamp is the only
+non-login signal they have) · **User drawer** (`Last active` and `Last sign-in` are now two separately
+labelled facts; per-device "last used" on each session) · **Companies** members · **CSV export**
+(appended, never inserted, so a position-keyed import stays valid) · the workspace **Team** page ·
+a person's own **Settings → active sessions**. `last_login_at` keeps its original meaning everywhere.
+**REAL-TIME** = a quiet 30s/45s poll that pauses on a hidden tab, catches up instantly on
+`visibilitychange`, shows no spinner, fires no toast on a transient, and pauses while a bulk action or
+a dialog with unsaved input is open.
+
+**TWO TRAPS HIT WHILE BUILDING THIS, both already in this file and both re-earned:**
+1. **`var(--ok, …)` in the main app** — `--ok` is the ADMIN portal's token name; the app uses
+   `--success`. The fallback would have silently ignored dark mode ([[reference_nonexistent_css_token_fallback]]).
+2. **A gate assertion satisfied by a COMMENT I had just written.** `"respect_invisible=True" in
+   routes` passed after the argument was deleted, because the explanatory comment above the call
+   contained the same words — the mutation test went green. Now walked via **AST** for the keyword on
+   the actual call. **Assert on code, not on substrings** (§0aw, second instance).
+⚠️ Also: **zsh does not word-split an unquoted `$VAR`** — a `for f in $FILES` loop silently no-op'd
+mid-verification and looked like a passing test. Use an array.
+
+**VERIFIED:** 159 checks, and **mutation-tested 7/7** (stamp nested in the slide · `online` from the
+request stamp · naive ISO read as local · row falling back to `last_login_at` · a degraded read going
+silent again · impersonation stamping · the peer-surface invisibility flag). Reverting just the
+frontend turns 21 G8 checks red, so the surface checks are not vacuous. `tsc` clean, both production
+builds clean, adjacent gates unchanged (`verify_investigation` G11 / `verify_lc_agent` G1 /
+`verify_live_identity` G5 fail **identically on pristine HEAD** — ArcadeDB is down locally, confirmed
+in a `git worktree` of HEAD). Knobs: `AUTH_ONLINE_WINDOW` (90s), `AUTH_ACTIVITY_SCOPED_MAX` (300),
+`AUTH_ACTIVITY_SCAN_CAP` (50000).
+**NOT verified (honest):** no live ArcadeDB was reachable in this session, so the two new SQL shapes
+are argued from proven siblings (`get_presence_many`'s `IN [...]`, the existing multi-`SET` on
+`sessions`) rather than executed. Both reads are wrapped fail-safe: if either ever errors, that signal
+degrades to today's behaviour and now **logs once per table** rather than disappearing silently.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

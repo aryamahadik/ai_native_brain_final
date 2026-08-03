@@ -14,11 +14,38 @@ import MemberPermissions from '@/components/iam/MemberPermissions';
 import '@/components/iam/permissions.css';
 import './team.css';
 
+// Backend timestamps are UTC but carry no zone marker (auth.store.now_iso writes
+// "2026-08-03T12:00:00"), and bare `new Date('2026-08-03T12:00:00')` is parsed as LOCAL time — which
+// silently shifts every stamp by the viewer's offset. Harmless-ish on a join DATE; not harmless on a
+// relative "last active", where it reads as hours in the future.
+const parseTs = (iso) => {
+  if (iso == null || iso === '') return null;
+  if (typeof iso === 'number') return new Date(iso * 1000);
+  let s = String(iso).trim().replace(' ', 'T');
+  if (s.includes('T') && !/[zZ]$/.test(s) && !/[+-]\d\d:?\d\d$/.test(s)) s += 'Z';
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+};
+
 const fmtDate = (iso) => {
-  if (!iso) return '';
-  const d = new Date(iso.includes('T') ? iso : iso.replace(' ', 'T'));
-  if (isNaN(d)) return '';
+  const d = parseTs(iso);
+  if (!d) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const relTime = (iso) => {
+  const d = parseTs(iso);
+  if (!d) return '';
+  const s = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (s < 45) return 'just now';                    // also covers small clock skew (negative s)
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const days = Math.floor(h / 24);
+  if (days < 30) return `${days}d ago`;
+  const mo = Math.floor(days / 30);
+  return mo < 12 ? `${mo}mo ago` : `${Math.floor(mo / 12)}y ago`;
 };
 
 // `can` FAILS CLOSED (mirrors app/page.js: "ONE gate threaded into every section; never fail open").
@@ -54,13 +81,30 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
   const [openBusy, setOpenBusy] = useState(false);
   const emailRef = useRef(null);
 
-  const load = useCallback(async () => {
-    setError('');
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setError('');
     try { setData(await teamApi.get()); }
-    catch (e) { setError(e.message || 'Could not load the team.'); }
-    finally { setLoading(false); }
+    // A background refresh must not paint an error banner over a roster that is on screen and fine —
+    // the visible rows simply age until the next tick lands.
+    catch (e) { if (!quiet) setError(e.message || 'Could not load the team.'); }
+    finally { if (!quiet) setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  // Keep "Last active" true while the page is open, and catch up the moment the tab is looked at
+  // again. Paused while a per-row action is in flight so a refresh can't land mid-mutation.
+  useEffect(() => {
+    // …and while a dialog holds unsaved input, so a refresh can never rewrite what is under the cursor.
+    if (busyUser || seatBusy || permMember || showInvite) return undefined;
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      load(true);
+    };
+    const id = setInterval(tick, 45000);
+    const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
+  }, [load, busyUser, seatBusy, permMember, showInvite]);
   // Mirror the saved invite-link defaults into the editable form whenever they change (load / save).
   useEffect(() => {
     if (!data) return;
@@ -425,10 +469,29 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
                     <StatusDot userId={m.user_id} size={9} inline />
                     <span className="tm-status__label">{m.is_owner ? 'Owner' : (m.tag === 'created' ? 'Creator' : 'Active')}</span>
                   </div>
-                  {/* LAST ACTIVE — no per-member last-active field in the data; fall back to join date */}
+                  {/* LAST ACTIVE — the real thing now (`last_active_at` = the latest of the app
+                      heartbeat, an authenticated request, and their sign-in). Only when a member has
+                      no recorded activity at all does this fall back to naming the join date, and
+                      then it says so rather than labelling a join "last active". */}
                   <div className="tm-last tm-col--last">
-                    <span>{m.tag === 'created' ? 'Creator' : 'Joined'}</span>
-                    <span className="tm-last__sub">{fmtDate(m.joined_at) || '—'}</span>
+                    {m.online ? (
+                      <>
+                        <span className="tm-last__live"><i aria-hidden="true" />Online now</span>
+                        <span className="tm-last__sub">in the app</span>
+                      </>
+                    ) : m.last_active_at ? (
+                      <>
+                        <span>{relTime(m.last_active_at)}</span>
+                        <span className="tm-last__sub">{fmtDate(m.last_active_at) || '—'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>No activity yet</span>
+                        <span className="tm-last__sub">
+                          {m.tag === 'created' ? 'Creator' : 'Joined'} {fmtDate(m.joined_at) || '—'}
+                        </span>
+                      </>
+                    )}
                   </div>
                   {/* trailing action / ⋯ */}
                   {!readOnly && (

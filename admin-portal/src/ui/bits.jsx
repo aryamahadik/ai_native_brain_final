@@ -1,7 +1,7 @@
 // Small shared UI atoms: badges, status, spinner, empty/loading, KPI, bar-chart, pager, copyable.
 import React, { useState } from 'react'
 import { Icon } from '../lib/icons.jsx'
-import { fmtInt, initials } from '../lib/format.js'
+import { fmtInt, fmtDate, initials, timeAgo } from '../lib/format.js'
 
 export const Badge = ({ tone = '', children, icon }) => (
   <span className={`badge ${tone ? 'badge--' + tone : ''}`}>
@@ -49,6 +49,37 @@ export function StatCard({ icon, label, value }) {
 export const Spinner = ({ size = 16 }) => (
   <span className="spinner" style={{ width: size, height: size }} aria-label="Loading" role="status" />
 )
+
+// Where a "last active" timestamp came from. Shown in the tooltip so an operator can judge the
+// number instead of being asked to trust it — "login" in particular means we have no evidence of use
+// SINCE that sign-in, which reads very differently from a heartbeat 20 seconds ago.
+export const ACTIVITY_SOURCE = {
+  presence: 'live heartbeat from the app',
+  request: 'a signed-in request to the platform',
+  login: 'their sign-in — nothing recorded since',
+}
+
+// THE "Last active" CELL — one renderer for every surface that shows it, so People, Admins & roles
+// and the user drawer can never drift apart again. `at` is the MERGED timestamp the backend resolves
+// (presence heartbeat ∪ authenticated request ∪ sign-in), never the raw login date.
+export function LastActive({ at, source, online, withDate = false }) {
+  if (online) {
+    return (
+      <span className="lastact is-online" title={`Active right now · ${ACTIVITY_SOURCE.presence}`}>
+        <span className="lastact__dot" aria-hidden="true" />Online now
+      </span>
+    )
+  }
+  if (!at) {
+    return <span className="lastact is-never" title="No sign-in and no recorded activity">Never</span>
+  }
+  const why = ACTIVITY_SOURCE[source] || 'recorded activity'
+  return (
+    <span className="lastact" title={`${fmtDate(at, true)} · from ${why}`}>
+      {timeAgo(at)}{withDate && <span className="lastact__sub">{fmtDate(at, true)}</span>}
+    </span>
+  )
+}
 
 export const Avatar = ({ name, email, size = 30 }) => (
   <div className="cell-id" >
