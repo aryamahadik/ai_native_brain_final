@@ -20922,15 +20922,22 @@ def data_rows(node_type: str = "", integration: str = "", entity_type: str = "",
         wparts.append("label.toLowerCase() LIKE :q"); params["q"] = f"%{term.lower()}%"
     where = (" WHERE " + " AND ".join(wparts)) if wparts else ""
 
+    # sort="none" => NO ORDER BY. `kg_nodes` carries no index (396 in this DB, zero on this type),
+    # and `q` searches with `label LIKE '%…%'`, which cannot use one anyway — so an ORDER BY has to
+    # materialise and sort EVERY match before taking `page_size`. MEASURED, interleaved, on the
+    # chat's exact call shape (LIKE + LIMIT 15): 13.9s / 11.0s WITH the sort vs 3.2s / 3.7s without.
+    # The Data UI genuinely needs its sort control, so the default is unchanged; only callers that
+    # do not care about order (the chat's keyword lookup) pass "none" and skip the 3x.
     order = {"recent": "created_at DESC", "sources": "source_count DESC",
-             "label": "label ASC"}.get((sort or "label"), "label ASC")
+             "label": "label ASC", "none": ""}.get((sort or "label"), "label ASC")
+    order_sql = f" ORDER BY {order}" if order else ""
 
     total = _kg_count(f"SELECT count(*) as c FROM kg_nodes{where}", params)
     rows = []
     try:
         cols = ("SELECT node_id, node_type, entity_type, label, integration, stream, route, source_domain, source_url, "
                 "source_count, member_count, created_at, first_seen, both().size() as degree FROM kg_nodes")
-        for r in arcade_kg(f"{cols}{where} ORDER BY {order} SKIP {offset} LIMIT {page_size}", params):
+        for r in arcade_kg(f"{cols}{where}{order_sql} SKIP {offset} LIMIT {page_size}", params):
             rows.append({
                 "id": r.get("node_id"),
                 "node_type": r.get("node_type"),

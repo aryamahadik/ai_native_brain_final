@@ -560,7 +560,12 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
         const p = new URLSearchParams({
           page: "1",
           page_size: String(input.limit ?? 15),
-          sort: "label",
+          // sort "none" — NOT "label". A keyword lookup wants ANY 15 matching records; nothing
+          // downstream reads alphabetical order. But `kg_nodes` carries no index and `q` matches
+          // with `label LIKE '%…%'`, which cannot use one either, so ORDER BY forces a sort of
+          // EVERY match before the LIMIT. MEASURED interleaved on this exact call shape:
+          // 13.9s / 11.0s sorted vs 3.2s / 3.7s unsorted. The model issues 6+ of these per turn.
+          sort: "none",
         });
         if (input.query) p.set("q", input.query);
         if (input.integration) p.set("integration", input.integration);
