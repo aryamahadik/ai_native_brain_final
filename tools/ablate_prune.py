@@ -52,6 +52,7 @@ GB = 1024 ** 3
 
 from tools.ablate_demotion import OfflineEngine, PUBLISHED, TOLERANCE, _sign_test, _one  # noqa: E402
 from tools.bench_retrieval import QUERIES, _key, _rrf, score                             # noqa: E402
+from tools.ablate_demotion import POOL_DEPTH                                              # noqa: E402
 
 # measured in E5/E6: bits/arc at 2e9 under bisection at degree 3.33, and the degree slope
 BPA_AT_333, DEG_SLOPE = 26.6, -1.38
@@ -191,6 +192,21 @@ def mask_degcap(A, cap):
     return keep
 
 
+
+def _all_masks(A, eng):
+    """The masks under comparison. Shared by the frozen pool and the results table so the pool can
+    never be built from a different set of arms than it scores."""
+    sem_f = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=False)
+    sem_e = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=True)
+    out = [("+ directed RANDOM (s17)", mask_directed(A, seed=17)),
+           ("+ directed TRUE signal->entity", sem_f),
+           ("+ directed TRUE entity->signal", sem_e)]
+    for c in (64, 48, 32):
+        out.append((f"+ TRUE sig->ent + cap {c}", sem_f & mask_degcap(A, c)))
+        out.append((f"+ TRUE ent->sig + cap {c}", sem_e & mask_degcap(A, c)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="atmos_kg")
@@ -205,6 +221,26 @@ def main():
     n = A.shape[0]
     print(f"graph {n:,} nodes / {A.nnz:,} arcs; after demotion {base_arcs:,} "
           f"({base_arcs/n:.2f} arcs/node)")
+
+    # ── FREEZE THE JUDGED POOL ACROSS EVERY ARM ──────────────────────────────
+    # BUG THIS FIXES (found by the E8b review of this harness): OfflineEngine.pool calls
+    # self.graph_hop, which in PrunedEngine RESPECTS THE ACTIVE MASK. So each cut was scored
+    # against a pool it had itself shrunk — the ideal DCG shrank with it, and a cut that removes
+    # reachable documents could therefore score HIGHER. Every pruned arm was flattered.
+    # TREC pooling requires ONE pool, the union over all arms under comparison. Build it once.
+    _cuts_for_pool = [None] + [m for _, m in _all_masks(A, eng)]
+    frozen = {}
+    for q in QUERIES:
+        ids = list(eng.dense(q, POOL_DEPTH)) + list(eng.bm25(q, POOL_DEPTH))
+        for m in _cuts_for_pool:
+            eng.set_mask(m, "pool")
+            for dem_flag in (False, True):
+                ids.extend(eng.graph_hop(q, POOL_DEPTH, demote=dem_flag))
+        frozen[q] = list(dict.fromkeys(ids))
+    eng.set_mask(None, "full")
+    eng.pool = lambda q: frozen[q]
+    print(f"  frozen judged pool: {sum(len(v) for v in frozen.values()):,} candidates over "
+          f"{len(frozen)} queries (union of every arm — one pool, not a moving one)")
 
     qs = [q for q in QUERIES if any(qrels.get(_key(q, x), 0) >= 1 for x in eng.pool(q))]
     base = score(eng, qrels, list(PUBLISHED), qs)
@@ -230,18 +266,7 @@ def main():
     print(f"\n  graph leg alone, uncut: nDCG@10 {refg_mean:.3f}   "
           f"(fused {ref_mean:.3f}; dense-only 0.811 — the leg is worth ~0.035 fused)")
 
-    cuts = [("full (demoted only)", mask_all(A))]
-    cuts.append(("+ directed RANDOM (s17)", mask_directed(A, seed=17)))
-    sem_f = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=False)
-    sem_e = mask_directed_semantic(A, eng.types, eng.adj_ids, entity_first=True)
-    cuts.append(("+ directed TRUE signal->entity", sem_f))
-    cuts.append(("+ directed TRUE entity->signal", sem_e))
-    for c in (64, 48, 32):
-        cuts.append((f"+ TRUE sig->ent + cap {c}", sem_f & mask_degcap(A, c)))
-        cuts.append((f"+ TRUE ent->sig + cap {c}", sem_e & mask_degcap(A, c)))
-
-
-
+    cuts = [("full (demoted only)", mask_all(A))] + _all_masks(A, eng)
 
     print(f"\n{'cut':<26}{'arcs/nd':>8}{'FUSED':>8}{'delta':>7}{'p':>6}"
           f"{'GRAPH-ONLY':>12}{'delta':>8}{'p':>6}{'GB@2e9':>9}")
