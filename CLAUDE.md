@@ -32,7 +32,7 @@ system python3 with `BRAIN_DB=atmos_kg`); frontend **`components/Investigation.j
 **RJR algorithm (R0→R11):** R0 router (lookup/investigation/chat) · R1 decompose → 3-5
 sub-questions · R2/R3 scope (cosine→top topics) + anchors + R3.5 prelim hypotheses · R4
 Personalized PageRank recall (networkx, edge-trust weighted, hub-penalty) · **R5 Node-Jury** =
-deterministic EmbeddingGemma-cosine SCORE (the reproducible gate) + Ministral-3B ×3 votes
+deterministic EmbeddingGemma-cosine SCORE (the reproducible gate) + Ministral-3B votes (JURY_VOTES, default **1** since 2026-08-02 — the 3 votes measured byte-identical on the wire)
 @temp0 categorical STANCE + verbatim evidence_span (grounding lock: no span → neutral) + code
 reduce (`ml≥floor AND ≥2/3 consensus AND span`) · R6 consensus frontier (in-scope only) · R7
 PCST bound · R8 hypothesize (Mistral-Medium, reasons from the query-time TIMELINE) · R9
@@ -2292,7 +2292,8 @@ are 0.64 apart regardless of tool → same umbrella, no rule needed.
 - 150k topics from 500k = **over-fragmentation, not a naming problem** — fix clustering resolution → hundreds–few thousand real topics.
 - Naming is **one tiny call per topic** (one topic's keywords + 2–3 snippets ≈ 500 tok) → 128k context never the limit; only # of calls.
 - **c-TF-IDF keywords = free labels** for all topics (no LLM).
-- LLM-name **only umbrellas** (dozens–hundreds) + **lazily on-demand** when a leaf is first surfaced, then **cache**. Batch 15–20 topics/call with Mistral-Small, background job.
+- name **only umbrellas** (NOTE 2026-08-02: shipped code uses an
+embedding/c-TF-IDF namer — `brain/stage4_topics.py` is explicitly "pure ML, no LLM, no API") (dozens–hundreds) + **lazily on-demand** when a leaf is first surfaced, then **cache**. Batch 15–20 topics/call with Mistral-Small, background job.
 
 ---
 
@@ -2879,7 +2880,7 @@ live Fireworks API, not read:
 provider-abstracted (`spec["provider"]` → `stream_turn_*`), so the change is a new `fireworks` lane:
 - **`brain/llm_core.py`** (the ONE non-chat client) → provider-aware `is_fireworks()`/`_endpoint()`/
   `_headers()`/`_api_key()` + a per-provider `_build_body`. `PRODUCT_CHAIN` head → `DEEPSEEK_MODEL`
-  (`accounts/fireworks/models/deepseek-v4-flash`); tail = the UNCHANGED OpenRouter :free nemotrons.
+  (`accounts/fireworks/models/deepseek-v4-flash-0731`); tail = the UNCHANGED OpenRouter :free nemotrons.
   **This one file also covers the ENTIRE READ PATH for free** — `brain/read/llm.py` already funnels every
   non-jury model through `llm_core` and IGNORES the slug, so it needed **zero changes**. Mistral jury untouched.
 - **NON-CHAT = MAX** (`_fireworks_effort`, knob `LLMCORE_FIREWORKS_EFFORT`): every product call is RAISED to
@@ -3674,6 +3675,258 @@ coverage. "Consistent" after inspecting 0.03% of the key space is not a weaker r
 it is a **different kind of statement**, and printing it in the same column as a proof is what let a
 5% wrong-row rate sit under a green tool for weeks. Also: **run the gates BEFORE changing anything.**
 Had this been found after Stage 0's edits, it would have looked like our regression.
+
+## 0bx. PROVIDER ABSTRACTION — Fireworks → DeepInfra behind ONE registry (2026-08-02)
+
+User: *"switch the provider … wrap those functions in one function so we can change that to any provider
+so we don't need to change it from all places … thinking should always be max … don't regress anything."*
+Model is now **`deepseek-ai/DeepSeek-V4-Flash-0731` on DeepInfra**. Switch everything with **one env var**:
+`LLM_PROVIDER=deepinfra|fireworks`.
+
+**NEW `brain/provider.py` — the single registry.** Before it, "which provider" was decided in ~10 places:
+a base URL in `brain/config.py` AND `webtool/config.py` AND `server.py`, a key env beside each, the model
+slug in six modules, and a literal `== "fireworks"` in five dispatchers. Each profile now carries
+url/key-env/model/**vision model**/context/max_output/effort-style/effort-enum/cache-key/attribution, and
+exposes `is_primary · api_key · chat_url · headers · cap_output · normalize_effort · apply_reasoning · spec`.
+Dependency-free (stdlib only) so `webtool` can import it at module scope without dragging brain/torch in.
+
+**⚠️ THE LANDMINE THAT FORCED A REGISTRY: slug-sniffing is no longer decidable.** The old router was
+`is_fireworks(m) = m.startswith("accounts/")`, everything-else-with-a-slash → OpenRouter. DeepInfra
+addresses this model as `deepseek-ai/DeepSeek-V4-Flash-0731` — **structurally identical to an OpenRouter
+slug** (`nvidia/nemotron-…:free`). Under the old rule the primary would have been handed OpenRouter's URL,
+OpenRouter's key and OpenRouter's `reasoning:{…}` object — a hard 400 on a string-effort gateway. Provider
+is now DECLARED, never inferred (`_provider_for`).
+
+**THE ANTI-REGRESSION DEVICE: `is_primary()` accepts LEGACY ALIASES** (`fireworks`/`deepinfra`/`primary`).
+Every dispatcher has an `else → NVIDIA` fall-through, so a MISSED site does not raise — it silently 404s
+(§0aw). With the alias net, any `spec["provider"]` string that predates the switch (persisted in a thread,
+built by a caller nobody found) still routes to the primary streamer. Costs nothing; removes the class.
+
+**MEASURED ON DeepInfra (probed, not read).** Wire format is **byte-identical** to the Fireworks path —
+native `tool_calls`, streamed `delta.reasoning_content`, order reasoning→content→tool_calls, `json_mode`,
+`seed`, `top_p`, `user` cache key all accepted. So `stream_turn_fireworks` became `stream_turn_primary`
+(alias kept) with only url/key/shape read from the profile.
+- **⚠️ `max_output_tokens` is 65,536 — HALF of Fireworks' 131,072** for the SAME model. Context is the same
+  1M, so INPUT is unchanged. **DeepInfra returns HTTP 200 for `max_tokens=131072` and clamps SILENTLY**, so
+  the ceiling is enforced in `cap_output()` — a stale literal truncates long generations with no error.
+- **`reasoning_effort` is a reliable ON/OFF switch**: omitted → 0 reasoning chars (5/5), `none` → 0 (5/5),
+  anything else → reasoning present.
+- **⚠️ THE RUNGS ARE NOISE.** n=5/level, one fixed prompt: low 1469 · medium 1256 · high 773 · max 1218
+  reasoning chars — overlapping, NOT monotonic (405–6209). Same as §0av/§0aw found on Fireworks. So the
+  MAX pin buys thinking-ON, **not measurably more thinking**. Do not promise a felt rung difference.
+- **⚠️ DeepInfra validates nothing** — it accepts every effort string incl. `minimal`/`adaptive` (Fireworks
+  hard-400s them). An invalid level fails SILENTLY, which is worse than a 400; `normalize_effort` keeps bad
+  values off the wire.
+
+**THINKING = MAX EVERYWHERE** (`provider.PRODUCT_EFFORT`, knob `LLM_PRODUCT_EFFORT`): product/non-chat,
+chat lanes (`CHAT_AGENTIC_EFFORT`), agentic controller (`READ_AGENTIC_EFFORT`), web tool rounds
+(`READ_WEB_FIREWORKS_AGENT_EFFORT`), chat default level. **DELIBERATELY NOT raised: paths that are
+explicitly OFF** — `light=True` web-synth (a writing pass; thinking off makes it write immediately) and any
+caller passing `off`/`none`. "Thinking at max" must never switch it ON where a caller turned it off.
+
+**VISION IS A SEPARATE MODEL AND FOLLOWS THE SAME REGISTRY.** DeepSeek V4 Flash has no image input on
+either gateway, so `chat_vision.py` runs its own slug: DeepInfra **`Qwen/Qwen3-VL-235B-A22B-Instruct` (RETIRED 2026-08-02 — vision_model is '' on every profile; PaddleOCR is the only image reader)**
+(was Fireworks kimi-k3). Measured on a known chart: every value/colour/title correct, correctly reported
+"no visible tick marks" instead of inventing a scale, 6.7s, **no chain-of-thought leak** into `content`
+(the fault that got qwen3p7-plus rejected in §0bl). The 30B variant misread the title and hallucinated a
+0–100 axis — use the 235B. Knobs `CHAT_VISION_PROVIDER`/`CHAT_VISION_MODEL`.
+
+**NOT SWITCHED, DELIBERATELY — two other Fireworks endpoints, both safe:** `brain/read/rag/corpus.py`
+`_remote_embed` (falls back to the LOCAL encoder on any failure incl. a missing key — and **must not be
+swapped without re-embedding the corpus**, §0au: a different embedding model is a different vector space)
+and `brain/read/rag/rerank.py` (**default OFF**, `RAG_RERANK=0`). Neither is the chat primary.
+
+**VERIFIED:** switch test both directions (one env var moves model·endpoint·key-env·ceiling·read-path·
+agentic controller·webtool·vision·body shape) · live product chain · live direct call (proves the primary
+serves, not a silent fallthrough) · live streaming + native tool call · live vision (all 4 chart values) ·
+**fallback chain survives a forced primary 401 → OpenRouter answered** · OpenRouter fallbacks still get the
+object shape, uncontaminated · OFF still → `none` · AST scope check (py_compile does NOT catch a missing
+name, §0aw) · all 13 modules import · `tsc` clean · production build clean (staged via `NEXT_DIST_DIR`) ·
+gates 64/64, 163/163, 69/69; the 2 failures (verify_investigation G11, verify_lc_agent G1) are ArcadeDB
+being down and fail IDENTICALLY on the pre-change tree. Knobs: `LLM_PROVIDER`, `DEEPINFRA_API_KEY`,
+`LLM_PRODUCT_EFFORT`, `LLM_CACHE_KEY`, `DEEPINFRA_MODEL`, `CHAT_VISION_PROVIDER`.
+
+
+**Follow-up (2026-08-02 — real key + the starvation bug it surfaced).** Live key wired
+(`DEEPINFRA_API_KEY`, gitignored; the docs demo key is purged from the tree). Both models confirmed
+available on the account. Two findings:
+· **PROMPT CACHING IS AUTOMATIC ON DEEPINFRA.** Measured: a control run WITHOUT the `user` field
+  cached identically (1024/1336 prompt tokens, cost 2.6x lower). Our `user` hint is a harmless no-op
+  here — KEPT because it is load-bearing on the Fireworks rollback path (§0ax: 99.99% reuse,
+  first-token 3.51s -> 1.18s). Do not "clean it up".
+· **⚠️ FIXED: reasoning was silently eating small answer budgets.** Reasoning tokens bill against the
+  COMPLETION budget, so a small `max_tokens` is spent THINKING and the answer returns empty. Measured
+  at `reasoning_effort=max` on one classify prompt: `max_tokens=60` -> reasoning 85 chars, content
+  **`{}`** (valid JSON, no answer); `max_tokens=150` -> `{"s":"negative"}`. **`finish_reason` is
+  "stop" in BOTH**, so nothing downstream can detect it. Reasoning length is highly variable (405-6209
+  chars ≈ 100-1550 tokens), and ~18 call sites pass `max_tokens <= 400` (act/people 160,
+  act/api_routes 200, memory/profile 220, read/decompose 256, read/scope 320, memory/session 400 …).
+  This is the §0bc "a 400-token budget for a model that must think" defect and it **PRE-DATES the
+  provider swap** — `LLMCORE_FIREWORKS_EFFORT` has defaulted to 'max' since §0aw. FIX:
+  `llm_core._cap_max_tokens` now adds `REASONING_HEADROOM` (2048, knob `LLMCORE_REASONING_HEADROOM`)
+  when thinking is ON, still clamped by the provider ceiling. HEADROOM, not read/llm.py's flat
+  6000-token FLOOR: a floor discards the caller's intent (160 tokens means "answer briefly"), headroom
+  gives thinking its own room and leaves the answer budget exactly as set. Explicit OFF gets the
+  caller's exact budget, unchanged. Verified: the call that returned `{}` now returns
+  `{"s":"negative"}`; blocking AND streaming paths share it (both build via `_build_body`).
+
+
+**Follow-up 2 (2026-08-02 — the four open items, each measured).** User asked to fix the ceiling, the
+noisy rungs, the RAG-on-Fireworks leftovers, and to make DeepInfra outperform Fireworks.
+
+· **DeepInfra ALREADY OUTPERFORMS FIREWORKS — measured, interleaved (n=5, 900-token generations, same
+  prompt/effort, alternating order so position cannot bias):** throughput **93 vs 42 tok/s (2.2x)**,
+  total **7.6s vs 21.5s (2.8x)**. TTFT is a wash (0.50s vs 0.37s median) BUT the tail is not —
+  Fireworks p90 4.51s vs DeepInfra 0.67s, with Fireworks TTFT spikes to 9.55s (the §0ax replica
+  round-robin). Nothing to tune: DeepInfra default is already the fast path.
+· **`service_tier` REJECTED — measured, do not enable.** DeepInfra exposes priority(1.5x)/flex(0.8x).
+  Interleaved n=6: default TTFT 0.46s @ 103 tok/s · **priority 0.57s @ 80 tok/s** · flex 0.90s @ 81.
+  Priority is SLOWER and 1.5x the price. Third time this codebase has measured a "priority tier" as a
+  non-win (§0ay found the same on Fireworks). Left off.
+· **⚠️ THE RUNGS CANNOT BE FIXED — there is no budget parameter.** §0av fixed OpenRouter's noisy rungs
+  by mapping effort onto `reasoning:{max_tokens}`. Probed all six plausible equivalents here —
+  `reasoning:{max_tokens}` · `thinking_budget` · `reasoning_max_tokens` · `max_reasoning_tokens` ·
+  `chat_template_kwargs:{thinking}` · `thinking:{budget_tokens}` — and **every one was "accepted"
+  (DeepInfra validates nothing) while producing reasoning=0 chars**, i.e. silently ignored AND not
+  even switching thinking on. Only `reasoning_effort` works, and only as ON/OFF. So thinking IS
+  working correctly; the ladder is cosmetic on this model and no code change can make it bite.
+· **OUTPUT CEILING 65,536 is a provider fact, confirmed** (declared for BOTH DeepSeek-V4-Flash variants
+  on DeepInfra; Fireworks serves the same model at 131,072). Not raisable. Mitigated instead: the
+  silent clamp now **logs once** — DeepInfra returns 200 and truncates without a word, which is exactly
+  how a cut-off long generation reads as "the model just stopped". Not a practical limit (chat replies
+  are 300-4K tokens, and the nemotron fallback is already 65,536).
+· **RAG WIRED TO THE REGISTRY — and it fixed a latent bug.** `corpus._remote_embed` POSTed to a
+  **hardcoded Fireworks URL regardless of which model you configured**, so setting `RAG_EMBED_MODEL` to
+  any other gateway's model silently sent it to the wrong provider. Now url+key come from the registry.
+  Default is UNCHANGED (local encoder); opt in with `RAG_REMOTE_EMBED=1`, which resolves to DeepInfra's
+  **`google/embeddinggemma-300m` — the SAME model `brain.embedder` runs locally**, verified live: 768-d
+  and cosine(checkout, payroll)=**0.304** against the ≈0.30 "unrelated" band §6 calibrated on the local
+  model. Same vector space, so remote/local are interchangeable — the one property that makes it safe
+  (a DIFFERENT embedding model would silently invalidate the corpus, §0au).
+  **RERANK STAYS OFF (RAG_RERANK=0 is what keeps it off; its URL still
+resolves to Fireworks via RAG_RERANK_PROVIDER regardless of LLM_PROVIDER) — FIREWORKS-ONLY**: probed, DeepInfra serves ZERO rerank models and has no /rerank
+  endpoint. `RAG_RERANK defaults to 0 — and note the URL still resolves to Fireworks even on DeepInfra, so RAG_RERANK=1 spends a Fireworks key — not a regression, `RAG_RERANK`
+  already defaulted to 0. Knobs: `RAG_REMOTE_EMBED`, `RAG_RERANK_PROVIDER`, `LLM_EMBED_URL`,
+  `LLM_RERANK_URL`.
+
+
+**Follow-up 3 (2026-08-02 — "why is my API using other models"; ONE remote model now).** User's
+provider dashboards showed several models. Traced each:
+· **Fireworks `qwen3p7-plus` / `glm-5p2` / `kimi-k2p6` / `deepseek-v4-pro` are NOT IN THE CODE** —
+  only inside comments describing past experiments. Grep for `accounts/fireworks/models/` returns
+  exactly THREE live slugs: the fireworks rollback profile, its kimi-k3 vision rollback, and
+  `rag/rerank.py` (default OFF). That usage is historical, from before the swap. The `kimi-k2.6` /
+  `glm-5.1` entries in `act/api_routes.py` are real but route to **NVIDIA**, so they cannot produce
+  Fireworks billing.
+· **The DeepInfra dashboard was ENTIRELY my own verification**, and the counts prove it:
+  embeddinggemma 2 requests = my 2 remote-embed tests · Qwen3-VL-235B 4 = 3 chat_vision tests + 1
+  probe · Qwen3-VL-30B 1 = the comparison I rejected. No app traffic.
+· **EMBEDDINGS ARE LOCAL, ENFORCED.** `brain.embedder` is a local SentenceTransformer (no HTTP client
+  in the module at all) and was always the default — but I had added a `RAG_REMOTE_EMBED=1` flag plus
+  a DeepInfra default model, which is exactly how an accidental remote default happens. BOTH REMOVED:
+  remote embedding is now unreachable unless someone explicitly names `RAG_EMBED_MODEL`. Embeddings
+  are the highest-volume call in the system (every unit of every corpus), so a convenience flag there
+  is the cheapest way to run up a bill for work the machine already does for free. The registry
+  URL-routing fix underneath is KEPT (it fixed a real latent bug: `_remote_embed` POSTed to a
+  hardcoded Fireworks URL regardless of the configured model).
+· **VISION OFF — PaddleOCR owns images** (user: "we have our OCR, use that"). `CHAT_VISION_ENABLED`
+  default 1 -> **0**. `chat_artifacts` already degraded correctly (an un-ok `vis` leaves the OCR result
+  untouched); the only fix needed was to stop logging "vision disabled" as a fault on every upload.
+  VERIFIED E2E on a real chart: engine `ppocr`, no remote call, read the title, subtitle, all four
+  values and all four labels. **⚠️ HONEST LIMIT, now encoded in the prompt: OCR gives CHARACTERS, not
+  LAYOUT.** The chart came back `72% 68% 44% 41%` then `W1 W2 W3 W4` — no spatial pairing — so the
+  model is told not to infer which label goes with which bar, not to describe colours/shapes/trends it
+  cannot see, and to say plainly when an image yielded no text (a photo, an unlabelled chart) instead
+  of guessing what it depicts. Re-enable with `CHAT_VISION_ENABLED=1`.
+**NET: exactly ONE remote model — `deepseek-ai/DeepSeek-V4-Flash-0731`. Vision off, embeddings local,
+OCR local, rerank off.**
+
+
+## 0by. EXHAUSTIVE SWEEP — a narrow slice of the RAG engine wired into the lookup lane (2026-08-02)
+
+User: wire the §0bn ATMOS RAG engine into the AI-chat data-lookup lane, "without regressing
+anything". A 5-agent map + design pass says: **most of it must NOT be wired.** Gate:
+`python3 -m tools.verify_kg_sweep` (33 checks, no LLM/DB — run under SYSTEM python3, see below).
+
+**WHAT WAS WIRED — `brain/read/kg_sweep.py` + a NEW `graph_sweep` tool, default OFF
+(`RAG_SWEEP_TOOL=1`).** `_h_graph_search` and the measured `W_DENSE/W_LEXICAL/W_GRAPH = 1.0/0.8/0.3`
+(§0bh) are **not touched by a single line** — "no regression" is satisfied STRUCTURALLY, by adding a
+tool beside the ranker rather than changing it. The one real capability gap it closes: graph_search
+is a RANKER cut to a hard top-40, and ranking cannot answer "every X" or "in what order" — §0bm
+measured `event_ordering` evidence recall at **3.0%** through top-k. `retrieve.sweep` +
+`corpus.phrase_hits` are uncapped, exact, model-free, iterate to saturation and REPORT
+saturated-vs-truncated. They touch only `text` and `ordinal`, which is what makes them substrate-neutral.
+
+**WHAT WAS DELIBERATELY SKIPPED, and why it is not a preference:**
+· **`planner.analyze()`** — one hosted LLM call that SELECTS the retriever. Through
+  `llm_core.PRODUCT_CHAIN` (3 models x 3 attempts + backoff) its worst case is **3x(3x45+4.5) =
+  418.5s inside a 120s RPC cap**. `answer.py` is **823.5s inside a 300s turn**; `ledger.py` is ~5
+  hours (200 calls). That is the §0ba/§0bb/§0bc nested-budget defect class, and those three numbers
+  are arithmetic, not judgement. The AGENT picks the strategy as a tool argument instead — it is a
+  native function-caller that already sees the whole conversation, strictly more than a restated
+  question gives a second classifier (§0al, one layer down). Only the planner's DETERMINISTIC
+  `_fallback` anchor extraction is kept, reimplemented locally.
+· **`frame.drift` / `conflicts` / `standing_facts`** — all three gate on the literal speaker string
+  `"user"`; `standing_facts` SKIPS any unit whose speaker is not in `("user","","none")`, so over a
+  KG (speakers = jira/sentry/stripe) it returns nothing BY CONSTRUCTION. Its `_DIRECTIVE` regex
+  (`i prefer|please|from now on`) is a chat-assistant instruction detector with no meaning over telemetry.
+· **`retrieve.multihop`** — mines anchors from hop-1 TEXT, i.e. a lexical proxy for an edge. The KG
+  has REAL edges with trust weighting. Replacing a real traversal with a proxy is a downgrade.
+· **`corpus.window(±1)`** — "a pronoun's referent is in the previous turn". Over a KG, ordinal-adjacent
+  nodes are unrelated records. Asserted by AST (the docstring documents skipping it, so a SUBSTRING
+  check matches its own explanation — §0aw's trap, hit again).
+· **`engine.ask()`** — hard-couples planner+answer+ledger. Never called.
+
+**FLAG-OFF IS STRUCTURAL, at three independent points:** not registered in `agentloop/tools_kg.py`
+-> the model never sees the schema -> **the tool-schema prompt prefix is BYTE-IDENTICAL**, which also
+preserves the ~99.99% prompt-cache hit (§0ax measured a changed prefix at ~2.3x first-token cost);
+plus the name is appended to `server.py`'s agent tool list only under the flag; plus the handler
+itself refuses. VERIFIED: flag ON adds EXACTLY `graph_sweep` and every pre-existing tool's schema is
+byte-identical. One unavoidable one-time cost: `kg_sweep.py` joins `_code_sig` +
+`_KG_WORKER_DEP_FILES`, so the first deploy forces one worker respawn (~40s) — without BOTH, a stale
+worker silently serves old code.
+
+**BUDGETS NEST (asserted):** `KG_SWEEP_MAX_SEC 20 < _RPC_TIMEOUT 120 < AGENTLOOP_MAX_SEC 300`, and
+`KG_SWEEP_BUILD_MAX_SEC 30 < worker boot 90`. The deadline is COOPERATIVE and in-handler because
+`agentloop/loop.py::_exec` is a bare `yield from` with NO per-tool watchdog, and kg_worker's `_LOCK`
+is process-wide — an overrunning sweep would block kg_count/graph_search for EVERY concurrent
+workspace while `/health` stays green, so the server would not recycle it.
+
+**ZERO-COST CORPUS.** Everything is already resident: `KG.load()` holds full untruncated
+`normalized_text`, and the worker already has a unit-normalised dense matrix + a persisted BM25
+index. So `index(dense=False, sparse=False, postings=True)` and ASSIGN the existing structures.
+⚠️ `index(dense=True)` would RE-EMBED every unit (~276s for 22.6k nodes, every restart, uncached —
+the KG's stored vectors came from different text so `embed_cache` misses). Ordinal = chronological
+rank by `signal_timestamp`, untimestamped nodes last with a `str(nid)` tiebreak, so the order is
+TOTAL and deterministic. Never call `Corpus.signature()` (it hashes 64 sampled units — the §0bw
+sampled-check-as-proof defect); key on the worker's `SIG` like the BM25 index does.
+
+**DISCLOSURE IS THE CONTRACT.** `sweep` can silently change an answer's SCOPE three ways and the
+upstream renderer surfaces NONE of them: it drops hub anchors (`dropped_hubs` is rendered nowhere),
+it truncates by relevance, and `phrase_hits` falls back to the AND of stemmed tokens and then to
+**the rarest token alone**. Each yields a fluent, confident number about a set the user did not ask
+for. So this module NEVER emits a bare total — found/returned/truncated/saturated/dropped_hubs all
+appear in the model-facing string, complete and incomplete are WORDED differently, absence is stated
+as a fact (phrase_hits is exact), and the chronology DECLARES its cap instead of calling a capped
+list "every mention" as `frame.py` does.
+
+⚠️ **NOT DONE, AND THE FLAG STAYS OFF UNTIL IT IS: the transfer is UNPROVEN and the evidence points
+the wrong way.** The +24 recall was BEAM-1M, flat conversation; on LongBench v2 (single-document, no
+speakers) it was a clean NULL and the router degenerated. A KG is structurally closer to LongBench.
+The four mechanisms that carried BEAM are precisely the four skipped here. Before flipping the
+default: build `tools/ablate_sweep.py` from `tools/ablate_demotion.py` (it already has instrument
+validation that REFUSES to report on mismatch, an imported scorer, paired verdicts and an exact sign
+test), freeze the judged pool as the UNION over both arms (§ablate_weak — a wider arm otherwise
+scores higher for free), and EXTEND the query set: all 12 in `bench_retrieval.py` are point-shaped
+and the sweep's entire claim is on enumerate/order. Grade those on Recall@20/@100, keep nDCG@10 on
+the original 12 as a pure regression guard. A win requires flag-off regression **exactly 0.000**,
+sign-test p<0.05, and no more than 0.06 nDCG lost on the original 12.
+
+⚠️ **`bm25s` IS INSTALLED ONLY IN SYSTEM python3, NOT `.venv`.** Running any gate that touches the
+lexical leg under `.venv` makes it degrade silently and look like a code fault (`verify_rag` reads
+85/1 there, **86/0** under system python3 — identical on the pre-change tree). The worker and server
+run under system python3, so production is fine. `verify_kg_sweep` now prints a NOTE when its
+interpreter lacks bm25s. Compare `sys.prefix`, never realpath (§0bu).
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
