@@ -193,11 +193,6 @@ export const RELEASES: Release[] = [
       },
       {
         kind: 'improved',
-        lead: 'Prices read "Coming soon"',
-        text: 'Everything is free to try, so no figure is shown on the site or in the product. Capacity, limits and support lines are unchanged.',
-      },
-      {
-        kind: 'improved',
         lead: 'Renamed sections',
         text: 'Live chat is now Wire, Pages is Codex, and Calendar is Beam. Your conversations, pages and events are untouched.',
       },
@@ -348,7 +343,7 @@ export const RELEASES: Release[] = [
     short: 'Jul 19',
     title: 'A workspace a team lives in',
     summary:
-      'Collaborative pages, real video meetings that transcribe themselves, and a public product site, with a nine round security audit underneath.',
+      'Collaborative pages, real video meetings that transcribe themselves, and bookmarkable URLs everywhere, with a nine round security audit underneath.',
     items: [
       {
         kind: 'new',
@@ -364,16 +359,6 @@ export const RELEASES: Release[] = [
         kind: 'new',
         lead: 'Meetings that transcribe themselves',
         text: 'Calls run on our own service, and a meeting can be transcribed for the whole room rather than just whoever has the tab open, saved per speaker into the meeting transcript page.',
-      },
-      {
-        kind: 'new',
-        lead: 'vernais.com',
-        text: 'A public product site: home, how it works, pricing, integrations, security, docs, contact and feature pages. Booking a demo works end to end, with a branded confirmation and a calendar invite.',
-      },
-      {
-        kind: 'new',
-        lead: 'A 50 guide help library',
-        text: 'Written guides covering asking questions, connecting tools, building the graph, initiatives, meetings, scraping and permissions, with live search and an on this page rail.',
       },
       {
         kind: 'new',

@@ -166,7 +166,7 @@ export const PAGES: PageDef[] = [
     footer: 'Solutions',
     title: 'Pricing | Vernais',
     description:
-      'One platform fee by tier from $299 to $3,999, plus Max seats at $200 and Power seats at $30. Metered signals and storage, annual saves 15%.',
+      'Vernais pricing. Everything is free to try while we finalise plans, so prices read Coming soon. Compare capacity, limits and support across every tier.',
     Component: page(() => import('./pricing/PricingPage'), 'PricingPage'),
   },
 
