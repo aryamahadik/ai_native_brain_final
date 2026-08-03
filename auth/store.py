@@ -506,6 +506,27 @@ def touch_presence(uid):
             db.ac("UPDATE user_presence SET last_active=:la WHERE user_id=:id", {"la": _now(), "id": uid})
 
 
+def mark_signed_out(uid):
+    """Record that this account's presence has DEFINITELY ended (sign-out / every session revoked).
+
+    Without this, going offline is inferred from a heartbeat that simply stops arriving — so somebody
+    who signed out stayed 'online' for the rest of the 90s TTL, and only then did a viewer's next poll
+    notice. Sign-out is not something we have to infer: it is an event, so stamp it and let `online`
+    flip on the very next read.
+
+    Deliberately does NOT touch `last_active` — the person WAS active right up to this moment, and
+    that is exactly what the "Last active" column must keep showing. Only the LIVENESS claim ends.
+    Self-clearing: signing back in writes a fresh `last_active`, which is newer than this stamp.
+
+    No INSERT on miss: a user with no presence row has no heartbeat either, so they are already
+    offline and creating a row would only add noise."""
+    try:
+        db.ac("UPDATE user_presence SET offline_at=:goneat WHERE user_id=:id",
+              {"goneat": _now(), "id": uid})
+    except Exception:
+        pass   # presence is non-critical; the TTL remains as the backstop
+
+
 def get_presence_many(ids):
     """Batch-fetch presence rows for a list of user ids → {user_id: {status,custom_text,custom_emoji,last_active}}.
     Best-effort: a missing table / transient returns {} (presence is non-critical)."""
@@ -705,11 +726,14 @@ def last_active_map(users=None, *, now=None, respect_invisible=False):
         offer(s.get("user_id"), to_epoch(s.get("last_seen_at")), "request")
 
     beats = {}
-    for p in _activity_rows("user_presence", ("user_id", "last_active", "status"), wanted):
+    for p in _activity_rows("user_presence", ("user_id", "last_active", "status", "offline_at"), wanted):
         uid, at = p.get("user_id"), to_epoch(p.get("last_active"))
         if respect_invisible and (p.get("status") or "") == "invisible":
             continue
-        if uid and at:
+        # A heartbeat older than a recorded sign-out is history, not liveness (mark_signed_out). The
+        # timestamp still counts below — they WERE active then — only the "online" claim is dropped.
+        gone = to_epoch(p.get("offline_at"))
+        if uid and at and not (gone and gone >= at):
             beats[uid] = at
         offer(uid, at, "presence")
 
@@ -845,8 +869,11 @@ def delete_session(token):
 
 
 def delete_user_sessions(user_id):
-    """Revoke ALL of a user's sessions (used after a password reset / change)."""
+    """Revoke ALL of a user's sessions (used after a password reset / change, an admin revoke, a ban)."""
     db.ac("DELETE FROM sessions WHERE user_id = :uid", {"uid": user_id})
+    # Every way in is now gone, so they cannot be online — say so immediately rather than waiting for
+    # a heartbeat to stop arriving.
+    mark_signed_out(user_id)
 
 
 def list_user_sessions(user_id):

@@ -6,12 +6,14 @@ import { Select } from '../ui/Select.jsx'
 import { Modal } from '../ui/Modal.jsx'
 import { ConfirmModal } from '../ui/Confirm.jsx'
 import { StatusBadge, PlanBadge, Badge, Checkbox, Spinner, Loading, Empty, Pager, LastActive } from '../ui/bits.jsx'
+import { useLiveRefresh } from '../lib/useLiveRefresh.js'
 import UserDrawer from './UserDrawer.jsx'
 
-// How often the visible page re-reads itself so "Last active" stays true while you watch it. The
-// backend answer is already live (a heartbeat lands every 35s); without this the table would just be
-// a snapshot from whenever it was opened.
-const LIVE_REFRESH_MS = 30000
+// Backstop cadence for a page left staring at itself. The refresh an operator actually feels is the
+// focus/visibility one in useLiveRefresh — a sign-out now ends presence server-side the moment it
+// happens (auth.store.mark_signed_out), so this interval is the whole remaining delay, not a 90s TTL
+// stacked on top of it.
+const LIVE_REFRESH_MS = 20000
 
 const STATUS_OPTS = [
   { value: 'all', label: 'All statuses' },
@@ -136,22 +138,11 @@ export default function Users({ can, toast }) {
     return () => clearTimeout(debounce.current)
   }, [fetchUsers])
 
-  // Keep "Last active" true while the page is open. Held in a ref so changing a filter re-points the
-  // poll at the current query without tearing down and restarting the interval.
-  const refreshRef = useRef(fetchUsers)
-  useEffect(() => { refreshRef.current = fetchUsers }, [fetchUsers])
-  useEffect(() => {
-    if (bulkBusy) return undefined   // never re-read the list out from under a running bulk action
-    const tick = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-      refreshRef.current({ quiet: true })
-    }
-    const id = setInterval(tick, LIVE_REFRESH_MS)
-    // Coming back to the tab should show the truth immediately, not up to 30s of stale rows.
-    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
-  }, [bulkBusy])
+  // Keep "Last active" / "Online now" true while the page is open — and refresh the instant the
+  // operator's attention comes back to it, which is when they actually notice staleness.
+  // Paused during a bulk action so the list is never re-read out from under a running mutation.
+  const liveRefresh = useCallback(() => fetchUsers({ quiet: true }), [fetchUsers])
+  useLiveRefresh(liveRefresh, { intervalMs: LIVE_REFRESH_MS, paused: !!bulkBusy })
 
   useEffect(() => { setPage(1) }, [q, status, plan, rel, sort, adminsOnly])
   // the visible row set just changed — a stale selection would silently act on the wrong accounts

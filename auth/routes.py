@@ -477,6 +477,15 @@ def logout(request: Request, ctx=Depends(deps.optional_user)):
                  db=_ws_db(ctx["workspace_id"]), workspace_id=ctx["workspace_id"],
                  meta={"ip": _lip, "ua": _lua})
         store.delete_session(ctx["token"])
+        # Presence otherwise ends by INFERENCE — the heartbeat stops and the 90s TTL eventually
+        # expires — so a signed-out account kept reading "online" to viewers for up to that TTL plus
+        # their next poll. Sign-out is an EVENT; record it. Guarded on having no session left so
+        # signing out of a laptop doesn't mark somebody offline while their phone is still in the app.
+        try:
+            if not store.list_user_sessions(ctx["user_id"]):
+                store.mark_signed_out(ctx["user_id"])
+        except Exception:
+            pass   # never fail a sign-out over a presence detail
     resp = JSONResponse({"ok": True})
     sec.clear_session_cookie(resp, request=request)
     return resp
@@ -1297,6 +1306,12 @@ def revoke_session(session_id: str, request: Request, ctx=Depends(deps.require_u
     resp = JSONResponse({"ok": True, "revoked": n})
     if session_id == sec.sha256_hex(ctx["token"]):
         sec.clear_session_cookie(resp, request=request)   # revoked our own current session → effectively a logout
+    # Revoking the LAST way in ends presence, exactly like a sign-out (see mark_signed_out).
+    try:
+        if n and not store.list_user_sessions(ctx["user_id"]):
+            store.mark_signed_out(ctx["user_id"])
+    except Exception:
+        pass
     return resp
 
 

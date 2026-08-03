@@ -1,32 +1,26 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api.js'
 import { Icon } from '../lib/icons.jsx'
 import { initials, fmtInt } from '../lib/format.js'
 import { Badge, Loading, Empty, StatCard, LastActive } from '../ui/bits.jsx'
+import { useLiveRefresh } from '../lib/useLiveRefresh.js'
 
-const LIVE_REFRESH_MS = 30000
+const LIVE_REFRESH_MS = 20000
 
 export default function Access({ toast }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('staff')
   const [q, setQ] = useState('')
-  useEffect(() => {
-    let alive = true
-    // first load reports failures; the background refresh (which keeps "Last active" true) stays
-    // silent so a transient blip can't fire a toast at an idle operator.
-    const load = (quiet) => api.admins()
-      .then((d) => { if (alive) setData(d) })
-      .catch((e) => { if (alive && !quiet) toast.error(e) })
-    load(false)
-    const tick = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-      load(true)
-    }
-    const id = setInterval(tick, LIVE_REFRESH_MS)
-    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => { alive = false; clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
-  }, [])
+  const alive = useRef(true)
+  useEffect(() => () => { alive.current = false }, [])
+  // The first load reports failures; every refresh after it stays silent, so a transient blip can't
+  // fire a toast at an idle operator staring at a table that is perfectly fine.
+  const load = useCallback((quiet) => api.admins()
+    .then((d) => { if (alive.current) setData(d) })
+    .catch((e) => { if (alive.current && !quiet) toast.error(e) }), [toast])
+  useEffect(() => { load(false) }, [load])
+  const liveRefresh = useCallback(() => load(true), [load])
+  useLiveRefresh(liveRefresh, { intervalMs: LIVE_REFRESH_MS })
   if (!data) return <Loading rows={4} />
 
   const roleMeta = (k) => data.roles.find((r) => r.key === k) || { label: k, color: 'var(--ink-3)' }

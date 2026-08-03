@@ -4015,6 +4015,39 @@ are argued from proven siblings (`get_presence_many`'s `IN [...]`, the existing 
 `sessions`) rather than executed. Both reads are wrapped fail-safe: if either ever errors, that signal
 degrades to today's behaviour and now **logs once per table** rather than disappearing silently.
 
+**Follow-up (2026-08-04 — a signed-out account stayed "online" for minutes).** Going offline was
+INFERRED: the heartbeat stops, the 90s TTL expires, then the viewer's next 30s poll notices — up to
+~2 min, and longer whenever the admin tab had been in the background (the poll pauses on a hidden
+tab). **Sign-out is not something to infer; it is an EVENT.** `auth.store.mark_signed_out(uid)` stamps
+`user_presence.offline_at`, and `last_active_map` treats a heartbeat older-or-equal to that stamp as
+history rather than liveness. Wired at both ends a session can end from — the logout route (guarded on
+`not list_user_sessions(...)`, so signing out of a laptop doesn't mark you offline while your phone is
+still in the app) and `delete_user_sessions()` (admin revoke / ban / password change). It
+**deliberately does not touch `last_active`** — the person WAS active right up to the moment they left,
+which is exactly what the column must keep showing — and it **never INSERTs**, so it cannot resurrect a
+presence row during account deletion. Self-clearing: signing back in writes a newer `last_active`. A
+tie resolves to OFFLINE (never claim someone is still here).
+**The other half was the refresh trigger, not the interval.** The real flow is *sign out in one window,
+then look at the portal* — so the refresh that is FELT is the one attention returning fires. Only
+`visibilitychange` was wired, which does **not** fire for a second browser window already on screen
+beside the first: precisely the window being looked at. NEW `admin-portal/src/lib/useLiveRefresh.js`
+(one hook, replaces the duplicated poll in Users/Access) adds a `focus` listener, throttles the two
+together (`MIN_GAP_MS` 3s) so an alt-tab storm can't hammer a full-table endpoint, and drops the
+backstop interval 30s → 20s. Team page got the same `focus` listener. **Worst case ~2-5 min → ≤20s,
+and effectively instant when you switch to the window.** Gate: 176 checks, mutation-tested 10/10.
+**npm audit, honestly:** `postcss` (high) fixed by a plain `npm audit fix`. The remaining three were
+all **dev-server only** — but `vite.config.js` proxies `/api` to the local FastAPI, so an open dev
+server is a real exposure on a staff laptop, not a shrug. Upgraded **vite 5 → 8** (+ plugin-react 4 →
+6; node 22.23 satisfies its ≥22.12 floor) → **0 vulnerabilities**. ⚠️ It reports "42 modules
+transformed" where vite 5 said 58 — that is vite 8's different accounting, NOT dropped code, and it was
+PROVEN rather than assumed: same source built by both, **all 1,167 user-visible strings and all 275 CSS
+selectors present in both**, `index.html` byte-identical modulo the asset hash (the `/admin/` base
+survives), dev server smoke-tested. ⚠️ The local `admin-portal/dist/` is gitignored and was a stale
+Jul-29 artifact — comparing against it makes a good build look like it lost half the app; the deploy
+builds its own on the server.
+⚠️ **zsh bit twice more**: an unquoted `$FILES` does not word-split, and a GLOB held in a variable is
+not expanded (needs `${~VAR}`). Both failed *silently* mid-verification and read as passing tests.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

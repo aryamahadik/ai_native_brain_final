@@ -216,6 +216,35 @@ def g3():
     check(g, "the flag only affects 'invisible', not away/dnd/in_call",
           s.last_active_map(users2, now=now, respect_invisible=True)["ghost"]["online"], True)
 
+    # SIGN-OUT ENDS PRESENCE IMMEDIATELY. Without this, going offline is INFERRED from a heartbeat
+    # that stops arriving, so a signed-out account stayed "online" for the rest of the 90s TTL and
+    # only then did a viewer's next poll notice — the 2-5 minute lag this exists to remove.
+    out_users = [{"id": "left", "last_login_at": None}]
+    with_db({"users": out_users,
+             "user_presence": [{"user_id": "left", "last_active": now - 5, "offline_at": now - 4}],
+             "sessions": []})
+    left = s.last_active_map(out_users, now=now)["left"]
+    check(g, "a sign-out flips 'online' at once, without waiting out the TTL", left["online"], False)
+    check(g, "…but their last-active is UNCHANGED — they were active right up to signing out",
+          round(left["at"]), round(now - 5))
+    check(g, "…and it is still attributed to the heartbeat", left["source"], "presence")
+
+    # signing back IN clears it with no extra write: the fresh beat is newer than the sign-out stamp
+    with_db({"users": out_users,
+             "user_presence": [{"user_id": "left", "last_active": now - 2, "offline_at": now - 600}]})
+    check(g, "signing back in restores 'online' by itself",
+          s.last_active_map(out_users, now=now)["left"]["online"], True)
+
+    # a stamp at the exact same instant must resolve to OFFLINE — never claim someone is still here
+    with_db({"users": out_users,
+             "user_presence": [{"user_id": "left", "last_active": now - 5, "offline_at": now - 5}]})
+    check(g, "an exact tie resolves in favour of 'they left'",
+          s.last_active_map(out_users, now=now)["left"]["online"], False)
+
+    # and a stale sign-out stamp must not haunt a live session
+    with_db({"users": out_users, "user_presence": [{"user_id": "left", "last_active": now - 5}]})
+    check(g, "no sign-out recorded -> unaffected", s.last_active_map(out_users, now=now)["left"]["online"], True)
+
 
 # ── G4: the two fetch paths agree, and nobody else's activity leaks in ────────────────────────────
 def g4():
@@ -462,9 +491,10 @@ def g8():
         truthy(g, f"{path} renders the shared LastActive cell", "<LastActive" in src)
         truthy(g, f"{path} no longer renders last_login_at as 'Last active'",
                "timeAgo(u.last_login_at)" not in src and "timeAgo(a.last_login_at)" not in src)
-        truthy(g, f"{path} refreshes itself so the value stays live", "setInterval" in src)
-        truthy(g, f"{path} pauses its poll on a hidden tab", "visibilityState" in src)
-        truthy(g, f"{path} background refresh is silent (no toast storm)", "quiet" in src)
+        # the polling mechanics now live in ONE hook (asserted below); the page just has to use it
+        truthy(g, f"{path} refreshes itself so the value stays live", "useLiveRefresh(" in src)
+        truthy(g, f"{path} background refresh is silent (no toast storm)",
+               "quiet" in src and "!quiet" in src)
 
     drawer = read("admin-portal/src/pages/UserDrawer.jsx")
     truthy(g, "drawer shows the merged value", "u.last_active_at" in drawer)
@@ -521,6 +551,21 @@ def g8():
     truthy(g, "the back-office never suppresses the fact", admin_calls and set(admin_calls) == {None})
     truthy(g, "the personal session list ships last_seen_at",
            '"last_seen_at": store.epoch_to_iso(store.to_epoch(s.get("last_seen_at")))' in routes)
+    # Sign-out must be wired at BOTH ends a session can end from, or the lag returns on one of them.
+    signouts = calls_with("auth/routes.py", "mark_signed_out", "__none__", None)
+    check(g, "sign-out and revoke-own-session both end presence", len(signouts), 2)
+    truthy(g, "…guarded on having no session left (a phone still in the app stays online)",
+           routes.count("if not store.list_user_sessions") >= 1)
+
+    # The refresh an operator FEELS is the focus one — a second window already on screen never fires
+    # visibilitychange, which is exactly the window they are looking at when they notice staleness.
+    hook = read("admin-portal/src/lib/useLiveRefresh.js")
+    truthy(g, "the live refresh wakes on window focus, not only tab visibility",
+           "'focus'" in hook and "visibilitychange" in hook)
+    truthy(g, "…and is throttled so a focus storm can't hammer the endpoint", "MIN_GAP_MS" in hook)
+    for path in ("admin-portal/src/pages/Users.jsx", "admin-portal/src/pages/Access.jsx"):
+        truthy(g, f"{path} uses the shared live-refresh hook", "useLiveRefresh(" in read(path))
+    truthy(g, "the Team page wakes on focus too", "window.addEventListener('focus'" in team)
 
     admin_src = read("admin/store.py")
     for label, needle in [("user 360", "activity = auth_store.last_active_for(user_id"),
@@ -564,6 +609,30 @@ def g9():
 
     # the online window is a knob, not a literal
     truthy(g, "the online window is configurable", s.ONLINE_WINDOW_SECONDS > 0)
+
+    # mark_signed_out: records the END of presence WITHOUT rewriting when they were last active.
+    stub = with_db({"user_presence": [{"user_id": "u", "last_active": now}]})
+    s.mark_signed_out("u")
+    sql, params = stub.writes[-1]
+    truthy(g, "sign-out stamps offline_at", "UPDATE user_presence SET offline_at" in sql)
+    truthy(g, "…and does NOT touch last_active (that history must survive)", "last_active" not in sql)
+    truthy(g, "…with a neutral param name", ":goneat" in sql and "goneat" in params)
+
+    # It must never be able to break a sign-out.
+    class WriteFails(StubDB):
+        def ac(self, sql, params=None):
+            raise RuntimeError("presence write conflict")
+
+    s.db = WriteFails({})
+    s.mark_signed_out("u")   # must not raise
+    CHECKS[0] += 1
+
+    # revoking every session is a sign-out too (admin revoke / ban / password change all route here)
+    stub = with_db({"sessions": [{"user_id": "u"}], "user_presence": [{"user_id": "u"}]})
+    s.delete_user_sessions("u")
+    truthy(g, "revoking all sessions also ends presence",
+           any("offline_at" in w[0] for w in stub.writes))
+    truthy(g, "…and still deletes the sessions", any("DELETE FROM sessions" in w[0] for w in stub.writes))
 
 
 def main():

@@ -101,9 +101,16 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
       load(true);
     };
     const id = setInterval(tick, 45000);
-    const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
+    // `visibilitychange` covers a tab switch; `focus` covers a second window already on screen, where
+    // visibilitychange never fires — that is the case where a stale row is actually being looked at.
+    const onWake = () => { if (document.visibilityState === 'visible') tick(); };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+    };
   }, [load, busyUser, seatBusy, permMember, showInvite]);
   // Mirror the saved invite-link defaults into the editable form whenever they change (load / save).
   useEffect(() => {
