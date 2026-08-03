@@ -136,9 +136,23 @@ GRAPH_BETA = float(os.environ.get("KG_GRAPH_BETA", "0.25"))
 GRAPH_FANOUT = int(os.environ.get("KG_GRAPH_FANOUT", "25"))
 GRAPH_POOL = int(os.environ.get("KG_GRAPH_POOL", "60"))
 EMBED_READY = False
-_LOCK = threading.Lock()   # serialize tool calls: KG numpy reads / the arcade client / the
+_LOCK = threading.RLock()  # serialize tool calls: KG numpy reads / the arcade client / the
                            # field_index cache are not guaranteed thread-safe, and FastAPI runs sync
                            # endpoints in a threadpool. Tools are sub-second so a global lock is fine.
+                           #
+                           # ⚠️ RLock, NOT Lock — and this is load-bearing. `/tool/{name}` takes this
+                           # lock around the handler, and `_h_graph_search` takes it AGAIN inside, to
+                           # guard the (non-thread-safe) embedder. A plain Lock is not re-entrant, so
+                           # the second acquire blocked forever — and because the first caller then
+                           # never released, EVERY later tool call on that worker hung too. Symptoms:
+                           # /health fine (it takes no lock), every /tool/ call hangs, CPU 0%.
+                           # MEASURED on a freshly booted idle worker: graph_search, kg_count and
+                           # kg_sample all timed out; the deadlock reproduces in 4 lines with no
+                           # server and no DB. Introduced 2026-07-30 (cfd794f), i.e. the resident
+                           # fast lane has been unusable since — which is why the chat falls back to
+                           # per-call SQL. RLock preserves cross-thread exclusion exactly; it only
+                           # permits the SAME thread to re-enter, which is what the nesting needs.
+                           # The /embed endpoint acquires once and is unaffected.
 
 
 def _kg_sig():
