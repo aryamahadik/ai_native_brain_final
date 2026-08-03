@@ -418,30 +418,35 @@ inseparable** — the delta head is a *loss* under bisection (+0.7%, median |hea
 win under a community ordering (**−8.4%**, median 153), because only the latter puts a node's first
 neighbour next to it.
 
-| ordering (undirected sampler, degree 3.33) | 15k | 60k | 240k | slope | @2×10⁹ |
-|---|---|---|---|---|---|
-| bisection | 12.006 | 12.909 | 15.814 | +0.95 | 28.2 |
-| comp_hier (flat partition) | 11.052 | 12.269 | 14.839 | +0.95 | 27.2 |
-| **rec_lv16 + source-delta head** | **10.735** | **11.236** | **13.595** | **+0.72** | **22.9** |
+| ordering (undirected sampler, degree 3.33) | 15k | 60k | 240k | 960k | slope | @2×10⁹ |
+|---|---|---|---|---|---|---|
+| bisection | 12.006 | 12.909 | 15.814 | 16.751 | +0.79 | 25.5 |
+| comp_hier (flat partition) | 11.052 | 12.269 | 14.839 | 16.370 | +0.89 | 26.1 |
+| **rec_lv16 + source-delta head** | **10.735** | **11.236** | **13.595** | **13.930** | **+0.53** | **19.8** |
 
-### THE COMBINATION THAT FITS — 2×10⁹ in 11.4 GiB
+The flat partition tracks bisection; only the **recursive** decomposition to a fixed leaf size
+flattens the slope, because only it keeps leaf communities absolute-size as n grows. That is the
+whole mechanism, and `med|head − source|` is its fingerprint.
+
+### THE COMBINATION THAT FITS — 2×10⁹ in 10.3 GiB
 
 | configuration | bits/arc | stream | EF | fixed | **total** |
 |---|---|---|---|---|---|
-| bisection, no arc cut *(where we were)* | 28.2 | 21.87 | 1.99 | 1.89 | **25.8 GiB** |
-| bisection + directed + cap 32 | 30.0 | 9.50 | 1.71 | 1.89 | 13.1 GiB |
-| rec_lv16 + directed only | 24.3 | 9.39 | 1.71 | 1.89 | **13.0 GiB** |
-| **rec_lv16 + directed + cap 32** | 24.7 | 7.82 | 1.65 | 1.89 | **11.4 GiB — FITS** |
+| bisection, no arc cut *(where this session started)* | 25.5 | 19.77 | 1.96 | 1.89 | **23.6 GiB** |
+| bisection + directed + cap 32 | 27.3 | 8.64 | 1.68 | 1.89 | 12.2 GiB |
+| rec_lv16, no arc cut | 19.8 | 15.35 | 1.87 | 1.89 | 19.1 GiB |
+| **rec_lv16 + directed** *(zero measured accuracy cost)* | 21.2 | 8.19 | 1.66 | 1.89 | **11.7 GiB — FITS** |
+| **rec_lv16 + directed + cap 32** | 21.6 | 6.83 | 1.60 | 1.89 | **10.3 GiB — FITS** |
 
 Four independent levers, each measured: **demotion** (−37.6% arcs, p=1.000) · **directed
 entity→signal** (−50% arcs, graph leg +0.005) · **degree cap 32** (−18% arcs, graph leg −0.005) ·
 **recursive-Louvain ordering + source-delta heads** (−19% bits/arc at 2×10⁹).
 
-⚠️ **PROVISIONAL, and here is exactly why.** The scaling run is 3 of 4 points (960k pending). The
-accuracy cuts rest on **12 queries**. Extrapolation runs from ≤240k to 2×10⁹. And **the degree slope
-(−1.38) that the whole arc-cut arithmetic depends on was itself measured with the broken sampler** —
-it used natural and bisection orderings, which are far less symmetry-sensitive than Louvain, but it
-has not been re-verified and it should be.
+⚠️ **WHAT THIS STILL RESTS ON.** The accuracy cuts rest on **12 queries**. The scaling extrapolation
+runs from 960k to 2×10⁹ — 11 doublings. And **the degree slope (−1.38) that the whole arc-cut
+arithmetic depends on was itself measured with the broken sampler**; it used natural and bisection
+orderings, which are far less symmetry-sensitive than Louvain, but it has not been re-verified and
+it should be. None of these are small.
 
 ### The decisive result: direction is not a coin flip
 
