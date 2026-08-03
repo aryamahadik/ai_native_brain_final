@@ -37,7 +37,7 @@ def _code_sig():
     edit (the worker is a long-lived subprocess that does NOT hot-reload) — and force a respawn."""
     parts = []
     here = pathlib.Path(__file__).resolve().parent
-    for f in ("kg_worker.py", "evidence_tools.py", "lookup_tools.py"):
+    for f in ("kg_worker.py", "evidence_tools.py", "lookup_tools.py", "kg_sweep.py"):
         try:
             st = (here / f).stat()
             parts.append(f"{f}:{int(st.st_mtime)}:{st.st_size}")
@@ -499,6 +499,55 @@ def _dense_matrix(kg, np):
     return ids, M
 
 
+# EXHAUSTIVE sweep tool — default OFF. Three independent gates (here, tools_kg, server) so "off"
+# is structural: unregistered means the model never sees the schema, which also keeps the prompt
+# prefix byte-identical (§0ax measured a changed prefix costs the 99.99% cache hit, ~2.3x TTFT).
+SWEEP_ON = os.environ.get("RAG_SWEEP_TOOL", "0") == "1"
+_SWEEP = {"corpus": None, "sig": None}
+
+
+def _sweep_corpus():
+    """The corpus, built once per KG signature. None when unavailable — never raises into a call."""
+    if not SWEEP_ON or KG is None:
+        return None
+    if _SWEEP["corpus"] is not None and _SWEEP["sig"] == SIG:
+        return _SWEEP["corpus"]
+    try:
+        import time as _t
+        from . import kg_sweep, sparse_index
+        ids, M = _dense_matrix(KG)
+        c = kg_sweep.corpus_for_kg(KG, sparse=sparse_index.for_kg(KG, db=_DB_NAME, sig=SIG),
+                                   dense_ids=ids, dense_M=M,
+                                   deadline=_t.perf_counter() + kg_sweep.BUILD_MAX_SEC)
+        _SWEEP.update(corpus=c, sig=SIG)
+        return c
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[kg_worker] sweep corpus unavailable: {type(e).__name__}: {e}", flush=True)
+        _SWEEP.update(corpus=None, sig=SIG)
+        return None
+
+
+def _h_graph_sweep(args):
+    """"Every X", not "the best X" — see brain/read/kg_sweep.py."""
+    if not SWEEP_ON:
+        return "[TOOL ERROR] graph_sweep is not enabled on this worker.", [], None, None
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return "[TOOL ERROR] graph_sweep needs a query.", [], None, None
+    c = _sweep_corpus()
+    if c is None:
+        return ("[TOOL ERROR] the exhaustive index is unavailable; use graph_search for a ranked "
+                "sample.", [], None, None)
+    import time as _t
+    from . import kg_sweep
+    return kg_sweep.sweep_answer(
+        KG, c, q,
+        anchors=args.get("anchors") or (),
+        integrations=[str(i).strip().lower() for i in (args.get("integrations") or []) if str(i).strip()],
+        timeline=bool(args.get("timeline")),
+        deadline=_t.perf_counter() + kg_sweep.MAX_SEC)
+
+
 def _h_graph_search(args):
     """THE FAST LANE — real-time graph traversal, no jury, no debate, no LLM in this call.
 
@@ -705,6 +754,7 @@ def _h_graph_search(args):
 
 _HANDLERS = {
     "graph_search": _h_graph_search,
+    "graph_sweep": _h_graph_sweep,
     "kg_count": _h_count,
     "kg_breakdown": _h_breakdown,
     "kg_sample": _h_sample,
@@ -841,6 +891,10 @@ def main():
             _si = sparse_index.for_kg(KG, db=_DB_NAME, sig=SIG)
             print(f"[kg_worker] BM25 lexical index ready "
                   f"({len(_si.ids) if _si else 0} docs, {_t.perf_counter()-_t0:.1f}s).", flush=True)
+            if SWEEP_ON:
+                # Time-boxed and fail-open: the worker binds its port only AFTER loading, so an
+                # overrun here would fail the WHOLE lane, not just this tool.
+                _sweep_corpus()
         except Exception as _e:
             print(f"[kg_worker] BM25 index unavailable (lexical leg degrades): {_e}", flush=True)
     except Exception as e:

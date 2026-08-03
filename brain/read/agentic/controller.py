@@ -68,6 +68,7 @@ from agentloop import loop as agentloop_loop
 from agentloop import registry as agentloop_registry
 
 from ... import config as brain_config
+from ... import provider as _provider   # the ONE provider registry
 from .. import llm as llm_mod
 from .. import detective as _detective          # shared plain-language helpers
 from .. import investigate_all as _inv_all       # Emitter — reused verbatim, byte-identical NDJSON shape
@@ -96,17 +97,17 @@ EXPLORE_FRACTION = float(os.environ.get("READ_AGENTIC_EXPLORE_FRACTION", "0.6"))
 # model round-trip), so it gets its OWN default budget instead of inheriting the fixed pipeline's
 # 300s. brain/config.INVESTIGATION_BUDGET_SEC is left untouched — the legacy path is unaffected.
 DEFAULT_BUDGET_SEC = float(os.environ.get("READ_AGENTIC_BUDGET_SEC", "900"))
-DEFAULT_PROVIDER = os.environ.get("READ_AGENTIC_PROVIDER", "fireworks")
-DEFAULT_MODEL = os.environ.get(
-    "READ_AGENTIC_MODEL",
-    os.environ.get("FIREWORKS_DEEPSEEK_MODEL", "accounts/fireworks/models/deepseek-v4-flash"))
-# PERF (#5): the tool-SELECTION loop model (Fireworks deepseek-v4-flash) only DECIDES which of the 11
-# tools to call each round — every accuracy-critical stage runs on SEPARATE models untouched by this
-# (the ministral-3b jury, R8/R9/R10 on the product chain, DeBERTa-NLI). §0av/§0aw measured deepseek's
-# reasoning rungs are near-identical in output, so 'medium' trims ~1-5s/round across ~10-15 rounds
-# (~15-60s/run) at ~no quality change to tool selection. NOT 'low' (that can make the model skip
-# expand_graph/verify_claim → thinner recall). Revert with READ_AGENTIC_EFFORT=high if an arc thins.
-DEFAULT_EFFORT = os.environ.get("READ_AGENTIC_EFFORT", "medium")
+DEFAULT_PROVIDER = os.environ.get("READ_AGENTIC_PROVIDER") or _provider.PRIMARY
+DEFAULT_MODEL = os.environ.get("READ_AGENTIC_MODEL") or _provider.MODEL
+# The tool-SELECTION loop model only DECIDES which of the 11 tools to call each round — every
+# accuracy-critical stage runs on SEPARATE models untouched by this (the ministral-3b jury,
+# R8/R9/R10 on the product chain, DeBERTa-NLI). Pinned MAX by product decision (thinking is max
+# everywhere). ⚠️ §0av/§0aw on Fireworks and a fresh n=5/level probe on DeepInfra (2026-08-02) BOTH
+# measured the rungs as NOISE (low 1469 · medium 1256 · high 773 · max 1218 reasoning chars,
+# overlapping, non-monotonic), so this costs a little latency per round and buys thinking-ON rather
+# than measurably more thinking. NOT 'none' (that makes the model skip expand_graph/verify_claim →
+# thinner recall). Set READ_AGENTIC_EFFORT=medium to trade back the latency.
+DEFAULT_EFFORT = os.environ.get("READ_AGENTIC_EFFORT") or _provider.PRODUCT_EFFORT
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
 # P2 fix — semantic clustering threshold for grouping survivors that confirmed no hypothesis
@@ -355,10 +356,13 @@ def _model_spec(effort=None):
     # I4 — temp=0 + a fixed seed on every stage; the ONE exception (final synthesis prose) is
     # `synthesize.py`'s own call, which sets its own temperature and is untouched by this spec.
     extra = {"seed": brain_config.LLM_SEED, "temperature": 0.0}
-    if provider in ("fireworks", "nvidia"):
+    if provider == "nvidia":
         extra["reasoning_effort"] = eff
-    elif provider == "openrouter":
-        extra["reasoning"] = {"effort": eff}
+    else:
+        # The provider registry owns the shape — a string-effort gateway and OpenRouter's object
+        # form are mutually fatal, and which one applies now depends on LLM_PROVIDER.
+        _provider.apply_reasoning(extra, eff, on=(eff != "none"),
+                                  name=None if _provider.is_primary(provider) else provider)
     spec = {"provider": provider, "id": DEFAULT_MODEL, "extra": extra}
     max_tokens = os.environ.get("READ_AGENTIC_MAX_TOKENS")
     if max_tokens:

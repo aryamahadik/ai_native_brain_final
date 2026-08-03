@@ -19,6 +19,7 @@ import re
 import time
 
 from webtool import providers
+from brain import provider as _provider   # the ONE provider registry (stdlib-only)
 from . import registry
 
 MAX_TURNS = int(os.environ.get("AGENTLOOP_MAX_TURNS", "14"))     # max tool-call rounds before forced synth
@@ -527,8 +528,8 @@ def run(spec, msgs, tool_names=None, trace=None, cancel_fn=None, max_turns=None,
             _turn_fn = providers.stream_turn_mistral
         elif provider == "openrouter":
             _turn_fn = providers.stream_turn_openrouter
-        elif provider == "fireworks":
-            _turn_fn = providers.stream_turn_fireworks
+        elif _provider.is_primary(provider):
+            _turn_fn = providers.stream_turn_primary
         else:
             _turn_fn = providers.stream_turn_nvidia
 

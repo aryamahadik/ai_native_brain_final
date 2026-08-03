@@ -193,6 +193,31 @@ def register_all():
                     "required": ["query"]},
         handler=_make_handler("graph_search"))
 
+    # EXHAUSTIVE counterpart — default OFF (RAG_SWEEP_TOOL). Registered only when enabled so the
+    # tool-schema prefix is byte-identical while off (§0ax: a changed prefix costs the ~99.99%
+    # prompt-cache hit and ~2.3x first-token latency).
+    if os.environ.get("RAG_SWEEP_TOOL", "0") == "1":
+        registry.register(
+            "graph_sweep",
+            description=(
+                "EXHAUSTIVE SWEEP — use when the question asks for EVERY / ALL / a COMPLETE LIST, or "
+                "for the ORDER things happened in. graph_search RANKS and returns the best ~40; this "
+                "one sweeps to saturation and tells you whether the set is COMPLETE or truncated. "
+                "Pass the concrete named things as `anchors` (a version, an error class, a service, a "
+                "ticket key) — that is what it sweeps on. Slower than graph_search; use graph_search "
+                "for 'find records about X', and kg_count when you only need a number."),
+            parameters={"type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "The question, in plain words."},
+                            "anchors": {"type": "array", "items": {"type": "string"},
+                                        "description": "The concrete named things to sweep for."},
+                            "integrations": {"type": "array", "items": {"type": "string"},
+                                             "description": "Optional: restrict to these tools."},
+                            "timeline": {"type": "boolean",
+                                         "description": "Also return a chronology of the matches."}},
+                        "required": ["query"]},
+            handler=_make_handler("graph_sweep"))
+
     registry.register(
         "kg_sample",
         description=("Return up to N REAL records matching filters, with their actual field keys + "

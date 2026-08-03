@@ -48,6 +48,21 @@ HUB_MIN_ABS = int(os.environ.get("RAG_HUB_MIN_ABS", "40"))
 # Encoder quality is the largest single lever in the retrieval literature (13.3pp in one
 # controlled re-run). We had assumed a stronger encoder needed a GPU we do not have; it is one
 # API call on a key already in use. Unset = the local 768-d EmbeddingGemma, unchanged.
+# Provider comes from the ONE registry (brain/provider.py) — NOT hardcoded. ⚠️ This used to POST to
+# a hardcoded Fireworks URL regardless of which model you configured, so setting RAG_EMBED_MODEL to
+# any other gateway's model silently sent it to the wrong provider.
+# ⚠️ EMBEDDINGS RUN LOCALLY. `brain.embedder` is a local SentenceTransformer (EmbeddingGemma on
+# MPS/CPU, no HTTP client in the module at all) and that is the ONLY path taken unless someone
+# EXPLICITLY sets RAG_EMBED_MODEL. There is deliberately NO convenience flag that turns remote
+# embedding on: embeddings are the highest-volume call in the system (every unit of every corpus),
+# so an accidental remote default would be the single easiest way to run up a provider bill for
+# something the machine already does for free.
+# If you ever DO set RAG_EMBED_MODEL, it must stay in the SAME vector space as brain.embedder — a
+# different embedding model silently invalidates the whole corpus (§0au). DeepInfra's
+# `google/embeddinggemma-300m` is the same model (verified: 768-d, cosine(checkout,payroll)=0.304
+# against the §6 ≈0.30 band), so it is the only safe remote value on that gateway.
+from ... import provider as _provider
+
 REMOTE_EMBED = os.environ.get("RAG_EMBED_MODEL", "").strip()
 
 
@@ -110,8 +125,8 @@ _REMOTE_CACHE: dict[str, list] = {}
 
 
 def _remote_embed(texts):
-    """Fireworks embeddings. Falls back to the local encoder on any failure — a retrieval
-    upgrade must never become a way for retrieval to stop working."""
+    """Remote embeddings on the ACTIVE provider. Falls back to the local encoder on any failure —
+    a retrieval upgrade must never become a way for retrieval to stop working."""
     import hashlib as _h
     import os as _os
     out, miss, midx = [None] * len(texts), [], []
@@ -125,8 +140,11 @@ def _remote_embed(texts):
     if miss:
         try:
             import httpx
-            r = httpx.post("https://api.fireworks.ai/inference/v1/embeddings",
-                           headers={"Authorization": f"Bearer {_os.environ['FIREWORKS_API_KEY']}"},
+            _url = _provider.embed_url()
+            if not _url:
+                return _local_embed(texts)          # this gateway has no embeddings endpoint
+            r = httpx.post(_url,
+                           headers={"Authorization": f"Bearer {_provider.api_key()}"},
                            json={"model": REMOTE_EMBED, "input": miss}, timeout=120)
             if r.status_code != 200:
                 raise RuntimeError(r.status_code)

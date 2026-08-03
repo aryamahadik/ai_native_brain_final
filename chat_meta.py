@@ -11,6 +11,8 @@
   vs the selected model's context, with the reserve and free space.
 """
 import os
+
+from brain import provider as _llm_provider   # the ONE provider registry
 import threading
 
 _TOK_LOCK = threading.Lock()
@@ -70,7 +72,9 @@ MODEL_CONTEXT = {
     # The model's HARD output cap (65K/65K/262K) is still enforced by the API request `max_tokens`; the
     # meter's reserve is UX-side "how much room to leave", not a technical ceiling. Override per model
     # with CHAT_DEEPSEEK_RESERVE / CHAT_ULTRA_RESERVE / CHAT_NEMOTRON_RESERVE if you need huge output.
-    "deepseek-v4-flash":     {"context": 1_048_576, "reserve": int(os.environ.get("CHAT_DEEPSEEK_RESERVE", "16384"))},   # 1M ctx · usable input ≈ 1,032K
+    # context comes from the provider registry so it tracks LLM_PROVIDER (DeepInfra and Fireworks
+    # both serve this model at 1M, but the ceiling is a provider fact, not a model fact).
+    "deepseek-v4-flash":     {"context": _llm_provider.CONTEXT, "reserve": int(os.environ.get("CHAT_DEEPSEEK_RESERVE", "16384"))},   # 1M ctx · usable input ≈ 1,032K
     "nemotron-3-ultra":      {"context": 1_000_000, "reserve": int(os.environ.get("CHAT_ULTRA_RESERVE", "16384"))},      # 1M ctx · usable input ≈ 984K
     "nemotron-3-super":      {"context": 1_000_000, "reserve": int(os.environ.get("CHAT_NEMOTRON_RESERVE", "16384"))},   # 1M ctx · usable input ≈ 984K
     # === Legacy / retired picker options, kept so a stored thread with an old model still meter-renders ===
