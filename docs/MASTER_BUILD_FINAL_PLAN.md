@@ -389,6 +389,60 @@ orientation and the check existed in name only. Fixed: across three real orienta
 delta is **−0.004 every time** while the *fused* number swings ±0.007. **The fused number was the
 noisy one; the isolated leg was the signal.**
 
+### E9 — MY SAMPLER WAS BROKEN, and it had been hiding the largest lever
+
+A 13-agent research fleet returned a headline (community-clustered ids + Boldi-Vigna **source-delta
+list heads**) that contradicted my own E6 refutation. Verifying both independently, **the fault was
+mine.** `stage1_complete.sample_matched` thins the **arc** list independently —
+
+```python
+pick = rng.random(len(s2)) < (want_deg / have)
+```
+
+— so `(u,v)` can survive while `(v,u)` dies. **Measured: 88,004 asymmetric entries out of 49,810
+arcs** on a 15,000-node sample; nearly every edge left one-directional. Gap coding barely notices,
+which is why it never surfaced in E1 or E5. **Louvain on a half-directed graph cannot find tight
+communities**, so every ordering experiment run through that sampler was measuring a graph whose
+structure I had destroyed. `sample_symmetric` thins **edges** and mirrors, and asserts the result:
+
+| `med \|head − source\|` for `rec_lv16` | 15k | 60k | 240k |
+|---|---|---|---|
+| broken sampler | 632 | 2,743 | **19,784** |
+| **correct sampler** | **11** | **10** | **16** — flat |
+
+**Two things follow.** First, the list head is a first-class cost at low degree that I was paying in
+full: `build_l0.encode_graph` stores each list's first successor as an **absolute id**
+(`np.diff(nb, prepend=0)`), and on our KG **heads are 18.7% of arcs but 30.3% of all bits.**
+Boldi-Vigna codes it as a zig-zag delta from the source. Second, **the head fix and the ordering are
+inseparable** — the delta head is a *loss* under bisection (+0.7%, median |head−source| 3,450) and a
+win under a community ordering (**−8.4%**, median 153), because only the latter puts a node's first
+neighbour next to it.
+
+| ordering (undirected sampler, degree 3.33) | 15k | 60k | 240k | slope | @2×10⁹ |
+|---|---|---|---|---|---|
+| bisection | 12.006 | 12.909 | 15.814 | +0.95 | 28.2 |
+| comp_hier (flat partition) | 11.052 | 12.269 | 14.839 | +0.95 | 27.2 |
+| **rec_lv16 + source-delta head** | **10.735** | **11.236** | **13.595** | **+0.72** | **22.9** |
+
+### THE COMBINATION THAT FITS — 2×10⁹ in 11.4 GiB
+
+| configuration | bits/arc | stream | EF | fixed | **total** |
+|---|---|---|---|---|---|
+| bisection, no arc cut *(where we were)* | 28.2 | 21.87 | 1.99 | 1.89 | **25.8 GiB** |
+| bisection + directed + cap 32 | 30.0 | 9.50 | 1.71 | 1.89 | 13.1 GiB |
+| rec_lv16 + directed only | 24.3 | 9.39 | 1.71 | 1.89 | **13.0 GiB** |
+| **rec_lv16 + directed + cap 32** | 24.7 | 7.82 | 1.65 | 1.89 | **11.4 GiB — FITS** |
+
+Four independent levers, each measured: **demotion** (−37.6% arcs, p=1.000) · **directed
+entity→signal** (−50% arcs, graph leg +0.005) · **degree cap 32** (−18% arcs, graph leg −0.005) ·
+**recursive-Louvain ordering + source-delta heads** (−19% bits/arc at 2×10⁹).
+
+⚠️ **PROVISIONAL, and here is exactly why.** The scaling run is 3 of 4 points (960k pending). The
+accuracy cuts rest on **12 queries**. Extrapolation runs from ≤240k to 2×10⁹. And **the degree slope
+(−1.38) that the whole arc-cut arithmetic depends on was itself measured with the broken sampler** —
+it used natural and bisection orderings, which are far less symmetry-sensitive than Louvain, but it
+has not been re-verified and it should be.
+
 ### The decisive result: direction is not a coin flip
 
 The random-orientation arm was a lower bound, and it turned out to be hiding the finding. **72.7% of
