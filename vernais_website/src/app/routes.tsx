@@ -1,16 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Routes, Route } from '@/lib/router';
-import { PAGES } from '@/pages/registry';
+import { PAGES, NotFoundPage } from '@/pages/registry';
 import { useSpaLinks } from '@/lib/useSpaLinks';
 import { useScrollToTop } from '@/lib/useScrollToTop';
 import { usePageviews } from '@/lib/usePageviews';
 import { RouteFallback } from '@/components/RouteFallback/RouteFallback';
 import { RouteHead } from '@/components/RouteHead/RouteHead';
-
-/** 404 catch-all — lazy so it never weighs on the initial bundle. */
-const NotFoundPage = lazy(() =>
-  import('@/pages/not-found/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
-);
 
 /**
  * Builds the route table from the page registry and installs the app-wide

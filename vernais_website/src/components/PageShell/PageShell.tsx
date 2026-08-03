@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { SiteNav } from '@/components/SiteNav/SiteNav';
 import { Footer } from '@/components/Footer/Footer';
 import { useBodyBackground } from '@/lib/useBodyBackground';
@@ -30,6 +30,13 @@ export function PageShell({
   footer = false,
   children,
 }: PageShellProps) {
+  /* MEMOISED SO THE MARKUP IS INJECTED ONCE. A fresh `{ __html }` object on every render made React
+     re-set this div's innerHTML on the first re-render after hydration, which destroys and recreates
+     every node inside it. The page still looked right — the DOM it rebuilt was identical — but the
+     CSS entry animations restarted from zero, so the hero headline appeared, vanished, and faded in
+     again over the wallpaper. Measured on the home page: two animation start times (190ms and 306ms)
+     before, one after. `DocsPage` already memoises its own injection for the same reason. */
+  const html = useMemo(() => ({ __html: markup }), [markup]);
   useBodyBackground(background);
   useEffect(() => {
     initMotion();
@@ -37,7 +44,7 @@ export function PageShell({
   return (
     <>
       <SiteNav />
-      <div className={rootClass} dangerouslySetInnerHTML={{ __html: markup }} />
+      <div className={rootClass} dangerouslySetInnerHTML={html} />
       {children}
       {footer && <Footer />}
     </>

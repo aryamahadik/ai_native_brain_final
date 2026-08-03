@@ -31,6 +31,23 @@ export function cssHrefs(moduleKey, manifest, seen = new Set()) {
 }
 
 /**
+ * Every JS chunk a module needs to RUN: its own file, plus those of the chunks it statically imports.
+ * Same walk as `cssHrefs`, for the same reason in the other direction — the page's chunk is a dynamic
+ * import, so vite puts no `modulepreload` for it in the shell, and the browser cannot discover it until
+ * the entry bundle has parsed and asked for it. Hydration now waits for that chunk (see src/main.tsx),
+ * so declaring it in the head is what keeps the wait short: it downloads alongside the entry instead
+ * of after it. Dynamic imports are not followed — those load later by design.
+ */
+export function jsHrefs(moduleKey, manifest, seen = new Set()) {
+  const entry = manifest[moduleKey];
+  if (!entry || seen.has(moduleKey)) return [];
+  seen.add(moduleKey);
+  const out = entry.file ? [entry.file] : [];
+  for (const imp of entry.imports ?? []) out.push(...jsHrefs(imp, manifest, seen));
+  return out;
+}
+
+/**
  * route pattern → page module, read out of the registry SOURCE.
  *
  * The `import('./home/HomePage')` literal in registry.ts is the same string vite reads to name the

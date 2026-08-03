@@ -142,35 +142,9 @@
 .stg-cap__tip > b{ font-weight:500; color:var(--text-strong); }
 .stg-cap__tipsize{ color:var(--text-3); }
 
-/* ── SCOPE TABS (Home · All files · Recent · Starred) + the usage meter ─────── */
-/* One row: the tabs keep their own bottom margin, so the row must not add a second one or the body
-   would drop 18px. The meter is pushed to the end and sits on the tabs' baseline. */
-.stg-scoperow{ display:flex; align-items:center; gap:16px; min-width:0; }
-.stg-scoperow > .stg-scope{ flex:1 1 auto; min-width:0; }
+/* ── SCOPE TABS (Home · All files · Recent · Starred) ───────────────────────── */
+/* The tabs carry their own bottom margin; nothing else sits on this row. */
 .stg-scope{ margin-bottom:18px; }
-
-.stg-meter{
-  flex:none; display:inline-flex; align-items:center; gap:9px;
-  margin-bottom:18px;                      /* match .stg-scope so the row's baseline is level */
-  padding:5px 11px; border:1px solid var(--border); border-radius:var(--r-pill);
-  background:var(--over); color:var(--text-2); font:inherit; font-size:var(--t-xs);
-  cursor:pointer; white-space:nowrap;
-  transition:border-color var(--d1,.16s) ease, color var(--d1,.16s) ease;
-}
-.stg-meter:hover{ border-color:var(--text-3); color:var(--text); }
-.stg-meter:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
-.stg-meter__bar{ width:52px; height:4px; border-radius:999px; background:var(--hairline); overflow:hidden; flex:none; }
-.stg-meter__fill{ display:block; height:100%; border-radius:999px; background:var(--accent); }
-.stg-meter__txt{ display:inline-flex; align-items:baseline; gap:5px; }
-.stg-meter__of{ color:var(--text-3); }
-.stg-meter--warn .stg-meter__fill{ background:var(--warn); }
-.stg-meter--over{ border-color:var(--danger); color:var(--danger); }
-.stg-meter--over .stg-meter__fill{ background:var(--danger); }
-/* On a narrow page the tabs matter more than the number; drop the bar, keep the figure. */
-@media (max-width: 720px){
-  .stg-meter{ padding:5px 8px; }
-  .stg-meter__bar{ display:none; }
-}
 
 /* ── BODY ────────────────────────────────────────────────────────────────── */
 .stg-body{ min-width:0; }

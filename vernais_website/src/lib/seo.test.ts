@@ -250,6 +250,52 @@ describe.skipIf(!built)('the built output', () => {
     }
   });
 
+  it('serves markup React can adopt instead of rebuilding', () => {
+    /* THE PAGE LOADING TWICE. Prerendering only pays off if hydration ADOPTS the served markup. Two
+       things made React throw it away instead and render the whole page a second time — visibly, with
+       every entry animation replaying:
+
+       1. The prerenderer rendered a hand-built <Routes> while the browser renders <AppRoutes>, which
+          wraps it in <Suspense>. With no boundary markers in the HTML React could not match the
+          boundary, called it a mismatch (error #418) and regenerated the tree. The markers are the
+          observable proof the server rendered the same tree the client hydrates.
+       2. React 19 emits a `<link rel="preload">` for every <img>. renderToString has no head to hoist
+          them to, so they came back inside the body while the client puts them in <head> — a mismatch
+          at the very first child of #root, on every page.
+
+       Both are invisible in a browser (the rebuilt DOM is identical), so only a test keeps them out. */
+    for (const path of routes) {
+      const html = read(fileFor(path));
+      const body = html.slice(html.indexOf('<div id="root">'), html.lastIndexOf('</div>'));
+      expect(body, `${path} has no Suspense boundary marker — the client tree differs`).toContain(
+        '<!--$-->',
+      );
+      expect(
+        body.match(/<link\b[^>]*>/i),
+        `${path} leaves a <link> in the body; React hoists those to <head> and will not hydrate`,
+      ).toBeNull();
+    }
+  });
+
+  it('preloads each page own JS chunk, so hydration is not waiting on a discovery round trip', () => {
+    // main.tsx resolves the landing route's chunk BEFORE hydrating (otherwise Suspense blanks the
+    // prerendered page). That chunk is a dynamic import, so vite puts no modulepreload for it in the
+    // shell and the browser cannot discover it until the entry bundle has parsed and asked.
+    const manifest = JSON.parse(read('.vite/manifest.json'));
+    const modules = routeModules(manifest, process.cwd());
+    for (const path of routes) {
+      const pattern = matchPage(path)?.page.path;
+      const key = pattern ? modules.get(pattern) : undefined;
+      const file = key ? manifest[key]?.file : undefined;
+      expect(file, `${path}: no page chunk resolved`).toBeTruthy();
+      const html = read(fileFor(path));
+      expect(html, `${path} does not modulepreload its own chunk ${file}`).toContain(
+        `<link rel="modulepreload" crossorigin href="/${file}" />`,
+      );
+      expect(existsSync(join(DIST, file!)), `${file} is preloaded but absent`).toBe(true);
+    }
+  });
+
   it('ships a favicon Google will actually accept', () => {
     // The mark beside a search result. Google requires a SQUARE MULTIPLE OF 48px — the site shipped
     // only a 32x32, which is below the documented minimum, so no icon appeared at all.

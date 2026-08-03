@@ -38,7 +38,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cssHrefs, routeModules } from './page-css.mjs';
+import { cssHrefs, jsHrefs, routeModules } from './page-css.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
@@ -66,43 +66,49 @@ async function bundleForRender() {
     entry,
     `
 import { renderToString } from 'react-dom/server';
-import { BrowserRouter, Routes, Route } from '@/lib/router';
+import { BrowserRouter } from '@/lib/router';
 import { concreteRoutes, routeMeta, matchPage } from '@/lib/routeMeta';
-import { NotFoundPage } from '@/pages/not-found/NotFoundPage';
+import { NotFoundPage } from '@/pages/registry';
+import App from '@/app/App';
 import * as seo from '@/lib/seo';
 
 export { concreteRoutes, routeMeta, matchPage, seo };
 
 /** The same 404 the router shows for an unmatched URL (\`path="*"\`), rendered to a real file. */
-export function renderNotFound() {
-  return renderToString(<BrowserRouter location="/404"><NotFoundPage /></BrowserRouter>);
+export async function renderNotFound() {
+  await NotFoundPage.load();
+  return renderToString(<BrowserRouter location="/404"><App /></BrowserRouter>);
 }
 
 /**
  * Render one concrete URL.
  *
- * TWO things here are load-bearing:
+ * THREE things here are load-bearing:
  *
  * 1. The page module is AWAITED first. renderToString does not resolve React.lazy, so rendering the
  *    route tree directly emits the Suspense fallback — identical 1KB output for every page, which is
- *    what happened before \`load()\` existed.
+ *    what happened before \`load()\` existed. \`load()\` also primes the registry's synchronous path,
+ *    so <Suspense> below does not suspend and the real markup is what gets rendered.
  * 2. It renders through the real <Routes>/<Route>, not the component on its own. A parameterised
  *    route needs its params, and \`useParams\` is fed by the context <Routes> provides. Rendering
  *    <DocsPage/> bare gives it no \`section\`, so it falls back to the FIRST section and all eight
  *    docs URLs prerender as identical copies of "Start here" — duplicate content across the
  *    densest pages on the site, which is worse than not prerendering them at all.
+ * 3. It renders THE SAME TREE THE BROWSER RENDERS — <App />, not a hand-built <Routes> — because
+ *    hydration compares trees, not just DOM. This file used to render <Routes> directly, so the
+ *    server output contained no <Suspense> boundary while the client's <AppRoutes> has one; React
+ *    could not find that boundary's markers in the served HTML, called it a mismatch (error #418)
+ *    and REGENERATED the whole page on the client. The DOM it produced was byte-identical, so the
+ *    only visible symptom was the page rebuilding itself and replaying its entry animations — the
+ *    "it loads twice" flash, with the component stack pointing at Suspense. Any divergence between
+ *    what this renders and what main.tsx hydrates costs the entire benefit of prerendering, so keep
+ *    them the same component.
  */
 export async function renderRoute(path) {
   const hit = matchPage(path);
   if (!hit) return '';
-  const Component = typeof hit.page.Component.load === 'function'
-    ? await hit.page.Component.load()
-    : hit.page.Component;
-  return renderToString(
-    <BrowserRouter location={path}>
-      <Routes><Route path={hit.page.path} element={<Component />} /></Routes>
-    </BrowserRouter>,
-  );
+  if (typeof hit.page.Component.load === 'function') await hit.page.Component.load();
+  return renderToString(<BrowserRouter location={path}><App /></BrowserRouter>);
 }
 `,
   );
@@ -186,9 +192,25 @@ function put(html, find, value) {
   return html.replace(find, () => value);
 }
 
-function buildPage(shell, meta, body, seo, css = []) {
+function buildPage(shell, meta, body, seo, css = [], js = []) {
   const { tags } = headFor(meta, seo);
   let html = shell;
+
+  /* LIFT REACT'S OWN <link> TAGS OUT OF THE BODY.
+     React 19 emits a `<link rel="preload" as="image">` for every <img> it renders. With
+     `renderToPipeableStream` those go to the head; `renderToString` has no head to write to, so they
+     come back at the top of the body string instead — and on the CLIENT React hoists them into
+     <head>. The two DOMs therefore differ at the first child of #root, which is a hydration mismatch
+     (React error #418), and its documented consequence is that the tree is REGENERATED on the client:
+     the prerendered page is discarded and rebuilt. It fired on all 28 pages.
+     The head is where they belong anyway — a preload found at the top of the document starts the
+     image sooner than one discovered mid-body. No page markup contains a <link>, so this only ever
+     moves tags React itself produced. */
+  const lifted = [];
+  body = body.replace(/<link\b[^>]*?\/?>/gi, (tag) => {
+    if (!lifted.includes(tag)) lifted.push(tag);
+    return '';
+  });
 
   // Drop the shell's own title/description/og so there is exactly ONE of each — a crawler reading
   // two <title> tags uses the first, which would be the generic one.
@@ -224,11 +246,17 @@ function buildPage(shell, meta, body, seo, css = []) {
     .map((href) => `<link rel="stylesheet" crossorigin href="/${esc(href)}" />`)
     .join('\n    ');
 
-  html = put(
-    html,
-    '</head>',
-    `  ${tags.join('\n    ')}\n    ${sheets ? sheets + '\n    ' : ''}${jsonLd}\n  </head>`,
-  );
+  // The page's own JS chunk. Same skip rule as the sheets: whatever the shell already declares is
+  // already discoverable, and a second tag for it would only say the wrong thing about intent.
+  const preloadJs = js
+    .filter((href) => !shell.includes(`/${href}"`))
+    .map((href) => `<link rel="modulepreload" crossorigin href="/${esc(href)}" />`)
+    .join('\n    ');
+
+  const head = [tags.join('\n    '), lifted.join('\n    '), sheets, preloadJs, jsonLd]
+    .filter(Boolean)
+    .join('\n    ');
+  html = put(html, '</head>', `  ${head}\n  </head>`);
   html = put(html, '<div id="root"></div>', `<div id="root">${body}</div>`);
   return html;
 }
@@ -347,7 +375,7 @@ async function main() {
   const { concreteRoutes, routeMeta, matchPage, seo, renderRoute, renderNotFound } = app;
   const routes = concreteRoutes();
   const modules = routeModules(manifest, ROOT);
-  const cssFor = (path) => {
+  const moduleFor = (path) => {
     const pattern = matchPage(path)?.page.path;
     const key = pattern ? modules.get(pattern) : null;
     if (!key) {
@@ -356,8 +384,10 @@ async function main() {
           `           It would ship styled only by the shared sheet — an unstyled flash on first paint.`,
       );
     }
-    return [...new Set(cssHrefs(key, manifest))];
+    return key;
   };
+  const cssFor = (path) => [...new Set(cssHrefs(moduleFor(path), manifest))];
+  const jsFor = (path) => [...new Set(jsHrefs(moduleFor(path), manifest))];
 
   console.log(`\nprerendering ${routes.length} routes\n`);
   let written = 0;
@@ -380,7 +410,12 @@ async function main() {
       log(`head   ${path}  (render failed: ${String(err.message).slice(0, 60)})`);
     }
     if (!body) empty += 1;
-    pages.push({ path, meta, body, html: buildPage(shell, meta, body, seo, cssFor(path)) });
+    pages.push({
+      path,
+      meta,
+      body,
+      html: buildPage(shell, meta, body, seo, cssFor(path), jsFor(path)),
+    });
   }
 
   if (empty > pages.length / 2) {
@@ -411,12 +446,14 @@ async function main() {
   const nf = routeMeta('/__not_found__');
   let nfBody = '';
   try {
-    nfBody = renderNotFound();
+    nfBody = await renderNotFound();
   } catch (err) {
     log(`404    render failed: ${String(err.message).slice(0, 60)}`);
   }
-  const nfCss = [...new Set(cssHrefs('src/pages/not-found/NotFoundPage.tsx', manifest))];
-  const nfHtml = buildPage(shell, nf, nfBody, seo, nfCss)
+  const nfKey = 'src/pages/not-found/NotFoundPage.tsx';
+  const nfCss = [...new Set(cssHrefs(nfKey, manifest))];
+  const nfJs = [...new Set(jsHrefs(nfKey, manifest))];
+  const nfHtml = buildPage(shell, nf, nfBody, seo, nfCss, nfJs)
     .replace(/\n?\s*<link rel="canonical"[^>]*\/>/i, '')
     .replace(/\n?\s*<meta property="og:url"[^>]*\/>/i, '');
   writeFileSync(join(DIST, '404.html'), nfHtml);

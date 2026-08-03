@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { createElement, lazy } from 'react';
 import type { ComponentType } from 'react';
 
 /**
@@ -39,17 +39,49 @@ export interface PageDef {
  */
 export type LoadableComponent = ComponentType & { load: () => Promise<ComponentType> };
 
-/** Wrap a named export in a lazily-loaded, code-split chunk. */
+/**
+ * Wrap a named export in a lazily-loaded, code-split chunk.
+ *
+ * `load()` ALSO PRIMES THE SYNCHRONOUS PATH, and that is what keeps the prerendered page on screen.
+ * `React.lazy` suspends the FIRST time it renders even when its dynamic import has already resolved:
+ * its payload is only marked resolved a microtask after the initializer runs, so the initializer
+ * throws the pending thenable regardless. A Suspense boundary that suspends during HYDRATION cannot
+ * reuse server markup — React deletes the prerendered DOM and renders the fallback, then renders the
+ * page a second time when the chunk lands. Measured on the home page: the full page painted, then at
+ * 97ms `#root` dropped from 8 children to one loading dot, then at 424ms the whole page was rebuilt
+ * and every CSS entry animation replayed. That is the "it loads twice" flash.
+ *
+ * So the component returned here renders the RESOLVED module directly once `load()` has run, and only
+ * falls back to the lazy wrapper otherwise. `main.tsx` awaits `load()` for the landing route before
+ * hydrating; every other route still code-splits and suspends normally on a client navigation, which
+ * is correct there — the chunk genuinely is not on the wire yet, and there is no server markup to keep.
+ */
 function page(
   loader: () => Promise<Record<string, ComponentType>>,
   exportName: string,
 ): LoadableComponent {
-  const Lazy = lazy(() =>
-    loader().then((mod) => ({ default: mod[exportName] })),
-  ) as unknown as LoadableComponent;
-  Lazy.load = () => loader().then((mod) => mod[exportName]);
-  return Lazy;
+  let eager: ComponentType | null = null;
+  const Lazy = lazy(() => loader().then((mod) => ({ default: mod[exportName] })));
+  const Page = ((props: Record<string, unknown>) =>
+    createElement(eager ?? Lazy, props)) as LoadableComponent;
+  Page.load = () =>
+    loader().then((mod) => {
+      eager = mod[exportName];
+      return eager;
+    });
+  return Page;
 }
+
+/**
+ * The 404 catch-all. Lazy like every other page, so it never weighs on the initial bundle — and built
+ * through the same `page()` helper so `main.tsx` can preload it before hydrating 404.html, which is
+ * prerendered too and would otherwise flash exactly like a real route.
+ *
+ * Declared ABOVE `PAGES` deliberately: `routeModules` in scripts/page-css.mjs pairs each `path:` in
+ * this file with the next `import(...)` after it, so an import placed below the array would be read as
+ * belonging to the last page and quietly hand that route the wrong stylesheet.
+ */
+export const NotFoundPage = page(() => import('./not-found/NotFoundPage'), 'NotFoundPage');
 
 export const PAGES: PageDef[] = [
   // ---- Home ----
