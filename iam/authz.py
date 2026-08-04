@@ -62,7 +62,7 @@ _CATALOG = [
     ("team.manage",              "Team",         "elevated", "Invite / remove / seat / permissions"),
     ("activity.view",            "Activity",     "baseline", "See public workspace activity"),
     ("integrations.manage",      "Integrations", "elevated", "Connect / sync / disconnect / purge"),
-    ("brain.run",                "Integrations", "elevated", "Run the AI Brain manually"),
+    ("brain.run",                "Integrations", "elevated", "Run Corvex manually"),
     # Codebase access is deliberately separate from the GitHub integration permission.  A connected
     # GitHub token is powerful: a member may be allowed to use an already-approved repository for a
     # technical task, without being allowed to choose a different repository for the whole workspace.

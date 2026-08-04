@@ -74,7 +74,7 @@ DECIDE = (
     "'top 5 jira + top 3 zendesk' → data_lookup with per-source specs). A question about a PERSON/TEAMMATE "
     "and what they're working on is ALSO data → kg_who_is. Sample/field_index first to learn real keys.\n"
     "• PLATFORM / WORKSPACE STATE → call the platform_lookup tool: how many integrations are CONNECTED, a "
-    "tool's last sync, when the AI Brain last ran, workspace members/plan/name, the user's INITIATIVES "
+    "tool's last sync, when Corvex last ran, workspace members/plan/name, the user's INITIATIVES "
     "(roadmap items), and their INBOX. These are facts about the app/workspace itself — NOT a slice of "
     "their event/record data (that's the kg_* / data_lookup tools).\n"
     "• HOW TO USE VERNAIS ITSELF → the search_docs / read_doc tools (the product's OWN Help & docs). Any "

@@ -284,7 +284,7 @@ function Catalog({ items, cat, onOpen, onAdd, onAddDataset, stats, onSyncAll, sy
             </Button>
           )}
           {onRunBrain && (
-            <Button icon="bolt" onClick={onRunBrain} title="Run the write-path pipeline">Run AI Brain</Button>
+            <Button icon="bolt" onClick={onRunBrain} title="Run the write-path pipeline">Run Corvex</Button>
           )}
           {onAddDataset && (
             <Button icon="db" onClick={onAddDataset}
@@ -298,7 +298,7 @@ function Catalog({ items, cat, onOpen, onAdd, onAddDataset, stats, onSyncAll, sy
               options: cats.map((c) => ({ value: c.value, label: c.label, count: c.count })) }]}
             onReset={() => onCat && onCat('all')}
           />
-          {/* the accent-filled pill shouted next to Sync all / Run AI Brain — standard register now */}
+          {/* the accent-filled pill shouted next to Sync all / Run Corvex — standard register now */}
           <Button icon="plus" onClick={onAdd}>Add integration</Button>
         </div>
       </div>

@@ -533,7 +533,7 @@ export default function BiPage({ onNavigate }) {
             <b>This workspace has no data to chart yet.</b>
             <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 4 }}>
               BI reads <code>{schema?.database || 'this workspace'}</code> live — nothing is copied.
-              Connect a source and run the AI Brain, and every table appears here automatically.
+              Connect a source and run Corvex, and every table appears here automatically.
             </div>
           </div>
           <Button size="sm" variant="ghost" onClick={() => onNavigate && onNavigate('integrations')}>

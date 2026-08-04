@@ -45,8 +45,8 @@ export function ResearchPage() {
             <a className="rs-btn rs-btn--solid" href="/research/longmemeval">
               Read the paper <span aria-hidden="true">→</span>
             </a>
-            <a className="rs-btn" href="/ai-brain">
-              Explore the AI Brain
+            <a className="rs-btn" href="/corvex">
+              Explore Corvex
             </a>
           </div>
         </header>

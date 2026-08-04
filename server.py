@@ -94,7 +94,7 @@ from security.db_creds import get_arcade_auth  # dev-identical (root/playwithdat
 from security.subproc_env import brain_env, untrusted_env  # least-privilege env for spawned subprocesses
 ARCADE_AUTH = get_arcade_auth()
 
-# ── AI Brain pipeline runner (separate process: needs torch / EmbeddingGemma) ──
+# ── Corvex pipeline runner (separate process: needs torch / EmbeddingGemma) ──
 PROJECT_ROOT = Path(__file__).parent
 # Must point at the python with the ML stack (torch + sentence-transformers).
 BRAIN_PYTHON = os.environ.get(
@@ -17368,7 +17368,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "know — that is web, NOT a refusal (never say 'I can't look that up'; route to web so the assistant "
         "searches). ALSO chat — any question ABOUT THE PLATFORM / PRODUCT ITSELF and its current state (NOT "
         "the data inside it): how many integrations are CONNECTED (e.g. '15 of 18'), which tools are "
-        "connected or not, a specific integration's LAST SYNC date, when the AI Brain last ran and what it "
+        "connected or not, a specific integration's LAST SYNC date, when Corvex last ran and what it "
         "built, when the last web scrape ran and what it collected, how much data has been ingested overall, "
         "how many USERS / MEMBERS / PEOPLE are in or have ACCESS to this WORKSPACE / TEAM (and their roles), "
         "the workspace's name / plan, or what this assistant can DO. The "
@@ -17415,7 +17415,7 @@ def _route_chat_turn(msgs, last_user, thread_id):
         "and answer from your own knowledge, EVEN for an external person/company/thing. The explicit instruction "
         "WINS over the external-entity signal.\n\n"
         "CONTRAST PAIRS (near-misses — learn the boundary):\n"
-        "  - 'how many integrations are connected' / 'when did the AI Brain last run' / 'when was the last "
+        "  - 'how many integrations are connected' / 'when did Corvex last run' / 'when was the last "
         "web scrape' / 'last sync date of mixpanel' = chat (a PLATFORM fact, read from the [PLATFORM STATE] "
         "snapshot)  |  'how many stripe charges' / 'how many jira tickets' = lookup (a slice of their DATA)\n"
         "  - 'how many users are in this workspace' / 'who has access to this workspace' / 'how many people "
@@ -18991,14 +18991,14 @@ def _account_identity_block() -> str:
 def _platform_knowledge_block() -> str:
     """A live, COMPREHENSIVE [PLATFORM STATE] snapshot the chat lane reasons over to answer ANY question
     ABOUT THE PRODUCT / PLATFORM ITSELF — how many integrations are connected, the LAST SYNC DATE of a
-    SPECIFIC integration (e.g. Mixpanel), per-integration record counts, when the AI Brain last ran, when
+    SPECIFIC integration (e.g. Mixpanel), per-integration record counts, when Corvex last ran, when
     the last web scrape ran, how much data is ingested, the workspace + members, recent activity, and what
     the assistant can do. These are facts about the app, NOT a slice of the user's event/record data, so
     they must NOT go through the KG event lookup. The LLM reads this and reasons dynamically, so any phrasing
     is answerable.
 
     Sources, scoped correctly: integration connections + sync timestamps + the 18-tool catalog are GLOBAL
-    (shared across workspaces); ingested-data counts + the AI Brain status come from the ACTIVE workspace's
+    (shared across workspaces); ingested-data counts + Corvex status come from the ACTIVE workspace's
     KG; workspace identity + members come from the auth DB; activity from the workspace DB. Every section is
     independently guarded — a failure in one never breaks another or the turn."""
     # LATENCY: this snapshot fires ~13 SERIAL ArcadeDB round-trips and ran on EVERY chat turn, blocking
@@ -19135,19 +19135,19 @@ def _platform_knowledge_block() -> str:
                      f"{edges:,} edges.")
     except Exception:
         pass
-    # ── AI Brain (last run, this workspace) ───────────────────────────────────────────────────────
+    # ── Corvex (last run, this workspace) ───────────────────────────────────────────────────────
     try:
         st = _read_brain_status()
         if not st:
-            lines.append("- AI Brain: NOT run in this workspace yet (run it to build the knowledge graph "
+            lines.append("- Corvex: NOT run in this workspace yet (run it to build the knowledge graph "
                          "from the ingested data).")
         elif st.get("running"):
-            lines.append(f"- AI Brain: RUNNING right now (stage: {st.get('current') or '...'}).")
+            lines.append(f"- Corvex: RUNNING right now (stage: {st.get('current') or '...'}).")
         else:
             counts = st.get("counts") or {}
             cbits = ", ".join(f"{k} {v}" for k, v in counts.items()) if counts else "completed"
             when = _pf_ts(st.get("_updated_at"))
-            lines.append(f"- AI Brain: last run {when or '(time unknown)'} — {cbits}.")
+            lines.append(f"- Corvex: last run {when or '(time unknown)'} — {cbits}.")
     except Exception:
         pass
     # ── AI web scraping (last / current run) ──────────────────────────────────────────────────────
@@ -19202,7 +19202,7 @@ def _platform_knowledge_block() -> str:
                  "graph, search the live web, scrape the web into a corpus, and build dashboards/visuals.")
     _out = ("[PLATFORM STATE — live, authoritative facts about THIS product and workspace. Answer ANY "
             "question about the platform itself (a specific integration's last sync date, how many are "
-            "connected, per-integration record counts, ingested data, the AI Brain, web scraping, the "
+            "connected, per-integration record counts, ingested data, Corvex, web scraping, the "
             "workspace/members, recent activity, what you can do) DIRECTLY from these facts. Read the "
             "specific line that matches the question. Do NOT run a data lookup for these — they are here.]\n"
             + "\n".join(lines))
@@ -20100,7 +20100,7 @@ def casefile_store(req: CaseFileIn):
     return {"ok": True, "handle": memory.store_case_file(req.thread_id, req.payload)}
 
 
-# ── AI Brain (write path: integration_raw → knowledge graph) ─────────────────
+# ── Corvex (write path: integration_raw → knowledge graph) ─────────────────
 def _count(sql):
     try:
         r = arcade_query(sql)
@@ -20687,11 +20687,11 @@ def brain_run(ctx=Depends(_iam_authz.require("brain.run"))):
         print(f"[brain_run_spawn] BRAIN_PYTHON={BRAIN_PYTHON}: {e}", flush=True)
         return {"ok": False, "status": "spawn_failed",
                 "message": "Could not start the pipeline.", "ref": _log_exc(e, "brain_run_spawn")}
-    activity.record("brain.run", title="Ran the AI Brain pipeline", category="data",
+    activity.record("brain.run", title="Ran Corvex pipeline", category="data",
                     detail=f"on {raw:,} raw records", target_type="pipeline",
-                    target_label="AI Brain", meta={"raw_count": raw})
+                    target_label="Corvex", meta={"raw_count": raw})
     return {"ok": True, "status": "started",
-            "message": f"AI Brain pipeline started on {raw} raw records.", "raw_count": raw}
+            "message": f"Corvex pipeline started on {raw} raw records.", "raw_count": raw}
 
 
 @app.get("/api/brain/status")
@@ -20699,7 +20699,7 @@ def brain_status():
     status = _read_brain_status()
     if not status:
         return {"running": False, "started": False, "stages": [], "counts": {},
-                "message": "No brain run yet — click Run AI Brain."}
+                "message": "No brain run yet — click Run Corvex."}
     return status
 
 
@@ -20771,8 +20771,8 @@ def brain_stop(ctx=Depends(_iam_authz.require("brain.run"))):
         _kill_kg_worker()
     except Exception:
         pass
-    activity.record("brain.stop", title="Stopped the AI Brain build", category="data",
-                    target_type="pipeline", target_label="AI Brain")
+    activity.record("brain.stop", title="Stopped Corvex build", category="data",
+                    target_type="pipeline", target_label="Corvex")
     return {"ok": True, "status": "stopping",
             "message": "Stopping the AI-Brain build.", "killed": killed}
 
@@ -22786,7 +22786,7 @@ def _webscrape_persist():
 
 # ── Web-scrape → KG — every newly written scrape batch joins the owner workspace graph.
 # `SCRAPE_TO_KG=0` remains an explicit emergency opt-out, but a scrape should never require a
-# second manual "Run AI Brain" action to become evidence in the graph.
+# second manual "Run Corvex" action to become evidence in the graph.
 SCRAPE_TO_KG = os.environ.get("SCRAPE_TO_KG", "1") not in ("0", "false", "")
 SCRAPE_KG_POLL_SEC = max(0.5, float(os.environ.get("SCRAPE_KG_POLL_SEC", "2")))
 # Max extra ingest passes when a worker exits clean but the KG still has un-drained rows. Bounded

@@ -46,7 +46,7 @@ export default function System({ can, toast }) {
             </div>
           </div>
           <div className="ops-summary">
-            {data.brain?.status && <span>AI Brain <b>{data.brain.status}</b></span>}
+            {data.brain?.status && <span>Corvex <b>{data.brain.status}</b></span>}
             {data.runtime?.load_1m != null && <span>Load <b>{data.runtime.load_1m}</b></span>}
             {data.runtime?.disk_used_percent != null && <span>Disk <b>{data.runtime.disk_used_percent}%</b></span>}
           </div>
@@ -57,7 +57,7 @@ export default function System({ can, toast }) {
         <Kpi label="Application uptime" value={uptime} sub="Current application process" />
         <Kpi label="Host load · 1m" value={data.runtime?.load_1m ?? '—'} sub="Coarse runtime pressure" />
         <Kpi label="Disk used" value={data.runtime?.disk_used_percent == null ? '—' : `${data.runtime.disk_used_percent}%`} sub="Capacity signal" />
-        <Kpi label="AI Brain" value={data.brain?.status || '—'} sub={data.brain?.stage || 'No active stage'} />
+        <Kpi label="Corvex" value={data.brain?.status || '—'} sub={data.brain?.stage || 'No active stage'} />
       </div>
 
       <div className="grid-2">

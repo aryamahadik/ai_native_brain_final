@@ -7,13 +7,14 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from '@/lib/notify';
-import { Table, Select, Chip, TaskChip, Button, Icon, useAtmos, positionAnchored } from '@/components/atmos-ui';
+import { Table, Select, Chip, TaskChip, Button, Icon, useAtmos, useMenu, positionAnchored } from '@/components/atmos-ui';
 import api from '@/lib/actApi';
 import PeoplePicker from './PeoplePicker';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_OF, PHASE_ORDER, priToTag,
   STATUS_LABEL, ActAvatar, isClosed,
   taskWorkflow, wfPhaseOf, wfLabel, phaseOfTask, isTaskClosed,
+  wfMoveCheck, wfMoveMenuItems,
 } from './util';
 import { ActEmpty } from './BoardView';
 
@@ -30,14 +31,30 @@ function ActPrioTag({ priority }) {
     </span>
   );
 }
-function ActStagePill({ t, wfBy, workflows }) {
+/* The stage cell. Read-only until it is given a way to move the task, at which point it becomes the
+   SAME control the board card carries: a pill that opens the shared "move to…" menu. The list used to
+   be the only surface where a stage could be seen but not changed, which meant switching to List
+   silently cost you the ability to work.
+
+   The workflow is resolved PER ROW (`taskWorkflow`), not taken from a board selection — a list is a
+   cross-workflow surface, so each task's own state machine decides what it may do next. */
+function ActStagePill({ t, wfBy, workflows, onMove, canEdit = true }) {
+  const openMenu = useMenu();
   const w = taskWorkflow(t, wfBy, workflows);
   const ph = w ? wfPhaseOf(w, t.status) : PHASE_OF(t.status);
   const lbl = w ? wfLabel(w, t.status) : (STATUS_LABEL[t.status] || t.status);
+  const dot = <span className="spill__dot" style={{ background: (PHASE_META[ph] || PHASE_META.progress).color }} />;
+
+  // No mover wired in (the Table surface), no workflow resolved, or no permission → the old static pill.
+  if (!onMove || !w || !canEdit) return <span className="spill">{dot}{lbl}</span>;
   return (
-    <span className="spill">
-      <span className="spill__dot" style={{ background: (PHASE_META[ph] || PHASE_META.progress).color }} />{lbl}
-    </span>
+    <button type="button" className="spill spill--btn" title={`${lbl} — change stage`}
+      onClick={(e) => {
+        e.stopPropagation();          // the row itself opens the task drawer
+        openMenu(e.currentTarget, wfMoveMenuItems(w, t.status, (to) => onMove(t, w, to)));
+      }}>
+      {dot}<span className="spill__t">{lbl}</span><Icon name="chevDown" size={10} />
+    </button>
   );
 }
 const ActLabels = ({ labels }) => (labels && labels.length
@@ -61,14 +78,26 @@ const cmpBy = (wfBy, workflows) => (a, b) => (
    `true` restores the button exactly as it was. Do NOT delete the handler with the button. */
 const SHOW_COMPUTE_SCHEDULE = false;
 
-export default function PlanTable({ iid, view = 'plan', tasks, allTasks, members, workflows, wfBy, onChanged, onComputed, onOpen }) {
-  if (view === 'list') return <ActListView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
-  if (view === 'table') return <ActTableView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />;
+export default function PlanTable({
+  iid, view = 'plan', tasks, allTasks, members, workflows, wfBy,
+  canEdit = true, onChanged, onComputed, onOpen, onTransition,
+}) {
+  /* One mover for the whole surface: validate against the TASK'S OWN workflow, then hand the
+     already-decided `force` to the same optimistic transition the board drives. */
+  const move = onTransition
+    ? (t, w, to) => {
+      const v = wfMoveCheck(w, t.status, to);
+      if (!v.ok) { if (v.reason) toast(v.reason); return; }
+      onTransition(t.id, to, v.force);
+    }
+    : null;
+  if (view === 'list') return <ActListView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} onMove={move} canEdit={canEdit} />;
+  if (view === 'table') return <ActTableView tasks={tasks} wfBy={wfBy} workflows={workflows} onOpen={onOpen} onMove={move} canEdit={canEdit} />;
   return <PlanEditor iid={iid} tasks={allTasks || tasks} members={members} onChanged={onChanged} onComputed={onComputed} />;
 }
 
 // ---- LIST — grouped by phase (reference ActListView) --------------------------------------------
-function ActListView({ tasks, wfBy, workflows, onOpen }) {
+function ActListView({ tasks, wfBy, workflows, onOpen, onMove, canEdit }) {
   const top = tasks.filter((t) => !t.parent_id);
   if (!top.length) return <ActEmpty />;
   const groups = PHASE_ORDER
@@ -95,14 +124,14 @@ function ActListView({ tasks, wfBy, workflows, onOpen }) {
               <span className="lst-group__n">{rows.length}</span>
               <span className="lst-group__pct faint mono">{doneN}/{rows.length} done</span>
             </div>
-            {rows.map((t) => <ActListRow key={t.id} t={t} wfBy={wfBy} workflows={workflows} onOpen={onOpen} />)}
+            {rows.map((t) => <ActListRow key={t.id} t={t} wfBy={wfBy} workflows={workflows} onOpen={onOpen} onMove={onMove} canEdit={canEdit} />)}
           </div>
         );
       })}
     </div>
   );
 }
-function ActListRow({ t, wfBy, workflows, onOpen }) {
+function ActListRow({ t, wfBy, workflows, onOpen, onMove, canEdit }) {
   const bug = isBug(t);
   return (
     <div className="lst-row" data-open={t.id} onClick={() => onOpen && onOpen(t.id)}>
@@ -122,7 +151,7 @@ function ActListRow({ t, wfBy, workflows, onOpen }) {
           : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
       </span>
       <span className="lst-c-pri"><ActPrioTag priority={t.priority} /></span>
-      <span className="lst-c-st"><ActStagePill t={t} wfBy={wfBy} workflows={workflows} /></span>
+      <span className="lst-c-st"><ActStagePill t={t} wfBy={wfBy} workflows={workflows} onMove={onMove} canEdit={canEdit} /></span>
       <span className="lst-c-est mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
       <span className="lst-c-due mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</span>
     </div>
@@ -130,7 +159,7 @@ function ActListRow({ t, wfBy, workflows, onOpen }) {
 }
 
 // ---- TABLE — flat grid (reference ActTableView) -------------------------------------------------
-function ActTableView({ tasks, wfBy, workflows, onOpen }) {
+function ActTableView({ tasks, wfBy, workflows, onOpen, onMove, canEdit }) {
   const top = tasks.filter((t) => !t.parent_id);
   if (!top.length) return <ActEmpty />;
   const rows = top.slice().sort(cmpBy(wfBy, workflows));
@@ -160,7 +189,7 @@ function ActTableView({ tasks, wfBy, workflows, onOpen }) {
                     : <span className="faint" style={{ fontSize: 11 }}>Unassigned</span>}
                 </td>
                 <td><ActPrioTag priority={t.priority} /></td>
-                <td><ActStagePill t={t} wfBy={wfBy} workflows={workflows} /></td>
+                <td><ActStagePill t={t} wfBy={wfBy} workflows={workflows} onMove={onMove} canEdit={canEdit} /></td>
                 <td className="ar mono">{t.dev_hours ? `${t.dev_hours}h` : '—'}</td>
               </tr>
             );

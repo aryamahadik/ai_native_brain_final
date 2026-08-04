@@ -608,7 +608,7 @@ export default function DataGraphView({
         {!loading && data.nodes.length === 0 && (
           <div className="data-graph-empty">
             <div className="data-graph-empty-title">Nothing to visualize</div>
-            <p>No knowledge-graph nodes match the current filters. Clear a filter or run the AI Brain to build this workspace’s graph.</p>
+            <p>No knowledge-graph nodes match the current filters. Clear a filter or run Corvex to build this workspace’s graph.</p>
           </div>
         )}
         {/* BOTTOM-RIGHT metadata — everything here is a real measured count: nodes and edges actually

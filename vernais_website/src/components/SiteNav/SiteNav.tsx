@@ -10,7 +10,7 @@ import './SiteNav.css';
  * give the dropdown a premium, self-explaining feel.
  */
 const PRODUCT_BLURBS: Record<string, string> = {
-  '/ai-brain': 'Instant answers and root cause from your data',
+  '/corvex': 'Instant answers and root cause from your data',
   '/integrations': 'Every tool you run, unified in one graph',
   '/pages': 'Living docs and knowledge your team can trust',
   '/live-chat': 'Real time chat your agents work inside',

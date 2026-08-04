@@ -75,6 +75,13 @@
 .prio__dot{ width:7px; height:7px; border-radius:2px; display:inline-block; flex:none; }
 .spill{ display:inline-flex; align-items:center; gap:6px; height:21px; padding:0 9px; border-radius:var(--r-sm); font-size:11px; background:var(--fill); border:1px solid var(--border); color:var(--text); white-space:nowrap; }
 .spill__dot{ width:6px; height:6px; border-radius:99px; display:inline-block; flex:none; }
+/* The stage pill as a CONTROL (list + table rows). Same box as the static pill so a row's rhythm is
+   unchanged whether or not the reader may move the task — only the affordances are added. */
+.spill--btn{ max-width:100%; font:inherit; font-size:11px; cursor:pointer; transition:background .12s, border-color .12s, color .12s; }
+.spill--btn:hover{ background:var(--fill-2); border-color:var(--text-3); color:var(--text-strong); }
+.spill--btn:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.spill__t{ overflow:hidden; text-overflow:ellipsis; }
+.spill--btn svg{ flex:none; opacity:.45; margin:0 -3px 0 -1px; }
 .lbl{ display:inline-flex; align-items:center; height:16px; padding:0 7px; border-radius:3px; font-size:9.5px; background:var(--fill-2); color:var(--text-2); white-space:nowrap; }
 
 /* ============================ BOARD (rounded board box, sharp tickets inside) ============================ */

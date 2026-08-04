@@ -8,6 +8,7 @@ import { teamApi } from '@/lib/teamApi';
 import {
   FLOW_META, TYPE_ICON, PRIORITY_META, STATUS_LABEL, PHASE_META,
   wfColumns, wfLabel, wfPhaseOf, wfHasState, fmtDate,
+  wfMoveCheck, wfMoveMenuItems,
 } from '@/components/act/util';
 /* THE Act board, reused verbatim — My tasks is the same wall over a cross-initiative slice, so it
    must be the same component (columns, nesting, git-auto guards, legality, the move-to menu), not a
@@ -15,7 +16,7 @@ import {
 import BoardView from '@/components/act/BoardView';
 import {
   SegmentedControl, Icon, Select,
-  Skeleton, Button, EmptyState,
+  Skeleton, Button, EmptyState, useMenu,
 } from '@/components/atmos-ui';
 import SectionFilter, { TopBarSearch } from '@/components/common/SectionFilter';
 import './mytasks.css';
@@ -105,6 +106,9 @@ export default function MyTasksPage({ onOpenTask }) {
      view switcher rather than inside the Filter popover — exactly where Act puts its own board
      selector. '' = untouched; the EFFECTIVE `bind` is derived below (busiest type wins). */
   const [bindSel, setBind] = useState('');
+  /* Held HERE, not inside StagePill: the atoms below are re-declared on every render, so a hook
+     called inside one would belong to a component type React remounts each time. */
+  const openMenu = useMenu();
 
   /* READ ORDERING (mirrors ActTab's loadSeq). The focus refetch can START before a move and RESOLVE
      after it, setData()-ing the pre-move state — the card visibly snaps back and the drag reads as
@@ -307,18 +311,43 @@ export default function MyTasksPage({ onOpenTask }) {
     }
   };
 
+  /* The LIST's mover. BoardView applies these same rules to a drag before calling `doTransition`;
+     a list row has no column to drop on, so it validates here against the task's own workflow and
+     then hands the already-decided `force` to the identical handler. */
+  const moveTask = (t, w, to) => {
+    const v = wfMoveCheck(w, t.status, to);
+    if (!v.ok) { if (v.reason) toast(v.reason, { type: 'warn' }); return; }
+    doTransition(t.id, to, v.force);
+  };
+
 
   /* ---------- atoms (mirror the Act board so the look is identical) ---------- */
   const TypeChip = ({ t }) => { const m = typeMeta(t); return <span className="tchip" style={{ '--tc': m.color }}>{m.label}</span>; };
   const PrioTag = ({ t }) => { const m = prioMeta(t); return <span className="prio" title={`Priority · ${m.label}`}><span className="prio__dot" style={{ background: m.color }} />{m.label}</span>; };
   const IniChip = ({ id, full }) => { const x = iniInfo(id); return <span className="spill" title={`${x.code} · ${x.name}`}><span className="spill__dot" style={{ background: x.color }} />{x.code}{full ? ` · ${x.name}` : ''}</span>; };
   /* the CURRENT stage, named by the task's OWN workflow (a custom stage reads as its real name, not
-     a hardcoded ladder label), colored by that stage's universal phase. */
+     a hardcoded ladder label), colored by that stage's universal phase — AND the control that changes
+     it, so List is a place you can work rather than only read. Same shared menu the board card opens.
+
+     The workflow is the task's OWN (`workflow_key`), never the board's representative one: this list
+     spans initiatives, so two rows can run differently-edited workflows of the same tag and each must
+     offer only its own onward states. A task whose workflow could not be resolved stays a static pill
+     rather than guessing a ladder for it. */
   const StagePill = ({ t }) => {
     const p = phaseOf(t);
     const w = wfBy[t.workflow_key || ''] || null;
     const label = w ? wfLabel(w, t.status) : (STATUS_LABEL[t.status] || PHASE[p].label);
-    return <span className="spill"><span className="spill__dot" style={{ background: PHASE[p].color }} />{label}</span>;
+    const dot = <span className="spill__dot" style={{ background: PHASE[p].color }} />;
+    if (!w) return <span className="spill">{dot}{label}</span>;
+    return (
+      <button type="button" className="spill spill--btn" title={`${label} — change stage`}
+        onClick={(e) => {
+          e.stopPropagation();          // the row itself opens the task
+          openMenu(e.currentTarget, wfMoveMenuItems(w, t.status, (to) => moveTask(t, w, to)));
+        }}>
+        {dot}<span className="spill__t">{label}</span><Icon name="chevDown" size={10} />
+      </button>
+    );
   };
 
   /* ---------- list ---------- */
@@ -342,7 +371,9 @@ export default function MyTasksPage({ onOpenTask }) {
               <div className="lst-group__h"><span className="lst-group__dot" style={{ background: g[2] }} /><span className="lst-group__t">{g[0]}</span><span className="lst-group__n">{rows.length}</span><span className="lst-group__pct faint mono">{doneN}/{rows.length} done</span></div>
               {rows.map((t) => (
                 <div className="lst-row" role="button" tabIndex={0} key={t.id} onClick={() => openTask(t)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
+                  /* Only when the ROW itself has focus. Without the target check, Enter on the stage
+                     pill inside it would open the menu AND open the task. */
+                  onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t); } }}>
                   <span className="lst-c-title"><span className="lst-id">{t.human_id || t.task_ref}</span><TypeChip t={t} /><span className={`lst-title ${isDone(t) ? 'lst-title--done' : ''}`}>{isBug(t) && <span className="kb-flag"><Icon name="flag" size={10} /></span>} {t.title}</span>{isBlocked(t) && <span className="lst-blk" title="Blocked"><Icon name="link" size={11} /></span>}</span>
                   <span className="lst-c-as"><IniChip id={t.initiative_id} /></span>
                   <span className="lst-c-pri"><PrioTag t={t} /></span><span className="lst-c-st"><StagePill t={t} /></span><span className="lst-c-est mono">{estOf(t)}h</span><span className="lst-c-due mono">{dueOf(t) || '—'}</span>

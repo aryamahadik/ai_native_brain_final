@@ -730,7 +730,7 @@ function RichNodesTable({ rows, loading, selected, onOpen, empty, hasFilters }) 
       >
         {hasFilters
           ? 'Try clearing a filter or changing your search.'
-          : 'Connect integrations and run the AI Brain to build this workspace’s knowledge graph.'}
+          : 'Connect integrations and run Corvex to build this workspace’s knowledge graph.'}
       </EmptyState>
     );
   }

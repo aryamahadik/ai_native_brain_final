@@ -232,7 +232,7 @@ def _empty_scope_error(recipe, side, sides):
         "integration": integ, "streams": streams,
         "error": (f"no records at all for {where} in this workspace's knowledge graph "
                   f"({sides}), so there is nothing to measure. The metric was locked against a "
-                  f"knowledge graph that had this data. Run the AI Brain in THIS workspace so its "
+                  f"knowledge graph that had this data. Run Corvex in THIS workspace so its "
                   f"graph carries {integ} records, then take a reading again."),
     }
 

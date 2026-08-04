@@ -107,7 +107,7 @@ function StageRow({ s, i }) {
   );
 }
 
-// ── "Run AI Brain" — the write-path pipeline runner (target-only; no reference
+// ── "Run Corvex" — the write-path pipeline runner (target-only; no reference
 //    screen — restyled onto the same phead/block/card/kpis language as the rest
 //    of the port) ────────────────────────────────────────────────────────────
 function BrainRun({ onExit }) {
@@ -189,7 +189,7 @@ function BrainRun({ onExit }) {
         <div className="phead">
           <div className="phead__title">
             <div className="eyebrow">WRITE PATH · KNOWLEDGE GRAPH</div>
-            <h1>Run the AI Brain</h1>
+            <h1>Run Corvex</h1>
             <p className="faint" style={{ maxWidth: 640, lineHeight: 1.6, marginTop: 6 }}>
               The complete write path over <strong className="strong">{fmt(data?.total_raw)}</strong> raw records — dedup, embed, route, extract across the S / H / T lanes, verify, resolve, write to the graph, then topics. 15 stages, end to end. Watch each stage report its real numbers, then trace a single record through the brain.
             </p>
@@ -206,7 +206,7 @@ function BrainRun({ onExit }) {
                   </Button>
                 )}
                 <Button variant="accent" pill onClick={onRun} disabled={running} icon={running ? <Spinner size={14} /> : 'bolt'}>
-                  {running ? 'Running…' : 'Run AI Brain'}
+                  {running ? 'Running…' : 'Run Corvex'}
                 </Button>
               </div>
               <span className="faint mono" style={{ fontSize: 'var(--t-micro)' }}>
@@ -292,7 +292,7 @@ function BrainRun({ onExit }) {
   );
 }
 
-// ── root: Connect & Sync ⇄ Run AI Brain ─────────────────────────────────────────
+// ── root: Connect & Sync ⇄ Run Corvex ─────────────────────────────────────────
 export default function IntegrationsPage({ theme, onToggleTheme, deepLink, onConsumeDeepLink, onOpenChange, onSubChange }) {
   const [tab, setTab] = useState('connect');   // 'connect' | 'brain'
   // A /integrations/:slug deep-link must land on the Connect view (where the detail lives).
@@ -305,7 +305,7 @@ export default function IntegrationsPage({ theme, onToggleTheme, deepLink, onCon
     }
     setShellNav({
       section: 'integrations',
-      trail: [{ label: 'Run AI Brain' }],
+      trail: [{ label: 'Run Corvex' }],
       onRoot: () => setTab('connect'),
       back: { label: 'Integrations', onClick: () => setTab('connect') },
     });
@@ -324,9 +324,9 @@ export default function IntegrationsPage({ theme, onToggleTheme, deepLink, onCon
         )}
         {tab === 'brain' && (
           <div className="integrations-layout__pane">
-            {/* No rail. It held exactly two rows — "Connect & Sync" and "Run AI Brain" — i.e. a
+            {/* No rail. It held exactly two rows — "Connect & Sync" and "Run Corvex" — i.e. a
                 236px column spent on a two-way switch that already exists at both ends: the
-                catalog header has a "Run AI Brain" button, and BrainRun leads with its own
+                catalog header has a "Run Corvex" button, and BrainRun leads with its own
                 "← Integrations". */}
             <div className="ig-work" style={{ flex: 1, minHeight: 0 }}>
               <div className="grow" style={{ minHeight: 0, overflowY: 'auto' }}>

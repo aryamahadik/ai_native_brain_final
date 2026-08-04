@@ -162,6 +162,62 @@ export function wfAutoStates(wf) {
   return new Set((wf?.stages || []).filter((s) => AUTO_ROLES.has(s.role)).map((s) => s.id));
 }
 
+/* ── MOVING A TASK — ONE rule set, shared by every surface that offers the move ──────────────────
+   These two lived inside BoardView, so the board was the only place a stage could be changed and
+   the list views were read-only. Lifting them here is what lets a list row offer exactly the moves
+   the board offers, on the same evidence, instead of a second implementation that drifts — the same
+   reason My tasks reuses BoardView itself rather than re-drawing a wall.
+
+   NOTE both take the workflow as an argument. The board has ONE selected workflow; a list is a
+   cross-workflow surface, so each row must resolve its own via `taskWorkflow(t, …)`. */
+
+/** The states a person may send `status` to: the legal onward arrows (minus the git-driven ones),
+ *  then any Done state that is not already one arrow away. `skip` marks that second group, which
+ *  the caller labels — closing a task is always one tap, never a ceremony to argue with. */
+export function wfMoveTargets(wf, status) {
+  const auto = wfAutoStates(wf);
+  const legal = wfNext(wf, status).filter((to) => !auto.has(to));
+  const skip = [...wfDoneStates(wf)].filter((d) => d !== status && !legal.includes(d));
+  return [...legal, ...skip].map((to) => ({ to, skip: !legal.includes(to) }));
+}
+
+/** May `from → to` happen, and does it need the server's `force`?
+ *  `{ ok:false }` with no reason is a silent no-op (same state); a reason is worth a toast. */
+export function wfMoveCheck(wf, from, to) {
+  if (!to || from === to) return { ok: false, force: false, reason: '' };
+  const auto = wfAutoStates(wf);
+  // The git → PR → merge → Verifying engine owns these columns; a person does not hand-move into one.
+  if (auto.has(to)) return { ok: false, force: false, reason: `“${wfLabel(wf, to)}” advances automatically from git.` };
+  /* MOVING TO DONE IS ALWAYS HONOURED, DIRECTLY. Saying a task is finished is a statement, not a
+     request; `force` skips the server's legality check, while its real guards (an open child bug,
+     cancelation) still apply and still come back as a refusal. */
+  if (wfDoneStates(wf).has(to)) return { ok: true, force: true, reason: '' };
+  if (to !== 'canceled' && !wfIsLegal(wf, from, to)) {
+    return {
+      ok: false,
+      force: false,
+      reason: auto.has(from)
+        ? 'This column advances from git — move only along an allowed path.'
+        : `Not an allowed move on ${wf?.name || 'this workflow'}.`,
+    };
+  }
+  return { ok: true, force: false, reason: '' };
+}
+
+/** The "move to…" menu for a task, in the `useMenu` item shape. Every surface that can change a
+ *  stage builds its menu from here, so the board card and a list row always offer the same options
+ *  in the same order with the same labels. */
+export function wfMoveMenuItems(wf, status, onPick) {
+  const targets = wfMoveTargets(wf, status);
+  if (!targets.length) return [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }];
+  return targets.map(({ to, skip }) => ({
+    label: wfLabel(wf, to),
+    dot: (PHASE_META[wfPhaseOf(wf, to)] || PHASE_META.todo).color,
+    sub: skip ? 'skip ahead' : undefined,
+    onClick: () => onPick(to),
+  }));
+}
+
 /* The card DESCRIPTION snippet — the task's definition, shown clamped on board cards.
    Strips the machine-appended code-analysis section (implementation evidence, not task
    prose) and flattens markdown syntax so the snippet reads as plain text. */

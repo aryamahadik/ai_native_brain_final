@@ -7,7 +7,8 @@ import React, { useMemo, useState } from 'react';
 import { toast } from '@/lib/notify';
 import {
   FLOW_META, PRIORITY_META, PHASE_META, PHASE_ORDER, priToTag, isClosed, childrenOf,
-  wfColumns, wfLabel, wfPhaseOf, wfIsLegal, wfNext, wfAutoStates, wfInitial, wfDoneStates,
+  wfColumns, wfLabel, wfPhaseOf, wfAutoStates, wfInitial,
+  wfMoveCheck, wfMoveMenuItems,
   taskWorkflow, ActAvatar, fmtDate, cardDesc,
 } from './util';
 import { Icon, useMenu } from '@/components/atmos-ui';
@@ -76,8 +77,7 @@ export default function BoardView({
   const tree = allTasks || tasks;
   const wf = workflow || null;
   const cols = useMemo(() => wfColumns(wf), [wf]);         // ordered state ids = the columns
-  const auto = useMemo(() => wfAutoStates(wf), [wf]);      // git-advanced (locked) columns
-  const doneCols = useMemo(() => wfDoneStates(wf), [wf]);  // the workflow's terminal (Done) states
+  const auto = useMemo(() => wfAutoStates(wf), [wf]);      // git-advanced (locked) columns — a card in one is not draggable
   const initial = wfInitial(wf);
 
   // tasks that belong to THIS workflow's board (explicit workflow_id, else flow→tag match).
@@ -136,26 +136,16 @@ export default function BoardView({
     return m;
   }, [inType, cols, initial]);   // eslint-disable-line
 
+  /* A card can be hand-moved between MANUAL columns. The git-driven columns (In Review / Merged /
+     Verifying on the Engineering board) stay locked, so the git → PR → merge → Verifying engine still
+     owns those transitions while To Do / In Progress / Done are freely draggable. The rule itself now
+     lives in `wfMoveCheck` (util), because the LIST views offer the same move and must not answer this
+     question differently from the board. */
   const move = (id, to) => {
-    const t = tree.find((x) => x.id === id); if (!t || t.status === to) return;
-    // A card can be hand-moved between MANUAL columns. The git-driven columns (In Review / Merged /
-    // Verifying on the Engineering board) stay locked — the two guards below reject a drop INTO a git-auto
-    // column and any move the workflow doesn't allow, so the git → PR → merge → Verifying engine still owns
-    // those transitions while To Do / In Progress / Done are freely draggable.
-    if (auto.has(to)) { toast(`“${wfLabel(wf, to)}” advances automatically from git.`); return; }
-    // MOVING TO DONE IS ALWAYS HONOURED, DIRECTLY — no confirm, no rejection. Dropping a card on the
-    // Done column is an explicit statement that the work is finished; the branch/merge/verify ceremony
-    // is the AUTOMATED path, not a gate on the person telling the board. `force` skips the legality
-    // check server-side (act/engine.transition); its real guards — an open child bug, cancelation —
-    // still apply and still surface as a toast.
-    if (doneCols.has(to)) { onTransition(id, to, true); return; }
-    if (auto.has(t.status) && to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
-      toast('This column advances from git — move only along an allowed path.'); return;
-    }
-    if (to !== 'canceled' && !wfIsLegal(wf, t.status, to)) {
-      toast(`Not an allowed move on ${wf?.name || 'this workflow'}.`); return;
-    }
-    onTransition(id, to);
+    const t = tree.find((x) => x.id === id); if (!t) return;
+    const v = wfMoveCheck(wf, t.status, to);
+    if (!v.ok) { if (v.reason) toast(v.reason); return; }
+    onTransition(id, to, v.force);
   };
   const endDrag = () => { setDrag(null); setOverCol(null); };
   const drop = (to) => { const t = drag; endDrag(); if (!t) return; move(t.id, to); };
@@ -164,18 +154,7 @@ export default function BoardView({
   // the workflow's Done state even when it isn't one arrow away (same rule as the drop above: closing
   // a task is always one direct tap, never a ceremony to argue with).
   const openMoveMenu = (el, t) => {
-    const legal = wfNext(wf, t.status).filter((to) => !auto.has(to));
-    const skip = [...doneCols].filter((d) => d !== t.status && !legal.includes(d));
-    const targets = [...legal, ...skip];
-    const item = (to) => ({
-      label: wfLabel(wf, to),
-      dot: (PHASE_META[wfPhaseOf(wf, to)] || PHASE_META.todo).color,
-      sub: legal.includes(to) ? undefined : 'skip ahead',
-      onClick: () => move(t.id, to),
-    });
-    openMenu(el, targets.length
-      ? targets.map(item)
-      : [{ label: 'No available moves', sub: 'This state has no outgoing arrow' }]);
+    openMenu(el, wfMoveMenuItems(wf, t.status, (to) => move(t.id, to)));
   };
 
   if (!tasks.length) return <ActEmpty />;

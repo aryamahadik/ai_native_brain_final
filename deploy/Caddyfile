@@ -27,6 +27,12 @@ vernais.com {
 		reverse_proxy 127.0.0.1:8000
 	}
 
+	# The AI Brain page was renamed to Corvex. `/ai-brain` has been linked, shared and indexed, so it
+	# stays reachable — permanently, which is what passes the accumulated ranking signal to the new URL
+	# rather than stranding it. Must sit ABOVE the static `handle` below: there is no /ai-brain file any
+	# more, so without this the path falls through to handle_errors and answers an honest but useless 404.
+	redir /ai-brain /corvex permanent
+
 	# marketing site (Vite static build, PRERENDERED per route by scripts/prerender.mjs)
 	handle {
 		root * __REPO__/vernais_website/dist

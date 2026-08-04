@@ -649,7 +649,7 @@
 /* ---- First-load hero entrance ---- */
 /* ============================================================= */
 /* First-load hero entrance — gentle staggered rise.             */
-/* Matches site convention (ai-brain, contact, how-it-works…).    */
+/* Matches site convention (corvex, contact, how-it-works…).    */
 /* Hero has 3 above-the-fold elements: eyebrow, h1, sub-line.     */
 /* ============================================================= */
 @keyframes pricing-rise {

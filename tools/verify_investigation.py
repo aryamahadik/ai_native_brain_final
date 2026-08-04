@@ -396,7 +396,7 @@ def g11_take_reading():
     check("G11 an empty scope is an error, not a reading of zero",
           err["ok"] is False and err["empty_scope"] is True)
     check("G11 the empty-scope message names the integration and the fix",
-          "mixpanel" in err["error"] and "AI Brain" in err["error"])
+          "mixpanel" in err["error"] and "Corvex" in err["error"])
 
     # (b) vocabulary mismatch — records exist, the metric's values do not
     verr = MR._vocabulary_error(

@@ -485,7 +485,7 @@ export const RELEASES: Release[] = [
       {
         kind: 'improved',
         lead: 'The graph updates itself',
-        text: 'Records added by a sync, and pages from a web scrape, join the graph without pressing Run AI Brain, matched against everything already there.',
+        text: 'Records added by a sync, and pages from a web scrape, join the graph without pressing Run Corvex, matched against everything already there.',
       },
       {
         kind: 'improved',

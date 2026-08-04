@@ -46,7 +46,7 @@ export default function ShellDemo() {
           <>
             <Search placeholder="Search initiatives…" />
             <span   />
-            <Button icon="refresh" size="sm">Run AI Brain</Button>
+            <Button icon="refresh" size="sm">Run Corvex</Button>
             <Button variant="accent" icon="plus" size="sm">New</Button>
           </>
         }

@@ -1,0 +1,532 @@
+.corvex-root .corvex-page {
+  --blaze-orange:var(--accent); --mine-shaft:#292929; --card-bg:#f7f6f5; --black:#000;
+  --crowshead-41:rgba(4,3,1,.41); --muted-41:rgba(4,3,1,.41); --muted-59:rgba(3,3,2,.59);
+  --hairline:rgba(34,23,11,.09); --grid-line:#e8e6e4;
+  --container:1336px; --tag-w:213.75px;
+  --ease:cubic-bezier(.22,.61,.36,1); --spring:cubic-bezier(.34,1.4,.5,1);
+  --serif:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --display:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --hero-display:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  scroll-behavior:smooth; scroll-padding-top:88px;
+  margin:0; background:#000; color:var(--mine-shaft);
+  font-family:var(--sans); font-size:16px; font-weight:400; line-height:1.5;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility; font-feature-settings:"kern" 1,"liga" 1;
+  overflow-x:hidden;
+}
+.corvex-root .corvex-page *, .corvex-root .corvex-page *::before, .corvex-root .corvex-page *::after {box-sizing:border-box}
+.corvex-root .corvex-page p {margin:0}
+.corvex-root .corvex-page h1, .corvex-root .corvex-page h2, .corvex-root .corvex-page h3, .corvex-root .corvex-page h4 {margin:0;font-weight:400}
+.corvex-root .corvex-page ul {margin:0;padding:0;list-style:none}
+.corvex-root .corvex-page a {color:inherit;text-decoration:none}
+.corvex-root .corvex-page b, .corvex-root .corvex-page strong {font-weight:600}
+.corvex-root .corvex-page em {font-style:italic}
+.corvex-root .corvex-page code {font-family:var(--mono)}
+.corvex-root .corvex-page :focus-visible {outline:2px solid var(--blaze-orange);outline-offset:2px;border-radius:2px}
+.corvex-root .corvex-container {width:min(var(--container),100%);margin:0 auto;padding:0 24px}
+.corvex-root .corvex-pad {padding:120px 0}
+.corvex-root .corvex-pad-dark {padding:120px 0 96px}
+.corvex-root .corvex-dark {background:#000;color:#fff}
+.corvex-root .corvex-nearblack {background:#0a0a0a;color:#fff}
+.corvex-root .corvex-nebula {background:#0a0403;color:#fff}
+.corvex-root .corvex-white {background:#fff;color:var(--mine-shaft)}
+.corvex-root .corvex-warm {background:var(--card-bg);color:var(--mine-shaft)}
+.corvex-root .corvex-hero, .corvex-root .corvex-thesis, .corvex-root .corvex-brain, .corvex-root .corvex-investigator, .corvex-root .corvex-casefile, .corvex-root .corvex-measured, .corvex-root .corvex-lanes, .corvex-root .corvex-grounded, .corvex-root .corvex-explore, .corvex-root .corvex-cta {position:relative}
+.corvex-root .corvex-scroll-x {overflow-x:auto;-webkit-overflow-scrolling:touch}
+.corvex-root .corvex-h1 {
+  font-family:var(--hero-display);font-weight:300;
+  font-size:clamp(40px,3.4vw,56px);line-height:1.06;letter-spacing:-.03em;
+}
+.corvex-root .corvex-h2 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(36px,4.5vw,52px);line-height:1.08;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.corvex-root .corvex-h2--onDark {color:#fff}
+.corvex-root .corvex-h3 {
+  font-family:var(--display);font-weight:400;
+  font-size:clamp(22px,2.4vw,28px);line-height:1.12;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.corvex-root .corvex-h3--onDark {color:#fff}
+.corvex-root .corvex-eyebrow {
+  display:block;margin:0 0 16px;font-family:var(--sans);font-weight:500;
+  font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(41,41,41,.4);
+}
+.corvex-root .corvex-eyebrow--accent {color:var(--blaze-orange);opacity:.85}
+.corvex-root .corvex-eyebrow--light {color:rgba(255,255,255,.42)}
+.corvex-root .corvex-eyebrow-num {font-family:var(--mono);font-weight:500;letter-spacing:0;color:var(--muted-59)}
+.corvex-root .corvex-eyebrow--light .corvex-eyebrow-num {color:rgba(255,255,255,.55)}
+.corvex-root .corvex-sub {
+  font-family:var(--sans);font-weight:400;font-size:17px;line-height:26px;
+  letter-spacing:-.18px;color:var(--muted-59);
+}
+.corvex-root .corvex-sub--onDark {color:rgba(255,255,255,.6)}
+.corvex-root .corvex-sub b, .corvex-root .corvex-sub em {color:var(--mine-shaft);font-style:normal}
+.corvex-root .corvex-sub em {font-style:italic}
+.corvex-root .corvex-sub--onDark b, .corvex-root .corvex-sub--onDark em {color:#fff}
+.corvex-root .corvex-body {
+  font-family:var(--sans);font-weight:400;font-size:15px;line-height:22px;
+  letter-spacing:-.15px;color:var(--muted-59);
+}
+.corvex-root .corvex-body--onDark {color:rgba(255,255,255,.6)}
+.corvex-root .corvex-body b {color:var(--mine-shaft)}
+.corvex-root .corvex-body em {font-style:italic;color:var(--mine-shaft)}
+.corvex-root .corvex-body--onDark b, .corvex-root .corvex-body--onDark em {color:#fff}
+.corvex-root .corvex-lead {
+  font-family:var(--display);font-weight:400;font-size:clamp(24px,2.6vw,30px);
+  line-height:1.3;letter-spacing:-.02em;color:var(--mine-shaft);
+}
+.corvex-root .corvex-lead--onDark {color:#fff}
+.corvex-root .corvex-muted {color:var(--muted-41)}
+.corvex-root .corvex-h2--onDark .corvex-muted, .corvex-root .corvex-lead--onDark .corvex-muted, .corvex-root .corvex-nebula .corvex-muted, .corvex-root .corvex-nearblack .corvex-muted, .corvex-root .corvex-dark .corvex-muted {color:rgba(255,255,255,.42)}
+.corvex-root .corvex-mono {font-family:var(--mono);font-size:.9em;letter-spacing:0;word-break:break-word}
+.corvex-root .corvex-code-accent {color:var(--blaze-orange)}
+.corvex-root .corvex-dim {color:rgba(255,255,255,.25)}
+.corvex-root .corvex-head {max-width:820px;margin-bottom:56px}
+.corvex-root .corvex-head .corvex-sub {margin-top:20px}
+.corvex-root .corvex-head .corvex-sub + .corvex-sub {margin-top:14px}
+.corvex-root .corvex-head .corvex-lead {margin-top:22px}
+.corvex-root .corvex-investigator .corvex-head .corvex-h2 {margin-top:24px}
+.corvex-root .corvex-sub-head {margin-top:-16px;margin-bottom:40px}
+.corvex-root .corvex-sub-head .corvex-mono {font-size:.78em}
+.corvex-root .corvex-btn {
+  display:inline-flex;align-items:center;justify-content:center;height:32px;
+  padding:0 18px;border-radius:160px;border:1px solid transparent;
+  font-family:var(--sans);font-weight:500;font-size:14px;letter-spacing:-.14px;
+  white-space:nowrap;cursor:pointer;text-decoration:none;
+  transition:transform .2s var(--ease),background .2s,border-color .2s,box-shadow .2s,color .2s;
+}
+.corvex-root .corvex-btn:hover {transform:translateY(-1px)}
+.corvex-root .corvex-btn--solid-light {background:#fff;color:#000}
+.corvex-root .corvex-btn--solid-light:hover {box-shadow:0 8px 32px rgba(255,255,255,.15)}
+.corvex-root .corvex-btn--outline {background:#fff;color:var(--mine-shaft);border-color:var(--hairline)}
+.corvex-root .corvex-btn--outline:hover {border-color:rgba(41,41,41,.18);background:#faf9f8}
+.corvex-root .corvex-btn--outline-dark {background:transparent;color:#fff;border-color:rgba(255,255,255,.3)}
+.corvex-root .corvex-btn--outline-dark:hover {background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.5)}
+.corvex-root .corvex-btn--ghost {background:transparent;color:#fff;border-color:rgba(255,255,255,.22)}
+.corvex-root .corvex-btn--ghost:hover {border-color:rgba(255,255,255,.4)}
+.corvex-root .corvex-pill {
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:160px;
+  font-family:var(--sans);font-size:10.5px;font-weight:500;line-height:1.3;white-space:nowrap;
+}
+.corvex-root .corvex-pill--ok {background:rgba(22,163,74,.1);color:#15803d}
+.corvex-root .corvex-pill--new {background:rgba(59,130,246,.1);color:#1d4ed8}
+.corvex-root .corvex-pill--hot {background:rgba(91, 155, 213,.12);color:#3f7fb8}
+.corvex-root .corvex-pill--draft {background:#f0efed;color:var(--muted-59)}
+.corvex-root .corvex-grid {
+  display:grid;border-top:1px solid var(--grid-line);border-left:1px solid var(--grid-line);background:transparent;
+}
+.corvex-root .corvex-grid--2 {grid-template-columns:1fr 1fr}
+.corvex-root .corvex-grid--3 {grid-template-columns:repeat(3,1fr)}
+.corvex-root .corvex-grid--4 {grid-template-columns:repeat(4,1fr)}
+.corvex-root .corvex-cell {
+  padding:28px;display:flex;flex-direction:column;background:#fff;min-width:0;
+  border-right:1px solid var(--grid-line);border-bottom:1px solid var(--grid-line);
+}
+.corvex-root .corvex-cell-h {margin-bottom:12px}
+.corvex-root .corvex-nearblack .corvex-grid, .corvex-root .corvex-nebula .corvex-grid, .corvex-root .corvex-dark .corvex-grid {border-color:#262626}
+.corvex-root .corvex-nearblack .corvex-cell, .corvex-root .corvex-nebula .corvex-cell, .corvex-root .corvex-dark .corvex-cell {background:#0c0c0c;border-color:#262626;color:#fff}
+.corvex-root .corvex-warm .corvex-cell {background:#fff}
+.corvex-root .corvex-list {margin:16px 0 0;display:flex;flex-direction:column;gap:10px}
+.corvex-root .corvex-list li {
+  position:relative;padding-left:20px;font-family:var(--sans);font-size:15px;
+  line-height:22px;letter-spacing:-.15px;color:var(--muted-59);
+}
+.corvex-root .corvex-list li::before {content:"";position:absolute;left:2px;top:9px;width:5px;height:5px;border-radius:50%;background:var(--muted-41)}
+.corvex-root .corvex-list li b {color:var(--mine-shaft)}
+.corvex-root .corvex-caption {margin-top:16px;color:var(--muted-41);font-style:italic}
+.corvex-root .corvex-note {
+  position:relative;border:1px solid var(--hairline);border-radius:10px;background:#fafaf9;padding:18px 20px;margin-top:28px;
+}
+.corvex-root .corvex-note::before {
+  content:"NOTE";display:block;margin-bottom:8px;font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--muted-41);
+}
+.corvex-root .corvex-note p {font-family:var(--sans);font-size:14px;line-height:21px;color:var(--muted-59)}
+.corvex-root .corvex-note--dark {background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+.corvex-root .corvex-note--dark::before {color:rgba(255,255,255,.4)}
+.corvex-root .corvex-note--dark p {color:rgba(255,255,255,.6)}
+.corvex-root .corvex-receipt {
+  margin:0;font-family:var(--mono);font-size:12.5px;line-height:22px;letter-spacing:0;
+  background:var(--card-bg);border:1px solid var(--hairline);border-radius:10px;
+  padding:20px 22px;color:var(--mine-shaft);overflow-x:auto;white-space:pre;
+}
+.corvex-root .corvex-receipt .k {color:var(--muted-41)}
+.corvex-root .corvex-receipt .v {color:var(--mine-shaft)}
+.corvex-root .corvex-receipt .accent {color:var(--blaze-orange);font-weight:500}
+.corvex-root .corvex-warm .corvex-receipt {background:#fff}
+.corvex-root .corvex-visual {margin-top:28px}
+.corvex-root .corvex-block {margin-top:48px;padding-top:48px;border-top:1px solid var(--hairline)}
+.corvex-root .corvex-nearblack .corvex-block, .corvex-root .corvex-nebula .corvex-block {border-top-color:rgba(255,255,255,.1)}
+.corvex-root .corvex-block-h {margin-bottom:16px}
+.corvex-root .corvex-block > .corvex-body {max-width:820px}
+.corvex-root .corvex-hero {min-height:min(100vh,780px);display:flex;align-items:center;overflow:hidden;padding:132px 0 96px}
+.corvex-root .corvex-hero-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(ellipse 55% 42% at 12% 55%,rgba(255,110,40,.16),transparent 62%),
+    radial-gradient(ellipse 80% 35% at 50% 42%,rgba(255,140,50,.06),transparent 70%);
+}
+.corvex-root .corvex-hero-vignette {
+  position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    radial-gradient(ellipse 82% 52% at 50% 42%,transparent 0%,#000 80%),
+    linear-gradient(180deg,transparent 60%,#000 100%);
+}
+.corvex-root .corvex-hero-inner {position:relative;z-index:2;max-width:900px}
+.corvex-root .corvex-hero-eyebrow {display:flex;align-items:center;gap:9px;margin-bottom:22px;color:rgba(255,255,255,.62)}
+.corvex-root .corvex-brand-dot {width:7px;height:7px;border-radius:50%;background:var(--blaze-orange);flex:0 0 auto;box-shadow:0 0 12px rgba(91, 155, 213,.6)}
+.corvex-root .corvex-hero-h1 {color:#fff;max-width:16ch;animation:corvex-rise .7s var(--ease) both;animation-delay:.1s}
+.corvex-root .corvex-hero-eyebrow {animation:corvex-rise .7s var(--ease) both}
+.corvex-root .corvex-hero-sub {
+  margin-top:24px;max-width:640px;font-family:var(--sans);font-size:17px;line-height:1.6;
+  letter-spacing:-.18px;color:rgba(255,255,255,.5);animation:corvex-rise .7s var(--ease) both;animation-delay:.24s;
+}
+.corvex-root .corvex-hero-sub em {font-style:italic}
+.corvex-root .corvex-hero-ctas {display:flex;flex-wrap:wrap;gap:14px;margin-top:36px;animation:corvex-rise .7s var(--ease) both;animation-delay:.38s}
+.corvex-root .corvex-hero-meta {
+  display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:34px;
+  font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.38);
+  animation:corvex-rise .7s var(--ease) both;animation-delay:.5s;
+}
+.corvex-root .corvex-hero-meta .corvex-mono {font-size:11px}
+.corvex-root .corvex-hero-sep {color:rgba(255,255,255,.22)}
+@keyframes corvex-rise {from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+.corvex-root .corvex-thesis {padding:110px 0;overflow:hidden}
+.corvex-root .corvex-thesis-grid {display:grid;grid-template-columns:1.02fr .98fr;gap:56px;align-items:center}
+.corvex-root .corvex-thesis-copy {max-width:580px}
+.corvex-root .corvex-thesis-copy .corvex-sub {margin-top:24px}
+.corvex-root .corvex-vs {margin-top:28px;display:flex;flex-direction:column;gap:0;border-top:1px solid rgba(255,255,255,.12)}
+.corvex-root .corvex-vs li {
+  padding:16px 0;border-bottom:1px solid rgba(255,255,255,.12);font-family:var(--sans);
+  font-size:16px;line-height:1.45;color:rgba(255,255,255,.62);letter-spacing:-.15px;
+}
+.corvex-root .corvex-vs li em {font-style:italic;color:#fff}
+.corvex-root .corvex-vs-key {font-family:var(--display);font-size:19px;letter-spacing:-.02em;color:#fff;margin-right:10px}
+.corvex-root .corvex-vs--accent .corvex-vs-key {color:var(--blaze-orange)}
+.corvex-root .corvex-split {
+  display:flex;align-items:center;gap:16px;padding:24px;
+  border:1px solid rgba(255,255,255,.1);border-radius:16px;background:rgba(255,255,255,.03);
+  box-shadow:0 30px 70px rgba(0,0,0,.5);
+}
+.corvex-root .corvex-split-panel {flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:12px}
+.corvex-root .corvex-split-panel--drop {background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.08)}
+.corvex-root .corvex-split-panel--cause {background:#0f0f0f;border:1px solid rgba(91, 155, 213,.28)}
+.corvex-root .corvex-split-tag {font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.42)}
+.corvex-root .corvex-split-tag--accent {color:var(--blaze-orange)}
+.corvex-root .corvex-split-h {font-family:var(--display);font-size:18px;letter-spacing:-.02em;color:rgba(255,255,255,.85)}
+.corvex-root .corvex-chart {width:100%;height:78px;display:block}
+.corvex-root .corvex-split-caption {font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.4)}
+.corvex-root .corvex-split-arrow {flex:0 0 auto;font-size:22px;color:rgba(255,255,255,.3)}
+.corvex-root .corvex-mini-timeline {display:flex;flex-direction:column;gap:9px;margin-top:2px}
+.corvex-root .corvex-mini-timeline li {display:flex;align-items:center;gap:9px;font-family:var(--sans);font-size:12.5px;color:rgba(255,255,255,.7)}
+.corvex-root .corvex-mini-tick {width:15px;height:15px;border-radius:50%;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700}
+.corvex-root .corvex-mini-tick--done {background:rgba(22,163,74,.16);color:#4ade80}
+.corvex-root .corvex-mini-tick--live {background:rgba(91, 155, 213,.2);border:1px solid rgba(91, 155, 213,.5);animation:corvex-pulse 1.6s var(--ease) infinite}
+.corvex-root .corvex-cause-result {margin-top:6px;display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08)}
+.corvex-root .corvex-src-chip {
+  display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:160px;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);
+  font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.82);align-self:flex-start;
+}
+.corvex-root .corvex-src-dot {width:6px;height:6px;border-radius:50%;background:var(--blaze-orange);flex:0 0 auto}
+.corvex-root .corvex-cause-line {font-family:var(--display);font-size:17px;line-height:1.3;letter-spacing:-.02em;color:#fff}
+.corvex-root .corvex-cause-line code {font-size:.8em;color:var(--blaze-orange)}
+.corvex-root .corvex-graph-frame {
+  margin-top:8px;padding:28px;border:1px solid var(--grid-line);border-radius:14px;background:var(--card-bg);overflow:hidden;
+}
+.corvex-root .corvex-graph {width:100%;height:auto;min-width:0;display:block}
+.corvex-root .corvex-graph-topic {font-family:var(--mono);font-size:11px;fill:var(--muted-41);letter-spacing:.02em}
+.corvex-root .corvex-graph-glyph {font-family:var(--sans);font-size:10px;font-weight:600;fill:#fff;text-anchor:middle}
+.corvex-root .corvex-graph-lbl {font-family:var(--mono);font-size:11px;fill:var(--muted-59);text-anchor:middle}
+.corvex-root .corvex-graph-entity {font-family:var(--display);font-size:15px;fill:var(--mine-shaft);text-anchor:middle;letter-spacing:-.02em}
+.corvex-root .corvex-graph-entity-sub {font-family:var(--mono);font-size:10px;fill:var(--muted-41);text-anchor:middle}
+.corvex-root .corvex-node-tag {font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-41);margin-bottom:16px}
+.corvex-root .corvex-node-tag--accent {color:var(--blaze-orange)}
+.corvex-root .corvex-flow {
+  margin-top:28px;display:flex;flex-wrap:wrap;align-items:stretch;gap:12px;
+}
+.corvex-root .corvex-flow-step {
+  flex:1 1 200px;min-width:0;padding:18px 20px;background:var(--card-bg);border:1px solid var(--hairline);border-radius:10px;
+  display:flex;flex-direction:column;gap:8px;
+}
+.corvex-root .corvex-flow-key {font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-41)}
+.corvex-root .corvex-flow-txt {font-family:var(--sans);font-size:14px;line-height:20px;color:var(--mine-shaft)}
+.corvex-root .corvex-flow-arrow {align-self:center;color:var(--muted-41);font-size:18px;flex:0 0 auto}
+.corvex-root .corvex-flow-pill {align-self:center;flex:0 0 auto}
+.corvex-root .corvex-stage-grid {margin-top:0}
+.corvex-root .corvex-stage-code {
+  display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;
+  min-width:34px;height:24px;padding:0 8px;border-radius:160px;margin-bottom:16px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+  font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.7);
+}
+.corvex-root .corvex-stage-code code {font-size:11px}
+.corvex-root .corvex-timeline {
+  margin-top:36px;border:1px solid rgba(255,255,255,.1);border-radius:14px;background:#0f0f0f;overflow:hidden;
+}
+.corvex-root .corvex-timeline-chrome {
+  display:flex;align-items:center;gap:6px;padding:13px 16px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02);
+}
+.corvex-root .corvex-timeline-dot {width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.2)}
+.corvex-root .corvex-timeline-dot:nth-child(1) {background:#ff5f57}
+.corvex-root .corvex-timeline-dot:nth-child(2) {background:#febc2e}
+.corvex-root .corvex-timeline-dot:nth-child(3) {background:#28c840}
+.corvex-root .corvex-timeline-title {margin-left:auto;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.4)}
+.corvex-root .corvex-timeline-list {padding:8px 20px 16px}
+.corvex-root .corvex-tl-row {position:relative;display:flex;align-items:center;gap:14px;padding:15px 0 15px 30px}
+.corvex-root .corvex-tl-rail {position:absolute;left:9px;top:0;bottom:0;width:1px;background:rgba(255,255,255,.12)}
+.corvex-root .corvex-tl-rail--last {bottom:50%}
+.corvex-root .corvex-tl-row::before {
+  content:"";position:absolute;left:5px;top:50%;transform:translateY(-50%);
+  width:9px;height:9px;border-radius:50%;background:#0f0f0f;border:2px solid rgba(255,255,255,.3);z-index:1;
+}
+.corvex-root .corvex-tl-row--done::before {background:#28c840;border-color:#28c840}
+.corvex-root .corvex-tl-row--live::before {background:var(--blaze-orange);border-color:var(--blaze-orange);box-shadow:0 0 0 4px rgba(91, 155, 213,.2)}
+.corvex-root .corvex-tl-code {
+  flex:0 0 auto;font-family:var(--mono);font-size:10.5px;color:rgba(255,255,255,.42);
+  min-width:30px;padding:2px 7px;border-radius:5px;background:rgba(255,255,255,.05);text-align:center;
+}
+.corvex-root .corvex-tl-code--live {color:var(--blaze-orange);background:rgba(91, 155, 213,.12)}
+.corvex-root .corvex-tl-name {flex:1 1 auto;font-family:var(--display);font-size:19px;letter-spacing:-.02em;color:#fff}
+.corvex-root .corvex-tl-row--pending .corvex-tl-name {color:rgba(255,255,255,.4)}
+.corvex-root .corvex-tl-status {flex:0 0 auto}
+.corvex-root .corvex-tl-status--wait {
+  font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.32);
+}
+.corvex-root .corvex-tl-live {display:inline-flex;align-items:center;gap:8px;font-family:var(--sans);font-size:12.5px;font-weight:500;color:var(--blaze-orange)}
+.corvex-root .corvex-tl-pulse {width:8px;height:8px;border-radius:50%;background:var(--blaze-orange);animation:corvex-pulse 1.4s var(--ease) infinite}
+@keyframes corvex-pulse {0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+.corvex-root .corvex-case-split {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.86fr);gap:44px;align-items:stretch}
+.corvex-root .corvex-case-split .vph {aspect-ratio:auto;height:100%}
+.corvex-root .corvex-case-parts {display:flex;flex-direction:column}
+.corvex-root .corvex-case-part {padding:20px 0;border-bottom:1px solid var(--hairline)}
+.corvex-root .corvex-case-part:first-child {padding-top:0}
+.corvex-root .corvex-case-part:last-child {border-bottom:none;padding-bottom:0}
+.corvex-root .corvex-case-part .corvex-h3 {margin-bottom:8px}
+.corvex-root .corvex-measured-grid {margin-top:0}
+.corvex-root .corvex-measure-glyph {
+  display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;width:30px;height:30px;
+  border-radius:50%;border:1px solid var(--hairline);background:#fff;color:var(--muted-41);font-size:14px;margin-bottom:18px;
+}
+.corvex-root .corvex-measure-num {
+  align-self:flex-start;font-family:var(--mono);font-size:13px;color:var(--blaze-orange);
+  padding:5px 12px;border-radius:160px;background:rgba(91, 155, 213,.08);margin-bottom:18px;
+}
+.corvex-root .corvex-measure-num code {font-size:13px}
+.corvex-root .corvex-measured-grid .corvex-h3 {margin-bottom:10px}
+.corvex-root .corvex-metric-split {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.82fr);gap:44px;align-items:center;margin-bottom:28px}
+.corvex-root .corvex-metric-split .vph {aspect-ratio:1/1;height:auto}
+.corvex-root .corvex-metric-copy {display:flex;flex-direction:column;gap:16px}
+.corvex-root .corvex-metric-foot {color:var(--mine-shaft);font-weight:500}
+.corvex-root .corvex-composer {
+  margin-bottom:44px;max-width:680px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:#0f0f0f;
+  padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.4);
+}
+.corvex-root .corvex-composer-msg {
+  display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-bottom:16px;
+}
+.corvex-root .corvex-composer-q {
+  align-self:flex-end;max-width:80%;padding:11px 16px;border-radius:14px 14px 4px 14px;
+  background:rgba(255,255,255,.08);font-family:var(--sans);font-size:14px;color:#fff;
+}
+.corvex-root .corvex-routed {
+  display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:160px;
+  background:rgba(91, 155, 213,.12);border:1px solid rgba(91, 155, 213,.3);
+  font-family:var(--sans);font-size:11.5px;font-weight:500;color:#a7d0ef;
+}
+.corvex-root .corvex-routed-arrow {color:var(--blaze-orange)}
+.corvex-root .corvex-composer-bar {
+  display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);
+}
+.corvex-root .corvex-composer-input {flex:1 1 auto;min-width:0;font-family:var(--sans);font-size:13.5px;color:rgba(255,255,255,.4)}
+.corvex-root .corvex-lane-icons {display:inline-flex;gap:5px;flex:0 0 auto}
+.corvex-root .corvex-lane-ico {width:8px;height:8px;border-radius:2px;background:rgba(255,255,255,.18)}
+.corvex-root .corvex-lane-ico--on {background:var(--blaze-orange)}
+.corvex-root .corvex-composer-send {
+  flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:#fff;color:#000;
+  display:inline-flex;align-items:center;justify-content:center;font-size:14px;
+}
+.corvex-root .corvex-lane-grid {margin-top:0}
+.corvex-root .corvex-grounded-grid {margin-top:32px}
+.corvex-root .corvex-lane-tag {
+  align-self:flex-start;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:rgba(255,255,255,.45);padding:4px 10px;border-radius:160px;background:rgba(255,255,255,.05);margin-bottom:16px;
+}
+.corvex-root .corvex-lane-tag--accent {color:var(--blaze-orange);background:rgba(91, 155, 213,.12)}
+.corvex-root .corvex-inline-link {color:var(--blaze-orange);font-weight:500;border-bottom:1px solid rgba(91, 155, 213,.35);transition:border-color .2s}
+.corvex-root .corvex-inline-link:hover {border-bottom-color:var(--blaze-orange)}
+.corvex-root .corvex-ground-duo {margin-top:8px;display:grid;grid-template-columns:1.2fr .8fr;gap:20px;align-items:stretch}
+.corvex-root .corvex-node-panel {
+  padding:24px;border:1px solid var(--hairline);border-radius:12px;background:#fff;
+  box-shadow:0 12px 36px rgba(0,0,0,.05),inset 3px 0 0 rgba(91, 155, 213,.4);display:flex;flex-direction:column;
+}
+.corvex-root .corvex-node-panel-k {font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-41);margin-bottom:14px}
+.corvex-root .corvex-node-span {font-family:var(--display);font-size:20px;line-height:1.32;letter-spacing:-.02em;color:var(--mine-shaft);margin-bottom:18px}
+.corvex-root .corvex-node-span code {font-size:.72em}
+.corvex-root .corvex-mark {background:rgba(91, 155, 213,.14);color:var(--mine-shaft);padding:0 3px;border-radius:3px;font-family:var(--mono);font-size:.72em}
+.corvex-root .corvex-node-meta {display:flex;flex-direction:column;gap:0;margin-top:auto;border-top:1px solid var(--hairline)}
+.corvex-root .corvex-node-meta li {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--hairline)}
+.corvex-root .corvex-node-meta li:last-child {border-bottom:none}
+.corvex-root .corvex-node-meta-k {font-family:var(--mono);font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-41)}
+.corvex-root .corvex-node-meta code {font-family:var(--mono);font-size:11.5px;color:var(--mine-shaft)}
+.corvex-root .corvex-node-check {font-family:var(--sans);font-size:11.5px;font-weight:500;color:#15803d}
+.corvex-root .corvex-derived-card {
+  padding:24px;border:1px dashed var(--grid-line);border-radius:12px;background:#fafaf9;
+  display:flex;flex-direction:column;justify-content:center;gap:12px;
+}
+.corvex-root .corvex-derived-k {font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-41)}
+.corvex-root .corvex-derived-claim {font-family:var(--display);font-size:30px;letter-spacing:-.02em;color:var(--muted-41);text-decoration:line-through;text-decoration-color:rgba(4,3,1,.25)}
+.corvex-root .corvex-derived-note {font-family:var(--sans);font-size:13px;line-height:19px;color:var(--muted-59)}
+.corvex-root .corvex-explore-grid {margin-top:0}
+.corvex-root .corvex-explore-grid .corvex-body {margin-bottom:24px}
+.corvex-root .corvex-explore-vis {
+  margin-top:auto;height:150px;border-radius:8px;background:var(--card-bg);border:1px solid var(--hairline);
+  display:flex;align-items:center;justify-content:center;padding:14px;overflow:hidden;
+}
+.corvex-root .corvex-explore-vis svg {width:100%;height:100%}
+.corvex-root .corvex-explore-vis--table {align-items:stretch;padding:0}
+.corvex-root .corvex-tbl {width:100%;display:flex;flex-direction:column}
+.corvex-root .corvex-tbl-facets {display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid var(--hairline)}
+.corvex-root .corvex-tbl-facet {font-family:var(--mono);font-size:9px;padding:3px 8px;border-radius:160px;background:#fff;border:1px solid var(--hairline);color:var(--muted-41)}
+.corvex-root .corvex-tbl-facet--on {background:rgba(91, 155, 213,.1);border-color:rgba(91, 155, 213,.25);color:#3f7fb8}
+.corvex-root .corvex-tbl-row {display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--hairline)}
+.corvex-root .corvex-tbl-row--open {background:#fff}
+.corvex-root .corvex-tbl-c {height:7px;border-radius:4px;background:rgba(41,41,41,.1)}
+.corvex-root .corvex-tbl-c--id {flex:0 0 auto;width:44px;height:auto;background:none;font-size:10px;color:var(--muted-59)}
+.corvex-root .corvex-tbl-c--id code {font-size:10px}
+.corvex-root .corvex-tbl-row .corvex-tbl-c:last-child {flex:1 1 auto}
+.corvex-root .corvex-tbl-drawer {display:flex;flex-direction:column;gap:6px;padding:10px 12px 12px;background:#fff;border-bottom:1px solid var(--hairline);box-shadow:inset 2px 0 0 var(--blaze-orange)}
+.corvex-root .corvex-tbl-drawer-l {height:6px;border-radius:4px;background:rgba(41,41,41,.08);width:80%}
+.corvex-root .corvex-tbl-drawer-l--sm {width:55%}
+.corvex-root .corvex-explore-vis--pipe {align-items:center}
+.corvex-root .corvex-pipe {display:flex;flex-wrap:wrap;align-items:center;gap:5px;justify-content:center}
+.corvex-root .corvex-pipe-node {
+  font-family:var(--mono);font-size:9.5px;padding:4px 8px;border-radius:5px;background:#fff;border:1px solid var(--hairline);color:var(--muted-59);
+}
+.corvex-root .corvex-pipe-node--end {background:rgba(91, 155, 213,.1);border-color:rgba(91, 155, 213,.25);color:#3f7fb8}
+.corvex-root .corvex-pipe-arr {font-size:9px;color:var(--muted-41)}
+.corvex-root .corvex-cta {padding:112px 0;overflow:hidden;text-align:center}
+.corvex-root .corvex-cta-glow {
+  position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse 60% 50% at 50% 26%,rgba(255,110,40,.14),transparent 65%);
+}
+.corvex-root .corvex-cta-inner {position:relative;z-index:1;max-width:840px}
+.corvex-root .corvex-cta-eyebrow {margin-bottom:24px}
+.corvex-root .corvex-cta-h {
+  font-family:var(--display);font-weight:400;font-size:clamp(40px,6vw,64px);line-height:1.05;letter-spacing:-.02em;color:#fff;
+}
+.corvex-root .corvex-cta-sub {margin:20px auto 0;max-width:660px}
+.corvex-root .corvex-cta-btns {display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin-top:34px}
+.corvex-root .corvex-cta-tag {
+  margin-top:36px;font-family:var(--display);font-size:clamp(17px,2.1vw,22px);letter-spacing:-.02em;color:rgba(255,255,255,.5);font-style:italic;
+}
+@media(max-width:1100px) {
+.corvex-root .corvex-grid--4 {grid-template-columns:1fr 1fr}
+.corvex-root .corvex-grid--3 {grid-template-columns:1fr 1fr}
+.corvex-root .corvex-thesis-grid {grid-template-columns:1fr;gap:44px}
+.corvex-root .corvex-case-split {grid-template-columns:1fr;gap:36px}
+.corvex-root .corvex-case-split .vph {aspect-ratio:4/5;height:auto}
+.corvex-root .corvex-metric-split {grid-template-columns:1fr;gap:32px}
+.corvex-root .corvex-metric-split .vph {aspect-ratio:1/1;height:auto}
+.corvex-root .corvex-ground-duo {grid-template-columns:1fr;gap:16px}
+}
+@media(max-width:768px) {
+.corvex-root .corvex-pad {padding:64px 0}
+.corvex-root .corvex-pad-dark {padding:64px 0}
+.corvex-root .corvex-thesis {padding:64px 0}
+.corvex-root .corvex-cta {padding:72px 0}
+.corvex-root .corvex-grid--2, .corvex-root .corvex-grid--3, .corvex-root .corvex-grid--4 {grid-template-columns:1fr}
+.corvex-root .corvex-hero {min-height:auto;padding:120px 0 64px}
+.corvex-root .corvex-hero-ctas .corvex-btn, .corvex-root .corvex-cta-btns .corvex-btn {width:100%}
+.corvex-root .corvex-head {margin-bottom:40px}
+.corvex-root .corvex-block {margin-top:36px;padding-top:36px}
+.corvex-root .corvex-split {flex-direction:column;align-items:stretch}
+.corvex-root .corvex-split-arrow {transform:rotate(90deg);align-self:center}
+.corvex-root .corvex-graph-frame {padding:16px}
+.corvex-root .corvex-flow-arrow {transform:rotate(90deg)}
+.corvex-root .corvex-flow-step {flex-basis:100%}
+.corvex-root .corvex-tl-name {font-size:17px}
+.corvex-root .corvex-case-stats {flex-direction:column}
+}
+@media(max-width:420px) {
+.corvex-root .corvex-tl-status--wait {display:none}
+.corvex-root .corvex-hero-meta {gap:6px}
+}
+@media(prefers-reduced-motion:reduce) {
+.corvex-root .corvex-page {scroll-behavior:auto}
+.corvex-root .corvex-btn:hover {transform:none}
+.corvex-root .corvex-hero-eyebrow, .corvex-root .corvex-hero-h1, .corvex-root .corvex-hero-sub, .corvex-root .corvex-hero-ctas, .corvex-root .corvex-hero-meta {animation:none}
+.corvex-root .corvex-page *, .corvex-root .corvex-page *::before, .corvex-root .corvex-page *::after {
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+/* Fix: light-bg CTA buttons are <a> tags; the broad `a{color:inherit}` reset outranks
+   their class color. Re-assert dark text with matching+later specificity. */
+.corvex-root a.corvex-btn--solid-light{color:#000}
+.corvex-root a.corvex-btn--outline{color:var(--mine-shaft)}
+
+/* --- de-boxed text notes (keep text, drop box) --- */
+.corvex-root .corvex-note, .corvex-root .corvex-note--dark { border: 0; background: transparent; padding: 0; border-radius: 0; }
+.corvex-root .corvex-note::before, .corvex-root .corvex-note--dark::before { display: none; }
+
+/* ============================================================= */
+/* Consistent hero: colorful full-bleed background, centered      */
+/* minimal copy, no CTA. Shared treatment across all page heroes. */
+/* ============================================================= */
+.corvex-root .corvex-hero {
+  background-image:
+    linear-gradient(180deg, rgba(10,8,14,.34) 0%, rgba(10,8,14,.5) 52%, rgba(8,6,10,.74) 100%),
+    url('/assets/hero-bg/corvex.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  justify-content: center;
+  text-align: center;
+}
+.corvex-root .corvex-hero-glow { background: none; }
+.corvex-root .corvex-hero-vignette {
+  background:
+    radial-gradient(ellipse 92% 74% at 50% 42%, transparent 34%, rgba(0,0,0,.30) 100%),
+    linear-gradient(180deg, transparent 62%, rgba(0,0,0,.34) 100%);
+}
+.corvex-root .corvex-hero-inner {
+  display: block;
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+.corvex-root .corvex-hero-copy { max-width: 760px; margin-left: auto; margin-right: auto; text-align: center; }
+.corvex-root .corvex-hero-eyebrow { color: rgba(255,255,255,.82); justify-content: center; margin-left: auto; margin-right: auto; }
+.corvex-root .corvex-hero .corvex-h1 { color: #fff; text-shadow: 0 2px 34px rgba(0,0,0,.4); }
+.corvex-root .corvex-hero-line2 { color: rgba(255,255,255,.9); margin-left: auto; margin-right: auto; }
+.corvex-root .corvex-hero-sub { margin-left: auto; margin-right: auto; color: rgba(255,255,255,.86); font-style: normal; }
+
+/* center the max-width hero H1 box */
+.corvex-root .corvex-hero-h1 { margin-left:auto; margin-right:auto; text-align:center; }
+
+/* bulletproof center: flex column overrides the block+margin approach */
+.corvex-root .corvex-hero-inner { display:flex; flex-direction:column; align-items:center; }
+
+/* ---- consistent hero vertical rhythm + unified supporting line ---- */
+.corvex-root .corvex-hero-eyebrow { margin: 0 auto 22px; }
+.corvex-root .corvex-hero .corvex-h1 { margin: 0 auto; }
+.corvex-root .corvex-hero-line2,
+.corvex-root .corvex-hero-sub {
+  margin: 30px auto 0;
+  max-width: 600px;
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.62;
+  letter-spacing: -.1px;
+  font-style: normal;
+  color: rgba(255,255,255,.82);
+}
+
+/* full-viewport hero: fill the screen below the 56px sticky nav */
+.corvex-root .corvex-hero { min-height: 100vh; display: flex; align-items: center; }

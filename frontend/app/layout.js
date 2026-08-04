@@ -7,7 +7,7 @@ import IconSprite from './IconSprite';
 import { AtmosProvider } from '../components/atmos-ui';
 
 export const metadata = {
-  title: 'AI Brain Chat',
+  title: 'Corvex Chat',
   description: 'Vernais — investigate your workspace data',
   /* Browser-tab icon. Next 15 injects <link rel="icon"> + <link rel="apple-touch-icon"> at build
      time from this field — same asset, same sizes, same declaration as vernais.com's index.html,

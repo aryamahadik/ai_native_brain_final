@@ -45,7 +45,7 @@ export const getIntegrationWebhook = (slug) => getJSON(`/api/integrations/${slug
 export const configIntegrationWebhook = (slug, body) => postJSON(`/api/integrations/${slug}/webhook`, body);
 export const testIntegrationWebhook = (slug) => postJSON(`/api/integrations/${slug}/webhook/test`, {});
 
-// ── demo TEMPLATE dataset (import a pre-built KG into this workspace — no AI Brain re-run) ──
+// ── demo TEMPLATE dataset (import a pre-built KG into this workspace — no Corvex re-run) ──
 // postJSON throws only the status; this variant surfaces the server's `detail` (e.g. the 409
 // "workspace already has data" message) so the UI can show it.
 async function postJSONDetail(url, body) {

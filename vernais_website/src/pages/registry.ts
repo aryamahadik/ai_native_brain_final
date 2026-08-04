@@ -97,14 +97,14 @@ export const PAGES: PageDef[] = [
 
   // ---- Product (top-nav dropdown + footer 'Product') ----
   {
-    path: '/ai-brain',
-    label: 'AI Brain',
+    path: '/corvex',
+    label: 'Corvex',
     nav: 'product',
     footer: 'Product',
-    title: 'AI Brain | Vernais',
+    title: 'Corvex | Vernais',
     description:
-      'Vernais reads all 40 tools into one graph, then reasons across it with an 11 stage engine to answer why, with a cited case file for every claim.',
-    Component: page(() => import('./ai-brain/AiBrainPage'), 'AiBrainPage'),
+      'Corvex reads all 40 tools into one graph, then reasons across it with an 11 stage engine to answer why, with a cited case file for every claim.',
+    Component: page(() => import('./corvex/CorvexPage'), 'CorvexPage'),
   },
   {
     path: '/integrations',

@@ -320,7 +320,7 @@ export function WebhooksTab({ slug, connected, toast }) {
           <p className="faint" style={{ fontSize: 'var(--t-sm)', lineHeight: 1.65, marginBottom: 16, maxWidth: 640 }}>
             Push events into Vernais in real time instead of waiting for the next sync. Enable a webhook to get a
             unique, token-gated URL + a signing secret — point any source (or your own service) at it and every
-            POST lands in this integration’s event stream, then flows through the AI Brain.</p>
+            POST lands in this integration’s event stream, then flows through Corvex.</p>
           <Button variant="accent" icon={busy === 'enable' ? <Spinner size={14} /> : 'bolt'} onClick={() => act('enable')} disabled={!!busy}>Enable webhook</Button>
         </div>
       ) : (

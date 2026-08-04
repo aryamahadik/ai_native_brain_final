@@ -127,7 +127,7 @@ function WorkspaceDrawer({ id, toast, onClose, onOpenUser }) {
           </div>
           <div className="workspace-brain">
             <span className={`health-dot ${data.telemetry?.status === 'healthy' ? '' : 'unavailable'}`} />
-            <span>AI Brain</span><b>{data.telemetry?.brain?.status || 'unavailable'}</b>
+            <span>Corvex</span><b>{data.telemetry?.brain?.status || 'unavailable'}</b>
             {data.telemetry?.brain?.stage && <span className="muted">· {data.telemetry.brain.stage}</span>}
             {data.telemetry?.brain?.updated_at && <span className="muted">· updated {fmtDate(data.telemetry.brain.updated_at, true)}</span>}
           </div>

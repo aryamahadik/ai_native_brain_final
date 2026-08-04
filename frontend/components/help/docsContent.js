@@ -437,7 +437,7 @@ export const DOCS = {
    ],
    [
     "h2",
-    "Step 4: Run the AI Brain"
+    "Step 4: Run Corvex"
    ],
    [
     "callout",
@@ -446,11 +446,11 @@ export const DOCS = {
    ],
    [
     "p",
-    "Synced data is not answerable data. Your records are sitting in raw form. Chat cannot reason over them yet. The AI Brain is the step that turns those records into the knowledge graph the AI reads."
+    "Synced data is not answerable data. Your records are sitting in raw form. Chat cannot reason over them yet. Corvex is the step that turns those records into the knowledge graph the AI reads."
    ],
    [
     "p",
-    "Open `Integrations`, pick `Run AI Brain` in the left rail's `Pipeline` group, then click the `Run AI Brain` button. The screen says `15 stages · a few minutes` and it means it. Stages stream past with their real numbers — dedup, embed, route, extract, verify, resolve, write the graph, then topics — and it ends on `Pipeline complete`. If nothing has synced, the run refuses and says `integration_raw is empty — nothing to process.` rather than running on nothing."
+    "Open `Integrations`, pick `Run Corvex` in the left rail's `Pipeline` group, then click the `Run Corvex` button. The screen says `15 stages · a few minutes` and it means it. Stages stream past with their real numbers — dedup, embed, route, extract, verify, resolve, write the graph, then topics — and it ends on `Pipeline complete`. If nothing has synced, the run refuses and says `integration_raw is empty — nothing to process.` rather than running on nothing."
    ],
    [
     "p",
@@ -564,7 +564,7 @@ export const DOCS = {
    [
     "list",
     [
-     "**Did the brain run finish?** An unbuilt graph looks exactly like no evidence from your seat. Check `Integrations` → `Run AI Brain` for `Pipeline complete`.",
+     "**Did the brain run finish?** An unbuilt graph looks exactly like no evidence from your seat. Check `Integrations` → `Run Corvex` for `Pipeline complete`.",
      "**Do your words match your data's words?** Your question is matched to the closest topics. Open `Data`, filter the node type to Topic, read a few names, and reuse that vocabulary.",
      "**Do the records hold quotable text?** Pure telemetry — charges, analytics events — rarely survives on its own, because there is no sentence to quote.",
      "**Did you name the right tool?** Naming a tool folds all of its records into scope. If those tools turn out to hold under a third of the grounded evidence, you get a caveat and a high confidence drops to medium."
@@ -838,7 +838,7 @@ export const DOCS = {
    ],
    [
     "p",
-    "So a new workspace starts genuinely empty, and stays empty until two things happen there. First, your tools sync their records in. Second, someone runs the AI Brain in that workspace."
+    "So a new workspace starts genuinely empty, and stays empty until two things happen there. First, your tools sync their records in. Second, someone runs Corvex in that workspace."
    ],
    [
     "p",
@@ -847,7 +847,7 @@ export const DOCS = {
    [
     "callout",
     "tip",
-    "The `Run AI Brain` button lives in `Integrations`, not in `Data`. It runs 15 stages and takes a few minutes."
+    "The `Run Corvex` button lives in `Integrations`, not in `Data`. It runs 15 stages and takes a few minutes."
    ],
    [
     "callout",
@@ -876,7 +876,7 @@ export const DOCS = {
       "Filter by source or node type, or search by name — filters run against the whole graph, so they reach records past the pool"
      ],
      [
-      "Re-running the AI Brain rebuilds topics from scratch",
+      "Re-running Corvex rebuilds topics from scratch",
       "Topic names and ids can change between runs. Signals and entities survive with their ids intact",
       "Cite a signal or an entity when you need a reference that stays put"
      ]
@@ -1309,7 +1309,7 @@ export const DOCS = {
      [
       "Your workspace graph was never built",
       "Syncing data is not the same as building the map. An unbuilt graph looks exactly like no evidence.",
-      "Run the AI Brain once for this workspace. See [[build-the-graph|Build the graph]]."
+      "Run Corvex once for this workspace. See [[build-the-graph|Build the graph]]."
      ]
     ]
    ],
@@ -2907,7 +2907,7 @@ export const DOCS = {
      "**Workspace members** — who has access to this workspace, and how many people.",
      "**Initiatives** — each one's owner, stage, impact, product, signal count and confidence.",
      "**Your inbox** — the unread count and recent items.",
-     "**Sources and syncs** — which tools are connected, when each last synced, and when the AI Brain last ran."
+     "**Sources and syncs** — which tools are connected, when each last synced, and when Corvex last ran."
     ]
    ],
    [
@@ -4318,7 +4318,7 @@ export const DOCS = {
     [
      [
       "The brain has not been run here",
-      "Open `Data`. If it reads `No knowledge-graph data yet`, the map does not exist yet. Syncing a tool brings records in raw. The AI Brain is the separate step that turns them into the graph Vernais reasons over. Go to `Integrations` and [[build-the-graph|run the AI Brain]] once. It runs 15 stages and takes a few minutes. Running it needs an elevated permission, so ask your workspace owner if you cannot see the button."
+      "Open `Data`. If it reads `No knowledge-graph data yet`, the map does not exist yet. Syncing a tool brings records in raw. Corvex is the separate step that turns them into the graph Vernais reasons over. Go to `Integrations` and [[build-the-graph|run Corvex]] once. It runs 15 stages and takes a few minutes. Running it needs an elevated permission, so ask your workspace owner if you cannot see the button."
      ],
      [
       "The tool holding the evidence is not connected",
@@ -4403,11 +4403,11 @@ export const DOCS = {
     [
      [
       "Why is my Data section empty?",
-      "Every workspace has its own private knowledge graph, and `Data` always reads the active workspace's graph. It stays empty until the AI Brain has run inside that workspace. Connecting a tool and syncing it is not enough — sync stores raw records, the brain builds the map. Go to `Integrations` and run the AI Brain once."
+      "Every workspace has its own private knowledge graph, and `Data` always reads the active workspace's graph. It stays empty until Corvex has run inside that workspace. Connecting a tool and syncing it is not enough — sync stores raw records, the brain builds the map. Go to `Integrations` and run Corvex once."
      ],
      [
       "I connected Jira yesterday. Why can't it see my tickets?",
-      "The first full brain run is what makes synced records answerable. Until it finishes, new records sit in raw form and are not folded into the graph. Run the AI Brain once for this workspace; after that, newly synced records join on their own."
+      "The first full brain run is what makes synced records answerable. Until it finishes, new records sit in raw form and are not folded into the graph. Run Corvex once for this workspace; after that, newly synced records join on their own."
      ],
      [
       "It named the closest topic. Why didn't it use that?",
@@ -4430,7 +4430,7 @@ export const DOCS = {
      "Did I name a tool that does not hold the evidence?",
      "Did I ask for a cause when I only wanted a count?",
      "Does my wording use the words my data uses, or my own shorthand?",
-     "Has the AI Brain ever been run in this workspace?",
+     "Has Corvex ever been run in this workspace?",
      "Am I asking about a period my synced data actually covers?"
     ]
    ],
@@ -5104,11 +5104,11 @@ export const DOCS = {
    [
     "callout",
     "tip",
-    "Run the AI Brain once after your first sync. Until a full build finishes for the workspace, new records will not fold into the graph on their own."
+    "Run Corvex once after your first sync. Until a full build finishes for the workspace, new records will not fold into the graph on their own."
    ],
    [
     "p",
-    "Find it in Integrations under `Pipeline` → `Run AI Brain`. It takes a few minutes and shows live stage progress. Running it needs `brain.run`, which the owner grants separately from `integrations.manage` — you can hold one without the other."
+    "Find it in Integrations under `Pipeline` → `Run Corvex`. It takes a few minutes and shows live stage progress. Running it needs `brain.run`, which the owner grants separately from `integrations.manage` — you can hold one without the other."
    ],
    [
     "p",
@@ -5514,7 +5514,7 @@ export const DOCS = {
  },
  "build-the-graph": {
   "title": "Make your synced data answerable",
-  "lede": "Syncing a tool copies its records in. Running the AI Brain is what turns them into something the AI can reason over.",
+  "lede": "Syncing a tool copies its records in. Running Corvex is what turns them into something the AI can reason over.",
   "kind": "how-to",
   "read": "6 min",
   "blocks": [
@@ -5523,11 +5523,11 @@ export const DOCS = {
    ],
    [
     "p",
-    "A sync is a delivery. It drops raw records into your workspace and stops there. Those records are not yet connected to each other, so the AI cannot follow a thread from a Sentry error to the release that caused it. The AI Brain is the run that builds those connections."
+    "A sync is a delivery. It drops raw records into your workspace and stops there. Those records are not yet connected to each other, so the AI cannot follow a thread from a Sentry error to the release that caused it. Corvex is the run that builds those connections."
    ],
    [
     "quote",
-    "Until the AI Brain finishes, a new workspace answers nothing."
+    "Until Corvex finishes, a new workspace answers nothing."
    ],
    [
     "p",
@@ -5540,7 +5540,7 @@ export const DOCS = {
    [
     "callout",
     "tip",
-    "Run the AI Brain once in every new workspace, and again each time you connect a tool."
+    "Run Corvex once in every new workspace, and again each time you connect a tool."
    ],
    [
     "steps",
@@ -5551,14 +5551,14 @@ export const DOCS = {
      ],
      [
       "Find the runner",
-      "In the left rail, under `Pipeline`, click `Run AI Brain`. It is not in the Data section — that catches most people out."
+      "In the left rail, under `Pipeline`, click `Run Corvex`. It is not in the Data section — that catches most people out."
      ],
      [
       "Check the raw count",
       "The screen shows `Raw records` at the top. If it reads 0, sync a tool first. The run refuses to start on nothing and tells you there is nothing to process."
      ],
      [
-      "Click Run AI Brain",
+      "Click Run Corvex",
       "Stages stream in one at a time, each reporting its real numbers. The screen refreshes about every second and a half."
      ],
      [
@@ -5715,8 +5715,8 @@ export const DOCS = {
       "One run rebuilds everything, so a second click adds nothing. Wait for `Pipeline complete`."
      ],
      [
-      "Running the AI Brain takes two grants, both off by default",
-      "You need `Connect / sync / disconnect / purge` to reach the section, and `Run the AI Brain manually` to start a run",
+      "Running Corvex takes two grants, both off by default",
+      "You need `Connect / sync / disconnect / purge` to reach the section, and `Run Corvex manually` to start a run",
       "Ask your workspace owner to grant both, or ask them to run it for you. See [[permissions-and-seats|Permissions and seats]]."
      ]
     ]
@@ -5731,7 +5731,7 @@ export const DOCS = {
      [
       "The silent sync",
       "You connected a tool and synced it, but never ran the Brain. The records sit in raw form and the graph has nothing in it.",
-      "Run the AI Brain once for this workspace."
+      "Run Corvex once for this workspace."
      ],
      [
       "The wrong workspace",
@@ -5740,8 +5740,8 @@ export const DOCS = {
      ],
      [
       "The refused run",
-      "There are no roles here — each person holds the permissions the workspace owner assigned them. Without `Run the AI Brain manually` the button still appears, and the run is refused when you click it.",
-      "Ask the workspace owner to grant you `Run the AI Brain manually`."
+      "There are no roles here — each person holds the permissions the workspace owner assigned them. Without `Run Corvex manually` the button still appears, and the run is refused when you click it.",
+      "Ask the workspace owner to grant you `Run Corvex manually`."
      ]
     ]
    ],
@@ -5947,7 +5947,7 @@ export const DOCS = {
    ],
    [
     "p",
-    "A delivery lands as a raw record, and the `Events` tab shows its status as `raw`. Raw records are stored, not understood. The AI Brain is what turns them into the signals, entities and topics the AI reasons over."
+    "A delivery lands as a raw record, and the `Events` tab shows its status as `raw`. Raw records are stored, not understood. Corvex is what turns them into the signals, entities and topics the AI reasons over."
    ],
    [
     "p",
@@ -5956,7 +5956,7 @@ export const DOCS = {
    [
     "callout",
     "tip",
-    "Run [[build-the-graph|the AI Brain]] once by hand before you rely on any webhook."
+    "Run [[build-the-graph|Corvex]] once by hand before you rely on any webhook."
    ],
    [
     "h2",
@@ -10678,15 +10678,15 @@ export const DOCS = {
       "Connecting alone is not enough. The raw records have to actually arrive."
      ],
      [
-      "Run the AI Brain",
-      "Left nav → Integrations → Run AI Brain. It is not in the Data section, which is where people look first. It runs 15 stages over a few minutes, and each one reports its real numbers as it goes."
+      "Run Corvex",
+      "Left nav → Integrations → Run Corvex. It is not in the Data section, which is where people look first. It runs 15 stages over a few minutes, and each one reports its real numbers as it goes."
      ]
     ]
    ],
    [
     "callout",
     "note",
-    "Running the AI Brain is an elevated permission. Browsing Data is on by default for everyone. So a teammate can read the empty state, be told to run the Brain, and not be allowed to. Ask your workspace owner. See [[permissions-and-seats|Permissions and seats]]."
+    "Running Corvex is an elevated permission. Browsing Data is on by default for everyone. So a teammate can read the empty state, be told to run the Brain, and not be allowed to. Ask your workspace owner. See [[permissions-and-seats|Permissions and seats]]."
    ],
    [
     "callout",
@@ -11953,7 +11953,7 @@ export const DOCS = {
       "**Elevated**"
      ],
      [
-      "Run the AI Brain manually",
+      "Run Corvex manually",
       "Integrations",
       "**Elevated**"
      ],
@@ -12182,7 +12182,7 @@ export const DOCS = {
     [
      [
       "**Knowledge graph**",
-      "Every record the AI learned from, and the entities and topics built on top. The AI Brain writes into the workspace you ran it in, and nowhere else."
+      "Every record the AI learned from, and the entities and topics built on top. Corvex writes into the workspace you ran it in, and nowhere else."
      ],
      [
       "**Chats**",
@@ -12229,7 +12229,7 @@ export const DOCS = {
    ],
    [
     "p",
-    "So a tool you connected last week in one workspace reads as not connected in the next one. The credentials do not travel, and the records they pulled do not travel either. A second workspace means connecting the tools again, syncing them, and running the AI Brain there. See [[connect-a-tool|Connect a tool]] and [[build-the-graph|Build the graph]]."
+    "So a tool you connected last week in one workspace reads as not connected in the next one. The credentials do not travel, and the records they pulled do not travel either. A second workspace means connecting the tools again, syncing them, and running Corvex there. See [[connect-a-tool|Connect a tool]] and [[build-the-graph|Build the graph]]."
    ],
    [
     "callout",
@@ -12283,7 +12283,7 @@ export const DOCS = {
       "Create a workspace, or ask a teammate for an invite."
      ],
      [
-      "Running the AI Brain needs a permission that is off by default.",
+      "Running Corvex needs a permission that is off by default.",
       "The workspace owner turns it on per person.",
       "Ask the owner for it, or ask someone who already has it to run the Brain for this workspace."
      ]
@@ -12298,7 +12298,7 @@ export const DOCS = {
     [
      [
       "Why is my new workspace empty?",
-      "Because Vernais built it empty on purpose. It copies the shape of the databases and none of the contents, so nothing from your other workspaces can appear in it. Connect your tools here, sync them, then run the AI Brain from Integrations to fill the graph."
+      "Because Vernais built it empty on purpose. It copies the shape of the databases and none of the contents, so nothing from your other workspaces can appear in it. Connect your tools here, sync them, then run Corvex from Integrations to fill the graph."
      ],
      [
       "Why does it say a tool is connected when I never connected it here?",
@@ -12310,7 +12310,7 @@ export const DOCS = {
      ],
      [
       "Can I ask one question that spans two of my workspaces?",
-      "No. An investigation reads one workspace's knowledge graph, and there is no way to join two. If two sets of data need to be compared, connect both sets of tools inside a single workspace and run the AI Brain there."
+      "No. An investigation reads one workspace's knowledge graph, and there is no way to join two. If two sets of data need to be compared, connect both sets of tools inside a single workspace and run Corvex there."
      ]
     ]
    ],
@@ -12407,7 +12407,7 @@ export const DOCS = {
      ],
      [
       "Data",
-      "Run the AI Brain pipeline",
+      "Run Corvex pipeline",
       "Owner and team managers"
      ],
      [
@@ -13633,7 +13633,7 @@ export const DOCS = {
      ],
      [
       "The brain",
-      "The run that turns your synced records into the knowledge graph, started from Integrations → `Run AI Brain`."
+      "The run that turns your synced records into the knowledge graph, started from Integrations → `Run Corvex`."
      ]
     ]
    ],
@@ -13730,7 +13730,7 @@ export const DOCS = {
      ],
      [
       "Permission",
-      "One switch the workspace owner turns on or off for one person, like \"run the AI Brain\"."
+      "One switch the workspace owner turns on or off for one person, like \"run Corvex\"."
      ]
     ]
    ],

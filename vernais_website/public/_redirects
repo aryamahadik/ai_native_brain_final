@@ -7,5 +7,10 @@
 # real pages. It was right when the SPA shell was the only thing being served; it is wrong now that
 # every route is its own file on disk.
 #
+# Renamed page. Kept in step with the matching `redir` in deploy/Caddyfile — this file is what the
+# rule would be on Netlify/Cloudflare Pages. It must precede the catch-all: these rules match in order,
+# so a `/*` above it would swallow the path and serve the 404 instead.
+/ai-brain    /corvex    301
+
 # Real 404 status, so an unknown URL is honestly unknown on whichever host serves this build.
 /*    /404.html   404

@@ -72,7 +72,7 @@ export default function Overview({ can, toast, onNavigate }) {
           </div>
           {(operations.brain || operations.runtime) && (
             <div className="ops-summary">
-              {operations.brain?.status && <span>AI Brain <b>{operations.brain.status}</b></span>}
+              {operations.brain?.status && <span>Corvex <b>{operations.brain.status}</b></span>}
               {operations.runtime?.disk_used_percent != null && <span>Disk <b>{operations.runtime.disk_used_percent}%</b></span>}
               {operations.runtime?.load_1m != null && <span>Load <b>{operations.runtime.load_1m}</b></span>}
             </div>
