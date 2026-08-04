@@ -54,11 +54,26 @@ const ITEM_LABEL = { task: 'Tasks', subtask: 'Sub-tasks', bug: 'Bugs', all: 'Eve
    matches. No non-tech board (a product that dropped that tag) → the most-tickets pick. */
 const isNonTech = (w) => ((w.type || '').toLowerCase() === 'nontech' || (w.tag || '').toLowerCase() === 'nontech');
 
+/* Board vs List is a PREFERENCE, so it outlives the mount. This tab unmounts whenever the reader
+   moves to another initiative phase or another section, which used to snap the switcher back to
+   Board every time. Distinct from My tasks' key: these are different walls over different slices.
+   The stored value is read back through the same allow-list the switcher offers, so a stale or
+   hand-edited key can never select a view the control has no button to leave. */
+const ACT_VIEW_KEY = 'atmos_act_view';
+const readActView = () => {
+  try {
+    const saved = localStorage.getItem(ACT_VIEW_KEY);
+    return saved === 'list' || saved === 'board' ? saved : 'board';
+  } catch {
+    return 'board';
+  }
+};
+
 export default function ActTab({ data, members = [], onInitiativeUpdated, selectedTaskId = null, onOpenTaskChange, onShipped, canEdit = true, search = '' }) {
   const iid = data.id;
   const [cock, setCock] = useState(null);
   const [err, setErr] = useState('');
-  const [view, setView] = useState('board');
+  const [view, setView] = useState(readActView);
   const [board, setBoard] = useState('');   // board mode is scoped to ONE workflow (its id) — its states are the columns
   // the search box moved to the breadcrumb bar (the universal initiative search)
   const q = search;
@@ -373,7 +388,14 @@ export default function ActTab({ data, members = [], onInitiativeUpdated, select
 
   // (The four per-filter dropdown menus — boardMenu/typeMenu/priMenu/metricMenu — were removed
   //  2026-07-22: every filter now lives in the single SectionFilter in the toolbar below.)
-  const setViewX = (v) => { setView(v); if (v === 'board') setLocalF((s) => ({ ...s, type: '' })); };
+  /* The ONE user-driven path into `view`, which is why the preference is written here rather than
+     from an effect on `view` itself: the build wizard also drives `view` to 'plan', and persisting
+     that transient would throw away a reader's real Board/List choice the next time a plan builds. */
+  const setViewX = (v) => {
+    setView(v);
+    try { localStorage.setItem(ACT_VIEW_KEY, v); } catch { /* ignore */ }
+    if (v === 'board') setLocalF((s) => ({ ...s, type: '' }));
+  };
   // ── expanded task drawer (full-pane ticket page, .tkt — reference opens it in place) ─────────
   // the ticket UNDERNEATH this one in Act's stack — the drawer's Back names it (item 13)
   const under = stack.length > 1 ? tasks.find((x) => x.id === stack[stack.length - 2]) : null;

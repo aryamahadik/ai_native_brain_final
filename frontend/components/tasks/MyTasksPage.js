@@ -39,6 +39,9 @@ const PRIO_ORDER = ['critical', 'high', 'medium', 'low'];
    (per-initiative segments), kept muted/premium. */
 const INI_PALETTE = ['#5b8266', '#a8576e', '#4a7a9c', '#9c7b4a', '#6a5b9c', '#4a9c8a', '#a86a4a', '#7a7a4a', '#8a5b6a', '#4a8a5b'];
 const BUG_COLOR = 'var(--danger)';
+/* Distinct from Act's own key: the two switchers sit on different walls over different slices, and
+   picking List here should not silently reformat every initiative's Act tab. */
+const TASKS_VIEW_KEY = 'atmos_tasks_view';
 
 /* DEGRADED FALLBACK ONLY. The board's workflow is resolved server-side (act_my_tasks → the product's
    governing workflows, or act/flows' built-ins); this stands in for the one case where it could not be
@@ -76,7 +79,23 @@ export default function MyTasksPage({ onOpenTask }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
-  const [view, setView] = useState('board');
+  /* Board vs List is a PREFERENCE, so it outlives the mount. Leaving the tasks section unmounts
+     this component (only the chat is kept alive across section switches), which used to reset the
+     switcher to Board every single time — and the same reset happened on a workspace switch, since
+     AppShell keys this page by workspace id. Read back through the same allow-list the switcher
+     offers, so a stale key can never select a view the control cannot undo: the Table branch below
+     was retired and is unreachable precisely because nothing sets 'table' any more. */
+  const [view, setView] = useState(() => {
+    try {
+      const saved = localStorage.getItem(TASKS_VIEW_KEY);
+      return saved === 'list' || saved === 'board' ? saved : 'board';
+    } catch {
+      return 'board';
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(TASKS_VIEW_KEY, view); } catch { /* ignore */ }
+  }, [view]);
   const [group, setGroup] = useState('phase');
   const [f, setF] = useState({ ini: '', pri: '', metric: '' });
   const [q, setQ] = useState('');
