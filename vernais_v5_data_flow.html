@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vernais KG v5 — Stage-by-Stage Data Flow (every mechanism separated)</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: #eef2f6; color: #0f172a; line-height: 1.55;
+  padding: 26px 14px 80px;
+}
+.wrap { max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 22px; color: #1F1D55; margin-bottom: 3px; }
+.sub { color: #64748b; font-size: 12.5px; margin-bottom: 18px; }
+.note {
+  background: #fef9c3; border-left: 4px solid #eab308; padding: 8px 12px;
+  border-radius: 6px; font-size: 12px; color: #713f12; margin-bottom: 10px;
+}
+.note.red { background: #fee2e2; border-left-color: #dc2626; color: #7f1d1d; margin-bottom: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 9px 14px; margin-bottom: 16px; font-size: 11px; }
+.legend span { display: flex; align-items: center; gap: 5px; color: #475569; }
+.dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+.section-head {
+  font-size: 13px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+  margin: 28px 0 11px; padding: 6px 10px; border-radius: 5px;
+  background: var(--c); color: #fff;
+}
+.subsection {
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--c); margin: 14px 0 8px 4px;
+}
+.part-title {
+  font-size: 12px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase;
+  color: #1F1D55; margin: 30px 0 12px; padding-bottom: 6px; border-bottom: 2px solid #cbd5e1;
+}
+
+/* tables */
+.stores { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.store {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+  border-top: 3px solid var(--c); padding: 9px 12px;
+}
+.store .nm { font-family: "SF Mono", Menlo, monospace; font-size: 12px; font-weight: 700; color: #0f172a; }
+.store .pp { font-size: 11px; color: #64748b; margin: 3px 0 6px; }
+.store .cols { font-family: "SF Mono", Menlo, monospace; font-size: 9.5px; color: #475569; }
+.store .cols b { color: var(--c); }
+
+/* stage cards */
+.stage {
+  background: #fff; border: 1px solid #e2e8f0; border-left: 5px solid var(--c);
+  border-radius: 8px; padding: 10px 13px; margin-bottom: 9px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04);
+}
+.stage.v2 { opacity: .65; border-left-style: dashed; background: #fafafa; }
+.stage-head {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 3px;
+}
+.badge {
+  font-family: "SF Mono", Menlo, monospace;
+  font-size: 9.5px; font-weight: 800; letter-spacing: .04em;
+  padding: 2px 7px; border-radius: 4px; background: var(--c); color: #fff;
+}
+.nid {
+  font-family: "SF Mono", Menlo, monospace; font-size: 9.5px;
+  color: #94a3b8;
+}
+.tag {
+  font-family: "SF Mono", Menlo, monospace; font-size: 9px; font-weight: 800;
+  letter-spacing: .05em; padding: 2px 6px; border-radius: 3px; border: 1px solid;
+}
+.tag.built { background:#dcfce7; color:#166534; border-color:#86efac; }
+.tag.designed { background:#dbeafe; color:#1e40af; border-color:#93c5fd; }
+.tag.unmeasured { background:#fef9c3; color:#854d0e; border-color:#fde047; }
+.tag.open { background:#fee2e2; color:#991b1b; border-color:#fca5a5; }
+.tag.rule { background:#f1f5f9; color:#475569; border-color:#cbd5e1; }
+.tool {
+  font-family: "SF Mono", Menlo, monospace; font-size: 12.5px; font-weight: 700;
+  color: #0f172a; margin-bottom: 3px;
+}
+.purpose { font-size: 12px; color: #475569; margin-bottom: 7px; }
+
+.row { display: flex; gap: 8px; font-size: 11px; align-items: flex-start; margin-top: 4px; }
+.row .lbl {
+  font-size: 9.5px; font-weight: 800; letter-spacing: .04em;
+  min-width: 60px; padding-top: 3px; flex-shrink: 0;
+}
+.row.r .lbl { color: #2563eb; }
+.row.w .lbl { color: #16a34a; }
+.row.wr .lbl { color: #7c3aed; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip {
+  font-family: "SF Mono", Menlo, monospace; font-size: 10px; font-weight: 600;
+  padding: 2px 7px; border-radius: 4px; background: #f1f5f9; color: #334155;
+  border: 1px solid #e2e8f0; white-space: nowrap;
+}
+.chip.w  { background: #dcfce7; color: #166534; border-color: #86efac; }
+.chip.led{ background: #ede9fe; color: #5b21b6; border-color: #c4b5fd; }
+.chip.rec{ background: #cffafe; color: #155e75; border-color: #67e8f9; }
+.chip.cor{ background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+.chip.rd { background: #dbeafe; color: #1e3a8a; border-color: #93c5fd; }
+.chip.ext { background: #fff; color: #94a3b8; border-style: dashed; }
+.chip.alert { background: #fef9c3; color: #713f12; border-color: #facc15; }
+.qual { font-size:10px; color:#94a3b8; align-self:center; }
+
+.wrtxt {
+  font-size: 11.5px; color: #334155; margin-top: 5px;
+  padding: 5px 9px; background: #f8fafc;
+  border-left: 2px solid #16a34a; border-radius: 4px;
+}
+.wrtxt b { color: #16a34a; }
+.wrtxt.no { border-left-color: #dc2626; }
+.wrtxt.no b { color: #dc2626; }
+
+.foot { margin-top: 30px; font-size: 11px; color: #94a3b8; text-align: center; }
+.toc {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+  padding: 10px 14px; margin-bottom: 24px; font-size: 12px;
+}
+.toc a { color: #1F1D55; text-decoration: none; margin-right: 14px; font-weight: 600; }
+.toc a:hover { text-decoration: underline; }
+code { font-family: "SF Mono", Menlo, monospace; font-size: .95em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Vernais KG v5 — Stage-by-Stage Data Flow</h1>
+<div class="sub">Every mechanism from <code>MASTER-PLAN-v5.md</code> shown separately · which stores each stage reads &amp; writes · what it writes · which finding repaired it and which invariant enforces it</div>
+
+<div class="note">
+  <b>How to read this:</b> Each box is ONE mechanism from the plan (its node id top-right, its section at the end of the purpose line). <b>READS</b> = stores it pulls from. <b>WRITES</b> = stores it inserts/updates. <b>Written</b> = plain English for what actually lands. The pill on each head is its <i>build status</i>: <span class="tag built">BUILT</span> the plan says it exists · <span class="tag designed">DESIGNED</span> specified, not built · <span class="tag unmeasured">UNMEASURED</span> the mechanism is specified and a number it depends on is not · <span class="tag open">OPEN</span> the plan itself marks it unbuilt, unproven or withdrawn · <span class="tag rule">RULE</span> a prohibition or a gate, not a processing step.
+</div>
+
+<div class="note red">
+  <b>⛔ The scoping sentence, from §14, and it governs every box below:</b> twelve passes have made this document internally consistent. <b>They have not made a single one of its numbers true.</b> Not one figure here was measured on Vernais data — all eleven Phase 0.5 tests are unrun, and two of them can end the programme. Read the status pills as <i>what the plan claims</i>, never as <i>what has been observed</i>.
+</div>
+
+<div class="legend">
+  <span><i class="dot" style="background:#64748b"></i>§0 Algebra · receipt rule · prohibitions</span>
+  <span><i class="dot" style="background:#d97706"></i>§A Write path — ingest &amp; extract</span>
+  <span><i class="dot" style="background:#16a34a"></i>§A Write path — resolve, type, time, provenance</span>
+  <span><i class="dot" style="background:#0d9488"></i>§A Write path — maintenance &amp; erasure</span>
+  <span><i class="dot" style="background:#2563eb"></i>§B Read path — parse &amp; traverse</span>
+  <span><i class="dot" style="background:#7c3aed"></i>§C B6 evidence · qualifiers · recall</span>
+  <span><i class="dot" style="background:#0891b2"></i>§D Causality · emission · verification</span>
+  <span><i class="dot" style="background:#1F1D55"></i>§E Render &amp; act</span>
+  <span><i class="dot" style="background:#be123c"></i>§F The fences — LLM policy &amp; invariants</span>
+</div>
+
+<div class="toc">
+  <a href="#stores">↓ The Stores</a>
+  <a href="#s0">↓ §0 Algebra</a>
+  <a href="#sa">↓ §A Write path</a>
+  <a href="#sb">↓ §B Read path</a>
+  <a href="#sc">↓ §C Evidence</a>
+  <a href="#sd">↓ §D Emission</a>
+  <a href="#se">↓ §E Render + Act</a>
+  <a href="#sf">↓ §F Fences</a>
+  <a href="#slots">↓ Model slots</a>
+  <a href="#p05">↓ Phase 0.5</a>
+  <a href="#open">↓ Open register</a>
+</div>
+
+<!-- ============ STORES ============ -->
+<div id="stores" class="part-title">The 20 Stores (where everything lives)</div>
+<div class="stores">
+
+  <div class="store" style="--c:#d97706">
+    <div class="nm">source_signal_id</div>
+    <div class="pp">The evidence atom. Every fact in the graph is addressed by one of these — it is what makes a receipt re-executable.</div>
+    <div class="cols"><b>file_id</b> · extractor · version · <b>mode</b> <span style="color:#94a3b8">(F-21 — which of the two differential extractions)</span></div>
+  </div>
+
+  <div class="store" style="--c:#d97706">
+    <div class="nm">extraction_artifacts</div>
+    <div class="pp">Frozen, versioned extraction outputs per document. Two per file — full and visible-only. Encrypted per subject so erasure works.</div>
+    <div class="cols"><b>file_id</b> · extractor_version · mode · spans · encrypted_per_subject · quarantine_flag</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">provenance_circuit</div>
+    <div class="pp">The receipt object — an absorptive provenance polynomial over source_signal_ids. Built once; the semiring is applied at read time.</div>
+    <div class="cols"><b>monomials</b> · source_signal_id · span · gates · <b>semimod gates</b> + root aggregate gate</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">entity_clusters</div>
+    <div class="pp">Cross-tool identity. Center assignment, never transitive closure. Valid-time-scoped (invariant 23).</div>
+    <div class="cols"><b>cluster_id</b> · center · members · match_probability · valid_time · hub_veto · declared_MDs</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">type_system</div>
+    <div class="pp">PG-HIVE as the workhorse, FCA only for polymorphism. Versioned, diffed and pinned — a promotion is a migration.</div>
+    <div class="cols"><b>type_id</b> · signature · k≤5 bisimulation depth · version · compatibility_class · <b>K</b> (B7's bounded projection)</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">relations</div>
+    <div class="pp">Never reified. One canonical direction with materialized inverses tagged; qualifiers first-class.</div>
+    <div class="cols"><b>relation_id</b> · canonical_direction · inverse_tag · qualifiers · <b>source_kind</b> (declared | extracted) · valid_time</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">completeness_regions</div>
+    <div class="pp">Completeness is a derived fact, not an oracle output. This is the provable primitive negation is derived over.</div>
+    <div class="cols"><b>source</b> · stream · as-of source-time T · <b>scope = credential C</b> · count N · tombstone_status</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">mined_constraints</div>
+    <div class="pp">SHACLearner output. <b>Detectors, never validators</b> — architectural, not configurable. Feeds the <code>contestation</code> qualifier.</div>
+    <div class="cols"><b>constraint_id</b> · class · authority (enforce | detect) · contradictions_found · declared_by</div>
+  </div>
+
+  <div class="store" style="--c:#16a34a">
+    <div class="nm">mined_rules</div>
+    <div class="pp">Rule <b>bodies</b>, mined offline with an anytime budget. The safest cross-tenant object — bodies are entity-free.</div>
+    <div class="cols"><b>rule_id</b> · body (≤3 atoms) · head · confidence · mining_region · has_negated_atom · all_declared</div>
+  </div>
+
+  <div class="store" style="--c:#0d9488">
+    <div class="nm">materialized_heads</div>
+    <div class="pp">Rule <b>firings</b> as an incrementally maintained materialized view (R-2). Per-tenant by construction — firings never cross a boundary.</div>
+    <div class="cols"><b>head_id</b> · rule_id · <b>grounding source_signal_id[]</b> · completeness_class_tag · <b>dirty</b> · tenant</div>
+  </div>
+
+  <div class="store" style="--c:#7c3aed">
+    <div class="nm">claim_ledger</div>
+    <div class="pp">Every delivered answer. Claims are <b>panes</b> — Dataflow's answer to late data — so one mechanism closes retraction and completeness-under-late-data.</div>
+    <div class="cols"><b>claim_id</b> · question · answer · receipt · TT · recipient · <b>stale</b> | <b>withdrawn</b> · active_set · re_access_count</div>
+  </div>
+
+  <div class="store" style="--c:#7c3aed">
+    <div class="nm">keyref_tombstones</div>
+    <div class="pp">Crypto-shredding leaves a tombstone plus an appended erasure fact. Load-bearing twice: completeness must see it, and the sweep dirties from it.</div>
+    <div class="cols"><b>keyref</b> · erased_source_signal_id · erasure_fact · scope · erased_at</div>
+  </div>
+
+  <div class="store" style="--c:#7c3aed">
+    <div class="nm">migration_catalog</div>
+    <div class="pp">Every promotion that changes identity. Cluster split is entry one, type split entry two — and both are now invalidation-sweep triggers.</div>
+    <div class="cols"><b>migration_id</b> · kind (cluster_split | type_split) · compatibility_class · dual_run_soak · gates_passed</div>
+  </div>
+
+  <div class="store" style="--c:#7c3aed">
+    <div class="nm">intervention_log</div>
+    <div class="pp">Every action, and what the system had told the user first. Pluggable by design (§12).</div>
+    <div class="cols"><b>action_id</b> · entity · <b>system_recommended</b> (a lower bound, never a partition) · possibly_recommended · stale_mark_events</div>
+  </div>
+
+  <div class="store" style="--c:#0891b2">
+    <div class="nm">receipts</div>
+    <div class="pp">in-toto statements in signed DSSE envelopes, with a PROV-JSONLD projection documented as lossy. <b>The receipt IS the product.</b></div>
+    <div class="cols"><b>receipt_id</b> · polynomial + spans · model/artifact versions · <b>traversal_params</b> (θ, b, k, ℓ, currency threshold, ρ, d) · signature</div>
+  </div>
+
+  <div class="store" style="--c:#0891b2">
+    <div class="nm">emission_stream</div>
+    <div class="pp">The streamed answer. Each emission is a full typed object, not a text delta — the receipt is sound, the score is provisional.</div>
+    <div class="cols"><b>bound</b> · bound_calibration_index · provisional_score · explored_completeness · pruning_budget · data_completeness · <b>recall_estimate</b> · evidence_qualifiers · qualifier_history · abstention?</div>
+  </div>
+
+  <div class="store" style="--c:#64748b">
+    <div class="nm">seed_corpus</div>
+    <div class="pp">Eighteen adversarial seed operators, derived from real postmortems rather than invented. Doubly load-bearing: the mutation score <b>and</b> the calibration set.</div>
+    <div class="cols"><b>seed_id</b> · operator (1–18) · <b>family</b> (calibration | scoring — disjoint, fixed before either runs) · derived_from_postmortem · equivalent_seed?</div>
+  </div>
+
+  <div class="store" style="--c:#64748b">
+    <div class="nm">conformal_quantiles</div>
+    <div class="pp">Split conformal, fitted <b>per emission index</b> — layer-ℓ bounds calibrated against layer-ℓ outcomes. Fitted on seeds, never on postmortems.</div>
+    <div class="cols"><b>emission_index</b> · quantile · nominal_level · n_per_stratum <span style="color:#94a3b8">(needs ≥19 before the guarantee is defined)</span></div>
+  </div>
+
+  <div class="store" style="--c:#64748b">
+    <div class="nm">postmortem_corpus</div>
+    <div class="pp">Real postmortems, <code>FOR TT AS OF</code> detection time. <b>Coverage-validation set only</b> (R-4) — never fitted on. Design for n ≈ 30–70.</div>
+    <div class="cols"><b>postmortem_id</b> · true_cause · detection_timestamp · evidence_location · empirical_coverage</div>
+  </div>
+
+  <div class="store" style="--c:#94a3b8">
+    <div class="nm">declared_artifacts</div>
+    <div class="pp">The accelerant interface — <b>never a dependency</b>. All three return empty by default; induction covers the gap, more slowly.</div>
+    <div class="cols"><b>declared_identity(tenant)</b> → [matching dependency] · <b>declared_vocabulary(tenant)</b> → [type, relation, cardinality] · <b>declared_metrics(tenant)</b> → [definition + value]</div>
+  </div>
+
+</div>
+
+<div class="note" style="margin-top:14px">
+  ⚠️ <b>Two stores are conspicuously absent, and their absence is the design.</b> There is no <code>hypotheses</code> table and no <code>causal_claims</code> table — <b>causality is derived at query time and never stored</b> (§4.7: <i>type-level Hawkes is a model, never a fact; instance attribution is the claim that gets a receipt</i>). And there is no answer-text store, because <b>no generative model runs in the production path</b> (§4.11) — the renderer is a template over a typed object.
+</div>
+
+<!-- ============ SECTION 0 ============ -->
+<div id="s0" class="section-head" style="--c:#64748b">§0 — The algebra, the receipt rule, and the prohibitions</div>
+
+<div class="stage" style="--c:#64748b">
+  <div class="stage-head"><span class="badge" style="--c:#64748b">§2.1 · THE ORACLE</span><span class="tag rule">RULE</span><span class="nid">n-receipt-rule</span></div>
+  <div class="tool">The receipt rule</div>
+  <div class="purpose">Every fact carries <code>source_signal_id</code> + verbatim span + confidence. It is not a feature — it is the <b>method-selection oracle</b>, and it pruned the literature before any of it was read. <span class="nid">§2.1</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">every proposed method</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip ext">— (a constraint, not a store)</span></div></div>
+  <div class="wrtxt no"><b>Disqualified, five times:</b> pure embedding scorers · few-shot KGC · query-embedding CQA · ⛔ <b>distillation to an MLP — the field's largest published serving speedup (776×) — because a distilled model has no paths</b> · ⛔ <b>the generative answer renderer</b>, which was justified by an <i>output</i> gate rather than an input guarantee. <b>Admitted:</b> path reasoners · rule miners · neural-symbolic decomposition.</div>
+</div>
+
+<div class="stage" style="--c:#64748b">
+  <div class="stage-head"><span class="badge" style="--c:#64748b">§2.2 · F-1 · F-2 · F-3</span><span class="tag rule">RULE</span><span class="nid">n-semirings</span></div>
+  <div class="tool">Two absorptive semirings, one circuit — Viterbi and Gödel</div>
+  <div class="purpose">"Absorptive semiring" is a <b>class</b>, not an object. v3 used two members and called them one; <code>0.8×0.8 = 0.64</code> against <code>min(0.8,0.8) = 0.8</code> silently voided conformal calibration. <span class="nid">§2.2, §3.1</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">provenance_circuit</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip rec">emission_stream</span><span class="qual">(two labelled readings)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> <b>Viterbi</b> <code>([0,1], max, ×)</code> — the <b>confidence</b> semiring: <code>bound</code>, the residual gap, the ARA*/EES schedule. <b>Gödel</b> <code>([0,1], max, min)</code> — the <b>enumeration</b> semiring: the ℓ-best derivations and B4's logical layer. One polynomial, two homomorphisms, <b>one traversal</b> — and every receipt field names which reading produced it. ⛔ They are never collapsed into one number <span class="nid">(invariant 35)</span>.</div>
+</div>
+
+<div class="stage" style="--c:#64748b">
+  <div class="stage-head"><span class="badge" style="--c:#64748b">§2.2 · C-12</span><span class="tag designed">DESIGNED</span><span class="nid">n-cycle-elim</span></div>
+  <div class="tool">Cycle-elimination pass</div>
+  <div class="purpose">Absorption (<code>1 ⊕ a = 1</code>, so <code>a* = 1</code>) makes the ⪰-maximal monomials cycle-free — but that is a property of the <b>result</b>, not of the data structure k-best parsing consumes. <span class="nid">§2.2, §4.6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">provenance_circuit</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">provenance_circuit</span><span class="qual">(acyclic hypergraph)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> an acyclic hypergraph for Huang &amp; Chiang. ⚠️ Absorption's seventh payoff is <b>real, not free</b> — this pass is budgeted rather than assumed away.</div>
+</div>
+
+<div class="stage" style="--c:#64748b">
+  <div class="stage-head"><span class="badge" style="--c:#64748b">§2.4 · THE THREE NICHES</span><span class="tag rule">RULE</span><span class="nid">n-niches</span></div>
+  <div class="tool">Where a generative model is still permitted — and what it may read</div>
+  <div class="purpose">There were four niches; v4 removed the fourth by templating the renderer. <b>None inside the derivation, none reads attacker-controllable text</b> — and unlike v3, that sentence is now true. <span class="nid">§2.4, §5</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">vendor documentation</span><span class="chip w">type_system</span><span class="qual">(names only)</span><span class="chip w">relations</span><span class="qual">(names only)</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">mined_rules</span><span class="chip w">mined_constraints</span><span class="qual">(candidates only — a verifier decides)</span></div></div>
+  <div class="wrtxt no"><b>Written:</b> <b>vendor-doc extraction</b> reads vendor-authored documentation and ⛔ <b>never a tenant byte</b>. <b>Candidate proposal</b> (B3 rules, A6 constraints, B7 confounders) reads <b>type and relation names only — structural, tier 1</b>, and B7's stays <i>blind to the suspected cause</i>. <b>Naming</b> (A4) reads type signatures, and a name may never become a key. ⛔ The test for any proposal: <i>which niche?</i> If none — T3, prohibited. Then: <b>what does it read?</b></div>
+</div>
+
+<div class="stage" style="--c:#64748b">
+  <div class="stage-head"><span class="badge" style="--c:#64748b">§2.7 · CONSUMPTION</span><span class="tag designed">DESIGNED</span><span class="nid">n-consume</span></div>
+  <div class="tool">Don't infer what you can look up</div>
+  <div class="purpose">The declared half of the ontology does not come from us. Consuming an artifact a human already maintains beats inducing it — and it is what turns four scoreboard rows from CLOSE into BEAT. <span class="nid">§2.7, §3.10</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">IdP</span><span class="chip ext">dbt / MetricFlow</span><span class="chip ext">semantic layers</span><span class="chip ext">a Palantir ontology (via MCP)</span><span class="chip ext">vendor API schemas</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip" style="background:#fff;border-style:dashed;color:#64748b">declared_artifacts</span></div></div>
+  <div class="wrtxt"><b>Written:</b> non-human identity + org structure (IdP) · <b>typed entity keys and join paths</b> (dbt) · vocabulary, cardinalities, relationships (semantic layers) · object types, link types, primary keys (Palantir) · <b>the aggregate itself from the metrics layer — explain it, do not recompute it</b>. ⚠️ <b>All three interfaces return empty by default</b>; a customer with none still works, more slowly — and for them <code>origin</code> renders nothing (P10-6).</div>
+</div>
+
+<!-- ============ SECTION A ============ -->
+<div id="sa" class="section-head" style="--c:#d97706">§A — Write path · A9 ingestion and A5 extraction</div>
+
+<div class="subsection" style="--c:#d97706">A9 · Multi-format ingestion — extraction is another ⊗</div>
+
+<div class="stage" style="--c:#d97706">
+  <div class="stage-head"><span class="badge" style="--c:#d97706">A9 · DIFFERENTIAL</span><span class="tag designed">DESIGNED</span><span class="nid">n-a9-extract</span></div>
+  <div class="tool">Differential extraction · frozen versioned artifacts</div>
+  <div class="purpose">Turn files into spans. Extraction is another <code>⊗</code> in the same circuit, so a document's contribution composes with everything else. <b>No VLM or LLM reads a tenant file</b> — invariant 15. <span class="nid">§3.9</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">tenant files</span><span class="chip ext">frozen extractor artifact + version</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">extraction_artifacts</span><span class="chip w">source_signal_id</span></div></div>
+  <div class="wrtxt"><b>Written:</b> <b>two</b> extractions per document — full, and visible-only. A header/body split. <code>source_signal_id</code> becomes <b><code>(file_id, extractor, version, mode)</code></b> — one field, and it is what makes a degraded document re-executable (F-21, invariant 41). ⛔ Before it, invariant 11 <i>failed on every degraded document — and degradation is triggered by exactly the documents an attacker is probing.</i> <b>Images are citable evidence, not derivable facts.</b> All raw and extraction artifacts are encrypted per subject so §3.10's erasure works.</div>
+</div>
+
+<div class="stage" style="--c:#d97706">
+  <div class="stage-head"><span class="badge" style="--c:#d97706">A9 · QUARANTINE</span><span class="tag designed">DESIGNED</span><span class="nid">n-a9-quarantine</span></div>
+  <div class="tool">Degrade, never reject</div>
+  <div class="purpose">A document that trips the injection guard is not dropped — dropping it is a denial-of-service an attacker controls. <span class="nid">§3.9, invariant 17</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">extraction_artifacts</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">extraction_artifacts</span><span class="qual">(mode = visible-only + flag)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> per-document, rate-monitored fallback to <b>visible-only-plus-flag</b>. The <code>mode</code> rides on every span from that document and later surfaces to the reader as the <code>extraction_mode</code> qualifier (R9-4, invariant 57) — <i>"read by the degraded visible-only fallback"</i>.</div>
+</div>
+
+<div class="subsection" style="--c:#d97706">A5 · Relations — and the one that is a named target</div>
+
+<div class="stage" style="--c:#d97706">
+  <div class="stage-head"><span class="badge" style="--c:#d97706">A5 · RELATIONS</span><span class="tag designed">DESIGNED</span><span class="nid">n-a5-rel</span></div>
+  <div class="tool">GLiNER2 for the long tail · one canonical direction</div>
+  <div class="purpose">Extract relations without reifying them, and keep a single canonical direction so an inverse cannot be counted twice. <span class="nid">§3.5</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">extraction_artifacts</span><span class="chip" style="background:#fff;border-style:dashed;color:#64748b">declared_artifacts</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">relations</span></div></div>
+  <div class="wrtxt"><b>Written:</b> a relation with its canonical direction, <b>materialized inverses tagged</b>, qualifiers first-class, and a <code>source_kind</code> boolean — <b>declared</b> (from an artifact a human maintains) or <b>extracted</b> (we inferred it). ⚠️ Inverse inflation occurs at a <b>non-idempotent ⊕ — B3's Noisy-Or</b> (<code>1−0.2·0.2 = 0.96</code>), <b>not</b> in the Viterbi reading (<code>x⊗x = 0.64</code>, which <i>deflates</i>) — so the invariant targets the aggregation step, not the extraction.</div>
+</div>
+
+<div class="stage" style="--c:#d97706">
+  <div class="stage-head"><span class="badge" style="--c:#d97706">A5 · P11-2</span><span class="tag open">OPEN</span><span class="nid">n-a5-reference</span></div>
+  <div class="tool">The reference relation — an extraction TARGET, not an incidental predicate</div>
+  <div class="purpose">"A cites B" is what collapses derivative support into independent support. Pass 9 assumed it was reliably extracted and never made it a target. <span class="nid">§3.5, invariant 62</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">extraction_artifacts</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">relations</span><span class="qual">(reference closure)</span></div></div>
+  <div class="wrtxt no"><b>Written:</b> the reference relation, with <b>its own measured recall</b>, alongside the entity types. ⛔ <b>A missed citation does not fail loudly — it silently reports two independent sources where there is one</b>, and over-stating support is the unsafe direction. ⛔ <b>It cannot be retrofitted:</b> extraction is write-path, and Phase 0.5 test 5 exists because a 90-day-old span may no longer resolve. ⭐ <b>Until that recall is measured, <code>independence</code> declares its collapse a LOWER BOUND</b> — <i>"at least this much is derivative, possibly more."</i></div>
+</div>
+
+<!-- ============ SECTION A2 ============ -->
+<div class="section-head" style="--c:#16a34a">§A — Write path · resolve, type, time, provenance</div>
+
+<div class="subsection" style="--c:#16a34a">A6 · Constraints, completeness and negation</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A6 · MINE</span><span class="tag rule">RULE</span><span class="nid">n-a6-detect</span></div>
+  <div class="tool">SHACLearner — detectors, never validators</div>
+  <div class="purpose">A mined constraint describes what the data usually does. Letting it <i>reject</i> data would make an induced regularity into a law. <b>Architectural, not configurable.</b> <span class="nid">§3.6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">relations</span><span class="chip w">type_system</span><span class="chip" style="background:#fff;border-style:dashed;color:#64748b">declared_artifacts</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">mined_constraints</span></div></div>
+  <div class="wrtxt"><b>Written:</b> per-class authority — datatype <b>enforce</b> · cardinality enforce <b>only where vendor-declared</b> · domain/range enforce for declared · functionality <b>detect only</b> · ⛔ <b>disjointness never mined</b> · IOP shapes detect only · completeness <b>asserted, not induced</b>. The contradictions this stage finds are already stored — R9-3's whole finding was that <b>nobody showed them</b>.</div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A6 · COMPLETENESS</span><span class="tag designed">DESIGNED</span><span class="nid">n-a6-complete</span></div>
+  <div class="tool">Completeness as a derived fact</div>
+  <div class="purpose">Completeness is not an oracle output. It is a derivation over one provable primitive, and every derivation over it must name its assumptions. <span class="nid">§3.6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">source enumeration under credential C</span><span class="chip w">keyref_tombstones</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">completeness_regions</span></div></div>
+  <div class="wrtxt"><b>Written:</b> <code>enumerated(source, stream, as-of source-time T, scope = credential C, count N)</code>. Valid-time completeness and negation are <b>derivations over it</b>, naming their assumptions (<code>ε</code>, scope). <b>Scope is in every negative claim's receipt</b> — stating <i>that</i> an unreadable scope existed, ⛔ <b>never which one</b> (invariant 19).</div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A6 · F-10</span><span class="tag designed">DESIGNED</span><span class="nid">n-a6-temporal</span></div>
+  <div class="tool">Temporal ordering fires only on DISJOINT intervals</div>
+  <div class="purpose">v3 made temporal ordering the one mined class with enforcement authority, justified as <i>"violations are genuine data bugs — clock skew, timezone errors."</i> ⛔ A3's entire contribution is that <b>clock skew is modelled as uncertainty, not treated as an error.</b> <span class="nid">§3.6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">mined_constraints</span><span class="chip w">relations</span><span class="qual">(valid-time intervals)</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">mined_constraints</span><span class="chip rec">emission_stream</span><span class="qual">(reason code 1)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> an entailed violation only where the intervals are <b>disjoint</b>. For <b>overlapping</b> intervals <i>"resolved after created"</i> is <b>satisfiable but not entailed</b> — enforcement has no defined semantics there — so it raises <b>abstention reason code 1</b> (<i>"the data cannot order these events"</i>) instead. The constraint is provable again, reusing machinery already in the plan.</div>
+</div>
+
+<div class="subsection" style="--c:#16a34a">A2 · Entity resolution — the whole problem</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A2 · VERIFIED MERGE</span><span class="tag designed">DESIGNED</span><span class="nid">n-a2-merge</span></div>
+  <div class="tool">Center assignment · k=3 cross-cluster re-score · hard vetoes</div>
+  <div class="purpose">Cross-tool identity is the whole problem in this setting. ⛔ <b>Never take transitive closure</b> — pair-F1 collapses <b>0.540 → 0.000</b> below ~0.9 precision. <span class="nid">§3.2, invariants 7, 23</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">relations</span><span class="chip w">entity_clusters</span><span class="chip" style="background:#fff;border-style:dashed;color:#64748b">declared_identity()</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">entity_clusters</span><span class="chip w">migration_catalog</span><span class="qual">(on a split)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> a cluster by <b>center assignment, no edge propagation</b>, with a k=3 cross-cluster re-score and hard vetoes. <b>Declared constraints are matching dependencies</b> (MDs — the published formalism; ERBlox combines them with ML) and get <b>veto authority <i>and</i> are checked against observed data</b>. ER is <b>valid-time-scoped</b>. ⚠️ Zero labels via ZeroER — <b>primary unread</b>. ⚠️ Deterministic worst-case recourse of 1 per update is published for <b>center-based</b> clustering, which is why A2 chose it — <b>and the transfer is unverified.</b></div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A2 · F-14 · ER HUB VETO</span><span class="tag built">BUILT</span><span class="nid">n-a2-hubveto</span></div>
+  <div class="tool">ER hub veto — density + bridge cluster repair</div>
+  <div class="purpose">Stop a shared mailbox merging two people. ⛔ <i>"Hub quarantine"</i> named <b>two</b> mechanisms and only one was built — this is the write-time one, and the term is <b>retired</b> (R-6). <span class="nid">§3.2, §13</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">entity_clusters</span><span class="chip ext">IdP</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">entity_clusters</span><span class="qual">(veto + repair)</span></div></div>
+  <div class="wrtxt no"><b>Written:</b> a veto at ER time that <b>removes</b> the hub from the entity graph. ⛔ <b>It buys ER purity and nothing else.</b> Treewidth, retrieval bias and latency are the <b>traversal degree cap</b> — read-time, a different mechanism with the <i>opposite</i> requirement (the read path must keep a hub <b>reachable but not expandable</b>). v3 claimed one lever paid four times; three of the four payoffs were waiting on a mechanism that did not exist.</div>
+</div>
+
+<div class="subsection" style="--c:#16a34a">A4 · Types</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A4 · INDUCE</span><span class="tag designed">DESIGNED</span><span class="nid">n-a4-types</span></div>
+  <div class="tool">PG-HIVE workhorse · FCA for polymorphism only</div>
+  <div class="purpose">Induce the type system, version it, and make a promotion a governed event rather than a silent change. <span class="nid">§3.4</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">relations</span><span class="chip w">entity_clusters</span><span class="chip" style="background:#fff;border-style:dashed;color:#64748b">declared_vocabulary()</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">type_system</span><span class="chip w">migration_catalog</span><span class="qual">(on a type split)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> types with a <b>k ≤ 5 bisimulation depth</b> — data-aware bisimulation is <b>PSPACE-complete</b>, so a locality bound is enforced rather than hoped for. Versioned, diffed and pinned. ⚠️ <b><code>k</code> ≠ <code>K</code></b>: <code>k</code> is bisimulation depth, <code>K</code> is B7's event-type count — <b>a declared bounded projection</b> of the type system, not the FCA lattice. The parameterized family is a coordination-adjacent feature.</div>
+</div>
+
+<div class="subsection" style="--c:#16a34a">A3 · Time, and the claim ledger</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A3 · BITEMPORAL</span><span class="tag unmeasured">UNMEASURED</span><span class="nid">n-a3-time</span></div>
+  <div class="tool">Intervals not points · a partial order · watermarked event-time ingest</div>
+  <div class="purpose">Model clock skew as uncertainty. The payoff is that <i>"the data cannot order these events"</i> becomes a <b>first-class answer</b> rather than a silent guess. <span class="nid">§3.3, invariant 6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip ext">event-time stream</span><span class="chip w">relations</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">relations</span><span class="qual">(valid + transaction time)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> intervals with a <b>per-connector calibrated <code>ε</code></b>, a <b>partial order</b>, ORD-Horn at the query layer, and <b>edges carrying independent valid time</b>. A correction closes a TT interval and opens a new one. ⚠️ <b>Bitemporal property graph tested at 10k vertices and aimed at 10⁷</b> — three orders of magnitude, and it is on the unproven list (O-15).</div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A3 · R-1 · THE LEDGER</span><span class="tag designed">DESIGNED</span><span class="nid">n-a3-ledger</span></div>
+  <div class="tool">Claim ledger — lazy by default, universally</div>
+  <div class="purpose">v3 re-derived <b>every claim whose receipt intersects a correction</b>, and cluster split intersects every claim referencing that entity <i>by construction</i>. §8.3 rated the residual <i>"plausibly the largest unproven item in the program."</i> <span class="nid">§3.3, invariant 43</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip led">claim_ledger</span><span class="chip w">provenance_circuit</span><span class="qual">(antichain membership)</span><span class="chip w">keyref_tombstones</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip led">claim_ledger</span><span class="chip led">intervention_log</span></div></div>
+  <div class="wrtxt"><b>Written — the classifier decides <i>what to mark</i>, not <i>what to run</i>:</b> withdrawal <b>in</b> the antichain → <code>stale</code> · withdrawal <b>outside</b> it → <b>nothing</b> (the best derivation is untouched, so <code>bound</code> is unchanged) · <b>addition / backfill</b>, on a scope-overlap test → <code>stale</code> · <b>version move</b> → <code>stale</code> · <b>erasure</b> → <b><code>withdrawn</code>, eagerly</b>. ⛔ <b>No correction ever triggers a derivation.</b> Re-derivation happens on next access, or never — so <b>a claim nobody reads again costs nothing regardless of its class</b>, and the cost bound becomes the <b>re-access rate</b>, which the ledger records from day one. Stale-marking <b>notifies the intervention log</b> (P6-6) so an action on a later-retracted claim stays enumerable.</div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A3 · R8-1 · PANE BOUNDARY</span><span class="tag designed">DESIGNED</span><span class="nid">n-a3-pane</span></div>
+  <div class="tool">Staleness resolves BEFORE the first emission</div>
+  <div class="purpose">Lazy re-derivation puts a <i>decrease</i> inside what feels like one interaction: the user opens a claim whose bound was 0.81, access re-derives, and the honest new bound is 0.62. <b>Watching a number fall while you look at it is the exact experience invariant 26 exists to prevent</b> — and displaying the cached bound first is the <i>obvious</i> implementation. <span class="nid">§3.3, invariant 49</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip led">claim_ledger</span><span class="qual">(stale?)</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip led">claim_ledger</span><span class="qual">(a NEW pane)</span><span class="chip rec">emission_stream</span></div></div>
+  <div class="wrtxt"><b>Written:</b> a <b>new pane from emission index 0</b>. ⛔ A stale claim is <b>never displayed with its stale bound</b>. The prior bound is not hidden — it survives as <b>labelled history with its own TT</b>, which is what the ledger is for. <i>A revision the user can see the shape of is the product; a number that slides while they read is a bug.</i> ⭐ It composes with per-index calibration for free: the new pane starts at index 0, so the index-0 calibrator applies and <b>no new stratum appears</b>.</div>
+</div>
+
+<div class="subsection" style="--c:#16a34a">A1 · Provenance and calibration</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A1 · THE CIRCUIT</span><span class="tag unmeasured">UNMEASURED</span><span class="nid">n-a1-circuit</span></div>
+  <div class="tool">Absorptive provenance circuit · semiring at read time</div>
+  <div class="purpose">Build the receipt object once; specialize it by homomorphism later. This is what lets Viterbi and Gödel compose at <b>zero extra cost</b>. <span class="nid">§3.1</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">source_signal_id</span><span class="chip w">relations</span><span class="chip w">materialized_heads</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip w">provenance_circuit</span></div></div>
+  <div class="wrtxt"><b>Written:</b> a polynomial over <code>source_signal_id</code>s, in the <b>0-closed + totally ordered</b> tractable fragment (the Dijkstra class — <b>both named semirings qualify</b>). Aggregates land as <b><code>semimod</code> gates plus a root aggregate gate</b> — two extra gate types in a circuit we are already building. ⛔ <b>Comparative claims never extend to a ring</b> — that destroys absorption; the receipt for a comparative claim is a <b>pair</b> of aggregate receipts plus the comparison (invariant 24). ⚠️ <b>ProvSQL is the reference architecture and the differential-test oracle — and provenance circuits on ArcadeDB are unproven</b> (O-14). <b>The receipt IS the product; it cannot rest on a store whose behaviour under this shape has never been checked.</b></div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A1 · R-4 · CALIBRATION</span><span class="tag designed">DESIGNED</span><span class="nid">n-a1-conformal</span></div>
+  <div class="tool">Split conformal, fitted per emission index</div>
+  <div class="purpose">v3 calibrated <i>converged</i> answers and displayed a <i>partial-derivation</i> bound — different distributions, so coverage did not transfer. F-18 fixed the stratification and <b>v4 then said the cost was "stratification, not collection", which was the error.</b> <span class="nid">§3.1, §4.8, invariant 47</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip cor">seed_corpus</span><span class="qual">(calibration family ONLY)</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip cor">conformal_quantiles</span><span class="qual">(one per emission index)</span></div></div>
+  <div class="wrtxt no"><b>The arithmetic v4 did not do:</b> the floor is ~20 postmortems, §4.8 designs for n ≈ 30–70, and F-18 stratifies across <b>eight-ish emission indices</b> — that is <b>≈4–9 calibration points per stratum</b>, where split conformal at 90% coverage needs <b>n ≥ 19 per stratum before the guarantee is even defined</b>. ⚠️ <i>"Honest confidence" is a headline claim, and in v4 it rested on six samples.</i> <b>The rule: conformal is calibrated on adversarially seeded cases; real postmortems validate coverage and are never calibrated on.</b> Seeds are <b>derived from</b> real postmortems, so the distribution is inherited rather than assumed — and seeds are <b>generated</b>, so n per stratum becomes a budget decision. ⚠️ The circularity is repaired in advance: <b>the eighteen operators are partitioned into disjoint calibration and scoring families, fixed before either runs.</b> ⚠️ Exchangeability is traded away knowingly — seeded cases are deliberately harder, so the bias runs <b>conservative</b>, which is the safe direction; <b>the postmortem set is what measures it.</b></div>
+</div>
+
+<div class="stage" style="--c:#16a34a">
+  <div class="stage-head"><span class="badge" style="--c:#16a34a">A1 · WSMS</span><span class="tag designed">DESIGNED</span><span class="nid">n-a1-wsms</span></div>
+  <div class="tool">WSMS responsibility — Shapley-equivalent, tractable</div>
+  <div class="purpose">Answer <i>"how much does this answer depend on this record?"</i> over the antichain. ⛔ Raw Shapley is <b>#P-hard</b>. <span class="nid">§3.1, §4.6</span></div>
+  <div class="row r"><span class="lbl">READS</span><div class="chips"><span class="chip w">provenance_circuit</span><span class="qual">(the selected set's antichain)</span></div></div>
+  <div class="row w"><span class="lbl">WRITES</span><div class="chips"><span class="chip rec">emission_stream</span><span class="qual">(responsibility + load_bearing)</span></div></div>
+  <div class="wrtxt"><b>Written:</b> a responsibility score per presented span, computed over <b>the same selected set</b> the confidence and evidence are read from (invariant 44), so a narrower frontier narrows all three <b>identically and cannot desynchronize them</b>. ⚠️ It carries the same <code>traversal_params</code> label: <b>"responsibility among the derivations we kept, from the frontier we visited"</b> — an unlabelled score invites <i>"this signal caused 60% of the answer"</i> when the honest statement is <i>"of what we explored."</i> This one number later defines <code>load_bearing</code> for four separate consumers.</div>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Vernais KG — End-to-End Architecture Canvas</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root { color-scheme: light; }
+html, body {
+  height: 100%; overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: #f6f7f5;
+  background-image: radial-gradient(circle at 1px 1px, #d6dad4 1px, transparent 0);
+  background-size: 20px 20px;
+  color: #141917; user-select: none;
+}
+.toolbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+  background: rgba(255,255,255,0.97); backdrop-filter: blur(8px);
+  border-bottom: 1px solid #e3e6e1; padding: 10px 18px;
+  display: flex; justify-content: space-between; align-items: center; font-size: 13px;
+}
+.toolbar h1 { font-size: 15px; font-weight: 700; color: #14463a; }
+.toolbar .subtitle { color: #6a736d; font-size: 11px; margin-top: 2px; }
+.controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.controls button {
+  background: #fff; border: 1px solid #d3d8d1; padding: 6px 10px; border-radius: 6px;
+  font-size: 12px; cursor: pointer; font-family: inherit; color: #141917;
+}
+.controls button:hover { background: #f2f4f1; }
+.controls button.primary { background: #14463a; color: #fff; border-color: #14463a; }
+.controls button.filter.active { background: #14463a; color: #fff; border-color: #14463a; }
+.zoom-display {
+  background: #fafbfa; border: 1px solid #d3d8d1; padding: 6px 10px; border-radius: 6px;
+  font-size: 11px; color: #525853; font-family: "SF Mono", Menlo, monospace;
+  min-width: 58px; text-align: center;
+}
+.help {
+  position: fixed; bottom: 14px; left: 14px; z-index: 1000;
+  background: rgba(20,25,23,0.92); color: #fff; padding: 8px 12px; border-radius: 6px;
+  font-size: 11px; line-height: 1.5; pointer-events: none;
+}
+.help kbd { background: rgba(255,255,255,0.16); padding: 1px 5px; border-radius: 3px;
+  font-family: "SF Mono", Menlo, monospace; font-size: 10px; }
+.legend {
+  position: fixed; top: 68px; right: 16px; z-index: 999;
+  background: rgba(255,255,255,0.97); backdrop-filter: blur(8px);
+  border: 1px solid #e3e6e1; border-radius: 8px; padding: 10px 12px; max-width: 230px;
+  font-size: 11px; line-height: 1.5;
+}
+.legend h3 { font-size: 9px; font-weight: 700; letter-spacing: 0.08em; color: #525853;
+  text-transform: uppercase; margin-bottom: 5px; }
+.legend-item { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: #3c4542; font-size: 10px; }
+.legend-swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+
+.canvas-wrapper { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; cursor: grab; }
+.canvas-wrapper.grabbing { cursor: grabbing; }
+.canvas { position: absolute; top: 0; left: 0; width: 1760px; height: 2120px; transform-origin: 0 0; }
+
+.stage-banner {
+  position: absolute; z-index: 4; font-size: 12px; font-weight: 700; color: #8b948e;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  background: rgba(241,244,241,0.6); padding: 5px 12px; border-radius: 4px; border: 1px dashed #c8cec7;
+}
+.stage-banner.major { font-size: 13px; color: #14463a; border-color: #8dc7b4; background: rgba(226,237,232,0.62); padding: 6px 14px; }
+.stage-banner.read  { color: #5b21b6; border-color: #c4b5fd; background: rgba(237,233,254,0.55); }
+.stage-banner.out   { color: #92400e; border-color: #fcd34d; background: rgba(254,243,199,0.55); }
+
+.connectors { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 15; }
+.connector path { fill: none; stroke: #7b847e; stroke-width: 1.8; opacity: .9; }
+.connector.green path  { stroke: #16a34a; }
+.connector.amber path  { stroke: #d97706; }
+.connector.red path    { stroke: #dc2626; }
+.connector.blue path   { stroke: #2563eb; stroke-width: 2.2; }
+.connector.purple path { stroke: #7c3aed; }
+.connector.dashed path { stroke-dasharray: 6 4; }
+.connector text { font-size: 11px; fill: #4b534d; font-weight: 600; pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+.connector text.bg { fill: #fff; stroke: #fff; stroke-width: 5; paint-order: stroke; }
+.connector.green text { fill: #166534; } .connector.amber text { fill: #92400e; }
+.connector.red text { fill: #991b1b; }  .connector.blue text { fill: #1e3a8a; }
+.connector.purple text { fill: #5b21b6; }
+
+.node {
+  position: absolute; z-index: 10; background: #fff; border: 1px solid #d3d8d1; border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.05), 0 1px 2px rgba(0,0,0,.03);
+  padding: 10px 12px; font-size: 11.5px; line-height: 1.45; cursor: grab;
+  transition: box-shadow 150ms ease;
+}
+.node:hover { box-shadow: 0 4px 10px rgba(0,0,0,.10), 0 2px 4px rgba(0,0,0,.05); }
+.node.dragging { cursor: grabbing !important; z-index: 100 !important;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18), 0 0 0 2px #2563eb !important; opacity: .96; }
+.node-title { font-size: 13px; font-weight: 700; color: #101613; margin-bottom: 3px; }
+.node-body { color: #3c4542; font-size: 11px; }
+.node-body p { margin-bottom: 4px; }
+.node-body b { color: #101613; }
+
+/* the tool line — what model/algorithm runs here */
+.tool { display: block; font-family: "SF Mono", Menlo, monospace; font-size: 9.5px;
+  padding: 3px 7px; border-radius: 4px; margin: 4px 0 7px; letter-spacing: .02em; }
+.tool.model  { background: #dcfce7; color: #14532d; border: 1px solid #86efac; }
+.tool.locked { background: #fee2e2; color: #7f1d1d; border: 1px solid #fca5a5; }
+.tool.none   { background: #f1f4f1; color: #6a736d; border: 1px dashed #c8cec7; }
+
+/* the worked example — data in, data out */
+.ex { background: #fafbfa; border: 1px solid #e6e9e5; border-radius: 5px; padding: 7px 8px; margin: 6px 0; }
+.ex-t { display: block; font-size: 8px; font-weight: 700; letter-spacing: .1em;
+  text-transform: uppercase; color: #8b948e; margin-bottom: 2px; }
+.ex code { display: block; font-family: "SF Mono", Menlo, monospace; font-size: 9.5px;
+  line-height: 1.5; color: #101613; white-space: pre-wrap; word-break: break-word; }
+.ex .arw { text-align: center; color: #16a34a; font-size: 12px; line-height: 1; margin: 4px 0; font-weight: 700; }
+.ex .out code { color: #14532d; }
+.ex .kill code { color: #991b1b; }
+
+.guard { margin-top: 6px; padding: 5px 7px; border-radius: 4px; font-size: 10px; line-height: 1.45;
+  background: #f0fdf4; border-left: 2px solid #16a34a; color: #14532d; }
+.guard.warn { background: #fffbeb; border-left-color: #f59e0b; color: #78350f; }
+.guard.stop { background: #fef2f2; border-left-color: #dc2626; color: #7f1d1d; }
+.guard b { font-weight: 700; }
+
+.status-pill { display: inline-block; font-size: 8px; font-weight: 700; padding: 1px 6px;
+  border-radius: 8px; letter-spacing: .05em; text-transform: uppercase; margin-bottom: 4px; }
+.status-pill.write { background: #dcfce7; color: #166534; }
+.status-pill.gate  { background: #fef3c7; color: #92400e; }
+.status-pill.kg    { background: #dbeafe; color: #1e40af; }
+.status-pill.read  { background: #ede9fe; color: #5b21b6; }
+.status-pill.new   { background: #cffafe; color: #155e75; }
+.status-pill.input { background: #f1f4f1; color: #4b534d; }
+.status-pill.out   { background: #fee2e2; color: #991b1b; }
+
+.node.write { background: #f0fdf4; border-left: 4px solid #16a34a; }
+.node.gate  { background: #fffbeb; border-left: 4px solid #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245,158,11,.10), 0 1px 3px rgba(0,0,0,.05); }
+.node.kg    { background: #eff6ff; border-left: 4px solid #2563eb; }
+.node.read  { background: #f5f3ff; border-left: 4px solid #7c3aed; }
+.node.new   { background: #ecfeff; border-left: 4px solid #0891b2;
+  box-shadow: 0 0 0 2px rgba(8,145,178,.12), 0 1px 3px rgba(0,0,0,.05); }
+.node.out   { background: #fff; border: 1px solid #d3d8d1; padding: 0; overflow: hidden; }
+.node.src   { background: #fff; padding: 0; overflow: hidden; }
+
+.src .sh { background: #14463a; color: #fff; padding: 6px 10px; font-size: 10px; font-weight: 600;
+  display: flex; justify-content: space-between; align-items: center; }
+.src .sb { padding: 8px 10px; }
+.rec { background: #fafbfa; border: 1px solid #e6e9e5; border-radius: 4px; padding: 4px 7px;
+  margin-bottom: 4px; font-size: 9.5px; line-height: 1.4; }
+.rec b { font-family: "SF Mono", Menlo, monospace; font-size: 9px; color: #14463a; }
+
+.out .oh { background: #14463a; color: #fff; padding: 6px 10px; font-size: 10px; font-weight: 600; }
+.out .ob { padding: 9px 10px; font-size: 10.5px; }
+.out .fld { font-family: "SF Mono", Menlo, monospace; font-size: 9.5px; line-height: 1.6; color: #101613; }
+.out .fld i { color: #6a736d; font-style: normal; }
+
+.phase-tag { display: inline-block; font-family: "SF Mono", Menlo, monospace; font-size: 8.5px;
+  background: #f1f4f1; color: #525853; padding: 1px 5px; border-radius: 3px; margin-left: auto; }
+.nh { display: flex; align-items: baseline; gap: 6px; }
+
+.nh{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;}
+.sec{font-family:"SF Mono",Menlo,monospace;font-size:9px;color:#8b948e;}
+.pill{display:inline-block;font-size:8.5px;font-weight:700;padding:1px 7px;border-radius:8px;
+  letter-spacing:.05em;text-transform:uppercase;}
+.pill.write{background:#dcfce7;color:#166534;} .pill.gate{background:#fef3c7;color:#92400e;}
+.pill.read{background:#ede9fe;color:#5b21b6;}  .pill.new{background:#cffafe;color:#155e75;}
+.pill.out{background:#dbeafe;color:#1e40af;}
+.nt{font-size:12.5px;font-weight:700;color:#101613;line-height:1.3;margin-bottom:2px;}
+.nb{margin-top:2px;}
+.d{display:grid;grid-template-columns:38% 1fr;gap:7px;padding:4px 0;border-top:1px solid #eef0ed;
+  font-size:9.5px;line-height:1.45;}
+.dk{font-weight:700;color:#101613;} .dv{color:#3c4542;}
+.d em.s{color:#16a34a;font-style:normal;} .d em.w{color:#d97706;font-style:normal;}
+.d em.b{color:#dc2626;font-style:normal;}
+.node.out{background:#eff6ff;border-left:4px solid #2563eb;}
+.node.art{background:#101613;color:#e6eae4;border:1px solid #101613;}
+.node.art .ah{font-family:"SF Mono",Menlo,monospace;font-size:9px;letter-spacing:.1em;
+  text-transform:uppercase;color:#7fd8bb;margin-bottom:6px;}
+.node.art pre{font-family:"SF Mono",Menlo,monospace;font-size:10px;line-height:1.6;color:#fff;
+  white-space:pre;overflow-x:auto;margin-bottom:7px;}
+.node.art .an{font-size:10px;line-height:1.5;color:#b9c4bd;}
+.node.art .an b{color:#fff;}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div>
+    <h1>Vernais KG — End-to-End Architecture Canvas</h1>
+    <div class="subtitle">19 stages · every stage shows its tool and the same record transforming · Master Plan v5, 12 review passes · nothing here has been measured</div>
+  </div>
+  <div class="controls">
+    <button class="filter active" id="fAll">Show all</button>
+    <button class="filter" id="fWrite">Write path</button>
+    <button class="filter" id="fRead">Read path</button>
+    <span style="width:1px;height:22px;background:#e3e6e1;"></span>
+    <button class="primary" id="saveBtn" style="background:#16a34a;border-color:#16a34a;">&#9679; Save layout</button>
+    <button id="exportBtn" style="background:#7c3aed;color:#fff;border-color:#7c3aed;">&#8595; Export HTML</button>
+    <button id="resetSaved" style="font-size:11px;opacity:.75;">Reset saved</button>
+    <span style="width:1px;height:22px;background:#e3e6e1;"></span>
+    <button id="fitBtn">Fit</button>
+    <button id="zoomOut">−</button>
+    <span class="zoom-display" id="zoomDisp">30%</span>
+    <button id="zoomIn">+</button>
+    <button class="primary" id="resetBtn">Reset view</button>
+  </div>
+</div>
+
+<div class="legend">
+  <h3>Path</h3>
+  <div class="legend-item"><div class="legend-swatch" style="background:#f0fdf4;border:1px solid #16a34a;"></div>Write — as data arrives</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#fffbeb;border:1px solid #f59e0b;"></div>Gate — rejects things</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#eff6ff;border:1px solid #2563eb;"></div>The graph</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#f5f3ff;border:1px solid #7c3aed;"></div>Read — on a question</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#ecfeff;border:1px solid #0891b2;"></div>Added by passes 9–12</div>
+  <h3 style="margin-top:7px;">Tool line</h3>
+  <div class="legend-item"><div class="legend-swatch" style="background:#dcfce7;border:1px solid #16a34a;"></div>Model, swappable</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#fee2e2;border:1px solid #dc2626;"></div>EMBED — locked, 4 call sites</div>
+  <div class="legend-item"><div class="legend-swatch" style="background:#f1f4f1;border:1px dashed #c8cec7;"></div>No model — algorithm only</div>
+</div>
+
+<div class="help">
+  Drag <kbd>node</kbd> to move · <kbd>Scroll</kbd> to zoom · <kbd>Space</kbd>+drag or drag background to pan · <kbd>F</kbd> to fit &middot; moves save automatically &middot; <kbd>&#8984;S</kbd> to save &middot; Export bakes the layout in
+</div>
+
+<div class="canvas-wrapper" id="wrap">
+<div class="canvas" id="canvas" style="transform: translate(40px,70px) scale(0.42);">
+<div class="stage-banner major" style="top:60px;left:30px;width:1700px;">ACT I — WRITE PATH · A1 through A9 plus erasure · runs as data arrives · nearly impossible to redo</div>
+<div class="stage-banner major" style="top:930px;left:30px;width:1700px;">ACT II — READ PATH · B1 through B8 plus verification, action and the renderer · runs on demand</div>
+<div class="stage-banner major" style="top:1760px;left:30px;width:1700px;">WHAT SHIPS · a re-executable receipt, or one of eight named refusals</div>
+<div class="node write" id="n-a9" style="top:110px; left:40px; width:300px"><div class="nh"><span class="pill write">A9</span><span class="sec">§3.9</span></div><div class="nt">Multi-format ingestion</div><span class="tool none">no model — frozen versioned artifacts</span><div class="nb"><div class="d"><span class="dk">Extraction</span><span class="dv">is another <b><code>⊗</code></b></span></div><div class="d"><span class="dk">Artifacts</span><span class="dv"><b>frozen versioned artifacts</b></span></div><div class="d"><span class="dk"><em class="b">■</em> Model access</span><span class="dv"><b>no VLM or LLM reads tenant files</b></span></div><div class="d"><span class="dk">Differential extraction</span><span class="dv">produces <b>two</b> extractions</span></div></div></div>
+<div class="node write" id="n-a1" style="top:110px; left:370px; width:320px"><div class="nh"><span class="pill write">A1</span><span class="sec">§3.1</span></div><div class="nt">Provenance and calibration</div><span class="tool none">no model — absorptive provenance circuits</span><div class="nb"><div class="d"><span class="dk">Receipt object</span><span class="dv">Absorptive provenance polynomial over <code>source_signal_id</code>s <code>[G4]</code></span></div><div class="d"><span class="dk"><em class="s">★★</em> The confidence semiring — NAMED…</span><span class="dv"><b>Viterbi <code>([0,1], max, ×)</code>.</b> Confidence, <code>bound</code>, and the residual gap are Viterbi readings, and <b>nothing else is presented as a confidence</b></span></div><div class="d"><span class="dk"><em class="s">★★</em> The enumeration semiring — NAMED…</span><span class="dv"><b>Gödel <code>([0,1], max, min)</code>.</b> Gödel <b>selects</b> the <code>ℓ</code>-best derivations (§4.6) and is B4&#x27;s logical layer. <em class="w">▲</em> The two are never collapsed; the receipt states…</span></div><div class="d"><span class="dk"><em class="s">★</em> One selected set — REPAIRED (P6-A)</span><span class="dv"><em class="b">■</em> v4&#x27;s first draft let confidence and evidence come from different derivation sets. <em class="s">★</em> Confidence, the presented evidence, and WSMS responsibility are now all readings…</span></div></div></div>
+<div class="node write" id="n-a2" style="top:110px; left:720px; width:310px"><div class="nh"><span class="pill write">A2</span><span class="sec">§3.2</span></div><div class="nt">Entity resolution</div><span class="tool locked">EMBED (locked) · MATCH · LINK — §16.1</span><div class="nb"><div class="d"><span class="dk"><em class="w">▲</em> Never take transitive closure</span><span class="dv">Pair-F1 collapses <b>0.540 → 0.000</b> below <b>~0.9 precision</b> <code>[G3]</code></span></div><div class="d"><span class="dk">Verified merge</span><span class="dv"><b>Center assignment</b>, no edge propagation; <b>k=3</b> cross-cluster re-score with hard vetoes</span></div><div class="d"><span class="dk">Declared constraints are matching dependencies</span><span class="dv"><b>MDs</b> are the published formalism; [ERBlox](https://arxiv.org/pdf/1508.06013) combines them with ML</span></div><div class="d"><span class="dk">Consume identity dimensions</span><span class="dv">A warehouse&#x27;s <code>dim_users</code> is a declared veto source. <b>Consuming it beats inducing it</b></span></div></div></div>
+<div class="node write" id="n-a5" style="top:110px; left:1060px; width:300px"><div class="nh"><span class="pill write">A5</span><span class="sec">§3.5</span></div><div class="nt">Relations</div><span class="tool model">EXTRACT slot — §16.1</span><div class="nb"><div class="d"><span class="dk"><em class="b">■</em> Never reify</span><span class="dv"></span></div><div class="d"><span class="dk">Qualifiers first-class</span><span class="dv"><code>[G3]</code></span></div><div class="d"><span class="dk">One canonical direction</span><span class="dv">materialized inverses <b>tagged</b></span></div><div class="d"><span class="dk">Split <code>source_kind</code></span><span class="dv">declared vs extracted</span></div></div></div>
+<div class="node write" id="n-a4" style="top:110px; left:1390px; width:300px"><div class="nh"><span class="pill write">A4</span><span class="sec">§3.4</span></div><div class="nt">Types</div><span class="tool none">FCA · PG-HIVE — algorithms</span><div class="nb"><div class="d"><span class="dk">FCA</span><span class="dv">only for polymorphism <code>[G4]</code></span></div><div class="d"><span class="dk">PG-HIVE</span><span class="dv">as the workhorse</span></div><div class="d"><span class="dk">Bisimulation depth</span><span class="dv"><b><code>k ≤ 5</code></b> <code>[G3]</code></span></div><div class="d"><span class="dk">Data-aware bisimulation</span><span class="dv">is <b>PSPACE-complete</b>, so enforce a <b>locality bound</b></span></div></div></div>
+<div class="node gate" id="n-a6" style="top:470px; left:40px; width:300px"><div class="nh"><span class="pill gate">A6</span><span class="sec">§3.6</span></div><div class="nt">Constraints, completeness, negation</div><span class="tool none">SHACLearner — detectors, never validators</span><div class="nb"><div class="d"><span class="dk"><em class="s">★</em> Mined constraints</span><span class="dv">are <b>detectors, never validators. Architectural, not configurable.</b></span></div><div class="d"><span class="dk"><em class="s">★</em> Completeness is a derived fact, not…</span><span class="dv">The provable primitive is <code>enumerated(source, stream, as-of source-time T, scope = credential C, count N)</code>. Valid-time completeness and negation are <b>derivations over it</b>, naming their…</span></div><div class="d"><span class="dk"><em class="s">★</em> Scope is in every negative…</span><span class="dv"><em class="w">▲</em> stating <i>that</i> an unreadable scope existed, <b>never which one</b> (invariant 19)</span></div><div class="d"><span class="dk"><em class="s">★</em> REPAIRED (F-10) — temporal ordering…</span><span class="dv"><em class="b">■</em> v3 made temporal ordering the <b>one</b> mined class with enforcement authority, justified as &quot;violations are genuine data bugs — clock skew, timezone errors.&quot; <em…</span></div></div></div>
+<div class="node write" id="n-a3" style="top:470px; left:370px; width:320px"><div class="nh"><span class="pill write">A3</span><span class="sec">§3.3</span></div><div class="nt">Time, and the claim ledger</div><span class="tool none">no model — bitemporal + ORD-Horn</span><div class="nb"><div class="d"><span class="dk">Intervals not points</span><span class="dv">per-connector calibrated <code>ε</code></span></div><div class="d"><span class="dk">A partial order</span><span class="dv">so &quot;the data cannot order these events&quot; is a first-class answer</span></div><div class="d"><span class="dk">ORD-Horn</span><span class="dv">at the query layer</span></div><div class="d"><span class="dk">Watermarked event-time ingest</span><span class="dv"><code>[G2]</code></span></div></div></div>
+<div class="node write" id="n-a7" style="top:470px; left:720px; width:310px"><div class="nh"><span class="pill write">A7</span><span class="sec">§3.7</span></div><div class="nt">Scale, incrementality, drift</div><span class="tool none">no model — the degree cap (θ, b)</span><div class="nb"><div class="d"><span class="dk"><em class="b">■</em> &quot;Hub quarantine&quot; split in…</span><span class="dv">v3 claimed one lever paid <b>four times</b>. <em class="w">▲</em> <b>ER purity is write-time (§3.2, built). Treewidth, retrieval bias and latency are read-time and were specified nowhere.</b> They cannot be…</span></div><div class="d"><span class="dk"><em class="s">★</em> The traversal degree cap — DESIGNED…</span><span class="dv">A read-path budget that bounds expansion by node degree while preserving reachability. <b>This is the lever §4.3&#x27;s latency budget and §4.5&#x27;s recall floor both depend on.</b> <em class="b">■</em> v4…</span></div><div class="d"><span class="dk">Recourse</span><span class="dv">Deterministic <b>worst-case recourse of 1 per update</b> is published for <b>center-based</b> clustering, which A2 chose. <em class="w">▲</em> Verify transfer against the primaries</span></div><div class="d"><span class="dk">Compatibility classes, not churn thresholds</span><span class="dv">Schema-registry semantics, <b><code>_TRANSITIVE</code> only</b></span></div></div></div>
+<div class="node write" id="n-a8" style="top:470px; left:1060px; width:300px"><div class="nh"><span class="pill write">A8</span><span class="sec">§3.8</span></div><div class="nt">Multi-tenancy</div><span class="tool none">no model — 1 of 5 artifacts may cross</span><div class="nb"><div class="d"><span class="dk">ULTRA-class</span><span class="dv"><b>no per-entity or per-relation parameters</b></span></div><div class="d"><span class="dk">Crossing budget</span><span class="dv"><b>only 1 of 5 learned artifacts may cross</b></span></div><div class="d"><span class="dk">Rule sharing</span><span class="dv">**share rule <i>bodies</i>, re-estimate confidence per tenant**</span></div><div class="d"><span class="dk"><em class="s">★</em> REPAIRED (F-8) — the exposure</span><span class="dv">B3 §5 argued rules are &quot;safer still&quot; than ULTRA because they are quantified over variables. <b>The bodies are entity-free. Which bodies exist is a function of the tenant&#x27;s data</b> — and A8 §3.2…</span></div></div></div>
+<div class="node gate" id="n-del" style="top:470px; left:1390px; width:300px"><div class="nh"><span class="pill gate">§3.10</span><span class="sec">§3.10</span></div><div class="nt">Erasure, and the accelerant interface</div><span class="tool none">no model — crypto-shred + tombstone</span><div class="nb"><div class="d"><span class="dk"><em class="s">★</em> Erasure via crypto-shredding</span><span class="dv">explicitly recognized by <b>EDPB, UK ICO and CNIL</b>. Encrypt per subject; destroy the key; keep a <b>keyref tombstone</b>; <b>append an erasure fact</b>.</span></div><div class="d"><span class="dk">Why the architecture helps</span><span class="dv">**The provenance architecture makes erasure <i>easier</i>, because circuits address content by identifier.**</span></div><div class="d"><span class="dk"><em class="w">▲</em> The tombstone&#x27;s second…</span><span class="dv">§3.6&#x27;s completeness derivations must see it and abstain. <b>Erasure is not a neutral absence inside a closed-world region.</b></span></div><div class="d"><span class="dk"><em class="w">▲</em> A third and fourth load-bearing use</span><span class="dv">both introduced by pass 7&#x27;s own repairs. <b>Erasure destroys a key; derived artifacts computed from that key&#x27;s plaintext do not vanish with it</b>, and pass 7 adds a store of them.</span></div></div></div>
+<div class="node read" id="n-b1" style="top:980px; left:40px; width:300px"><div class="nh"><span class="pill read">B1</span><span class="sec">§4.1</span></div><div class="nt">Question → query</div><span class="tool model">INTENT · encoder-only — invariant 40</span><div class="nb"><div class="d"><span class="dk">Shape of the problem</span><span class="dv">&quot;Why did activation drop&quot; has <b>no Cypher translation and no SQL translation</b> — it is an <b>investigation invocation</b>. Intent classification + slot filling over bounded templates ·…</span></div><div class="d"><span class="dk">B1 is encoder-only — REPAIRED (P6-3)</span><span class="dv">§5&#x27;s inherited permission table still allowed generative <b>intent classification</b> and generative <b>entity linking as a candidate generator</b>. Both read the <b>tenant-authored question</b>, which…</span></div><div class="d"><span class="dk">Abstention is the verifier</span><span class="dv">Emit a distribution, never a silent top-1.</span></div><div class="d"><span class="dk">Latency-critical component</span><span class="dv">B1 is the latency-critical component — first emission is parser-bound.</span></div></div></div>
+<div class="node read" id="n-b2" style="top:980px; left:370px; width:320px"><div class="nh"><span class="pill read">B2</span><span class="sec">§4.2</span></div><div class="nt">Path-based reasoning, progressive derivation</div><span class="tool model">REASON slot · A*Net / ULTRA — §16.2</span><div class="nb"><div class="d"><span class="dk">Probe — Leakage (Highest trust)</span><span class="dv">Asks: <i>are there relevant 1-hop neighbours of what we kept that were never reached?</i> Assumes: <em class="s">★</em> <b>Nothing about the retrievers</b> — it reads graph structure around the kept set.</span></div><div class="d"><span class="dk">Probe — Saturation (Middle trust)</span><span class="dv">Asks: <i>is anything still NEW at the margin?</i> Assumes: <em class="w">▲</em> that the captures are diverse — <b>correlated captures stop finding things together</b>, so a covered <i>region</i> reads as a…</span></div><div class="d"><span class="dk">Probe — Capture-recapture, Chapman (Lowest trust)</span><span class="dv">Asks: <i>how large is the population, given how much the captures agree?</i> Assumes: <em class="b">■</em> <b>independence, which we do not have</b>.</span></div><div class="d"><span class="dk">The verdict is the WORST of the three</span><span class="dv">Never an average — a program whose primary metric is the rate of confident false claims does not get to average away its own warning. <em class="s">★★</em> <b>And worst-of-three turns out to be load-bearing…</span></div></div></div>
+<div class="node read" id="n-b3" style="top:980px; left:720px; width:310px"><div class="nh"><span class="pill read">B3</span><span class="sec">§4.4</span></div><div class="nt">Rules — first in the build, the recall floor</div><span class="tool none">AMIE 3 / SAFRAN — mined offline</span><div class="nb"><div class="d"><span class="dk">Insertion — new fact, backfill</span><span class="dv">Algorithm: <b>Semi-naive</b> delta evaluation. Cost: Proportional to the delta, not the graph. Monotone: heads only gain support. When: <em class="s">★</em> <b>Eagerly.</b> It is cheap and it keeps reads sound.</span></div><div class="d"><span class="dk">Deletion — signal withdrawn, TT closed, erasure</span><span class="dv">Algorithm: <b>DRed</b> (delete-and-re-derive). Cost: <em class="w">▲</em> <b>Expensive.</b> Absorption&#x27;s <code>⊕</code> is <code>max</code> in both readings, and <em class="b">■</em> <b>max-aggregation is…</span></div><div class="d"><span class="dk">The cost profile matches §3.3</span><span class="dv">Both split on the same axis: additions are cheap and monotone, withdrawals are expensive and rare. <b>R-1 made claim re-derivation lazy on withdrawals; R-2 makes head re-derivation lazy on the same class, by…</span></div><div class="d"><span class="dk">Preserved — degree-blindness</span><span class="dv">Survives, which is the only property §4.5 actually needed from full-graph firing. Maintenance is over the delta, not the traversal frontier, so a low-degree node behind a capped hub still produces a…</span></div></div></div>
+<div class="node read" id="n-b45" style="top:980px; left:1060px; width:300px"><div class="nh"><span class="pill read">B4·B5</span><span class="sec">§4.5</span></div><div class="nt">Complex queries, recall, multi-seed</div><span class="tool model">GNN-QE with Gödel</span><div class="nb"><div class="d"><span class="dk">B4/B5 baseline</span><span class="dv">GNN-QE with <b>Gödel</b> semantics <em class="w">▲</em> <i>(gradient cost unmeasured — B4&#x27;s own stated main risk, and <em class="s">★</em> F-1 raises the stakes: Gödel is now the enumeration semiring too,…</span></div><div class="d"><span class="dk">The compounding recall chain</span><span class="dv">The answer is low-degree (B5) × A*Net prunes using those same weak representations × B7 attributes only within the visited subgraph.</span></div><div class="d"><span class="dk">Floor mechanism 1 (priority order)</span><span class="dv"><em class="s">★★</em> <b>Materialized rule firing</b> (§4.4, R-2) — degree-blind <b>by construction of the maintenance algorithm</b>, not merely by intent, and first in the build.</span></div><div class="d"><span class="dk">Floor mechanism 2</span><span class="dv"><em class="s">★</em> <b>The traversal degree cap</b> (§3.7, R-3) — <b>designed</b>, <code>(θ, b)</code>, receipt-pinned.</span></div></div></div>
+<div class="node read" id="n-b6" style="top:980px; left:1390px; width:310px"><div class="nh"><span class="pill read">B6</span><span class="sec">§4.6</span></div><div class="nt">Evidence — two shapes, two algorithms</div><span class="tool none">MultiDijkstra · Huang &amp; Chiang</span><div class="nb"><div class="d"><span class="dk">P10-1 · the defect</span><span class="dv">The selected set <b>grows</b> as the traversal refines. A fact that is sole support at emission 2 is one of seven by emission 6; a contested fact can drop out of the set entirely. <em class="b">■</em> <b>So a…</span></div><div class="d"><span class="dk">P10-1 · THE RULE</span><span class="dv"><b>A qualifier may be ADDED at any emission. It may be CLEARED only with a stated resolution, and the resolution persists for the rest of the sequence.</b></span></div><div class="d"><span class="dk">P10-2 · what &quot;load-bearing&quot; means</span><span class="dv"><em class="b">■</em> <b>Pass 9 used the phrase four times</b> — reason code 3, the action gate, the render threshold, a seed operator — <b>and never defined it.</b> <em class="w">▲</em> **Four consumers of an…</span></div><div class="d"><span class="dk">Render threshold — <code>currency</code></span><span class="dv">Surfaces when the span is <b>load-bearing</b> and <code>unrefreshed</code>. Why: Threshold from Phase 0.5 test 9, pinned (invariant 54).</span></div></div></div>
+<div class="node new" id="n-qual" style="top:1400px; left:40px; width:320px"><div class="nh"><span class="pill new">§4.6</span><span class="sec">§4.6</span></div><div class="nt">The five evidence qualifiers</div><span class="tool none">no model — reads state already kept</span><div class="nb"><div class="d"><span class="dk">P10-1 · the defect</span><span class="dv">The selected set <b>grows</b> as the traversal refines. A fact that is sole support at emission 2 is one of seven by emission 6; a contested fact can drop out of the set entirely. <em class="b">■</em> <b>So a…</span></div><div class="d"><span class="dk">P10-1 · THE RULE</span><span class="dv"><b>A qualifier may be ADDED at any emission. It may be CLEARED only with a stated resolution, and the resolution persists for the rest of the sequence.</b></span></div><div class="d"><span class="dk">P10-2 · what &quot;load-bearing&quot; means</span><span class="dv"><em class="b">■</em> <b>Pass 9 used the phrase four times</b> — reason code 3, the action gate, the render threshold, a seed operator — <b>and never defined it.</b> <em class="w">▲</em> **Four consumers of an…</span></div><div class="d"><span class="dk">Render threshold — <code>currency</code></span><span class="dv">Surfaces when the span is <b>load-bearing</b> and <code>unrefreshed</code>. Why: Threshold from Phase 0.5 test 9, pinned (invariant 54).</span></div><div class="d"><span class="dk">Render threshold — <code>contestation</code></span><span class="dv">Surfaces when the span is <b>load-bearing</b>. Why: Binary condition; load-bearing is the gate.</span></div></div></div>
+<div class="node new" id="n-rec" style="top:1400px; left:390px; width:330px"><div class="nh"><span class="pill new">§4.2</span><span class="sec">§4.2</span></div><div class="nt">recall_estimate — the last uncovered path</div><span class="tool locked">EMBED (locked) — the capture-recapture leg</span><div class="nb"><div class="d"><span class="dk">Probe — Leakage (Highest trust)</span><span class="dv">Asks: <i>are there relevant 1-hop neighbours of what we kept that were never reached?</i> Assumes: <em class="s">★</em> <b>Nothing about the retrievers</b> — it reads graph structure around the kept set.</span></div><div class="d"><span class="dk">Probe — Saturation (Middle trust)</span><span class="dv">Asks: <i>is anything still NEW at the margin?</i> Assumes: <em class="w">▲</em> that the captures are diverse — <b>correlated captures stop finding things together</b>, so a covered <i>region</i> reads as a…</span></div><div class="d"><span class="dk">Probe — Capture-recapture, Chapman (Lowest trust)</span><span class="dv">Asks: <i>how large is the population, given how much the captures agree?</i> Assumes: <em class="b">■</em> <b>independence, which we do not have</b>.</span></div><div class="d"><span class="dk">The verdict is the WORST of the three</span><span class="dv">Never an average — a program whose primary metric is the rate of confident false claims does not get to average away its own warning. <em class="s">★★</em> <b>And worst-of-three turns out to be load-bearing…</span></div><div class="d"><span class="dk">P12-2 — the arithmetic</span><span class="dv">Chapman is <code>N̂ = n₁n₂/m</code>. Positively correlated captures <b>inflate the overlap <code>m</code></b> → <code>N̂</code> <b>deflates</b> → <code>recall = found/N̂</code> <b>inflates.</b> <em…</span></div></div></div>
+<div class="node read" id="n-b7" style="top:1400px; left:750px; width:310px"><div class="nh"><span class="pill read">B7</span><span class="sec">§4.7</span></div><div class="nt">Causality, and the eight reason codes</div><span class="tool model">CAUSAL · multivariate Hawkes</span><div class="nb"><div class="d"><span class="dk">B7 method</span><span class="dv">Multivariate Hawkes / neural point processes · lag-based, so constant offsets cancel · <b>type-level Hawkes is a model, never a fact; instance attribution is the claim that gets a receipt</b> · output is a…</span></div><div class="d"><span class="dk">The <code>Δt ≫ ε</code> gate</span><span class="dv"><em class="s">★</em> The <code>Δt ≫ ε</code> gate is a <b>non-identifiability result</b>, not a calibration precaution.</span></div><div class="d"><span class="dk">F-13 · type-system version pin</span><span class="dv"><em class="w">▲</em> <b>New in v4 (F-13): the Hawkes model pins a type-system version, and a type split blocks promotion</b> (§3.7). Between re-induction and re-estimation, <b>B7 abstains for affected…</span></div><div class="d"><span class="dk">1</span><span class="dv">&quot;the data cannot order these events&quot; <em class="s">★</em> <b>now also fires on overlapping-interval constraint checks</b> (F-10)</span></div><div class="d"><span class="dk">2</span><span class="dv">&quot;the question is ambiguous — did you mean…?&quot;</span></div></div></div>
+<div class="node read" id="n-b8" style="top:1400px; left:1090px; width:290px"><div class="nh"><span class="pill read">B8</span><span class="sec">§4.8</span></div><div class="nt">Evaluation</div><span class="tool none">no model — postmortems as ground truth</span><div class="nb"><div class="d"><span class="dk">Ground truth</span><span class="dv">Postmortems as ground truth <code>FOR TT AS OF</code> detection time. <em class="b">■</em> <b>This is published practice</b> — NetCause (31), MetaRCA (59), JustDiag (66), PRAXIS. <em class="w">▲</em> <b>Design…</span></div><div class="d"><span class="dk">Six layers</span><span class="dv"><b>Six layers</b> · <em class="w">▲</em> receipts are <b>verified, not scored</b> · primary causal metric is <b>rank of the true cause</b> plus <b>discriminator quality</b> · one probe harness including the…</span></div><div class="d"><span class="dk">REPAIRED (R-4) — the corpus changes job</span><span class="dv"><em class="b">■</em> v4 used <code>n ≈ 30–70</code> as the conformal <i>calibration</i> set stratified eight ways, which is <b>~6 points per stratum</b>. <em class="s">★</em> **Conformal is now fitted on…</span></div></div></div>
+<div class="node read" id="n-411" style="top:1400px; left:1410px; width:300px"><div class="nh"><span class="pill read">§4.11</span><span class="sec">§4.11</span></div><div class="nt">The renderer — templated, not generated</div><span class="tool none">no model — the last one was removed</span><div class="nb"><div class="d"><span class="dk">What was wrong</span><span class="dv">v3 §2.4 claimed of the four LLM niches: &quot;None inside the derivation. <b>None reads attacker-controllable text</b>.&quot; <em class="w">▲</em> <b>False for niche 4.</b> To render, a generative model must…</span></div><div class="d"><span class="dk">The NLI gate does not close it</span><span class="dv"><em class="w">▲</em> The gate is an <b>output filter</b>. It removes unentailed sentences; it does not constrain control flow. An injected span can still <b>select</b> which entailed sentences are emitted (A9…</span></div><div class="d"><span class="dk">The repair</span><span class="dv">B1 §5&#x27;s template set is a <b>hard fence</b> and B7&#x27;s output is a <b>structured object</b> — a ranked set of candidate structures with discriminators. <b>Rendering a bounded claim type from a typed…</span></div><div class="d"><span class="dk">Renderer — v3 → v4</span><span class="dv">v3: Generative, NLI-gated → <em class="s">★</em> v4: <b>Templated per claim type</b></span></div></div></div>
+<div class="node out" id="n-49" style="top:1810px; left:40px; width:340px"><div class="nh"><span class="pill out">§4.9</span><span class="sec">§4.9</span></div><div class="nt">Verification: three levels</div><span class="tool none">no model — DSSE + re-execution</span><div class="nb"><div class="d"><span class="dk">F-9 · Scope resolves at submit time</span><span class="dv">C11 §3.1&#x27;s uniform-response fix was written against request/response; D2 made the read path <b>streamed</b>, and <em class="b">■</em> <b>a uniform final payload does not hide a stream</b> — emission…</span></div><div class="d"><span class="dk">F-11 · <code>verify</code> is authenticated, rate-limited…</span><span class="dv">Re-execution is a <b>read-path operation</b> and <code>verify</code> is a cheap POST — an amplification primitive, made worse by receipts being deliberately portable and shareable. <em class="w">▲</em> <b>The…</span></div><div class="d"><span class="dk">R8-7 · F-9 fixed one endpoint and there are five</span><span class="dv"><em class="b">■</em> <b>A real gap, and the wording is what hid it.</b> <em class="w">▲</em> <b>Four other endpoints resolve scope somewhere</b>, and invariant 18 is about the <b>whole</b> observable surface:…</span></div><div class="d"><span class="dk">R8-7 · the MCP finding</span><span class="dv"><em class="s">★★</em> <b>The MCP finding F-9 could not have had, because F-9 predates the server.</b> <em class="b">■</em> <b>A tool surface that varies by scope leaks scope before a single call is made.</b>…</span></div></div></div>
+<div class="node out" id="n-410" style="top:1810px; left:410px; width:320px"><div class="nh"><span class="pill out">§4.10</span><span class="sec">§4.10</span></div><div class="nt">Action and arbitration</div><span class="tool none">no model — the closed-evidence gate</span><div class="nb"><div class="d"><span class="dk">Irreversible actions</span><span class="dv"><em class="b">■</em> Irreversible external actions are <b>never automated</b>.</span></div><div class="d"><span class="dk">The action gate — closed evidence</span><span class="dv">data-complete <b>and</b> search-complete <b>and</b> versions current <em class="s">★</em> <b>and not stale (R-1, invariant 31)</b> <em class="s">★★</em> <b>and no load-bearing evidence is…</span></div><div class="d"><span class="dk">Staleness caveat</span><span class="dv"><em class="w">▲</em> <b>Staleness from an addition is not a version move, and under lazy re-derivation a claim can sit stale indefinitely; an escalation referencing one re-derives before the gate opens.</b></span></div><div class="d"><span class="dk">Why thin recall is the highest-cost failure</span><span class="dv"><em class="w">▲</em> <b>Acting on an answer whose search reached a fraction of the relevant evidence is the highest-cost version of this failure</b> — the receipt is valid, the confidence is calibrated, and…</span></div></div></div>
+<div class="node art" id="n-art-enum" style="top:760px; left:40px; width:660px"><div class="ah">A6 · the provable completeness primitive</div><pre>enumerated(source, stream, as-of source-time T,
+           scope = credential C, count N)</pre><div class="an">Valid-time completeness and negation are <b>derivations over it</b>, naming their assumptions (ε, scope). This is what makes a negative claim defensible.</div></div>
+<div class="node art" id="n-art-decl" style="top:760px; left:730px; width:640px"><div class="ah">A3.10 · the accelerant interfaces — all default to empty</div><pre>declared_identity(tenant)   -&gt; [matching dependency] | []
+declared_vocabulary(tenant) -&gt; [type, relation, cardinality] | []
+declared_metrics(tenant)    -&gt; [metric definition + value] | []</pre><div class="an"><b>Accelerant, never dependency.</b> A customer with none of them still works, more slowly.</div></div>
+<div class="node art" id="n-art-emit" style="top:1810px; left:780px; width:620px"><div class="ah">§4.9 · what every emission carries</div><pre>{ bound,  bound_calibration_index,  receipt,
+  provisional_score,  explored_completeness,
+  pruning_budget,  traversal_params,
+  data_completeness,  recall_estimate,
+  evidence_qualifiers,  qualifier_history,
+  abstention? }</pre><div class="an"><b>Re-execution is three-way:</b> reproduces · differs with versions matched (a real defect) · differs with versions moved (expected).</div></div>
+<svg class="connectors" id="connectors" width="1760" height="2120"></svg>
+</div>
+</div>
+<script>
+(function(){
+const connections = [
+  {from:"n-a9",to:"n-a1",fromSide:"right",toSide:"left",cls:"green",label:"spans + frozen artifacts"},
+  {from:"n-a1",to:"n-a2",fromSide:"right",toSide:"left",cls:"green",label:"receipts"},
+  {from:"n-a2",to:"n-a5",fromSide:"right",toSide:"left",cls:"green",label:"canonical entities"},
+  {from:"n-a5",to:"n-a4",fromSide:"right",toSide:"left",cls:"green",label:"relations"},
+  {from:"n-a4",to:"n-a6",fromSide:"bottom",toSide:"top",cls:"green dashed",label:"types"},
+  {from:"n-a6",to:"n-art-enum",fromSide:"bottom",toSide:"top",cls:"amber",label:"the provable primitive"},
+  {from:"n-a3",to:"n-a6",fromSide:"left",toSide:"right",cls:"green",label:"valid time + ε"},
+  {from:"n-a7",to:"n-a3",fromSide:"left",toSide:"right",cls:"green dashed",label:"drift + migration"},
+  {from:"n-a8",to:"n-a7",fromSide:"left",toSide:"right",cls:"red dashed",label:"tenancy"},
+  {from:"n-del",to:"n-a8",fromSide:"left",toSide:"right",cls:"red dashed",label:"one sweep, four triggers"},
+  {from:"n-art-enum",to:"n-b1",fromSide:"bottom",toSide:"top",cls:"blue",label:"the graph, read under scope"},
+  {from:"n-b1",to:"n-b2",fromSide:"right",toSide:"left",cls:"purple",label:"anchors"},
+  {from:"n-b2",to:"n-b3",fromSide:"right",toSide:"left",cls:"purple",label:"+ what it pruned"},
+  {from:"n-b3",to:"n-b45",fromSide:"right",toSide:"left",cls:"purple",label:"degree-blind floor"},
+  {from:"n-b45",to:"n-b6",fromSide:"right",toSide:"left",cls:"purple",label:"candidates"},
+  {from:"n-b6",to:"n-qual",fromSide:"bottom",toSide:"top",cls:"blue",label:"the selected set"},
+  {from:"n-qual",to:"n-rec",fromSide:"right",toSide:"left",cls:"blue",label:"+ five labels"},
+  {from:"n-rec",to:"n-b7",fromSide:"right",toSide:"left",cls:"blue",label:"+ an upper bound"},
+  {from:"n-b7",to:"n-b8",fromSide:"right",toSide:"left",cls:"purple",label:"ranked + discriminator"},
+  {from:"n-b8",to:"n-411",fromSide:"right",toSide:"left",cls:"purple",label:"measured"},
+  {from:"n-411",to:"n-49",fromSide:"bottom",toSide:"top",cls:"purple",label:"templated prose"},
+  {from:"n-49",to:"n-art-emit",fromSide:"right",toSide:"left",cls:"blue",label:"the emission"},
+  {from:"n-49",to:"n-410",fromSide:"right",toSide:"left",cls:"amber dashed",label:"show ≠ act"}
+];
+
+const canvas=document.getElementById('canvas'), wrap=document.getElementById('wrap'), svg=document.getElementById('connectors');
+let scale=0.42, tx=40, ty=70;
+const zd=document.getElementById('zoomDisp');
+function applyT(){canvas.style.transform=`translate(${tx}px, ${ty}px) scale(${scale})`; zd.textContent=Math.round(scale*100)+'%';}
+function anchor(el,side){const l=el.offsetLeft,t=el.offsetTop,w=el.offsetWidth,h=el.offsetHeight;
+  return side==='right'?{x:l+w,y:t+h/2}:side==='left'?{x:l,y:t+h/2}:side==='top'?{x:l+w/2,y:t}:{x:l+w/2,y:t+h};}
+function path(a,b,fs,ts){const dx=Math.abs(b.x-a.x),dy=Math.abs(b.y-a.y);
+  if(fs==='right'||fs==='left'){const o=Math.max(30,dx*0.42);const s=fs==='right'?1:-1;const e=ts==='left'?-1:1;
+    return `M${a.x},${a.y} C${a.x+o*s},${a.y} ${b.x+o*e},${b.y} ${b.x},${b.y}`;}
+  const o=Math.max(30,dy*0.45);const s=fs==='bottom'?1:-1;const e=ts==='top'?-1:1;
+  return `M${a.x},${a.y} C${a.x},${a.y+o*s} ${b.x},${b.y+o*e} ${b.x},${b.y}`;}
+function draw(){svg.innerHTML='';
+  connections.forEach(c=>{const f=document.getElementById(c.from),t=document.getElementById(c.to);
+    if(!f||!t||f.style.display==='none'||t.style.display==='none')return;
+    const a=anchor(f,c.fromSide),b=anchor(t,c.toSide);
+    const g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','connector '+(c.cls||''));
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',path(a,b,c.fromSide,c.toSide));g.appendChild(p);
+    if(c.label){const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+      ['bg',''].forEach(k=>{const tx2=document.createElementNS('http://www.w3.org/2000/svg','text');
+        tx2.setAttribute('x',mx);tx2.setAttribute('y',my-5);tx2.setAttribute('text-anchor','middle');
+        if(k)tx2.setAttribute('class',k);tx2.textContent=c.label;g.appendChild(tx2);});}
+    svg.appendChild(g);});}
+function fit(){const r=wrap.getBoundingClientRect();
+  scale=Math.min((r.width-60)/1760,(r.height-140)/2120);tx=30;ty=80;applyT();}
+document.getElementById('zoomIn').onclick=()=>{scale=Math.min(2,scale*1.25);applyT();};
+document.getElementById('zoomOut').onclick=()=>{scale=Math.max(0.08,scale/1.25);applyT();};
+document.getElementById('fitBtn').onclick=fit;
+document.getElementById('resetBtn').onclick=()=>{scale=0.42;tx=40;ty=70;applyT();};
+wrap.addEventListener('wheel',e=>{e.preventDefault();const r=wrap.getBoundingClientRect();
+  const mx=e.clientX-r.left,my=e.clientY-r.top;const ns=Math.max(0.08,Math.min(2,scale*(e.deltaY<0?1.1:0.9)));
+  tx=mx-(mx-tx)*(ns/scale);ty=my-(my-ty)*(ns/scale);scale=ns;applyT();},{passive:false});
+let pan=false,px,py;
+wrap.addEventListener('mousedown',e=>{if(e.target.closest('.node'))return;pan=true;px=e.clientX-tx;py=e.clientY-ty;wrap.classList.add('grabbing');});
+window.addEventListener('mousemove',e=>{if(pan){tx=e.clientX-px;ty=e.clientY-py;applyT();}});
+window.addEventListener('mouseup',()=>{pan=false;wrap.classList.remove('grabbing');});
+document.querySelectorAll('.node').forEach(n=>{
+  n.addEventListener('mousedown',e=>{if(e.target.closest('a'))return;e.stopPropagation();
+    const sx=e.clientX,sy=e.clientY,ol=n.offsetLeft,ot=n.offsetTop;n.classList.add('dragging');
+    function mv(ev){n.style.left=(ol+(ev.clientX-sx)/scale)+'px';n.style.top=(ot+(ev.clientY-sy)/scale)+'px';draw();}
+    function up(){n.classList.remove('dragging');window.removeEventListener('mousemove',mv);window.removeEventListener('mouseup',up);savePositions(true);}
+    window.addEventListener('mousemove',mv);window.addEventListener('mouseup',up);});});
+const W=[];const R=[];
+function filt(show){document.querySelectorAll('.node').forEach(n=>{
+  const id=n.id;n.style.display=(show==='all'||(show==='w'&&W.includes(id))||(show==='r'&&R.includes(id))||id==='n-graph'||id==='n-honest')?'':'none';});draw();}
+document.querySelectorAll('.filter').forEach(b=>b.onclick=()=>{document.querySelectorAll('.filter').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');filt(b.id==='fWrite'?'w':b.id==='fRead'?'r':'all');});
+window.addEventListener('keydown',e=>{if(e.key==='f'||e.key==='F')fit();});
+window.addEventListener('resize',draw);
+applyT();draw();setTimeout(fit,60);
+
+/* ---------- layout persistence ---------- */
+const LSKEY = 'vernais-canvas-layout-v1';
+
+function currentPositions(){
+  const o = {};
+  document.querySelectorAll('.node').forEach(n => {
+    if (n.id) o[n.id] = { left: n.offsetLeft, top: n.offsetTop };
+  });
+  return o;
+}
+function savePositions(quiet){
+  try {
+    localStorage.setItem(LSKEY, JSON.stringify({ pos: currentPositions(), at: Date.now() }));
+    if (!quiet) flash('Saved');
+    return true;
+  } catch (e) { if (!quiet) flash('Could not save', true); return false; }
+}
+function applySaved(){
+  let raw; try { raw = localStorage.getItem(LSKEY); } catch(e){ return false; }
+  if (!raw) return false;
+  let d; try { d = JSON.parse(raw); } catch(e){ return false; }
+  let n = 0;
+  Object.entries(d.pos || {}).forEach(([id, p]) => {
+    const el = document.getElementById(id);
+    if (el && p && typeof p.left === 'number') {
+      el.style.left = p.left + 'px'; el.style.top = p.top + 'px'; n++;
+    }
+  });
+  if (n) { draw(); flash(n + ' positions restored'); }
+  return n > 0;
+}
+function flash(msg, bad){
+  const b = document.getElementById('saveBtn'); if (!b) return;
+  const t = b.textContent, c = b.style.background;
+  b.textContent = msg; b.style.background = bad ? '#dc2626' : '#15803d';
+  setTimeout(() => { b.textContent = t; b.style.background = c; }, 1400);
+}
+
+/* Export a standalone copy with the CURRENT positions baked into the inline styles,
+   so the downloaded file opens in this layout on any machine, with no localStorage. */
+function exportHTML(){
+  document.querySelectorAll('.node').forEach(n => {
+    n.style.left = n.offsetLeft + 'px'; n.style.top = n.offsetTop + 'px';
+  });
+  const clone = document.documentElement.cloneNode(true);
+  clone.querySelectorAll('.node').forEach(n => n.classList.remove('dragging','selected'));
+  const svg = clone.querySelector('#connectors'); if (svg) svg.innerHTML = '';
+  const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], {type:'text/html'}));
+  a.download = 'vernais-canvas-' + new Date().toISOString().slice(0,10) + '.html';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  flash('Exported');
+}
+
+document.getElementById('saveBtn').onclick    = () => savePositions(false);
+document.getElementById('exportBtn').onclick  = exportHTML;
+document.getElementById('resetSaved').onclick = () => {
+  try { localStorage.removeItem(LSKEY); } catch(e){}
+  flash('Cleared — reloading'); setTimeout(() => location.reload(), 700);
+};
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); savePositions(false); }
+});
+applySaved();
+
+})();
+</script>
+</body></html>

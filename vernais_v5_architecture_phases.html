@@ -1,0 +1,1590 @@
+<title>Vernais KG — Architecture, Phases, Models and the Path of One Record</title>
+<style>
+  :root{
+    --paper:#F6F7F5; --raise:#FFFFFF; --sunk:#EFF1ED;
+    --ink:#151A18; --ink-2:#3E4744; --muted:#6C756F; --faint:#98A19B;
+    --rule:#DDE1DB; --rule-2:#C2C9C1;
+    --accent:#1C5C4B; --accent-w:#E3EEE9;
+    --flag:#93381D; --flag-w:#F6E8E2;
+    --algo:#4A5A78; --algo-w:#E7EBF2;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --s1:8px; --s2:14px; --s3:24px; --s4:40px; --s5:64px; --s6:96px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --paper:#0E1211; --raise:#151A18; --sunk:#111614;
+      --ink:#E6EAE5; --ink-2:#B5BDB7; --muted:#87908A; --faint:#5E665F;
+      --rule:#242A27; --rule-2:#323936;
+      --accent:#5FBEA1; --accent-w:#14231E; --flag:#DD8A66; --flag-w:#291913;
+      --algo:#93A8CC; --algo-w:#161C26; }
+  }
+  :root[data-theme="dark"]{
+    --paper:#0E1211; --raise:#151A18; --sunk:#111614;
+    --ink:#E6EAE5; --ink-2:#B5BDB7; --muted:#87908A; --faint:#5E665F;
+    --rule:#242A27; --rule-2:#323936;
+    --accent:#5FBEA1; --accent-w:#14231E; --flag:#DD8A66; --flag-w:#291913;
+    --algo:#93A8CC; --algo-w:#161C26;
+  }
+  :root[data-theme="light"]{
+    --paper:#F6F7F5; --raise:#FFFFFF; --sunk:#EFF1ED;
+    --ink:#151A18; --ink-2:#3E4744; --muted:#6C756F; --faint:#98A19B;
+    --rule:#DDE1DB; --rule-2:#C2C9C1;
+    --accent:#1C5C4B; --accent-w:#E3EEE9; --flag:#93381D; --flag-w:#F6E8E2;
+    --algo:#4A5A78; --algo-w:#E7EBF2;
+  }
+
+  body{ background:var(--paper); color:var(--ink); font-family:var(--sans);
+    font-size:16px; line-height:1.66; -webkit-font-smoothing:antialiased; padding:0 28px 140px; }
+  .wrap{ max-width:1000px; margin:0 auto; }
+  .col{ max-width:68ch; }
+
+  /* ---- masthead ---- */
+  .mast{ padding:var(--s6) 0 var(--s4); }
+  .kicker{ font-family:var(--mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--muted); margin-bottom:var(--s3); }
+  h1{ font-family:var(--serif); font-size:clamp(34px,5.2vw,52px); line-height:1.06; font-weight:400;
+    letter-spacing:-.018em; text-wrap:balance; margin-bottom:var(--s3); max-width:19ch; }
+  .abstract{ font-size:17.5px; line-height:1.6; color:var(--ink-2); max-width:62ch; }
+  .abstract strong{ color:var(--ink); font-weight:600; }
+  .meta{ margin-top:var(--s4); padding-top:var(--s2); border-top:1px solid var(--rule-2);
+    display:flex; flex-wrap:wrap; gap:var(--s1) var(--s4); font-family:var(--mono); font-size:11px;
+    letter-spacing:.06em; color:var(--muted); }
+  .meta b{ color:var(--ink-2); font-weight:400; }
+
+  /* ---- structure ---- */
+  section{ padding-top:var(--s6); }
+  .sec-n{ font-family:var(--mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--accent); display:block; margin-bottom:var(--s2); }
+  h2{ font-family:var(--serif); font-size:clamp(26px,3.4vw,34px); font-weight:400; line-height:1.18;
+    letter-spacing:-.012em; text-wrap:balance; margin-bottom:var(--s2); }
+  .dek{ color:var(--muted); font-size:16px; max-width:60ch; margin-bottom:var(--s4); }
+  h3{ font-size:16px; font-weight:650; margin:var(--s4) 0 var(--s2); letter-spacing:.004em; }
+  p{ margin-bottom:var(--s2); }
+  p:last-child{ margin-bottom:0; }
+
+  /* ---- figures ---- */
+  figure{ margin:var(--s4) 0 var(--s5); }
+  figure svg{ display:block; width:100%; height:auto; }
+  figcaption{ font-size:13px; color:var(--muted); margin-top:var(--s2); padding-top:var(--s2);
+    border-top:1px solid var(--rule); max-width:64ch; line-height:1.55; }
+  figcaption b{ font-family:var(--mono); font-size:11px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--accent); font-weight:400; margin-right:8px; }
+
+  /* ---- phase header ---- */
+  .phase-head{ border-top:2px solid var(--ink); padding-top:var(--s3); margin-bottom:var(--s4);
+    display:grid; grid-template-columns:1fr auto; gap:var(--s3); align-items:start; }
+  .phase-head .lab{ font-family:var(--mono); font-size:11px; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--accent); margin-bottom:6px; }
+  .phase-head h2{ margin-bottom:var(--s1); }
+  .phase-head .dur{ font-family:var(--mono); font-size:11px; color:var(--muted);
+    border:1px solid var(--rule-2); padding:5px 11px; white-space:nowrap; }
+  .purpose{ font-size:16.5px; color:var(--ink-2); max-width:62ch; }
+  .purpose strong{ color:var(--ink); }
+
+  /* ---- stage ---- */
+  .stage{ margin-top:var(--s5); }
+  .stage-h{ display:flex; align-items:baseline; gap:var(--s2); flex-wrap:wrap;
+    padding-bottom:var(--s1); border-bottom:1px solid var(--rule); margin-bottom:var(--s3); }
+  .stage-code{ font-family:var(--mono); font-size:11px; letter-spacing:.08em; color:var(--accent);
+    border:1px solid var(--rule-2); padding:2px 8px; }
+  .stage-h b{ font-size:18px; font-weight:600; letter-spacing:-.004em; }
+  .stage-h .tbl{ font-family:var(--mono); font-size:11px; color:var(--faint); margin-left:auto; }
+  .mdl{ font-family:var(--mono); font-size:9.5px; letter-spacing:.07em; text-transform:uppercase;
+    color:var(--accent); border:1px solid currentColor; padding:1px 6px; white-space:nowrap; }
+  .mdl--lock{ color:var(--flag); }
+  .mdl--algo{ color:var(--algo); }
+  .mdl--none{ color:var(--faint); border-style:dashed; }
+  .plain{ color:var(--ink-2); max-width:62ch; margin-bottom:var(--s3); }
+  .plain strong{ color:var(--ink); }
+
+  /* ---- data transformation panel ---- */
+  .xform{ display:grid; grid-template-columns:1fr 40px 1fr; gap:0; margin:var(--s3) 0;
+    border:1px solid var(--rule-2); background:var(--raise); }
+  .pane{ padding:var(--s3); min-width:0; }
+  .pane + .arrow + .pane{ border-left:1px solid var(--rule); }
+  .pane-t{ font-family:var(--mono); font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--muted); margin-bottom:var(--s2); }
+  .pane--out .pane-t{ color:var(--accent); }
+  .pane pre{ font-family:var(--mono); font-size:12px; line-height:1.62; color:var(--ink-2);
+    white-space:pre; overflow-x:auto; margin:0; }
+  .pane pre .k{ color:var(--faint); }
+  .pane pre .v{ color:var(--ink); }
+  .pane pre .a{ color:var(--accent); }
+  .pane pre .r{ color:var(--flag); }
+  .pane pre .g{ color:var(--algo); }
+  .arrow{ display:flex; align-items:center; justify-content:center; color:var(--rule-2);
+    background:var(--sunk); font-size:15px; }
+
+  /* ---- guard note ---- */
+  .guard{ display:grid; grid-template-columns:auto 1fr; gap:var(--s2); align-items:start;
+    border-left:2px solid var(--accent); background:var(--accent-w);
+    padding:var(--s2) var(--s3); margin:var(--s3) 0 0; max-width:72ch; font-size:14.5px; color:var(--ink-2); }
+  .guard .g{ font-family:var(--mono); font-size:9.5px; letter-spacing:.13em; text-transform:uppercase;
+    color:var(--accent); padding-top:5px; white-space:nowrap; }
+  .guard strong{ color:var(--ink); }
+  .guard--warn{ border-left-color:var(--flag); background:var(--flag-w); }
+  .guard--warn .g{ color:var(--flag); }
+  .guard--algo{ border-left-color:var(--algo); background:var(--algo-w); }
+  .guard--algo .g{ color:var(--algo); }
+
+  /* ---- record cards ---- */
+  .records{ display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:1px;
+    background:var(--rule-2); border:1px solid var(--rule-2); margin:var(--s4) 0; }
+  .rec{ background:var(--raise); padding:var(--s3); }
+  .rec .id{ font-family:var(--mono); font-size:10.5px; letter-spacing:.1em; color:var(--accent); margin-bottom:6px; }
+  .rec .src{ font-size:12.5px; color:var(--muted); font-family:var(--mono); margin-bottom:var(--s2); }
+  .rec .body{ font-size:14px; color:var(--ink-2); line-height:1.5; }
+  .rec .body em{ color:var(--ink); font-style:normal; font-weight:600; }
+
+  /* ---- tables ---- */
+  .tscroll{ overflow-x:auto; margin:var(--s3) 0; }
+  table{ border-collapse:collapse; width:100%; font-size:14.5px; min-width:520px; }
+  th{ text-align:left; font-family:var(--mono); font-size:10px; letter-spacing:.13em;
+    text-transform:uppercase; color:var(--muted); font-weight:400; padding:0 var(--s3) var(--s1) 0;
+    border-bottom:1px solid var(--rule-2); }
+  td{ padding:var(--s2) var(--s3) var(--s2) 0; border-bottom:1px solid var(--rule);
+    vertical-align:top; color:var(--ink-2); line-height:1.5; }
+  td:first-child{ color:var(--ink); font-weight:600; }
+  th:last-child,td:last-child{ padding-right:0; }
+  td.n{ font-family:var(--mono); font-size:12.5px; color:var(--accent)!important; font-weight:400!important; white-space:nowrap; }
+  td.m{ font-family:var(--mono); font-size:11.5px; color:var(--accent)!important; font-weight:400!important; }
+  td.m.lock{ color:var(--flag)!important; }
+  td.m.algo{ color:var(--algo)!important; }
+  td.m.none{ color:var(--faint)!important; }
+
+  /* ---- mechanism strip: the supporting stages, compact ---- */
+  .strip{ border:1px solid var(--rule-2); background:var(--raise); margin:var(--s3) 0; }
+  .strip-h{ font-family:var(--mono); font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--muted); padding:var(--s2) var(--s3); border-bottom:1px solid var(--rule); }
+  .srow{ display:grid; grid-template-columns:88px 1fr 190px; gap:var(--s2) var(--s3);
+    padding:var(--s2) var(--s3); border-bottom:1px solid var(--rule); align-items:baseline; }
+  .srow:last-child{ border-bottom:none; }
+  .srow .c{ font-family:var(--mono); font-size:10.5px; color:var(--accent); letter-spacing:.05em; }
+  .srow .d{ font-size:14px; color:var(--ink-2); line-height:1.5; }
+  .srow .d b{ color:var(--ink); font-weight:600; }
+  .srow .mm{ font-family:var(--mono); font-size:10.5px; color:var(--accent); text-align:right; line-height:1.45; }
+  .srow .mm.lock{ color:var(--flag); }
+  .srow .mm.algo{ color:var(--algo); }
+  .srow .mm.none{ color:var(--faint); }
+
+  /* ---- reason codes ---- */
+  .codes{ display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:1px;
+    background:var(--rule-2); border:1px solid var(--rule-2); margin:var(--s3) 0; }
+  .code{ background:var(--raise); padding:var(--s2) var(--s3); }
+  .code .n{ font-family:var(--mono); font-size:10.5px; color:var(--accent); margin-bottom:4px; }
+  .code .t{ font-size:14px; color:var(--ink-2); line-height:1.5; }
+  .code .t b{ color:var(--ink); font-weight:600; }
+
+  /* ---- closing ---- */
+  .close{ margin-top:var(--s6); border-top:2px solid var(--ink); padding-top:var(--s3); }
+  .axes{ display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--rule-2);
+    border:1px solid var(--rule-2); margin:var(--s3) 0; }
+  .axis{ background:var(--raise); padding:var(--s3); }
+  .axis .t{ font-family:var(--mono); font-size:10.5px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--accent); margin-bottom:var(--s2); }
+  .axis p{ font-size:14.5px; color:var(--ink-2); }
+  .axis strong{ color:var(--ink); }
+
+  code{ font-family:var(--mono); font-size:.87em; background:var(--accent-w); color:var(--accent); padding:1px 5px; }
+
+  footer{ margin-top:var(--s6); padding-top:var(--s3); border-top:1px solid var(--rule-2);
+    font-size:12.5px; color:var(--muted); max-width:66ch; line-height:1.65; }
+
+  @media (max-width:820px){
+    body{ padding:0 18px 90px; font-size:15.5px; }
+    .xform{ grid-template-columns:1fr; }
+    .pane + .arrow + .pane{ border-left:none; border-top:1px solid var(--rule); }
+    .arrow{ padding:6px 0; }
+    .arrow::after{ content:"↓"; }
+    .arrow > span{ display:none; }
+    .phase-head{ grid-template-columns:1fr; }
+    .axes{ grid-template-columns:1fr; }
+    .srow{ grid-template-columns:1fr; }
+    .srow .mm{ text-align:left; }
+  }
+  @media (min-width:821px){ .arrow::after{ content:"→"; } }
+</style>
+
+<div class="wrap">
+
+<header class="mast">
+  <div class="kicker">Vernais KG · architecture reference · phases, stages, models, and the path of one record</div>
+  <h1>How a Slack message becomes a proved answer.</h1>
+  <p class="abstract">
+    This document follows <strong>five real records through the whole pipeline</strong>, showing the
+    actual data at every step and <strong>naming the model each step runs</strong>. Each stage is
+    placed in the build phase that delivers it, so the same page answers three questions:
+    <strong>what happens to my data</strong>, <strong>what is doing it</strong>, and <strong>what do
+    we build first</strong>. Every stage also carries the one rule that makes it trustworthy — in this
+    architecture a stage is never just doing a job, it is holding a guarantee.
+  </p>
+  <div class="meta">
+    <span><b>Source</b> MASTER-PLAN-v5.md · 2,724 lines</span>
+    <span><b>Passes</b> 12</span>
+    <span><b>Phases</b> 8</span>
+    <span><b>Stages specified</b> 151</span>
+    <span><b>Run no model</b> 126</span>
+    <span><b>Model slots</b> 9</span>
+    <span><b>Algorithms</b> 16</span>
+    <span><b>Invariants</b> 63</span>
+  </div>
+
+  <div class="guard" style="margin-top:var(--s4);max-width:none">
+    <span class="g">Read me</span>
+    <span><strong>The headline number is 126 of 151.</strong> Five-sixths of this system is ordinary
+    deterministic code, and the parts that are not are <strong>nine named slots, each with a written
+    contract, eight of which you may replace at will.</strong> Where a stage below is marked
+    <span class="mdl mdl--none">no model</span> that is not an omission — it is the design. Where it
+    is marked <span class="mdl mdl--algo">algorithm</span> it runs published library code with no
+    weights, no RAM question and no swap risk. Only <span class="mdl">a slot chip</span> means a
+    learned model, and only <span class="mdl mdl--lock">EMBED</span> can never be changed.</span>
+  </div>
+
+  <div class="guard guard--warn" style="margin-top:var(--s2);max-width:none">
+    <span class="g">Scope</span>
+    <span><strong>This page is orientation, not the build spec.</strong> It documents the stages that
+    change the data or hold a guarantee — <strong>thirty in full</strong>, plus eleven more in compact
+    strips so the supporting mechanisms are not silently dropped. That is roughly a quarter of the
+    plan's 151 stages and very nearly all of its data flow. <strong>You cannot build from it alone.</strong>
+    Four things live only in <span style="font-family:var(--mono);font-size:12.5px">MASTER-PLAN-v5.md</span> and are load-bearing:
+    <strong>§6</strong> — the 63 invariants, titled <em>&ldquo;enforce in code&rdquo;</em>, plus <strong>§6.1</strong>&rsquo;s CI check for each ·
+    <strong>§13a/§13b</strong> — the actual tables, columns, entity types and the closed predicate vocabulary ·
+    <strong>§16</strong> — the nine model-slot contracts and their RAM budget ·
+    <strong>§15</strong> — the 24 open issues you will hit, and <strong>§11</strong>&rsquo;s seven undecided calls, one of which blocks Phase 1.</span>
+  </div>
+</header>
+
+<!-- ============ FIGURE 1 ============ -->
+<figure>
+  <svg viewBox="0 0 1000 686" xmlns="http://www.w3.org/2000/svg" role="img"
+       aria-label="Block diagram of the whole pipeline. Eighteen sources feed a two-row write path of eighteen stages into the graph; a question feeds a two-row read path of eighteen stages out into an emission. Each stage box names the model, algorithm, or absence of a model that it runs.">
+    <defs>
+      <marker id="ah" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+        <path d="M0,0 L7,3.5 L0,7 z" fill="currentColor"/>
+      </marker>
+      <marker id="ahA" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+        <path d="M0,0 L7,3.5 L0,7 z" fill="var(--accent)"/>
+      </marker>
+    </defs>
+    <g font-family="ui-monospace, Menlo, monospace" color="var(--rule-2)">
+
+      <!-- sources -->
+      <text x="0" y="14" font-size="10" fill="var(--muted)" letter-spacing="1.6">SOURCES</text>
+      <g font-size="10.5" fill="var(--ink)">
+        <rect x="0"   y="24" width="88" height="26" fill="none" stroke="var(--rule-2)"/><text x="12" y="41">slack</text>
+        <rect x="96"  y="24" width="88" height="26" fill="none" stroke="var(--rule-2)"/><text x="108" y="41">jira</text>
+        <rect x="192" y="24" width="88" height="26" fill="none" stroke="var(--rule-2)"/><text x="204" y="41">stripe</text>
+        <rect x="288" y="24" width="88" height="26" fill="none" stroke="var(--rule-2)"/><text x="300" y="41">github</text>
+        <rect x="384" y="24" width="88" height="26" fill="none" stroke="var(--rule-2)"/><text x="396" y="41">sentry</text>
+        <rect x="480" y="24" width="120" height="26" fill="none" stroke="var(--rule-2)" stroke-dasharray="3 3"/><text x="492" y="41" fill="var(--muted)">+13 more</text>
+        <rect x="608" y="24" width="180" height="26" fill="none" stroke="var(--rule-2)" stroke-dasharray="3 3"/><text x="620" y="41" fill="var(--muted)">files · PDFs · images</text>
+        <rect x="796" y="24" width="204" height="26" fill="none" stroke="var(--algo)" stroke-dasharray="3 3"/><text x="808" y="41" fill="var(--algo)">declared layer — opt-in</text>
+      </g>
+      <path d="M300 50 L300 66" stroke="currentColor" marker-end="url(#ah)"/>
+
+      <!-- ===== WRITE PATH ===== -->
+      <text x="0" y="86" font-size="10" fill="var(--accent)" letter-spacing="1.6">ACT I · WRITE PATH — runs as data arrives · build once, build right</text>
+      <rect x="0" y="94" width="1000" height="138" fill="var(--sunk)" stroke="var(--rule-2)"/>
+
+      <!-- write row 1 -->
+      <text x="10" y="108" font-size="8.5" fill="var(--muted)" letter-spacing="1.2">PHASE 1 — THE RECORD BECOMES A FACT</text>
+      <g font-size="9" fill="var(--ink-2)">
+        <rect x="10"  y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="18" y="128" fill="var(--ink)">A9</text><text x="18" y="140" fill="var(--muted)">ingest</text><text x="18" y="152" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="120" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="128" y="128" fill="var(--ink)">§1.2–1.4</text><text x="128" y="140" fill="var(--muted)">dedup</text><text x="128" y="152" fill="var(--algo)" font-size="8">MinHash·HNSW</text>
+        <rect x="230" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="238" y="128" fill="var(--ink)">§2</text><text x="238" y="140" fill="var(--muted)">embed · route</text><text x="238" y="152" fill="var(--flag)" font-size="8">EMBED ⛔</text>
+        <rect x="340" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="348" y="128" fill="var(--ink)">2.T · A5.2</text><text x="348" y="140" fill="var(--muted)">extract</text><text x="348" y="152" fill="var(--accent)" font-size="8">EXTRACT</text>
+        <rect x="450" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="458" y="128" fill="var(--ink)">2.V</text><text x="458" y="140" fill="var(--muted)">verify</text><text x="458" y="152" fill="var(--accent)" font-size="8">VERIFY</text>
+        <rect x="560" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="568" y="128" fill="var(--ink)">2.ER</text><text x="568" y="140" fill="var(--muted)">resolve</text><text x="568" y="152" fill="var(--accent)" font-size="8">LINK·MATCH</text>
+        <rect x="670" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="678" y="128" fill="var(--ink)">§3</text><text x="678" y="140" fill="var(--muted)">kg write</text><text x="678" y="152" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="780" y="114" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="788" y="128" fill="var(--ink)">A3</text><text x="788" y="140" fill="var(--muted)">two clocks</text><text x="788" y="152" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="890" y="114" width="100" height="50" fill="var(--raise)" stroke="var(--accent)"/><text x="898" y="128" fill="var(--accent)">A1</text><text x="898" y="140" fill="var(--muted)">receipt</text><text x="898" y="152" fill="var(--algo)" font-size="8">semiring</text>
+      </g>
+
+      <!-- write row 2 -->
+      <text x="10" y="180" font-size="8.5" fill="var(--muted)" letter-spacing="1.2">PHASES 2–3 — THE GRAPH LEARNS ITS OWN SHAPE (offline, continuous)</text>
+      <g font-size="9" fill="var(--ink-2)">
+        <rect x="10"  y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="18" y="200" fill="var(--ink)">A4</text><text x="18" y="212" fill="var(--algo)" font-size="8">PG-HIVE·FCA</text>
+        <rect x="120" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="128" y="200" fill="var(--ink)">A5</text><text x="128" y="212" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="230" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="238" y="200" fill="var(--ink)">A6</text><text x="238" y="212" fill="var(--algo)" font-size="8">SHACLearner</text>
+        <rect x="340" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="348" y="200" fill="var(--ink)">§4 topics</text><text x="348" y="212" fill="var(--algo)" font-size="8">Leiden·HDBSCAN</text>
+        <rect x="450" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="458" y="200" fill="var(--ink)">B3.0 mine</text><text x="458" y="212" fill="var(--algo)" font-size="8">AMIE 3·SAFRAN</text>
+        <rect x="560" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="568" y="200" fill="var(--ink)">B3.1/2</text><text x="568" y="212" fill="var(--algo)" font-size="8">semi-naive·DRed</text>
+        <rect x="670" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="678" y="200" fill="var(--ink)">A7</text><text x="678" y="212" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="780" y="186" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="788" y="200" fill="var(--ink)">A8 tenancy</text><text x="788" y="212" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="890" y="186" width="100" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="898" y="200" fill="var(--ink)">DEL</text><text x="898" y="212" fill="var(--faint)" font-size="8">no model</text>
+      </g>
+      <path d="M500 232 L500 252" stroke="currentColor" marker-end="url(#ah)"/>
+
+      <!-- graph -->
+      <rect x="0" y="258" width="1000" height="62" fill="var(--accent-w)" stroke="var(--accent)"/>
+      <text x="14" y="278" font-size="10" fill="var(--accent)" letter-spacing="1.6">THE GRAPH</text>
+      <g font-size="11" fill="var(--ink)">
+        <text x="14"  y="302">signals</text>
+        <text x="104" y="302">entities</text>
+        <text x="196" y="302">facts + receipts</text>
+        <text x="330" y="302">types</text>
+        <text x="392" y="302">rule heads</text>
+        <text x="492" y="302">topics</text>
+        <text x="562" y="302">two clocks</text>
+        <text x="672" y="302" fill="var(--flag)">no causes stored</text>
+        <text x="836" y="302" fill="var(--flag)">no LLM has read it</text>
+      </g>
+      <path d="M500 320 L500 340" stroke="var(--accent)" marker-end="url(#ahA)"/>
+
+      <!-- question in -->
+      <rect x="660" y="330" width="340" height="24" fill="none" stroke="var(--rule-2)" stroke-dasharray="3 3"/>
+      <text x="672" y="347" font-size="10" fill="var(--muted)">"why did checkout conversion drop last week?"</text>
+      <path d="M660 342 L516 342" stroke="currentColor" marker-end="url(#ah)"/>
+
+      <!-- ===== READ PATH ===== -->
+      <text x="0" y="372" font-size="10" fill="var(--accent)" letter-spacing="1.6">ACT II · READ PATH — runs on demand, seconds · rewrite it forever</text>
+      <rect x="0" y="380" width="1000" height="138" fill="var(--sunk)" stroke="var(--rule-2)"/>
+
+      <!-- read row 1 -->
+      <text x="10" y="394" font-size="8.5" fill="var(--muted)" letter-spacing="1.2">FIND THE EVIDENCE</text>
+      <g font-size="9" fill="var(--ink-2)">
+        <rect x="10"  y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="18" y="414" fill="var(--ink)">B1.1</text><text x="18" y="426" fill="var(--muted)">parse</text><text x="18" y="438" fill="var(--accent)" font-size="8">INTENT</text>
+        <rect x="120" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="128" y="414" fill="var(--ink)">B1.2</text><text x="128" y="426" fill="var(--muted)">anchors</text><text x="128" y="438" fill="var(--accent)" font-size="8">LINK</text>
+        <rect x="230" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="238" y="414" fill="var(--ink)">B2.1</text><text x="238" y="426" fill="var(--muted)">traverse</text><text x="238" y="438" fill="var(--accent)" font-size="8">REASON</text>
+        <rect x="340" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="348" y="414" fill="var(--ink)">R-3</text><text x="348" y="426" fill="var(--muted)">degree cap</text><text x="348" y="438" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="450" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="458" y="414" fill="var(--ink)">B3.3</text><text x="458" y="426" fill="var(--muted)">rule heads</text><text x="458" y="438" fill="var(--faint)" font-size="8">index read</text>
+        <rect x="560" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="568" y="414" fill="var(--ink)">B2.2</text><text x="568" y="426" fill="var(--muted)">carry proof</text><text x="568" y="438" fill="var(--algo)" font-size="8">semiring</text>
+        <rect x="670" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="678" y="414" fill="var(--ink)">B6.1</text><text x="678" y="426" fill="var(--muted)">path evidence</text><text x="678" y="438" fill="var(--algo)" font-size="8">MultiDijkstra</text>
+        <rect x="780" y="400" width="102" height="50" fill="var(--raise)" stroke="var(--rule-2)"/><text x="788" y="414" fill="var(--ink)">B6.3</text><text x="788" y="426" fill="var(--muted)">tree evidence</text><text x="788" y="438" fill="var(--algo)" font-size="8">k-best</text>
+        <rect x="890" y="400" width="100" height="50" fill="var(--raise)" stroke="var(--accent)"/><text x="898" y="414" fill="var(--accent)">B6.4</text><text x="898" y="426" fill="var(--muted)">one set</text><text x="898" y="438" fill="var(--faint)" font-size="8">no model</text>
+      </g>
+
+      <!-- read row 2 -->
+      <text x="10" y="466" font-size="8.5" fill="var(--muted)" letter-spacing="1.2">DESCRIBE IT HONESTLY, THEN SAY IT</text>
+      <g font-size="9" fill="var(--ink-2)">
+        <rect x="10"  y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="18" y="486" fill="var(--ink)">B6.6</text><text x="18" y="498" fill="var(--algo)" font-size="8">WSMS</text>
+        <rect x="120" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--accent)"/><text x="128" y="486" fill="var(--accent)">B6.8–12 Q</text><text x="128" y="498" fill="var(--faint)" font-size="8">no model</text>
+        <rect x="230" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--accent)"/><text x="238" y="486" fill="var(--accent)">B2.7 R</text><text x="238" y="498" fill="var(--algo)" font-size="8">Chapman·3 probes</text>
+        <rect x="340" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="348" y="486" fill="var(--ink)">B7</text><text x="348" y="498" fill="var(--accent)" font-size="8">CAUSAL</text>
+        <rect x="450" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="458" y="486" fill="var(--ink)">A1.9</text><text x="458" y="498" fill="var(--algo)" font-size="8">split conformal</text>
+        <rect x="560" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="568" y="486" fill="var(--ink)">§4.11</text><text x="568" y="498" fill="var(--faint)" font-size="8">template · no LLM</text>
+        <rect x="670" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="678" y="486" fill="var(--ink)">B7.4</text><text x="678" y="498" fill="var(--faint)" font-size="8">8 reason codes</text>
+        <rect x="780" y="472" width="102" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="788" y="486" fill="var(--ink)">§4.9</text><text x="788" y="498" fill="var(--faint)" font-size="8">emit</text>
+        <rect x="890" y="472" width="100" height="40" fill="var(--raise)" stroke="var(--rule-2)"/><text x="898" y="486" fill="var(--ink)">§4.10</text><text x="898" y="498" fill="var(--faint)" font-size="8">act gate</text>
+      </g>
+      <path d="M500 518 L500 538" stroke="var(--accent)" marker-end="url(#ahA)"/>
+
+      <!-- out -->
+      <rect x="0" y="544" width="1000" height="46" fill="none" stroke="var(--accent)"/>
+      <text x="14" y="562" font-size="11" fill="var(--accent)">an answer you can re-run against your own sources — or one of eight named refusals</text>
+      <text x="14" y="580" font-size="9.5" fill="var(--muted)">carrying: bound · receipt · both completeness statements · five qualifiers · recall estimate · hypotheses + discriminator</text>
+
+      <!-- key -->
+      <text x="0" y="616" font-size="9" fill="var(--muted)" letter-spacing="1.4">KEY</text>
+      <rect x="0" y="626" width="1000" height="52" fill="none" stroke="var(--rule)"/>
+      <g font-size="9.5">
+        <text x="14" y="644" fill="var(--accent)">SLOT — a learned model, contract-defined, free to swap</text>
+        <text x="330" y="644" fill="var(--flag)">EMBED ⛔ — locked; a swap invalidates the corpus</text>
+        <text x="666" y="644" fill="var(--algo)">algorithm — library code, no weights, no swap risk</text>
+        <text x="14" y="664" fill="var(--faint)">no model — deterministic code, and this is 126 of 151 stages</text>
+        <text x="330" y="664" fill="var(--accent)">accent outline — added by review passes 9–12</text>
+        <text x="666" y="664" fill="var(--muted)">§4.11 is the stage whose whole point is running no model</text>
+      </g>
+    </g>
+  </svg>
+  <figcaption><b>Fig. 1</b> The whole pipeline, with what each stage runs. Act&nbsp;I runs continuously and is nearly impossible to redo; Act&nbsp;II runs on demand and is safe to rewrite. Three things the labels make visible: <strong>most stages run nothing</strong> — 126 of the plan's 151; <strong>EMBED is the only model called from more than one place</strong>, which is why it is the one you can never change; and <strong>the renderer at §4.11 is deliberately model-free</strong>, which is what makes the claim &ldquo;no generative model runs in the production path&rdquo; true rather than aspirational. The stages outlined in accent — <em>the receipt, the selected set, qualify</em> and <em>recall</em> — were added or repaired by passes 9 through 12.</figcaption>
+</figure>
+
+<!-- ============ FIGURE 2 ============ -->
+<figure>
+  <svg viewBox="0 0 1000 302" xmlns="http://www.w3.org/2000/svg" role="img"
+       aria-label="Dependency diagram: seven model slots serve exactly one stage each, LINK serves two, and the EMBED slot serves four stages at once, which is why replacing it invalidates the whole corpus.">
+    <defs>
+      <marker id="ah2" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+        <path d="M0,0 L6,3 L0,6 z" fill="currentColor"/>
+      </marker>
+      <marker id="ah2F" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+        <path d="M0,0 L6,3 L0,6 z" fill="var(--flag)"/>
+      </marker>
+      <marker id="ah2A" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+        <path d="M0,0 L6,3 L0,6 z" fill="var(--accent)"/>
+      </marker>
+    </defs>
+    <g font-family="ui-monospace, Menlo, monospace" font-size="10" color="var(--rule-2)">
+
+      <text x="0" y="12" fill="var(--muted)" font-size="9.5" letter-spacing="1.4">SLOT</text>
+      <text x="700" y="12" fill="var(--muted)" font-size="9.5" letter-spacing="1.4">CALLED FROM</text>
+
+      <!-- locked slot -->
+      <rect x="0" y="24" width="150" height="46" fill="var(--flag-w)" stroke="var(--flag)"/>
+      <text x="10" y="42" fill="var(--flag)">⛔ EMBED</text>
+      <text x="10" y="58" fill="var(--muted)" font-size="8.5">768-d · 0.7 GB · locked</text>
+
+      <!-- four fan-out lines -->
+      <path d="M150 34 C 420 34, 480 34, 690 34"   stroke="var(--flag)" fill="none" marker-end="url(#ah2F)"/>
+      <path d="M150 42 C 420 42, 480 72, 690 72"   stroke="var(--flag)" fill="none" marker-end="url(#ah2F)"/>
+      <path d="M150 52 C 420 52, 480 110, 690 110" stroke="var(--flag)" fill="none" marker-end="url(#ah2F)"/>
+      <path d="M150 62 C 420 62, 480 148, 690 148" stroke="var(--flag)" fill="none" marker-end="url(#ah2F)"/>
+
+      <g fill="var(--ink)">
+        <rect x="696" y="22" width="230" height="24" fill="none" stroke="var(--flag)"/><text x="704" y="38">§1.4 semantic dedup</text>
+        <rect x="696" y="60" width="230" height="24" fill="none" stroke="var(--flag)"/><text x="704" y="76">A2 ER blocking + MATCH</text>
+        <rect x="696" y="98" width="230" height="24" fill="none" stroke="var(--flag)"/><text x="704" y="114">§4 every topic centroid</text>
+        <rect x="696" y="136" width="230" height="24" fill="none" stroke="var(--flag)"/><text x="704" y="152">§4.5 B5 representations</text>
+      </g>
+      <text x="936" y="84" fill="var(--flag)" font-size="9">four,</text>
+      <text x="936" y="96" fill="var(--flag)" font-size="9">plus every</text>
+      <text x="936" y="108" fill="var(--flag)" font-size="9">cached</text>
+      <text x="936" y="120" fill="var(--flag)" font-size="9">vector</text>
+
+      <!-- two-site slot -->
+      <rect x="0" y="96" width="150" height="26" fill="var(--accent-w)" stroke="var(--accent)"/>
+      <text x="10" y="113" fill="var(--accent)">⚠ LINK</text>
+      <path d="M150 104 C 300 104, 340 186, 480 186" stroke="var(--accent)" fill="none" marker-end="url(#ah2A)"/>
+      <path d="M150 112 C 300 112, 340 212, 480 212" stroke="var(--accent)" fill="none" marker-end="url(#ah2A)"/>
+      <g fill="var(--ink)">
+        <rect x="486" y="174" width="180" height="24" fill="none" stroke="var(--accent)"/><text x="494" y="190">A2 · write path</text>
+        <rect x="486" y="200" width="180" height="24" fill="none" stroke="var(--accent)"/><text x="494" y="216">B1 · read path anchors</text>
+      </g>
+      <text x="676" y="196" fill="var(--accent)" font-size="9">two sites — a swap moves</text>
+      <text x="676" y="208" fill="var(--accent)" font-size="9">a number the recall stage reports</text>
+
+      <!-- swappable slots -->
+      <g>
+        <rect x="0" y="130" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="144" fill="var(--ink)">EXTRACT</text>
+        <rect x="0" y="156" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="170" fill="var(--ink)">VERIFY</text>
+        <rect x="0" y="182" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="196" fill="var(--ink)">MATCH</text>
+        <rect x="0" y="208" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="222" fill="var(--ink)">REASON</text>
+        <rect x="0" y="234" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="248" fill="var(--ink)">INTENT · CAUSAL</text>
+        <rect x="0" y="260" width="150" height="20" fill="none" stroke="var(--rule-2)"/><text x="10" y="274" fill="var(--ink)">PROPOSE</text>
+      </g>
+      <path d="M150 140 L 300 140" stroke="currentColor" marker-end="url(#ah2)"/>
+      <path d="M150 166 L 300 166" stroke="currentColor" marker-end="url(#ah2)"/>
+      <path d="M150 192 L 300 192" stroke="currentColor" marker-end="url(#ah2)"/>
+      <path d="M150 218 L 300 218" stroke="currentColor" marker-end="url(#ah2)"/>
+      <path d="M150 244 L 300 244" stroke="currentColor" marker-end="url(#ah2)"/>
+      <path d="M150 270 L 300 270" stroke="currentColor" marker-end="url(#ah2)"/>
+      <g fill="var(--muted)" font-size="9.5">
+        <text x="308" y="144">2.T only</text>
+        <text x="308" y="170">2.V only</text>
+        <text x="308" y="196">A2 only — reuses EMBED's vectors</text>
+        <text x="308" y="222">B2 only</text>
+        <text x="308" y="248">B1 · B7 — one stage each</text>
+        <text x="308" y="274">the three offline niches only — never the production path</text>
+      </g>
+
+      <text x="0" y="286" fill="var(--muted)" font-size="9">A swap is a version move (invariant 28) the receipt verifier already understands. A change of vector DIMENSION, output shape or label set is a migration, not a swap.</text>
+    </g>
+  </svg>
+  <figcaption><b>Fig. 2</b> Why one slot is locked. Seven slots serve exactly one stage each, so replacing any of them is a version move the verifier reads as &ldquo;differs, versions moved&rdquo; — an expected outcome, not a defect. <strong>LINK serves two</strong> — entity resolution on the write path and anchor seeding on the read path — so a LINK swap moves a number the recall estimate reports, and it must remain encoder-only at both. <strong>EMBED serves four</strong>, and all four compare vectors against each other. Swap it and every stored vector becomes incommensurable with every new one — <em>silently</em>, with no error raised anywhere, because a meaningless cosine is still a number.</figcaption>
+</figure>
+
+<!-- ============ THE NINE SLOTS ============ -->
+<section style="padding-top:var(--s4)">
+  <div class="col">
+    <span class="sec-n">§ 16</span>
+    <h2>The nine slots, and what actually fills them</h2>
+    <p class="dek">Every learned component in the system is one of these. Each has a written
+    contract — what goes in, what comes out — so a better model is a swap rather than a rewrite.</p>
+  </div>
+
+  <div class="tscroll">
+    <table>
+      <thead><tr><th>Slot</th><th>Stage</th><th>What fills it now</th><th>RAM</th><th>Swap</th></tr></thead>
+      <tbody>
+        <tr><td>EMBED</td><td>§1.4, §2, A2, §4, B5</td><td class="m lock">EmbeddingGemma-300M, 768-d<br><span style="color:var(--muted)">candidate: Qwen3-Embedding-0.6B</span></td><td class="n">0.7 GB</td><td style="color:var(--flag)"><strong>Never</strong></td></tr>
+        <tr><td>EXTRACT</td><td>2.T, A5.2</td><td class="m">GLiNER2 <span style="color:var(--muted)">baseline</span><br>GLiNER-Relex 0.3B <span style="color:var(--muted)">candidate — joint NER+RE in one pass</span></td><td class="n">0.7 GB</td><td>Free</td></tr>
+        <tr><td>VERIFY</td><td>2.V, §4.11 check</td><td class="m">MiniCheck <strong>cascade</strong> — RoBERTa-L on ~95%,<br>Bespoke-MiniCheck-7B on the ~5% band</td><td class="n">0.8 GB<br>+4 GB</td><td>Free · <strong>highest value</strong></td></tr>
+        <tr><td>LINK</td><td>A2 <em>and</em> B1</td><td class="m">ReLiK base/large <span style="color:var(--muted)">— one forward pass, not one per candidate</span></td><td class="n">0.5 GB</td><td>Free · must stay encoder-only</td></tr>
+        <tr><td>MATCH</td><td>A2</td><td class="m">Embedding matcher, S-GTR-T5 family<br><span style="color:var(--muted)">replacing ZeroER, whose blocking dominates its runtime</span></td><td class="n">reuses EMBED</td><td>Free</td></tr>
+        <tr><td>REASON</td><td>B2</td><td class="m">A*Net <span style="color:var(--muted)">(NBFNet → A*Net → ULTRA; SEMMA worth a look)</span></td><td class="n">0.3–1 GB</td><td>Free · must carry paths</td></tr>
+        <tr><td>INTENT</td><td>B1</td><td class="m">BERT classifier <span style="color:var(--muted)">— already the right size and shape</span></td><td class="n">0.4 GB</td><td>Free · encoder-only</td></tr>
+        <tr><td>CAUSAL</td><td>B7</td><td class="m">Multivariate Hawkes / neural point process</td><td class="n">small</td><td>Free</td></tr>
+        <tr><td>PROPOSE</td><td>3 offline niches</td><td class="m">Qwen3.5 9B local @Q4 <span style="color:var(--muted)">(alt Gemma 4 12B)</span></td><td class="n">7 GB</td><td>Free · <strong>the only generative slot</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="col">
+    <div class="guard"><span class="g">Cascade</span><span><strong>VERIFY is the slot that matters most, and the answer is a cascade rather than a model.</strong> A false <em>supported</em> becomes a permanent fact with a valid receipt, and every derivation built on it inherits the error. So the cheap encoder takes the ~95% that are confidently one thing or the other, and the expensive model takes only the borderline band. Strictly better than either alone — and it makes the licence question non-blocking, because <strong>the 7B is &ldquo;contact for commercial use&rdquo;</strong> and the cascade degrades cleanly to small-model-plus-review-queue if that conversation goes badly.</span></div>
+    <div class="guard"><span class="g">Maybe one</span><span><strong>ReLiK does entity linking</strong> and <strong>relation extraction</strong>, so EXTRACT and LINK may collapse into a single slot — removing a model, a version pin and an integration. Load-test GLiNER-Relex against ReLiK on real records before building two of them.</span></div>
+    <div class="guard guard--algo"><span class="g">Not models</span><span><strong>Sixteen algorithms carry the rest and none of them competes for memory:</strong> MinHash+LSH · HNSW · canonical-key and domain/email blocking · PG-HIVE · FCA · SHACLearner · AMIE 3 / SAFRAN / AnyBURL · semi-naive + DRed · Leiden, HDBSCAN+UMAP, c-TF-IDF · ARA*+EES · MultiDijkstra with Eppstein as fallback · Huang &amp; Chiang k-best · WSMS · split conformal · Chapman capture-recapture. <strong>Listing them matters because it shows how little of this system is model-dependent.</strong></span></div>
+  </div>
+
+  <h3 style="max-width:68ch">What fits in 16 GB — stage the passes, don't shrink the models</h3>
+  <div class="col"><p>Naively resident the full set does not fit. It does not need to: the write path already runs as ordered stages, so each loads what it needs and releases it.</p></div>
+  <div class="tscroll">
+    <table>
+      <thead><tr><th>Resident set</th><th>Models held</th><th>≈ RAM</th></tr></thead>
+      <tbody>
+        <tr><td>Write pass A — dedup + extract</td><td>EMBED + EXTRACT</td><td class="n">1.4 GB</td></tr>
+        <tr><td>Write pass B — verify</td><td>MiniCheck small <em>(+7B on demand, ~5% of triples)</em></td><td class="n">0.8 GB<br>+4 GB</td></tr>
+        <tr><td>Write pass C — resolve</td><td>EMBED + LINK <em>(MATCH reuses EMBED's vectors)</em></td><td class="n">1.2 GB</td></tr>
+        <tr><td>Read path — serving</td><td>EMBED + INTENT + REASON <strong>+ LINK</strong></td><td class="n">1.9–2.6 GB</td></tr>
+        <tr><td>Niche pass — offline, alone</td><td>PROPOSE (Qwen3.5 9B, the only generative model)</td><td class="n">7 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="col">
+    <div class="guard"><span class="g">Fits</span><span><strong>No co-resident pass exceeds ~4.8 GB of models</strong> — write pass B with the 7B loaded is the real ceiling — which leaves room for the store, the runtime and the OS. The one arrangement that does not work is holding the 9B generative model beside the write path, and it never needs to be: all three permitted niches are offline and batch.</span></div>
+    <div class="guard guard--warn"><span class="g">Two corrections</span><span><strong>The plan's own read-path figure omits LINK</strong>, which B1 calls, so the real serving set is 1.9–2.6 GB rather than 1.7. And <strong>CAUSAL appears in no resident set</strong> although B7 calls it — either serving is understated again or B7 is an unnamed sixth pass. Also: choosing Qwen at test 10 adds ~0.8 GB to <em>every</em> EMBED-resident pass. <strong>The irreversible slot decision is also a budget decision.</strong></span></div>
+    <div class="guard guard--warn"><span class="g">Thermal</span><span><strong>The write path throttles on a fanless machine</strong> — 15–25% after 5–10 minutes of sustained inference, and the write path is nothing but sustained inference. The read path is bursty and fine. Develop on the Air; <strong>measure the write path on the machine that will run it</strong>, or the cost figures describe hardware nobody deploys. MLX is 10–20% faster than PyTorch on M4 and is the right local runtime.</span></div>
+  </div>
+</section>
+
+<!-- ============ §0 THE RECORDS ============ -->
+<section>
+  <div class="col">
+    <span class="sec-n">§ 0</span>
+    <h2>The five records we will follow</h2>
+    <p class="dek">Everything below traces these, and only these. No stage invents a record.</p>
+  </div>
+
+  <div class="records">
+    <div class="rec"><div class="id">R1</div><div class="src">slack · #incidents · 09:12</div>
+      <div class="body">"checkout is throwing <em>PromoValidationError</em> since the <em>v2.2.1</em> deploy — looks like ~40% of promo attempts are failing"</div></div>
+    <div class="rec"><div class="id">R2</div><div class="src">jira · AT-355 · 10:02</div>
+      <div class="body">Promo code validation fails at checkout. "Customers on <em>acme.com</em> report <em>SAVE20</em> rejected at the payment step."</div></div>
+    <div class="rec"><div class="id">R3</div><div class="src">stripe · charges · 09:47</div>
+      <div class="body">ch_3Ox82 · status <em>failed</em> · 4900 usd · billing@acme.com · metadata promo <em>SAVE20</em>, release <em>v2.2.1</em></div></div>
+    <div class="rec"><div class="id">R4</div><div class="src">github · commits · 18:40 prev day</div>
+      <div class="body">abc123f "fix cart total rounding" · tag <em>v2.2.1</em></div></div>
+    <div class="rec"><div class="id">R5</div><div class="src">sentry · issues · 09:05</div>
+      <div class="body">SENTRY-991 · <em>PromoValidationError</em> · culprit checkout/promo.validate · 7,267 events · 150 users · release <em>v2.2.1</em></div></div>
+  </div>
+
+  <div class="col">
+    <div class="guard"><span class="g">Why these</span><span>They exercise every hard case: <strong>one entity named four different ways</strong> (v2.2.1 in text, in metadata, as a git tag, as a release), <strong>a customer identified two ways</strong> (acme.com and billing@acme.com), <strong>a causal-sounding sentence that is not causal evidence</strong>, and <strong>one record the search will prune and the rules will rescue.</strong></span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 0.5 ============ -->
+<section>
+  <div class="phase-head">
+    <div>
+      <div class="lab">Phase 0.5</div>
+      <h2>Measure, before writing any code</h2>
+    </div>
+    <div class="dur">2 weeks · 0 engineering</div>
+  </div>
+  <p class="purpose">Eleven measurements against data you already have. <strong>Two of them can end the programme</strong>, four set numbers the later code needs as inputs, and one makes the only decision in the system that cannot be reversed. No data moves in this phase — that is the point of it.</p>
+
+  <div class="tscroll">
+    <table>
+      <thead><tr><th>Test</th><th>The question</th><th>What it decides</th></tr></thead>
+      <tbody>
+        <tr><td class="n">1</td><td>How many postmortems name a cause <em>and</em> a detection timestamp?</td><td>Under ~20 per tenant, there is no eval set <strong>and</strong> no seed generator. <strong>Stop.</strong></td></tr>
+        <tr><td class="n">2</td><td>Where did the decisive evidence live — a table, or Slack / tickets / PRs?</td><td>Mostly tables means a warehouse already does this. <strong>Stop and build something else.</strong></td></tr>
+        <tr><td class="n">3</td><td>Treewidth on three real tenants</td><td>May return exact top-k, or force relaxing it. Also tunes <code>b</code>.</td></tr>
+        <tr><td class="n">4</td><td>Degree distribution of real root causes</td><td>Sets <code>θ</code>, the traversal cap. A build input, not a falsifier.</td></tr>
+        <tr><td class="n">5</td><td>Can a 90-day-old span still be re-resolved?</td><td>If not, receipts rot and the core promise expires</td></tr>
+        <tr><td class="n">6</td><td>How many types does PG-HIVE produce, and how many concepts does FCA?</td><td>Lattice blow-up, and B7's bounded projection <code>K</code></td></tr>
+        <tr><td class="n">7</td><td>Read the 18 flagged primaries, starting with the &gt;80% graph-reconstruction number</td><td>Several decisions rest on unread papers</td></tr>
+        <tr><td class="n">8</td><td>One table in EDBT'21 — is ⊗-idempotence MultiDijkstra's only extra precondition?</td><td><strong>Decides the path-evidence algorithm.</strong> One afternoon, and the cheapest high-leverage read in the programme.</td></tr>
+        <tr><td class="n">9</td><td>Per-source refresh rate; what fraction of state facts sit on an open interval</td><td>Sets the <code>currency</code> threshold, and predicts whether warnings become wallpaper</td></tr>
+        <tr><td class="n">10</td><td>EmbeddingGemma vs Qwen3-Embedding, compared <em>end-to-end</em> on real records — dedup, ER, recall</td><td><strong>The only irreversible slot decision.</strong> A morning now versus a corpus rebuild later. Unlike 1&ndash;9 this one falsifies nothing — it <em>chooses</em></td></tr>
+        <tr><td class="n">11</td><td>Run one provenance circuit through ArcadeDB <em>and</em> ProvSQL, and diff the results</td><td>The receipt is the product, and the store carrying it is listed as unproven. <strong>The oracle already exists and nobody has run it</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="col">
+    <div class="guard guard--warn"><span class="g">Gate</span><span><strong>Tests 1 and 2 both pass, or the programme changes shape.</strong> Everything in every phase below is downstream of that answer, and finding out now costs two weeks instead of two years.</span></div>
+    <div class="guard guard--warn"><span class="g">Never</span><span><strong>Test 10 must be end-to-end, never cosine-versus-cosine.</strong> Two embedding models produce two different vector spaces and their similarity scales are not commensurable — comparing the numbers directly measures nothing. Compare what the numbers are <em>for</em>: how well dedup collapses, how well ER matches, how much recall you get.</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 0 ============ -->
+<section>
+  <div class="phase-head">
+    <div>
+      <div class="lab">Phase 0</div>
+      <h2>Guardrails, before there is anything to guard</h2>
+    </div>
+    <div class="dur">~1 week</div>
+  </div>
+  <p class="purpose">Three CI rules and one document. Each is roughly an afternoon, and <strong>each is impossible to retrofit</strong> once there is code to retrofit it onto.</p>
+
+  <div class="col">
+    <div class="guard"><span class="g">Rule 1</span><span><strong>The no-AI check.</strong> A static test that walks the production import graph and fails the build if any generative model is reachable from a stage that touches tenant text. <strong>It is the mechanical form of the entire product claim</strong> — and it is the one invariant a single <code>import</code> can violate. The three permitted niches are allowlisted <em>by explicit module path</em>, so adding a fourth is a diff someone reviews.</span></div>
+    <div class="guard"><span class="g">Rule 2</span><span><strong>No invariant without a test.</strong> A pull request that adds a rule without adding its check fails CI. This is what stops 63 invariants decaying into 63 comments.</span></div>
+    <div class="guard"><span class="g">Rule 3</span><span><strong>No stage ships without emitting its own cost.</strong> The programme has asserted an unestablished cost model four times and caught it late every time. This drains that list instead of letting it grow — and a cost emission retrofitted onto an existing stage is exactly what the unproven rows already look like.</span></div>
+    <div class="guard"><span class="g">Doc</span><span><strong>Write the glossary</strong> — and add a grep to it. Three of the worst defects found so far were one word quietly meaning two things: <em>absorptive semiring</em> named a class, <em>hub quarantine</em> named two mechanisms, <em>complete</em> named two clocks. A retired word was still sitting in the plan a full pass after being retired.</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 1 ============ -->
+<section>
+  <div class="phase-head">
+    <div>
+      <div class="lab">Phase 1</div>
+      <h2>Foundations — the data starts flowing</h2>
+    </div>
+    <div class="dur">the big one</div>
+  </div>
+  <p class="purpose">Everything above was measurement or protection. <strong>This is where records become a graph.</strong> It is also the half of the system that cannot be redone later — a source span you did not keep cannot be attached to a fact afterwards — so it is built slowly and deliberately.</p>
+
+  <!-- STAGE: INGEST -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A9</span><b>Ingest</b><span class="mdl mdl--none">no model</span><span class="tbl">→ integration_raw</span></div>
+    <p class="plain">Read whatever arrived and keep the original untouched, forever. The record is normalised into one row per signal, with its text separated from its structured fields.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · raw slack payload</div><pre><span class="k">channel</span>  "#incidents"
+<span class="k">user</span>     "dana"
+<span class="k">ts</span>       "1772615520.004"
+<span class="k">text</span>     "checkout is throwing
+          PromoValidationError since
+          the v2.2.1 deploy — looks
+          like ~40% of promo attempts
+          are failing"</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one normalised signal</div><pre><span class="k">raw_id</span>           raw_slack_44193
+<span class="k">integration</span>      slack
+<span class="k">stream</span>           messages
+<span class="k">external_id</span>      C02H9/1772615520.004
+<span class="k">normalized_text</span>  "checkout is throwing
+                  PromoValidationError…"
+<span class="k">structured_fields</span> {channel, user, ts}
+<span class="k">mode</span>             <span class="a">full</span>  <span class="k">← which reader
+                          produced this text</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Guard</span><span><strong>No AI reads the file.</strong> An uploaded document can carry instructions aimed at a model, so the readers are deterministic parsers with frozen versions. The row records <em>which</em> reader produced the text — so a re-run three months later produces the same bytes, and a quote that came from the cautious fallback reader can be labelled as weaker evidence later.</span></div>
+  </div>
+
+  <!-- STAGE: DEDUP -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§1.2–1.4</span><b>Collapse the duplicates</b><span class="mdl mdl--algo">MinHash + LSH</span><span class="mdl mdl--lock">HNSW over EMBED</span><span class="tbl">→ signal_clean</span></div>
+    <p class="plain">The same thing arrives many times — a re-sync, a forwarded message, a ticket quoted into Slack. Four passes of increasing looseness collapse them: exact match, then two shingle-similarity passes, then a semantic pass that catches a genuine restatement with no words in common. <strong>Duplicates are never deleted</strong>, only pointed at a survivor.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · four passes, increasing looseness</div><pre><span class="k">§1.1</span> exact hash
+<span class="k">§1.2</span> tight  <span class="g">MinHash + LSH</span>
+<span class="k">§1.3</span> loose  <span class="g">MinHash + LSH</span>
+<span class="k">§1.4</span> semantic  <span class="r">HNSW over
+       the 768-d vectors</span>
+
+<span class="k">the hard case</span>
+  R2 quotes R1 almost
+  verbatim — but from a
+  different tool, with a
+  different id.</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · survivors, and a trail</div><pre><span class="k">signal_clean</span>       <span class="a">5 survivors</span>
+<span class="k">signal_dedup_index</span> every duplicate,
+                    pointing at its
+                    <span class="k">first_seen_raw_id</span>
+
+<span class="k">R1 and R2 both survive</span>
+  <span class="k">near-duplicate in wording,
+  but they carry different
+  structured fields and
+  different evidence.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Locked</span><span><strong>§1.4 is the first of EMBED's four call sites.</strong> It compares stored vectors against new ones, so it is one of the four places that silently breaks if the embedding model ever changes. This is why test 10 happens before a corpus exists.</span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Nothing is destroyed.</strong> Collapsing is a pointer, not a delete, so a dedup decision that turns out to be wrong is reversible — which matters because a wrong collapse silently merges two distinct events into one.</span></div>
+  </div>
+
+  <!-- STAGE: EMBED + ROUTE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§2</span><b>Embed, and route by shape</b><span class="mdl mdl--lock">EMBED · locked</span><span class="tbl">→ embedding, route</span></div>
+    <p class="plain">Every survivor gets one 768-dimensional vector in a single shared space, and a route that decides which extraction lane it enters. <strong>The shared space is what makes eighteen tools comparable at all</strong> — a GitHub commit and a Jira ticket land near each other because they mean similar things, not because anyone wrote an integration between them.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · five survivors</div><pre>R1 slack   mostly prose
+R2 jira    header + description
+R3 stripe  almost all fields
+R4 github  short message + tag
+R5 sentry  fields + a culprit</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one vector each, three lanes</div><pre>R1  <span class="k">route</span> <span class="a">T</span>  <span class="k">text-dominant</span>
+R2  <span class="k">route</span> <span class="a">H</span>  <span class="k">hybrid — SPLIT:
+             header → S lane
+             body   → T lane</span>
+R3  <span class="k">route</span> <span class="a">S</span>  <span class="k">structured</span>
+R4  <span class="k">route</span> <span class="a">H</span>
+R5  <span class="k">route</span> <span class="a">S</span>
+
+<span class="k">embedding</span>  [768-d] <span class="k">· all five</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Note</span><span><strong>Route S skips the language work entirely.</strong> A Stripe charge is a set of typed fields; turning it into triples is a deterministic field-to-predicate mapping with no model and no possibility of invention. Only route T — and the body half of route H — reaches the extractor. <strong>The expensive, fallible path runs on the minority of records.</strong></span></div>
+  </div>
+
+  <!-- STAGE: PROVENANCE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A1</span><b>Build the receipt as a circuit</b><span class="mdl mdl--algo">absorptive semiring</span><span class="tbl">→ provenance circuit</span></div>
+    <p class="plain">This is the stage the whole product rests on, and it is easy to miss because it produces nothing a user sees. <strong>Every derived claim carries a record of which source signals produced it — stored as a circuit rather than an evaluated number</strong>, so the same structure can be read different ways later without re-deriving anything.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · the sources of one claim</div><pre>a claim supported by
+  sig_sentry <span class="k">and</span> sig_stripe
+  <span class="k">or</span>
+  sig_8f2a <span class="k">alone</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one circuit, two readings later</div><pre><span class="k">stored</span>  (sentry ⊗ stripe) ⊕ slack
+
+<span class="g">read in Viterbi</span>   → a number
+  <span class="k">0.9 × 0.9 = 0.81</span>   <span class="k">the confidence</span>
+
+<span class="g">read in Gödel</span>     → a ranking
+  <span class="k">min(0.9, 0.9) = 0.9</span> <span class="k">the evidence</span>
+
+<span class="a">one structure · two homomorphisms</span>
+<span class="k">and NO number is ever formed
+from both.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">The defect this closes</span><span><strong>Twelve review passes found nothing worse than this one.</strong> The plan had been using two different confidence algebras and asserting they were the same object — <code>0.8 × 0.8 = 0.64</code> in one place, <code>min(0.8, 0.8) = 0.8</code> in another. That does not merely give two answers; it <strong>silently voids the statistical calibration</strong>, because you cannot calibrate a mixture of two distributions nobody is tracking. The repair is one circuit with both readings named and separately typed <em>from the first line of code</em> — retrofitting the distinction is how it recurs.</span></div>
+    <div class="guard"><span class="g">Why a circuit</span><span><strong>Absorption is what makes this terminate.</strong> Cycles in a graph would make a naive provenance computation run forever; because <code>1 ⊕ a = 1</code> in this algebra, cycles collapse to a constant and recursion ends. It is also what makes the evidence set shrink monotonically as the search improves, rather than churning.</span></div>
+  </div>
+
+  <!-- STAGE: EXTRACT -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">2.T</span><b>Extract entities and relations</b><span class="mdl">EXTRACT · GLiNER2 → GLiNER-Relex</span><span class="tbl">→ candidate_triples</span></div>
+    <p class="plain">Pull the things out of the sentence, then the relationships the sentence claims between them. <strong>The model may only propose relationships from a fixed list</strong>, so it cannot invent a new kind of claim — only a wrong instance of a sanctioned one, which the next stage catches.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · normalized_text</div><pre>"checkout is throwing
+ PromoValidationError since
+ the v2.2.1 deploy"
+
+<span class="k">entities found</span>
+  PromoValidationError  <span class="a">bug</span>
+  checkout              <span class="a">feature</span>
+  v2.2.1                <span class="a">version</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · two candidate triples</div><pre><span class="k">triple_id</span>     t_001
+<span class="k">subject_text</span>  "PromoValidationError" <span class="a">bug</span>
+<span class="k">predicate</span>     <span class="a">affects</span>
+<span class="k">object_text</span>   "checkout"  <span class="a">feature</span>
+<span class="k">evidence_span</span> "checkout is throwing
+                PromoValidationError"
+<span class="k">status</span>        relation_extracted
+
+<span class="k">triple_id</span>     t_002
+<span class="k">predicate</span>     <span class="r">caused_by</span>
+<span class="k">object_text</span>   "v2.2.1"  <span class="a">version</span>
+<span class="k">evidence_span</span> "since the v2.2.1 deploy"
+<span class="k">status</span>        relation_extracted</pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Guard</span><span><strong>Every triple keeps the exact sentence it came from.</strong> That span is what the whole system is built on — no span, no receipt, no entry. And the predicate must come from the sanctioned vocabulary: <code>causes</code>, <code>fixes</code>, <code>affects</code>, <code>blocks</code>, <code>mentions</code>, <code>references</code> and a dozen more, and nothing else.</span></div>
+  </div>
+
+  <!-- STAGE: REFERENCE RELATION -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A5.2</span><b>Extract who is quoting whom</b><span class="mdl">EXTRACT</span><span class="tbl">→ the reference relation</span></div>
+    <p class="plain">A second, narrower extraction target with its own evaluation: <strong>which records cite, quote or forward which other records.</strong> It looks like bookkeeping and it is not — it is the only thing that can later tell you whether five corroborating sources are five sources or one source repeated five times.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · the thread around R1</div><pre>sig_8f2a  "checkout is throwing…"
+  ↳ reply  "+1, same here"
+  ↳ reply  "confirms, same error"
+
+R2 (jira) quotes R1 nearly
+   verbatim in its description</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a citation edge, and a caveat</div><pre><span class="k">references</span>
+  reply_a  → sig_8f2a
+  reply_b  → sig_8f2a
+  sig_jira → sig_8f2a
+
+<span class="k">so three later "sources"
+collapse to one.</span>
+
+<span class="r">and until this extractor's
+recall is measured, the
+collapse is a declared
+LOWER BOUND — there may be
+more copying we did not see.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Cannot be added later</span><span><strong>This is write-path, and that is the whole point of putting it here.</strong> A citation missed now is missed permanently: extraction runs against the text as it arrives, and a 90-day-old span may no longer resolve. The <code>independence</code> qualifier in Act II reads this relation — so if it is not built now, that qualifier over-states breadth in the unsafe direction, quietly, for the life of the system.</span></div>
+  </div>
+
+  <!-- STAGE: VERIFY -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">2.V</span><b>Verify against the source sentence</b><span class="mdl">VERIFY · MiniCheck cascade</span><span class="tbl">→ verified | rejected | review_queue</span></div>
+    <p class="plain">Ask one narrow question of each candidate: <strong>does the source sentence actually support this claim?</strong> The cheap encoder handles the ~95% that are confidently one thing or the other; only the borderline band reaches the expensive model. This is the single step that stops "the extractor made it up" from becoming a permanent fact.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · t_002 under test</div><pre><span class="k">premise</span>     "…since the v2.2.1
+             deploy"
+<span class="k">hypothesis</span>  "PromoValidationError
+             was caused by v2.2.1"
+
+<span class="k">the problem</span>
+  "since" is <span class="r">temporal</span>,
+  not <span class="r">causal</span>. The sentence
+  places them in order. It
+  does not claim one made
+  the other happen.</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one in, one out</div><pre><span class="k">t_001</span>  affects
+  <span class="k">band</span>       confident
+  <span class="k">model</span>      <span class="g">MiniCheck-RoBERTa-L</span>
+  <span class="k">label</span>      supported  <span class="a">0.94</span>
+  <span class="k">status</span>     <span class="a">verified</span>
+
+<span class="k">t_002</span>  caused_by
+  <span class="k">band</span>       <span class="r">borderline → escalated</span>
+  <span class="k">model</span>      <span class="g">Bespoke-MiniCheck-7B</span>
+  <span class="k">label</span>      neutral    <span class="r">0.38</span>
+  <span class="k">status</span>     <span class="r">rejected</span>
+
+<span class="k">the causal claim never
+enters the graph.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>This is the most important rejection in the document.</strong> A human reading R1 would conclude v2.2.1 caused the error — and they would probably be right. <strong>But the sentence does not say it</strong>, so the graph does not store it. The causal claim gets rebuilt later, at question time, as a hypothesis with its evidence attached and a confidence you can argue with. <strong>There is no cause in the graph to hallucinate.</strong></span></div>
+    <div class="guard"><span class="g">Why a cascade</span><span><strong>A false</strong> <em>supported</em> <strong>is the most expensive error the write path can make</strong> — it becomes a permanent fact with a valid receipt, and every derivation built on it inherits the error without any signal that something went wrong. So the split point between the two bands is a <em>measured</em> number, not a guess, and the expensive model is spent exactly where the cheap one is unsure.</span></div>
+  </div>
+
+  <!-- STAGE: RESOLVE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">2.ER</span><b>Resolve identities</b><span class="mdl">LINK · ReLiK</span><span class="mdl">MATCH</span><span class="mdl mdl--lock">EMBED blocking</span><span class="tbl">→ entity_resolution_map, kg_nodes</span></div>
+    <p class="plain">Four records mention <code>v2.2.1</code> — as prose, as Stripe metadata, as a git tag, as a Sentry release. Two records mention the same customer as <code>acme.com</code> and <code>billing@acme.com</code>. <strong>This stage collapses them into one node each.</strong> It is the glue that makes eighteen tools into one memory, and the plan calls entity resolution "the whole problem."</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · four separate mentions</div><pre>R1 text      "the v2.2.1 deploy"
+R3 metadata  release: "v2.2.1"
+R4 git tag   v2.2.1
+R5 release   "v2.2.1"
+
+R2 text      "acme.com"
+R3 email     billing@acme.com
+
+<span class="k">three mechanisms, in order
+of trust:</span>
+  <span class="k">1 declared  (your IdP)</span>
+  <span class="k">2 rules     (domain, email)</span>
+  <span class="k">3 learned   (EMBED + MATCH)</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · two entities, six map rows</div><pre><span class="k">kg_nodes</span>
+  <span class="k">node_id</span>       <span class="v">ent_v221</span>
+  <span class="k">entity_type</span>   version
+  <span class="k">canonical_key</span> version:v2.2.1
+  <span class="k">source_count</span>  <span class="a">4</span>
+
+<span class="k">entity_resolution_map</span>
+  "v2.2.1"  → ent_v221
+     <span class="k">method</span> canonical_key  <span class="k">conf</span> 1.00
+  "acme.com" → <span class="v">ent_acme</span>
+     <span class="k">method</span> domain_rule    <span class="k">conf</span> 0.96
+  "billing@acme.com" → ent_acme
+     <span class="k">method</span> email_domain   <span class="k">conf</span> 0.93
+
+<span class="k">valid_time-scoped: a merge holds
+over an INTERVAL, not forever.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>Never merge in chains.</strong> If A matches B and B matches C, do <em>not</em> conclude A matches C. Measured elsewhere: pair-F1 collapses from 0.540 to 0.000 below about 0.9 precision. One bad match silently merges your whole customer list — and it is unpickable afterwards, because every derivation downstream is already built on it.</span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Ambiguous pairs go to a review queue, never a guess.</strong> A shared mailbox that looks like two people stays two people until a human says otherwise.</span></div>
+    <div class="guard"><span class="g">Prefer declared</span><span><strong>An identity your customer already maintains beats one we infer.</strong> If they hand us their identity provider, non-human accounts and org structure arrive as <em>declared vetoes</em> rather than learned similarity — and a veto is stronger than any score. Same for dbt and metric layers: <strong>don't infer what you can look up.</strong></span></div>
+  </div>
+
+  <!-- STAGE: KG WRITE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§3</span><b>Write to the graph</b><span class="mdl mdl--none">no model</span><span class="tbl">→ kg_nodes, kg_edges, kg_node_facts</span></div>
+    <p class="plain">The verified, resolved triples become nodes and edges. Every edge carries the record it came from, the sentence, and a confidence.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · verified + resolved</div><pre>t_001  <span class="a">verified</span>
+  subject_node_id ent_promoerr
+  object_node_id  ent_checkout
+  <span class="k">status</span> resolved</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · kg_edges</div><pre><span class="k">from</span>            sig_8f2a
+<span class="k">to</span>              ent_promoerr
+<span class="k">edge_type</span>       <span class="a">MENTIONS</span>
+<span class="k">source_signal_id</span> sig_8f2a
+<span class="k">evidence_span</span>   "throwing PromoValidationError"
+<span class="k">confidence</span>      1.00
+<span class="k">status</span>          active
+
+<span class="k">from</span>            ent_promoerr
+<span class="k">to</span>              ent_checkout
+<span class="k">edge_type</span>       <span class="a">REL</span>  <span class="k">predicate</span> affects
+<span class="k">evidence_span</span>   "checkout is throwing…"
+<span class="k">confidence</span>      0.94</pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Emerges</span><span><strong>Nobody writes a link between the Slack message and the Sentry issue.</strong> They both resolve onto <code>ent_v221</code>, so the connection <em>exists</em> as a shared node — a two-hop path with a receipt at each hop. That is how eighteen tools become one memory without anyone writing an integration between them.</span></div>
+  </div>
+
+  <!-- STAGE: TIME -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A3</span><b>Stamp time — twice</b><span class="mdl mdl--none">no model</span><span class="tbl">→ bitemporal intervals</span></div>
+    <p class="plain">Every fact gets two independent clocks: when it was true in the world, and when we found out. Kept separately, so you can ask <em>"as of last Tuesday, what did we believe?"</em> and get an honest answer.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · one fact</div><pre>ent_promoerr <span class="a">affects</span> ent_checkout
+  <span class="k">from</span> sig_sentry, sig_8f2a</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · two intervals</div><pre><span class="k">valid_time</span>  [2026-03-04T09:05Z, ∞)
+            <span class="k">← true in the world from
+              sentry's first_seen</span>
+
+<span class="k">txn_time</span>    [2026-03-04T09:14Z, ∞)
+            <span class="k">← when we learned it</span>
+
+<span class="k">ε</span>           ±90s
+            <span class="k">← slack's calibrated
+              clock uncertainty</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>A correction closes one interval and opens a new one — nothing is ever overwritten.</strong> And this is the clearest example of what cannot be added later: if you stored a single timestamp, the second clock is <strong>unrecoverable.</strong> There is no reconstructing "when did we learn this" after the fact.</span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Intervals, not points — so "the data cannot order these two events" is a real answer</strong> rather than a coin flip. Two events 40 seconds apart, on sources with ±90s uncertainty, genuinely cannot be ordered, and the system says so instead of guessing. That refusal is reason code 1.</span></div>
+  </div>
+
+  <!-- STAGE: LEDGER -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A3</span><b>The answer ledger, and panes</b><span class="mdl mdl--none">no model</span><span class="tbl">→ claims, lazily marked</span></div>
+    <p class="plain">Every answer ever delivered is recorded. When new data arrives that might change one, <strong>the claim is marked — nothing is recomputed.</strong> The work happens the next time somebody actually looks, or never.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · a correction lands</div><pre>a new signal contradicts
+a claim delivered on Tuesday
+
+<span class="k">the classifier asks four
+questions, in order:</span>
+  is it in the antichain?
+  does its scope overlap?
+  is a pinned version moved?
+  is there a tombstone?</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a mark, not a recomputation</div><pre><span class="k">claim_id</span>  clm_771
+<span class="k">status</span>    <span class="r">stale</span>
+<span class="k">cost</span>      <span class="a">zero, until read</span>
+
+<span class="k">on next read:</span>
+  a <span class="a">NEW PANE</span> opens at index 0
+  with its own bound — and the
+  prior bound survives as
+  labelled history.
+
+<span class="k">so a confidence CAN fall
+across panes. It must, when
+the derivation weakens.</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Guard</span><span><strong>A claim nobody reads again costs nothing, whatever changed underneath it.</strong> That single property is what makes corrections affordable at all — and the correction handler is built with <em>no dependency</em> on the derivation code, so a convenient synchronous call is not merely discouraged, it is not expressible.</span></div>
+    <div class="guard"><span class="g">Panes</span><span><strong>The pane is what makes the monotonicity rule coherent.</strong> Within one investigation's stream a displayed confidence may never drop. Across panes a drop is <em>mandatory</em> when the evidence got weaker — otherwise the system could never retract anything. Two different rules, and conflating them was a real defect a review pass had to repair.</span></div>
+  </div>
+
+  <!-- STAGE: TENANCY -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A8</span><b>Tenancy, scope, and the five endpoints</b><span class="mdl mdl--none">no model</span><span class="tbl">→ scoped API surface</span></div>
+    <p class="plain">Isolation is not a filter applied at the end — it is resolved at submission and carried through every stage. <strong>Of five kinds of learned artifact, exactly one may ever cross a customer boundary</strong>, and even then only under a machine-checkable test.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · what might be shared</div><pre>1 entity embeddings     <span class="r">never</span>
+2 ER clusters           <span class="r">never</span>
+3 type systems          <span class="r">never</span>
+4 rule CONFIDENCES      <span class="r">never</span>
+5 rule BODIES           <span class="a">maybe</span>
+
+<span class="k">the test on 5:</span>
+  every relation in the body
+  must be <span class="a">declared</span>, not induced</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · five endpoints, one failure mode</div><pre><span class="a">POST</span> /investigations
+<span class="a">GET</span>  /investigations/{id}/stream
+<span class="a">GET</span>  /investigations/{id}
+<span class="a">POST</span> /receipts/verify
+<span class="a">POST</span> /sources/declared
+
+<span class="k">+ an MCP server whose tool list
+  is STATIC and scope-invariant</span>
+
+<span class="k">scope failure is UNIFORM across
+all five — a not-found and a
+not-permitted are indistinguishable
+from outside.</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>Why a body may cross but a confidence may not.</strong> A rule body is entity-free, so it leaks no instance data — but <em>which</em> bodies exist is a function of one customer's data, which is a channel in itself. So the body crosses only when every relation in it was declared by a vendor or the customer rather than induced from their records, and <strong>the confidence is always re-estimated on the receiving customer's own data.</strong> Uniform failure across all five endpoints ships <em>with</em> the endpoints — retrofitting it later is how one of them gets missed.</span></div>
+  </div>
+
+  <!-- STAGE: ERASURE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">DEL</span><b>Forget someone, properly</b><span class="mdl mdl--none">no model</span><span class="tbl">→ tombstone + sweep</span></div>
+    <p class="plain">Destroy that subject's encryption key, leave a marker recording that something <em>was</em> here, and dirty every derived fact that stood on it. <strong>This is the one place the system does eager work</strong>, because the clock on it is legal rather than economic.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · one sweep, four callers</div><pre><span class="a">erasure</span>          <span class="k">a subject exercises
+                  their right</span>
+<span class="a">signal withdrawal</span> <span class="k">a source retracts</span>
+<span class="a">type split</span>       <span class="k">the schema moved</span>
+<span class="a">cluster split</span>    <span class="k">an ER merge undone</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a hole that announces itself</div><pre><span class="k">key</span>        <span class="r">destroyed</span>
+<span class="k">tombstone</span>  "a record was here"
+<span class="k">heads</span>      every materialized rule
+           head grounded on it,
+           <span class="r">dirtied</span>
+
+<span class="k">the query "did anyone report a
+checkout problem?" now returns</span>
+  <span class="r">reason code 7 — evidence in
+  scope has been erased</span>
+<span class="k">and NOT "no".</span></pre></div>
+    </div>
+
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>The marker is the subtle part.</strong> Suppose R1 is erased. A system that treats the hole as ordinary absence will happily conclude <em>"nobody reported a checkout problem"</em> — with a valid receipt and a calibrated confidence. <strong>The tombstone forces an abstention instead.</strong> Erasure is a hole in the record, not evidence of absence — and the rule cuts both ways: support withdrawn from a positive claim, and a hole punched in a region we were treating as complete.</span></div>
+  </div>
+
+  <!-- SUPPORTING -->
+  <div class="strip">
+    <div class="strip-h">Also delivered in Phase 1 — the supporting mechanisms, in one line each</div>
+    <div class="srow"><span class="c">A1 · calib</span><span class="d"><b>The calibration corpus stands up here, not in Phase 5.</b> Conformal calibration cannot ship before the adversarial seed corpus exists, because the seeds <em>are</em> what it is fitted on — and real postmortems are never calibrated on, only scored against.</span><span class="mm algo">split conformal</span></div>
+    <div class="srow"><span class="c">§2.7</span><span class="d"><b>The declared layer — three interfaces, all empty by default.</b> Identity, vocabulary and metrics a customer already maintains, consumed rather than induced. An accelerant, never a dependency: induction covers the gap when they are empty, which is the common case.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A1 · pin</span><span class="d"><b>Every receipt pins its versions</b> — type system, ER clusters, model artifacts, declared artifacts, <em>and the vector dimension</em>, plus the traversal parameters as those stages land. A receipt missing them is not re-executable, which breaks the whole verification story.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A3 · ε</span><span class="d"><b>Per-source clock uncertainty is calibrated, not assumed.</b> Slack's ±90s and Stripe's tighter bound are measured per source, because the ordering refusal is only honest if the uncertainty figure is real.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">§4.9</span><span class="d"><b>The receipt format and its verifier are published</b> as soon as the format stabilises. Near-zero marginal cost — the verifier has to be built anyway — and the window is open only while nobody else has a portable proof format.</span><span class="mm none">no model</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 1.5 ============ -->
+<section>
+  <div class="phase-head">
+    <div><div class="lab">Phase 1.5</div><h2>Reading files</h2></div>
+    <div class="dur">short</div>
+  </div>
+  <p class="purpose">PDFs, screenshots, uploaded documents — <strong>the unstructured half no warehouse holds</strong>, which is the entire wedge, so it has to actually work.</p>
+  <div class="col">
+    <div class="guard"><span class="g">Guard</span><span><strong>Degrade, never reject.</strong> A document that looks like it is trying something falls back to visible-text-only, with a flag — and the flag is <em>visible to the reader later</em>, not just pinned for re-execution. A quote that came from the cautious reader is materially weaker evidence and says so. That reader-facing half is what the <code>extraction_mode</code> qualifier surfaces in Act II.</span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>The reader identity travels in the signal id itself.</strong> Two different extractions of the same file are two different signals, not one signal with an ambiguous history — so a re-run reproduces exactly which bytes came from which reader.</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 2 ============ -->
+<section>
+  <div class="phase-head">
+    <div><div class="lab">Phase 2</div><h2>Learning the shape of the data</h2></div>
+    <div class="dur">—</div>
+  </div>
+  <p class="purpose">The graph has content. Now work out what kinds of things are in it, what shape they take, and — critically — <strong>where your knowledge is complete rather than partial.</strong> None of this is asked for by a user; all of it is what makes the answers in Act II possible.</p>
+
+  <!-- TYPES -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A4</span><b>Induce the type system</b><span class="mdl mdl--algo">PG-HIVE · FCA</span><span class="mdl">PROPOSE · naming</span><span class="tbl">→ a versioned type system</span></div>
+    <p class="plain">Nobody hands us an ontology, so one is derived from the graph's own structure: nodes that behave the same way are the same type. <strong>PG-HIVE does the work; FCA is used only for the narrow question of polymorphism</strong> — a thing that is genuinely two types at once.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · nodes and their edge signatures</div><pre>ent_v221    <span class="k">has: released_at,
+            tag, contains_commit</span>
+ent_v220    <span class="k">same signature</span>
+ent_promoerr <span class="k">has: first_seen,
+            affects, culprit</span>
+
+<span class="k">bisimulation depth k ≤ 5,
+plus a locality bound —
+the data-aware case is
+PSPACE-complete and must
+never run unbounded.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · types, versioned and pinned</div><pre><span class="a">type</span> Release   <span class="k">{v221, v220, …}</span>
+<span class="a">type</span> ErrorClass <span class="k">{promoerr, …}</span>
+<span class="a">type</span> Feature    <span class="k">{checkout, …}</span>
+
+<span class="k">type_system_version</span>  <span class="a">ts_014</span>
+
+<span class="k">the NAME "Release" comes from
+the one generative niche that
+touches this stage — and it
+reads TYPE SIGNATURES only,
+never a single instance value.</span>
+
+<span class="r">a name may never become a key.</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">Guard</span><span><strong>The only generative model in Phase 2 is naming, and it is cosmetic by construction.</strong> It sees the shape of a type — which edges it has, which types it points at — and proposes a human-readable label. It never sees an instance, and the label is never used as an identifier, so a bad name is a cosmetic defect rather than a corruption of identity.</span></div>
+    <div class="guard guard--warn"><span class="g">Downstream</span><span><strong>The type system is not just documentation — the causal model is indexed by it.</strong> B7's triggering functions are keyed to these type names, so a type <em>split</em> in Phase 4 invalidates every function touching the split type. That is why a promotion here has to pass three composed gates, and why B7 abstains rather than answering from a model indexed by a type system that no longer exists.</span></div>
+  </div>
+
+  <!-- COMPLETENESS -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A6</span><b>Completeness as a derived fact</b><span class="mdl mdl--none">no model</span><span class="tbl">→ enumerated(…)</span></div>
+    <p class="plain">Record, provably, which regions of the data you have <em>all</em> of. This is what upgrades "we didn't find a response" into "there was no response" — a much stronger and much more useful sentence.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · a source and a credential</div><pre>source  slack
+stream  messages
+scope   cred_bot_A
+window  up to 2026-03-04T10:00Z</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a provable statement</div><pre><span class="a">enumerated(</span>
+  source  = slack,
+  stream  = messages,
+  as_of   = 2026-03-04T10:00Z,
+  scope   = cred_bot_A,
+  count   = 1284
+<span class="a">)</span>
+
+<span class="k">and it names what it
+cannot see:</span>
+  <span class="r">1 private channel
+  outside cred_bot_A</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>This is what makes "nobody responded" an honest answer instead of a guess.</strong> And the receipt states <em>that</em> an unreadable scope existed — never <em>which</em>, because naming it would confirm what is inside it. Completeness is also the precondition for <em>negation</em> specifically: a rule with a negated clause may only fire inside a complete region, while a purely positive rule fires anywhere, because provenance soundness never needed completeness.</span></div>
+  </div>
+
+  <!-- CONSTRAINTS -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A6</span><b>Learn the constraints — as detectors</b><span class="mdl mdl--algo">SHACLearner</span><span class="tbl">→ contradiction detectors</span></div>
+    <p class="plain">Mine the regularities the data obeys — a charge has exactly one customer, a release has one tag — and then <strong>use them only to notice when something violates them.</strong></p>
+    <div class="guard guard--warn"><span class="g">Detectors, never validators</span><span><strong>The distinction is the whole stage.</strong> A validator would reject data that breaks a learned pattern — which means a mined regularity, derived from incomplete data, gets to veto reality. A detector merely flags the conflict and stores it. That stored conflict is what the <code>contestation</code> qualifier reads in Act II, and it is the difference between a system that surfaces disagreement and one that silently picks a winner.</span></div>
+  </div>
+
+  <!-- TOPICS -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§4</span><b>Cluster into topics</b><span class="mdl mdl--algo">Leiden · HDBSCAN + UMAP · c-TF-IDF</span><span class="mdl mdl--lock">EMBED centroids</span><span class="tbl">→ topic + umbrella nodes</span></div>
+    <p class="plain">Group the graph twice over: <strong>Leiden finds communities from the real edges</strong> — so a topic pulls in Jira and GitHub and Stripe because they are actually connected — and density clustering over the embeddings finds groups the edges missed. Labels come free from term statistics; no model names a topic.</p>
+    <div class="guard guard--warn"><span class="g">Locked</span><span><strong>Every topic centroid is an EMBED vector, so the entire topic layer is the third of EMBED's four call sites.</strong> Change the embedding model and every centroid becomes a point in a space none of the members live in any more — with nothing raising an error, because the arithmetic still works.</span></div>
+  </div>
+
+  <!-- STRIP -->
+  <div class="strip">
+    <div class="strip-h">Also delivered in Phase 2 — relations, evolution, and the machinery for changing your mind</div>
+    <div class="srow"><span class="c">A5</span><span class="d"><b>Canonical directions and tagged inverses.</b> "A blocks B" and "B is blocked by A" are one fact, not two — so one direction is canonical and the inverse is materialised with a tag. Untagged, the same evidence would be counted twice and inflate a confidence.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A5 · kind</span><span class="d"><b>Every relation carries a declared-or-induced boolean.</b> One bit, and the whole cross-tenant sharing test in A8 reads it. Deliberately a boolean and never a vendor identity — a name in that field is how a vendor identity leaks across a boundary.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A7 · cat</span><span class="d"><b>The migration catalog and the dual-run soak.</b> Any schema change — including a type split — runs old and new side by side on a sample before promotion, and the difference is classified rather than merely counted.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A7 · diff</span><span class="d"><b>The classified diff stream</b> is one of four artifacts the system uses to negotiate a boundary with a human: it says <em>what kind</em> of change happened, not just that something changed.</span><span class="mm none">no model</span></div>
+    <div class="srow"><span class="c">A7 · drift</span><span class="d"><b>Embedding-drift monitoring.</b> The vectors are frozen but the world is not; when incoming text drifts away from the distribution the corpus was embedded on, that is worth knowing before recall quietly degrades.</span><span class="mm lock">EMBED</span></div>
+    <div class="srow"><span class="c">A2 · rec</span><span class="d"><b>Incremental cluster maintenance.</b> New records join existing entity clusters without a full re-resolve, with bounded recourse — the number of past decisions a new arrival is allowed to overturn.</span><span class="mm algo">center-based</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 3 ============ -->
+<section>
+  <div class="phase-head">
+    <div><div class="lab">Phase 3</div><h2>Reasoning — the question gets answered</h2></div>
+    <div class="dur">rules first</div>
+  </div>
+  <p class="purpose">Somebody finally asks something. <strong>Rules are built before the traversal is tuned</strong>, because the traversal is only safe to make aggressive once there is a safety net underneath it — and tuning the cap against a safety net that does not exist yet measures the wrong thing.</p>
+
+  <!-- RULE MINING -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B3.0–B3.2</span><b>Mine the rules, then keep them current</b><span class="mdl mdl--algo">AMIE 3 · SAFRAN · AnyBURL</span><span class="mdl mdl--algo">semi-naive · DRed</span><span class="tbl">→ materialized rule heads</span></div>
+    <p class="plain">Learn the patterns the graph obeys — offline, against a budget — and then <strong>fire them at write time rather than at question time.</strong> The reason is blunt: a three-clause rule body over ten million nodes is a multi-way join, and putting one of those on the critical path of an interactive question does not work.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · one mined rule</div><pre><span class="k">rule</span>
+  version(V)
+  ∧ error_first_seen_after(E,V)
+  ∧ affects(E,F)
+  → suspect(V,F)
+
+<span class="k">mined ONLY inside regions
+A6 has asserted complete —
+a confidence mined on partial
+data is a statistic about
+that partial data.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · heads, kept fresh two ways</div><pre><span class="a">on insert</span>  <span class="g">semi-naive</span>
+  <span class="k">cost is proportional to the
+  NEW data, not the graph.
+  Heads only gain support, so
+  eager evaluation is cheap.</span>
+
+<span class="a">on delete</span>  <span class="g">DRed</span>
+  <span class="k">deferred to read time. The
+  aggregation is a max, and a
+  max is not self-maintainable
+  under deletion — if the
+  deleted item WAS the max, the
+  head must be re-derived from
+  scratch, never patched.</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">The asymmetry</span><span><strong>Additions are cheap and eager; withdrawals are expensive and lazy.</strong> The same split the claim ledger uses one layer up, for the same reason — and it means the cost this buys is write amplification, which is unmeasured and must be measured in this phase.</span></div>
+    <div class="guard guard--warn"><span class="g">Measure the tail</span><span><strong>The dirty-head case must be measured as a tail latency, not a mean.</strong> A head is dirty exactly when a correction just landed — which is exactly the moment a user is most likely to be asking about it. An average hides the only case that matters.</span></div>
+  </div>
+
+  <!-- PARSE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B1</span><b>Understand the question</b><span class="mdl">INTENT · BERT</span><span class="mdl">LINK · ReLiK</span><span class="tbl">→ investigation object</span></div>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · what a person typed</div><pre>"Why did checkout conversion
+ drop last week?"</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · structured investigation</div><pre><span class="k">intent</span>       <span class="a">root_cause</span>  <span class="k">← a DISTRIBUTION,
+                          never a silent top-1</span>
+<span class="k">metric</span>       "checkout conversion"
+<span class="k">direction</span>    down
+<span class="k">window</span>       [2026-03-01, 2026-03-07]
+             <span class="k">← "last week" resolved against
+               OUR release calendar first,
+               before any date parsing</span>
+<span class="k">granularity</span>  default
+<span class="k">anchors</span>      ent_checkout, ent_promoerr
+             <span class="k">← linked by ReLiK, and these
+               are also one of the three
+               recall captures</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>No AI reads the question either.</strong> A classifier and an encoder-based entity linker do it. The question is text a person typed, and the rule about not letting a generative model read tenant text does not have an exception for the person asking — an earlier draft of the plan permitted generative intent classification and generative candidate generation, and both were revoked for exactly this reason.</span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Abstention is the verifier here.</strong> The classifier emits a distribution, so an ambiguous question produces reason code 2 — <em>"did you mean…?"</em> — rather than a confident answer to a question nobody asked.</span></div>
+  </div>
+
+  <!-- TRAVERSE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B2</span><b>Walk the graph, carrying the proof</b><span class="mdl">REASON · A*Net</span><span class="mdl mdl--algo">ARA* + EES</span><span class="tbl">→ derivations + circuit</span></div>
+    <p class="plain">Start from the anchors and travel outward along real edges. <strong>One traversal runs two computations at once</strong> — the search itself, and the provenance circuit riding the same schedule — which is why a proof costs almost nothing extra. Results stream immediately and improve as more is explored.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · anchors, and a budget</div><pre>ent_checkout
+ent_promoerr
+ent_v221
+
+<span class="k">the learned model ORDERS the
+frontier — informed, and not
+guaranteed. The bound is
+CERTIFIED separately, by the
+semiring identity, which is
+admissible and free.</span>
+
+<span class="k">degree cap (θ, b)</span>
+  <span class="k">a hub may be entered, cited
+  and returned — but expanded
+  along at most b edges.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · reached, and one missed</div><pre><span class="a">reached</span>  <span class="k">~10% of nodes visited</span>
+  sig_sentry   sig_stripe
+  sig_8f2a     sig_jira
+  ent_v221     ent_promoerr
+  ent_checkout
+
+<span class="r">pruned</span>
+  <span class="r">sig_github (abc123f)</span>
+  <span class="k">low degree, weakly linked
+  to the anchors, outside
+  the traversal budget</span>
+
+<span class="k">pruning_budget</span>  <span class="a">saturated 0.91</span>
+  <span class="k">every truncation increments
+  the SAME counter, so the cap
+  can never become a second
+  silent source of loss.</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>A path-free model may rank and narrow, but it may never be the authority.</strong> Something that outputs a score with no derivation behind it cannot produce a receipt. The cost of that rule is stated plainly: the field's largest published serving speedup — 776×, by distilling the traversal into a small network — <strong>is unavailable to us, because a distilled model has no paths.</strong></span></div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Within one investigation's stream, the displayed confidence only rises.</strong> What you see is a floor that improves as more is explored. Across <em>panes</em> — a re-derivation after new data — a decrease is mandatory when the evidence got weaker; those are two different rules and the plan had to be repaired once for stating only the first.</span></div>
+  </div>
+
+  <!-- RULES READ -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B3.3</span><b>Read the rules</b><span class="mdl mdl--none">index read</span><span class="tbl">→ materialized heads</span></div>
+    <p class="plain">Because firing happened at write time, this is a lookup rather than a search. <strong>And it rescues exactly what the traversal just dropped.</strong></p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · a materialized head</div><pre><span class="k">rule</span>
+  version(V)
+  ∧ error_first_seen_after(E,V)
+  ∧ affects(E,F)
+  → suspect(V,F)</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a grounding the walk missed</div><pre><span class="k">grounding</span>
+  V = ent_v221
+  E = ent_promoerr
+  F = ent_checkout
+
+<span class="a">and it reaches sig_github</span>
+<span class="k">— the commit the traversal
+  pruned — because rule firing
+  does not care how connected
+  a node is.</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Degree-blind by construction, not by intent.</strong> The maintenance algorithm works over new data, not over the traversal frontier, so a quiet, barely-linked record still produces a conclusion with a receipt. <strong>This is the recall floor, and it is the reason the traversal cap can be tuned aggressively for speed without risking the answer.</strong> It is also why it is one of the three recall captures — its bias is the exact opposite of the traversal's.</span></div>
+  </div>
+
+  <!-- EVIDENCE -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B6</span><b>Pick the evidence — two shapes</b><span class="mdl mdl--algo">MultiDijkstra</span><span class="mdl mdl--algo">Huang &amp; Chiang k-best</span><span class="tbl">→ one selected set, and its antichain</span></div>
+    <p class="plain">Derivations come in two shapes and need two algorithms. <strong>The traversal produces paths; the rules produce trees</strong> — a rule body with three clauses is a branching structure, not a chain — and the two are enumerated differently before being merged into a single set.</p>
+
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · two shapes, two algorithms</div><pre><span class="a">path shape</span>   <span class="k">from B2's walk</span>
+  <span class="g">MultiDijkstra</span> in Gödel
+  <span class="k">ℓ-best, O(ℓ × Dijkstra)</span>
+  <span class="r">gated on Phase 0.5 test 8;
+  Eppstein is the fallback</span>
+
+<span class="a">tree shape</span>   <span class="k">from B3's rules</span>
+  <span class="g">cycle elimination</span> <span class="k">FIRST</span>
+  <span class="g">Huang &amp; Chiang k-best</span>
+
+<span class="k">9 derivations across 7 records
+(3 near-duplicates of one another)</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · the smallest proving set</div><pre><span class="a">E1</span> sig_sentry   <span class="k">resp</span> 0.52
+   PromoValidationError,
+   first seen 09:05, v2.2.1,
+   7267 events / 150 users
+<span class="a">E2</span> sig_stripe   <span class="k">resp</span> 0.28
+   charge failed, SAVE20, v2.2.1
+<span class="a">E3</span> sig_8f2a     <span class="k">resp</span> 0.20
+   "checkout is throwing…"
+
+<span class="k">bound</span>  <span class="a">0.79</span>
+<span class="k">resp scored by</span> <span class="g">WSMS</span>
+  <span class="k">Shapley-equivalent, and
+  tractable — raw Shapley
+  is #P-hard.</span></pre></div>
+    </div>
+
+    <div class="guard"><span class="g">One set, three readings</span><span><strong>The confidence, the evidence shown, and "which record mattered most" are three readings of one selected set.</strong> An earlier draft let them come from two different runs — so a user could be shown "confidence 0.64" beside three signals, none of which produced the 0.64. Now the number displayed <em>is</em> the optimum over the set in front of you, and <strong>no number is ever formed from both algebras.</strong></span></div>
+    <div class="guard guard--warn"><span class="g">Honest limit</span><span><strong>Minimality is relative to what was explored</strong>, not absolute — the claim "minimal by construction" was withdrawn. And the evidence set is ranked by weakest link while the displayed confidence multiplies along the chain, so the two orderings genuinely disagree: three hops at 0.9 reads 0.9 one way and 0.73 the other. <strong>That has to be stated in the receipt rather than smoothed over.</strong></span></div>
+    <div class="guard"><span class="g">Load-bearing</span><span><strong>One definition, four consumers.</strong> Evidence is <em>load-bearing</em> when its WSMS responsibility clears a pinned threshold — and that single function is read by the abstention code, the action gate, the render threshold and a seed operator. The word had been used four times and defined nowhere, which is precisely how one term quietly acquires four meanings.</span></div>
+  </div>
+
+  <!-- QUALIFY -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">Q</span><b>Describe the evidence</b><span class="mdl mdl--none">no model</span><span class="tbl">→ five qualifiers · added by passes 9–10</span></div>
+    <p class="plain">The confidence says <em>how strong</em>. These say <em>what kind</em>. <strong>Both answers below could read 0.79, and one of them should worry you</strong> — which is the gap the whole stage exists to close.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · the selected set</div><pre>7 records reached
+3 in the antichain
+
+<span class="k">but the reference closure
+walks OUTSIDE that set:</span>
+  sig_8f2a has two replies
+  quoting it, and the jira
+  ticket quotes it too.
+
+<span class="k">so of six records touching
+this claim, three trace back
+to one original.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one fires</div><pre><span class="k">currency</span>        <span class="a">pass</span>
+  <span class="k">all three are CLOSED event
+  facts — an event cannot rot</span>
+<span class="k">independence</span>    <span class="r">FIRES</span>
+  <span class="r">records 6 · independent 3</span>
+  <span class="k">ratio 0.50, below floor —
+  and reported as TWO counts,
+  never collapsed into one</span>
+<span class="k">contestation</span>    <span class="a">pass</span>
+  <span class="k">in-scope contradictions only</span>
+<span class="k">extraction_mode</span> <span class="a">pass</span>
+<span class="k">origin</span>          <span class="k">not rendered</span>
+  <span class="k">tenant declared nothing,
+  so "inferred" says nothing</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Labels, never weights</span><span><strong>None of them can move the confidence.</strong> A number blending "how strong" with "how fresh" cannot be calibrated, so the type of the confidence function is built to <em>refuse</em> the qualifier record as an argument — the fence goes in before the first well-meaning "let's weight it slightly by recency."</span></div>
+    <div class="guard"><span class="g">Monotone in caution</span><span><strong>A warning may appear at any moment but can never silently vanish.</strong> The selected set grows as the search proceeds, so a fact that is the sole support at emission 2 is one of seven by emission 6 — and the naive implementation, recomputing the qualifiers from the current set each time, would let a caveat the user already read disappear while the confidence rose. If it clears, you are told why, and the note stays.</span></div>
+    <div class="guard"><span class="g">One on screen</span><span><strong>Only the qualifier attached to the most load-bearing evidence is shown</strong>, plus a count of the rest. Five caveats on every answer is wallpaper, wallpaper gets skimmed and then ignored, and an ignored disclosure is worse than an absent one because it launders the omission. <strong>The receipt carries all five regardless.</strong></span></div>
+  </div>
+
+  <!-- RECALL -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">R</span><b>Check what the search missed</b><span class="mdl mdl--algo">Chapman · saturation · leakage</span><span class="tbl">→ recall_estimate · added by passes 11–12</span></div>
+    <p class="plain">Everything so far describes evidence that was <em>found</em>. <strong>This is the only stage that asks about evidence that was never reached</strong> — the last remaining way a fully-receipted, calibrated, well-qualified answer can still be badly wrong. It runs <em>after</em> the answer, with no handle on the emitter, so it can never delay or alter a verdict.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · three ways the graph was reached</div><pre><span class="k">A*Net traversal</span>  7 nodes
+  <span class="k">degree-biased, prunes</span>
+<span class="k">rule firing</span>      9 nodes
+  <span class="k">degree-BLIND — opposite
+   bias, and the only strongly
+   independent capture</span>
+<span class="k">anchor seeding</span>   3 nodes
+  <span class="k">question-shaped</span>
+
+<span class="r">note: two of the three share
+representations, so there is
+really ONE independent capture,
+not three.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · a bound, not a reading</div><pre><span class="k">leakage</span>       2 relevant neighbours
+              never reached
+              <span class="a">← trusted most: assumes
+                nothing about retrievers</span>
+<span class="k">saturation</span>    rules still returning
+              new → <span class="r">not saturated</span>
+<span class="k">capture-recap.</span> N̂ ≈ 14, reached 9
+              <span class="r">← trusted least: assumes
+                independence we lack</span>
+
+<span class="k">verdict</span>       <span class="r">THIN</span>  <span class="k">(worst of three)</span>
+<span class="k">upper_bound</span>   <span class="r">"at most 64%"</span>
+<span class="k">independence_measured</span>  false</pre></div>
+    </div>
+    <div class="guard guard--warn"><span class="g">Upper bound</span><span><strong>An upper bound, phrased as one — never a point value.</strong> Correlated captures inflate their overlap, which deflates the population estimate, which <em>over-states</em> recall. Worse: they correlate hardest on exactly the low-degree records this check exists to find, so as originally written <strong>the mechanism would return its most reassuring number in the one case it was built for.</strong> Stated as a ceiling, if the truth is lower the warning fires more often, not less.</span></div>
+    <div class="guard guard--warn"><span class="g">A refuted design</span><span><strong>This stage was specified once over three retrievers that do not exist in this system</strong> — an embedding-ANN search, a lexical index, and a personalised-PageRank walk. A reviewer found it with one grep. It is re-derived over the three derivation sources the system actually has, which is a <em>better</em> basis, because two of them are already documented as having opposite bias. <strong>A lexical retriever is real scope, and is the declared escalation if this estimator proves too weak — not a component to be smuggled in the same way twice.</strong></span></div>
+    <div class="guard"><span class="g">Never "complete"</span><span><strong>It is an estimate and is typed distinctly from the completeness statements from the first line of code</strong>, with a lint rejecting the word in any of its fields — the two are one careless rename apart. <strong>And on a negative claim a thin estimate refuses outright:</strong> "I found nothing" from a search that reached two-thirds of the relevant evidence is not a finding. That is the one place a thin estimate stops an answer rather than annotating it.</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 4 ============ -->
+<section>
+  <div class="phase-head">
+    <div><div class="lab">Phase 4</div><h2>The product people touch</h2></div>
+    <div class="dur">—</div>
+  </div>
+  <p class="purpose">The derivation is done. What remains is ranking it, calibrating it, saying it in English, and deciding what a human is allowed to act on — <strong>which is a different and much stricter gate than what they are allowed to see.</strong></p>
+
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B7</span><b>Rank the causes</b><span class="mdl">CAUSAL · Hawkes</span><span class="tbl">→ hypotheses + discriminator</span></div>
+    <p class="plain">A point-process model over typed event streams, fitted on <strong>type names only</strong> — never instance data — and deliberately kept <strong>blind to the cause you suspect</strong>, so it cannot agree with you out of politeness. It is lag-based, so a constant clock offset between two sources cancels out.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · the evidence, and a blind model</div><pre>E1 sentry · E2 stripe · E3 slack
++ the rule grounding
++ sig_github (rescued)
+
+<span class="k">the FITTED model saw only
+type names. Attribution
+applies it to instances —
+and only the attribution
+gets a receipt. The
+type-level model is a
+MODEL, never a fact.</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · ranked, and separable</div><pre><span class="a">H1</span> v2.2.1 introduced a promo
+   validation regression   <span class="k">0.79</span>
+<span class="a">H2</span> the SAVE20 campaign config
+   changed independently   <span class="k">0.41</span>
+
+<span class="a">discriminator</span>
+  "Were there any
+   PromoValidationError events
+   on release v2.2.0 in the 24h
+   BEFORE the deploy?
+   If yes, H1 is ruled out."
+
+<span class="k">Δt vs ε checked: 14h ≫ ±90s,
+so the ordering IS identifiable.</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Causality is derived here and never stored</strong> — which is what the rejected triple back in Phase 1 bought. And the discriminator is arguably the most useful output in the system: it turns "here is my guess" into "here is the one thing you could check to prove me wrong."</span></div>
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>When the lag is inside the clock uncertainty, no ordering exists in the data</strong> and the system says so — reason code 4. That is a non-identifiability result, not a tunable safety margin, so it is not a threshold anybody gets to relax. And when the type system moves underneath the model, <strong>B7 abstains for the affected types</strong> rather than answering from triggering functions indexed by a vocabulary that no longer exists.</span></div>
+  </div>
+
+  <!-- CALIBRATION -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">A1.9</span><b>Calibrate the number</b><span class="mdl mdl--algo">split conformal</span><span class="tbl">→ bound_calibration_index</span></div>
+    <p class="plain">A confidence is only honest if it has been checked against outcomes. <strong>Calibration is fitted per emission index</strong> — because a partial answer at step 2 and a converged answer at step 9 are different distributions, and calibrating on one does not transfer to the other.</p>
+    <div class="guard guard--warn"><span class="g">Guard</span><span><strong>Fitted only on seeded cases; real postmortems are never calibrated on, only scored against.</strong> The seeding and the scoring use disjoint families of operator, which removes the circularity in advance rather than discovering it in the results. And because the seeds are deliberately harder than typical traffic, the bias runs <em>conservative</em> — bounds slightly too wide, coverage slightly above nominal. <strong>For a product whose headline metric is the rate of confident false claims, that is the safe direction to be wrong in.</strong></span></div>
+  </div>
+
+  <!-- RENDER -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§4.11</span><b>Write the sentences</b><span class="mdl mdl--none">template · no model</span><span class="tbl">→ templated prose</span></div>
+    <p class="plain">Slots in a template, with quotes inserted by ordinary code <em>after</em> the sentence is built. This was the last place a generative model survived in the pipeline, and it was removed on purpose.</p>
+    <div class="guard"><span class="g">Guard</span><span><strong>An injected instruction inside a Slack message has nothing left to steer.</strong> An output filter is not an input guarantee: a model that reads an attacker's span can still be pushed into choosing <em>which</em> true sentence to emit, how to phrase it, or what to leave out — none of which an entailment check catches. Rendering a bounded claim type from a typed subgraph is treated as a string-formatting problem, not a generation problem. <strong>The accepted cost, stated plainly: it reads stiffer than a competitor's.</strong></span></div>
+    <div class="guard"><span class="g">Not an error</span><span><strong>A finding with no matching template is emitted structurally and flagged</strong> — claim type, entities, numbers, evidence, bound, both completeness statements — and it spends no abstention code, because an unrenderable <em>finding</em> is not an ambiguous <em>question</em>. Telling the user we could not answer, when we could, would be the worse failure. The rate is tracked as a product metric: how far the template set trails the findings.</span></div>
+  </div>
+
+  <!-- REASON CODES -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">B7.4</span><b>Refuse, in one of eight named ways</b><span class="mdl mdl--none">no model</span><span class="tbl">→ abstention reason code</span></div>
+    <p class="plain">One mechanism, eight codes, scoped per customer. <strong>A refusal that names its reason is a usable answer</strong>; a generic "I don't know" is not.</p>
+    <div class="codes">
+      <div class="code"><div class="n">1</div><div class="t">The data <b>cannot order these events</b> — the interval arithmetic does not separate them</div></div>
+      <div class="code"><div class="n">2</div><div class="t">The question is <b>ambiguous</b> — did you mean…?</div></div>
+      <div class="code"><div class="n">3</div><div class="t"><b>Cannot confirm absence</b> — coverage is incomplete. <em>Three triggers:</em> a coverage gap, a load-bearing fact nobody has refreshed, or a negative claim on a thin recall estimate</div></div>
+      <div class="code"><div class="n">4</div><div class="t">This lag is <b>within clock uncertainty</b></div></div>
+      <div class="code"><div class="n">5</div><div class="t">Several structures are consistent — <b>here is what would separate them.</b> <em>The most useful of the eight</em></div></div>
+      <div class="code"><div class="n">6</div><div class="t">The model <b>ranks this above what the evidence supports</b></div></div>
+      <div class="code"><div class="n">7</div><div class="t">Evidence in scope <b>has been erased</b> — support withdrawn, or a hole in a closed region</div></div>
+      <div class="code"><div class="n">8</div><div class="t">I do not know <b>yet</b> — current bound X, residual gap Y</div></div>
+    </div>
+    <div class="guard"><span class="g">Guard</span><span><strong>Code 3 is where three separate mechanisms converge</strong> — the completeness statement, the freshness qualifier and the recall estimate all route into the same refusal. That is deliberate: they are three ways of saying the same thing, which is <em>we cannot see enough of the picture to tell you nothing is there.</em></span></div>
+  </div>
+
+  <!-- EMIT -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§4.9</span><b>Emit</b><span class="mdl mdl--none">no model</span><span class="tbl">→ the answer object</span></div>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · everything above</div><pre>bound · receipt · qualifiers
+recall · completeness ×2
+hypotheses · discriminator</pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · one emission</div><pre><span class="k">bound</span>                 <span class="a">0.79</span>
+<span class="k">bound_calibration_index</span> 6
+<span class="k">receipt</span>               polynomial + 3 spans
+<span class="k">provisional_score</span>     0.83 <span class="k">(labelled
+                        provisional, not monotone)</span>
+<span class="k">explored_completeness</span> over visited frontier
+<span class="k">pruning_budget</span>        saturated at 0.91
+<span class="k">traversal_params</span>      θ, b, k, ℓ, ρ, d
+<span class="k">data_completeness</span>     enumerated + scope
+<span class="k">recall_estimate</span>       <span class="r">at most 64% · THIN</span>
+<span class="k">evidence_qualifiers</span>   <span class="r">independence fires</span>
+<span class="k">qualifier_history</span>     append-only
+<span class="k">abstention</span>            <span class="k">none — the derivation
+                        succeeded</span></pre></div>
+    </div>
+    <div class="guard"><span class="g">Three levels</span><span><strong>Authenticity and integrity are ordinary signing — anyone who signs anything can offer those.</strong> The third level is the one nobody else offers: <strong>soundness</strong>, meaning the claim is actually true, which requires source access and re-execution. The customer holds the sources, so they can verify it <em>without trusting us</em>. Scoped honestly: the receipt certifies the reasoning, not the world.</span></div>
+    <div class="guard"><span class="g">Three-way</span><span><strong>A re-run reproduces, or differs with versions matched — a real defect — or differs with versions moved, which is expected.</strong> That third bucket is what makes every model slot replaceable: a swap lands there by construction, and the verifier already knows how to read it. This is the artifact being open-sourced, because a proof format nobody else can read is not a proof.</span></div>
+  </div>
+
+  <!-- ACTION -->
+  <div class="stage">
+    <div class="stage-h"><span class="stage-code">§4.10</span><b>Decide what may be acted on</b><span class="mdl mdl--none">no model</span><span class="tbl">→ escalation, not action</span></div>
+    <p class="plain"><strong>Irreversible external actions are never automated at all.</strong> Everything else has to pass a gate that is strictly stronger than the one for showing the answer.</p>
+    <div class="xform">
+      <div class="pane"><div class="pane-t">In · the gate, all of it required</div><pre>data-complete           <span class="a">✓</span>
+search-complete         <span class="a">✓</span>
+versions current        <span class="a">✓</span>
+claim not stale         <span class="a">✓</span>
+no load-bearing evidence
+  unrefreshed or contested <span class="a">✓</span>
+recall not thin         <span class="r">✗</span></pre></div>
+      <div class="arrow"><span></span></div>
+      <div class="pane pane--out"><div class="pane-t">Out · what actually ships to a human</div><pre><span class="a">display</span>  <span class="a">yes</span>
+<span class="r">auto-act</span> <span class="r">NO</span>
+
+<span class="k">the escalation carries:</span>
+  the derivation
+  the confidence
+  the <span class="a">residual gap</span>
+  <span class="a">both</span> completeness statements
+  <span class="a">"what would have to change
+   for this to be wrong"</span>
+   <span class="k">— computed from the antichain</span></pre></div>
+    </div>
+    <div class="guard guard--warn"><span class="g">Gate</span><span><strong>Showing and acting need different gates.</strong> This answer displays freely. It may <em>not</em> be acted on automatically, because the recall estimate is thin and a qualifier fired. <strong>Acting on an answer whose search reached two-thirds of the evidence is the highest-cost version of being wrong</strong> — the receipt is valid, the confidence is calibrated, and the action is still a mistake.</span></div>
+    <div class="guard guard--warn"><span class="g">Contamination</span><span><strong>Recommending an action changes the world you are measuring.</strong> The flag recording "the system suggested this" only covers actions taken through our own flow — but the product's value is that a PM reads the derivation and then acts in Jira, in a deploy, in a roadmap call, all invisible to it. So the flag is documented as a <em>lower bound on contamination, never a partition</em>, and anything touched inside a delivery window is treated as contaminated too. <strong>Conditioning on the flagged subset while the rest stays contaminated is worse than not conditioning at all</strong> — it produces a model believed corrected.</span></div>
+  </div>
+</section>
+
+<!-- ============ PHASE 5 ============ -->
+<section>
+  <div class="phase-head">
+    <div><div class="lab">Phase 5</div><h2>Proving it works</h2></div>
+    <div class="dur">continuous</div>
+  </div>
+  <p class="purpose">Everything above is a claim about the system. This phase is the measurement — <strong>and the corpus it measures against was built back in Phase 1</strong>, because calibration cannot ship before the thing it is calibrated on.</p>
+  <div class="col">
+    <div class="guard"><span class="g">Replay</span><span>Real past incidents, rewound to what was known at detection time, and scored on whether the true cause is ranked highly. Designed for a corpus of roughly 30 to 70 — which is small, is stated as small, and is why the statistical design has to be chosen for that size rather than assumed away.</span></div>
+    <div class="guard"><span class="g">Seed</span><span><strong>Eighteen operators in two disjoint families plant specific failures</strong> — an unreadable scope, a backfilled reversal, a deleted counterexample, a record positioned so the traversal prunes it. Two of them grade the <em>warning system</em> rather than the answer: <strong>the system is allowed to miss the planted record; it is not allowed to report healthy recall while missing it.</strong> Scoring happens here; the corpus stood up in Phase 1.</span></div>
+    <div class="guard"><span class="g">A/B</span><span>The same incidents given to this system, to a strong grounded LLM, and to an analyst with the warehouse. <strong>The metric is how often each states something false with confidence.</strong></span></div>
+    <div class="guard"><span class="g">Receipts</span><span><strong>Receipts are verified, not scored.</strong> A receipt either re-executes or it does not; there is no partial credit and no rubric, which is the point of having built one.</span></div>
+  </div>
+</section>
+
+<!-- ============ CLOSE ============ -->
+<div class="close">
+  <div class="col">
+    <span class="sec-n">In closing</span>
+    <h2>Two axes, and only one of them is forgiving</h2>
+  </div>
+  <div class="axes">
+    <div class="axis">
+      <div class="t">Act I · build once, build right</div>
+      <p><strong>Receipts, the two clocks, per-subject encryption, identity decisions, the citation relation.</strong> If a stage here fails to record something, that information is gone permanently — you cannot attach a source span to a fact that never kept one, you cannot reconstruct when you learned something after the fact, and you cannot recover a quotation edge from text that no longer resolves.</p>
+    </div>
+    <div class="axis">
+      <div class="t">Act II · rewrite it forever</div>
+      <p><strong>Traversal, ranking, evidence selection, the qualifiers, the recall check, the renderer.</strong> These only decide what to <em>do</em> with what Act I recorded, so every one of them is tunable, replaceable, and safe to get wrong the first time. Eight of the nine model slots live here or are swappable within it.</p>
+    </div>
+  </div>
+  <div class="col">
+    <p style="margin-top:var(--s3);color:var(--ink-2)">Every guard in Act II closes one specific way of being confidently wrong: fabrication, unsupported claims, stale facts, disappearing warnings, false negatives over deleted data, leaks across customers, five sources that are really one — and, last, <strong>a search that quietly never reached the evidence at all.</strong></p>
+    <div class="guard" style="margin-top:var(--s3)"><span class="g">The shape</span><span><strong>126 of 151 stages run no model.</strong> That is not an accident of accounting — it is the argument. A system whose guarantees rest on deterministic code, published algorithms and nine contract-bounded encoders is one you can verify; a system whose guarantees rest on a model's good behaviour is one you can only trust. <strong>The single generative model in the inventory runs offline, alone, reads vendor documentation and type names, and never touches a customer byte.</strong></span></div>
+    <div class="guard guard--warn" style="margin-top:var(--s2)"><span class="g">Honest</span><span><strong>Twelve review passes have produced a consistent specification and zero measured numbers.</strong> The stage descriptions above are what the system is designed to do, not what it has been observed doing — and every figure in the model tables is a vendor's or a paper's benchmark, not ours. <strong>The next unit of work is Phase 0.5</strong> — two weeks, existing data, no engineering — and two of its eleven tests can end the programme, which is exactly why they come first. <strong>v5 has also still never been read by an independent human.</strong></span></div>
+  </div>
+</div>
+
+<footer>
+  Architecture reference derived from <span style="font-family:var(--mono);font-size:11.5px">MASTER-PLAN-v5.md</span> — 2,724 lines, twelve review passes, 151 specified stages, of which thirty are documented in full here and eleven more appear in the mechanism strips.
+  Stage codes A1–A9, B1–B8, 2.T, 2.V and the table, column, entity-type and predicate names are the plan's own; <span style="font-family:var(--mono);font-size:11.5px">2.ER</span>, <span style="font-family:var(--mono);font-size:11.5px">DEL</span>, <span style="font-family:var(--mono);font-size:11.5px">Q</span> and <span style="font-family:var(--mono);font-size:11.5px">R</span> are this page's shorthand for stages the plan describes without naming.
+  The five records are illustrative and internally consistent; every value shown is what the specified stage would produce, not a measurement.
+  The <em>qualify</em> and <em>recall</em> stages were added by passes 9–12 and are the least settled part of the design — the recall estimator has already been specified once over components that did not exist.
+</footer>
+
+</div>

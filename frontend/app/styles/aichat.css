@@ -406,10 +406,42 @@
 .auic .aui-cot-web { display: flex; flex-direction: column; row-gap: 2px; }
 .auic .aui-cot .aui-ws { margin: 0; }
 
-/* CURSOR: every collapsible step header + the timing badge is clickable — the
-   web-search/read triggers already carry cursor:pointer, but the reasoning trigger,
-   the "N tool calls" trigger, and the message-timing ("Thought for Xs") badge were
-   missing it (they render default arrows). Scoped .auic rules, co-located here. */
+/* ── CURSOR ──────────────────────────────────────────────────────────────────
+   ROOT CAUSE (why every button in this subtree drew an arrow): the app-wide reset
+   `button{…cursor:pointer…}` in atmosphor.css is written
+   `button:where(:not(.auic, .auic *))` — the whole declaration block is excluded
+   from the chat because its OTHER declarations (background:none, border:0,
+   text-align:left, appearance:none) would beat the port's layered Tailwind
+   utilities and strip shadcn's button styling. `cursor` was collateral in that
+   exclusion, not its purpose. Tailwind's preflight (which would otherwise set it)
+   is deliberately not imported either (see globals.css), and `buttonVariants` in
+   components/ui/button.tsx carries no `cursor-pointer` — so NOTHING set it, and
+   the thread list, its New Thread / ⋯ buttons, the composer controls and every
+   other chat button rendered a default arrow.
+
+   Restore just the cursor half for `.auic`, matching the rest of the app.
+
+   `@layer base` IS LOAD-BEARING — do not unwrap it. All app CSS here is unlayered
+   and unlayered always wins over every layer, so an unlayered rule would override
+   Tailwind's own `cursor-*` utilities (utilities layer) inside the chat — exactly
+   the failure mode the `.auic` exclusion was written to avoid. Sitting in `base`
+   (declared before `utilities` in globals.css) makes this a DEFAULT: any explicit
+   `cursor-…` utility, and every unlayered `:disabled { cursor: default }` rule in
+   this file, still wins.
+
+   Scope note: `[role="button"]` covers the two non-<button> affordances in the port
+   (markdown-text citation chip, attachment chip). `summary` is deliberately absent —
+   the only one in the chat is `.pgp-toggle > summary`, which asks for `default`. */
+@layer base {
+  .auic button,
+  .auic [role="button"] { cursor: pointer; }
+  .auic button:disabled,
+  .auic [aria-disabled="true"],
+  .auic [data-disabled] { cursor: default; }
+}
+
+/* Collapsible step headers + the timing badge that are NOT <button> elements, so the
+   rule above cannot reach them. Unlayered on purpose (pre-existing). */
 .auic .aui-reasoning-trigger { cursor: pointer; }
 .auic .aui-tool-group-trigger { cursor: pointer; }
 .auic [data-slot="message-timing-trigger"] { cursor: pointer; }

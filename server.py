@@ -1114,7 +1114,13 @@ try:
             # so it 404'd expensively and always showed a type glyph. Its content DOES exist: the
             # extracted text on the row itself. Hand that back so the raster path typesets the file's
             # real first lines instead.
-            if ref.split(":", 1)[0] in ("chat_thread", "scrape", "page"):
+            _pfx = ref.split(":", 1)[0]
+            # A `scrape:<id>` row is a real .json dataset, not a text snippet. Rebuild it (run file,
+            # else the workspace KG) so Storage shows the scraped data instead of the one-line
+            # preview; the preview stays as the last resort when neither source survives.
+            if _pfx == "scrape":
+                return _scrape_storage_dataset(ref) or _text_content(_row_preview(item))
+            if _pfx in ("chat_thread", "page"):
                 return _text_content(_row_preview(item))
             return None
         try:
@@ -23137,8 +23143,16 @@ async def _webscrape_kg_watch(scrape_id):
 
 
 def _webscrape_register_storage(job=None):
-    """Index a COMPLETED scrape as ONE Storage item (Web scrapes folder). Idempotent per scrape id (the
-    register() dedup by (source, source_id) + a guard flag). Metadata only; best-effort.
+    """Index a COMPLETED scrape as ONE Storage item (Web scrapes folder) — WITH ITS BYTES.
+
+    Idempotent per scrape id (the register() dedup by (source, source_id) + a guard flag).
+
+    It used to register METADATA ONLY: `mime="application/json"` and a `content_ref`, but no
+    `content_b64`. So `has_content` was False and `/storage/item/{id}/download` fell all the way
+    through to its "serve the available text preview" branch — which returned the one-line
+    `preview` string as text/plain. Opening the scrape in Storage therefore showed a SINGLE LINE
+    ("N sources scraped for …") and never the data, even though the whole dataset was sitting in
+    the run file. Store the real JSON, so the row is an actual `.json` file like any upload.
 
     `job` addresses ONE run; omitted it means the newest, which is what every existing caller meant."""
     job = job if isinstance(job, dict) else _WEBSCRAPE
@@ -23148,17 +23162,45 @@ def _webscrape_register_storage(job=None):
         sid = job.get("id") or ""
         if not sid or job.get("storage_done_id") == sid:
             return
-        items = _webscrape_items()
-        if not items:
+        # `job`, NOT the global. With several runs registered, `_webscrape_items()` reads whatever
+        # _WEBSCRAPE currently points at (the NEWEST run) — so reconciling an older job filed
+        # another run's data under this scrape id.
+        built = _webscrape_dataset(job)
+        if not built:
             return
-        sz = sum(len((it.get("text") or "").encode("utf-8")) + len((it.get("title") or "").encode("utf-8")) for it in items)
+        raw, doc = built
+        items = doc.get("items") or []
         qy = (job.get("query") or "scrape").strip()
+        import base64                # server.py imports base64 per-function, never at module scope
         import storage as _storage
+        _b64 = ""
+        try:
+            # the store applies the same ceiling to the ENCODED string (_BLOB_CAP * 1.4); check the
+            # RAW length here so an over-cap dataset is skipped before we pay to base64 it. A skip
+            # is not a loss: the `scrape` content resolver re-reads the run file on demand.
+            if len(raw) <= _storage.store._BLOB_CAP:
+                _b64 = base64.b64encode(raw).decode("ascii")
+        except Exception:
+            _b64 = ""
+        # `.json`, not `.dataset` — the file IS JSON, and both the viewer's extension routing and
+        # the server's inline-as-text allowlist key off a real extension.
         _storage.register(
-            f"Web scrape · {qy}.dataset", source="scrape", source_id=sid,
-            size_bytes=sz, mime="application/json", content_ref=f"scrape:{sid}",
-            preview=(f"{len(items)} sources scraped for “{qy}”. " + (items[0].get("title") or ""))[:600],
-            meta={"scrape_id": sid, "query": qy, "item_count": len(items)})
+            f"Web scrape · {qy}.json", source="scrape", source_id=sid,
+            size_bytes=len(raw), mime="application/json", content_ref=f"scrape:{sid}",
+            content_b64=(_b64 or None),
+            preview=(f"{len(items)} items from {doc.get('page_count') or 0} sources scraped for “{qy}”. "
+                     + (items[0].get("title") or "" if items else ""))[:600],
+            # full item text → this is what makes Storage search find words INSIDE the scrape.
+            search_text="\n".join(
+                f"{(it.get('title') or '').strip()} {(it.get('text') or '').strip()}".strip()
+                for it in items)[:60000],
+            # `output` lets the content resolver re-read the run file for a row whose bytes were
+            # over the cap (or that predates this change).
+            meta={"scrape_id": sid, "query": qy, "item_count": len(items),
+                  "page_count": doc.get("page_count") or 0,
+                  "sources": (doc.get("sources") or [])[:200],
+                  "output": job.get("output") or "",
+                  "truncated": doc.get("truncated") or None})
         job["storage_done_id"] = sid
         # The live coordinator may already have mapped early pages.  Its idempotent final tick
         # only queues work that arrived after the most recent worker started.
@@ -24233,10 +24275,26 @@ def webscrape_trace(request: Request, scrape_id: str | None = None, thread_id: s
 def _webscrape_items(job=None) -> list:
     """Flat list of every scraped item (the external_scrape_sources corpus) from the latest scrape file,
     each tagged with its source _url. This is what the chat agent searches for external (web-scraped) data."""
-    # PER-WORKSPACE ISOLATION: the process-global _WEBSCRAPE points at the LATEST scrape regardless of
-    # tenant, so gate it to the OWNING workspace — else an investigation/agent in workspace A could read
-    # workspace B's live scrape corpus (the previously-ungated _external_mention_count read hole).
+    # PER-WORKSPACE ISOLATION lives in `_webscrape_pages` (the single reader of the run file) — it
+    # gates on the OWNING workspace, else an investigation/agent in workspace A could read workspace
+    # B's live scrape corpus (the previously-ungated _external_mention_count read hole).
+    items = []
+    for pg in _webscrape_pages(job):
+        url = pg.get("url", "")
+        for it in ((pg.get("data") or {}).get("items") or []):
+            if isinstance(it, dict):
+                items.append({**it, "_url": url})
+    return items
+
+
+def _webscrape_pages(job=None) -> list:
+    """The scrape run file's PAGE records (one per scraped URL, each holding its extracted
+    `data.items`). Split out of `_webscrape_items` so the page level — which is what the raw
+    dataset actually is — has exactly ONE reader, and the per-workspace gate below is enforced
+    in exactly one place for every consumer of this file."""
     job = job if isinstance(job, dict) else _WEBSCRAPE
+    # PER-WORKSPACE ISOLATION (see _webscrape_items): the process-global _WEBSCRAPE points at the
+    # LATEST scrape regardless of tenant, so refuse to read another workspace's run file.
     _sw = job.get("workspace")
     if _sw and _sw != _auth_ctx.active_workspace_id():
         return []
@@ -24248,13 +24306,152 @@ def _webscrape_items(job=None) -> list:
         pages = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return []
+    return [p for p in (pages if isinstance(pages, list) else []) if isinstance(p, dict)]
+
+
+# The Storage row for a finished scrape is a REAL `.json` file, so its bytes must not be able to
+# exceed what store.register() will keep (it silently drops an over-cap blob — see the has_content
+# note there). Encoded size is bounded HERE instead, and every reduction is DECLARED inside the
+# document rather than applied silently (§0h: a bounded read must never report its cap as a total).
+_SCRAPE_JSON_MAX_BYTES = int(os.environ.get("SCRAPE_STORAGE_JSON_MAX_BYTES", str(20 * 1024 * 1024)))
+
+
+def _webscrape_dataset(job=None):
+    """The scrape's FULL result as ONE self-describing JSON document → (raw_bytes, doc).
+
+    This is what a user opening “Web scrape · <query>.json” in Storage sees. It mirrors the shape
+    `GET /api/webscrape/result` already returns (pages + the flattened items), so the file on disk,
+    the API and the Storage copy all describe the run the same way.
+
+    Returns None when the run has no data to describe (nothing to register / nothing to serve).
+    """
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    pages = _webscrape_pages(job)
     items = []
-    for pg in (pages if isinstance(pages, list) else []):
+    for pg in pages:
         url = pg.get("url", "")
         for it in ((pg.get("data") or {}).get("items") or []):
             if isinstance(it, dict):
                 items.append({**it, "_url": url})
-    return items
+    if not pages and not items:
+        return None
+    doc = {
+        "scrape_id": job.get("id") or "",
+        "query": (job.get("query") or "").strip(),
+        "status": job.get("status") or "",
+        "generated_at": now_iso(),
+        "page_count": len(pages),
+        "item_count": len(items),
+        "sources": sorted({str(p.get("url") or "") for p in pages if p.get("url")}),
+        "items": items,
+        "pages": pages,
+    }
+
+    def _encode(d):
+        return json.dumps(d, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+
+    raw = _encode(doc)
+    if len(raw) <= _SCRAPE_JSON_MAX_BYTES:
+        return raw, doc
+    # Over budget. `pages` is the per-source RAW structure and every one of its items is already
+    # present in the flat `items` list, so it is the redundant half — drop it first.
+    doc["pages"] = []
+    doc["truncated"] = {"pages_omitted": len(pages),
+                        "reason": f"the full document exceeded {_SCRAPE_JSON_MAX_BYTES} bytes; "
+                                  "per-page records were dropped (every extracted item is still "
+                                  "listed under \"items\"). The complete run file remains on the server."}
+    raw = _encode(doc)
+    if len(raw) <= _SCRAPE_JSON_MAX_BYTES or not items:
+        return raw, doc
+    # Still over: drop items from the END, keeping the document valid and SAYING how many are gone.
+    keep = len(items)
+    while keep > 1 and len(raw) > _SCRAPE_JSON_MAX_BYTES:
+        keep = max(1, int(keep * 0.7))
+        doc["items"] = items[:keep]
+        doc["truncated"] = {"pages_omitted": len(pages), "items_kept": keep,
+                            "items_omitted": len(items) - keep,
+                            "reason": f"the full document exceeded {_SCRAPE_JSON_MAX_BYTES} bytes. "
+                                      "The complete run file remains on the server."}
+        raw = _encode(doc)
+    return raw, doc
+
+
+# NEGATIVE cache for the resolver below. `/storage/item/{id}/thumbnail` calls it on every miss and
+# caches only SUCCESSES, so a scrape row with nothing left to rebuild would re-run the KG scan on
+# every request (a grid re-render = one scan per visible tile). Remembering "nothing for this id"
+# for a short while makes that miss cheap. Only the ABSENCE is cached — never the data, so a scrape
+# that lands in the KG a moment later still appears — and the TTL matches _thumb_404's 5 minutes.
+_SCRAPE_DATASET_MISS = {}                     # (kg_db, scrape_id) -> monotonic deadline
+_SCRAPE_DATASET_MISS_TTL = 300.0
+_SCRAPE_DATASET_MISS_MAX = 256
+
+
+def _scrape_storage_dataset(content_ref):
+    """Storage content resolver for a `scrape:<id>` row → (json_bytes, mime) or None.
+
+    Only reached when the row carries NO stored bytes: either it predates the change that started
+    storing them, or the dataset was over the blob cap. Without this the download route degrades to
+    the row's one-line `preview`, which is what made a finished scrape look empty in Storage.
+
+    Two sources, most faithful first:
+      1. the scrape RUN FILE — the complete pages+items document, but TRANSIENT: a later scrape
+         sweeps `scrape_*` files older than 6h out of the run dir.
+      2. the workspace KG — every scraped item is durably a `signal_clean` row (integration
+         'web_scrape'), so an old scrape still resolves to its real data. Read through
+         `_persisted_workspace_scrapes`, which is already scoped to the ACTIVE workspace.
+    """
+    sid = str(content_ref or "").split(":", 1)[1] if ":" in str(content_ref or "") else ""
+    if not sid:
+        return None
+    try:
+        # 1 — the run file. MATCH THE ID EXPLICITLY: `_scrape_job` returns None once a run falls out
+        # of the bounded in-memory registry, and every `job=`-taking helper here treats None as
+        # "the newest run" (`job if isinstance(job, dict) else _WEBSCRAPE`). Passing it straight
+        # through would serve the LATEST scrape's data under an older scrape's id — the same
+        # wrong-run mix-up this change fixes in _webscrape_register_storage.
+        # `_webscrape_dataset` also applies the per-workspace gate via the job's own `workspace`
+        # field, so another tenant's run resolves to nothing and falls through.
+        _job = _scrape_job(sid)
+        if isinstance(_job, dict) and str(_job.get("id") or "") == sid:
+            built = _webscrape_dataset(_job)
+            if built and built[0]:
+                return built[0], "application/json"
+    except Exception:                                                 # never break a download
+        pass
+    # keyed per workspace KG: the same scrape id must not inherit another tenant's verdict
+    _miss_key = (_active_kg_db_name(), sid)
+    _deadline = _SCRAPE_DATASET_MISS.get(_miss_key)
+    if _deadline and time.monotonic() < _deadline:
+        return None
+    try:
+        # 2 — the durable KG corpus, narrowed to THIS run.
+        persisted = _persisted_workspace_scrapes() or {}
+        items = [it for it in (persisted.get("items") or []) if str(it.get("_scrape_id") or "") == sid]
+        if not items:
+            if len(_SCRAPE_DATASET_MISS) >= _SCRAPE_DATASET_MISS_MAX:
+                _SCRAPE_DATASET_MISS.clear()          # bounded; a rebuild costs one scan
+            _SCRAPE_DATASET_MISS[_miss_key] = time.monotonic() + _SCRAPE_DATASET_MISS_TTL
+            return None
+        run = next((r for r in (persisted.get("runs") or []) if str(r.get("id") or "") == sid), {})
+        doc = {
+            "scrape_id": sid,
+            "query": (run.get("query") or persisted.get("query") or "").strip(),
+            "status": "persisted",
+            "source": "knowledge_graph",
+            "generated_at": now_iso(),
+            "page_count": len({str(it.get("_url") or "") for it in items if it.get("_url")}),
+            "item_count": len(items),
+            "sources": sorted({str(it.get("_url") or "") for it in items if it.get("_url")}),
+            "items": items,
+            "pages": [],
+            "note": "Rebuilt from this workspace's knowledge graph — the scrape's transient run "
+                    "file is no longer on disk, so per-page records are unavailable. Every "
+                    "extracted item is listed under \"items\".",
+        }
+        return json.dumps(doc, ensure_ascii=False, indent=2, default=str).encode("utf-8"), "application/json"
+    except Exception as e:                                            # noqa: BLE001
+        print("scrape storage resolver failed:", e)
+        return None
 
 
 @app.get("/api/webscrape/lookup")
