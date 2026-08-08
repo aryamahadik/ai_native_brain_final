@@ -1,0 +1,542 @@
+"""P10 — the scraper's CONTENT CACHE and its NEAR-DUPLICATE detector.
+
+Two independent mechanisms, one module, because they answer the same question one step apart:
+*have we already paid for this text?*
+
+  (a) CONTENT CACHE — the same cleaned page text, extracted under the same prompt, costs once.
+      Keyed on the NORMALIZED CLEANED TEXT (never the URL: the same content is served at many
+      URLs — a canonical, an AMP copy, a `?ref=` variant, a re-scrape) combined with a VARIANT
+      key covering everything else that changes the model's answer.
+
+  (b) NEAR-DUPLICATE DEDUP — one crawl of one site returns many pages that are 95% boilerplate.
+      64-bit simhash over token shingles, banded so lookup does not degrade into all-pairs.
+
+──────────────────────────────────────────────────────────────────────────────────────────────
+THE VARIANT KEY IS THE WHOLE CORRECTNESS ARGUMENT
+──────────────────────────────────────────────────────────────────────────────────────────────
+A cache that returns a result produced under a DIFFERENT schema, a different model or a different
+prompt is a silent-wrong-answer bug — the run reports success, the file is well-formed, and the
+fields are answers to a question nobody asked. That is the exact defect class this codebase keeps
+paying for (§0ca C10/C19: a missing measurement and a measured zero must not render alike), so the
+key is built to make it unreachable rather than unlikely.
+
+The caller does not hand us a hand-maintained `PROMPT_VERSION = 7` that someone will forget to
+bump. It hands us `variant_key(model=…, prompt_shell=<the entire model input with the page body
+elided>, …)`. A hit therefore means: **the model would have received a byte-identical prompt**,
+modulo the whitespace normalisation of the body. Edit one word of the extraction prompt, add a
+field to the schema, change the model, change the scope keywords, and every entry misses on its
+own — no constant, nothing to remember. `CACHE_FORMAT` below exists only for the OTHER direction:
+deliberately invalidating everything at once.
+
+WHAT IS STORED IS THE MODEL'S RAW RESPONSE, not the post-processed result. Same doctrine as
+`brain/embed_cache` ("we store exactly the bytes the model emitted and return them unchanged, so a
+hit is byte-identical to a recompute — not an approximation"), and it buys one more thing here:
+the enveloping / reassembly / sanitisation that runs AFTER the call runs fresh on a hit too, so a
+change to `envelope_item` needs no cache invalidation and can never be served stale.
+
+──────────────────────────────────────────────────────────────────────────────────────────────
+THE DEDUP INDEX IS BANDED, AND AT THE SHIPPED DISTANCE IT IS EXACT — NOT APPROXIMATE
+──────────────────────────────────────────────────────────────────────────────────────────────
+Naive all-pairs comparison is O(n²) and this codebase has removed several of those (§0az). The
+64-bit fingerprint is split into B bands; two fingerprints are only compared if they agree
+EXACTLY on at least one band. By the pigeonhole principle, two fingerprints at Hamming distance
+d ≤ B-1 must share at least one band, so with B > MAX_DIST the banded index CANNOT miss a real
+duplicate — the speedup is free of recall loss. `_bands_for()` therefore derives B from the
+configured distance rather than hardcoding 4, because a distance raised past B-1 would silently
+turn the guarantee into a false-negative generator.
+
+SCOPE IS THE RUN, DELIBERATELY. A `SimhashIndex` is an ordinary object with no persistence: the
+scraper builds one per run. Cross-run dedup would silently drop a legitimately re-scraped page
+that has been UPDATED since — the crawl would report "duplicate" for the one page whose change is
+the reason to crawl at all. The API takes an index, so a global scope is a caller's decision and
+one line away; nothing here enables it.
+
+Knobs: SCRAPER_CONTENT_CACHE (0 disables) · SCRAPER_CACHE_PATH · SCRAPER_CACHE_MAX_MB ·
+       SCRAPER_CACHE_TTL_DAYS · SCRAPER_SIMHASH_DIST · SCRAPER_SIMHASH_SHINGLE ·
+       SCRAPER_SIMHASH_MIN_TOKENS
+CLI:   python3 -m scraper_cache [--clear]
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+import unicodedata
+
+# ── Knobs ─────────────────────────────────────────────────────────────────────────────────────
+_ENABLED = os.environ.get("SCRAPER_CONTENT_CACHE", "1") not in ("0", "false", "False", "")
+_PATH = os.environ.get(
+    "SCRAPER_CACHE_PATH",
+    os.path.expanduser("~/.cache/atmos_kg/scrape_cache/extract.sqlite3"))
+_MAX_MB = int(os.environ.get("SCRAPER_CACHE_MAX_MB", "512"))
+# A scraped page is not immutable the way `integration_raw` is — a review list gains reviews, a
+# price changes. So unlike embed_cache (a pure function of immutable input, no TTL at all) this
+# cache EXPIRES. 7 days is short enough that a re-crawl of a living page re-reads it and long
+# enough that the repeat-run case — the one this exists for — hits.
+_TTL_DAYS = float(os.environ.get("SCRAPER_CACHE_TTL_DAYS", "7"))
+
+# Bumping this invalidates every entry at once. It covers changes OUTSIDE the prompt (a different
+# response-parsing contract, a different stored value shape) — changes INSIDE the prompt are
+# already self-invalidating via the prompt-shell digest, which is the point.
+CACHE_FORMAT = "1"
+
+# Near-duplicate threshold in bits of a 64-bit fingerprint. 3 is the long-standing published
+# default for near-duplicate web pages (Manku et al., 64-bit simhash, k=3) and is what the band
+# count below is sized against.
+SIMHASH_DIST = int(os.environ.get("SCRAPER_SIMHASH_DIST", "3"))
+# Token shingle width. 1 = bag of words (word ORDER stops mattering — two pages with the same
+# vocabulary collide); 3 keeps local ordering, which is what separates "same boilerplate, one new
+# paragraph" from "different page, same site vocabulary".
+SIMHASH_SHINGLE = int(os.environ.get("SCRAPER_SIMHASH_SHINGLE", "3"))
+# Below this many tokens a simhash is dominated by a handful of shingles and near-collisions are
+# meaningless. Short items fall back to EXACT normalised equality, which is the honest test for
+# them — see SimhashIndex.add_if_new.
+SIMHASH_MIN_TOKENS = int(os.environ.get("SCRAPER_SIMHASH_MIN_TOKENS", "12"))
+
+_conn = None
+_lock = threading.Lock()
+_stats = {"hits": 0, "misses": 0, "writes": 0, "expired": 0, "errors": 0,
+          "tokens_saved_in": 0, "tokens_saved_out": 0, "usd_saved": 0.0}
+
+_MASK64 = (1 << 64) - 1
+
+
+# ── Normalisation ─────────────────────────────────────────────────────────────────────────────
+def normalize_text(text: str) -> str:
+    """The canonical form a content hash is taken over.
+
+    DELIBERATELY CONSERVATIVE. Case, punctuation and word order are all preserved, because the
+    extractor's output quotes the body verbatim — folding case here would let two genuinely
+    different pages share one cached extraction whose text is wrong for one of them. Only
+    presentation whitespace and unicode composition are normalised, i.e. exactly the differences
+    that cannot change what the model reads.
+
+    Idempotent, and a near no-op on `informative_page_text` output (which already collapses
+    intra-line whitespace and blank runs) — verified in tools/verify_scraper_cache.py G1.
+    """
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFC", str(text))
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    out, blank = [], False
+    for line in s.split("\n"):
+        line = re.sub(r"[^\S\n]+", " ", line).strip()
+        if not line:
+            blank = True
+            continue
+        if blank and out:
+            out.append("")
+        blank = False
+        out.append(line)
+    return "\n".join(out).strip()
+
+
+def content_hash(text: str) -> str:
+    """Hash of the NORMALIZED cleaned text. The same content at N URLs hashes once."""
+    return hashlib.sha256(normalize_text(text).encode("utf-8")).hexdigest()
+
+
+def variant_key(**parts) -> str:
+    """Digest of everything OTHER than the page text that can change the model's answer.
+
+    Every value is canonicalised through `json.dumps(sort_keys=True)`, so a schema whose field
+    dict is built in a different order still produces the same key — a key that changed with dict
+    ordering would be a cache that never hit and never said why.
+    """
+    payload = {str(k): parts[k] for k in sorted(parts)}
+    payload["_fmt"] = CACHE_FORMAT
+    blob = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def key(text: str, variant: str) -> str:
+    """The full cache key: normalized-content hash ⊕ variant."""
+    return hashlib.sha256(f"{content_hash(text)}:{variant}".encode("utf-8")).hexdigest()
+
+
+# ── Store ─────────────────────────────────────────────────────────────────────────────────────
+def enabled() -> bool:
+    return _ENABLED
+
+
+def stats() -> dict:
+    with _lock:
+        return dict(_stats)
+
+
+def _db():
+    global _conn
+    if _conn is not None:
+        return _conn
+    with _lock:
+        if _conn is None:
+            d = os.path.dirname(_PATH)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            # check_same_thread=False + our own lock: process_html runs in a threadpool worker
+            # (`_to_thread`), so the connection is reached from a thread other than the creator's.
+            c = sqlite3.connect(_PATH, check_same_thread=False, timeout=30)
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA synchronous=NORMAL")       # durability of a CACHE is not critical
+            c.execute("CREATE TABLE IF NOT EXISTS extract ("
+                      "k TEXT PRIMARY KEY, v TEXT NOT NULL, ts REAL NOT NULL, "
+                      "in_tok INTEGER NOT NULL DEFAULT 0, out_tok INTEGER NOT NULL DEFAULT 0, "
+                      "usd REAL NOT NULL DEFAULT 0.0)")
+            c.commit()
+            _conn = c
+    return _conn
+
+
+def get(text: str, variant: str):
+    """The cached RAW model response for this (normalized text, variant), or None.
+
+    Returns a dict — `{"value", "in_tok", "out_tok", "usd", "age_sec"}` — never a bare string, so
+    a caller can put a REAL number on what the hit saved instead of reporting a hit as $0.00 of
+    unknown value. Never raises: a cache fault must degrade to a live call, never to a failed run.
+    """
+    if not _ENABLED or not text:
+        return None
+    try:
+        k = key(text, variant)
+        db = _db()
+        with _lock:
+            row = db.execute("SELECT v, ts, in_tok, out_tok, usd FROM extract WHERE k = ?",
+                             (k,)).fetchone()
+        if row is None:
+            with _lock:
+                _stats["misses"] += 1
+            return None
+        v, ts, in_tok, out_tok, usd = row
+        age = time.time() - float(ts or 0.0)
+        if _TTL_DAYS > 0 and age > _TTL_DAYS * 86400.0:
+            # EXPIRY IS A MISS, AND IT IS COUNTED SEPARATELY. Folding it into `misses` would hide
+            # a TTL set so short that the cache never pays for itself.
+            with _lock:
+                db.execute("DELETE FROM extract WHERE k = ?", (k,))
+                db.commit()
+                _stats["expired"] += 1
+                _stats["misses"] += 1
+            return None
+        with _lock:
+            _stats["hits"] += 1
+            _stats["tokens_saved_in"] += int(in_tok or 0)
+            _stats["tokens_saved_out"] += int(out_tok or 0)
+            _stats["usd_saved"] += float(usd or 0.0)
+        return {"value": v, "in_tok": int(in_tok or 0), "out_tok": int(out_tok or 0),
+                "usd": float(usd or 0.0), "age_sec": age}
+    except Exception:                                                    # noqa: BLE001
+        with _lock:
+            _stats["errors"] += 1
+        return None
+
+
+def put(text: str, variant: str, value: str,
+        in_tok: int = 0, out_tok: int = 0, usd: float = 0.0) -> bool:
+    """Store a raw model response. Best-effort — a cache write must never break a scrape."""
+    if not _ENABLED or not text or not value:
+        return False
+    try:
+        db = _db()
+        with _lock:
+            db.execute("INSERT OR REPLACE INTO extract (k, v, ts, in_tok, out_tok, usd) "
+                       "VALUES (?, ?, ?, ?, ?, ?)",
+                       (key(text, variant), str(value), time.time(),
+                        int(in_tok or 0), int(out_tok or 0), float(usd or 0.0)))
+            db.commit()
+            _stats["writes"] += 1
+        _maybe_trim()
+        return True
+    except Exception:                                                    # noqa: BLE001
+        with _lock:
+            _stats["errors"] += 1
+        return False
+
+
+def _maybe_trim():
+    """Keep the file under the cap. Cheap check; only acts when actually over.
+
+    Evicts OLDEST-BY-TIMESTAMP rather than the sibling caches' oldest-by-rowid: `ts` is already
+    stored for the TTL, so true age costs nothing here, and `INSERT OR REPLACE` re-assigns rowids
+    anyway — making rowid order a proxy for age that a refresh quietly breaks.
+    """
+    try:
+        if _MAX_MB <= 0 or not os.path.exists(_PATH):
+            return
+        if os.path.getsize(_PATH) / (1024 * 1024) <= _MAX_MB:
+            return
+        db = _db()
+        with _lock:
+            n = db.execute("SELECT count(*) FROM extract").fetchone()[0]
+            db.execute("DELETE FROM extract WHERE k IN "
+                       "(SELECT k FROM extract ORDER BY ts ASC LIMIT ?)", (max(1, n // 4),))
+            db.commit()
+            db.execute("VACUUM")
+    except Exception:                                                    # noqa: BLE001
+        with _lock:
+            _stats["errors"] += 1
+
+
+def purge_expired() -> int:
+    """Drop every entry past the TTL. Returns how many went."""
+    try:
+        if _TTL_DAYS <= 0:
+            return 0
+        cutoff = time.time() - _TTL_DAYS * 86400.0
+        db = _db()
+        with _lock:
+            cur = db.execute("DELETE FROM extract WHERE ts < ?", (cutoff,))
+            db.commit()
+            return int(cur.rowcount or 0)
+    except Exception:                                                    # noqa: BLE001
+        with _lock:
+            _stats["errors"] += 1
+        return 0
+
+
+def clear() -> bool:
+    try:
+        db = _db()
+        with _lock:
+            db.execute("DELETE FROM extract")
+            db.commit()
+            db.execute("VACUUM")
+        return True
+    except Exception:                                                    # noqa: BLE001
+        return False
+
+
+def info() -> dict:
+    try:
+        db = _db()
+        with _lock:
+            n = db.execute("SELECT count(*) FROM extract").fetchone()[0]
+        mb = os.path.getsize(_PATH) / (1024 * 1024) if os.path.exists(_PATH) else 0.0
+        return {"enabled": _ENABLED, "path": _PATH, "entries": n, "size_mb": round(mb, 3),
+                "cap_mb": _MAX_MB, "ttl_days": _TTL_DAYS, "format": CACHE_FORMAT, **stats()}
+    except Exception as e:                                               # noqa: BLE001
+        return {"enabled": _ENABLED, "path": _PATH, "error": f"{type(e).__name__}: {e}"}
+
+
+def _reset_for_tests(path: str | None = None, ttl_days: float | None = None,
+                     max_mb: int | None = None, enabled_: bool | None = None):
+    """Rebind the module to a throwaway store. Used ONLY by the gate.
+
+    A gate that ran against the developer's real cache would either be polluted by it or would
+    delete it; and one that re-implemented the store would only ever prove the re-implementation.
+    """
+    global _conn, _PATH, _TTL_DAYS, _MAX_MB, _ENABLED
+    with _lock:
+        if _conn is not None:
+            try:
+                _conn.close()
+            except Exception:                                            # noqa: BLE001
+                pass
+            _conn = None
+        if path is not None:
+            _PATH = path
+        if ttl_days is not None:
+            _TTL_DAYS = float(ttl_days)
+        if max_mb is not None:
+            _MAX_MB = int(max_mb)
+        if enabled_ is not None:
+            _ENABLED = bool(enabled_)
+        for k in _stats:
+            _stats[k] = 0 if not isinstance(_stats[k], float) else 0.0
+
+
+# ── (b) Near-duplicate detection ──────────────────────────────────────────────────────────────
+_TOKEN_RX = re.compile(r"[a-z0-9]+")
+
+
+def tokenize(text: str) -> list:
+    """Lowercase alphanumeric tokens. Case and punctuation are noise for a SIMILARITY judgement —
+    the opposite of `normalize_text`, whose job is to preserve everything the model reads."""
+    return _TOKEN_RX.findall((text or "").lower())
+
+
+def simhash(text: str, shingle: int | None = None) -> int:
+    """64-bit simhash over token shingles.
+
+    Charikar's construction: hash each feature to 64 bits, add +1 for every set bit and -1 for
+    every clear bit across all features, then take the sign of each column. Two texts sharing most
+    of their shingles agree on most columns, so their fingerprints differ in few bits — which is
+    what makes "95% boilerplate plus one new paragraph" a small Hamming distance rather than a
+    different hash.
+
+    blake2b, not Python's `hash()`: `hash()` of a str is SALTED PER PROCESS, so a fingerprint
+    computed in one run would not match the same text in the next — and the failure would be a
+    dedup that silently stops working, not a crash.
+    """
+    k = int(shingle or SIMHASH_SHINGLE)
+    toks = tokenize(text)
+    if not toks:
+        return 0
+    if len(toks) < k:
+        feats = [" ".join(toks)]
+    else:
+        feats = [" ".join(toks[i:i + k]) for i in range(len(toks) - k + 1)]
+    cols = [0] * 64
+    for f in feats:
+        h = int.from_bytes(hashlib.blake2b(f.encode("utf-8"), digest_size=8).digest(), "big")
+        for b in range(64):
+            cols[b] += 1 if (h >> b) & 1 else -1
+    out = 0
+    for b in range(64):
+        if cols[b] > 0:
+            out |= (1 << b)
+    return out
+
+
+def hamming(a: int, b: int) -> int:
+    return bin((a ^ b) & _MASK64).count("1")
+
+
+def _bands_for(max_dist: int) -> int:
+    """Band count that keeps the banded lookup EXACT for `max_dist`.
+
+    Pigeonhole: split 64 bits into B equal bands; two fingerprints differing in d bits can spoil
+    at most d bands, so with B ≥ d+1 at least one band is untouched and a real duplicate is always
+    a candidate. Bands must divide 64, hence the ladder. Above 15 bits of tolerance banding cannot
+    both divide 64 and keep the guarantee, so the caller gets an honest linear scan (B=1) rather
+    than a fast index that quietly misses matches.
+    """
+    for b in (1, 2, 4, 8, 16):
+        if b >= max_dist + 1:
+            return b
+    return 1
+
+
+class SimhashIndex:
+    """Banded 64-bit simhash index. Scope is whatever the caller keeps it alive for.
+
+    `add_if_new` is the whole API a crawl needs: it answers "is this new?" and, when it is,
+    remembers it — so a caller cannot accidentally record a duplicate as an original by forgetting
+    the second call.
+    """
+
+    def __init__(self, max_dist: int | None = None, shingle: int | None = None,
+                 min_tokens: int | None = None):
+        self.max_dist = int(SIMHASH_DIST if max_dist is None else max_dist)
+        self.shingle = int(SIMHASH_SHINGLE if shingle is None else shingle)
+        self.min_tokens = int(SIMHASH_MIN_TOKENS if min_tokens is None else min_tokens)
+        self.bands = _bands_for(self.max_dist)
+        self.band_bits = 64 // self.bands
+        self._buckets: dict = {}          # (band_index, band_value) -> [ids]
+        self._fp: dict = {}               # id -> fingerprint
+        self._exact: dict = {}            # sha256(normalized text) -> id
+        self.comparisons = 0              # instrumentation: how many pairs were ACTUALLY compared
+
+    def __len__(self):
+        return len(self._fp)
+
+    def _band_keys(self, fp: int):
+        m = (1 << self.band_bits) - 1
+        return [(i, (fp >> (i * self.band_bits)) & m) for i in range(self.bands)]
+
+    def find_duplicate(self, text: str):
+        """The id of an already-indexed near-duplicate, or None. Does not mutate the index."""
+        norm = normalize_text(text)
+        if not norm:
+            return None
+        ex = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        hit = self._exact.get(ex)
+        if hit is not None:
+            return hit
+        toks = tokenize(norm)
+        if len(toks) < self.min_tokens:
+            # TOO SHORT TO FINGERPRINT HONESTLY. A 4-token item shares its whole shingle set with
+            # any other 4-token item on the same theme, so simhash would call them duplicates. The
+            # exact check above already covers the only claim that can be defended here.
+            return None
+        fp = simhash(norm, self.shingle)
+        seen = set()
+        for bk in self._band_keys(fp):
+            for other in self._buckets.get(bk, ()):
+                if other in seen:
+                    continue
+                seen.add(other)
+                self.comparisons += 1
+                if hamming(fp, self._fp[other]) <= self.max_dist:
+                    return other
+        return None
+
+    def add(self, item_id, text: str) -> bool:
+        """Index `text` under `item_id` unconditionally. False if there was nothing to index."""
+        norm = normalize_text(text)
+        if not norm:
+            return False
+        self._exact.setdefault(hashlib.sha256(norm.encode("utf-8")).hexdigest(), item_id)
+        toks = tokenize(norm)
+        if len(toks) < self.min_tokens:
+            return True                    # exact-only: deliberately kept out of the band buckets
+        fp = simhash(norm, self.shingle)
+        self._fp[item_id] = fp
+        for bk in self._band_keys(fp):
+            self._buckets.setdefault(bk, []).append(item_id)
+        return True
+
+    def add_if_new(self, item_id, text: str):
+        """(is_new, duplicate_of). Indexes the text only when it is new."""
+        dup = self.find_duplicate(text)
+        if dup is not None:
+            return False, dup
+        self.add(item_id, text)
+        return True, None
+
+
+def dedup_items(items, index: SimhashIndex, source: str = ""):
+    """Filter an ITEM STREAM through `index`. Returns (kept, dropped_receipts).
+
+    THE FROZEN CONTRACT IS RESPECTED (§0ca C1/C2). `brain/ingest_scrape.build_signals` reads
+    `item["text"]` and does `if not body: continue`, so an item without text is silently dropped
+    downstream. This function therefore:
+
+      * never mutates, rewrites or truncates an item — it only decides whether to keep it, so a
+        kept item is byte-identical to what the extractor produced;
+      * never emits an item it has made textless;
+      * PASSES THROUGH an item that arrived without text rather than counting it as a duplicate.
+        It is not a duplicate of anything; calling it one would book a downstream loss the dedup
+        did not cause, which is the reverse of the visibility this exists to provide.
+
+    Each drop returns a receipt `{text_preview, duplicate_of, source}` so `duplicates_dropped` is
+    an auditable number rather than a bare count.
+    """
+    kept, dropped = [], []
+    for it in (items or []):
+        if not isinstance(it, dict):
+            kept.append(it)
+            continue
+        body = it.get("text")
+        if not isinstance(body, str) or not body.strip():
+            kept.append(it)
+            continue
+        ident = f"{source}#{len(index)}"
+        is_new, dup_of = index.add_if_new(ident, body)
+        if is_new:
+            kept.append(it)
+        else:
+            dropped.append({"text_preview": body.strip()[:120],
+                            "duplicate_of": dup_of, "source": source})
+    return kept, dropped
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────────────────────
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="Scraper extraction cache")
+    ap.add_argument("--clear", action="store_true", help="drop every entry")
+    ap.add_argument("--purge-expired", action="store_true", help="drop entries past the TTL")
+    args = ap.parse_args()
+    if args.clear:
+        print("cleared" if clear() else "clear failed")
+    if args.purge_expired:
+        print(f"purged {purge_expired()} expired entr(ies)")
+    print(json.dumps(info(), indent=2))
+
+
+if __name__ == "__main__":
+    main()

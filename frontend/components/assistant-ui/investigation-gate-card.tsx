@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import {
   attachChatArtifact, attachChatPage, exportPageDraft, findExportedPage, listThreadFiles,
 } from "@/lib/chatFiles";
+import { readQuotaBlock } from "@/lib/scrapeWizard";
 
 /** One file the user attached in this thread (GET /api/chat/threads/{tid}/files). */
 type ThreadFile = {
@@ -615,6 +616,17 @@ export function InvestigationGateForm({
         body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds, thread_id: threadId }),
       }).then((r) => r.json());
       if (!started?.ok) {
+        /* OUT OF ALLOWANCE — checked FIRST, and it does not open the panel. The two lines below
+           open the live-progress panel on the assumption that a refusal means "someone else's run
+           has the slot, go watch it"; a quota refusal means NO run exists and none will, so a
+           panel would sit there showing an idle scrape that is never going to start. The server's
+           sentence already names the limit and when it resets, so it is carried verbatim into the
+           frozen card, which then offers the internal-only investigation as an explicit choice. */
+        const blocked = readQuotaBlock(started);
+        if (blocked) {
+          stopHere(`${blocked.reason} Nothing was scraped.`, seeds);
+          return;
+        }
         // A scrape is ALREADY RUNNING (the common case after a reload) → wait for that one rather
         // than throwing away the external data the user just asked for.
         openScrape(q, null, seeds);

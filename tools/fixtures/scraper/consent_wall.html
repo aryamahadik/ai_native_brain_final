@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reviews — Larkspur &amp; Vine</title>
+<meta name="description" content="Customer reviews for Larkspur &amp; Vine products.">
+<link rel="canonical" href="https://www.example.org/reviews/larkspur-hydrating-serum">
+<!-- DELIBERATE: this document is a complete, valid HTTP 200 response containing ~900 words of
+     real prose. None of it is the content that was requested. See the note above #site-content. -->
+<style>
+  :root { --ink:#20211f; --muted:#5e6160; --line:#e0e2df; --brand:#4a5d4e; }
+  body { font:15px/1.62 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); margin:0;
+         background:#f6f6f4; }
+  .wrap { max-width:760px; margin:0 auto; padding:0 22px; }
+  header.site { background:#fff; border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:17px; font-size:14px; }
+  .gate { background:#fff; border:1px solid var(--line); border-radius:10px;
+          padding:26px 28px 30px; margin:34px 0 40px; }
+  .gate h1 { font-size:22px; margin:0 0 10px; }
+  .gate h2 { font-size:15px; margin:24px 0 6px; }
+  .gate p { margin:0 0 12px; }
+  .gate ul { margin:0 0 14px; padding-left:20px; }
+  .gate li { margin-bottom:7px; }
+  .cats { border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin:16px 0 20px; }
+  .cat { display:flex; justify-content:space-between; gap:14px; align-items:flex-start;
+         padding:9px 0; border-bottom:1px solid var(--line); }
+  .cat:last-child { border-bottom:0; }
+  .cat-name { font-weight:600; }
+  .cat-desc { color:var(--muted); font-size:13.5px; margin:3px 0 0; }
+  .cat-state { color:var(--muted); font-size:13px; white-space:nowrap; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:22px; }
+  .btn { font:inherit; font-size:15px; padding:11px 20px; border-radius:7px; cursor:pointer; }
+  .btn-accept { background:var(--brand); color:#fff; border:1px solid var(--brand); }
+  .btn-reject { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .btn-manage { background:none; color:var(--brand); border:0; text-decoration:underline; }
+  .fineprint { color:var(--muted); font-size:13px; margin-top:18px; }
+  .content-gate { min-height:0; }
+  footer.site { border-top:1px solid var(--line); padding:20px 0 46px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body data-fixture="consent_wall" data-expect-items="0" data-real-items-behind-gate="16"
+      data-pagination-shape="consent-interstitial">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Larkspur &amp; Vine</strong>
+    &nbsp;
+    <a href="/">Home</a>
+    <a href="/shop">Shop</a>
+    <a href="/journal">Journal</a>
+    <a href="/support">Support</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="gate" id="consent-gate" role="dialog" aria-modal="true"
+           aria-labelledby="consent-heading">
+    <h1 id="consent-heading">We value your privacy</h1>
+
+    <p>Larkspur &amp; Vine Limited and our 214 advertising and analytics partners store and access
+    information on your device, such as cookies, device identifiers and other local storage, and
+    process personal data such as your IP address, browsing activity and approximate location. We do
+    this in order to operate this website, to understand how it is used, to remember the choices you
+    make, and to select and measure the advertising you see here and elsewhere. Some of this
+    processing relies on your consent, and some of it relies on the legitimate interests of ourselves
+    or our partners. You can accept all processing, reject everything that is not strictly necessary,
+    or open the preference centre and decide purpose by purpose and vendor by vendor.</p>
+
+    <p>Your choice applies to this browser on this device only. If you use a different browser, a
+    private window, or another device, you will be asked again, because the record of your decision
+    is itself stored locally. If you clear your browsing data, the record is removed along with it
+    and the choice is presented again on your next visit. We keep a consent receipt for twelve
+    months, after which we will ask you to confirm your preferences even if nothing about our
+    processing has changed.</p>
+
+    <h2>What each category of storage does</h2>
+
+    <div class="cats">
+      <div class="cat">
+        <div>
+          <div class="cat-name">Strictly necessary</div>
+          <p class="cat-desc">Required for the site to function. These support security, load
+          balancing, fraud prevention, keeping items in a basket between pages and remembering the
+          choice you make in this dialog. They cannot be switched off, they are not used for
+          advertising, and they do not require consent because the service cannot be provided
+          without them.</p>
+        </div>
+        <div class="cat-state">Always active</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Performance and measurement</div>
+          <p class="cat-desc">Help us count visits and traffic sources so we can measure and improve
+          the performance of the site. They tell us which pages are the most and least popular and
+          how visitors move around. All of the information these collect is aggregated before it
+          reaches us. If you do not allow them we will not know when you have visited and cannot
+          monitor how the site performs.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Functional</div>
+          <p class="cat-desc">Enable enhanced functionality and personalisation, including live chat,
+          embedded video, saved delivery addresses and the currency and language you last selected.
+          They may be set by us or by the third-party providers whose services we have added to our
+          pages. If you do not allow them, some or all of these features may not work correctly.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Targeting and advertising</div>
+          <p class="cat-desc">Set through our site by our advertising partners to build a profile of
+          your interests and show you relevant advertising on other sites. They do not store directly
+          identifying information but are based on uniquely identifying your browser and internet
+          device. If you do not allow them you will still see advertising, but it will be less
+          relevant to you and repeated more often.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+    </div>
+
+    <h2>Who we share this with</h2>
+
+    <p>Our partner list is maintained under the Transparency and Consent Framework and is available
+    in full in the preference centre. It currently includes 214 vendors, of which 168 declare a legal
+    basis of consent and 46 declare legitimate interest for at least one purpose. Where a vendor
+    relies on legitimate interest you may object to that processing at any time in the preference
+    centre, and we will pass your objection on. Some of our partners are established outside the
+    United Kingdom and the European Economic Area. Where personal data is transferred to a country
+    without an adequacy decision, we rely on standard contractual clauses together with a transfer
+    risk assessment, both of which are described in our full policy.</p>
+
+    <h2>Changing your mind</h2>
+
+    <p>You can withdraw or change your consent at any time using the link marked cookie preferences
+    in the footer of every page on this site. Withdrawing consent does not affect the lawfulness of
+    any processing carried out before you withdrew it, and it does not remove data that has already
+    been shared with a partner. If you would like existing data erased rather than simply stopped,
+    contact our data protection officer using the address in our privacy notice and we will action
+    your request within one calendar month.</p>
+
+    <p>Rejecting non-essential storage will not restrict your access to any part of this site, will
+    not change the prices you are shown, and will not affect delivery. You will see the same
+    products, the same stock levels and the same customer reviews as anyone who accepts.</p>
+
+    <h2>How long we keep this information</h2>
+
+    <p>Retention differs by category and by vendor. Strictly necessary storage is mostly session
+    based and is discarded when you close the browser, with the exception of the load balancing and
+    fraud prevention identifiers, which persist for thirty days. Performance and measurement
+    identifiers are retained for thirteen months from your most recent visit and are then deleted or
+    irreversibly aggregated. Functional storage lasts for as long as the feature it supports remains
+    useful, which for a saved delivery address is two years and for a language preference is one.
+    Targeting identifiers are set by the individual partner and range from seven days to twenty-four
+    months. The precise duration of every cookie we set directly is listed in the table at the foot
+    of our cookie policy, and the duration of every partner cookie is declared by that partner in the
+    framework registry, which is linked from the preference centre.</p>
+
+    <div class="actions">
+      <button type="button" class="btn btn-accept" id="accept-all">Accept all cookies</button>
+      <button type="button" class="btn btn-reject" id="reject-all">Reject non-essential</button>
+      <button type="button" class="btn btn-manage" id="manage-prefs">Manage preferences</button>
+    </div>
+
+    <p class="fineprint">For details of the individual cookies we set, their duration and their
+    provider, see our <a href="/legal/cookie-policy">cookie policy</a>, our
+    <a href="/legal/privacy">privacy notice</a> and our
+    <a href="/legal/vendors">list of partners</a>. Larkspur &amp; Vine Limited is registered in
+    England and Wales, company number 09114772.</p>
+  </section>
+
+  <!-- THE POINT OF THIS FIXTURE.
+       The 16 product reviews that this URL is supposed to serve are NOT in this document. They are
+       fetched only after a consent decision is recorded. The response is HTTP 200, it contains
+       roughly 900 words of genuine English prose, and it therefore sails past a thin-content
+       heuristic (ai_web_scraper.THIN_CONTENT_WORD_THRESHOLD = 600) without ever being diagnosed.
+       This is the silent-yield failure: right status, plenty of text, entirely the wrong text. -->
+  <div id="site-content" class="content-gate" data-consent-required="true" aria-hidden="true"></div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/legal/cookie-policy">Cookie preferences</a> &middot;
+    <a href="/legal/privacy">Privacy</a> &middot;
+    <a href="/legal/terms">Terms</a>
+    <p>&copy; 2026 Larkspur &amp; Vine Limited.</p>
+  </div>
+</footer>
+
+<script>
+  // Illustrative only — this fixture is parsed offline and never executed.
+  ['accept-all', 'reject-all'].forEach(function (id) {
+    document.getElementById(id).addEventListener('click', function () {
+      document.cookie = 'lv_consent=' + (id === 'accept-all' ? 'all' : 'essential')
+                      + '; max-age=31536000; path=/';
+      document.getElementById('consent-gate').remove();
+      // Only now is the requested content requested.
+      fetch('/api/reviews/larkspur-hydrating-serum')
+        .then(function (r) { return r.text(); })
+        .then(function (markup) {
+          document.getElementById('site-content').innerHTML = markup;
+          document.getElementById('site-content').removeAttribute('aria-hidden');
+        });
+    });
+  });
+</script>
+
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feedback inbox — Halcyon Desk</title>
+<meta name="description" content="40 customer feedback entries, virtualised list.">
+<link rel="canonical" href="https://app.example.com/feedback">
+<!-- DELIBERATE: no <link rel="next">, no pager, no load-more control. The list is virtualised:
+     all 40 rows exist in the client's data model, but only the ~5 in the viewport are in the DOM. -->
+<style>
+  :root { --ink:#14161a; --muted:#666d78; --line:#e3e6ea; --accent:#5a3fd6; }
+  body { font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); margin:0; }
+  .wrap { max-width:880px; margin:0 auto; padding:0 20px; }
+  header.site { border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:18px; font-size:14px; }
+  h1 { font-size:24px; margin:26px 0 4px; }
+  .listmeta { color:var(--muted); font-size:13px; margin:0 0 18px; }
+  .rw-outer { position:relative; height:640px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .rw-spacer { position:relative; width:100%; }
+  .rw-row { position:absolute; left:0; right:0; height:160px; box-sizing:border-box;
+            padding:14px 18px; border-bottom:1px solid var(--line); }
+  .fb-head { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
+  .fb-who { font-weight:600; font-size:14px; }
+  .fb-score { color:#c98a1e; letter-spacing:1px; }
+  .fb-when { color:var(--muted); }
+  .fb-tag { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--accent); }
+  .fb-title { font-weight:600; margin:8px 0 3px; }
+  .fb-body { margin:0; color:#2a2e36; }
+  .listfoot { color:var(--muted); font-size:13px; margin:14px 0 60px; }
+  footer.site { border-top:1px solid var(--line); padding:20px 0 40px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body data-fixture="virtualised" data-expect-items="5" data-total-items="40"
+      data-pagination-shape="virtualised-window">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Halcyon Desk</strong>
+    &nbsp;
+    <a href="/">Overview</a>
+    <a href="/inbox">Inbox</a>
+    <a href="/segments">Segments</a>
+    <a href="/settings">Settings</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Feedback inbox</h1>
+  <p class="listmeta" id="list-status" aria-live="polite">40 entries &middot; showing rows 15&ndash;19 of 40</p>
+
+  <!-- react-window style outer scroll container. Scroll offset is 2240px, i.e. row index 14. -->
+  <div class="rw-outer" id="rw-outer" data-scroll-top="2240" data-row-height="160"
+       data-overscan="1" data-item-count="40">
+
+    <!-- The SPACER. Its height is item_count * row_height = 40 * 160 = 6400px, which is what
+         gives the scrollbar its full range even though 35 of the 40 rows do not exist in the DOM. -->
+    <div class="rw-spacer" id="rw-spacer" style="height: 6400px;" data-total-height="6400">
+
+      <div class="rw-row" data-index="14" data-item-id="fb-0015" style="top: 2240px;">
+        <div class="fb-head">
+          <span class="fb-who">Rosalind Achterberg</span>
+          <span class="fb-score" data-rating="2">&#9733;&#9733;&#9734;&#9734;&#9734;</span>
+          <time class="fb-when" datetime="2026-06-30">30 June 2026</time>
+          <span class="fb-tag">Billing</span>
+        </div>
+        <p class="fb-title">Invoice PDF is missing the VAT breakdown</p>
+        <p class="fb-body">Our finance team rejects any invoice that does not itemise VAT per line.
+        Yours shows a single total, so every month someone here rekeys it by hand into a template.
+        The CSV export does have the breakdown, which suggests the data exists.</p>
+      </div>
+
+      <div class="rw-row" data-index="15" data-item-id="fb-0016" style="top: 2400px;">
+        <div class="fb-head">
+          <span class="fb-who">Kwame Boadi</span>
+          <span class="fb-score" data-rating="5">&#9733;&#9733;&#9733;&#9733;&#9733;</span>
+          <time class="fb-when" datetime="2026-06-29">29 June 2026</time>
+          <span class="fb-tag">Onboarding</span>
+        </div>
+        <p class="fb-title">Import wizard saved us a fortnight</p>
+        <p class="fb-body">We came from a spreadsheet with eleven thousand rows and four columns
+        that did not map to anything. The wizard guessed nine of the eleven mappings correctly and
+        let me fix the rest without starting over.</p>
+      </div>
+
+      <div class="rw-row" data-index="16" data-item-id="fb-0017" style="top: 2560px;">
+        <div class="fb-head">
+          <span class="fb-who">Delphine Marchand</span>
+          <span class="fb-score" data-rating="3">&#9733;&#9733;&#9733;&#9734;&#9734;</span>
+          <time class="fb-when" datetime="2026-06-27">27 June 2026</time>
+          <span class="fb-tag">Performance</span>
+        </div>
+        <p class="fb-title">Search is slow once a workspace passes about 50k records</p>
+        <p class="fb-body">Under that it is instant. Above it, a plain keyword query takes four to
+        six seconds and occasionally times out entirely. Filtering first makes it fast again, so it
+        looks like the unfiltered path is doing a scan.</p>
+      </div>
+
+      <div class="rw-row" data-index="17" data-item-id="fb-0018" style="top: 2720px;">
+        <div class="fb-head">
+          <span class="fb-who">Ivo Petrov</span>
+          <span class="fb-score" data-rating="4">&#9733;&#9733;&#9733;&#9733;&#9734;</span>
+          <time class="fb-when" datetime="2026-06-26">26 June 2026</time>
+          <span class="fb-tag">Integrations</span>
+        </div>
+        <p class="fb-title">Webhook retries are too aggressive</p>
+        <p class="fb-body">When our endpoint returned a 503 for ninety seconds during a deploy, we
+        received about four hundred retries. An exponential backoff with a ceiling would be kinder
+        and would not have paged anyone.</p>
+      </div>
+
+      <div class="rw-row" data-index="18" data-item-id="fb-0019" style="top: 2880px;">
+        <div class="fb-head">
+          <span class="fb-who">Sunita Raghavan</span>
+          <span class="fb-score" data-rating="1">&#9733;&#9734;&#9734;&#9734;&#9734;</span>
+          <time class="fb-when" datetime="2026-06-24">24 June 2026</time>
+          <span class="fb-tag">Data loss</span>
+        </div>
+        <p class="fb-title">Bulk edit silently dropped 12 rows</p>
+        <p class="fb-body">I selected 340 records, applied a tag, and 328 of them received it. No
+        error, no partial-success message, nothing in the activity log. We only noticed because a
+        report came back short a week later.</p>
+      </div>
+
+      <!-- Rows 0-13 and 19-39 are NOT in the DOM. They are recycled: as the user scrolls, these
+           five elements are REUSED and their data-item-id is rewritten. A harvester that reads
+           the DOM once at the END of a scroll captures only the final window and loses the rest;
+           one that reads only at load captures only rows 15-19. Correct capture requires
+           accumulating by data-item-id ACROSS scroll steps. -->
+
+    </div>
+  </div>
+
+  <p class="listfoot">Scroll to load the remaining entries. 40 total.</p>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/about">About</a> &middot;
+    <a href="/privacy">Privacy</a> &middot;
+    <a href="/terms">Terms</a>
+    <p>&copy; 2026 Halcyon Desk.</p>
+  </div>
+</footer>
+
+<script>
+  // Illustrative only — this fixture is parsed offline and never executed.
+  // Sketch of the recycling behaviour that makes a single read lossy.
+  (function () {
+    var outer = document.getElementById('rw-outer');
+    var ROW = parseInt(outer.dataset.rowHeight, 10);
+    var COUNT = parseInt(outer.dataset.itemCount, 10);
+    var OVERSCAN = parseInt(outer.dataset.overscan, 10);
+
+    function windowFor(scrollTop) {
+      var first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
+      var last = Math.min(COUNT - 1, Math.ceil((scrollTop + outer.clientHeight) / ROW) + OVERSCAN);
+      return { first: first, last: last };
+    }
+
+    outer.addEventListener('scroll', function () {
+      var w = windowFor(outer.scrollTop);
+      // Existing .rw-row nodes are repositioned and REWRITTEN in place for indices w.first..w.last.
+      // Nothing outside that range remains in the document.
+      render(w.first, w.last);
+    });
+
+    function render(first, last) { /* recycles the same 5 nodes */ }
+  })();
+</script>
+
+</body>
+</html>

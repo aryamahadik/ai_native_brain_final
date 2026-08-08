@@ -1,0 +1,3 @@
+﻿# BOM + CRLF, the real-world shape
+User-agent: *
+Disallow: /secret

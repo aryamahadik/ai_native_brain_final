@@ -60,9 +60,39 @@ def _code_lines(src):
 section("G1 Stop must actually stop the crawl")
 
 lines = _code_lines(SCRAPER)
+
+
+def _bare_flag_readers():
+    """Functions that read `_stop_requested` DIRECTLY, other than is_stopped() itself.
+
+    This used to be `"if _stop_requested:" not in lines[i > 300]` — a LINE-NUMBER proxy for "is
+    this inside the is_stopped() definition or out in the crawl". That is not what the gate means,
+    and it broke the moment ~119 unrelated lines were inserted above: is_stopped() slid past line
+    300 and its OWN correct first-branch flag check was reported as a crawl-level defect. A gate
+    whose verdict depends on where unrelated code sits is a false alarm generator.
+
+    The real invariant is structural, so assert it structurally: is_stopped() is the ONLY function
+    allowed to read the bare module flag, because only it also consults the sentinel file that a
+    DETACHED run is stopped with. Everything else must call is_stopped().
+    """
+    tree = ast.parse(SCRAPER)
+    bad = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if fn.name in ("is_stopped", "request_stop", "clear_stop"):
+            continue                                  # the flag's own definition/accessors
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Name) and n.id == "_stop_requested" and isinstance(n.ctx, ast.Load):
+                bad.append(f"{fn.name}:{n.lineno}")
+    return bad
+
+
+_bare = _bare_flag_readers()
 check("G1 the crawl polls the STOP SENTINEL, not the in-process-only flag",
-      "if _stop_requested:" not in [l for i, l in enumerate(lines) if i > 300],
-      "(a bare-flag check in the crawl can never fire in a detached run)")
+      not _bare,
+      "(a bare-flag check in the crawl can never fire in a detached run)"
+      + (f" — bare reads in: {', '.join(_bare)}" if _bare else ""))
 check("G1 the main page loop is guarded by is_stopped()",
       any("exiting scrape loop" in l for l in SCRAPER.split("\n"))
       and lines[[i for i, l in enumerate(SCRAPER.split("\n")) if "exiting scrape loop" in l][0] - 1]

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thread: has anyone actually measured the battery claim? — Fieldnotes Forum</title>
+<meta name="description" content="Community discussion thread with 60 replies.">
+<link rel="canonical" href="https://forum.example.net/t/battery-claim-measured/8841">
+<!-- DELIBERATE: no <link rel="next">, no pager, no button. Replies stream in on scroll. -->
+<style>
+  :root { --ink:#16181d; --muted:#666c78; --line:#e6e8ec; --accent:#3a5ccc; }
+  body { font:15px/1.6 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); margin:0; background:#fbfbfc; }
+  .wrap { max-width:800px; margin:0 auto; padding:0 20px; }
+  header.site { background:#fff; border-bottom:1px solid var(--line); padding:12px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:18px; font-size:14px; }
+  h1 { font-size:24px; margin:26px 0 6px; line-height:1.3; }
+  .thread-meta { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  .post { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:10px; }
+  .post-head { display:flex; gap:9px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
+  .handle { font-weight:600; color:var(--accent); font-size:14px; }
+  .badge { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:4px; padding:0 5px; }
+  .posted { color:var(--muted); }
+  .post-body { margin:8px 0 0; }
+  .post-foot { color:var(--muted); font-size:12px; margin-top:8px; }
+  #feed-sentinel { height:1px; }
+  .stream-note { text-align:center; color:var(--muted); font-size:13px; padding:26px 0 60px; }
+  .spinner { display:inline-block; width:14px; height:14px; border:2px solid var(--line);
+             border-top-color:var(--accent); border-radius:50%; vertical-align:-2px; margin-right:7px; }
+  footer.site { border-top:1px solid var(--line); background:#fff; padding:20px 0 40px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body data-fixture="infinite" data-expect-items="10" data-total-items="60" data-pagination-shape="infinite-scroll">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Fieldnotes Forum</strong>
+    &nbsp;
+    <a href="/">Home</a>
+    <a href="/topics">Topics</a>
+    <a href="/members">Members</a>
+    <a href="/rules">Rules</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Has anyone actually measured the thirty-hour battery claim, or are we all just repeating it?</h1>
+  <p class="thread-meta">60 replies &middot; 14,208 views &middot; last activity 3 hours ago</p>
+
+  <div class="post-stream" id="post-stream" data-loaded="10" data-total="60">
+
+    <div class="post" data-item-id="post-49001">
+      <div class="post-head">
+        <span class="handle">quietwatt</span>
+        <span class="badge">original poster</span>
+        <span class="posted">7 July 2026, 09:12</span>
+      </div>
+      <p class="post-body">Every review quotes thirty hours and none of them say at what volume, with
+      cancelling on or off, or over what codec. I ran mine at a fixed 60% on AAC with cancelling on
+      and got 24h 40m before the low warning. That is a long way from thirty but not a scandal.</p>
+      <p class="post-foot">41 likes &middot; 12 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49002">
+      <div class="post-head">
+        <span class="handle">rms_larsen</span>
+        <span class="posted">7 July 2026, 09:31</span>
+      </div>
+      <p class="post-body">Thirty is almost certainly SBC, cancelling off, at whatever volume gives
+      the number they wanted. That is the industry convention and it is not lying, it is just not
+      useful. Your 24h40m on AAC with cancelling sounds about right for the same cell.</p>
+      <p class="post-foot">67 likes &middot; 4 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49003">
+      <div class="post-head">
+        <span class="handle">delta_pine</span>
+        <span class="posted">7 July 2026, 10:04</span>
+      </div>
+      <p class="post-body">I logged mine over six charge cycles with a script that polls the battery
+      characteristic every minute. Mean was 25h 18m, standard deviation 41 minutes. Happy to share
+      the CSV if anyone wants to check my method.</p>
+      <p class="post-foot">128 likes &middot; 19 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49004">
+      <div class="post-head">
+        <span class="handle">ferrous_ox</span>
+        <span class="posted">7 July 2026, 10:22</span>
+      </div>
+      <p class="post-body">Please do. Half the arguments in this forum would end if someone posted a
+      CSV instead of an impression.</p>
+      <p class="post-foot">204 likes &middot; 2 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49005">
+      <div class="post-head">
+        <span class="handle">m_bergstrom</span>
+        <span class="badge">moderator</span>
+        <span class="posted">7 July 2026, 11:47</span>
+      </div>
+      <p class="post-body">Pinning this once the data lands. We get this question roughly monthly and
+      there has never been a measurement thread worth linking to.</p>
+      <p class="post-foot">88 likes &middot; 1 reply</p>
+    </div>
+
+    <div class="post" data-item-id="post-49006">
+      <div class="post-head">
+        <span class="handle">annie_carew</span>
+        <span class="posted">7 July 2026, 12:15</span>
+      </div>
+      <p class="post-body">Worth noting the firmware matters. On 2.2.1 I was getting closer to
+      21 hours and after 2.3 it went up by about three. Nobody at the company has ever mentioned a
+      power change in a release note.</p>
+      <p class="post-foot">73 likes &middot; 8 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49007">
+      <div class="post-head">
+        <span class="handle">quietwatt</span>
+        <span class="badge">original poster</span>
+        <span class="posted">7 July 2026, 12:40</span>
+      </div>
+      <p class="post-body">That would explain the spread in this thread. I should have recorded the
+      firmware version with my figure. Rerunning tonight on 2.3 and I will report back.</p>
+      <p class="post-foot">31 likes</p>
+    </div>
+
+    <div class="post" data-item-id="post-49008">
+      <div class="post-head">
+        <span class="handle">holloway_j</span>
+        <span class="posted">7 July 2026, 13:08</span>
+      </div>
+      <p class="post-body">Cold weather is the other variable nobody controls for. Mine loses maybe
+      fifteen percent below five degrees, which is normal lithium behaviour but people read it as a
+      defect and open a support ticket.</p>
+      <p class="post-foot">52 likes &middot; 3 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49009">
+      <div class="post-head">
+        <span class="handle">delta_pine</span>
+        <span class="posted">7 July 2026, 14:02</span>
+      </div>
+      <p class="post-body">CSV is up. Six runs, firmware version in column three, ambient temperature
+      in column four, since two people asked. The 2.3 runs really are longer and it is not subtle.</p>
+      <p class="post-foot">341 likes &middot; 27 replies</p>
+    </div>
+
+    <div class="post" data-item-id="post-49010">
+      <div class="post-head">
+        <span class="handle">rms_larsen</span>
+        <span class="posted">7 July 2026, 14:29</span>
+      </div>
+      <p class="post-body">Checked it. Your method is sound and the effect holds if you drop the
+      warmest run as an outlier. So the honest answer to the original question is about 25 hours on
+      current firmware, and thirty is a marketing figure measured under conditions nobody uses.</p>
+      <p class="post-foot">297 likes &middot; 11 replies</p>
+    </div>
+
+  </div>
+
+  <!-- THE POINT OF THIS FIXTURE.
+       There is no next URL and no control to click. Replies 11-60 are appended by an
+       IntersectionObserver when this sentinel enters the viewport. A harvester that reads
+       the DOM once, at load, records 10 of 60 and reports success. -->
+  <div id="feed-sentinel" aria-hidden="true"></div>
+  <p class="stream-note"><span class="spinner"></span>Loading more replies&hellip;</p>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/about">About</a> &middot;
+    <a href="/privacy">Privacy</a> &middot;
+    <a href="/terms">Terms of use</a>
+    <p>&copy; 2026 Fieldnotes Forum.</p>
+  </div>
+</footer>
+
+<script>
+  // Illustrative only — this fixture is parsed offline and never executed.
+  (function () {
+    var stream = document.getElementById('post-stream');
+    var sentinel = document.getElementById('feed-sentinel');
+    var cursor = parseInt(stream.dataset.loaded, 10);
+    var total = parseInt(stream.dataset.total, 10);
+    var busy = false;
+
+    var observer = new IntersectionObserver(function (entries) {
+      if (!entries[0].isIntersecting || busy || cursor >= total) return;
+      busy = true;
+      fetch('/api/threads/8841/replies?cursor=' + cursor + '&limit=10')
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          data.replies.forEach(function (rep) {
+            var el = document.createElement('div');
+            el.className = 'post';
+            el.dataset.itemId = 'post-' + rep.id;
+            el.innerHTML = '<div class="post-head"><span class="handle">' + rep.handle
+                         + '</span></div><p class="post-body">' + rep.body + '</p>';
+            stream.appendChild(el);
+          });
+          cursor += data.replies.length;
+          stream.dataset.loaded = cursor;
+          busy = false;
+          if (cursor >= total) observer.disconnect();
+        });
+    }, { rootMargin: '600px 0px' });
+
+    observer.observe(sentinel);
+  })();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<!--
+  P7c fixture — schema.org MICRODATA, the serialisation JSON-LD replaced.
+
+  Ground truth is on <body>, exactly as the parent corpus declares its own: SIX Review subjects.
+  This document is deliberately built around the three things that break a naive microdata reader:
+
+   1. Every Review is NESTED inside a Product itemscope. That is the standard markup for a product
+      review list, and a reader that "skips nested subjects" returns ZERO here.
+   2. The page carries FOUR other subjects that are NOT items — the Product itself, an Offer, a
+      Brand, and one Person per review (the author). None of them has a body property, and none of
+      their types is an item type, so a correct reader emits none of them. 6, not 10, not 14.
+   3. Ratings are nested Rating subjects with an EXPLICIT bestRating, and one of them is on a
+      TEN-POINT scale. A reader that assumes 5 turns that 7/10 into a top score.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kestrel 40L Backpack — reviews | Fellgate Outdoor</title>
+<link rel="canonical" href="https://gear.example.org/kestrel-40l/reviews">
+<link rel="next" href="https://gear.example.org/kestrel-40l/reviews?page=2">
+</head>
+<body data-fixture="microdata_reviews" data-expect-items="6" data-reader="microdata"
+      data-non-item-subjects="4" data-expect-ten-point="1">
+
+<header>
+  <nav><a href="/">Home</a><a href="/packs">Packs</a><a href="/help">Help</a><a href="/stores">Stores</a></nav>
+</header>
+
+<main itemscope itemtype="https://schema.org/Product">
+  <h1 itemprop="name">Kestrel 40L Backpack</h1>
+  <span itemprop="brand" itemscope itemtype="https://schema.org/Brand">
+    <meta itemprop="name" content="Fellgate Outdoor">
+  </span>
+  <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+    <meta itemprop="price" content="149.00">
+    <meta itemprop="priceCurrency" content="GBP">
+    <span itemprop="description">In stock, dispatched within one working day from the Sheffield warehouse.</span>
+  </div>
+
+  <section class="reviews">
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Halvard S&oslash;rensen</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="5">
+        <meta itemprop="bestRating" content="5">
+      </span>
+      <time itemprop="datePublished" datetime="2026-07-19">19 July 2026</time>
+      <h3 itemprop="name">Carried it up a Munro in horizontal rain</h3>
+      <p itemprop="reviewBody">The hip belt is the part that makes this pack. Twenty kilos sat on my
+      hips for nine hours and my shoulders barely knew about it. The lid pocket is a touch shallow for
+      a map case and the compression straps are longer than they need to be, but neither is the sort
+      of thing you would send it back over.</p>
+    </article>
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Ngozi Okonkwo</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="2">
+        <meta itemprop="bestRating" content="5">
+      </span>
+      <time itemprop="datePublished" datetime="2026-07-11">11 July 2026</time>
+      <h3 itemprop="name">Zip failed on the second trip</h3>
+      <p itemprop="reviewBody">The main compartment zip split about four days into a two-week walk and
+      I finished the route with a strap through the pull. Warranty was handled without argument and
+      the replacement has been fine so far, but I now carry a spare zip pull, which I did not expect
+      to be doing with a pack at this price.</p>
+    </article>
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Bea Cartwright</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="7">
+        <meta itemprop="bestRating" content="10">
+      </span>
+      <time itemprop="datePublished" datetime="2026-06-28">28 June 2026</time>
+      <h3 itemprop="name">Good pack, odd sizing</h3>
+      <p itemprop="reviewBody">Rated on our shop's own ten point scale rather than stars. It loses
+      marks for a back length that runs short — I am average height and ended up on the largest
+      setting — and gains them for the fabric, which has shrugged off two seasons of gritstone with
+      nothing worse than a shine on the corners.</p>
+    </article>
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Ruaridh MacLeod</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="4">
+        <meta itemprop="bestRating" content="5">
+      </span>
+      <time itemprop="datePublished" datetime="2026-06-14">14 June 2026</time>
+      <h3 itemprop="name">Fits a bear canister, just</h3>
+      <p itemprop="reviewBody">It takes a standard canister horizontally at the bottom with the divider
+      unzipped, which was the whole reason I bought it. Above that there is room for four days of food
+      and a bag. The side pockets will not take a one litre bottle while the pack is loaded, which
+      seems like an odd thing to get wrong.</p>
+    </article>
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Ines Vaz</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="5">
+        <meta itemprop="bestRating" content="5">
+      </span>
+      <time itemprop="datePublished" datetime="2026-05-30">30 May 2026</time>
+      <h3 itemprop="name">Replaced a pack twice the price</h3>
+      <p itemprop="reviewBody">I had been using a much more expensive pack for six years and this
+      carries better loaded and weighs three hundred grams less. The only thing I miss is the old
+      one's removable lid, which turned into a day sack. Everything else about the swap has been an
+      improvement I did not think I would get at this money.</p>
+    </article>
+
+    <article class="rv" itemprop="review" itemscope itemtype="https://schema.org/Review">
+      <span itemprop="author" itemscope itemtype="https://schema.org/Person">
+        <span itemprop="name">Tomas Bergqvist</span>
+      </span>
+      <span itemprop="reviewRating" itemscope itemtype="https://schema.org/Rating">
+        <meta itemprop="ratingValue" content="3">
+        <meta itemprop="bestRating" content="5">
+      </span>
+      <time itemprop="datePublished" datetime="2026-05-08">8 May 2026</time>
+      <h3 itemprop="name">Fine, but the rain cover is an afterthought</h3>
+      <p itemprop="reviewBody">The pack is competent and unremarkable, which is mostly what you want.
+      The supplied rain cover is not: it is a size too small, so getting it over a full pack in wind
+      is a two person job, and it has no drawcord at the base. I have replaced it with a generic one
+      and thought no more about it.</p>
+    </article>
+
+  </section>
+</main>
+
+<footer><p>Fellgate Outdoor Ltd &middot; Sheffield</p></footer>
+</body>
+</html>

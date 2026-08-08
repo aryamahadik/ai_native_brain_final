@@ -51,9 +51,116 @@ import {
   StaticMarkdown,
   TablePreview,
 } from "@/components/aichat/doc-preview";
+import {
+  fieldColumns,
+  formatFieldValue,
+  humanizeFieldName,
+  itemsWithFields,
+  normalizeQuota,
+  normalizeSchema,
+  summariseQuota,
+  type ExtractSchema,
+  type ScrapeItem,
+  type ScrapeQuota,
+} from "@/lib/scrapeWizard";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
+/* THE COST LEDGER, as `ai_web_scraper.py::llm_ledger()` serialises it into `<output>_status.json`
+   and the server re-serves on /api/webscrape/status. Every field is optional on purpose:
+
+     · a run from BEFORE the ledger existed has no `llm` key at all;
+     · the not-owner /status branch omits it deliberately (it reveals nothing) — the same
+       discipline `kg_ingest` already gets here;
+     · the server returns null while the status file is missing (it is only written on the first
+       URL outcome) or mid-write (it is rewritten non-atomically, so a poll can land on truncated
+       JSON).
+
+   All three are "no data", never "zero cost", and the render path must tell them apart. */
+type ScrapeLlmJob = {
+  calls?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  usd?: number;
+  seconds?: number;
+  errors?: number;
+};
+type ScrapeLlm = ScrapeLlmJob & { by_job?: Record<string, ScrapeLlmJob> | null };
+/* HOW THE RUN FETCHED, as server.py `_scrape_clearance_receipt` validates it out of the same
+   `<output>_status.json` the cost ledger comes from.
+
+   The server has ALREADY rejected every shape it could not trust — both counts must be present
+   non-negative integers and their sum must be > 0 — and it derives `pages` itself rather than
+   trusting the writer, so the three numbers below can never fail to add up. What arrives here is
+   therefore either a receipt or `null`, on exactly the same terms as `llm`: a run predating the
+   instrumentation, the fail-closed not-owner branch, and a poll landing on a mid-write sidecar all
+   answer `null`, and all three mean "no data" — never "the clearance tier did nothing". */
+type ScrapeClearance = {
+  /** pages served by the clearance tier — a cookie replay over curl_cffi, no browser launched */
+  cheap: number;
+  /** pages served by the browser */
+  browser: number;
+  /** cheap + browser, derived server-side */
+  pages: number;
+  /** a clearance was held but could not serve (re-challenge / transport); those pages are counted
+   *  in `browser` — this is the reason, not a third bucket */
+  declined?: number;
+  /** domains that earned a clearance during the run */
+  domains?: number;
+  /** measured, not modelled — see the contract in `_scrape_clearance_receipt` */
+  seconds_saved?: number;
+};
+/* WHAT DYNAMIC PAGINATION RECOVERED, as server.py `_scrape_exhaust_receipt` validates it out of the
+   same `<output>_status.json` as the two receipts above.
+
+   A load-more or infinite-scroll list used to yield only its first screen — the scraper detected
+   the kind and then reported "cannot follow automatically", because by the time the page was
+   classified the browser had already left it. P7 drives those lists to exhaustion in place, and
+   this is the receipt for it.
+
+   ⚠️ `capped` IS NOT OPTIONAL, and that is the point of this type. It says how many pages stopped on
+   a budget (item / wall-clock / DOM-size / step cap) INSTEAD of reaching the end of the list, so a
+   receipt carrying `items: 118` with `capped: 1` is telling you 118 is a FLOOR, not the whole list.
+   The server refuses to emit the receipt at all rather than default this to 0, so the render path
+   below never has to decide what a missing `capped` means — it cannot arrive. Null here means "no
+   data" on exactly the same terms as `llm` and `clearance`: a run predating the instrumentation,
+   the fail-closed not-owner branch, or a poll landing on a mid-write sidecar. */
+type ScrapeExhaust = {
+  /** pages where exhaustion actually did work (it issued at least one click or scroll) */
+  pages: number;
+  /** DISTINCT item identities recovered across those pages — NOT a node count. A virtualised list
+   *  recycles its nodes, so 50 items can live behind 8 of them and a node count would report 8. */
+  items: number;
+  /** how many of `pages` stopped on a cap rather than reaching the end. > 0 ⇒ `items` is a floor. */
+  capped: number;
+  /** total clicks + scrolls issued */
+  steps?: number;
+  /** pages of each kind; the server emits only keys from its allowlist, so this cannot carry an
+   *  unexpected string into the DOM */
+  kinds?: Partial<Record<"load_more" | "infinite_scroll", number>> | null;
+  /** pages where the JSON endpoint behind the list was discovered. A COUNT and never the URL —
+   *  those query strings routinely carry a session token (see the contract server-side). */
+  endpoints?: number;
+  /** of those, how many carried a page/offset/cursor parameter and could be paged directly */
+  walkable?: number;
+};
+/* WHAT WAS REMOVED BEFORE IT WAS COUNTED, as server.py `_scrape_dedup_receipt` validates it out of
+   that same sidecar. The exact mirror of `ScrapeExhaust`: that one says the list held MORE than the
+   number on screen, this one says the number on screen is SMALLER than what was collected.
+
+   Both matter for the same reason — "items extracted" is the headline stat, and both of these
+   silently change what it means. The scraper has always logged the drop; nothing read it, so the
+   browser only ever saw the post-dedup total. */
+type ScrapeDedup = {
+  /** items the dedup index examined across the run */
+  items_seen: number;
+  /** of those, how many were near-duplicates of something already collected and never persisted */
+  duplicates_dropped: number;
+  /** the SimHash Hamming distance at which two items were treated as the same thing */
+  hamming_threshold?: number;
+  /** where the drops happened; server-side capped, allowlisted and sorted */
+  by_domain?: Record<string, number> | null;
+};
 type ScrapeStatus = {
   ok?: boolean;
   status?: string;
@@ -62,6 +169,21 @@ type ScrapeStatus = {
   error?: string | null;
   logs?: string[];
   kg_ingest?: { status?: string; phase?: string; received_items?: number } | null;
+  llm?: ScrapeLlm | null;
+  clearance?: ScrapeClearance | null;
+  exhaust?: ScrapeExhaust | null;
+  dedup?: ScrapeDedup | null;
+  /** THE CALLER'S workspace allowance — NOT a receipt for this run, which is why it is resolved
+   *  from the request rather than from the job. Null when quotas are off or the caller cannot be
+   *  attributed. ⚠️ It carries `degraded`; see `summariseQuota`, which refuses to print a number
+   *  when that is set, because the state is zero-filled on a failed read. */
+  quota?: unknown;
+  /** The field schema a PROMPT-DRIVEN run was pinned to, when the server records one. Optional in
+   *  the strongest sense: the table below never depends on it — it is read only to ORDER and NAME
+   *  the columns, which the items themselves can already supply. A run whose status carries no
+   *  schema still renders its extracted fields. */
+  extract_schema?: unknown;
+  schema?: unknown;
 };
 type ScrapeResult = {
   ok?: boolean;
@@ -71,7 +193,23 @@ type ScrapeResult = {
   item_count?: number;
   query?: string;
   /** every page fetched so far — server.py `/api/webscrape/result` already returns this */
-  pages?: { url?: string }[];
+  pages?: ScrapePage[];
+  /** the flattened item list `/api/webscrape/result` already returns alongside `pages`. On a
+   *  prompt-driven run each item carries the user's own requested payload in `fields`. */
+  items?: ScrapeItem[];
+  extract_schema?: unknown;
+};
+/* One fetched page. `data` is the extractor's own output for it, VERBATIM: the scraper appends
+   `{url, index, parent_url, data: result_json}` (ai_web_scraper.py:2614-2619, and its
+   captcha-bypass twin at :2513-2519) and `/api/webscrape/result` re-serves the output file
+   unparsed (server.py:24269-24274), so nothing between the extractor and this type touches it.
+
+   That is why per-page extraction provenance needed NO backend work: `_extraction` is written
+   inside `result_json` and therefore already crosses the wire. Typed as an open record because it
+   is genuinely open — the model returns a free-form object on the non-deterministic path. */
+type ScrapePage = {
+  url?: string;
+  data?: Record<string, unknown> | null;
 };
 
 // The scraper narrates the site it is on; there is no dedicated field for it.
@@ -93,6 +231,598 @@ function StatusPill({ status }: { status?: string }) {
   );
 }
 
+/* ── THE COST RECEIPT ─────────────────────────────────────────────────────────────────────────────
+   A scrape is not one model call — ONE model does FIVE different jobs in it (search-query
+   expansion, URL relevance filtering, content extraction, block diagnosis, pagination), and until
+   the ledger landed none of that was attributable: a spend spike had no owner and every "this will
+   cut cost by X%" claim was arithmetic on a guessed token profile. So this shows the total AND the
+   per-job split, because the SPLIT is the actionable half — a single number tells you nothing about
+   which of the five to attack.
+
+   ⚠️ THE DOLLARS ARE AN ESTIMATE, THE TOKENS ARE NOT. `usd` is computed in the scraper from
+   SCRAPER_PRICE_IN/_OUT — env-overridable LIST prices, not an invoice — so every money figure here
+   is marked ≈ and carries a tooltip saying so. Never render it as "spent".
+
+   ⚠️ `seconds` is CUMULATIVE MODEL WALL-CLOCK summed per call, and calls run concurrently, so it is
+   routinely LARGER than the run's elapsed time. It is labelled "model time" for that reason and
+   must never be presented as run duration. */
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** 4 dp under a dollar, 2 dp above. A scrape usually costs cents, and 2 dp would print every one of
+    them as "$0.00" — a real cost silently rounded away to a number that reads as free. */
+function fmtUsd(u: number) {
+  if (u <= 0) return "$0";
+  if (u < 0.0001) return "<$0.0001";
+  return u < 1 ? `$${u.toFixed(4)}` : `$${u.toFixed(2)}`;
+}
+/** Per-item cost — the interesting digits sit further right, and the same never-round-to-zero rule
+    applies with more force (a per-item figure is almost always < $0.001). */
+function fmtUsdFine(u: number) {
+  if (u <= 0) return "$0";
+  if (u < 0.000001) return "<$0.000001";
+  return u < 0.01 ? `$${u.toFixed(6)}` : `$${u.toFixed(4)}`;
+}
+function fmtTok(t: number) {
+  if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(t < 10_000_000 ? 1 : 0)}M`;
+  if (t >= 1000) return `${Math.round(t / 1000)}k`;
+  return String(t);
+}
+function fmtDur(s: number) {
+  if (s <= 0) return "";
+  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${Math.round(s - m * 60)}s`;
+}
+
+/* Friendly names for the jobs the scraper labels today. This is a LOOKUP, never the render list:
+   `by_job` is setdefault-populated server-side, so a job appears only once it has actually fired,
+   and a sixth job added to the scraper later must surface here with NO frontend change. An unknown
+   key therefore renders its raw label — identifiable and greppable — rather than being dropped. */
+const JOB_LABEL: Record<string, string> = {
+  extract: "Content extraction",
+  url_filter: "URL relevance filter",
+  query_variations: "Search-query expansion",
+  block_diagnosis: "Block diagnosis",
+  pagination_resolve: "Pagination",
+};
+
+function ScrapeCost({ llm, items }: { llm: ScrapeLlm | null; items: number }) {
+  const calls = num(llm?.calls);
+  // NO LEDGER, OR NO CALL YET → render nothing at all. Not an empty row, not "$0.00": a run that
+  // predates the ledger and a run that genuinely cost nothing are different facts, and a zero here
+  // would assert the second while meaning the first. The panel must look exactly as it always has.
+  if (!llm || calls <= 0) return null;
+
+  const usd = num(llm.usd);
+  const tok = num(llm.prompt_tokens) + num(llm.completion_tokens);
+  const errors = num(llm.errors);
+  const modelTime = fmtDur(num(llm.seconds));
+
+  const jobs = Object.entries(llm.by_job ?? {})
+    .map(([key, v]) => ({
+      key,
+      calls: num(v?.calls),
+      inTok: num(v?.prompt_tokens),
+      outTok: num(v?.completion_tokens),
+      usd: num(v?.usd),
+      errors: num(v?.errors),
+    }))
+    // Sorted by cost descending — the SAME ordering the scraper's own console receipt uses, so the
+    // terminal and this panel never disagree about which job is the expensive one. The extra
+    // tie-breaks keep the order stable across polls when several jobs cost about nothing.
+    .sort((a, b) => b.usd - a.usd || b.calls - a.calls || a.key.localeCompare(b.key));
+
+  const bits = [
+    `${calls.toLocaleString()} model call${calls === 1 ? "" : "s"}`,
+    tok > 0 ? `${fmtTok(tok)} tokens` : "",
+    // GUARDED: item_count is 0 for most of a run's life, and dividing by it would render $Infinity.
+    items > 0 ? `≈${fmtUsdFine(usd / items)} / item` : "",
+    modelTime ? `${modelTime} model time` : "",
+    errors > 0 ? `${errors} failed call${errors === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+
+  return (
+    <details className="aui-panel-cost">
+      <summary>
+        <span className="aui-panel-cost-top">
+          <span className="aui-panel-cost-label">Model cost</span>
+          <span
+            className="aui-panel-cost-usd"
+            title="Estimated from list token prices — the token counts are measured, the dollar figure is a convenience."
+          >
+            ≈{fmtUsd(usd)}
+          </span>
+        </span>
+        <span className="aui-panel-cost-sub">{bits.join(" · ")}</span>
+      </summary>
+
+      {jobs.length > 0 && (
+        <div className="aui-panel-cost-jobs">
+          {jobs.map((j) => {
+            // Share is only meaningful against a non-zero total; an all-error run records calls with
+            // zero tokens, and "0%" on every row would be noise dressed as information.
+            const share = usd > 0 ? (j.usd / usd) * 100 : null;
+            return (
+              <div className="aui-panel-cost-job" key={j.key}>
+                <span className="aui-panel-cost-job-name" title={j.key}>
+                  {JOB_LABEL[j.key] ?? j.key}
+                </span>
+                <span className="aui-panel-cost-job-usd">≈{fmtUsd(j.usd)}</span>
+                {share !== null && (
+                  <span className="aui-panel-cost-job-pct">
+                    {share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`}
+                  </span>
+                )}
+                <span className="aui-panel-cost-job-meta">
+                  {j.calls.toLocaleString()} call{j.calls === 1 ? "" : "s"} · {fmtTok(j.inTok)} in ·{" "}
+                  {fmtTok(j.outTok)} out
+                  {j.errors > 0 && (
+                    // A job burning tokens on failures is the single most actionable thing this
+                    // table can show, so it gets its own colour rather than blending into the meta.
+                    <span className="aui-panel-cost-job-err"> · {j.errors} failed</span>
+                  )}
+                </span>
+                {share !== null && (
+                  <span className="aui-panel-cost-bar" aria-hidden="true">
+                    {/* floored at a hairline so a real-but-tiny slice is still visible */}
+                    <span style={{ width: `${Math.min(100, Math.max(share, share > 0 ? 1.5 : 0))}%` }} />
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </details>
+  );
+}
+
+/* ── HOW EACH PAGE WAS READ ───────────────────────────────────────────────────────────────────────
+   The cost ledger above says what the run SPENT. This says what it DIDN'T: pages the extractor read
+   straight from the page's own machine-readable markup never reached the model at all, and that is
+   the single largest lever on this scraper's bill (the extract job is ~98% of its model spend).
+   A total alone cannot show it — a run that got cheaper and a run that simply scraped fewer pages
+   look identical — so the ratio is the thing worth rendering.
+
+   ⚠️ READ PRESENCE, NEVER EQUALITY. `_extraction` is written at exactly ONE site in
+   ai_web_scraper.py (:1124) and only on the deterministic path, so "the key is there" IS the
+   signal. Matching its literal value would be a trap: it has ALREADY changed once, from "jsonld" to
+   "structured", between two reads of the same file while this component was being written. A
+   literal match would then have silently reported every page as model-read — a WRONG cost claim,
+   which is far worse than no claim. Hence: any value counts as model-free, with one explicit escape
+   hatch below so a future `_extraction:"model"` is counted correctly rather than inverted. */
+const MODEL_EXTRACTION = new Set(["model", "llm", "ai", "mistral", "gpt"]);
+
+/* Cosmetic only — the count never depends on this map. An unrecognised mode renders its raw token,
+   so a newly-added extractor is identifiable and greppable on screen instead of silently dropped.
+   `jsonld` is kept so scrapes recorded under the older name still read in English. */
+const EXTRACTION_LABEL: Record<string, string> = {
+  structured: "the page's own structured markup",
+  jsonld: "the page's own structured markup",
+  microdata: "the page's own structured markup",
+  rss: "a feed",
+};
+
+/** Split the fetched pages by how they were read. Pure and exported so it can be tested against a
+    payload produced by the real scraper, rather than a hand-copy of this logic drifting beside it. */
+export function classifyExtraction(pages?: ScrapePage[] | null) {
+  let free = 0;
+  let model = 0;
+  let unknown = 0;
+  const modes = new Map<string, number>();
+  for (const p of pages ?? []) {
+    const d = p?.data;
+    // A page we cannot classify is counted as NEITHER. Folding it into "model" would inflate the
+    // model side on no evidence; folding it into "free" would overstate the saving. It is held out
+    // of the denominator and reported separately, so the two numbers shown always add up.
+    if (!d || typeof d !== "object") {
+      unknown += 1;
+      continue;
+    }
+    const raw = (d as Record<string, unknown>)._extraction;
+    const mode = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!mode || MODEL_EXTRACTION.has(mode)) {
+      model += 1;
+      continue;
+    }
+    free += 1;
+    modes.set(mode, (modes.get(mode) ?? 0) + 1);
+  }
+  return { free, model, unknown, known: free + model, modes: [...modes.entries()] };
+}
+
+function ExtractionSplit({ pages }: { pages?: ScrapePage[] }) {
+  const { free, model, unknown, known, modes } = useMemo(
+    () => classifyExtraction(pages),
+    [pages],
+  );
+
+  /* THE DEGRADE GATE. `free === 0` covers two situations the payload CANNOT tell apart: a scrape
+     recorded before provenance existed, and one where the deterministic path simply never fired.
+     Rendering "0 of 40 read without a model call" would assert the second while possibly meaning
+     the first, so nothing renders and this panel is byte-identical to how it has always looked —
+     which also covers the `/result` KG-history branch, whose `pages` is always `[]`
+     (server.py:24239). Provenance present ⇒ the split is provable ⇒ show it. */
+  if (free <= 0) return null;
+
+  const pct = known > 0 ? (free / known) * 100 : 0;
+  const pctText = pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+  const labelFor = (m: string) => EXTRACTION_LABEL[m] ?? m;
+  const from =
+    modes.length === 1
+      ? labelFor(modes[0][0])
+      : modes.map(([m, n]) => `${labelFor(m)} (${n})`).join(", ");
+
+  const sub = [
+    `read from ${from}`,
+    model > 0 ? `${model} page${model === 1 ? "" : "s"} needed the model` : "",
+    // The scraper's own log for this path calls it "~1 extract call" saved per page, so this is its
+    // wording, not a new claim — and it keeps the ≈ the rest of the cost surface uses, because a
+    // retried page could have cost more than one.
+    `≈${free} extract call${free === 1 ? "" : "s"} avoided`,
+    // Says WHY they are out of the count rather than just labelling them "unclassified": the
+    // denominator above excludes them, so the reader is owed the reason the numbers don't sum.
+    unknown > 0 ? `${unknown} page${unknown === 1 ? "" : "s"} carried no extraction record` : "",
+  ].filter(Boolean);
+
+  return (
+    <div className="aui-panel-extract">
+      <div className="aui-panel-extract-top">
+        <span className="aui-panel-extract-head">
+          {model === 0
+            ? `All ${known} page${known === 1 ? "" : "s"} read without a model call`
+            : `${free} of ${known} pages read without a model call`}
+        </span>
+        <span className="aui-panel-extract-pct">{pctText}</span>
+      </div>
+      {/* Decorative: every number it encodes is already in the text above and below it. */}
+      <span className="aui-panel-extract-bar" aria-hidden="true">
+        <span style={{ width: `${Math.min(100, Math.max(pct, 1.5))}%` }} />
+      </span>
+      <div className="aui-panel-extract-sub">{sub.join(" · ")}</div>
+    </div>
+  );
+}
+
+/* ── HOW EACH PAGE WAS FETCHED ────────────────────────────────────────────────────────────────────
+   The block above says how each page was READ. This says how it was FETCHED, and it is the other
+   half of the same argument: once a domain hands us a challenge clearance, the rest of its pages
+   are a cookie replay over curl_cffi instead of a browser navigation. Measured live, that is
+   2.45s → 0.11s on the same domain — a 22x difference the user has no way to see, because a run
+   that got faster and a run that simply scraped fewer pages produce the identical page count.
+
+   ⚠️ THE DEGRADE GATE IS `receipt == null`, NOT `cheap === 0` — and that is deliberately UNLIKE
+   `ExtractionSplit` above, which cannot tell "no provenance recorded" from "the fast path never
+   fired" and so must hide both. Here the server has already separated them: it returns null for
+   every no-data case and a validated receipt otherwise. So `cheap: 0` is a MEASURED zero and it
+   renders — "0 of 9 pages served without a browser" is a true and useful sentence, and collapsing
+   it into silence would be the same C10 error in the other direction.
+
+   The numbers are the server's; nothing is recomputed here. */
+
+/** The rendered form of a clearance receipt, or null when there is nothing to claim. Pure and
+    exported so it can be tested against a payload the server actually produced, rather than a
+    hand-copy of this logic drifting beside it (the same discipline `classifyExtraction` gets). */
+export function summariseClearance(c?: ScrapeClearance | null) {
+  if (!c) return null;
+  const cheap = num(c.cheap);
+  const browser = num(c.browser);
+  const pages = cheap + browser;
+  // Belt to the server's braces. It already rejects these, but this component must never divide by
+  // zero or print a ratio out of a payload it did not verify itself.
+  if (pages <= 0 || cheap < 0 || browser < 0) return null;
+
+  const pct = (cheap / pages) * 100;
+  const sub = [
+    browser > 0
+      ? `${browser} page${browser === 1 ? "" : "s"} needed the browser`
+      : "the browser was never launched after the first clearance",
+    // Says WHY a page fell back rather than leaving the reader to assume the tier simply was not
+    // tried: a declined page IS counted in `browser`, so without this the two numbers look unrelated.
+    num(c.declined) > 0
+      ? `${num(c.declined)} fell back on a re-challenge`
+      : "",
+    num(c.domains) > 0
+      ? `${num(c.domains)} domain${num(c.domains) === 1 ? "" : "s"} cleared`
+      : "",
+    // ≈ because it is a per-domain mean differenced against each cheap fetch, not a stopwatch on a
+    // counterfactual — the same honesty marker the cost surface uses for its estimated dollars.
+    num(c.seconds_saved) > 0 ? `≈${fmtDur(num(c.seconds_saved))} saved` : "",
+  ].filter(Boolean);
+
+  return {
+    cheap,
+    browser,
+    pages,
+    pct,
+    head:
+      browser === 0
+        ? `All ${pages} page${pages === 1 ? "" : "s"} served without a browser`
+        : `${cheap} of ${pages} pages served without a browser`,
+    pctText: pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`,
+    sub: sub.join(" · "),
+  };
+}
+
+function ClearanceSplit({ clearance }: { clearance?: ScrapeClearance | null }) {
+  const s = useMemo(() => summariseClearance(clearance), [clearance]);
+  if (!s) return null;
+  return (
+    /* Same visual family as the extraction note above — one-line panel facts sitting under the
+       stats — so it borrows those classes wholesale rather than duplicating their values into a
+       second block that can drift. `aui-panel-tier` carries only the deltas. */
+    <div className="aui-panel-extract aui-panel-tier">
+      <div className="aui-panel-extract-top">
+        <span className="aui-panel-extract-head">{s.head}</span>
+        <span className="aui-panel-extract-pct">{s.pctText}</span>
+      </div>
+      {/* Decorative: every number it encodes is already in the text above and below it.
+          The 1.5% floor keeps a tiny-but-real share visible — but it is floored only ABOVE zero,
+          because this block (unlike the one above) does render a measured zero, and a sliver of
+          bar under "0 of 9" would draw a share that was measured not to exist. */}
+      <span className="aui-panel-extract-bar" aria-hidden="true">
+        <span style={{ width: s.pct <= 0 ? "0%" : `${Math.min(100, Math.max(s.pct, 1.5))}%` }} />
+      </span>
+      <div className="aui-panel-extract-sub">{s.sub}</div>
+    </div>
+  );
+}
+
+/* ── WHAT DYNAMIC PAGINATION RECOVERED ────────────────────────────────────────────────────────────
+   The two blocks above are about pages. This one is about what was INSIDE them, and it is the only
+   receipt here that can change a number the user already believes.
+
+   A load-more or infinite-scroll list used to give up its first screen and nothing else, and the
+   run reported that as a completed page — so "8 items" and "8 items, and there were 50" were
+   indistinguishable. Measured on the fixture corpus, exhausting the list takes 10 → 40 items on an
+   infinite feed, and 50 items out of a virtualised list that never had more than 8 nodes in the DOM
+   at once. That difference is invisible in a page count, which is exactly why it gets a line.
+
+   ⚠️ THE CAP WARNING IS THE POINT OF THIS BLOCK, not a decoration on it. `capped > 0` means at
+   least one list stopped on a budget instead of on the end of the list, so the item count is a
+   FLOOR. Rendering that number bare would be the failure this whole rebuild keeps closing — a
+   truncated result presented as a complete one. The server refuses to send a receipt that cannot
+   answer the question (`capped` is required there, never defaulted to 0), so by the time it reaches
+   this function the honest answer always exists.
+
+   ⚠️ AND NO BAR, unlike both siblings. Their bars encode a real proportion — cheap of total, markup
+   of total. There is no denominator here: nothing knows how long the list actually was, which is
+   the entire reason `capped` has to be stated in words. A bar would have to be drawn from
+   capped/pages, i.e. a progress bar that fills up as the news gets worse. */
+
+/** The rendered form of an exhaust receipt, or null when there is nothing to claim. Pure and
+    exported for the same reason `summariseClearance` is: so it can be tested against a payload the
+    server actually produced rather than a hand-copy of this logic drifting beside it. */
+export function summariseExhaust(e?: ScrapeExhaust | null) {
+  if (!e) return null;
+  const pages = num(e.pages);
+  const items = num(e.items);
+  const capped = num(e.capped);
+  // Belt to the server's braces — it rejects all of these, but this component must never print a
+  // count out of a payload it did not check itself.
+  if (pages <= 0 || items < 0 || capped < 0 || capped > pages) return null;
+
+  const pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const kinds = e.kinds ?? {};
+  const detail = [
+    // Named in the user's language, not the probe's enum.
+    num(kinds.load_more) > 0 ? `${num(kinds.load_more)} load-more` : "",
+    num(kinds.infinite_scroll) > 0 ? `${num(kinds.infinite_scroll)} infinite-scroll` : "",
+    num(e.steps) > 0 ? pl(num(e.steps), "step", "steps") : "",
+    // Says the endpoint was FOUND, never what it was: the URL carries session tokens and stays
+    // server-side (see `_scrape_exhaust_receipt`). "walkable" is the part worth surfacing anyway —
+    // it means the rest of the list can be paged without a browser at all.
+    num(e.endpoints) > 0
+      ? `${pl(num(e.endpoints), "list endpoint", "list endpoints")} found${
+          num(e.walkable) > 0 ? ` (${num(e.walkable)} pageable directly)` : ""
+        }`
+      : "",
+  ].filter(Boolean);
+
+  return {
+    pages,
+    items,
+    capped,
+    // "recovered" and not "found": these are items the run would NOT have had without exhausting
+    // the list, which is the fact being reported.
+    head: `${pl(pages, "page", "pages")} exhausted · ${pl(items, "item", "items")} recovered`,
+    sub: detail.join(" · "),
+    /* Present ⇔ the count is a floor. Worded so it survives being read alone, because on a narrow
+       rail this is the line that wraps. "every list" (not "all N lists") when nothing finished,
+       because that is the case where the total is least knowable and the plainest phrasing is the
+       one that says so. */
+    warn:
+      capped > 0
+        ? `${
+            capped === pages && pages > 1
+              ? "every list"
+              : `${capped} ${capped === 1 ? "list" : "lists"}`
+          } hit a limit before the end — ${items} is a floor, not the total`
+        : "",
+  };
+}
+
+function ExhaustSplit({ exhaust }: { exhaust?: ScrapeExhaust | null }) {
+  const s = useMemo(() => summariseExhaust(exhaust), [exhaust]);
+  if (!s) return null;
+  return (
+    /* Wears the sibling classes so the four receipts read as one group; `aui-panel-exhaust` carries
+       only the deltas (no bar, and the warning row). */
+    <div className="aui-panel-extract aui-panel-tier aui-panel-exhaust">
+      <div className="aui-panel-extract-top">
+        <span className="aui-panel-extract-head">{s.head}</span>
+      </div>
+      {s.sub && <div className="aui-panel-extract-sub">{s.sub}</div>}
+      {/* Not `aria-hidden`, and not colour alone: the triangle is real text and the sentence states
+          the consequence, so the warning survives a screen reader and a monochrome display. */}
+      {s.warn && (
+        <div className="aui-panel-exhaust-warn" role="status">
+          <span aria-hidden="true">⚠</span> {s.warn}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── WHAT WAS DROPPED BEFORE IT WAS COUNTED ───────────────────────────────────────────────────────
+   The mirror of the block above, and it belongs next to it for exactly that reason: `ExhaustSplit`
+   says the real list was LONGER than the number on screen, this says the collected set was.
+
+   ⚠️ A MEASURED ZERO RENDERS AS NOTHING, and that is a deliberate choice rather than an oversight.
+   "0 duplicates dropped" is a true statement about a run and a completely uninteresting one — it is
+   the default outcome, and printing it on every scrape would bury the case that matters. What must
+   never happen is the inverse: an UNREADABLE receipt rendering as "0 dropped", which asserts
+   something nobody measured. The server closes that off by returning the whole receipt as absent
+   when any required field is unreadable, so by the time it arrives here a zero is a real zero.
+
+   No bar, on the same grounds as `ExhaustSplit`: `dropped/seen` is a proportion, but drawing it
+   would make a well-behaved crawl of a repetitive site look like a problem. The threshold is stated
+   instead, because "how similar did two things have to be" is the only question a reader has. */
+/** Exported for the same reason `summariseExhaust` and `summariseClearance` are: so the rendering
+ *  can be checked against a payload the server actually produced rather than a hand-copy of it. */
+export function summariseDedup(d?: ScrapeDedup | null) {
+  if (!d) return null;
+  const seen = num(d.items_seen);
+  const dropped = num(d.duplicates_dropped);
+  if (dropped <= 0 || seen <= 0 || dropped > seen) return null;
+  const top = Object.entries(d.by_domain ?? {})
+    .slice(0, 3)
+    .map(([h, n]) => `${h} ${n}`)
+    .join(" · ");
+  return {
+    head: `${dropped.toLocaleString()} near-duplicate ${dropped === 1 ? "item" : "items"} dropped of ${seen.toLocaleString()} collected`,
+    sub: [
+      top,
+      typeof d.hamming_threshold === "number"
+        ? `matched within ${d.hamming_threshold} bits`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+function DedupSplit({ dedup }: { dedup?: ScrapeDedup | null }) {
+  const s = useMemo(() => summariseDedup(dedup), [dedup]);
+  if (!s) return null;
+  return (
+    <div className="aui-panel-extract aui-panel-tier aui-panel-exhaust">
+      <div className="aui-panel-extract-top">
+        <span className="aui-panel-extract-head">{s.head}</span>
+      </div>
+      {s.sub && <div className="aui-panel-extract-sub">{s.sub}</div>}
+    </div>
+  );
+}
+
+/* ── THE WORKSPACE'S REMAINING ALLOWANCE ──────────────────────────────────────────────────────────
+   The odd one out here, and placed apart from the four receipts for that reason: everything above
+   is a fact about THIS run, and this is workspace state that decides whether there can be a NEXT
+   one. The server resolves it from the CALLER, not from the job.
+
+   ⚠️ IT IS SILENT ALMOST ALWAYS, BY DESIGN. `summariseQuota` returns null when quotas are off and
+   when the workspace is comfortably under every ceiling, which is the normal case — a permanent
+   "2 of 20 scrapes used" line on every panel is noise that teaches people to stop reading it. It
+   speaks in exactly three situations: the allowance is spent, a ceiling is close, or the numbers
+   could not be READ — and that third one prints no number at all, because the state is zero-filled
+   on a failed read and "0 of 20 used" would be a fabricated measurement. */
+function QuotaLine({ quota }: { quota?: ScrapeQuota | null }) {
+  const s = useMemo(() => summariseQuota(quota), [quota]);
+  if (!s) return null;
+  return (
+    <div
+      className={cn(
+        "aui-panel-quota",
+        s.tone === "blocked" && "aui-panel-quota--blocked",
+        s.tone === "unknown" && "aui-panel-quota--unknown",
+      )}
+      role="status"
+    >
+      <span className="aui-panel-quota-head">{s.head}</span>
+      <span className="aui-panel-quota-sub">{s.sub}</span>
+    </div>
+  );
+}
+
+/* ── WHAT A PROMPT-DRIVEN RUN ACTUALLY COLLECTED ──────────────────────────────────────────────────
+   When the user said in plain language what to pull out, the answer is a TABLE — rows of the thing
+   they asked for, with their own columns. Rendering it as the prose line every other scrape item
+   uses would throw away the entire point of asking: the whole reason to name `monthly_price` is to
+   be able to read the prices down a column and compare them.
+
+   ⚠️ THE DEGRADE GATE, same discipline as ExtractionSplit above. `fields` is written by
+   `ai_web_scraper.envelope_item` and ONLY on the prompt-driven path, so its presence IS the signal
+   that this run was prompt-driven — nothing here needs the server to declare it. No item carries a
+   payload ⇒ nothing renders ⇒ an ordinary scrape's panel is byte-identical to how it has always
+   looked. That also covers the `/result` KG-history branch, whose items are rebuilt from
+   `structured_fields` and carry no `fields` key (server.py `_persisted_workspace_scrapes`). */
+const FIELD_ROWS_SHOWN = 40;
+
+function ExtractedFields({
+  items,
+  schema,
+}: {
+  items?: ScrapeItem[] | null;
+  schema?: ExtractSchema | null;
+}) {
+  const rows = useMemo(() => itemsWithFields(items), [items]);
+  const cols = useMemo(() => fieldColumns(rows, schema), [rows, schema]);
+
+  if (rows.length === 0 || cols.length === 0) return null;
+
+  // The item name comes from the schema when the server recorded one, else from the items' own
+  // `type` (which envelope_item sets to the schema's item_name) — so the heading is right either
+  // way, and falls back to a neutral word rather than inventing a label.
+  const itemName = schema?.item_name || rows.find((r) => r.type)?.type || "";
+  const shown = rows.slice(0, FIELD_ROWS_SHOWN);
+
+  return (
+    <>
+      <div className="aui-panel-sec">
+        Extracted{itemName ? ` ${humanizeFieldName(String(itemName))}` : " fields"}
+        <span className="aui-panel-sec-n">
+          {rows.length} row{rows.length === 1 ? "" : "s"}
+        </span>
+      </div>
+      <div className="aui-panel-fields">
+        <table className="aui-panel-fields-table">
+          <thead>
+            <tr>
+              {cols.map((c) => (
+                <th key={c} scope="col" title={c}>
+                  {humanizeFieldName(c)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r, i) => (
+              <tr key={`${i}-${r._url ?? ""}`}>
+                {cols.map((c) => {
+                  const v = formatFieldValue((r.fields ?? {})[c]);
+                  return (
+                    <td key={c} title={v || undefined}>
+                      {/* An empty cell is left EMPTY, not filled with a dash or a "n/a": the page
+                          did not state this field, and a placeholder reads as data. */}
+                      {v}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > shown.length && (
+        <div className="aui-panel-fields-more">
+          Showing the first {shown.length} of {rows.length} — all of them are in the knowledge graph.
+        </div>
+      )}
+    </>
+  );
+}
+
 function ScrapeBody() {
   // The panel is opened FOR a specific scrape (panel-store carries its id), so it must poll THAT
   // one. Polling the bare endpoint returned whichever run started most recently — so opening the
@@ -105,6 +835,28 @@ function ScrapeBody() {
   const [status, setStatus] = useState<ScrapeStatus | null>(null);
   const [result, setResult] = useState<ScrapeResult | null>(null);
   const [stopping, setStopping] = useState(false);
+  // THE LEDGER IS HELD SEPARATELY FROM `status`, and STICKILY. Its source file is rewritten
+  // non-atomically on every URL outcome, so a poll landing mid-write reads truncated JSON and the
+  // server answers `llm: null` — and a `status` restart (or the fail-closed ownership branch) omits
+  // it too. Reading it straight off `status` would make the whole cost block blink out and back on
+  // a healthy run. Keeping the last good value means a transient never un-tells the user something
+  // true; a genuinely absent ledger stays null and renders nothing.
+  const [llm, setLlm] = useState<ScrapeLlm | null>(null);
+  // Sticky for the SAME reason, out of the SAME file: a mid-write poll blanks both receipts at
+  // once, and letting the fetch-tier line blink out mid-run would un-tell the user something true.
+  const [clearance, setClearance] = useState<ScrapeClearance | null>(null);
+  // Sticky on the SAME grounds, out of the SAME file. It matters a little more here than for its
+  // siblings: this receipt is the one carrying the cap warning, and a mid-write poll blanking it
+  // would briefly un-say "the list may hold more" — the one sentence that must not flicker.
+  const [exhaust, setExhaust] = useState<ScrapeExhaust | null>(null);
+  // Sticky out of the SAME sidecar, for the SAME reason as its three siblings above.
+  const [dedup, setDedup] = useState<ScrapeDedup | null>(null);
+  /* NOT out of the sidecar — this one is read from the database per poll, and it is kept only
+     because the fail-closed not-owner branch omits it entirely (as it omits every other receipt),
+     which would blink the line out mid-run. Every poll that HAS a reading overwrites, so a stale
+     value can never outlive a fresher one: the allowance genuinely changes as runs complete, and
+     pinning the first reading would leave a "low" warning up after the window had rolled. */
+  const [quota, setQuota] = useState<ScrapeQuota | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
 
   // Self-rescheduling setTimeout, NOT setInterval: a slow response can then never stack
@@ -117,6 +869,14 @@ function ScrapeBody() {
     let timer: ReturnType<typeof setTimeout>;
     let idles = 0;                       // consecutive polls that showed nothing running
     const IDLE_RETRIES = 12;             // ≈1 min of slow retries before giving up
+    // The sticky ledger belongs to ONE run: re-opening the panel for a different scrape must not
+    // keep showing the previous run's cost until the new one has made its first model call.
+    setLlm(null);
+    setClearance(null);
+    setExhaust(null);
+    setDedup(null);
+    // Not reset: the allowance belongs to the WORKSPACE, not to the run being watched, so it is
+    // still true across a switch from one scrape's panel to another's.
     const tick = async () => {
       if (!alive) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
@@ -131,6 +891,23 @@ function ScrapeBody() {
         if (!alive) return;
         setStatus(st);
         setResult(rs);
+        // Advance the ledger only on a real reading. `calls > 0` is the gate that keeps a
+        // freshly-started run (ledger present, nothing called yet) from flashing an empty receipt.
+        if (st?.llm && num(st.llm.calls) > 0) setLlm(st.llm as ScrapeLlm);
+        // No `> 0` gate needed here, unlike the ledger above: the server only ever emits this key
+        // once at least one page has been fetched, so its mere presence IS the real reading.
+        if (st?.clearance) setClearance(st.clearance as ScrapeClearance);
+        // Same terms as `clearance`: the server only emits this key once a page has actually been
+        // driven to exhaustion (it requires `pages > 0`), so its presence IS the real reading.
+        if (st?.exhaust) setExhaust(st.exhaust as ScrapeExhaust);
+        // Same terms again: the server drops the whole receipt rather than emit an unreadable one,
+        // so its presence IS the real reading.
+        if (st?.dedup) setDedup(st.dedup as ScrapeDedup);
+        // Validated here rather than trusted, exactly like the four above — `normalizeQuota`
+        // returns null for any shape it cannot stand behind, so a bad payload shows nothing
+        // instead of a plausible-looking allowance.
+        const qn = normalizeQuota(st?.quota);
+        if (qn) setQuota(qn);
         // Only a TERMINAL status ends the poll. `idle` does NOT mean finished — the server answers
         // `{status:"idle"}` whenever it can't attribute the caller to the scrape's owning workspace
         // (`_scrape_owned_by_caller` fails CLOSED), and it also resets to idle across a restart
@@ -189,6 +966,17 @@ function ScrapeBody() {
     }
     return [...m.entries()];
   }, [seeds, result?.pages]);
+
+  /* The pinned extraction schema, read from wherever the server happens to record it. Purely
+     cosmetic — it orders and names the columns; the table renders from the items alone if it is
+     absent, which is what keeps this working against a server that records nothing. */
+  const extractSchema = useMemo(
+    () =>
+      normalizeSchema(status?.extract_schema) ??
+      normalizeSchema(status?.schema) ??
+      normalizeSchema(result?.extract_schema),
+    [status?.extract_schema, status?.schema, result?.extract_schema],
+  );
 
   const stop = async () => {
     setStopping(true);
@@ -254,6 +1042,40 @@ function ScrapeBody() {
           </div>
         </div>
 
+        {/* What the scrape actually cost. Renders NOTHING unless the run carries a ledger, so a
+            pre-ledger run is byte-identical to before. Deliberately NOT a fourth stat tile: the
+            three above are measured COUNTS and this is a list-price ESTIMATE, and giving an
+            estimate the same 17px headline rank as three ground-truth facts would misrepresent it.
+            It sits with them, one step down, marked ≈, and opens into the per-job split. */}
+        <ScrapeCost llm={llm} items={num(result?.item_count)} />
+
+        {/* …and what it avoided spending. Deliberately a SIBLING of the cost card, not a row inside
+            it: `ScrapeCost` returns null when the run made zero model calls, and a run where EVERY
+            page was read from markup is exactly the run where "no model call" matters most. Nesting
+            it would have hidden the best result the feature can produce. */}
+        <ExtractionSplit pages={result?.pages} />
+
+        {/* …and how it fetched them. A THIRD sibling rather than a row inside either card above:
+            it is a fact about the FETCH, not about the model bill, and the run where it matters
+            most — every page after the first served by a cookie replay — is exactly the run where
+            `ScrapeCost` may have returned null and taken this down with it. Renders nothing until
+            the run's sidecar carries the receipt, so a scrape without it is byte-identical to
+            before: this block does not exist. */}
+        <ClearanceSplit clearance={clearance} />
+
+        {/* …and what dynamic pagination pulled out of the pages once they were open. A FOURTH
+            sibling, for the same reason the third is one: it is a fact about the ITEMS, not about
+            the bill or the fetch, and the run where it matters most is a cheap markup-read crawl
+            where both cards above may have returned null. Renders nothing until the run's sidecar
+            carries the receipt, so a scrape without it is byte-identical to before. */}
+        <ExhaustSplit exhaust={exhaust} />
+
+        {/* …and its mirror: what was thrown away before it was counted. A FIFTH sibling on the
+            same reasoning — `capped` and `duplicates_dropped` are the two facts that change what
+            "items extracted" in the stat row above actually means, and one of them was already
+            shown while the other was written to the sidecar and read by nobody. */}
+        <DedupSplit dedup={dedup} />
+
         {/* the not-owner /status branch omits kg_ingest entirely → always optional-chain */}
         {status?.kg_ingest?.status && (
           <div className="aui-panel-kg">
@@ -263,12 +1085,20 @@ function ScrapeBody() {
               : ""}
           </div>
         )}
+        {/* Below the run's own receipts on purpose: this is not about the scrape being watched, it
+            is about whether there can be another one. Silent unless it has something to say. */}
+        <QuotaLine quota={quota} />
+
         {status?.error && <div className="aui-panel-err">{status.error}</div>}
         {status?.status === "stopped" && (
           <div className="aui-panel-note">
             Stopped — the {result?.page_count ?? 0} pages already scraped are kept.
           </div>
         )}
+
+        {/* ABOVE the activity log deliberately: on a prompt-driven run this IS the result, and the
+            log is the receipt for how it was obtained. Renders nothing on an ordinary scrape. */}
+        <ExtractedFields items={result?.items} schema={extractSchema} />
 
         <div className="aui-panel-sec">Activity</div>
         <div className="aui-scrape-log" ref={logRef}>

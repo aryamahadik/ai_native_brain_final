@@ -1,5 +1,5 @@
 # Rendered into /etc/systemd/system/atmos-backend.service by deploy/setup.sh
-# (__REPO__ / __USER__ / __PY__ are substituted with real values).
+# (__REPO__ / __USER__ / __PY__ / __CHROME_BIN__ are substituted with real values).
 [Unit]
 Description=Atmos/Vernais backend (FastAPI, single uvicorn worker + brain + kg_worker)
 After=network.target docker.service
@@ -19,6 +19,55 @@ Environment=BRAIN_PYTHON=__PY__
 # where deploy/setup.sh installed Playwright's Chromium (shared path so the service user can read it) —
 # the PDF-report subprocess (reports/pdf_render.py) looks here for the browser binary.
 Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+# The WEB SCRAPER's browser — a DIFFERENT binary from the Playwright Chromium above, and deliberately
+# so: the scraper drives real google-chrome-stable (installed by setup.sh §1c), Playwright's Chromium
+# only renders first-party PDF reports. Pinned at setup time instead of searched at runtime, because
+# selenium_driverless's find_chrome_executable() iterates a SET and Python randomises str hashing per
+# process — on a box with both browsers the binary that launches can differ between runs, which breaks
+# fingerprint consistency AND makes any block-rate measurement meaningless.
+# Reaches the scrape subprocess via the SCRAPER_ prefix in server.py's untrusted_env() allowlist.
+# An EMPTY value is safe: ai_web_scraper treats "" as falsy and falls back to its own deterministic
+# which() order, so a box with no Chrome degrades rather than crashing.
+Environment=SCRAPER_CHROME_BIN=__CHROME_BIN__
+#
+# ⚠️ THIS ONE LINE IS WHAT MAKES BROWSER SCRAPING WORK AT ALL IN PRODUCTION.
+# ai_web_scraper._ssrf_pin() FAILS CLOSED: with ATMOS_ENV=production and NEITHER
+# SCRAPER_EGRESS_PROXY NOR SCRAPER_CHROME_PIN_DNS set, it raises SsrfError before every navigation,
+# so the browser fetches nothing — no Chrome install, Xvfb display, font set or fingerprint work
+# changes that. It is a deliberate SOC-2 control (the reused-singleton Chrome re-resolves DNS at
+# connect time, so a fast-flip rebind could otherwise reach an internal IP), and the fix is to
+# satisfy it rather than to weaken it.
+#
+# Of the two accepted mitigations we choose the DNS pin, because this deployment uses NO PROXY by
+# design: it costs no infrastructure, and it is strictly safer than leaving it unset — it adds
+# --host-resolver-rules denying the browser's own resolver any route to the cloud metadata endpoint
+# (169.254.169.254), metadata.google.internal and localhost. So this both UNBLOCKS scraping and
+# HARDENS it; there is no trade-off being made here.
+#
+# An egress proxy remains the complete answer to DNS rebinding (it terminates the connection and can
+# re-check the resolved address). If one is ever introduced, set SCRAPER_EGRESS_PROXY and keep this.
+Environment=SCRAPER_CHROME_PIN_DNS=1
+#
+# HEADFUL SCRAPING (opt-in) is NOT configured here, and that is a MEASURED default, not an oversight.
+# The 15.2%-headless-vs-7.2%-headed soft-block figure is PUBLISHED (arXiv 2606.14525, 40,000
+# datacenter-IP page visits against a 2024-era headless Chromium). Everything that gap was about has
+# since changed on our side: Patchright closes the CDP leaks, _apply_identity aligns UA + client
+# hints + timezone + locale on both drivers, and P6 passes a challenge ONCE per domain and then
+# serves the rest of it over curl_cffi with the earned cf_clearance — so the browser is not even the
+# thing most pages are fetched with any more. An interleaved local A/B (see deploy/README.md) found
+# headless and headful IDENTICAL in extracted items and identical in every identity property except
+# display geometry. What it could NOT measure is block rate, which is a property of real anti-bot
+# vendors on real sites. So: leave this off until a real-site A/B with a block-rate counter says
+# otherwise — turning it on costs a service to run and buys an unquantified amount here.
+#
+# To run the headed arm, set SCRAPER_HEADFUL=1 (1/true/yes) and re-run deploy/setup.sh: it
+# installs+enables atmos-xvfb.service (a virtual :99 display) and writes a DROP-IN at
+#   /etc/systemd/system/atmos-backend.service.d/10-headful-scraper.conf
+# carrying DISPLAY=:99, SCRAPER_HEADLESS=0 and SCRAPER_WINDOW_SIZE. It lives in a drop-in rather than
+# in this file so the change is reversible, and reversible means the BOX: re-running setup.sh without
+# the flag deletes the drop-in AND `systemctl disable --now atmos-xvfb`. Deleting the drop-in alone
+# would restore this unit while leaving an X server running at every boot that nothing explains —
+# which is why the revert does both. See deploy/README.md → "Web-scraper environment".
 ExecStart=__PY__ __REPO__/server.py
 Restart=always
 RestartSec=3

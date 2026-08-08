@@ -1,0 +1,8 @@
+User-agent: Googlebot
+Disallow: /nogoogle/
+
+User-agent: Bingbot
+Disallow: /nobing/
+
+User-agent: *
+Disallow: /private/

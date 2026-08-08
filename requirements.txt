@@ -44,7 +44,73 @@ beautifulsoup4==4.14.3
 trafilatura==2.0.0
 lxml==6.0.2
 ddgs==9.10.0
-selenium-driverless==1.9.4        # the AI web scraper drives real headless Chrome (needs Chrome on the host)
+
+# ⚠️ LICENCE — selenium-driverless is NOT LICENSED FOR THIS PRODUCT, and is pinned here only for the
+#    duration of the flag-gated migration. Its own PyPI Summary reads, verbatim: "Undetected selenium
+#    without chromedriver usage (Non-commercial use only!)", and its dist-info carries
+#    `Classifier: License :: Free for non-commercial use`. The LICENCE is CC BY-NC-SA 4.0 with a
+#    custom addition to Section 1(k), quoted verbatim from the installed LICENSE.md:
+#
+#        "A business, project or public agreement with a commercial intent of any kind which profits
+#         more than, or equal to 7'000 US-Dollar per month, or any monetary equivalent to that, is
+#         not subject to this definition of NonCommercial."
+#
+#    …followed by "If you wish to use this project commercially, you can contact the Author for a
+#    custom License. This usually includes a fee of around 5-6% based on your current profit."
+#    This is a HOSTED, COMMERCIAL, MULTI-TENANT product, so the NC term alone disqualifies it. The
+#    ShareAlike term is an INDEPENDENT second problem: SA asks that derivative works be licensed
+#    alike, which is incompatible with a proprietary codebase. Last release 2024-10-22 (unmaintained).
+#
+#    REMOVAL PLAN — STEP 1 OF 2 IS DONE. `patchright` below is the replacement, and as of 2026-08-08
+#    `SCRAPER_DRIVER` DEFAULTS TO `patchright`: every unconfigured box now scrapes on the Apache-2.0
+#    driver. This pin survives ONLY as the rollback target — `ai_web_scraper` still imports
+#    selenium_driverless at module scope and `sys.exit(1)`s without it, so deleting the line today
+#    would make `SCRAPER_DRIVER=driverless` unbootable rather than merely unused.
+#
+#    ⚠️ THE EXPOSURE IS NOT CLOSED WHILE THIS LINE EXISTS. Defaulting away from a package is not the
+#    same as not distributing it: we still ship it, and NC/SA bind on distribution. Closing it is a
+#    SEPARATE change — drop the module-scope import (make it lazy, behind the `driverless` branch of
+#    `_get_driver`, the way `scraper_patchright` is already imported), then delete this line. Do that
+#    once the patchright default has run in production long enough that the rollback is not needed.
+selenium-driverless==1.9.4        # ⚠️ CC BY-NC-SA (non-commercial) — ROLLBACK TARGET ONLY; see above.
+
+# The replacement browser driver. Apache-2.0 (verified from the installed dist-info:
+# `License-Expression: Apache-2.0`) — permissive, consistent with the same hosted-service rule that
+# keeps kreuzberg and PyMuPDF out of this file.
+#
+# Patchright is a Playwright FORK that patches the `Runtime.enable` / `Console.enable` CDP leaks and
+# the automation launch flags at FRAMEWORK level. Two facts about its browser, both MEASURED by
+# executing the tools rather than read from docs, because they decide what deploy/setup.sh provisions:
+#
+#   1. IT NEEDS NO SEPARATE BROWSER DOWNLOAD ON A BOX WE ALREADY SET UP. patchright 1.58.2 pins
+#      chromium revision 1208 (Chrome for Testing 145.0.7632.6) — the IDENTICAL revision playwright
+#      1.58.0 pins. `python -m patchright install --dry-run chromium` and the playwright equivalent
+#      both print `Install location: /opt/ms-playwright/chromium-1208`, and both fetch from
+#      cdn.playwright.dev. Patchright patches the DRIVER JS, not the browser binary, so the artifact
+#      is the same one setup.sh already installs for the PDF report renderer.
+#   2. …AND THE SCRAPER DOES NOT LAUNCH THAT CHROMIUM ANYWAY. scraper_patchright.py launches
+#      `executable_path` (= SCRAPER_CHROME_BIN, pinned by setup.sh to google-chrome-stable) or falls
+#      back to `channel="chrome"`, which patchright's registry resolves to /opt/google/chrome/chrome
+#      on Linux — REAL Google Chrome, which setup.sh §1c already installs. Patchright's own guidance
+#      is to prefer real Chrome over bundled Chromium for stealth, and §1c documents independently
+#      why Chromium is not Chrome to an anti-bot vendor (no H.264/AAC, no Widevine, version drift).
+#
+# It ships its own ~118 MB node driver in the wheel; that is the package size, not a browser.
+patchright==1.58.2
+
+# HTTP client with TLS/JA3 + HTTP2 IMPERSONATION (MIT). Needed by a later phase of the scraper
+# rebuild: a plain-requests/httpx fetch is fingerprintable at the TLS layer regardless of headers,
+# which is why CLAUDE.md §0br measured bbb.org and trustpilot.com returning 403 to curl even with a
+# full browser header set — Cloudflare-class protection fingerprints the TLS/HTTP2 stack, not the
+# headers. curl_cffi is the cheap tier BELOW spinning up Chrome for that class of page.
+#
+# ⚠️ HONESTY ON THIS PIN, because it is exactly the failure class this whole block exists to close:
+#    0.16.0 is the current stable on PyPI (checked) and requires-python >=3.10, which this box
+#    satisfies. But it is NOT import-verified in any interpreter on this machine — the only build
+#    present anywhere is 0.14.0, and that is in the DEVELOPER'S SYSTEM PYTHON, not in the server's
+#    venv. So `setup.sh` runs the first real import of it, and the §1d report below prints the
+#    result at SETUP time rather than leaving it to surface as a scrape failure months later.
+curl_cffi==0.16.0
 
 # ── media (character avatars, inline email logos) ──
 pillow==12.2.0

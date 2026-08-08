@@ -1,0 +1,5 @@
+﻿User-agent: *
+
+# a comment after the blank line, before any rule
+
+Disallow: /secret

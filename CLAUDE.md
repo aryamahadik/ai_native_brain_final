@@ -5967,3 +5967,1105 @@ and the remove() cleanup it already gets right.
 with select options resolved, checkbox state, nesting, tables, code fence → deleted) · frontend
 `tsc` clean + production build clean · changelog tests 8/8 · all 7 repo gates green. Knobs:
 `PAGES_ATTACH_MAX_CHARS`, `PAGES_ATTACH_SUBPAGE_DEPTH`, `PAGES_ATTACH_SUBPAGE_MAX`.
+
+## 0ca. WEB SCRAPER REBUILD — P0-P12 + Track G: instrumentation, bypass, deterministic extraction, the wizard, the driver licence, the clearance economy, dynamic pagination, contexts, concurrency, and good-faith crawling (2026-08-08)
+
+Verify: **`python3 tools/run_all_gates.py`** — the whole suite, **1790 passed, 0 failed across 15
+gates** (2026-08-08). It exists because the suite used to be run as
+`... | grep -E "[0-9]+ passed" | tail -1`, which keeps the TALLY and throws away the `FAIL [group]`
+lines every gate already prints: an intermittent 2-check failure was reproduced **six times without
+anyone learning WHICH two checks**. **A tally is a number; a check name is a diagnosis.** It also
+PINS each gate's interpreter and refuses to start if one is missing, rather than falling back to
+whatever `python3` is on PATH (C12) — a browser gate run under `.venv` SKIPS its real work and
+reports green.
+
+| gate | interp | result |
+|---|---|---|
+| `verify_scraper` (G0-G40) | venv | **572** passed, 0 failed, **4 skipped** |
+| `verify_scrape_stop` | system | 37 |
+| `verify_scraper_cache` (P10) | venv | 120 |
+| `verify_batch_0726` | venv | 120 |
+| `verify_tier_parity` | venv | 29 |
+| `verify_p9_concurrency` | venv | 40 |
+| `verify_extract_deterministic` (P7c, D0-D9) | venv | 88 |
+| `verify_pagination_scope` (P7b) | system | 20 |
+| `verify_robots` (Track G.1) | system | 125 |
+| `verify_scrape_concurrency` | system | 84 |
+| `verify_context_isolation` (P8) | system | 81 |
+| `verify_exhaust_live` (P7d) | system | 35 |
+| `fixtures.scraper.loader` | system | 400 |
+| `fixtures.scraper.browser_selftest` | system | 38 |
+| `scraper_e2e` (offline) | system | 1 verdict |
+
+The 4 skips are `patchright`/`curl_cffi`/`selenium_driverless` absent from `.venv`, plus `G28`, which
+correctly refuses to assert against a curl_cffi it cannot import rather than measure its own absence.
+Living plan: `docs/SCRAPER_REBUILD.md`. G0-G5 gate P0, G6-G10 P1, G11-G16 P2, G17-G21 P3/P4, G22-G25
+P5, G26-G30 P6, G31-G36 P7, **G37-G40 P11**. `G41`/`G42` remain **commented stubs** (pagination
+bounding, and P2's "the structured path DECLINES the wrong list") — the only placeholders left.
+
+⚠️ **THE MOVING TARGET, AND THE PART OF IT THAT WAS WRONG.** Earlier write-ups recorded, correctly,
+that `verify_scraper` read **404/0/4 both before and after `scraper_exhaust.py` landed and was wired
+in** — a whole module shipped without moving the tally by one — then **527** an hour later as
+`G31`-`G36` appeared, and it is **572** now. Those are HISTORICAL readings and each was true when
+taken. **But the conclusion drawn in that window — "the defect survived the gates: `infinite_live`
+still returns 20 of 40" — is now FALSE**, fixed by P7d: the termination rule reads evidence rather
+than counting barren rounds, and the real browser recovers **40/40**. The correction is kept visible
+rather than deleted, because the reasoning that produced it is still right (**re-run before quoting a
+tally; re-measure before believing a green one**) and because a doc that silently rewrites its own
+history teaches nothing.
+⚠️ **`ai_web_scraper.py` and the gates are under CONCURRENT edit** — the check count went
+97→188→191→293→346→348→404→527→**572**, the fixture corpus went 11→15→**17** files and 230→400
+checks (15→17 landed between two runs in the SAME verification pass), `G22`-`G25` then `G26`-`G30`
+then `G37`-`G40` appeared, the pagination/model stubs slid `G26`/`G27`→`G31`/`G32`→`G41`/`G42`, and
+**every line number in this section moved** (`_ssrf_pin` 276→483, `record_llm_usage` 202→381, the
+cheap-tier return 657→1166, the orphan sweep 2240→3095). Line cites have therefore been replaced with
+FUNCTION NAMES throughout this section — that is C11 applied to prose, not just to gates. Cite a gate
+by NAME (`G15`), never by ordinal; **re-run before quoting a tally, and re-run again before believing
+a single red** — a single `G16` failure seen mid-session was a transient read of a fixture file being
+written, and three consecutive re-runs were clean.
+**`G25` was RED with 3 real failures while P5 was in flight; it is now GREEN** — the fix and what it
+caught are recorded under P5, because a defect that was found and closed is worth more than one that
+was never written down.
+
+**P0 — THE COST LEDGER, AND THE FINDING THAT IT WAS UNREACHABLE.** The scraper ran ONE model
+(codestral-2508) for five different jobs and emitted stage logs but **no token or cost receipt**, so
+every "this will cut cost by X%" claim was arithmetic over a guessed token profile. Now
+`ai_web_scraper.record_llm_usage` buckets tokens/USD/latency **per job**,
+`llm_ledger()` hands out a deep COPY (it is serialised into the status file and returned to
+callers; handing out the live dict lets any consumer corrupt the run's own accounting), and
+`_llm_budget_check()` enforces `SCRAPER_MAX_RUN_USD`. **The cap is checked BEFORE the call,
+inside the retry loop, and re-raised** — a ceiling consulted after `client.chat.complete()` has
+already paid for the call it was meant to prevent, and a `LlmBudgetExceeded` swallowed by the generic
+`except Exception` would make the loop burn its whole backoff ladder against a wall. G3 asserts both
+STRUCTURALLY (statement index within the loop body), never by line number.
+**The headline P0 finding was that the receipt could not be seen from anywhere:** `grep -n
+"_status.json" server.py` → **no match** (the eight `status_file` hits are the KG ingest worker's
+receipt, a different file entirely), and in the DETACHED path — the production default — the
+scraper's return value is **discarded**, so `result["llm"]` never reached the done-file either. The
+ledger existed, was correct, was written to disk, and was observable by nobody. Fixed by
+`_scrape_status_path()` / `_scrape_llm_ledger()` in `server.py` (mtime+size cached, bounded, never
+raises), surfaced as `llm` on the status endpoint. ⚠️ Derive the sidecar from the BASENAME
+(`p.with_name(p.stem + "_status.json")`), never `str.replace(".json", "_status.json")` over the whole
+path. A run with no `llm` key reports **PREDATES INSTRUMENTATION**, never `$0.00` — a missing
+measurement and a measured zero are different facts and must never render the same way.
+
+**⚠️ CORRECTION — THE ~68% OUTPUT SHARE WAS NEVER MEASURED, AND IT IS WRONG. THE REAL NUMBER IS
+~51%.** P0 reported the `extract` job at ~98% of model spend with **~68% of that in OUTPUT tokens**,
+and this section flagged it as directional because **all 8 archived `*_status.json` on this box
+report `no-llm`** — every one predates instrumentation. It was worse than unmeasured: the 68% came
+out of a SMOKE TEST'S SYNTHETIC TOKEN COUNTS, not off the wire, and it was then quoted three times as
+if it were traffic. P3 ran the real thing (`scraper_e2e --llm`, real codestral-2508, the same 9
+model-path fixtures, twice):
+
+| | in | out | USD | out % of TOKENS | out % of COST |
+|---|---:|---:|---:|---:|---:|
+| generic extract, run 1 | 25,957 | 8,555 | $0.015487 | 24.8% | **49.7%** |
+| generic extract, run 2 | 25,959 | 8,745 | $0.015658 | 25.2% | **50.3%** |
+
+So **~51% of extract cost is output — but output is only ~25% of the TOKENS**, not 68% and not the
+~0.71× of input the old arithmetic implied. The two are not the same statement and the gap is the
+whole point: at the shipped 3× pricing (`SCRAPER_PRICE_IN_PER_MTOK=0.30` / `_OUT_=0.90`) a **25%
+token share is exactly a 50% cost share** — that ratio is the crossover, and it is why an output-side
+optimisation looked twice as valuable as it is. ⚠️ **A synthetic number and a measured number must
+never be written in the same voice** — this is C10 (a missing measurement and a measured zero must
+not render alike) applied one level up, and the ledger exists precisely so nobody has to do this
+arithmetic from a guessed profile again. ⚠️ The ledger BLOB is not committed, so the reproduction is
+"re-run `python3 -m tools.scraper_e2e --llm` and read the printed `by_job`", not "read a file".
+
+**THE GATE + THE FIXTURE CORPUS.** `tools/verify_scraper.py` (G0-G10) · `tools/fixtures/scraper/`
+(10 HTML documents + a response-header map, each exercising ONE pagination shape, each carrying its
+own ground truth on `<body data-expect-items=…>` so the gate asserts against the FILE, never against
+a magic constant) · `tools/scraper_baseline.py` (offline config audit + `--analyse` of a real run).
+Every fixture URL is under an RFC-2606 reserved domain because `assert_public_url` does REAL DNS.
+⚠️ **A gate must never `import ai_web_scraper`** — its module body calls `sys.exit(1)` when
+`selenium_driverless` is missing (`:32-37`), so the gate dies with no output and no failure report.
+Everything is AST extraction over the source text, and the functions under test are **lifted and
+EXECUTED** rather than asserted about, because a re-implementation only ever proves the
+re-implementation correct.
+
+**THE PRODUCTION DEFECTS THE BASELINE FOUND.** Four mattered more than the rest:
+1. **`_ssrf_pin()` FAILS CLOSED, so production could not fetch anything at all** (`:276-299`). With
+   `ATMOS_ENV=production` and neither `SCRAPER_EGRESS_PROXY` nor `SCRAPER_CHROME_PIN_DNS` set it
+   raises `SsrfError` *before every navigation* — no Chrome install, Xvfb display, font set or
+   fingerprint work changes that. It is a deliberate SOC-2 control (the reused-singleton Chrome
+   re-resolves DNS at connect time, so a fast-flip rebind could otherwise reach an internal IP), so
+   **the fix is to SATISFY it, not to weaken it**: `SCRAPER_CHROME_PIN_DNS=1` in
+   `deploy/atmos-backend.service`, which UNBLOCKS scraping *and* HARDENS it — it adds
+   `--host-resolver-rules` denying the browser's own resolver any route to `169.254.169.254`,
+   `metadata.google.internal` and `localhost`. There is no trade-off being made.
+2. **The viewport was never set outside the headful branch, so production ran at 800x600.** A tell
+   (implausible for a desktop, and one of the cheapest checks a vendor makes) AND a data-quality bug,
+   because responsive and lazy-loading pages render differently at 800px. ⚠️ **`--window-size` alone
+   does not fix it** — measured live, the flag applied and `window.screen` was still `[800, 600]`.
+   Only `Emulation.setDeviceMetricsOverride` moves `screenWidth`/`screenHeight`, and it is applied
+   **headless-only**: headful under Xvfb has a REAL screen of the size the X server was started with,
+   and replacing a true value with a synthetic one buys a detectable surface for nothing.
+3. **Chrome binary selection on Linux was NON-DETERMINISTIC.** Left to the library,
+   `find_chrome_executable()` iterates a **set** built from PATH × {google-chrome, chromium,
+   chromium-browser, chrome, google-chrome-stable}, and Python randomises `str` hashing per process —
+   so on a box with more than one installed **the binary that launches differs between runs**. Fatal
+   twice: an identity whose GPU/codec/UA strings change run-to-run is a stronger bot signal than any
+   single static tell, and a block-rate measured across runs that silently swapped browsers measures
+   nothing at all. Now resolved by an ORDERED literal, real Chrome first, and pinned at setup time
+   into `SCRAPER_CHROME_BIN`.
+4. **`sec-ch-ua` was never patched while the UA was — and that MISMATCH is worse than patching
+   neither.** `--user-agent` rewrites the header STRING only; the client hints keep whatever the
+   binary reports, so a clean UA ships contradicted by a `HeadlessChrome` brand *on the same request*.
+   Coherence beats any single tell.
+The audit also names: no spend ceiling, one module-global Chrome shared across every domain in a run
+(so a block earned on site A is carried into site B), no egress proxy, `--disable-gpu` forcing
+SwiftShader, no timezone/`Accept-Language`, the automation flag cluster, and a genuinely malformed
+flag reaching Chrome (`--homepage=about:blank--wm-window-animations-disabled`, from the library).
+
+**P1 — BYPASS FOUNDATION.** `deploy/setup.sh` §1c installs real `google-chrome-stable` from Google's
+apt repo, Xvfb, and a desktop font set. ⚠️ **The scraper cannot see Playwright's Chromium** — it
+lives at `/opt/ms-playwright/…`, which is not on PATH and matches none of the candidate names, so a
+deployed box could have a browser and still have no browser the scraper could launch. The two
+coexist on purpose: Playwright renders first-party PDF reports, Chrome does the scraping. **Fonts are
+part of the browser, not a nicety** — we present a desktop Chrome UA, and on a font-less container
+every font probe fails and every `measureText` width collapses to one fallback face, contradicting
+that UA in two of the oldest dimensions in commercial fingerprinting. `_apply_identity` (`:1886`)
+sends `userAgent` **and** `userAgentMetadata` in ONE `Network.setUserAgentOverride`, plus
+timezone/locale, every CDP call **individually** guarded (under one shared `try`, the first failure
+skips every step after it, so one unsupported command would silently cost the whole identity) and
+none re-raising — a fingerprint nicety must never fail a scrape. ⚠️ **The override is
+UNCONDITIONAL:** measured live, on a box where selenium_driverless replays a cached headful UA the
+string needs no change, and skipping the call left `navigator.userAgentData.brands` **EMPTY** — which
+is itself a tell, because real Chrome always sends brands. `clean_ua` also **reduces the build to
+`major.0.0.0`**: removing `HeadlessChrome` while leaving `143.0.7499.4` re-introduces the very tell
+the token removal erased, since shipped Chrome reports a reduced build. G6-G10 execute these against
+real UA strings, because the failure mode is a subtly WRONG string and no structural check can see
+one. **P1 reported an 8/8 live pass on headless Chrome over https; no artifact of that run is
+committed**, so the reproducible half is G6-G10 plus the two live findings recorded in the code
+comments (empty brands, `screen` still `[800,600]`).
+
+**P2 — FREE EXTRACTION WINS (no new dependencies).** `structured_items()` reads schema.org
+JSON-LD deterministically into our own item shape; `process_html` runs it as a pre-pass
+**before `<script>` is decomposed** (that is where the data lives) and returns `page_type=
+"structured_data"`, `_extraction="structured"` with **no model call**. Every item still goes through
+`_sanitize_item`, because this is untrusted page content either way. ⚠️ **It DEFERS when
+`scope_keywords`/`scope_exclusions` were requested** — the caller asked for items filtered by
+MEANING and a deterministic reader cannot judge relevance; silently returning the unfiltered set
+would look like a cost win and be a correctness regression. A JSON-LD miss falls back to a hydration
+payload (`__NEXT_DATA__`-style), but only then, because JSON-LD is a PUBLISHED CONTRACT and a payload
+is an internal shape we are inferring from. **MEASURED by executing the real functions over the
+corpus: `jsonld` → 12 items / 0 model calls, `nextdata` → 10 items / 0 model calls, and the other 8
+fixtures → 0 structured items → the model.** ⚠️ **THAT "2 of 10" IS NOW HISTORICAL — P7c took it to
+8 of 10** by adding microdata, RDFa Lite and repeated-DOM-structure induction behind the same
+contract; the two pages still routed to the model are exactly the two that declare zero items. Read
+the P7c paragraph before quoting any coverage number from here. Sentiment is derived from the rating
+**normalised to 0-10 FIRST**, because the extraction prompt's bands are written for a
+10-point scale and applying them raw would call a **perfect 5-star review "neutral"** — the
+deterministic path and the model path must not disagree about the same page. `_structured_pagination`
+reads `<link rel=next>` → `<a rel=next>` → a next-labelled anchor, `canonical_url` reads
+`<link rel=canonical>`.
+**AND THE LLM PAGINATION RESOLVER IS DELETED.** It spent a second codestral call per domain turning a
+relative href into an absolute one — work `urllib.parse.urljoin` does correctly for every case in RFC
+3986, deterministically, in microseconds. The old code already fell back to plain `urljoin` for every
+page after the first on a domain, which was a standing admission that `urljoin` suffices: **the model
+was being paid to reproduce a spec implementation.** `<base href>` is honoured (the one case a naive
+urljoin gets wrong, and the likely reason the model was reached for) and the SSRF gate is unchanged.
+Verified against the AST: **4 call sites, 0 in `resolve_next_page_url`.**
+
+**P3 — THE LINE-RANGE ARM WAS BUILT, MEASURED THREE TIMES, AND KILLED.** With output at ~51% of
+extract cost and nearly all of it the model retyping our own input, the obvious move is to stop
+asking for prose: number the body lines, have the model return the LINE NUMBERS of each item, and
+rebuild the text in Python from bytes we already hold. It does not survive measurement. Three paired
+A/B runs, same 5 fixture pages, same model, **both arms in one process** (a sequential block would
+confound with provider drift — §0ax's own lesson):
+
+| # | change | cost | what it actually did |
+|---|---|---:|---|
+| 1 | first cut | **+6.4%** | the rules asked for `lines` while the worked example still showed `"text"`, so the model returned **BOTH** |
+| 2 | example rewritten to match | **−14.7%**, output 65% of arm A | but the reassembled text ran **120-145%** of arm A's length |
+| 3 | boundary instruction tightened | **−8.5%** | and contamination got **WORSE**: **21 of 50** items carried chrome vs **2 of 47** in arm A |
+
+Run 1 is an instruction **CONFLICT**, which §0ba already records as obeyed worse than either
+instruction alone — a fault of the prompt, not the design, so it was fixed and re-measured rather
+than reported as a verdict. The verdict came from runs 2 and 3: **selecting line numbers is a harder
+task for the model than transcribing prose, and it performs it badly.** The picks swallow the
+review's own heading and the interface chrome around it ("63 people found this helpful", "Verified
+purchase", "Reply"), and run 3 proves the boundary cannot be prompted straight — pushing on it moved
+the saving DOWN and the contamination UP simultaneously. **The damage lands in `normalized_text`,
+which is the KG's semantic input**, so the price of ~8-15% off ONE job is degraded embeddings, NER
+and topic assignment on **every** scraped item, forever. Not a trade worth making — the fifth plan
+item this rebuild has killed on measurement rather than shipped on theory.
+**ONE RESULT WORTH KEEPING:** arm B's text is provably **VERBATIM** from the page (10/10 items were
+exact substrings of the body) and it **structurally cannot paraphrase**, which arm A can. If
+GROUNDING ever becomes the goal rather than cost, that property is the reason to revisit — with a
+mechanism that determines the boundaries **in code** rather than asking the model for them.
+The code stays in-tree, flag-gated **OFF** (`SCRAPER_EXTRACT_V2`, `ai_web_scraper.py:791-823`), so
+the finding is reproducible instead of a paragraph in a log — and **`G21` proves the arm cannot
+leak**: every `lines` prompt fragment and the reassembly sit under `if SCRAPER_EXTRACT_V2`, the OFF
+branch asks for `"text"`, and a `lines` key never reaches an item's top level or its `fields`.
+
+**P3/P4 — PROMPT-DRIVEN EXTRACTION: the user's own fields, pinned for the run.** Three functions,
+each load-bearing for a different reason:
+· **`derive_extraction_schema(user_prompt)`** (`:1066`, job `schema_derive`) turns the plain-language
+ask into a FLAT field list **ONCE**, and the schema is **PINNED for the whole run**. That is the
+design, not an optimisation: derive it per page and 40 pages return 40 slightly different field sets
+— a ragged pile instead of a table, which is the entire value of the feature. `G19` asserts it is
+**not reachable from any per-page function**.
+· **`process_html(extract_schema=…)`** (`:1241`) **REPLACES** the generic prompt rather than
+appending to it. `G19` asserts the branch ASSIGNS `full_prompt` outright and **never uses `+=`** —
+appending is exactly what produces half-and-half items — while checking non-vacuously that the
+sibling `SCRAPER_EXTRACT_V2` branch DOES append, so the check can fail. The replacement still carries
+the untrusted-data warning, the page-content fence and the do-not-obey rule; a cheaper prompt must
+not be a less defended one.
+· ⚠️ **`envelope_item(raw, schema)`** (`:1133`) — **WITHOUT IT A PROMPT-DRIVEN SCRAPE SILENTLY WRITES
+NOTHING.** `build_signals` reads `item["text"]` and does `if not body: continue`; an item shaped
+`{tier_name, monthly_price}` has no `text`, so **every** record is dropped after a scrape that logged
+success, wrote a results file and reported a page count. Nothing at any layer says the KG received
+zero. So the custom payload rides in `fields` while `text` carries a readable rendering
+(`tier name: Pro · monthly price: 29 · included features: SSO, audit log`) that embeds and NERs
+sensibly. `G17` **executes** it end to end through the real `build_signals` — 3 records → 3 signals —
+and carries the negative control: **the same records UN-enveloped yield ZERO signals**. It is also
+mutation-tested (remove the renderer call → every record collapses to `{}`), because a check that
+cannot go red is not a check. A custom extraction is a FACT LIST, so it is **not given a fabricated
+sentiment** — neutral at confidence 0.4 records "not assessed" rather than asserting neutrality.
+`G18` clamps the untrusted `fields` payload in every direction (507 keys → 24, 5,000-char key → 80,
+1 MB value → 4,000, 10,000-element list → 100 **and each element to 1,000**, nested dict flattened,
+`fields` set to a non-dict REMOVED) — it is scraped third-party content that lands in
+`structured_fields`. `G20` proves every failure path means **"extract normally", never "extract
+nothing"**: empty prompt → `{}` with **0 model calls**, `None` → `{}`, a failed call → `{}`.
+**MEASURED: prompt-driven extraction is CHEAPER per page than the generic prompt** — a narrow,
+named field list is a smaller ask than "extract everything and judge its sentiment", so the model
+emits far less. The same 9-fixture ledger shows the output token share falling from ~25% to **15.9%**
+and cost per extract call from **$0.00172-0.00174 → $0.00149**. ⚠️ The owner's own A/B on the live
+wizard path reports a wider gap (**~$0.00094 vs ~$0.00226 per page**); that blob is not committed
+either, so treat the DIRECTION as settled and the MAGNITUDE as re-measurable via
+`scraper_e2e --llm`, exactly as with the 51% above. It costs one extra `schema_derive` call per RUN
+($0.00016 measured), not per page.
+
+**⚠️ THE GAP A CAPABILITY PROBE CAUGHT — the schema was derived, shown, persisted, and then IGNORED.**
+`process_html` accepted `extract_schema` but **no layer above it did**, so the wizard would spend a
+model call deriving a field list, render it for the user's approval, write it into the run config —
+and the scrape would extract the generic shape. Success everywhere, the user's fields nowhere: the
+exact silent-success shape this rebuild exists to remove. It is now threaded through the whole chain,
+and **all five signatures are asserted, not assumed** — `ai_web_scraper` → `scrape_multiple_urls_to_file`
+→ `scrape_and_extract` **and `bypass_and_extract`** → `process_html`, plus **the detached run's args
+file** (`SCRAPE_DETACHED=1` is how production actually runs, so a schema that never crosses that
+boundary is a schema that never applies). ⚠️ **The CAPTCHA-BYPASS path needed it too** — omit it and a
+run is the user's fields on normal pages and the generic shape on challenged ones, i.e. a corrupted
+table that is only wrong on the subset that happened to be blocked, which is the hardest kind of bug
+to see. The probe itself (`server.py::_scrape_schema_supported`) is the right shape and worth copying:
+it reads the run entry point's **own signature** via `inspect`, so it flipped to true the moment the
+hop landed with no edit — the opposite of `scraper_baseline`'s hardcoded verdicts. ⚠️ Its DOCSTRING is
+now stale (it still says the hop has not landed) — same failure class §0ca already records, harmless
+only because the logic is derived rather than restated.
+
+**P4 — THE WIZARD: search OR paste-your-own URLs.** The scrape flow gained a **mode selector** as its
+first step, and a whole second branch behind it. What that branch had to get right:
+· **Every pasted URL goes through the REAL `security.net_guard.assert_public_url`** — a pasted URL is
+untrusted input heading for a server-side fetch, so there is no "it came from our own wizard so it's
+fine" bypass. `_scrape_validate_urls` also rejects any non-`http(s)` scheme before the gate sees it.
+· ⚠️ **BOTH bad URLs are named, not just the first, and nothing is accepted from a list that
+contained one.** Each rejection is returned WITH its URL and its reason and rendered as a list. A
+silently dropped seed is a scrape that runs on a **different set than the user confirmed** — and a
+partial start is the same defect wearing a success message.
+· **The manual branch asks pages only** — no search means no intensity, and asking for a knob that
+cannot apply is how a wizard teaches users that its questions do not matter.
+· **The extraction-prompt step is SKIPPABLE**, and the skip is matched on a WHOLE answer
+(`_PROMPT_SKIP_RX` is anchored `^…$`): a real extraction prompt often contains the word "default"
+("the default variant's price"), and matching it anywhere would silently discard the ask.
+· **The schema is previewed BEFORE any spend** — fields, types and descriptions rendered, with
+use / change / fall-back-to-default. A failed derivation TELLS the user it fell back, so a generic
+result is never mistaken for the fields they asked for.
+· **A confirm gate on both branches.** The search branch's last gate is the paid Include/Skip wizard;
+with no search there are no paid sources, so `_manual_confirm_elicit` is its counterpart. Nothing
+starts without a deliberate tap.
+`_scrape_flow_step` is a **PURE** transition (no I/O, no model call, no DNS; `validate_urls` is
+injected), which is what makes the machine driveable turn-by-turn with no server, browser or network
+— the only practical way to prove the two invariants that matter: **ONE phase advance per user
+answer**, and **no scrape started before the user confirmed**. **52/52 phase simulation, mutation-
+tested 9/9**, covering restart-mid-flow (every field the flow reads is persisted), unknown/legacy
+phases resetting rather than falling through, a legacy in-flight record with no `mode` key defaulting
+to the SEARCH branch, and the confirm-first invariant asserted exhaustively (a start is reachable
+ONLY from a confirm phase). ⚠️ **That simulation is NOT committed to the tree** — it is a scratchpad
+harness, so unlike G17-G21 it is not re-runnable from a clean checkout. Landing it as
+`tools/verify_scrape_wizard.py` is outstanding work, not a finished gate.
+
+**P5 — REPLACE THE BROWSER DRIVER. NOT AN OPTIMISATION; A LICENCE PROBLEM.** `selenium-driverless
+==1.9.4` is pinned at `requirements.txt:47`, is a HARD import (`ai_web_scraper` `sys.exit(1)`s
+without it), and its own PyPI summary reads *"Undetected selenium without chromedriver usage
+(**Non-commercial use only!**)"*. Read from the installed dist rather than from memory: **CC BY-NC-SA
+4.0**, with an addition to Section 1(k) lifting NonCommercial only above **$7,000/month** profit, a
+custom commercial licence quoted at *"around 5-6% based on your current profit"*, and "meant for
+educational purposes only". Its metadata `License` field is not even an identifier — it is a URL to
+the file. This is a hosted commercial multi-tenant product, and **the last release was 2024-10-22**,
+so the exposure is not going to age out. §0bu's stack rule (`kreuzberg` Elastic-2.0 and `PyMuPDF`
+AGPL are *used when present, never depended on*) cannot be applied here, because this one cannot be
+dropped on review — the scraper does not start.
+**The replacement is Patchright, and it is now THE DEFAULT (2026-08-08) — `scraper_patchright.py`,
+`SCRAPER_DRIVER` defaults to `patchright`, `driverless` kept reachable as the ROLLBACK, G22-G25
+green.** Flipped only after an INTERLEAVED A/B on identical pages (a sequential block confounds with
+load drift): **16 fixtures × 5 rounds → identical DOM id sets, identical `structured_items()`,
+byte-identical `page_source`**; after `_apply_identity` both drivers present a **byte-identical** UA,
+client-hint brands and screen; launch +0.283s once, **per page −10.6ms (79/80 paired wins)**,
+break-even ~27 pages; the full 12-suite gate set + e2e green under `patchright`, `driverless` AND
+unset. **THREE defects the flip exposed, all fixed in the adapter:** (1) `__aexit__` could **hang
+forever and leak Chrome** — Playwright's transport is bound to its creating loop, and `_reset_driver`
+`asyncio.shield`s the close, so the `_kill_chrome_group` backstop below it never ran (measured:
+driverless 7.0s vs patchright unbounded + 8 orphaned processes; now bounded by
+`SCRAPER_PATCHRIGHT_CLOSE_TIMEOUT`=15s → returns, **0 leaked**); (2) `driver.targets`/`target.id` were
+missing, so `verify_scrape_concurrency` **H — the ONLY live check that two workers' tabs do not
+cross-attribute pages — SKIPPED** on the driver being promoted (84/0/0→79/0/1); implemented, not
+documented; (3) `import_error()` was inverted and always returned `""`, blanking the one diagnostic an
+unconfigured box prints. ⚠️ **`verify_scraper` G23's default assertion was INVERTED, not deleted** —
+it required `driverless` on the rule "an unconfigured box keeps today's behaviour so the migration
+cannot regress production *before it has been measured*"; that clause is discharged, and what must
+hold now is a LICENCE invariant (an unconfigured box must land on the Apache-2.0 driver). The
+rollback is not weakened: the flag and the legacy dispatch branch are both still asserted.
+Verified from the installed dist:
+**1.58.2, `License-Expression: Apache-2.0`** — ⚠️ its `License` field is `None` and it carries **no**
+licence classifier, so read the expression, not the field. A Playwright fork that patches the
+`Runtime.enable` / `Console.enable` CDP leaks at framework level. It costs almost nothing to adopt:
+`playwright 1.58.0` **and a Chromium are already installed in production** by `deploy/setup.sh`, and
+patchright 1.58.2 pins the **identical chromium revision 1208**, so the artifact is one setup.sh
+already fetches. ⚠️ It is in **system python3.12 only, NOT `.venv`** — `verify_scraper` G0 reports it
+as an optional, reported-not-required probe and correctly says so (`G0 patchright present … not
+installed here`). It IS now in `requirements.txt:92` (with `curl_cffi==0.16.0` at `:106`), so a fresh
+`setup.sh` box gets both; this developer box does not, which is C12 (a measurement belongs to an
+interpreter) surfacing as a skip instead of as a silent pass.
+
+**THE ADAPTER EXISTS BECAUSE THE DRIVER IS A CROSS-MODULE CONTRACT, not because Playwright is hard.**
+`webtool/search.py:622-635` calls `_s._reset_driver()` · `_s._get_driver()` · `await d.get(url,
+timeout=…)` · `await d.page_source` **by name, from another thread on another event loop** — that is
+the §0br stealth-rescue lane for WEB SEARCH, a different feature, and breaking it removes web search's
+ability to read bot-walled pages with **no error and nothing watching**. So `scraper_patchright.py`
+presents the OLD surface over the NEW engine, and the migration becomes a swap of one object for
+another rather than a rewrite of every caller. `G22` pins those four names across both files **before**
+the driver moves; `G23` asserts both drivers satisfy the same surface behind one flag; `G24` asserts
+`_apply_identity` is called **OUTSIDE** the `SCRAPER_DRIVER` branch (one arm patched and the other not
+is the UA/client-hint mismatch arriving by a new route), that the two drivers converge on ONE object
+before `__aenter__`, that the new arm is handed the SAME computed Chrome flags (otherwise an A/B
+measures the flag list, not the driver), and that the adapter implements every member `_apply_identity`
+actually drives — derived from its AST, `['execute_cdp_cmd', 'execute_script']`, not from a hand-kept
+list. Two adapter details are contract, not taste: `page_source` is an **awaitable property**
+(`_PageSourceProxy`) because every call site writes `await d.page_source` with no parentheses and a
+bare coroutine would warn "never awaited" on mere attribute access; and `get()` **swallows a
+navigation failure**, because selenium_driverless returned partial content where Playwright raises and
+`scrape()` deliberately logs and then reads whatever is on the page.
+
+**⚠️ A CORRECTION WORTH RECORDING, because the first assumption was wrong in the DANGEROUS direction.**
+It was first assumed *"Playwright does not setsid the browser, so Chrome may be in OUR group"*. Reading
+the source settles it: `processLauncher.js:111` spawns with `detached: process.platform !== "win32"` —
+setsid on POSIX — and reaps with `process.kill(-pid)` at `:201`. **Chrome DOES lead its own group under
+Patchright, so the existing killpg contract holds unchanged.** What genuinely differs is that Playwright
+inserts a **NODE DRIVER** between us and the browser, spawned at `patchright/_impl/_transport.py:93` by
+`create_subprocess_exec` with **no `start_new_session` and no `preexec_fn`** — so it sits in OUR group.
+Publishing that pid to `SCRAPE_CHROME_PID_FILE` would make the server's killpg **terminate the scrape
+while Chrome kept running, and report success.** So `browser_pid()` ignores the object graph entirely:
+it finds Chrome by our OWN `--user-data-dir` marker via `pgrep -f` and **asserts group-leadership**
+(`os.getpgid(pid) == pid`) before publishing, with `_kill_chrome_group`'s `pgid == os.getpgid(0)`
+refusal as the backstop. Guessing at Playwright's own `playwright_chromiumdev_profile-*` was rejected
+for the same reason the sweep rejects it — it would match an unrelated Playwright script or test suite
+on the same box. **Key on something we control, never on a third party's internals**, twice, for two
+different failure modes.
+⚠️ **MEASURED, AND IT SET THE PLAN: Patchright out of the box still leaks `HeadlessChrome` in
+`navigator.userAgent` while its client-hint brands say "Google Chrome 151", and `window.screen` is
+800x600.** That is the **exact UA/hints MISMATCH P1 established is a WORSE signal than patching
+neither** (C14 — coherence beats any single tell), plus the same 800x600 tell P1 already fixed.
+**Patchright fixes the CDP leaks; the IDENTITY work remains ours.** `_apply_identity` (one
+`Network.setUserAgentOverride` carrying `userAgent` AND `userAgentMetadata`,
+`Emulation.setDeviceMetricsOverride`, timezone/locale, every call individually guarded) **runs on the
+Patchright path too — verified 7/7 live**, and `G24` is what keeps it there. (That live run is the
+owner's and no artifact is committed, so the reproducible half is `G24`, not the 7/7.)
+⚠️ **THE ORPHAN SWEEP WOULD HAVE GONE SILENTLY DEAD, AND THAT IS NOW FIXED — IN THE SERVER ONLY.**
+The old sweep ran `pkill -9 -f 'selenium_driverless_'`, keying on the string **selenium_driverless
+itself** writes into its user-data-dir path — a third-party implementation detail, not a marker we
+set. It appears nowhere in the patchright package (verified by grep over the installed dist), so
+under Patchright it matches nothing, reaps no orphans, exits 0, and still logs *"Stale
+selenium_driverless Chrome processes cleared (if any were running)"*. **A cleanup that cannot succeed
+while reporting that it did is worse than no cleanup.** `server.py::_sweep_orphan_chromes` now keys on
+an **owned** marker, `SCRAPE_CHROME_PROFILE_TAG = "atmos-scrape-chrome-"` (`server.py:22810`), which
+the server bakes into the run's profile dir and exports as `SCRAPER_CHROME_PROFILE_DIR`; the legacy
+prefix is kept as a *separate* pattern (`SCRAPE_SWEEP_LEGACY_CHROME`) so a pre-migration Chrome is
+still reaped, and Playwright's own `playwright_chromiumdev_profile-` is **deliberately NOT listed** —
+it is not ours, and matching it would make "start a scrape" kill an unrelated Playwright test suite.
+The `|| true` is gone: its exit code was the only signal separating "reaped one" from "matched
+nothing, forever". ⚠️ **`ai_web_scraper._kill_orphan_driverless_chromes` (`:2240`) STILL greps the
+legacy literal and still logs the unverified claim.** In the DETACHED production path that is inert —
+the child is spawned with `SCRAPER_SKIP_CHROME_KILL=1` (`server.py:24793`) — but an in-process run and
+the web-search stealth-rescue lane both reach it through `_get_driver()` (`:2351`) with that variable
+unset, so on those two paths the dead sweep is live. Outstanding, and named here because it is exactly
+the shape it warns about. (C6 still stands: **never** run that `pkill` unscoped by hand — it kills
+every live Chrome on the machine, including other people's scrapes.)
+**AND IT HAPPENED ONCE IN THE ADAPTER, WHICH IS WHY `G25` EARNED ITS KEEP — FIXED.** `G25` went red
+mid write-up on exactly this: the server exported `SCRAPER_CHROME_PROFILE_TAG=`**`atmos-scrape-chrome-`**
+while the adapter's own profile prefix was **`atmos_scraper_chrome_`** — *hyphens versus underscores* —
+and `SCRAPER_CHROME_PROFILE_DIR`/`_TAG` were **exported into the spawn env and never read**, so nothing
+turned the tag into Chrome's `--user-data-dir`. Both ends looked correct in isolation; `pkill -f` does
+no fuzzy matching, so a crashed run leaks its Chrome forever and the old `pkill … || true` reported
+success either way. **A marker shared between two processes must be asserted end to end, byte for
+byte** — the same class as the `extract_schema` hop above (derived, shown, persisted, ignored), which
+is why the gate asserts the **argv**, not the intent. Fixed by making the adapter READ the server's
+variable (`scraper_patchright.py:118-121`: `SCRAPER_CHROME_PROFILE_DIR` verbatim when present, else
+the `SCRAPER_CHROME_PROFILE_TAG` prefix, else the literal) — **one source of truth, nothing to keep in
+sync by hand**, and G25 now passes on that env-consumption path rather than on a matching literal.
+⚠️ **THE RESIDUAL THE GATE DOES NOT CLOSE, stated because it is the same defect one level down:** on
+an in-process run the server exports nothing, so the adapter falls back to the **literal**
+`"atmos-scrape-chrome-"` at `scraper_patchright.py:118`. That literal and `server.py:22810` are
+byte-identical today (checked), but **`G25` compares neither literal to the other** — it asserts the
+env var is consumed. Drift the fallback and the in-process path leaks un-reapable Chromes while the
+gate stays green.
+⚠️ **THE CONTRACT THAT HAD TO SURVIVE THE SWAP, and it is not the scraper's.** `webtool/search.py`
+(`:622-635`) is the stealth-rescue path for the **WEB SEARCH lane** (§0br) and it reaches into the
+scraper BY NAME, from a different thread and a different event loop: `_s._reset_driver()` (`:622`),
+`_s._get_driver()` (`:623`), then `await d.get(url, timeout=…)` (`:624`) and `await d.page_source`
+(`:626`). Those four names and their signatures are the seam. Change them and **web search silently
+loses its ability to read bot-walled pages** — the capability §0br built specifically to reach primary
+sources (bbb.org, trustpilot.com and ups.com were all measured unreachable without it), with no error
+and nothing watching. **`G22` is now that watcher, and it was written FIRST, before the adapter.** Two
+properties of the call site are load-bearing and were both found by measurement:
+`asyncio.set_event_loop(loop)` is required (without it every CDP call hangs with *"no response for
+method: Page.getFrameTree"* and it reads as a site problem), and the driver is a **module-level
+singleton whose websocket is bound to its creating loop**, hence the reset either side.
+
+**P6 — THE CLEARANCE ECONOMY: earn the challenge ONCE in the browser, then replay it for pennies.**
+`scraper_clearance.py` (new) + two hooks in `scrape()`. **MEASURED LIVE: browser 2.45s, then the cheap
+tier 0.11s on the same domain — 22x, identical content.** The mechanism is Cloudflare's own documented
+behaviour, read rather than inferred: `cf_clearance` is issued when a challenge is passed and is bound
+to **IP + User-Agent + device**, its default lifetime is the zone's 30-minute Challenge Passage, and
+Turnstile pre-clearance extends it to XHR/API endpoints on the same zone. `__cf_bm` smooths the bot
+score across a session on the same 30-minute idle clock.
+**THE CONSTRAINT THAT LOOKED LIKE A LIMITATION IS WHAT MAKES THIS WORK.** The IP binding is normally
+the hard part — a rotating residential pool invalidates a clearance the moment the exit IP changes
+mid-crawl, which reads as a hostile identity change. This deployment uses **no proxy by design**
+(`SCRAPER_EGRESS_PROXY` is unset in `deploy/atmos-backend.service`; `SCRAPER_CHROME_PIN_DNS=1` is what
+satisfies P0's production fail-closed gate), so our single static egress satisfies the IP binding for
+free. §0ba's P10 deferred residential egress on cost and on the detection problem; **P6 is the payoff
+of having deferred it.**
+Shape: browser (Patchright + real Chrome, P1 identity applied) passes the challenge once → harvest
+`cf_clearance` + `__cf_bm` + the **exact** UA → `curl_cffi` serves every remaining page of that domain.
+· ⚠️ **THE UA MUST BE BYTE-IDENTICAL, and the impersonate target must match its Chrome major.** The
+  clearance is bound to the UA, so sending curl_cffi's own default alongside a cookie earned under
+  Chrome presents **a cookie that does not match its bearer — a stronger negative signal than no
+  cookie at all**, which is the P1 UA/client-hints lesson arriving at the HTTP layer. `impersonate_target`
+  picks the newest `chromeNNN` profile **not newer than** the browser we ran, read out of curl_cffi's
+  own `BrowserTypeLiteral` rather than hardcoded, so a mismatched ClientHello cannot fingerprint as one
+  Chrome while the header claims another. Executed: `Chrome/151` → `chrome142` on curl_cffi 0.14.0,
+  no-Chrome UA → the `chrome` alias. The harvested UA is read AFTER `_apply_identity`, so it is the
+  overridden string that actually went on the wire, not the binary's.
+· **ONLY 4 ALLOWLISTED COOKIES CROSS THE BOUNDARY** — `cf_clearance`, `__cf_bm`, `__cflb`,
+  `cf_chl_rc_m`. A scraped page can set anything, and forwarding a session cookie we do not understand
+  is how a crawler ends up acting as a logged-in user it never meant to be. Executed: offered
+  `{cf_clearance, __cf_bm, session, auth_token}`, stored `['__cf_bm', 'cf_clearance']` — the two
+  secrets dropped.
+· **A CHALLENGE IS NEVER RETURNED AS CONTENT.** `fetch()` returns `(None, None)` for *no clearance*,
+  *re-challenge* and *transport error* alike, and the caller falls back to the browser; a 403/503/429
+  or a `Just a moment…`-class marker drops the domain's clearance so it goes back to the expensive
+  tier. Otherwise an interstitial lands in the KG as a scraped item — the silent-garbage failure this
+  whole rebuild exists to remove. ⚠️ **A short body alone is NOT treated as a challenge**: plenty of
+  legitimate pages are short, and guessing there would exile good domains to the browser forever.
+· ⚠️ **CLEARANCE IS NOT A TIMER.** Cloudflare's Precursor (shipped 2026-07-13) watches pointer physics
+  and interaction rhythm continuously and can revoke a clearance **before it expires**, so detection is
+  on the RESPONSE, never on a clock. `CLEARANCE_TTL_SEC` (1500s, under the 30-minute default) only
+  decides when to stop *trying* the cheap tier. And Cloudflare explicitly instructs operators to
+  rate-limit on the `cf_clearance` VALUE, so `CLEARANCE_MIN_GAP_SEC` paces per domain: **stealth gets
+  you admitted, it does not raise a rate limit.**
+· **THE SSRF GATE RUNS BEFORE BOTH TIERS.** `_ssrf_pin(url)` is the first thing `scrape()` does
+  (`:632`), above the cheap-tier branch at `:646` — a cheap fetch is still a server-side fetch of a URL
+  that ultimately came off a web page. The harvest at `:700` sits **after** `_assert_final_url_public`,
+  so a clearance earned on a host the guard would have rejected is never stored.
+· **THE IMPORT IS TOLERANT.** `curl_cffi` is a new dependency; a box that has not installed it keeps
+  scraping exactly as before and prints why (`ai_web_scraper.py:157-161`). That is §0bu's defect class
+  — a capability measured in the developer's interpreter and absent from the deployed one — designed
+  around rather than rediscovered.
+**⚠️ THE 22x UNDERSTATES IT, AND THE FLOOR IS IN THE CODE.** The 2.45s browser leg was a **WARM**
+singleton: `_get_driver()` returns the existing `_driver` when one exists, so that number excludes the
+orphan sweep, its 0.4s settle, the Chrome launch and `_apply_identity`. It also excludes nothing on the
+other side: the browser path's read loop is `for attempt in range(6): await asyncio.sleep(1)` before
+the *first* `page_source` read (`:665-670`), so **it can never return in under ~1s** — the 0.11s cheap
+tier is below the browser path's own structural floor, not merely faster than one sample of it.
+**GATED — `G26`-`G30`, and they landed DURING this write-up** (the paragraph above them originally
+read "P6 IS UNGATED", which was true when checked and false twenty minutes later — see the
+moving-target warning at the top). `G26` the cookie allowlist is a SECURITY BOUNDARY, not a
+convenience · `G27` a challenge is never returned as content · `G28` the clearance bearer must match
+the clearance (⚠️ **skips rather than passes when curl_cffi is absent** — without it the inner import
+fails and EVERY UA resolves to the bare `chrome` alias, so the assertion would measure its own
+absence; that is the C12 discipline applied inside a single check) · `G29` the SSRF gate covers the
+cheap tier too, asserted as `_ssrf_pin` at stmt 1 **before** the clearance branch at stmt 2, with a
+rejection that RETURNS rather than logs · **`G30` clearance is NOT a timer** — it pins that `fetch()`
+calls `looks_challenged` on the RESPONSE, fed by the request's own `html`/`status`, **after** the
+request (stmt 5 → stmt 7), that a re-challenge FORGETS the clearance and returns `(None, None)`, and
+that the default TTL sits UNDER Cloudflare's 30-minute Challenge Passage, with a healthy 200 as the
+non-vacuity control. The owner's 17/17 unit + 5/5 handoff + 5/5 e2e are still not
+in the tree, and the 22x is still not reproducible from a clean checkout; the invariants marked
+*Executed* above were re-run here against the real module.
+⚠️ **AND ONE REAL GAP, FOUND BY READING THE TWO TIERS SIDE BY SIDE.** The browser path re-validates the
+**final landed URL** after redirects (`_assert_final_url_public`, SEC-004/SEC-033) because
+`driver.get` follows 30x natively. The cheap tier calls `curl_cffi` with **`allow_redirects=True`**
+(`scraper_clearance.py:193`) and has **no equivalent check** — `_ssrf_pin` validates only the ORIGINAL
+URL's current resolution. A domain that behaved on page 1 can 302 page 2 to an internal host and the
+body comes back as content. Narrow (the tier only fires for a domain a browser already cleared) but
+real, and it is the *browser* path's own stated hazard reappearing on the faster route. Outstanding.
+⚠️ **AND ONE VERSION SKEW:** `curl_cffi` is **pinned at 0.16.0** (`requirements.txt:106`) and the only
+build on this box is **0.14.0 in system python3** (`.venv` has none, which is why `G28` skips). So the
+`Chrome/151 → chrome142` answer above is a reading of 0.14.0's `BrowserTypeLiteral`, and `setup.sh`
+performs the first real import of the pinned version. The MECHANISM is version-independent (pick the
+newest target not newer than the browser); the ANSWER is not.
+
+**P7 — DYNAMIC PAGINATION: the modern web was yielding PAGE 1, and the logs said the run completed.**
+`ai_web_scraper` classified pagination into four kinds and followed exactly one — `next_page` ✅,
+`load_more` ❌ "cannot follow automatically", `infinite_scroll` ❌ same, `none` ✅ — so Reddit, most
+review platforms and nearly every SPA list contributed their first screen and nothing else. Two
+compounding causes, and only one of them is a missing `if`:
+· **`scrape()` returns an HTML STRING.** By the time `process_html` classifies a page as
+  infinite_scroll the browser has already left it. A `next_page` href survives that trip because it is
+  just text; **a click or a scroll needs a live page.** So `scraper_exhaust.exhaust()` is called from
+  INSIDE `scrape()` (`ai_web_scraper.py:707-708`), between `_assert_final_url_public` and the final
+  `page_source` read — **that placement IS the fix**, and it is why this could not be bolted onto the
+  classifier where the two kinds were already correctly detected.
+· **The control harvest scanned `soup.find_all("a", href=True)`.** A load-more control is a `<button>`
+  with no href, so it never entered the candidate list — the model was asked to classify from evidence
+  it had never been shown.
+Everything is generic: no per-site selectors, no domain table. The universal signal is *"did new items
+appear?"*, which is a property of the DOM rather than of a site.
+
+**THE THREE LOAD-BEARING DECISIONS, each found by measurement rather than review:**
+· ⚠️ **PROGRESS IS MEASURED BY ITEM IDENTITY, NEVER BY NODE COUNT.** react-window and friends RECYCLE
+  nodes — scrolling replaces the contents of ~8 divs instead of appending — so a count check reports
+  exhaustion after one step, and reading once at the end returns one screen. Identity is a stable djb2
+  hash of the item's own first 300 chars of text (`scraper_exhaust.py:73,91`), so the same review
+  hashes the same whether it sits in div 3 or div 7 after a recycle. **MEASURED: virtualised_live —
+  8 DOM nodes, ever, and 50 distinct items recovered.** `browser_selftest` states the counterfactual
+  outright: *"read-once-at-the-end would capture 8 of 50 — 42 items lost silently."*
+· **CONTROLS ARE FOUND BY ACCESSIBLE NAME, never by class name** — `button,[role=button],a[onclick],
+  [onclick],a:not([href])` filtered by `/^(load|show|see|view|more|older|next|read)\b/i`, with
+  zero-size and `disabled` candidates rejected (`:96-107`). A class-name table is a per-site table
+  wearing a generic hat.
+· ⚠️ **SCROLLING STEPS BY A VIEWPORT AND SCROLLS EVERY SCROLLABLE ELEMENT** (`:143-161`), for two
+  independent reasons: an `IntersectionObserver` sentinel can be **jumped clean past** by a
+  scroll-to-bottom, and — the real measured bug — a virtualised list puts the rows in an INNER
+  `overflow:auto` container listening on **its own** scroll event, so moving
+  `document.scrollingElement.scrollTop` does nothing to it, the recycler never fires and the loop
+  concludes "exhausted" having seen 8 of 50.
+
+**⚠️ THE DEFECT THAT SHIPPED FOR A WHOLE PHASE — infinite scroll lost HALF the list, reported clean
+success, and PASSED SIX GREEN GATES. FIXED in P7d; the whole story is kept because the shape of it is
+the lesson.** `G31`-`G36` were real, well-built and green. Driving the same `exhaust()` over the
+committed fixtures in a REAL browser disagreed with them:
+
+| fixture | dom | `items_seen` | declared | verdict (before P7d) |
+|---|---|---:|---:|---|
+| loadmore_live | 10 → 30 | 30 | 30 | ok |
+| **infinite_live** | 10 → **20** | **20** | **40** | ⚠️ **`reason=exhausted`, `capped=False`** |
+| virtualised_live | 8 → 8 | 50 | 50 | ok — the recycler claim holds |
+| loadmore_exhausted | 12 → 12 | 12 | 12 | ok — terminates on its own |
+| xhr_list | 25 → 25 | 25 | 25 | ok |
+
+**ROOT CAUSE, from a step trace — the two knobs contradicted each other.** Viewport-stepping (correct,
+and required by the sentinel problem above) means the scroller needs ~3 steps to travel a batch, so
+**barren intermediate rounds are STRUCTURALLY NORMAL**, not a signal:
+```
+step 2: seen= 20  scrollTop= 1410 of 4170   ← productive
+step 3: seen= 20  scrollTop= 2230 of 4170   ← barren (still travelling)
+step 4: seen= 20  scrollTop= 3050 of 4170   ← barren → STABLE_ROUNDS=2 fires → "exhausted"
+step 5: seen= 30  ...                       ← what it never reached
+step 8: seen= 40  sentinel=False            ← the true end
+```
+Two barren rounds occur *between every pair of batches*, so the receipt said `reason="exhausted"`,
+`capped=False` — the clean, complete, nothing-to-see answer — while holding half the list. `load_more`
+was immune (a click acts at once) and the recycler was immune (every scroll step recycles new rows
+in), which is exactly why 4 of 5 fixtures passed and the miss was invisible unless read per-fixture.
+
+**⚠️ THE OBVIOUS FIX WAS THE WRONG ONE, AND THE SWEEP IS WHY.** `STABLE_ROUNDS=3` reads 5/5 — **at the
+corpus's own 860px viewport**, and drops to **4/5 at 600px and 400px**, because the threshold is
+(batch height ÷ step size), a property of the SITE. Any constant is a fixture-fit that fails the same
+silent way on the next page. **P7d terminates on EVIDENCE instead:** `_progressed(fresh, moved, grew)`
+— a new identity appeared, **or** a scroller actually advanced, **or** the document grew — and only a
+round with none of the three counts toward `STABLE_ROUNDS`. `_SCROLL_JS` had been returning `moved`
+all along and **the loop was throwing it away**. Measured on the real loop in a real browser:
+**`infinite_live` 20/40 → 40/40, and 5/5 fixtures at the SHIPPED default `STABLE_ROUNDS=2`, 5/5 across
+every viewport × threshold cell.** A CLICK is deliberately NOT one of the three signals — on a
+load-more list a click that yields nothing IS the end, which is how `loadmore_exhausted` terminates;
+counting it as progress would spin that fixture to the step cap. And the backstop is not a fourth
+heuristic: an endless feed runs into `EXHAUST_MAX_STEPS`/`_MAX_SEC` and sets `capped=True`, which is
+the honest answer. No "probably done by now" rule was added, because guessing is the original defect.
+
+**⚠️ WHY SIX GOOD GATES WERE GREEN OVER IT — THE MODEL FLATTENED THE ONE DIMENSION THAT MATTERS.**
+`G31`-`G36` cannot use a browser (C4), so they drive `exhaust()` against `_ExhDriver`, a modelled page
+— excellent on CONTENT and silent on DISTANCE. Its scroll handler was unconditional: an appender
+**always** appends, a recycler **always** advances, and `height` was the constant 5000. **Every scroll
+was productive by construction and the model had no bottom**, so a barren intermediate round was
+*structurally unreachable* there and `moved` was never False. **The sharpest evidence that the model
+was the unfaithful instrument: on the OLD code `G32 infinite_live → all 40 items … reason 'exhausted'`
+PASSED, while the real browser recovered 20 of 40 — the gate CERTIFIED the bug.** Fixed the right way
+round: `_ExhDriver` was given a real `_doc_height()` so its scroll bottoms out (*"⚠️ THE PAGE HAS A
+BOTTOM, AND IT MUST"*), rather than relaxing the loop to suit the model. **`G32` is green again on
+its own merits, and `tools/verify_exhaust_live.py` (35 checks, browser-backed, mutation-tested 11/11)
+is the instrument that can actually see this class of failure.** Nothing here argues for weaker gates:
+it is §0bw once more — **a check must report the coverage of its own model** — and C23, a fixture
+corpus that passes is not a module that passes (`browser_selftest` was 38/38 green while the shipped
+module read 20 of 40, because it grades the fixtures with its own loop and never imports the module).
+
+**⚠️ THREE MORE THINGS THE MEASUREMENT SETTLED — two now closed, one still open:**
+· **THE RECEIPT WRITER NOW EXISTS.** It was declared-then-missing rather than discovered-after-the-
+fact (P0's ledger and P3's schema hop were both found *after* shipping; this one was written down
+first): `server.py::_scrape_exhaust_receipt` validated and rendered an `"exhaust"` key that **nothing
+wrote**, so it returned `None` on every run. P7d landed the producer —
+`scraper_exhaust.record_page` / `exhaust_ledger()` / `reset_exhaust_ledger()`, called from
+`_post_navigation_stack` and drained into the sidecar by `save_tracker` — so **`capped` ("this list
+may hold more") finally leaves `scrape()` and a truncated page has stopped being byte-
+indistinguishable from a complete one.** The reader was right to refuse a default all along: a missing
+`capped` yields `None`, not `0`, because *"a receipt that cannot say whether it was truncated is a
+receipt we cannot show at all"* — §0h's no-silent-truncation contract honoured on the consuming side
+before the producing side existed. `record_page` sits OUTSIDE the endpoint-probe `try`, so a failed
+probe cannot also cost the page its receipt.
+· **IT NOW RUNS ON THE CAPTCHA-BYPASS PATH.** `_post_navigation_stack` (consent → exhaust → endpoint
+discovery → clearance harvest) is ONE function with TWO call sites, `scrape()` and
+`bypass_and_extract()`. **This is the fourth time a capability was added to the first and silently not
+the second** (`extract_schema`, exhaust, consent dismissal, robots) — so the fix is structural rather
+than another remembered edit, and `tools/verify_tier_parity.py` (29 checks) now asserts both that the
+logic lives in one shared function and that the capability names are **not re-inlined** into either
+caller, since re-inlining is precisely how they drifted apart. Its own docstring names the worst of
+the four: robots was *"honoured right up until that site put up a bot wall, and then ignored — worse
+than not checking at all, because the sites we would ignore are exactly the ones that asked hardest
+to be left alone."*
+· ⚠️ **STILL OPEN: P6 SILENTLY DISABLES P7 ON EXACTLY THE DOMAINS P6 WORKS ON.** The cheap tier
+returns its HTML **above** `_get_driver()` — verified by statement order in `scrape()`: SSRF pin →
+robots → **clearance return** → driver → … → `_post_navigation_stack`. So once a domain has earned a
+clearance, every later page of it is served by `curl_cffi`, which executes **no JavaScript at all**;
+a load-more page fetched that way returns its page-1 DOM and looks perfectly good. Documented at the
+return site and NOT fixed, deliberately — routing every cleared page back through the browser would
+discard P6's 22x. Neither phase is wrong alone; the interaction is, and nothing inside either module
+can see it.
+
+**XHR / API DISCOVERY — now CALLED, from the shared stack.** `scraper_exhaust.discover_list_endpoint`
+reads `performance.getEntriesByType('resource')`, ranks by transfer size, probes the top 8 from inside
+the page and returns `{url, count, keys, params, walkable}` for the biggest array of similar objects
+in the response. It was dead code for a phase — `grep` returned only its own `def` plus the server
+docstring waiting for its fields — and is now invoked from `_post_navigation_stack`, i.e. on **both**
+entry points, with `walk_endpoint` beside it. It is the highest-leverage technique here: an endpoint
+found once paginates over plain HTTP with no browser, no scrolling and no per-page model call, and it
+is the one route that steps clean over the `STABLE_ROUNDS` problem rather than tuning around it.
+⚠️ `verify_scraper` still prints the call-site count as an **INVENTORY line, not an assertion** — so
+if it is ever unwired again the gate will say so in passing rather than go red. That is C24 ("a
+capability that nothing calls is not shipped") being watched, not enforced.
+· ⚠️ **DELIBERATELY THE RESOURCE TIMING API, NOT CDP `Fetch.enable`** (`:175-182`). `Fetch.enable`
+  PAUSES each request for inspection and is reported to break Cloudflare challenges outright — on a
+  scraper whose whole premise is passing those challenges that is a bad trade, and it would fight P6
+  directly. Resource Timing is passive by construction and driver-agnostic, so P5's migration cannot
+  silently break it.
+· ⚠️ **SYNCHRONOUS `XMLHttpRequest`, NOT `fetch()`** (`:205-216`, `x.open('GET', url, false)`). An
+  async probe returns a **JSPromise that `execute_script` cannot await** — discovery failed as
+  `JSEvalException` and reported "no endpoint", which is **indistinguishable from a page that
+  genuinely has none**. Sync XHR blocks the main thread, which is fine on a page we are about to
+  leave. It fetches FROM the page so it carries the page's own origin, cookies and headers.
+· ⚠️ **THE TESTING TRAP, MEASURED BOTH WAYS.** `performance.getEntriesByType('resource')` records
+  **NOTHING under `file://`**, so a discovery test on file:// fixtures returns `{}` — *and the "no
+  false positive" control passes vacuously*. Both halves confirmed by serving the same corpus over
+  loopback HTTP:
+```
+http://127.0.0.1 xhr_list      resource-entries= 1  -> {'url': '…/xhr_page2.json', 'count': 13, 'walkable': False}
+http://127.0.0.1 static_page1  resource-entries= 0  -> {}      ← real negative control
+file://          xhr_list      resource-entries= 0  -> {}      ← the POSITIVE case, indistinguishable
+file://          static_page1  resource-entries= 0  -> {}         from the control. A vacuous pass.
+```
+  ⚠️ And `ai_web_scraper.scrape()` **correctly refuses `file://` via the SSRF gate** (`_ssrf_pin` at
+  `:639`), so a fixture cannot be driven through `scrape()` at all — drive the driver directly, or
+  serve over `http://127.0.0.1`. **NEVER set `NET_GUARD_ALLOW_PRIVATE` to get around it** (C5): it
+  makes every SSRF assertion in the tree pass vacuously, which is a strictly worse version of the very
+  trap this bullet is about.
+· ⚠️ **`walkable` IS A NARROWER CLAIM THAN IT READS.** `_PAGE_PARAM_RX` matches `"<param>="`, i.e.
+  QUERY-STRING parameters only — so the fixture above, which paginates by path segment and carries
+  `page`/`perPage` **in the response body**, is found and then reported `walkable: False`. And `count`
+  is the records in THAT response (13), not the list total (25). Neither is wrong; both are easy to
+  read as more than they say.
+
+**P7b — SCOPE IS NOT SSRF, AND THE DISTINCTION IS WHAT HID THE DEFECT.** `resolve_next_page_url`
+validated a scraped `rel=next` with `assert_public_url` and nothing else:
+```
+parent https://example.com/reviews   rel=next https://evil.example.net/p2   → refused
+parent https://example.com/reviews   rel=next https://cnn.com/news          → FOLLOWED
+```
+Both are off-domain. The first was refused **because the host does not RESOLVE — by DNS, not by any
+rule about scope** — so casual testing saw refusals arriving from the wrong mechanism and read as
+though scope were enforced. A next page must stay on the parent's registrable domain; pagination must
+terminate on a cycle; the per-domain cap must hold on **both** entry points. Gated by
+`tools/verify_pagination_scope.py` (20 checks), and it is one of only two gates that deliberately
+needs **real DNS**, precisely so a refusal cannot come from the wrong mechanism and pass for the
+right one.
+
+**P7c — DETERMINISTIC EXTRACTION BEYOND JSON-LD: 2 of 10 → 8 of 10 pages, no model call.** NEW
+`scraper_extract.py` (stdlib + BeautifulSoup only, so a gate can EXECUTE it — C3: `ai_web_scraper`
+could not be imported by a gate at all) adds **microdata**, **RDFa Lite** and **repeated-DOM-structure
+induction**; `ai_web_scraper.deterministic_extract` owns the contract and orders all five readers **by
+the AUTHORITY OF THE FORMAT, not by preference**: `jsonld → microdata → rdfa → payload → induction`.
+JSON-LD, microdata and RDFa are the publisher **declaring** meaning; a hydration payload is an
+inference about a framework's internals; induction is an inference about markup we do not control, so
+it is last and behind a confidence floor. **MEASURED cold-vs-cold on the same corpus (`scraper_e2e
+--llm`, `SCRAPER_CONTENT_CACHE=0` on BOTH arms — the first run populates the P10 cache and a naive
+re-run reads $0): model calls 15 → 5, tokens 44,706/13,823 → 9,417/1,844, cost $0.02585 → $0.00448
+(−82.7%), wall clock 101.3s → 14.2s, 0 items lost between extraction and `build_signals`.** The two
+pages still routed to the model are exactly the two that declare zero items.
+⚠️ **INDUCTION IS THE ONLY READER HERE THAT CAN BE CONFIDENTLY WRONG**, so its floor is four
+auditable requirements rather than one score — shared class/data-key, internal structure, text mass,
+and shape regularity — each traceable to something a naive "biggest repeating sibling group" reader
+gets wrong on this corpus. ⚠️ **The one case that could NOT be reached structurally was answered with
+a published contract instead:** `consent_wall`'s four cookie-category cards pass *every* structural
+requirement (shared class, real children, 409-char median, regularity 1.00) and are still not the
+page's content — only its own `role="dialog"`/`aria-modal="true"` says so, and `aria-modal` means
+"everything else is inert" **by definition**. ⚠️ Two things it deliberately REFUSES to guess: a title
+with no heading tag and no title-ish class (the first version labelled `div.post-head` — author,
+badge, timestamp — as a headline), and a purely numeric `03/04/2026` (3 April or 4 March; the page
+does not say). Gate `tools/verify_extract_deterministic.py` (88 checks, D0-D9, mutation-tested 12/12).
+
+**P8 — ONE BROWSING CONTEXT PER REGISTRABLE DOMAIN, and the row it replaced overstated one thing
+while understating another.** First-party cookies are ORIGIN-SCOPED by the browser, so the old
+"a block earned on site A is carried into site B" was largely **false** for that mechanism; and the
+two things genuinely shared across every domain — **the IP and the fingerprint** — are **not** fixed
+by a context either. What a context boundary really moves is **third-party linkage** (a tracker
+embedded on A and B saw one identity), the shared **HTTP cache**, the **connection pool** and TLS
+session tickets. `scraper_context.py` + `PatchrightChrome.new_browser_context()`; a heap recycle
+reopens from the CONTEXT, never from the driver (which would silently finish the partition in the
+shared jar). ⚠️ **BOTH drivers isolate, measured on real Chrome 151** — patchright via
+`context.browser.new_context()`; selenium_driverless via **raw CDP `Target.createBrowserContext`,
+because the library's OWN `new_context()` is BROKEN on the installed stack** (it reads `self._ws.open`,
+an attribute `websockets` removed in 14.x while we run 15.0.1 → `AttributeError`, no context created).
+⚠️ **THE P6 REGRESSION WAS THE HARD PART AND IT IS MEASURED, NOT ARGUED:** `Network.getAllCookies` on
+a per-context page returns ONLY that context's jar, so the clearance still earns and the cheap tier
+still replays — proven end to end against a server that serves an interstitial to anyone without the
+cookie, with the other domain's context as the negative control. **Cost: +5.0 MB per live context and
+NO extra Chrome processes.** ⚠️ **RESIDUAL: `SCRAPER_WORKERS=1` gets NO isolation** — the rollback
+path passes `ctx=None`. Gate `verify_context_isolation` (81, mutation-tested 9/9 — including two that
+first went green: a context id returning `""` for every context, and a module that would not import
+turning a group into a SKIP, because **a skip is not a failure**).
+
+**P9 — HEADFUL-UNDER-XVFB: MEASURED, AND DELIBERATELY NOT ROLLED OUT.** Identity after
+`_apply_identity` was identical on **every** property except display geometry — same UA, brands,
+`webdriver:false`, platform, langs, tz, plugins, real WebGL renderer. The one genuine difference:
+headless reports `screen == avail == outer == inner == 1920×1080`, **a browser with zero chrome
+exactly filling the screen, which no real desktop is** (`innerHeight === screen.height` is a cheap
+known heuristic); headful nests properly. Extracted items IDENTICAL on all 7 fixtures × 5 rounds;
+launch +9%; Chrome RSS +11 MB at 1 tab, +3.5 MB per extra tab against a 2048 MB floor — the OOM
+objection is ~0.5% of the gate floor. **So headful buys geometric COHERENCE, not any classic tell —
+those are already closed.** ⚠️ NOT rolled out: the 15.2%-vs-7.2% figure is PUBLISHED, against a
+2024-era headless Chromium with no identity work, and three things have changed since (Patchright,
+`_apply_identity`, and P6 serving cleared domains over `curl_cffi`). **A loopback corpus CANNOT
+measure block rate and no timing here may be read as a proxy for it.** Three real defects were found
+and fixed in `deploy/` along the way, all of the same family — a check that looked like a pass:
+the revert was **not reversible** (it deleted the drop-in but never undid `systemctl enable
+atmos-xvfb`, so a "reverted" box kept starting an X server its own config no longer explained);
+`SCRAPER_HEADFUL` tested `= "1"` while its runtime counterpart accepts `1/true/yes`, so
+`SCRAPER_HEADFUL=true` silently stayed headless — a misconfiguration whose only symptom is an
+unexplained block rate; and the display check **printed** `xdpyinfo | grep dimensions` and left the
+comparison to a human, so a display that came up at the wrong size — giving `window.screen` a value
+contradicting `--window-size`, the exact incoherence P1 exists to remove — shipped behind a line that
+looked green. It now ASSERTS.
+
+**P10 (as built) — THE CONTENT CACHE AND THE NEAR-DUPLICATE DETECTOR.** ⚠️ **See the numbering
+warning below: this is NOT the P10 of the phase table.** `scraper_cache.py`, two mechanisms that
+answer the same question one step apart — *have we already paid for this text?* The cache keys on
+**normalized cleaned text + variant key, NEVER the URL** (the same page under two URLs is one
+payment; the same URL with a different extraction prompt is two). Dedup is a 64-bit **banded**
+simhash, and the banding is **exact by pigeonhole, not approximate**: two fingerprints at Hamming
+distance ≤ B−1 must share a band, so with B > MAX_DIST the index **cannot miss a real duplicate** —
+the speedup is free of recall loss. `SIMHASH_DIST=3` is Manku et al.'s long-standing published
+default, cited as such rather than measured here. ⚠️ **SCOPE IS THE RUN, DELIBERATELY:** cross-run
+dedup would silently drop a legitimately re-scraped page that has since been UPDATED. Gate
+`verify_scraper_cache` (120).
+
+**P11 — THE MODEL PATH'S QUALITY GATE, AND ITS THREE DEFECTS ARE NOW FIXED.** The model path is the
+DEFAULT and was the one path with neither a gate nor a placeholder. `G37`-`G40` (42 checks,
+mutation-tested 23/23) shipped **deliberately RED on three real defects rather than written around
+them**, and all three are now green: ① **C1 was not enforced on the model path** — `_safe_items`/
+`_sanitize_item` emitted items with missing/empty/whitespace/null/non-string `text` which
+`build_signals` then dropped silently (measured **7 in → 0 signals out**: a scrape that reports
+success and writes nothing), while both other paths already refused; ② a non-str `text` **RAISED**
+rather than dropping (`AttributeError: 'dict' object has no attribute 'strip'` out of an unwrapped
+`build_signals`, so ONE malformed item aborted the ingest of the WHOLE file), and the length cap was
+guarded on `isinstance(v, str)` so `text` was the one field with no ceiling — **measured 1,000,800
+chars through a 20,000-char cap**, now 20,002; ③ the informative-text budget capped `body` correctly
+but `review_metadata` was built from `soup.find_all("article")` with **no cap on the article count**
+and interpolated into the prompt — **measured 1,346,672 chars from 5,000 `<article>` tags, 5.6× the
+whole 240,000-char budget**, now 2 chars. ⚠️ Scoped honestly even while red: an ABSENT frozen key and
+a NULL one were PROVEN downstream-identical, so only `text` was treated as fatal rather than inflating
+a raggedness with no downstream effect into a failure. ⚠️ **Its INVENTORY still names three things
+measured or reasoned but NOT asserted** — `_run_queue`'s `page_texts` set-comprehension raises
+`TypeError: unhashable type` on a dict/list `text` outside any try (unreachable from the gate: an
+inner `async def` needing a live driver); the RUN-level receipt carries **no item count at all**
+(`total_scraped` counts PAGES), so a consumer still cannot tell 0 items from 20; and
+`_dedup["items_seen"]` is a subscript, invisible to a Name-based scan by construction.
+
+**P12 — PER-DOMAIN CONCURRENCY, SHIPPED AHEAD OF ITS P8 DEPENDENCY.** The crawl is one `_run_queue`
+partitioned by **registrable domain**, so each domain's queue keeps cursor+1 pagination semantics and
+its per-domain state is single-owner and lock-free; one `asyncio.Lock` covers only the page ceiling,
+the wall clock and `scraped_urls`, with check-and-increment in ONE critical section and **zero
+`await`s inside any of the four sections** (AST-verified — an `await` there is how a ceiling becomes
+advisory). `SCRAPER_WORKERS=1` runs the **identity partition**, so the rollback path is the same code
+walking the same list. Admission is gated on MEASURED free memory (psutil → `/proc/meminfo` →
+`vm_stat`; **unmeasurable ⇒ refuse**, not admit blind). **Measured: 1 vs 2 vs 3 workers → identical
+item sets, identical per-domain order, 18 pages / 167 items each; 6 workers at cap 1 → exactly 1
+page; stop mid-run closes every tab.** Gates `verify_p9_concurrency` (40, written from the design
+independently of the implementation) + `verify_scrape_concurrency` (84) — ⚠️ **the latter's
+tab-recycle check was VACUOUS until a control run was added**: two domains at two workers open two
+tabs in the ordinary case, so `len(targets)>=2 and targets[0].closed` passed **with the recycle
+deleted**. It now asserts a count strictly above a no-recycle baseline.
+
+**TRACK G — GOOD-FAITH CRAWLING, AND A QUOTA THAT IS WIRED BUT UNGATED.** `scraper_policy.py`
+honours robots.txt **per ORIGIN, not per registrable domain** (robots is scoped to an authority, so
+keying on the domain would apply one host's rules to a sibling that never published them), fails
+**OPEN** on 404/5xx/timeout/garbage and **CLOSED** on an explicit refusal, honours and CAPS
+`Crawl-delay`, offers an identifiable UA that is **default OFF**, and publishes a machine-readable
+retention statement. ⚠️ It closes two places where `urllib.robotparser` is **more permissive than the
+spec** — `Disallow: /*` and `Disallow: *` parse to nothing and return *allow*, and a fractional
+`Crawl-delay` is silently dropped — and DECLARES the third (`*`/`$` path wildcards unmatched).
+**`bypass_and_extract` NOW CHECKS ROBOTS** (verified: `_robots_gate` is called from both entry
+points) — the earlier "scoped to `scrape()`" gap is closed, and it was the worst of the four
+tier-parity misses, because *"the sites we would ignore are exactly the ones that asked hardest to be
+left alone."* Gate `verify_robots` (125, ×2 interpreters). ⚠️ It **binds a loopback socket**, unlike
+every other scraper gate, deliberately: an HTTP client is defined by what it does with a 404, a 5xx
+and a timeout, none of which exist in an AST. It carries a **liveness abort (exit 2)** because an
+unreachable fixture server would otherwise make every fail-open check pass vacuously — **which is
+exactly what happened before the per-port rewrite: 84 green checks, nothing tested.**
+⚠️ **`scraper_quota.py` — per-tenant rolling-window quota (runs/pages/estimated $) — is fully wired
+to production (`/api/webscrape/start` refuses, `/status` reports, `_webscrape_reconcile` records, the
+frontend renders it) and has NO GATE AT ALL.** It is the only one of the new modules in that state.
+Its own notes are worth keeping: **a refusal is returned as HTTP 200 with `quota_blocked: True`**, not
+an error; **slowness is not an error, so catching exceptions is not enough** — `ensure_schema` is a
+mutation carrying a 600s write timeout × 6 retries, so a *hung* (as opposed to refused) ArcadeDB would
+hold a scrape start open for MINUTES, hence its own hard timeout; and `isinstance(True, int)` is True
+in Python, so **bool is rejected explicitly** — a stray `"pages": true` must not be counted as one
+page of measured usage.
+
+**CONSENT WALLS — the interstitial that fails NONE of our detectors.** `scraper_consent.py`, called
+from `_post_navigation_stack` **before** the exhaust, deliberately. On an EU/UK site the first
+response is frequently not the page, and it is invisible to every diagnostic the scraper owns:
+**HTTP 200** (the block detector sees nothing), **~60 KB body** (the empty-page guard sees nothing),
+**~950 extracted words** (clears the 600-word thin-content threshold comfortably), **real English**
+(the gibberish/soft-404 heuristics see nothing). ⚠️ **WHAT IS REFUSED RATHER THAN GUESSED:** a
+CROSS-ORIGIN consent iframe (Sourcepoint, hosted TrustArc) is unreachable from page JS. Clicking it
+via `Input.dispatchMouseEvent` at the frame's rectangle **is not implemented**, because the top
+document can see the frame's position and NOTHING of its contents — the coordinate would be a guess.
+**Consenting on a user's behalf by clicking blind into an opaque box is worse than reporting honestly
+that a wall was found and not dismissed**, which is what `how="cross_origin:<host>"` says.
+⚠️ Two measured driver traps: a returned object containing an array OF OBJECTS **does not survive the
+trip** through selenium_driverless (it deserialises to an opaque JSObject handle at max_depth 2 AND
+5) — so the bridge returns a FLAT STRING; and selenium_driverless evaluates in an **ISOLATED world**
+by default, so the whole vendor-API dismissal route *"was dead on arrival while the DOM path worked —
+which is exactly why it looked fine."* ⚠️ Its wiring is gated by `verify_tier_parity`; **its
+behaviour is not gated at all**, though the `consent_wall` fixture exists and declares
+`data-expect-items="0"` against `data-real-items-behind-gate="16"`.
+
+**RESCUE TIERS — one wired, one DEAD CODE.** `scraper_fallback.py` offers an ARCHIVED copy and a
+readable PDF. ⚠️ **ARCHIVED CONTENT IS THE WHOLE HAZARD, NOT THE FETCH — a 2019 pricing page read as
+today's price is worse than no page at all**, hence the staleness threshold and the archived banner.
+The wayback tier is called from `scrape()` only when `page_source` came back empty — so, note, **not
+from `_post_navigation_stack`, i.e. not on the bypass path** (a fifth instance of the tier-parity
+shape, in a module whose gate does not exist). ⚠️ **THE ENTIRE PDF TIER HAS ZERO CALLERS** —
+`pdf_receipt`/`pdf_to_text`/`looks_like_pdf` are referenced by nothing outside the module's own
+`__main__` probe. That is C24 dead code, and it is the tier §0br's measurement specifically justifies
+(four of six authoritative sources for one real question were PDFs). Its own findings are worth
+keeping even unwired: **the extension is load-bearing, measured** — `extract_text('report', pdf_bytes)`
+returns `ok=True engine='text' text='%PDF-1.4…'`, i.e. **the file's own source presented as the
+document**, and MarkItDown's PDF path does the same by sniffing the bytes as text. **No gate covers
+this module at all** (`grep -rni wayback tools/` → zero hits).
+
+⚠️ **THE PHASE NUMBERS COLLIDED, AND THE COLLISION IS IN THE CODE, NOT ONLY THE DOC.** The rebuild
+renumbered three times and the labels did not follow. Recorded rather than silently renamed, because
+`grep -n "P8" ` currently returns three different features:
+
+| # | `docs/SCRAPER_REBUILD.md` (self-declared authority) | ALSO claimed in code by |
+|---|---|---|
+| **P8** | session / profile isolation (`scraper_context.py`) | `scraper_fallback.py` ("the two rescue tiers") **and** consent (`ai_web_scraper` `# ── CONSENT WALL (P8)`, `verify_tier_parity` `"dismiss", # P8 consent`) |
+| **P9** | headful-under-Xvfb rollout | bounded intra-run concurrency (`# ── P9 BOUNDED INTRA-RUN CONCURRENCY`, `verify_p9_concurrency`, `verify_scrape_concurrency`, `docs/SCRAPER_P9_DESIGN.md`) |
+| **P10** | egress / residential IP (deferred) | the content cache + dedup (`scraper_cache.py`, `verify_scraper_cache`) |
+| **P11** | model-path extraction quality | — no collision |
+| **P12** | scale & concurrency | — but its *implementation* is labelled P9 throughout the code |
+
+The doc also contradicts itself: its "will not build" table calls the residential proxy pool **P8**
+while its status row calls it **P10**. `docs/SCRAPER_P9_DESIGN.md` already admits its own misnaming in
+its header — *"it was mislabelled P9 here from a working note, and the mislabelling is worth recording
+rather than quietly renaming"* — which is the right instinct and is why this table exists rather than
+a rename. And `verify_scraper_cache` reuses **P1-P9 as its own internal SECTION letters** inside a
+file whose header says "Gate: P10", a third orthogonal use. **Cite a MODULE and a GATE NAME; a phase
+number in this rebuild identifies at most a paragraph, and sometimes three.**
+
+**⚠️ THE FRONTEND SHIPPED AND IS UNDOCUMENTED IN THE PLAN.** `frontend/lib/scrapeWizard.ts` (pure
+helpers: URL-list parsing, schema normalisation, quota formatting — no React, no fetch, and `Date.now`
+appears only as an injectable default parameter), a rebuilt `scrape-config-card.tsx` (**+565 lines**:
+a `search | urls` mode selector, a pasted-URL list, and a two-step `"setup" → "schema"` flow whose
+primary button is literally `ask ? "Preview fields" : "Start scrape"`), and `side-panel.tsx`
+(**+832 lines**) which renders **all four server receipt keys — `llm`, `clearance`, `exhaust`,
+`dedup`** — plus a deterministic-vs-model extraction split. ⚠️ **The dollars are labelled `≈` because
+THE DOLLARS ARE AN ESTIMATE AND THE TOKENS ARE NOT** (C10 at the UI layer). ⚠️ The client card's URL
+check is explicitly *"a UX AFFORDANCE, NOT A SECURITY CONTROL … nothing here may ever be used to skip
+the server check"*, and `SCHEMA_MAX_FIELDS = 12` is annotated as a MIRROR of the server cap, not the
+cap. ⚠️ **There are now TWO wizard implementations** — the server's 8-phase chat machine
+(`_scrape_flow_step`) and the card's own two-step flow, which owns its `/search` and `/start` fetches
+and **never traverses `_scrape_flow_step`**. So P4's uncommitted "52/52 phase simulation", even once
+landed, would cover only one of the two paths. ⚠️ **Content-cache stats are the one receipt NOT
+surfaced** anywhere in the panel.
+
+**⚠️ TRAPS — each cost real time here:**
+· **`NEXT_DIST_DIR` rewrites `frontend/tsconfig.json`, not only `next-env.d.ts`** — undocumented
+  until now. A staged build appends its dir to the `include` array and **never removes it**, so they
+  ACCUMULATE (`.next-v/`, `.next-verify/`, `.next-verify-mtg2/`, `.next-p2/`, … all present at the
+  time of writing) and it REORDERS the array as well, so the diff is noisier than one added line.
+  OBSERVED LIVE during this session: a concurrent `NEXT_DIST_DIR=.next-p2` build dirtied both files
+  with no other change. Check `git status` after any verification build — a build that edits tracked
+  files is not a read-only operation.
+· **A gate keyed on LINE NUMBERS is a false-alarm generator.** `verify_scrape_stop` G1 asserted
+  `"if _stop_requested:" not in lines[i > 300]` as a proxy for "is this inside `is_stopped()` or out
+  in the crawl". Inserting ~119 unrelated lines above slid `is_stopped()` past line 300 and its OWN
+  correct first-branch flag check was reported as a crawl-level defect. Rewritten as an AST check of
+  the real invariant: `is_stopped()` is the ONLY function allowed to read the bare module flag,
+  because only it also consults the sentinel file a DETACHED run is stopped with.
+· **The schema.org `ItemList → itemListElement[] → ListItem → item → Review` wrapper must be walked
+  or structured extraction silently returns ZERO** on the commonest review markup. Mutation-tested:
+  with `"item"` in the descent keys → **12 items**; with it removed → **0**, no error, on the exact
+  markup this fast path exists to read.
+
+**⚠️ FOUR DEFECTS FOUND IN THE GATES THEMSELVES THIS ROUND — the instrument, not the code. These are
+the reusable half.**
+· **A MODELLED PAGE WITH NO BOTTOM CERTIFIED A REAL BUG.** `_ExhDriver`'s scroll handler returned
+  `True` unconditionally and reported a constant `height: 5000`, so `moved` was never False and
+  `grew` was never True. `G32 infinite_live → all 40 items … reason 'exhausted'` **PASSED** while the
+  real browser recovered **20 of 40**. Fixed by giving the model a real `_doc_height()` so its scroll
+  bottoms out — **not** by relaxing the loop to match the model. When a gate and a browser disagree,
+  the browser is the one that is right.
+· **A `pgrep` ASSERTED A PROPERTY OF THE MACHINE, NOT OF THE GATE.** `verify_context_isolation` G7
+  checked "nothing is left behind" with `pgrep -f atmos-scrape-chrome-` — the **SHARED** profile
+  marker every scraper process in this repo uses. `pgrep -f` reads the whole machine's process table,
+  so **any** concurrent tagged Chrome (another agent's gate run, the server's detached scrape, even a
+  shell command containing the literal) failed it. It reported **79 passed, 2 failed at random**,
+  roughly half the time inside the full suite and never alone — which reads exactly like flakiness
+  and is not. **REPRODUCED DETERMINISTICALLY:** hold one unrelated tagged Chrome open and it fails
+  79/2, alone, every time; the suite only made it likelier by running ~3× longer. Fixed with a
+  per-process `GATE_PROFILE_TAG`, which also **un-vacuumed the driverless half — it could never see
+  its own browser at all.** ⚠️ The pattern is spelled `atmos-scrape-chrom[e]-` so the gate's own
+  `pgrep` command line does not match itself.
+· **AN ORDERING CHECK WITH AN `or is None` ESCAPE HATCH REPORTED PASS ON A REAL REGRESSION.**
+  `verify_tier_parity` located the cheap tier by inspecting `ast.Call.func` — but it is invoked as
+  `_to_thread(_clearance.fetch, url)`, i.e. **passed as an ARGUMENT**, so the anchor resolved to
+  `None`, the `or is None` clause swallowed it, and the gate reported PASS **while robots had been
+  moved BELOW the cheap tier**. A mutation test caught it. **An ordering check whose anchor is
+  missing must go RED** — a missing measurement is not a passing measurement (C10), and a check must
+  report the coverage of its own model (§0bw).
+· **A MUTATION THAT SILENTLY DID NOT APPLY REPORTS A FALSE "NOT CAUGHT".** In
+  `verify_extract_deterministic`, a signature mutation was a **no-op because `ast.unparse` NORMALISES
+  `not a and not b` to `not a and (not b)`**, so the search string never matched. Two more reported a
+  false "not caught" at 0 → 0 because the probe page was refused by OTHER requirements as well —
+  **a mutation aimed at a defence that was never the one deciding proves nothing about either.**
+  Every mutation is now asserted APPLIED before its verdict is believed. ⚠️ Its own D0 check also
+  went RED on a correct module because it **grepped for `_has_usable_text` and the module's DOCSTRING
+  legitimately names it** (§0bz, and C11 again) — it asserts on the AST now.
+
+**⚠️ A GATE AND AN AUDIT WENT STALE — same failure class, an instrument describing a state the code
+has left.** (1) **`verify_scraper` G2 failed 2 checks with the CODE right**: it asserted five LLM
+jobs (`EXPECTED` mapped `resolve_next_page_url → 'pagination_resolve'`) and P2 had deleted the fifth;
+the real set is `{query_variations, extract, url_filter, block_diagnosis}`. **Now FIXED** — G2 reads
+four and `G15` asserts `pagination_resolve` is gone, deriving the count from G2's own `EXPECTED` so
+the two can never drift again. Recorded because a red tree for a non-defect is corrosive: a gate
+nobody believes is a gate nobody reads. (2) **`scraper_baseline`'s
+headline verdict rows are HARDCODED LITERALS and contradict its own docstring** ("Every one of those
+is READ FROM THE CODE"): `rep.add("headless viewport", "NOT SET — no --window-size in the headless
+branch", …, verdict="risk")` and `rep.add("sec-ch-ua …", "never patched", …, verdict="risk")` are
+unconditional, so the audit **cannot show P1's own remediation** and still reports both as risks. Its
+DERIVED parts are trustworthy (the flag list correctly prints `--window-size` as `[always]`); the
+`5 ok · 6 gap · 8 risk` tally is a **BEFORE snapshot**, which is what P0 needed, and must never be
+read as today's defects.
+
+**⚠️ LICENCE — `selenium-driverless==1.9.4` IS NONCOMMERCIAL, AND IT IS THE SCRAPER'S BROWSER.** Read
+from the installed package's own `LICENSE.md`, not from memory: **CC BY-NC-SA 4.0**, with an addition
+to Section 1(k) making the NonCommercial restriction lift only above **$7,000/month** profit, and
+"if you wish to use this project commercially, you can contact the Author for a custom License. This
+usually includes a **fee of around 5-6% based on your current profit**" — plus "meant for educational
+purposes only". This is the §0bu licence class (`kreuzberg` Elastic-2.0 and `PyMuPDF` AGPL are used
+when present but deliberately never depended on) except **worse in kind**: it was pinned AND a HARD
+import — `ai_web_scraper` `sys.exit(1)`d without it, so it could not be dropped on review the way an
+optional engine can. ShareAlike is a second, separate problem: it is copyleft never designed for
+software and has no linking exception. **An owner decision, not an engineering task** — buy the
+licence, replace the driver, or accept and document the exposure. Nothing in this repo had recorded
+it. **DECIDED in P5 above: replace it.** `patchright` was "the closest candidate, NOT installed,
+verify its licence" when this paragraph was written; it is now verified from the installed dist as
+**1.58.2, `License-Expression: Apache-2.0`** (⚠️ read from `License-Expression` — its `License` field
+is `None` and it carries no licence classifier), present in system python3.12, pinned in
+`requirements.txt` with a removal plan written beside the `selenium-driverless` line, and still
+absent from `.venv`.
+
+⚠️ **TWO OF THE THREE STEPS ARE NOW DONE, AND "WE STOPPED USING IT" IS STILL NOT THE TEST.** As of
+2026-08-08 (a) `SCRAPER_DRIVER` **defaults to `patchright`**, so no unconfigured box scrapes on the
+NC driver, and (b) **the import is now LAZY** — AST-verified, the only `from selenium_driverless …`
+in the file sits inside `_load_driverless()`, and there is **no module-scope `sys.exit`** left, which
+is also why `verify_scrape_stop` can now run under either interpreter instead of dying at 5 checks
+(a dependency error wearing the costume of a measurement). **The exposure is nonetheless STILL OPEN,
+because `selenium-driverless==1.9.4` is still PINNED** — we continue to ship it, and NC/SA bind on
+**distribution**, not on use. Exactly one step remains: delete the pin. It is deliberately still
+there so `SCRAPER_DRIVER=driverless` stays bootable as the rollback target. ORDER: flip (done) →
+de-hard-import (done) → soak → **unpin (the only step that ends it)**.
+
+**Knobs:** `SCRAPER_MAX_RUN_USD` (0 = cap disabled, the shipped default) · `SCRAPER_PRICE_IN_PER_MTOK`
+/`_OUT_PER_MTOK` · `SCRAPER_STRUCTURED_FIRST` (1) / `SCRAPER_STRUCTURED_MIN_ITEMS` (3) ·
+`SCRAPER_CHROME_BIN` · `SCRAPER_CHROME_PIN_DNS` (⚠️ required in production, or `SCRAPER_EGRESS_PROXY`)
+· `SCRAPER_WINDOW_SIZE` (1920,1080) · `SCRAPER_UA_CLEAN` (on) · `SCRAPER_DISABLE_GPU` (off) ·
+`SCRAPER_TIMEZONE`/`_LOCALE`/`_ACCEPT_LANGUAGE` · `SCRAPER_HEADFUL`/`SKIP_CHROME` (setup.sh only) ·
+`SCRAPE_STATUS_MAX_BYTES` · **P3/P4:** `SCRAPER_EXTRACT_V2` (**0** — the killed line-range arm, kept
+only so the finding stays reproducible) · `SCRAPER_PROMPT_EXTRACT` (1) · `SCRAPER_SCHEMA_MAX_FIELDS`
+(12) · **P5:** `SCRAPER_DRIVER` (**`patchright`** since 2026-08-08 — set `driverless` to roll back;
+both stay installed so the rollback keeps working) · `SCRAPER_PATCHRIGHT_CLOSE_TIMEOUT` (15s — a HANG
+bound, not a tuning knob: a healthy close is ~0.06s, and an unbounded one leaks the browser) ·
+`SCRAPE_SWEEP_LEGACY_CHROME` (1; drop it once no
+pre-Patchright build can still be running) · `SCRAPER_CHROME_PROFILE_DIR`/`_TAG` (server→child, the
+owned orphan marker) · **P6:** `SCRAPER_CLEARANCE` (1) · `SCRAPER_CLEARANCE_TTL` (1500s) ·
+`SCRAPER_CLEARANCE_MIN_GAP` (1.0s) · **P7:** `SCRAPER_EXHAUST` (1) · `SCRAPER_EXHAUST_STABLE_ROUNDS`
+(**2 — and it is CORRECT at 2 since P7d, because the rule counts rounds with no EVIDENCE rather than
+rounds with no new items. ⚠️ Do NOT "fix" this to 3: that reads 5/5 only at the corpus's own 860px
+viewport and drops to 4/5 at 600px and 400px, because the threshold is (batch height ÷ step size), a
+property of the SITE**) · `SCRAPER_EXHAUST_MAX_STEPS` (40) · `SCRAPER_EXHAUST_MAX_SEC` (45) ·
+`SCRAPER_EXHAUST_SETTLE_MS` (600) · `SCRAPER_EXHAUST_MAX_ITEMS` (2000) ·
+`SCRAPER_EXHAUST_MAX_HTML_MB` (12 — a SAFETY limit, not a tuning knob: an exhausted infinite feed
+grows its DOM without bound, and this box also runs ArcadeDB and torch) · **P7c:**
+`SCRAPER_DETERMINISTIC_EXTRACT` / the induction confidence floor · **P8:**
+`SCRAPER_CONTEXT_ISOLATION` (1) · **P10 (cache):** `SCRAPER_CONTENT_CACHE` (1) · `SCRAPER_CACHE_PATH`
+· `SCRAPER_CACHE_MAX_MB` (512) · `SCRAPER_CACHE_TTL_DAYS` (7) · `SCRAPER_SIMHASH_DIST` (3) /
+`_SHINGLE` (3) / `_MIN_TOKENS` (12) · **P12:** `SCRAPER_WORKERS` · `SCRAPER_WORKER_MIN_FREE_MB`
+(2048) · `SCRAPER_TAB_MAX_MB` · **Track G:** `SCRAPER_ROBOTS` / the identifiable UA (**default OFF**)
+· `SCRAPER_QUOTA_ENABLED` (1) · `SCRAPER_QUOTA_WINDOW_H` (24) · `SCRAPER_QUOTA_RUNS` (20) /
+`_PAGES` (2000) / `_USD` (5.0) · `SCRAPER_QUOTA_TIMEOUT_SEC` (5) · **consent:** `SCRAPER_CONSENT` (1)
++ `_MAX_ATTEMPTS`/`_MAX_SEC`/`_SETTLE_MS`/`_FRAME_DEPTH`/`_OOPIF` · **fallback:** `SCRAPER_WAYBACK`
+(1) + `_STALE_DAYS` (365) / `_MAX_MB` (8) / `_REQUIRE_LIVE_TARGET` (1) · `SCRAPER_PDF_MAX_MB` (25).
+All of these reach the detached child through
+`untrusted_env(allow_prefixes=(…, "SCRAPER_", "SCRAPE_", …))` in `server.py` — a knob outside those
+prefixes is inert in production, which is the shipping path.
+**NOT DONE, honestly — CLOSED SINCE THE LAST WRITE-UP:** the `STABLE_ROUNDS` defect (P7d, evidence
+rule, 40/40 in a real browser); the exhaust receipt writer (`record_page`/`exhaust_ledger` →
+`save_tracker`, so `capped` finally leaves `scrape()`); exhaust, consent, endpoint discovery and
+**robots** on the bypass path (all four now live in the shared `_post_navigation_stack` /
+`_robots_gate`, structurally, with `verify_tier_parity` watching); `discover_list_endpoint` being
+dead code; P11's three model-path defects; and the module-scope `selenium_driverless` import.
+
+**STILL OPEN.** The licence exposure ends only at **PIN REMOVAL** — the default is `patchright` and
+the import is lazy, but `selenium-driverless==1.9.4` is still pinned, so we still DISTRIBUTE it and
+NC/SA bind on distribution. ⚠️ **A mis-provisioned box silently reverts to the NC driver** —
+`_get_driver` falls back to `driverless` when patchright will not import, which is the right RUNTIME
+call (scraping beats not scraping) and the wrong thing to find out in six months; `deploy/setup.sh`
+says so loudly at provisioning time, but nothing reports it at run time beyond one `log.warning`.
+`ai_web_scraper._kill_orphan_driverless_chromes` **still greps the legacy `selenium_driverless_`
+literal and still logs "cleared (if any were running)" — a result it did not verify (C21)**; inert in
+the detached path (`SCRAPER_SKIP_CHROME_KILL=1`), live on in-process runs and the web-search stealth
+lane. **P6's cheap tier follows redirects with no final-URL re-validation**, unlike the browser path
+it replaces, and `G29` does not cover that (it pins the gate's ORDER, not the redirect); **and P6
+still silently disables P7 on any cleared domain**, because `curl_cffi` runs no JavaScript —
+documented at the return site and deliberately not fixed, since routing cleared pages back through
+the browser would discard the 22x. `G25` proves the profile marker reaches argv via the ENV path but
+never compares the adapter's literal fallback to `server.py`'s constant.
+**UNGATED CAPABILITIES, worst first:** `scraper_quota.py` is wired to production end to end and has
+**no gate at all**; `scraper_fallback.py` has none either, **and its entire PDF tier has zero callers**
+(C24 dead code — the tier §0br's own measurement justifies); `scraper_consent.py`'s wiring is gated
+by `verify_tier_parity` but **its behaviour is not**, though the fixture and its ground truth exist;
+and the wayback tier is reachable from `scrape()` only, i.e. the fifth instance of the tier-parity
+shape. **P4's wizard has no committed gate** — `tools/verify_scrape_wizard.py` does not exist, the
+52/52 simulation is still a scratchpad harness, and there are now **two** wizard implementations, so
+even landing it would cover one of them. `G41`/`G42` are still **commented stubs** (pagination
+bounding; "the structured path DECLINES the wrong list"). Production still defaults to **headless**
+(P9 measured but deliberately unrolled: a loopback corpus cannot measure block rate). Workers still
+share **one IP and one fingerprint** — P8 moved third-party linkage, the HTTP cache and the connection
+pool, and does not touch those two; P12 makes the sharing simultaneous rather than sequential.
+⚠️ **Two in-code comments are stale and were left alone deliberately** (another agent holds those
+files; both are prose, neither changes behaviour): `server.py`'s `DETERMINISTIC SCRAPE FLOW` header
+still describes the old `None → awaiting_config → awaiting_paid` flow, **20 lines above the 8-phase
+`_SCRAPE_PHASES` set that supersedes it**; and `tools/verify_scraper.py` still says "Today the wizard
+wiring is not landed", which is why that check prints an INVENTORY line instead of asserting.

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<!--
+  P7c NEGATIVE CONTROL — a page with NO regular structure. `data-expect-items="0"`.
+
+  Induction must DECLINE here and let the page fall through to the model. It is built from the four
+  things that are most likely to fool a "biggest repeating sibling group" reader, all on one page:
+
+   1. A long article: many `<p>` siblings, plenty of text, no class, no internal structure.
+   2. A definition list and a plain `<ul>`: repeating siblings that are one line of text each.
+   3. An IRREGULAR "card" run — five `div.tile` that share a class and have children, but whose
+      inner shapes DISAGREE (different tags, different classes, different depths). They are five
+      unrelated widgets that happen to share a wrapper class, which is exactly what the regularity
+      requirement exists to reject, and the only group on this page that reaches it.
+   4. A run of empty spacer divs with a shared class — signature and children, and no text.
+
+  If any reader claims items here, it is inventing them.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Why our warehouse moved to Rotherham — Fellgate Outdoor</title>
+<link rel="canonical" href="https://gear.example.org/blog/warehouse-move">
+</head>
+<body data-fixture="no_structure" data-expect-items="0" data-reader="">
+
+<header><nav><a href="/">Home</a><a href="/blog">Blog</a><a href="/about">About</a><a href="/jobs">Jobs</a></nav></header>
+
+<main>
+  <h1>Why our warehouse moved to Rotherham</h1>
+
+  <p>We spent eleven years dispatching every order from a converted mill on the wrong side of a
+  single-track bridge. For the first eight of those years it was a charming inconvenience and for the
+  last three it was the reason a third of our complaints existed, so in March we finally moved.</p>
+
+  <p>The decision was not really about the building. It was about the bridge, which has a weight
+  limit that a full articulated lorry has never once respected, and which flooded twice in 2025. Our
+  carriers stopped quoting next-day for the postcode altogether after the second flood, and no amount
+  of picking faster inside the building was going to fix a road we did not own.</p>
+
+  <p>What surprised us was how little of the operation was actually portable. The racking came with
+  us and the conveyors did not, because the new unit is a different shape and we had built the old
+  layout around a load-bearing wall that no longer exists. Roughly forty per cent of the fit-out was
+  a rebuild rather than a move, which is a number worth knowing before anyone signs a lease.</p>
+
+  <p>The move itself took four days and cost us one. We ran the last dispatch from the mill on a
+  Thursday, drove everything over the weekend, and were picking again on Tuesday afternoon. Orders
+  placed on the Friday went out late and we said so on the site rather than quietly letting them
+  drift, which generated a handful of cross emails and no cancellations at all.</p>
+
+  <p>Six months on, the honest summary is that the building is worse and the logistics are better.
+  There is no river, no view and no character. There is also a service yard that takes two lorries at
+  once, a floor that does not slope, and a postcode every carrier will quote next-day on.</p>
+
+  <h2>What we would do differently</h2>
+
+  <dl>
+    <dt>Survey the roads before the unit</dt>
+    <dd>Everything that went wrong at the mill was outside the walls.</dd>
+    <dt>Budget the fit-out as a rebuild</dt>
+    <dd>Assume nothing shaped by the old building survives the move.</dd>
+    <dt>Publish the delay</dt>
+    <dd>Nobody cancelled. Several people thanked us for saying it.</dd>
+  </dl>
+
+  <ul>
+    <li>Four days of downtime, one day of lost dispatch.</li>
+    <li>Two carriers reinstated next-day within a fortnight.</li>
+    <li>Complaint volume down by roughly a third since April.</li>
+    <li>Rent up eighteen per cent.</li>
+    <li>Nobody has mentioned the view.</li>
+  </ul>
+
+  <!-- Five widgets sharing a wrapper class and NOTHING else. Same class, real children, wildly
+       different inner shapes: the regularity requirement is the only thing that rejects these. -->
+  <section class="tiles">
+    <div class="tile"><h4>Newsletter</h4><p class="blurb">One email a month about restocks, route
+      notes and the occasional discount code. We have never sold a list and we never will.</p></div>
+    <div class="tile"><img src="/img/map.png" alt="Map of the new site"><figcaption>The new unit, on
+      the Rotherham side of the M1, with a service yard that takes two lorries at once.</figcaption></div>
+    <div class="tile"><blockquote>It does not slope, and that turns out to matter more than the
+      view did. Every pallet truck in the building goes where it is pointed now.</blockquote>
+      <cite>Our warehouse manager, at length, repeatedly</cite></div>
+    <div class="tile"><table><caption>Move in numbers, as counted afterwards rather than as
+      planned</caption><tr><th>Downtime</th><td>4 days</td></tr><tr><th>Lost dispatch</th><td>1
+      day</td></tr><tr><th>Rent</th><td>up 18 per cent</td></tr></table></div>
+    <div class="tile"><video controls src="/v/tour.mp4"></video><span class="cap">A tour of the new
+      unit, if you have four minutes and an interest in industrial flooring.</span></div>
+  </section>
+
+  <!-- Signature, children, no text. -->
+  <div class="rail">
+    <div class="spacer"><span></span><span></span></div>
+    <div class="spacer"><span></span><span></span></div>
+    <div class="spacer"><span></span><span></span></div>
+    <div class="spacer"><span></span><span></span></div>
+    <div class="spacer"><span></span><span></span></div>
+  </div>
+</main>
+
+<footer><p>Fellgate Outdoor Ltd</p></footer>
+</body>
+</html>

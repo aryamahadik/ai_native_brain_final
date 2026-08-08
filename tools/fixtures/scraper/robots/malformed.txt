@@ -1,0 +1,6 @@
+this file is not robots.txt at all
+ %% ????
+Disallow
+User-agent
+:::
+= = =

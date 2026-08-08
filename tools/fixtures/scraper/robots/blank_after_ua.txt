@@ -1,0 +1,7 @@
+# MDN's shape, verbatim in structure: a Sitemap and a BLANK LINE between the
+# User-agent and its first rule. urllib.robotparser discards the whole group.
+User-agent: *
+Sitemap: https://example.test/sitemap.xml
+
+Disallow: /api/
+Disallow: /admin

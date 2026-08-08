@@ -1,0 +1,118 @@
+{
+  "_schema": "atmos.scraper.fixture.response-headers/1",
+  "_why": [
+    "The HTTP layer of the five DYNAMIC (P7) fixtures, in the same shape as rel_next_headers.json.",
+    "",
+    "It is a SECOND capture file rather than more rows in the first one for one reason: the first",
+    "one is frozen ground truth that other gates already read (tools/verify_scraper.py G16 and",
+    "tools/scraper_e2e.py both parse it), and editing a frozen answer key to make room for new",
+    "work is how an answer key stops being trustworthy. loader.py reads BOTH — see _HTTP_CAPTURES.",
+    "",
+    "The point these responses make is a negative one, and it is the point of the whole P7 set:",
+    "every one of them is a plain 200 with NO Link header and NO rel=next anywhere. There is",
+    "nothing at the HTTP layer, and nothing in the served markup, that reveals the rest of the",
+    "collection. The only routes are: run the page's JavaScript, or read the JSON endpoint",
+    "xhr_page2.json directly. A crawler that reads headers and markup and stops has, on all five,",
+    "collected a fraction of the list and reported success.",
+    "",
+    "Every URL here is under an RFC 2606 reserved documentation domain and is never resolved.",
+    "Nothing in this file should ever be fetched, and no gate should set NET_GUARD_ALLOW_PRIVATE."
+  ],
+  "_fields": {
+    "file": "fixture filename in this directory",
+    "request_url": "the URL the fixture is pretending to be",
+    "status": "HTTP status the fixture is pretending to have returned",
+    "headers": "response headers, verbatim as a server would send them",
+    "link_next": "the absolute next-page URL a correct Link-header parser must extract, or null",
+    "link_prev": "the absolute previous-page URL, or null",
+    "expect_items": "ground-truth item count PRESENT IN THE SERVED DOM, i.e. before any script runs"
+  },
+
+  "responses": [
+    {
+      "file": "loadmore_live.html",
+      "request_url": "https://shop.example.org/kestrel-14-ultralight-tent/reviews",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=120",
+        "X-Total-Count": "30",
+        "X-Per-Page": "10"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 10,
+      "_note": "X-Total-Count says 30 while the body carries 10. The count is honest and the markup is complete; the other 20 exist only after two clicks."
+    },
+    {
+      "file": "infinite_live.html",
+      "request_url": "https://forum.example.net/t/firmware-4-2-sleep-timing-drift/12907",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Total-Count": "40"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 10
+    },
+    {
+      "file": "virtualised_live.html",
+      "request_url": "https://app.example.com/queue/open",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "X-Total-Count": "50"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 8,
+      "_note": "8 rows in the body and 8 rows forever. The other 42 are reached by rewriting those same 8 elements, so the item COUNT never moves while the item IDENTITIES do."
+    },
+    {
+      "file": "xhr_list.html",
+      "request_url": "https://reviews.example.com/verity-burr-grinder/questions",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60",
+        "X-Total-Count": "25"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 0,
+      "_note": "HTTP 200 with 32 visible words and zero items — a client-rendered list. Far below THIN_CONTENT_WORD_THRESHOLD, so unlike consent_wall.html this one WOULD be sent for a block diagnosis, and would correctly come back 'not blocked' while still yielding nothing."
+    },
+    {
+      "file": "xhr_page2.json",
+      "request_url": "https://reviews.example.com/api/verity-burr-grinder/questions?cursor=eyJvZmZzZXQiOjEyfQ",
+      "status": 200,
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=60",
+        "Access-Control-Allow-Origin": "*",
+        "X-Total-Count": "25"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 13,
+      "_note": "The endpoint xhr_list.html reads. It is a SIDECAR, not a corpus row: loader._DECLARED deliberately has no entry for it, because a JSON payload row would be handed to the HTML-shaped tools (scraper_measure soups every non-'headers' fixture) and described as a document it is not. It is verified instead by _xhr_endpoint_check, against the fixture that consumes it."
+    },
+    {
+      "file": "loadmore_exhausted.html",
+      "request_url": "https://shop.example.org/fernhill-3-season-quilt/reviews",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "X-Total-Count": "12"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 12,
+      "_note": "X-Total-Count equals the rendered count: the collection is already complete. The control on the page is a leftover, and it never goes away."
+    }
+  ]
+}

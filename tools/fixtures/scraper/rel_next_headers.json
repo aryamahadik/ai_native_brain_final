@@ -1,0 +1,171 @@
+{
+  "_schema": "atmos.scraper.fixture.response-headers/1",
+  "_why": [
+    "These fixtures are FILES. A gate reads them off disk and never makes a request, so the HTTP",
+    "layer of each response would otherwise be invisible. Pagination is not only an <a href> or a",
+    "<link rel=next> in the markup — RFC 8288 Link headers carry it too, and a response can advertise",
+    "a next page in a header while the body advertises none. This file records the headers that WOULD",
+    "accompany each fixture so a harvester's header path can be exercised with no network at all.",
+    "",
+    "Every URL here is under an RFC 2606 reserved documentation domain and is never resolved.",
+    "Nothing in this file should ever be fetched, and no gate should set NET_GUARD_ALLOW_PRIVATE."
+  ],
+  "_fields": {
+    "file": "fixture filename in this directory",
+    "request_url": "the URL the fixture is pretending to be",
+    "status": "HTTP status the fixture is pretending to have returned",
+    "headers": "response headers, verbatim as a server would send them",
+    "link_next": "the absolute next-page URL a correct Link-header parser must extract, or null",
+    "link_prev": "the absolute previous-page URL, or null",
+    "expect_items": "ground-truth item count PRESENT IN THE FIXTURE'S DOM (see README.md)"
+  },
+
+  "responses": [
+    {
+      "file": "static_page1.html",
+      "request_url": "https://reviews.example.com/atlas-studio-headphones/reviews?page=1",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "Link": "<https://reviews.example.com/atlas-studio-headphones/reviews?page=2>; rel=\"next\", <https://reviews.example.com/atlas-studio-headphones/reviews?page=1>; rel=\"canonical\"",
+        "X-Total-Count": "28",
+        "X-Page": "1",
+        "X-Per-Page": "10"
+      },
+      "link_next": "https://reviews.example.com/atlas-studio-headphones/reviews?page=2",
+      "link_prev": null,
+      "expect_items": 10
+    },
+    {
+      "file": "static_page2.html",
+      "request_url": "https://reviews.example.com/atlas-studio-headphones/reviews?page=2",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "Link": "<https://reviews.example.com/atlas-studio-headphones/reviews?page=1>; rel=\"prev\", <https://reviews.example.com/atlas-studio-headphones/reviews?page=3>; rel=\"next\"",
+        "X-Total-Count": "28",
+        "X-Page": "2",
+        "X-Per-Page": "10"
+      },
+      "link_next": "https://reviews.example.com/atlas-studio-headphones/reviews?page=3",
+      "link_prev": "https://reviews.example.com/atlas-studio-headphones/reviews?page=1",
+      "expect_items": 10
+    },
+    {
+      "file": "static_page3.html",
+      "request_url": "https://reviews.example.com/atlas-studio-headphones/reviews?page=3",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "Link": "<https://reviews.example.com/atlas-studio-headphones/reviews?page=2>; rel=\"prev\"",
+        "X-Total-Count": "28",
+        "X-Page": "3",
+        "X-Per-Page": "10"
+      },
+      "link_next": null,
+      "link_prev": "https://reviews.example.com/atlas-studio-headphones/reviews?page=2",
+      "expect_items": 8
+    },
+    {
+      "file": "loadmore.html",
+      "request_url": "https://shop.example.org/meridian-trail-runner",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=120",
+        "X-Total-Count": "34"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 10
+    },
+    {
+      "file": "infinite.html",
+      "request_url": "https://forum.example.net/t/battery-claim-measured/8841",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Total-Count": "60"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 10
+    },
+    {
+      "file": "virtualised.html",
+      "request_url": "https://app.example.com/feedback",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "X-Total-Count": "40"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 5
+    },
+    {
+      "file": "jsonld.html",
+      "request_url": "https://reviews.example.com/verity-burr-grinder/reviews",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=600",
+        "X-Total-Count": "12"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 12
+    },
+    {
+      "file": "nextdata.html",
+      "request_url": "https://www.example.com/product/cadence-team-calendar/reviews",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60, stale-while-revalidate=600",
+        "X-Nextjs-Cache": "HIT",
+        "X-Total-Count": "26"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 10
+    },
+    {
+      "file": "consent_wall.html",
+      "request_url": "https://www.example.org/reviews/larkspur-hydrating-serum",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Set-Cookie": "lv_consent_seen=1; Path=/; Max-Age=31536000; SameSite=Lax",
+        "Vary": "Cookie"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 0,
+      "_note": "HTTP 200 with a full body. Nothing at the HTTP layer distinguishes this from a real page."
+    },
+    {
+      "file": "blocked_cloudflare.html",
+      "request_url": "https://reviews.example.net/atlas-studio-headphones/reviews?page=1",
+      "status": 403,
+      "headers": {
+        "Content-Type": "text/html; charset=UTF-8",
+        "Cache-Control": "private, max-age=0, no-store, no-cache, must-revalidate",
+        "Server": "cloudflare",
+        "CF-RAY": "8f3c19a4be7d02c1-LHR",
+        "CF-Mitigated": "challenge",
+        "Set-Cookie": "__cf_bm=aXbQ2n9K.1mVe7RpZ; path=/; expires=Wed, 08-Jul-2026 10:12:44 GMT; HttpOnly; Secure; SameSite=None"
+      },
+      "link_next": null,
+      "link_prev": null,
+      "expect_items": 0,
+      "_note": "Unlike consent_wall.html this one IS distinguishable at the HTTP layer: 403 plus CF-Mitigated: challenge."
+    }
+  ]
+}

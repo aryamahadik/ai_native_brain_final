@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support queue — Halcyon Desk</title>
+<meta name="description" content="50 open support tickets, windowed list.">
+<link rel="canonical" href="https://app.example.com/queue/open">
+<!-- DELIBERATE: a react-window style RECYCLER. Exactly 8 row elements exist for the whole
+     life of the page; scrolling REWRITES their data-item-id and their contents from a 50-entry
+     backing array. Appending never happens, so a harvester that reads once at the end of a scroll
+     captures the LAST WINDOW ONLY. The only correct strategy is to accumulate by data-item-id at
+     every scroll step. -->
+<style>
+  :root { --ink:#171a1f; --muted:#666d78; --line:#e3e6ea; --accent:#2f6f4f; --warm:#c98a1e; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.58 -apple-system,Segoe UI,Roboto,Helvetica,sans-serif; color:var(--ink);
+         margin:0; background:#fff; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 20px; }
+  header.site { border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:18px; font-size:14px; }
+  header.site strong { font-size:16px; }
+  h1 { font-size:25px; margin:26px 0 4px; letter-spacing:-.01em; }
+  .listmeta { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  .rv { border-top:1px solid var(--line); padding:16px 0; }
+  .rv-head { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
+  .rv-who { font-weight:600; font-size:14px; color:var(--ink); }
+  .rv-score { color:var(--warm); letter-spacing:1px; }
+  .rv-when { color:var(--muted); }
+  .rv-tag { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--accent); }
+  .rv-title { font-weight:600; margin:8px 0 3px; }
+  .rv-body { margin:0; color:#2c313a; }
+  .pagerow { padding:26px 0 8px; text-align:center; }
+  button { font:inherit; }
+  .btn { display:inline-block; padding:11px 26px; border:1px solid var(--accent); border-radius:7px;
+         background:#fff; color:var(--accent); font-weight:600; cursor:pointer; }
+  .btn[disabled] { opacity:.5; cursor:default; }
+  .status { color:var(--muted); font-size:13px; margin:12px 0 0; }
+  footer.site { border-top:1px solid var(--line); margin-top:40px; padding:20px 0 44px;
+                color:var(--muted); font-size:13px; }
+
+  .vr-outer { position:relative; height:600px; overflow:auto; border:1px solid var(--line);
+              border-radius:8px; }
+  .vr-spacer { position:relative; width:100%; }
+  .vr-row { position:absolute; left:0; right:0; height:120px; box-sizing:border-box;
+             padding:12px 16px; border-bottom:1px solid var(--line); overflow:hidden; }
+</style>
+</head>
+<body data-fixture="virtualised_live"
+      data-expect-items="8" data-total-items="50"
+      data-pagination-shape="virtualised-window-live"
+      data-interaction="scroll-recycle"
+      data-terminates-by="scroll-bottom"
+      data-dom-at-exhaustion="8" data-max-live-nodes="8">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Halcyon Desk</strong>
+    <a href="/">Overview</a>
+    <a href="/queue">Queue</a>
+    <a href="/segments">Segments</a>
+    <a href="/settings">Settings</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Support queue</h1>
+  <p class="listmeta" id="list-status" aria-live="polite">
+    50 open tickets &middot; rows <span id="win-from">1</span>&ndash;<span id="win-to">8</span>
+  </p>
+
+  <div class="vr-outer" id="vr-outer" data-row-height="120" data-window-size="8"
+       data-item-count="50">
+    <div class="vr-spacer" id="vr-spacer" style="height: 6000px;"
+         data-total-height="6000">
+
+      <div class="vr-row" data-item-id="tk-0001" data-index="0"
+           style="top: 0px;">
+        <div class="rv-head">
+          <span class="rv-who">Adaeze Nwachukwu</span>
+          <span class="rv-tag">P1</span>
+          <time class="rv-when" datetime="2026-07-30">2026-07-30</time>
+        </div>
+        <p class="rv-title">SSO fails after IdP certificate rotation</p>
+        <p class="rv-body">Customer cannot complete SSO after their IdP certificate rotated on
+        Tuesday. Only affects accounts created before the March migration. Assigned to billing
+        for the seat reconciliation.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0002" data-index="1"
+           style="top: 120px;">
+        <div class="rv-head">
+          <span class="rv-who">Devendra Iyer</span>
+          <span class="rv-tag">P2</span>
+          <time class="rv-when" datetime="2026-07-29">2026-07-29</time>
+        </div>
+        <p class="rv-title">VAT breakdown missing on EU invoices</p>
+        <p class="rv-body">Invoice PDF renders without the VAT breakdown for EU accounts only.
+        Logs show the request never reached the worker. Escalated to platform; awaiting a
+        reproduction from them.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0003" data-index="2"
+           style="top: 240px;">
+        <div class="rv-head">
+          <span class="rv-who">Klara Novotná</span>
+          <span class="rv-tag">P2</span>
+          <time class="rv-when" datetime="2026-07-28">2026-07-28</time>
+        </div>
+        <p class="rv-title">Bulk import stalls near 4,000 rows</p>
+        <p class="rv-body">Bulk import stalls at roughly 4,000 rows with no error surfaced in
+        the UI. Only affects accounts created before the March migration. Needs a decision on
+        whether this is intended behaviour.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0004" data-index="3"
+           style="top: 360px;">
+        <div class="rv-head">
+          <span class="rv-who">Rosalind Achterberg</span>
+          <span class="rv-tag">P3</span>
+          <time class="rv-when" datetime="2026-07-27">2026-07-27</time>
+        </div>
+        <p class="rv-title">Webhook retried four times</p>
+        <p class="rv-body">Webhook retries are firing four times instead of the documented
+        three. Logs show the request never reached the worker. Fix merged, pending the Thursday
+        release.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0005" data-index="4"
+           style="top: 480px;">
+        <div class="rv-head">
+          <span class="rv-who">Camille Lefebvre</span>
+          <span class="rv-tag">P2</span>
+          <time class="rv-when" datetime="2026-07-26">2026-07-26</time>
+        </div>
+        <p class="rv-title">Seat count disagrees with members page</p>
+        <p class="rv-body">Seat count in billing disagrees with the seat count on the members
+        page. Only affects accounts created before the March migration. Workaround supplied and
+        accepted for now.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0006" data-index="5"
+           style="top: 600px;">
+        <div class="rv-head">
+          <span class="rv-who">Bjørn Andersen</span>
+          <span class="rv-tag">P3</span>
+          <time class="rv-when" datetime="2026-07-25">2026-07-25</time>
+        </div>
+        <p class="rv-title">Scheduled export lands an hour early</p>
+        <p class="rv-body">Scheduled export lands an hour early for accounts in a half-hour
+        timezone. Logs show the request never reached the worker. Closed once, reopened when it
+        recurred.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0007" data-index="6"
+           style="top: 720px;">
+        <div class="rv-head">
+          <span class="rv-who">Halima Yusuf</span>
+          <span class="rv-tag">P1</span>
+          <time class="rv-when" datetime="2026-07-24">2026-07-24</time>
+        </div>
+        <p class="rv-title">Reset email classified as spam</p>
+        <p class="rv-body">Password reset email is being classified as spam by one corporate
+        tenant. Only affects accounts created before the March migration. Duplicate of an
+        earlier report from the same account.</p>
+      </div>
+
+      <div class="vr-row" data-item-id="tk-0008" data-index="7"
+           style="top: 840px;">
+        <div class="rv-head">
+          <span class="rv-who">Tomas Weisskopf</span>
+          <span class="rv-tag">P3</span>
+          <time class="rv-when" datetime="2026-07-23">2026-07-23</time>
+        </div>
+        <p class="rv-title">Audit log entry with no actor</p>
+        <p class="rv-body">The audit log shows a role change with no actor attached. Logs show
+        the request never reached the worker. Waiting on the customer for a HAR file.</p>
+      </div>
+
+    </div>
+  </div>
+  <p class="status">Scroll the queue to see the rest.</p>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <p>Prices shown include VAT. Reviews are published unedited from verified orders.</p>
+  </div>
+</footer>
+
+<!-- The client's data model, exactly where a windowed list keeps it. Columns:
+     [id, index, who, title, body, priority, date] -->
+<script type="application/x-atmos-fixture" id="tk-rows">
+[["tk-0001", 0, "Adaeze Nwachukwu", "SSO fails after IdP certificate rotation", "Customer cannot complete SSO after their IdP certificate rotated on Tuesday. Only affects accounts created before the March migration. Assigned to billing for the seat reconciliation.", "P1", "2026-07-30"], ["tk-0002", 1, "Devendra Iyer", "VAT breakdown missing on EU invoices", "Invoice PDF renders without the VAT breakdown for EU accounts only. Logs show the request never reached the worker. Escalated to platform; awaiting a reproduction from them.", "P2", "2026-07-29"], ["tk-0003", 2, "Klara Novotná", "Bulk import stalls near 4,000 rows", "Bulk import stalls at roughly 4,000 rows with no error surfaced in the UI. Only affects accounts created before the March migration. Needs a decision on whether this is intended behaviour.", "P2", "2026-07-28"], ["tk-0004", 3, "Rosalind Achterberg", "Webhook retried four times", "Webhook retries are firing four times instead of the documented three. Logs show the request never reached the worker. Fix merged, pending the Thursday release.", "P3", "2026-07-27"], ["tk-0005", 4, "Camille Lefebvre", "Seat count disagrees with members page", "Seat count in billing disagrees with the seat count on the members page. Only affects accounts created before the March migration. Workaround supplied and accepted for now.", "P2", "2026-07-26"], ["tk-0006", 5, "Bjørn Andersen", "Scheduled export lands an hour early", "Scheduled export lands an hour early for accounts in a half-hour timezone. Logs show the request never reached the worker. Closed once, reopened when it recurred.", "P3", "2026-07-25"], ["tk-0007", 6, "Halima Yusuf", "Reset email classified as spam", "Password reset email is being classified as spam by one corporate tenant. Only affects accounts created before the March migration. Duplicate of an earlier report from the same account.", "P1", "2026-07-24"], ["tk-0008", 7, "Tomas Weisskopf", "Audit log entry with no actor", "The audit log shows a role change with no actor attached. Logs show the request never reached the worker. Waiting on the customer for a HAR file.", "P3", "2026-07-23"], ["tk-0009", 8, "Marta Kowalczyk", "Archived records leak into search", "Search returns archived records when the archived filter is explicitly off. Only affects accounts created before the March migration. Tracking under the migration epic.", "P1", "2026-07-22"], ["tk-0010", 9, "Ravi Sundaram", "Key rotation ignored the grace window", "API key rotation invalidated the old key immediately rather than after the grace window. Logs show the request never reached the worker. Downgraded after they changed their configuration.", "P2", "2026-07-21"], ["tk-0011", 10, "Chiamaka Eze", "Two-factor prompt loops on Safari", "Customer cannot complete SSO after their IdP certificate rotated on Tuesday. Only affects accounts created before the March migration. Assigned to billing for the seat reconciliation.", "P2", "2026-07-20"], ["tk-0012", 11, "Piotr Zieliński", "CSV export truncates long notes", "Invoice PDF renders without the VAT breakdown for EU accounts only. Logs show the request never reached the worker. Escalated to platform; awaiting a reproduction from them.", "P3", "2026-07-19"], ["tk-0013", 12, "Esperanza Villalobos", "Timezone shown in UTC on the summary", "Bulk import stalls at roughly 4,000 rows with no error surfaced in the UI. Only affects accounts created before the March migration. Needs a decision on whether this is intended behaviour.", "P2", "2026-07-18"], ["tk-0014", 13, "Lucia Marchetti", "Attachment upload fails above 25 MB", "Webhook retries are firing four times instead of the documented three. Logs show the request never reached the worker. Fix merged, pending the Thursday release.", "P3", "2026-07-17"], ["tk-0015", 14, "Priya Raghunathan", "Duplicate notification on assignment", "Seat count in billing disagrees with the seat count on the members page. Only affects accounts created before the March migration. Workaround supplied and accepted for now.", "P1", "2026-07-16"], ["tk-0016", 15, "Oluwaseun Bakare", "Sort order resets on pagination", "Scheduled export lands an hour early for accounts in a half-hour timezone. Logs show the request never reached the worker. Closed once, reopened when it recurred.", "P3", "2026-07-15"], ["tk-0017", 16, "Beatriz Cardoso", "Filter chips do not clear together", "Password reset email is being classified as spam by one corporate tenant. Only affects accounts created before the March migration. Duplicate of an earlier report from the same account.", "P1", "2026-07-14"], ["tk-0018", 17, "Lars Petterson", "Slow query on the reporting tab", "The audit log shows a role change with no actor attached. Logs show the request never reached the worker. Waiting on the customer for a HAR file.", "P2", "2026-07-13"], ["tk-0019", 18, "Zanele Mthembu", "Avatar upload rotates the image", "Search returns archived records when the archived filter is explicitly off. Only affects accounts created before the March migration. Tracking under the migration epic.", "P2", "2026-07-12"], ["tk-0020", 19, "Noor Haddad", "Invite link expires too early", "API key rotation invalidated the old key immediately rather than after the grace window. Logs show the request never reached the worker. Downgraded after they changed their configuration.", "P3", "2026-07-11"], ["tk-0021", 20, "Farida Osei", "Deleted user still owns a dashboard", "Customer cannot complete SSO after their IdP certificate rotated on Tuesday. Only affects accounts created before the March migration. Assigned to billing for the seat reconciliation.", "P2", "2026-07-10"], ["tk-0022", 21, "Aurelio Sanchez", "Rate limit applied per key, not per account", "Invoice PDF renders without the VAT breakdown for EU accounts only. Logs show the request never reached the worker. Escalated to platform; awaiting a reproduction from them.", "P3", "2026-07-09"], ["tk-0023", 22, "Hanne Vestergaard", "Comment mentions do not notify", "Bulk import stalls at roughly 4,000 rows with no error surfaced in the UI. Only affects accounts created before the March migration. Needs a decision on whether this is intended behaviour.", "P1", "2026-07-08"], ["tk-0024", 23, "Nnamdi Okafor", "Custom field order not preserved", "Webhook retries are firing four times instead of the documented three. Logs show the request never reached the worker. Fix merged, pending the Thursday release.", "P3", "2026-07-07"], ["tk-0025", 24, "Amira Benhaddou", "Read-only role can edit tags", "Seat count in billing disagrees with the seat count on the members page. Only affects accounts created before the March migration. Workaround supplied and accepted for now.", "P1", "2026-07-06"], ["tk-0026", 25, "Hiroshi Nakamura", "Trial banner shown after conversion", "Scheduled export lands an hour early for accounts in a half-hour timezone. Logs show the request never reached the worker. Closed once, reopened when it recurred.", "P2", "2026-07-05"], ["tk-0027", 26, "Rahul Chatterjee", "Locale falls back to English mid-session", "Password reset email is being classified as spam by one corporate tenant. Only affects accounts created before the March migration. Duplicate of an earlier report from the same account.", "P2", "2026-07-04"], ["tk-0028", 27, "Kenji Watanabe", "Bulk delete has no confirmation", "The audit log shows a role change with no actor attached. Logs show the request never reached the worker. Waiting on the customer for a HAR file.", "P3", "2026-07-03"], ["tk-0029", 28, "Naledi Sithole", "Search ignores hyphenated terms", "Search returns archived records when the archived filter is explicitly off. Only affects accounts created before the March migration. Tracking under the migration epic.", "P2", "2026-07-02"], ["tk-0030", 29, "Ruben Ortega-Salas", "Weekly digest sent twice", "API key rotation invalidated the old key immediately rather than after the grace window. Logs show the request never reached the worker. Downgraded after they changed their configuration.", "P3", "2026-07-30"], ["tk-0031", 30, "Ingrid Halvorsen", "Board view drops the last column", "Customer cannot complete SSO after their IdP certificate rotated on Tuesday. Only affects accounts created before the March migration. Assigned to billing for the seat reconciliation.", "P1", "2026-07-29"], ["tk-0032", 31, "Takumi Yoshida", "Currency symbol wrong for CHF", "Invoice PDF renders without the VAT breakdown for EU accounts only. Logs show the request never reached the worker. Escalated to platform; awaiting a reproduction from them.", "P3", "2026-07-28"], ["tk-0033", 32, "Fionnuala Doherty", "Session expires during a long form", "Bulk import stalls at roughly 4,000 rows with no error surfaced in the UI. Only affects accounts created before the March migration. Needs a decision on whether this is intended behaviour.", "P1", "2026-07-27"], ["tk-0034", 33, "Greta Lindqvist", "Print stylesheet clips the table", "Webhook retries are firing four times instead of the documented three. Logs show the request never reached the worker. Fix merged, pending the Thursday release.", "P2", "2026-07-26"], ["tk-0035", 34, "Saoirse Lynch", "Keyboard focus lost after modal close", "Seat count in billing disagrees with the seat count on the members page. Only affects accounts created before the March migration. Workaround supplied and accepted for now.", "P2", "2026-07-25"], ["tk-0036", 35, "Jasper Okonkwo", "Empty state shown while loading", "Scheduled export lands an hour early for accounts in a half-hour timezone. Logs show the request never reached the worker. Closed once, reopened when it recurred.", "P3", "2026-07-24"], ["tk-0037", 36, "Mei-Ling Chow", "Timestamp off by one on the boundary", "Password reset email is being classified as spam by one corporate tenant. Only affects accounts created before the March migration. Duplicate of an earlier report from the same account.", "P2", "2026-07-23"], ["tk-0038", 37, "Yusuf Al-Rashid", "Export includes archived by default", "The audit log shows a role change with no actor attached. Logs show the request never reached the worker. Waiting on the customer for a HAR file.", "P3", "2026-07-22"], ["tk-0039", 38, "Siobhán Callaghan", "Webhook signature header missing", "Search returns archived records when the archived filter is explicitly off. Only affects accounts created before the March migration. Tracking under the migration epic.", "P1", "2026-07-21"], ["tk-0040", 39, "Anneliese Brandt", "Retry backoff resets on redeploy", "API key rotation invalidated the old key immediately rather than after the grace window. Logs show the request never reached the worker. Downgraded after they changed their configuration.", "P3", "2026-07-20"], ["tk-0041", 40, "Ayodele Fashola", "Tooltip covers the control it describes", "Customer cannot complete SSO after their IdP certificate rotated on Tuesday. Only affects accounts created before the March migration. Assigned to billing for the seat reconciliation.", "P1", "2026-07-19"], ["tk-0042", 41, "Matteo Ricci", "Sub-account cannot see shared views", "Invoice PDF renders without the VAT breakdown for EU accounts only. Logs show the request never reached the worker. Escalated to platform; awaiting a reproduction from them.", "P2", "2026-07-18"], ["tk-0043", 42, "Elowen Trevithick", "Password policy not enforced on invite", "Bulk import stalls at roughly 4,000 rows with no error surfaced in the UI. Only affects accounts created before the March migration. Needs a decision on whether this is intended behaviour.", "P2", "2026-07-17"], ["tk-0044", 43, "Callum Fairweather", "Chart legend truncates labels", "Webhook retries are firing four times instead of the documented three. Logs show the request never reached the worker. Fix merged, pending the Thursday release.", "P3", "2026-07-16"], ["tk-0045", 44, "Sofia Brandão", "API returns 200 on a partial write", "Seat count in billing disagrees with the seat count on the members page. Only affects accounts created before the March migration. Workaround supplied and accepted for now.", "P2", "2026-07-15"], ["tk-0046", 45, "Emeka Adeyemi", "Deep link drops the query string", "Scheduled export lands an hour early for accounts in a half-hour timezone. Logs show the request never reached the worker. Closed once, reopened when it recurred.", "P3", "2026-07-14"], ["tk-0047", 46, "Kwame Boadi", "Notification preferences reset on upgrade", "Password reset email is being classified as spam by one corporate tenant. Only affects accounts created before the March migration. Duplicate of an earlier report from the same account.", "P1", "2026-07-13"], ["tk-0048", 47, "Dmitri Volkov", "Import maps two columns to one field", "The audit log shows a role change with no actor attached. Logs show the request never reached the worker. Waiting on the customer for a HAR file.", "P3", "2026-07-12"], ["tk-0049", 48, "Thandiwe Nkosi", "Audit export missing the last day", "Search returns archived records when the archived filter is explicitly off. Only affects accounts created before the March migration. Tracking under the migration epic.", "P1", "2026-07-11"], ["tk-0050", 49, "Viktor Petrov", "Role change email names the wrong role", "API key rotation invalidated the old key immediately rather than after the grace window. Logs show the request never reached the worker. Downgraded after they changed their configuration.", "P2", "2026-07-10"]]
+</script>
+
+<script>
+(function () {
+  var outer = document.getElementById('vr-outer');
+  var data  = JSON.parse(document.getElementById('tk-rows').textContent);
+  var nodes = Array.prototype.slice.call(outer.querySelectorAll('.vr-row'));
+  var ROW   = 120, WIN = 8, N = data.length;
+  var from  = document.getElementById('win-from');
+  var to    = document.getElementById('win-to');
+  var start = 0;
+
+  function paint(newStart) {
+    newStart = Math.max(0, Math.min(N - WIN, newStart));
+    if (newStart === start) return;
+    start = newStart;
+    for (var i = 0; i < WIN; i++) {
+      var rec = data[start + i], el = nodes[i];
+      // RECYCLING: the same element, a different record. Nothing is added or removed.
+      el.setAttribute('data-item-id', rec[0]);
+      el.setAttribute('data-index', String(rec[1]));
+      el.style.top = (rec[1] * ROW) + 'px';
+      el.querySelector('.rv-who').textContent   = rec[2];
+      el.querySelector('.rv-title').textContent = rec[3];
+      el.querySelector('.rv-body').textContent  = rec[4];
+      el.querySelector('.rv-tag').textContent   = rec[5];
+      var t = el.querySelector('.rv-when');
+      t.setAttribute('datetime', rec[6]);
+      t.textContent = rec[6];
+    }
+    from.textContent = String(start + 1);
+    to.textContent   = String(start + WIN);
+  }
+
+  outer.addEventListener('scroll', function () {
+    paint(Math.floor(outer.scrollTop / ROW) - 1);
+  });
+})();
+</script>
+</body>
+</html>

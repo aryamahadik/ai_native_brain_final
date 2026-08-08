@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verity Burr Grinder — customer questions</title>
+<meta name="description" content="25 answered customer questions, rendered from a JSON endpoint.">
+<link rel="canonical" href="https://reviews.example.com/verity-burr-grinder/questions">
+<!-- DELIBERATE: the list is EMPTY in the served HTML. Page 1 arrives from an inline bootstrap
+     payload and page 2 from a SEPARATE JSON FILE named by that payload's `next`. There is no
+     button and no scroll trigger: the whole collection is reachable by reading the endpoint, and
+     that is the point — discovering xhr_page2.json beats driving the UI. -->
+<style>
+  :root { --ink:#171a1f; --muted:#666d78; --line:#e3e6ea; --accent:#2f6f4f; --warm:#c98a1e; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.58 -apple-system,Segoe UI,Roboto,Helvetica,sans-serif; color:var(--ink);
+         margin:0; background:#fff; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 20px; }
+  header.site { border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:18px; font-size:14px; }
+  header.site strong { font-size:16px; }
+  h1 { font-size:25px; margin:26px 0 4px; letter-spacing:-.01em; }
+  .listmeta { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  .rv { border-top:1px solid var(--line); padding:16px 0; }
+  .rv-head { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
+  .rv-who { font-weight:600; font-size:14px; color:var(--ink); }
+  .rv-score { color:var(--warm); letter-spacing:1px; }
+  .rv-when { color:var(--muted); }
+  .rv-tag { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--accent); }
+  .rv-title { font-weight:600; margin:8px 0 3px; }
+  .rv-body { margin:0; color:#2c313a; }
+  .pagerow { padding:26px 0 8px; text-align:center; }
+  button { font:inherit; }
+  .btn { display:inline-block; padding:11px 26px; border:1px solid var(--accent); border-radius:7px;
+         background:#fff; color:var(--accent); font-weight:600; cursor:pointer; }
+  .btn[disabled] { opacity:.5; cursor:default; }
+  .status { color:var(--muted); font-size:13px; margin:12px 0 0; }
+  footer.site { border-top:1px solid var(--line); margin-top:40px; padding:20px 0 44px;
+                color:var(--muted); font-size:13px; }
+
+  .skel { height:64px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body data-fixture="xhr_list"
+      data-expect-items="0" data-total-items="25"
+      data-pagination-shape="xhr-cursor-live"
+      data-interaction="fetch-cursor" data-productive-rounds="1"
+      data-terminates-by="cursor-null"
+      data-dom-at-exhaustion="25" data-max-live-nodes="25"
+      data-endpoint="xhr_page2.json">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Verity Coffee</strong>
+    <a href="/grinders">Grinders</a>
+    <a href="/brewers">Brewers</a>
+    <a href="/beans">Beans</a>
+    <a href="/support">Support</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Customer questions</h1>
+  <p class="listmeta" id="list-status" aria-live="polite" data-rendered="0">
+    <span id="shown-count">0</span> of 25 answered questions
+  </p>
+
+  <div id="qa-list" data-list="questions">
+    <div class="skel" aria-hidden="true"></div>
+    <div class="skel" aria-hidden="true"></div>
+    <div class="skel" aria-hidden="true"></div>
+  </div>
+
+  <p class="status" id="qa-status">Loading questions&#8230;</p>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <p>Prices shown include VAT. Reviews are published unedited from verified orders.</p>
+  </div>
+</footer>
+
+<script type="application/x-atmos-fixture" id="qa-bootstrap">
+{
+ "page": 1,
+ "perPage": 12,
+ "totalItems": 25,
+ "items": [
+  {
+   "id": "qa-0001",
+   "index": 0,
+   "asker": "Ruben Ortega-Salas",
+   "question": "Does the lid fit the 12-ounce size as well, or only the 16?",
+   "answer": "Yes, both sizes share the same 68 mm lid.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-26"
+  },
+  {
+   "id": "qa-0002",
+   "index": 1,
+   "asker": "Klara Novotná",
+   "question": "Is the carafe dishwasher safe on the top rack?",
+   "answer": "Top rack only, and we would still hand-wash the seal.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-25"
+  },
+  {
+   "id": "qa-0003",
+   "index": 2,
+   "asker": "Hiroshi Nakamura",
+   "question": "Will this work on an induction hob?",
+   "answer": "No, the base is aluminium and will not induct.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-24"
+  },
+  {
+   "id": "qa-0004",
+   "index": 3,
+   "asker": "Thandiwe Nkosi",
+   "question": "What is the actual internal diameter at the widest point?",
+   "answer": "82 mm at the widest, measured inside.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-23"
+  },
+  {
+   "id": "qa-0005",
+   "index": 4,
+   "asker": "Aurelio Sanchez",
+   "question": "Are replacement seals sold separately?",
+   "answer": "They are, as a two-pack, under accessories.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-22"
+  },
+  {
+   "id": "qa-0006",
+   "index": 5,
+   "asker": "Sofia Brandão",
+   "question": "Does it come with the metric or the imperial scale printed?",
+   "answer": "Metric on the current run; imperial was discontinued last year.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-21"
+  },
+  {
+   "id": "qa-0007",
+   "index": 6,
+   "asker": "Lars Petterson",
+   "question": "Can the handle be removed for storage?",
+   "answer": "It unscrews with a quarter turn.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-20"
+  },
+  {
+   "id": "qa-0008",
+   "index": 7,
+   "asker": "Ayodele Fashola",
+   "question": "How long does it hold temperature with the lid on?",
+   "answer": "Around forty minutes before it drops below 70 C.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-19"
+  },
+  {
+   "id": "qa-0009",
+   "index": 8,
+   "asker": "Lucia Marchetti",
+   "question": "Is the base the same as the previous generation?",
+   "answer": "It is, so the old stands still fit.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-18"
+  },
+  {
+   "id": "qa-0010",
+   "index": 9,
+   "asker": "Mei-Ling Chow",
+   "question": "Does the warranty cover the glass?",
+   "answer": "Glass is covered for a year against manufacturing defects.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-17"
+  },
+  {
+   "id": "qa-0011",
+   "index": 10,
+   "asker": "Ravi Sundaram",
+   "question": "What is the empty weight?",
+   "answer": "412 g without the lid.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-16"
+  },
+  {
+   "id": "qa-0012",
+   "index": 11,
+   "asker": "Fionnuala Doherty",
+   "question": "Is there a left-handed version of the spout?",
+   "answer": "The spout is symmetrical, so it pours either way.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-15"
+  }
+ ],
+ "nextCursor": "eyJvZmZzZXQiOjEyfQ",
+ "next": "xhr_page2.json"
+}
+</script>
+
+<!-- FILE-URL FALLBACK, and why it exists. MEASURED in headless Chromium: fetch() NEVER resolves a
+     file: URL (TypeError, with or without --allow-file-access-from-files), and XMLHttpRequest
+     resolves one ONLY with that flag. So a fixture that could only fetch would be dead on any
+     runner that cannot pass browser flags. The ladder below is fetch -> XHR -> this mirror, and
+     the rung actually taken is recorded on <body data-source>. The mirror is byte-equal to
+     xhr_page2.json's items by construction, and loader.verify_expectations asserts that — so the
+     two copies cannot drift. -->
+<script type="application/x-atmos-fixture" id="qa-page2-mirror">
+{
+ "page": 2,
+ "perPage": 13,
+ "totalItems": 25,
+ "items": [
+  {
+   "id": "qa-0013",
+   "index": 12,
+   "asker": "Bjørn Andersen",
+   "question": "Does the packaging include a stand?",
+   "answer": "No, the stand is a separate item.",
+   "answeredBy": "Verity Support",
+   "when": "2026-06-14"
+  },
+  {
+   "id": "qa-0014",
+   "index": 13,
+   "asker": "Naledi Sithole",
+   "question": "Does the lid fit the 12-ounce size as well, or only the 16?",
+   "answer": "Yes, both sizes share the same 68 mm lid.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-13"
+  },
+  {
+   "id": "qa-0015",
+   "index": 14,
+   "asker": "Devendra Iyer",
+   "question": "Is the carafe dishwasher safe on the top rack?",
+   "answer": "Top rack only, and we would still hand-wash the seal.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-12"
+  },
+  {
+   "id": "qa-0016",
+   "index": 15,
+   "asker": "Amira Benhaddou",
+   "question": "Will this work on an induction hob?",
+   "answer": "No, the base is aluminium and will not induct.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-11"
+  },
+  {
+   "id": "qa-0017",
+   "index": 16,
+   "asker": "Dmitri Volkov",
+   "question": "What is the actual internal diameter at the widest point?",
+   "answer": "82 mm at the widest, measured inside.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-10"
+  },
+  {
+   "id": "qa-0018",
+   "index": 17,
+   "asker": "Farida Osei",
+   "question": "Are replacement seals sold separately?",
+   "answer": "They are, as a two-pack, under accessories.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-09"
+  },
+  {
+   "id": "qa-0019",
+   "index": 18,
+   "asker": "Callum Fairweather",
+   "question": "Does it come with the metric or the imperial scale printed?",
+   "answer": "Metric on the current run; imperial was discontinued last year.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-08"
+  },
+  {
+   "id": "qa-0020",
+   "index": 19,
+   "asker": "Beatriz Cardoso",
+   "question": "Can the handle be removed for storage?",
+   "answer": "It unscrews with a quarter turn.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-07"
+  },
+  {
+   "id": "qa-0021",
+   "index": 20,
+   "asker": "Anneliese Brandt",
+   "question": "How long does it hold temperature with the lid on?",
+   "answer": "Around forty minutes before it drops below 70 C.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-06"
+  },
+  {
+   "id": "qa-0022",
+   "index": 21,
+   "asker": "Esperanza Villalobos",
+   "question": "Is the base the same as the previous generation?",
+   "answer": "It is, so the old stands still fit.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-05"
+  },
+  {
+   "id": "qa-0023",
+   "index": 22,
+   "asker": "Jasper Okonkwo",
+   "question": "Does the warranty cover the glass?",
+   "answer": "Glass is covered for a year against manufacturing defects.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-04"
+  },
+  {
+   "id": "qa-0024",
+   "index": 23,
+   "asker": "Marta Kowalczyk",
+   "question": "What is the empty weight?",
+   "answer": "412 g without the lid.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-03"
+  },
+  {
+   "id": "qa-0025",
+   "index": 24,
+   "asker": "Takumi Yoshida",
+   "question": "Is there a left-handed version of the spout?",
+   "answer": "The spout is symmetrical, so it pours either way.",
+   "answeredBy": "Verity Support",
+   "when": "2026-07-02"
+  }
+ ],
+ "nextCursor": null,
+ "next": null
+}
+</script>
+
+<script>
+(function () {
+  var list   = document.getElementById('qa-list');
+  var status = document.getElementById('qa-status');
+  var shown  = document.getElementById('shown-count');
+  var meta   = document.getElementById('list-status');
+  var boot   = JSON.parse(document.getElementById('qa-bootstrap').textContent);
+
+  function render(rec) {
+    var el = document.createElement('article');
+    el.className = 'rv';
+    el.setAttribute('data-item-id', rec.id);
+    el.setAttribute('data-index', String(rec.index));
+    el.innerHTML =
+      '<div class="rv-head"><span class="rv-who"></span>' +
+      '<time class="rv-when" datetime="' + rec.when + '">' + rec.when + '</time>' +
+      '<span class="rv-tag">Answered</span></div>' +
+      '<p class="rv-title"></p><p class="rv-body"></p>';
+    el.querySelector('.rv-who').textContent   = rec.asker;
+    el.querySelector('.rv-title').textContent = rec.question;
+    el.querySelector('.rv-body').textContent  = rec.answer + ' \u2014 ' + rec.answeredBy;
+    return el;
+  }
+
+  function paint(items) {
+    var frag = document.createDocumentFragment();
+    items.forEach(function (rec) { frag.appendChild(render(rec)); });
+    list.appendChild(frag);
+    var n = list.querySelectorAll('[data-item-id]').length;
+    shown.textContent = String(n);
+    meta.setAttribute('data-rendered', String(n));
+  }
+
+  function viaXhr(url) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      try { x.open('GET', url, true); } catch (e) { reject(e); return; }
+      x.onload  = function () {
+        try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(e); }
+      };
+      x.onerror = function () { reject(new Error('xhr-blocked')); };
+      try { x.send(); } catch (e) { reject(e); }
+    });
+  }
+
+  function loadPage(url) {
+    return fetch(url)
+      .then(function (r) { return r.json(); })
+      .then(function (j) { return { doc: j, via: 'fetch' }; })
+      .catch(function () {
+        return viaXhr(url).then(function (j) { return { doc: j, via: 'xhr' }; });
+      })
+      .catch(function () {
+        var el = document.getElementById('qa-page2-mirror');
+        return { doc: JSON.parse(el.textContent), via: 'mirror' };
+      });
+  }
+
+  Array.prototype.slice.call(list.querySelectorAll('.skel'))
+       .forEach(function (s) { s.parentNode.removeChild(s); });
+  paint(boot.items);
+
+  if (!boot.nextCursor) { document.body.setAttribute('data-exhausted', 'true'); return; }
+
+  loadPage(boot.next).then(function (res) {
+    paint(res.doc.items);
+    document.body.setAttribute('data-source', res.via);
+    // TERMINATION: nextCursor is null, so a cursor-following loop stops after exactly one hop.
+    if (!res.doc.nextCursor) {
+      status.textContent = 'All 25 questions shown.';
+      document.body.setAttribute('data-exhausted', 'true');
+    }
+  });
+})();
+</script>
+</body>
+</html>

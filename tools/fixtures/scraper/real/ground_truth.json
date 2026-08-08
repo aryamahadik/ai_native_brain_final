@@ -1,0 +1,74 @@
+{
+  "_README": [
+    "GROUND TRUTH FOR THE REAL-MARKUP CORPUS. The .html files beside this one are BYTE-EXACT as",
+    "fetched — nothing is edited into them, not even the `data-expect-items` attribute the synthetic",
+    "corpus carries, because a fixture whose markup we touched is no longer evidence about real",
+    "markup. The truth therefore lives here, and it is recorded as a SELECTOR plus the count that",
+    "selector yields, so a reader of this file can re-derive the number instead of trusting it.",
+    "",
+    "WHY THIS CORPUS EXISTS. The synthetic ten were hand-written to exercise one mechanism each, and",
+    "a reader scored only against pages built to be read scores far better than it deserves: the",
+    "synthetic corpus reported 8/10 while real markup measured 4/9, and every one of those four wins",
+    "came from `induction`, the weakest reader. A corpus containing only pages we wrote is exactly",
+    "how that gap stayed invisible.",
+    "",
+    "`items: 0` is a NEGATIVE control — a page with no regular content list at all. Those are as",
+    "load-bearing as the positive ones: a reader that claims them is inventing."
+  ],
+  "pages": {
+    "quotes_toscrape": {
+      "source_url": "http://quotes.toscrape.com/",
+      "items": 10,
+      "selector": "div.quote",
+      "note": "Declares 10 schema.org/CreativeWork MICRODATA items. The reader reads all 10 and the caller's `_JSONLD_ITEM_TYPES` filter then drops every one (D6), so a publisher-declared format loses to induction on this page."
+    },
+    "devto_python": {
+      "source_url": "https://dev.to/t/python",
+      "items": 15,
+      "selector": "div.crayons-story",
+      "note": "Server-rendered feed. The card is mostly chrome — byline, Follow button, tag chips, reaction counts — around a single headline, which is what made it the D14 reproduction."
+    },
+    "hackernews": {
+      "source_url": "https://news.ycombinator.com/",
+      "items": 30,
+      "selector": "tr.athing.submission",
+      "note": "Table rows, no classes on the sibling metadata rows. Item text is the submission title."
+    },
+    "lobsters": {
+      "source_url": "https://lobste.rs/",
+      "items": 25,
+      "selector": "div.h-entry.story_liner",
+      "note": "THE D5 REPRODUCTION. 25 stories in one <ol>: 24 are <li class=\"story\"> and one is <li class=\"story negative_1\"> (a downvoted-score modifier). Exact-signature bucketing split them 24 + 1 and induction claimed the 24 as a complete read."
+    },
+    "blogger_python": {
+      "source_url": "https://blog.python.org/",
+      "items": 8,
+      "selector": "article.post-card",
+      "note": "Utility-class markup (Tailwind-style); the class tuple is long but identical across items."
+    },
+    "books_toscrape": {
+      "source_url": "https://books.toscrape.com/",
+      "items": 20,
+      "selector": "article.product_pod",
+      "note": "Currently DECLINED on regularity: the per-item star-rating class (`star-rating Three` / `Five`) is part of the relative-path key, so each rating value forges its own path and the shared-shape share collapses to 29%. A decline is a correct outcome; it is recorded here so the cost of that path key is measurable rather than folklore."
+    },
+    "wikipedia_article": {
+      "source_url": "https://en.wikipedia.org/wiki/Web_scraping",
+      "items": 0,
+      "selector": null,
+      "note": "NEGATIVE CONTROL — prose, not a list. Also carries 124 RDFa `typeof` attributes and one JSON-LD block, none of which describe content items, so it exercises the declared readers' restraint too."
+    },
+    "rfc_plaintext": {
+      "source_url": "https://www.rfc-editor.org/rfc/rfc2606.txt",
+      "items": 0,
+      "selector": null,
+      "note": "NEGATIVE CONTROL — plain text with no markup at all, parsed as HTML. The degenerate input."
+    },
+    "realpython": {
+      "source_url": "https://realpython.com/",
+      "items": 0,
+      "selector": null,
+      "note": "NEGATIVE CONTROL, and an unplanned one worth keeping: the fetch was answered by a Cloudflare interstitial (`Just a moment...`). A challenge page must never be read as content — that is the silent-garbage failure the rebuild exists to remove."
+    }
+  }
+}

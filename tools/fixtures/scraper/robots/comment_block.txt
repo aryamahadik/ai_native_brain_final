@@ -1,0 +1,6 @@
+# leading comment
+User-agent: *   # inline, on the user-agent line
+# a full-line comment between the agent and its rules
+Disallow: /admin/   # inline, on a rule
+   # an indented comment
+Allow: /admin/public/

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!--
+  P7c fixture — RDFa Lite. Same schema.org vocabulary as the microdata fixture beside it, expressed
+  in `vocab` / `typeof` / `property`, so the two prove the reader is driven by the ATTRIBUTE SET and
+  not by one syntax.
+
+  FIVE items. The traps here are RDFa's own:
+   1. `typeof` is written three different ways across the document — bare `Review`, prefixed
+      `schema:Review`, and a full IRI `https://schema.org/Review`. All three are the same type.
+   2. RDFa lets `content` override the element's text on ANY element, not just <meta> (which is
+      where microdata restricts it). The third review's rating is a <span content="4">★★★★</span>,
+      and a reader that takes the text gets a run of star glyphs instead of a number.
+   3. `property="reviewBody"` sits on an element with nested markup, so the value is its whole
+      text, not just its first text node.
+   4. Two subjects that are NOT items: the enclosing Product, and a Person per review.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meridian Desk Lamp — what buyers said | Ilkeston Light Co</title>
+<link rel="canonical" href="https://lighting.example.net/meridian/opinions">
+</head>
+<body vocab="https://schema.org/" data-fixture="rdfa_reviews" data-expect-items="5"
+      data-reader="rdfa" data-typeof-spellings="3">
+
+<header><nav><a href="/">Home</a><a href="/lamps">Lamps</a><a href="/trade">Trade</a><a href="/faq">FAQ</a></nav></header>
+
+<main typeof="Product">
+  <h1 property="name">Meridian Desk Lamp</h1>
+  <p property="description">A counterweighted task lamp with a 2700-5000K tunable head.</p>
+
+  <div class="opinions">
+
+    <div class="op" property="review" typeof="Review">
+      <span property="author" typeof="Person"><span property="name">Marguerite Faber</span></span>
+      <span property="reviewRating" typeof="Rating">
+        <span property="ratingValue" content="5">5</span>
+        <span property="bestRating" content="5">5</span>
+      </span>
+      <span property="datePublished" content="2026-07-22">22 July 2026</span>
+      <h3 property="name">The counterweight is the whole trick</h3>
+      <p property="reviewBody">I have owned three arm lamps and every one of them drifted downwards
+      within a year. This one is <em>counterweighted</em> rather than sprung, so it stays exactly
+      where it is put and does not need tightening. The tunable head is a nicer feature than I
+      expected: warm in the evening genuinely does help.</p>
+    </div>
+
+    <div class="op" property="review" typeof="schema:Review">
+      <span property="author" typeof="Person"><span property="name">Yusuf Demirel</span></span>
+      <span property="reviewRating" typeof="Rating">
+        <span property="ratingValue" content="2">2</span>
+        <span property="bestRating" content="5">5</span>
+      </span>
+      <span property="datePublished" content="2026-07-04">4 July 2026</span>
+      <h3 property="name">Flickers on the lowest two settings</h3>
+      <p property="reviewBody">At full brightness it is faultless. Below about twenty percent there is
+      a visible flicker that shows up badly on camera and gives me a headache after an hour. Support
+      told me this is within specification, which may well be true and is still not what I wanted to
+      hear about a lamp at this price.</p>
+    </div>
+
+    <div class="op" property="review" typeof="https://schema.org/Review">
+      <span property="author" typeof="Person"><span property="name">Aoife Brennan</span></span>
+      <span property="reviewRating" typeof="Rating">
+        <span property="ratingValue" content="4">&#9733;&#9733;&#9733;&#9733;</span>
+        <span property="bestRating" content="5">5</span>
+      </span>
+      <span property="datePublished" content="2026-06-17">17 June 2026</span>
+      <h3 property="name">Clamp fits a thick desk, barely</h3>
+      <p property="reviewBody">My desk is a 45mm slab and the clamp closed on it with about two turns
+      to spare. Anything thicker and you would want the weighted base instead. Assembly took four
+      minutes and the instructions were a single sheet with pictures, which is the correct amount of
+      instruction for a desk lamp.</p>
+    </div>
+
+    <div class="op" property="review" typeof="Review">
+      <span property="author" typeof="Person"><span property="name">Rafael Quintana</span></span>
+      <span property="reviewRating" typeof="Rating">
+        <span property="ratingValue" content="5">5</span>
+        <span property="bestRating" content="5">5</span>
+      </span>
+      <span property="datePublished" content="2026-05-29">29 May 2026</span>
+      <h3 property="name">Bought a second one for the workshop</h3>
+      <p property="reviewBody">The colour rendering is good enough that I can sort resistor bands
+      under it, which the fluorescent tube it replaced never managed. It runs cool, so leaving it on
+      all afternoon over a soldering job is not a problem, and the head does not creep as it warms
+      up the way the last one did.</p>
+    </div>
+
+    <div class="op" property="review" typeof="Review">
+      <span property="author" typeof="Person"><span property="name">Signe Haraldsen</span></span>
+      <span property="reviewRating" typeof="Rating">
+        <span property="ratingValue" content="3">3</span>
+        <span property="bestRating" content="5">5</span>
+      </span>
+      <span property="datePublished" content="2026-05-02">2 May 2026</span>
+      <h3 property="name">Good lamp, irritating switch</h3>
+      <p property="reviewBody">The light itself is excellent. The control is a single touch pad that
+      cycles brightness one way only, so overshooting means going all the way round again. A second
+      pad, or a long press to reverse, would have cost nothing and saved a small annoyance every
+      single day.</p>
+    </div>
+
+  </div>
+</main>
+
+<footer><p>Ilkeston Light Co &middot; est. 1974</p></footer>
+</body>
+</html>

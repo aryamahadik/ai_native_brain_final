@@ -1,0 +1,5 @@
+User-agent: VernaisBot
+Disallow: /bot-only/
+
+User-agent: *
+Disallow: /everyone/

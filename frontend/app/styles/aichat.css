@@ -671,6 +671,257 @@
 .auic .aui-panel-err  { background: color-mix(in oklab, #e5484d 12%, transparent); color: #e5484d; }
 .auic .aui-panel-empty { color: var(--aui-muted-foreground); font-size: 11.5px; padding: 6px 0; }
 
+/* ── THE SCRAPE COST RECEIPT ──────────────────────────────────────────────────────────────────────
+   Rendered only when the run carries an LLM ledger (side-panel.tsx `ScrapeCost` returns null
+   otherwise), so nothing here can affect a run that has no cost data — the block simply does not
+   exist and `.aui-panel-stats` above it is untouched at `repeat(3, 1fr)`.
+
+   The card borrows `.aui-panel-stats > div`'s exact shape (1px border, 8px radius, 8/9 padding,
+   17px tabular figure) so it reads as one step down from the three stat tiles rather than a new
+   kind of object. Tokens only, both themes — no literal colours, and the share bar is a
+   transparency mix of --aui-foreground so it tracks the theme instead of pinning a hue. */
+.auic .aui-panel-cost {
+  margin-top: 9px; padding: 8px 9px;
+  border: 1px solid var(--aui-border); border-radius: 8px;
+}
+/* `display:flex` on the summary is what suppresses the default disclosure triangle in Firefox;
+   `list-style` + the webkit pseudo cover the rest. Same treatment as `.pgp-toggle > summary`,
+   except this one really IS interactive, so it keeps a pointer cursor. */
+.auic .aui-panel-cost > summary {
+  display: flex; flex-direction: column; gap: 2px;
+  cursor: pointer; list-style: none;
+}
+.auic .aui-panel-cost > summary::-webkit-details-marker { display: none; }
+.auic .aui-panel-cost > summary:focus-visible {
+  outline: 2px solid var(--aui-ring); outline-offset: 2px; border-radius: 5px;
+}
+.auic .aui-panel-cost-top { display: flex; align-items: baseline; gap: 8px; }
+.auic .aui-panel-cost-label {
+  flex: 1 1 auto; min-width: 0;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--aui-muted-foreground);
+}
+/* A character marker rather than an icon or a rotation: it is the idiom already used in this
+   stylesheet, needs no import, and has no transform to exempt from prefers-reduced-motion. */
+.auic .aui-panel-cost-label::before {
+  content: "\25B8"; display: inline-block; width: 8px; font-size: 9px; line-height: 1;
+}
+.auic .aui-panel-cost[open] .aui-panel-cost-label::before { content: "\25BE"; }
+.auic .aui-panel-cost-usd {
+  font-size: 17px; font-weight: 620; color: var(--aui-foreground);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.auic .aui-panel-cost-sub {
+  font-size: 10.5px; line-height: 1.55; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The per-job split — the point of the whole block, because ONE model does five different jobs and
+   a single total hides which of them to attack. */
+.auic .aui-panel-cost-jobs { margin-top: 8px; border-top: 1px solid var(--aui-border); }
+.auic .aui-panel-cost-job {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline; column-gap: 8px; row-gap: 3px;
+  padding: 7px 0 8px;
+}
+.auic .aui-panel-cost-job + .aui-panel-cost-job { border-top: 1px solid var(--aui-border); }
+.auic .aui-panel-cost-job-name {
+  font-size: 11.5px; color: var(--aui-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auic .aui-panel-cost-job-usd {
+  font-size: 11.5px; color: var(--aui-foreground);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.auic .aui-panel-cost-job-pct {
+  min-width: 30px; text-align: right;
+  font-size: 11.5px; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.auic .aui-panel-cost-job-meta {
+  grid-column: 1 / -1;
+  font-size: 10.5px; line-height: 1.5; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-cost-job-err { color: var(--aui-destructive); }
+.auic .aui-panel-cost-bar {
+  grid-column: 1 / -1; height: 3px; margin-top: 1px;
+  border-radius: 999px; background: var(--aui-muted); overflow: hidden;
+}
+.auic .aui-panel-cost-bar > span {
+  display: block; height: 100%; border-radius: inherit;
+  background: color-mix(in oklab, var(--aui-foreground) 42%, transparent);
+}
+
+/* ── HOW EACH PAGE WAS READ ───────────────────────────────────────────────────────────────────────
+   Rendered only when at least one page carries extraction provenance (`ExtractionSplit` returns
+   null otherwise), so a scrape without it — including every run served from KG history, whose
+   `pages` is always empty — is byte-identical to before: this block does not exist.
+
+   A NOTE, not a card. It shares `.aui-panel-kg`'s exact treatment (9px top margin, 7/9 padding,
+   7px radius, --aui-muted ground, 11.5px) because it belongs to the same family of one-line
+   panel facts sitting under the stats, and because stacking a second bordered card directly
+   beneath the cost card would read as two peers when this is a footnote to it.
+
+   Tokens only, both themes: the bar is a transparency mix of --aui-foreground rather than a hue,
+   so it reads on the muted ground in light AND dark and inherits any future theme change. */
+.auic .aui-panel-extract {
+  margin-top: 9px; padding: 7px 9px; border-radius: 7px;
+  background: var(--aui-muted);
+}
+.auic .aui-panel-extract-top {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 11.5px; line-height: 1.5;
+}
+.auic .aui-panel-extract-head {
+  flex: 1 1 auto; min-width: 0; color: var(--aui-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-extract-pct {
+  color: var(--aui-muted-foreground); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-extract-bar {
+  display: block; height: 3px; margin: 5px 0 4px;
+  border-radius: 999px; overflow: hidden;
+  /* Its own track rather than --aui-muted: that IS this block's background, so the track would be
+     invisible and the bar would read as a floating fragment instead of a proportion. */
+  background: color-mix(in oklab, var(--aui-foreground) 10%, transparent);
+}
+.auic .aui-panel-extract-bar > span {
+  display: block; height: 100%; border-radius: inherit;
+  background: color-mix(in oklab, var(--aui-foreground) 45%, transparent);
+}
+.auic .aui-panel-extract-sub {
+  font-size: 10.5px; line-height: 1.55; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── HOW EACH PAGE WAS FETCHED (side-panel ClearanceSplit) ────────────────────────────────────────
+   The same one-line panel fact as `.aui-panel-extract` above, so it WEARS that class and this block
+   carries only the two deltas. Deliberately not a second copy of those rules: the values would then
+   have to be kept in step by hand, and the pair is meant to read as one group, not as two cards
+   that happen to look alike.
+
+   Tokens only, both themes: like its sibling the bar is a transparency mix of --aui-foreground
+   rather than a hue, so it reads on the muted ground in light AND dark and inherits any future
+   theme change for free. */
+.auic .aui-panel-extract + .aui-panel-tier {
+  /* Tightened from the 9px a standalone note gets: stacked under the extraction split these are
+     two halves of one answer (how a page was read, how it was fetched), and the standalone gap
+     separates them into unrelated facts. */
+  margin-top: 5px;
+}
+.auic .aui-panel-tier .aui-panel-extract-bar > span {
+  /* Distinguishable from the sibling bar's 45% at a glance without introducing a colour: two
+     identical bars stacked 5px apart read as one repeated measurement rather than two different
+     ones. Stronger, not weaker — this is the run's best result, and it is a hard count. */
+  background: color-mix(in oklab, var(--aui-foreground) 72%, transparent);
+}
+
+/* ── WHAT DYNAMIC PAGINATION RECOVERED (side-panel ExhaustSplit) ──────────────────────────────────
+   The third one-line panel fact, so it WEARS `.aui-panel-extract` and this block is only the two
+   deltas — no bar, and the cap warning.
+
+   It renders NO bar, and that is a decision rather than an omission: its siblings' bars encode a
+   real proportion (cheap of total, markup of total), and nothing here knows how long the list
+   actually was. The only ratio available would be capped/pages — a bar that fills as the result
+   gets worse, which reads as progress. The floor is stated in words instead.
+
+   Tokens only, both themes. The warning uses `--aui-destructive`, which is declared in BOTH the
+   light and dark blocks at the top of this file (#e5484d / #ff6369) and is the same token
+   `.aui-scrape-donerow--warn` already uses, so this inherits any future retheme for free. */
+.auic .aui-panel-exhaust .aui-panel-extract-sub {
+  /* The top row has no right-hand figure to sit against, so the sub tucks up under the headline
+     instead of keeping the gap the bar used to occupy between them. */
+  margin-top: 2px;
+}
+.auic .aui-panel-exhaust-warn {
+  display: flex; gap: 5px; align-items: baseline;
+  margin-top: 5px; padding-top: 5px;
+  /* A hairline rather than a tinted card: this sits INSIDE an already-tinted block, and a second
+     fill would make a footnote read as an error state. The rule separates the caveat from the
+     number it qualifies without shouting over the three receipts stacked above it. */
+  border-top: 1px solid color-mix(in oklab, var(--aui-destructive) 30%, transparent);
+  font-size: 10.5px; line-height: 1.55;
+  color: var(--aui-destructive);
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-exhaust-warn > span[aria-hidden] {
+  /* Never shrink the glyph away when the sentence wraps — it is the marker that carries this line
+     for anyone scanning rather than reading. */
+  flex: 0 0 auto;
+}
+
+/* ── THE WORKSPACE'S REMAINING ALLOWANCE (side-panel QuotaLine) ───────────────────────────────────
+   NOT a fifth receipt, and it must not look like one. The four blocks above are facts about the run
+   being watched; this is workspace state about whether there can be a NEXT run, so it sits apart
+   from that group (below the KG note) and wears its own shape rather than borrowing
+   `.aui-panel-extract`.
+
+   The three tones map exactly onto the three things `summariseQuota` can say, and each reuses a
+   fill the panel already owns so nothing new enters the palette:
+     · low       → the neutral `--aui-muted`, same as `.aui-panel-kg`: a heads-up, not a problem;
+     · blocked   → the amber of `.aui-panel-note`, the panel's existing "this stopped short" fill;
+     · unknown   → the same neutral as `low`, deliberately NOT amber. A failed READ is not a limit
+                   being hit, and colouring it like one would have people chasing an allowance
+                   problem that may not exist.
+   Tokens and existing mixes only, so both themes track any future retheme. */
+.auic .aui-panel-quota {
+  display: flex; flex-direction: column; gap: 1px;
+  margin-top: 9px; padding: 7px 9px; border-radius: 7px;
+  background: var(--aui-muted);
+  font-size: 11.5px; line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-quota-head { color: var(--aui-foreground); font-weight: 550; }
+.auic .aui-panel-quota-sub  { color: var(--aui-muted-foreground); font-size: 10.5px; }
+.auic .aui-panel-quota--blocked {
+  background: color-mix(in oklab, #f5a524 12%, transparent);
+}
+.auic .aui-panel-quota--unknown .aui-panel-quota-head {
+  /* Reads as a caveat rather than a measurement — there is no number on this line to weight. */
+  font-weight: 500; color: var(--aui-muted-foreground);
+}
+
+/* ── WHAT A PROMPT-DRIVEN RUN COLLECTED (side-panel ExtractedFields) ──────────────────────────────
+   A real table, because the user named these columns and the point of naming `monthly_price` is to
+   read the prices DOWN one. Borrows the panel's existing hairline-card shape (1px border, 8px
+   radius) and, like `.aui-md-table-wrap`, scrolls horizontally instead of squashing columns — the
+   rail is ~360px wide and a six-column table has to escape sideways or it is unreadable. */
+.auic .aui-panel-sec-n {
+  margin-left: auto; font-size: 10px; font-weight: 500; letter-spacing: 0;
+  text-transform: none; color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-fields {
+  border: 1px solid var(--aui-border); border-radius: 8px;
+  max-height: 320px; overflow: auto; -webkit-overflow-scrolling: touch;
+}
+.auic .aui-panel-fields-table {
+  border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%;
+  font-size: 11px; line-height: 1.45; color: var(--aui-foreground);
+}
+.auic .aui-panel-fields-table th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 6px 9px; text-align: start; white-space: nowrap;
+  font-size: 9.5px; font-weight: 620; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--aui-muted-foreground); background: var(--aui-muted);
+  border-bottom: 1px solid var(--aui-border);
+}
+.auic .aui-panel-fields-table td {
+  padding: 6px 9px; vertical-align: top;
+  /* long enough to read a feature list, short enough that one verbose cell can't own the rail */
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-panel-fields-table tbody tr + tr td { border-top: 1px solid var(--aui-border); }
+.auic .aui-panel-fields-table tbody tr:hover td { background: var(--aui-accent); }
+.auic .aui-panel-fields-more {
+  margin-top: 6px; font-size: 10.5px; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── ARTIFACT (an attached file, kind="artifact") ─────────────────────────────────────────────────
    The document rendered as itself, then the exact text the model was given for it. Same tokens and
    same idiom as every other panel body above — the app's own tokens (--bg/--ink/--over) and the
@@ -1110,6 +1361,32 @@
 }
 .auic .aui-scrape-note { font-size: 10.5px; color: var(--aui-muted-foreground); }
 .auic .aui-scrape-err { margin-top: 8px; font-size: 11.5px; color: #e5484d; }
+
+/* ── OUT OF SCRAPE ALLOWANCE (scrape-config-card QuotaBlock) ──────────────────────────────────────
+   Deliberately NOT `.aui-scrape-err`. Everything else that lands in that red line is a fault or a
+   fixable mistake, and red plus "the scrape could not start" says "try again". Being out of
+   allowance is neither: nothing is broken, no edit to the form helps, and Start is guaranteed to
+   fail again until the window rolls — so red here would invite exactly the retry that cannot work.
+
+   Amber, matching `.aui-panel-note` (the panel's existing "this stopped short of what you asked
+   for" fill) and `--aui-destructive`'s neighbour rather than `--aui-destructive` itself. Reuses the
+   one amber already in this file; no new colour enters the palette. */
+.auic .aui-scrape-quota {
+  margin-top: 8px; padding: 8px 10px; border-radius: 7px;
+  background: color-mix(in oklab, #f5a524 12%, transparent);
+  border: 1px solid color-mix(in oklab, #f5a524 30%, transparent);
+}
+.auic .aui-scrape-quota-head {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 600; color: var(--aui-foreground);
+}
+.auic .aui-scrape-quota-why {
+  margin: 4px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--aui-foreground);
+}
+.auic .aui-scrape-quota-sub {
+  margin: 3px 0 0; font-size: 10.5px; line-height: 1.5;
+  color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums;
+}
 .auic .aui-scrape-start, .auic .aui-scrape-open {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   padding: 5px 12px; border-radius: 7px; border: 1px solid transparent;
@@ -1122,6 +1399,160 @@
   font-weight: 550; font-size: 11.5px;
 }
 .auic .aui-scrape-open:hover { background: var(--aui-accent); }
+
+/* ── THE WIZARD'S TWO EXTRA CAPABILITIES ──────────────────────────────────────────────────────────
+   Paste your own URLs, and say in plain language what to extract. ADDITIVE ONLY: every rule below
+   is a NEW class. `.aui-scrape-row`, `.aui-scrape-seg*`, `.aui-scrape-foot`, `.aui-scrape-start`
+   and `.aui-scrape-card--form` are shared with investigation-gate-card.tsx, so changing one of them
+   silently restyles the pre-investigation gate as well. */
+
+/* a label + a full-width control under it, instead of the 92px-label single row */
+.auic .aui-scrape-row--stack { align-items: flex-start; flex-direction: column; gap: 5px; }
+.auic .aui-scrape-row--stack .aui-scrape-label {
+  width: auto; display: inline-flex; align-items: center; gap: 6px;
+}
+.auic .aui-scrape-field { width: 100%; min-width: 0; }
+.auic .aui-scrape-label-opt {
+  padding: 0 5px; border: 1px solid var(--aui-border); border-radius: 999px;
+  font-size: 9px; font-weight: 550; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--aui-muted-foreground);
+}
+
+.auic .aui-scrape-ta {
+  display: block; width: 100%; resize: vertical; min-height: 46px;
+  padding: 7px 9px; border: 1px solid var(--aui-border); border-radius: 8px;
+  background: var(--aui-background); color: var(--aui-foreground);
+  font: inherit; font-size: 12px; line-height: 1.5;
+}
+.auic .aui-scrape-ta::placeholder { color: var(--aui-muted-foreground); }
+.auic .aui-scrape-ta:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--aui-foreground) 30%, var(--aui-border));
+}
+.auic .aui-scrape-ta:disabled { opacity: .6; cursor: default; }
+
+.auic .aui-scrape-hint {
+  margin-top: 5px; font-size: 10.5px; line-height: 1.45;
+  color: var(--aui-muted-foreground); font-variant-numeric: tabular-nums;
+}
+
+/* one-tap example asks — they teach the SHAPE the schema deriver is good at (a repeated record
+   with a few stated fields) far faster than a sentence of instructions would */
+.auic .aui-scrape-examples { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.auic .aui-scrape-example {
+  padding: 3px 8px; border: 1px dashed var(--aui-border); border-radius: 999px;
+  background: none; color: var(--aui-muted-foreground);
+  font-size: 10.5px; font-weight: 500; line-height: 1.35; cursor: pointer; text-align: start;
+}
+.auic .aui-scrape-example:hover:not(:disabled) {
+  background: var(--aui-accent); color: var(--aui-foreground);
+  border-style: solid;
+}
+.auic .aui-scrape-example:disabled { opacity: .55; cursor: default; }
+
+/* ── the pasted-URL list: ONE ROW PER URL, each with its own verdict ────────────────────────────
+   A form-level "some URLs are invalid" is the error this replaces — with five pasted lines it says
+   nothing about which one to fix. */
+.auic .aui-scrape-urls {
+  list-style: none; margin: 6px 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 132px; overflow-y: auto;
+}
+/* ⚠️ THE URL MUST OUTLIVE ITS REASON. First cut had the reason `flex: none` and the URL
+   `flex: 0 1 auto`, so a long refusal ("local addresses can't be scraped — …") ate the whole row
+   and the URL rendered as `http:/…` — a per-URL error that no longer says which URL. So: the row
+   WRAPS, the URL keeps a hard floor and the reason is what moves to a second line. */
+.auic .aui-scrape-url {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; row-gap: 1px; min-width: 0;
+  padding: 2px 0; font-size: 11px; line-height: 1.45; color: var(--aui-muted-foreground);
+}
+.auic .aui-scrape-url-ico { flex: none; align-self: center; display: inline-flex; opacity: .7; }
+.auic .aui-scrape-url-text {
+  flex: 0 1 auto; min-width: 18ch; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--aui-foreground);
+}
+/* `1 1 auto` with a content-sized basis: it sits beside a short URL and drops to its own line when
+   the two can't share one — never truncated, because the reason is the other half of the answer. */
+.auic .aui-scrape-url-why {
+  flex: 1 1 auto; min-width: 0; font-size: 10px; line-height: 1.4; opacity: .9;
+}
+.auic .aui-scrape-url--bad { color: var(--aui-destructive); }
+.auic .aui-scrape-url--bad .aui-scrape-url-ico { opacity: 1; }
+.auic .aui-scrape-url--bad .aui-scrape-url-text {
+  color: var(--aui-destructive); text-decoration: line-through; text-decoration-thickness: 1px;
+  opacity: .85;
+}
+
+/* ── the field preview (params-preview step) ────────────────────────────────────────────────────
+   The user reads the exact columns the run will collect before a single page is fetched. */
+.auic .aui-scrape-ask {
+  margin: 0 0 9px; font-size: 12px; line-height: 1.5;
+  color: var(--aui-muted-foreground); font-style: italic;
+}
+.auic .aui-scrape-schema { border: 1px solid var(--aui-border); border-radius: 8px; overflow: hidden; }
+.auic .aui-scrape-schema-head {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 10px; background: var(--aui-muted);
+  border-bottom: 1px solid var(--aui-border);
+}
+.auic .aui-scrape-schema-item {
+  font-size: 11px; font-weight: 620; letter-spacing: .02em;
+  color: var(--aui-foreground);
+}
+.auic .aui-scrape-schema-n {
+  margin-left: auto; font-size: 10px; color: var(--aui-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.auic .aui-scrape-schema-list { list-style: none; margin: 0; padding: 0; max-height: 208px; overflow-y: auto; }
+.auic .aui-scrape-schema-row {
+  display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  padding: 6px 10px; font-size: 11.5px; line-height: 1.45;
+}
+.auic .aui-scrape-schema-row + .aui-scrape-schema-row { border-top: 1px solid var(--aui-border); }
+/* the WIRE name, verbatim — it is the key the data arrives under, so it is never prettified here */
+.auic .aui-scrape-schema-name {
+  flex: none; font-weight: 600; color: var(--aui-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px;
+}
+.auic .aui-scrape-schema-type {
+  flex: none; padding: 0 5px; border: 1px solid var(--aui-border); border-radius: 999px;
+  font-size: 9.5px; color: var(--aui-muted-foreground);
+}
+.auic .aui-scrape-schema-desc {
+  min-width: 0; flex: 1 1 auto; text-align: end;
+  color: var(--aui-muted-foreground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* "I can't preview the fields" — NOT an error state: the run is still perfectly startable, and
+   styling it red would tell the user something is broken when nothing is. */
+.auic .aui-scrape-warn {
+  padding: 8px 10px; border: 1px solid var(--aui-border); border-radius: 8px;
+  background: var(--aui-muted); color: var(--aui-muted-foreground);
+  font-size: 11.5px; line-height: 1.5;
+}
+
+.auic .aui-scrape-back {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  padding: 5px 10px; border: 1px solid transparent; border-radius: 7px;
+  background: none; color: var(--aui-muted-foreground);
+  font-size: 11.5px; font-weight: 550; cursor: pointer;
+}
+.auic .aui-scrape-back:hover:not(:disabled) { background: var(--aui-accent); color: var(--aui-foreground); }
+.auic .aui-scrape-back:disabled { opacity: .55; cursor: default; }
+
+/* the COMMITTED card, when it has more to say than one line (an extraction ask, refused URLs).
+   `--done` is left exactly as it was, so a run with neither is unchanged. */
+.auic .aui-scrape-card--donex .aui-scrape-head { margin-bottom: 8px; }
+.auic .aui-scrape-donerow {
+  display: flex; align-items: flex-start; gap: 7px;
+  padding-top: 7px; border-top: 1px solid var(--aui-border);
+  font-size: 11.5px; line-height: 1.5; color: var(--aui-muted-foreground);
+}
+.auic .aui-scrape-donerow > svg { margin-top: 3px; }
+.auic .aui-scrape-donerow b { color: var(--aui-foreground); font-weight: 600; }
+.auic .aui-scrape-donerow--warn { color: var(--aui-destructive); }
 
 /* ── any AI→user question, DOCKED on the composer ─────────────────────────────
    Claude Code / Codex / GPT put the thing you must answer against the input, not up the

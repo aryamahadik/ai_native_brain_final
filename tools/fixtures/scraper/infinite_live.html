@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware 4.2 sleep-timing drift — Meridian Community</title>
+<meta name="description" content="40 replies discussing a sleep-timing offset after firmware 4.2.">
+<link rel="canonical" href="https://forum.example.net/t/firmware-4-2-sleep-timing-drift/12907">
+<!-- DELIBERATE: no button, no pager, no next link. Replies 11-40 arrive only when a sentinel at
+     the foot of the thread scrolls into view. The LIVE twin of infinite.html. -->
+<style>
+  :root { --ink:#171a1f; --muted:#666d78; --line:#e3e6ea; --accent:#2f6f4f; --warm:#c98a1e; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.58 -apple-system,Segoe UI,Roboto,Helvetica,sans-serif; color:var(--ink);
+         margin:0; background:#fff; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 20px; }
+  header.site { border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:18px; font-size:14px; }
+  header.site strong { font-size:16px; }
+  h1 { font-size:25px; margin:26px 0 4px; letter-spacing:-.01em; }
+  .listmeta { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  .rv { border-top:1px solid var(--line); padding:16px 0; }
+  .rv-head { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; font-size:13px; }
+  .rv-who { font-weight:600; font-size:14px; color:var(--ink); }
+  .rv-score { color:var(--warm); letter-spacing:1px; }
+  .rv-when { color:var(--muted); }
+  .rv-tag { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--accent); }
+  .rv-title { font-weight:600; margin:8px 0 3px; }
+  .rv-body { margin:0; color:#2c313a; }
+  .pagerow { padding:26px 0 8px; text-align:center; }
+  button { font:inherit; }
+  .btn { display:inline-block; padding:11px 26px; border:1px solid var(--accent); border-radius:7px;
+         background:#fff; color:var(--accent); font-weight:600; cursor:pointer; }
+  .btn[disabled] { opacity:.5; cursor:default; }
+  .status { color:var(--muted); font-size:13px; margin:12px 0 0; }
+  footer.site { border-top:1px solid var(--line); margin-top:40px; padding:20px 0 44px;
+                color:var(--muted); font-size:13px; }
+
+  .rv { min-height:190px; }
+  #feed-sentinel { height:24px; }
+</style>
+</head>
+<body data-fixture="infinite_live"
+      data-expect-items="10" data-total-items="40"
+      data-pagination-shape="infinite-scroll-live"
+      data-interaction="scroll" data-productive-rounds="3"
+      data-terminates-by="sentinel-removed"
+      data-dom-at-exhaustion="40" data-max-live-nodes="40">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Meridian Community</strong>
+    <a href="/c">Categories</a>
+    <a href="/latest">Latest</a>
+    <a href="/top">Top</a>
+    <a href="/search">Search</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h1>Firmware 4.2 sleep-timing drift</h1>
+  <p class="listmeta" id="list-status" aria-live="polite" data-rendered="10">
+    40 replies &middot; <span id="shown-count">10</span> loaded
+  </p>
+
+  <div id="reply-list" data-list="replies">
+
+      <article class="rv" data-item-id="po-0001" data-index="0">
+        <div class="rv-head">
+          <span class="rv-who">Oluwaseun Bakare</span>
+          <time class="rv-when" datetime="2026-07-28">2026-07-28</time>
+          <span class="rv-tag">Reply #1</span>
+        </div>
+        <p class="rv-title">Same offset on two units</p>
+        <p class="rv-body">I logged the same drift on two units running 4.2.1 and one still on
+        4.1.9. If you force a manual sync before bed the numbers line up the next morning. Will
+        keep measuring and report back at the end of the week.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0002" data-index="1">
+        <div class="rv-head">
+          <span class="rv-who">Sofia Brandão</span>
+          <time class="rv-when" datetime="2026-07-27">2026-07-27</time>
+          <span class="rv-tag">Reply #2</span>
+        </div>
+        <p class="rv-title">Reproduced on a rest day</p>
+        <p class="rv-body">Reproduced this on a rest day, so it is not an activity-detection
+        edge case. It seems to be worse after a night where the alarm fired. Happy to send logs
+        to anyone from the team who wants them.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0003" data-index="2">
+        <div class="rv-head">
+          <span class="rv-who">Nnamdi Okafor</span>
+          <time class="rv-when" datetime="2026-07-26">2026-07-26</time>
+          <span class="rv-tag">Reply #3</span>
+        </div>
+        <p class="rv-title">Only after a long uncharged stretch</p>
+        <p class="rv-body">Mine only does it when the watch has been off the charger for more
+        than about forty hours. If you force a manual sync before bed the numbers line up the
+        next morning. Someone else on the community call mentioned the same thing.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0004" data-index="3">
+        <div class="rv-head">
+          <span class="rv-who">Klara Novotná</span>
+          <time class="rv-when" datetime="2026-07-25">2026-07-25</time>
+          <span class="rv-tag">Reply #4</span>
+        </div>
+        <p class="rv-title">Nine minutes here, not twenty</p>
+        <p class="rv-body">Same here, though for me it shifted by nine minutes rather than the
+        twenty you saw. It seems to be worse after a night where the alarm fired. Flagging it
+        because the sleep numbers feed my training load.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0005" data-index="4">
+        <div class="rv-head">
+          <span class="rv-who">Takumi Yoshida</span>
+          <time class="rv-when" datetime="2026-07-24">2026-07-24</time>
+          <span class="rv-tag">Reply #5</span>
+        </div>
+        <p class="rv-title">Raw samples show a failed sync</p>
+        <p class="rv-body">I exported the raw samples and the gap lines up with a sync that
+        failed silently. If you force a manual sync before bed the numbers line up the next
+        morning. Adding a note here in case it helps whoever picks this up.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0006" data-index="5">
+        <div class="rv-head">
+          <span class="rv-who">Chiamaka Eze</span>
+          <time class="rv-when" datetime="2026-07-23">2026-07-23</time>
+          <span class="rv-tag">Reply #6</span>
+        </div>
+        <p class="rv-title">App and dashboard disagree</p>
+        <p class="rv-body">Worth saying that the phone app and the web dashboard disagree with
+        each other too. It seems to be worse after a night where the alarm fired. I would
+        rather it showed nothing than showed a wrong number.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0007" data-index="6">
+        <div class="rv-head">
+          <span class="rv-who">Anneliese Brandt</span>
+          <time class="rv-when" datetime="2026-07-22">2026-07-22</time>
+          <span class="rv-tag">Reply #7</span>
+        </div>
+        <p class="rv-title">Started the week of the update</p>
+        <p class="rv-body">It started for me the week after the firmware went out, which is
+        suggestive but not proof. If you force a manual sync before bed the numbers line up the
+        next morning. Not a dealbreaker, but it makes the weekly summary useless.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0008" data-index="7">
+        <div class="rv-head">
+          <span class="rv-who">Zanele Mthembu</span>
+          <time class="rv-when" datetime="2026-07-21">2026-07-21</time>
+          <span class="rv-tag">Reply #8</span>
+        </div>
+        <p class="rv-title">Chest-strap comparison, two weeks</p>
+        <p class="rv-body">I have been comparing against a chest strap every night for a
+        fortnight. It seems to be worse after a night where the alarm fired. Filed a ticket
+        with the reference in my profile.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0009" data-index="8">
+        <div class="rv-head">
+          <span class="rv-who">Dmitri Volkov</span>
+          <time class="rv-when" datetime="2026-07-20">2026-07-20</time>
+          <span class="rv-tag">Reply #9</span>
+        </div>
+        <p class="rv-title">Not present on the older revision</p>
+        <p class="rv-body">Not seeing it on the older hardware revision, for whatever that is
+        worth. If you force a manual sync before bed the numbers line up the next morning.
+        Posting the exact build string in case it narrows it down.</p>
+      </article>
+
+      <article class="rv" data-item-id="po-0010" data-index="9">
+        <div class="rv-head">
+          <span class="rv-who">Rahul Chatterjee</span>
+          <time class="rv-when" datetime="2026-07-19">2026-07-19</time>
+          <span class="rv-tag">Reply #10</span>
+        </div>
+        <p class="rv-title">Re-pairing changed nothing</p>
+        <p class="rv-body">Support asked me to reset the pairing, which changed nothing. It
+        seems to be worse after a night where the alarm fired. Downgrading is not offered, so I
+        am stuck with it for now.</p>
+      </article>
+
+  </div>
+
+  <div id="feed-sentinel" data-sentinel="replies" aria-hidden="true"></div>
+  <p class="status" id="feed-status">Scroll for older replies.</p>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <p>Prices shown include VAT. Reviews are published unedited from verified orders.</p>
+  </div>
+</footer>
+
+<!-- Embedded for the same reason as loadmore_live: a gate makes no requests. What a scraper has
+     to cope with — nodes appended only after the sentinel is seen — is unchanged. -->
+<script type="application/x-atmos-fixture" id="po-batches">
+{
+ "batches": [
+  [
+   {
+    "id": "po-0011",
+    "index": 10,
+    "author": "Bjørn Andersen",
+    "title": "Offset is consistent, not random",
+    "body": "I logged the same drift on two units running 4.2.1 and one still on 4.1.9. If you force a manual sync before bed the numbers line up the next morning. Will keep measuring and report back at the end of the week.",
+    "when": "2026-07-18"
+   },
+   {
+    "id": "po-0012",
+    "index": 11,
+    "author": "Saoirse Lynch",
+    "title": "Manual sync before bed helps",
+    "body": "Reproduced this on a rest day, so it is not an activity-detection edge case. It seems to be worse after a night where the alarm fired. Happy to send logs to anyone from the team who wants them.",
+    "when": "2026-07-17"
+   },
+   {
+    "id": "po-0013",
+    "index": 12,
+    "author": "Lucia Marchetti",
+    "title": "Battery reporting looks correct",
+    "body": "Mine only does it when the watch has been off the charger for more than about forty hours. If you force a manual sync before bed the numbers line up the next morning. Someone else on the community call mentioned the same thing.",
+    "when": "2026-07-16"
+   },
+   {
+    "id": "po-0014",
+    "index": 13,
+    "author": "Elowen Trevithick",
+    "title": "Re-sync returns a third number",
+    "body": "Same here, though for me it shifted by nine minutes rather than the twenty you saw. It seems to be worse after a night where the alarm fired. Flagging it because the sleep numbers feed my training load.",
+    "when": "2026-07-15"
+   },
+   {
+    "id": "po-0015",
+    "index": 14,
+    "author": "Aurelio Sanchez",
+    "title": "CSV export has the right timestamps",
+    "body": "I exported the raw samples and the gap lines up with a sync that failed silently. If you force a manual sync before bed the numbers line up the next morning. Adding a note here in case it helps whoever picks this up.",
+    "when": "2026-07-14"
+   },
+   {
+    "id": "po-0016",
+    "index": 15,
+    "author": "Adaeze Nwachukwu",
+    "title": "Nap detection is not the cause",
+    "body": "Worth saying that the phone app and the web dashboard disagree with each other too. It seems to be worse after a night where the alarm fired. I would rather it showed nothing than showed a wrong number.",
+    "when": "2026-07-13"
+   },
+   {
+    "id": "po-0017",
+    "index": 16,
+    "author": "Ruben Ortega-Salas",
+    "title": "Worse on nights the alarm fires",
+    "body": "It started for me the week after the firmware went out, which is suggestive but not proof. If you force a manual sync before bed the numbers line up the next morning. Not a dealbreaker, but it makes the weekly summary useless.",
+    "when": "2026-07-12"
+   },
+   {
+    "id": "po-0018",
+    "index": 17,
+    "author": "Marta Kowalczyk",
+    "title": "Partner's watch is unaffected",
+    "body": "I have been comparing against a chest strap every night for a fortnight. It seems to be worse after a night where the alarm fired. Filed a ticket with the reference in my profile.",
+    "when": "2026-07-11"
+   },
+   {
+    "id": "po-0019",
+    "index": 18,
+    "author": "Yusuf Al-Rashid",
+    "title": "Always the same direction",
+    "body": "Not seeing it on the older hardware revision, for whatever that is worth. If you force a manual sync before bed the numbers line up the next morning. Posting the exact build string in case it narrows it down.",
+    "when": "2026-07-10"
+   },
+   {
+    "id": "po-0020",
+    "index": 19,
+    "author": "Beatriz Cardoso",
+    "title": "Airplane mode makes it worse",
+    "body": "Support asked me to reset the pairing, which changed nothing. It seems to be worse after a night where the alarm fired. Downgrading is not offered, so I am stuck with it for now.",
+    "when": "2026-07-09"
+   }
+  ],
+  [
+   {
+    "id": "po-0021",
+    "index": 20,
+    "author": "Emeka Adeyemi",
+    "title": "Logs available on request",
+    "body": "I logged the same drift on two units running 4.2.1 and one still on 4.1.9. If you force a manual sync before bed the numbers line up the next morning. Will keep measuring and report back at the end of the week.",
+    "when": "2026-07-08"
+   },
+   {
+    "id": "po-0022",
+    "index": 21,
+    "author": "Amira Benhaddou",
+    "title": "Adding a data point",
+    "body": "Reproduced this on a rest day, so it is not an activity-detection edge case. It seems to be worse after a night where the alarm fired. Happy to send logs to anyone from the team who wants them.",
+    "when": "2026-07-07"
+   },
+   {
+    "id": "po-0023",
+    "index": 22,
+    "author": "Rosalind Achterberg",
+    "title": "Ticket filed",
+    "body": "Mine only does it when the watch has been off the charger for more than about forty hours. If you force a manual sync before bed the numbers line up the next morning. Someone else on the community call mentioned the same thing.",
+    "when": "2026-07-06"
+   },
+   {
+    "id": "po-0024",
+    "index": 23,
+    "author": "Fionnuala Doherty",
+    "title": "Will report back Friday",
+    "body": "Same here, though for me it shifted by nine minutes rather than the twenty you saw. It seems to be worse after a night where the alarm fired. Flagging it because the sleep numbers feed my training load.",
+    "when": "2026-07-05"
+   },
+   {
+    "id": "po-0025",
+    "index": 24,
+    "author": "Piotr Zieliński",
+    "title": "This feeds my training load",
+    "body": "I exported the raw samples and the gap lines up with a sync that failed silently. If you force a manual sync before bed the numbers line up the next morning. Adding a note here in case it helps whoever picks this up.",
+    "when": "2026-07-04"
+   },
+   {
+    "id": "po-0026",
+    "index": 25,
+    "author": "Ayodele Fashola",
+    "title": "Weekly summary is unusable",
+    "body": "Worth saying that the phone app and the web dashboard disagree with each other too. It seems to be worse after a night where the alarm fired. I would rather it showed nothing than showed a wrong number.",
+    "when": "2026-07-03"
+   },
+   {
+    "id": "po-0027",
+    "index": 26,
+    "author": "Noor Haddad",
+    "title": "No downgrade path offered",
+    "body": "It started for me the week after the firmware went out, which is suggestive but not proof. If you force a manual sync before bed the numbers line up the next morning. Not a dealbreaker, but it makes the weekly summary useless.",
+    "when": "2026-07-02"
+   },
+   {
+    "id": "po-0028",
+    "index": 27,
+    "author": "Thandiwe Nkosi",
+    "title": "Raised on the community call",
+    "body": "I have been comparing against a chest strap every night for a fortnight. It seems to be worse after a night where the alarm fired. Filed a ticket with the reference in my profile.",
+    "when": "2026-07-28"
+   },
+   {
+    "id": "po-0029",
+    "index": 28,
+    "author": "Kenji Watanabe",
+    "title": "Would prefer no number to a wrong one",
+    "body": "Not seeing it on the older hardware revision, for whatever that is worth. If you force a manual sync before bed the numbers line up the next morning. Posting the exact build string in case it narrows it down.",
+    "when": "2026-07-27"
+   },
+   {
+    "id": "po-0030",
+    "index": 29,
+    "author": "Halima Yusuf",
+    "title": "Exact build string below",
+    "body": "Support asked me to reset the pairing, which changed nothing. It seems to be worse after a night where the alarm fired. Downgrading is not offered, so I am stuck with it for now.",
+    "when": "2026-07-26"
+   }
+  ],
+  [
+   {
+    "id": "po-0031",
+    "index": 30,
+    "author": "Jasper Okonkwo",
+    "title": "Third week of measurements",
+    "body": "I logged the same drift on two units running 4.2.1 and one still on 4.1.9. If you force a manual sync before bed the numbers line up the next morning. Will keep measuring and report back at the end of the week.",
+    "when": "2026-07-25"
+   },
+   {
+    "id": "po-0032",
+    "index": 31,
+    "author": "Priya Raghunathan",
+    "title": "Comparing against a second device",
+    "body": "Reproduced this on a rest day, so it is not an activity-detection edge case. It seems to be worse after a night where the alarm fired. Happy to send logs to anyone from the team who wants them.",
+    "when": "2026-07-24"
+   },
+   {
+    "id": "po-0033",
+    "index": 32,
+    "author": "Callum Fairweather",
+    "title": "Wrote a script to diff the exports",
+    "body": "Mine only does it when the watch has been off the charger for more than about forty hours. If you force a manual sync before bed the numbers line up the next morning. Someone else on the community call mentioned the same thing.",
+    "when": "2026-07-23"
+   },
+   {
+    "id": "po-0034",
+    "index": 33,
+    "author": "Hanne Vestergaard",
+    "title": "Timezone travel makes it obvious",
+    "body": "Same here, though for me it shifted by nine minutes rather than the twenty you saw. It seems to be worse after a night where the alarm fired. Flagging it because the sleep numbers feed my training load.",
+    "when": "2026-07-22"
+   },
+   {
+    "id": "po-0035",
+    "index": 34,
+    "author": "Devendra Iyer",
+    "title": "Support escalated it",
+    "body": "I exported the raw samples and the gap lines up with a sync that failed silently. If you force a manual sync before bed the numbers line up the next morning. Adding a note here in case it helps whoever picks this up.",
+    "when": "2026-07-21"
+   },
+   {
+    "id": "po-0036",
+    "index": 35,
+    "author": "Ingrid Halvorsen",
+    "title": "Still present on the latest build",
+    "body": "Worth saying that the phone app and the web dashboard disagree with each other too. It seems to be worse after a night where the alarm fired. I would rather it showed nothing than showed a wrong number.",
+    "when": "2026-07-20"
+   },
+   {
+    "id": "po-0037",
+    "index": 36,
+    "author": "Ravi Sundaram",
+    "title": "Narrowing down the trigger",
+    "body": "It started for me the week after the firmware went out, which is suggestive but not proof. If you force a manual sync before bed the numbers line up the next morning. Not a dealbreaker, but it makes the weekly summary useless.",
+    "when": "2026-07-19"
+   },
+   {
+    "id": "po-0038",
+    "index": 37,
+    "author": "Siobhán Callaghan",
+    "title": "Summary of what we know so far",
+    "body": "I have been comparing against a chest strap every night for a fortnight. It seems to be worse after a night where the alarm fired. Filed a ticket with the reference in my profile.",
+    "when": "2026-07-18"
+   },
+   {
+    "id": "po-0039",
+    "index": 38,
+    "author": "Lars Petterson",
+    "title": "One more reproduction",
+    "body": "Not seeing it on the older hardware revision, for whatever that is worth. If you force a manual sync before bed the numbers line up the next morning. Posting the exact build string in case it narrows it down.",
+    "when": "2026-07-17"
+   },
+   {
+    "id": "po-0040",
+    "index": 39,
+    "author": "Kwame Boadi",
+    "title": "Closing the loop on my report",
+    "body": "Support asked me to reset the pairing, which changed nothing. It seems to be worse after a night where the alarm fired. Downgrading is not offered, so I am stuck with it for now.",
+    "when": "2026-07-16"
+   }
+  ]
+ ],
+ "totalItems": 40
+}
+</script>
+
+<script>
+(function () {
+  var list     = document.getElementById('reply-list');
+  var sentinel = document.getElementById('feed-sentinel');
+  var status   = document.getElementById('feed-status');
+  var shown    = document.getElementById('shown-count');
+  var meta     = document.getElementById('list-status');
+  var batches  = JSON.parse(document.getElementById('po-batches').textContent).batches;
+  var served   = 0, busy = false;
+
+  function render(rec) {
+    var el = document.createElement('article');
+    el.className = 'rv';
+    el.setAttribute('data-item-id', rec.id);
+    el.setAttribute('data-index', String(rec.index));
+    el.innerHTML =
+      '<div class="rv-head"><span class="rv-who"></span>' +
+      '<time class="rv-when" datetime="' + rec.when + '">' + rec.when + '</time>' +
+      '<span class="rv-tag">Reply #' + (rec.index + 1) + '</span></div>' +
+      '<p class="rv-title"></p><p class="rv-body"></p>';
+    el.querySelector('.rv-who').textContent   = rec.author;
+    el.querySelector('.rv-title').textContent = rec.title;
+    el.querySelector('.rv-body').textContent  = rec.body;
+    return el;
+  }
+
+  function append() {
+    if (busy || served >= batches.length) return;
+    busy = true;
+    status.textContent = 'Fetching older replies\u2026';
+    setTimeout(function () {
+      var frag = document.createDocumentFragment();
+      batches[served++].forEach(function (rec) { frag.appendChild(render(rec)); });
+      list.appendChild(frag);
+      var n = list.querySelectorAll('[data-item-id]').length;
+      shown.textContent = String(n);
+      meta.setAttribute('data-rendered', String(n));
+      busy = false;
+      if (served >= batches.length) {
+        // TERMINATION: observer disconnected and the sentinel removed. A scroll loop keyed on
+        // "is there still a sentinel" stops here; one keyed on "did the count change" also stops.
+        if (io) io.disconnect();
+        if (sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+        status.textContent = 'You have reached the start of the thread.';
+        document.body.setAttribute('data-exhausted', 'true');
+      } else {
+        status.textContent = 'Scroll for older replies.';
+      }
+    }, 40);
+  }
+
+  var io = null;
+  if (typeof IntersectionObserver === 'function') {
+    io = new IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) if (entries[i].isIntersecting) append();
+    }, { rootMargin: '0px' });
+    io.observe(sentinel);
+  } else {
+    window.addEventListener('scroll', function () {
+      if (sentinel.getBoundingClientRect().top < window.innerHeight) append();
+    });
+  }
+})();
+</script>
+</body>
+</html>

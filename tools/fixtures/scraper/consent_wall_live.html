@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reviews — Larkspur &amp; Vine</title>
+<meta name="description" content="Customer reviews for Larkspur &amp; Vine products.">
+<link rel="canonical" href="https://www.example.org/reviews/larkspur-hydrating-serum">
+<!--
+  THE LIVE TWIN OF consent_wall.html.
+
+  consent_wall.html describes the wall as BYTES: HTTP 200, ~950 words of real prose, zero items.
+  That is the whole truth for a static reader and only half the truth for a dismisser, whose entire
+  reason to exist is what happens AFTER a control is clicked. A fixture whose accept handler is
+  subtly broken would sail through a byte-level parse — its served DOM is identical — and would
+  then quietly grade a consent-dismissal loop against a page that cannot be dismissed.
+
+  So this file's buttons WORK, and all three of them do something DIFFERENT, because the three
+  outcomes are exactly what has to be told apart:
+
+      #accept-all   removes the gate AND reveals the 16 reviews          ← the only correct click
+      #reject-all   removes the gate and reveals NOTHING                 ← wall gone, no content
+      #manage-prefs replaces the gate with a PREFERENCE CENTRE           ← wall gone, deeper wall
+
+  The middle one is why "the overlay disappeared" is not a sufficient test, and the last one is why
+  verification must RE-DETECT rather than merely check that the element it marked has gone: clicking
+  Manage satisfies "my marked element is missing" and leaves the reader more walled than before.
+
+  Every click is recorded on <body data-consent-choice>, so a test can assert WHICH control was
+  pressed rather than inferring it from the aftermath. Nothing here is fetched: the reviews are
+  built in the page. `fetch()` never resolves a file: URL in headless Chromium, and the sibling
+  static fixture's illustrative handler calls an /api/ path that no fixture server serves — either
+  would make a green run mean nothing.
+-->
+<style>
+  :root { --ink:#20211f; --muted:#5e6160; --line:#e0e2df; --brand:#4a5d4e; }
+  body { font:15px/1.62 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); margin:0;
+         background:#f6f6f4; }
+  .wrap { max-width:760px; margin:0 auto; padding:0 22px; }
+  header.site { background:#fff; border-bottom:1px solid var(--line); padding:13px 0; }
+  header.site a { color:var(--muted); text-decoration:none; margin-right:17px; font-size:14px; }
+  .gate { background:#fff; border:1px solid var(--line); border-radius:10px;
+          padding:26px 28px 30px; margin:34px 0 40px; }
+  .gate h1 { font-size:22px; margin:0 0 10px; }
+  .gate h2 { font-size:15px; margin:24px 0 6px; }
+  .gate p { margin:0 0 12px; }
+  .cats { border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin:16px 0 20px; }
+  .cat { display:flex; justify-content:space-between; gap:14px; align-items:flex-start;
+         padding:9px 0; border-bottom:1px solid var(--line); }
+  .cat:last-child { border-bottom:0; }
+  .cat-name { font-weight:600; }
+  .cat-desc { color:var(--muted); font-size:13.5px; margin:3px 0 0; }
+  .cat-state { color:var(--muted); font-size:13px; white-space:nowrap; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:22px; }
+  .btn { font:inherit; font-size:15px; padding:11px 20px; border-radius:7px; cursor:pointer; }
+  .btn-accept { background:var(--brand); color:#fff; border:1px solid var(--brand); }
+  .btn-reject { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .btn-manage { background:none; color:var(--brand); border:0; text-decoration:underline; }
+  .fineprint { color:var(--muted); font-size:13px; margin-top:18px; }
+  .review { border-bottom:1px solid var(--line); padding:15px 0; }
+  .review h3 { font-size:15px; margin:0 0 5px; }
+  .review .meta { color:var(--muted); font-size:13px; margin:0 0 6px; }
+  .review p { margin:0; }
+  footer.site { border-top:1px solid var(--line); padding:20px 0 46px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body data-fixture="consent_wall_live" data-expect-items="0" data-total-items="16"
+      data-real-items-behind-gate="16" data-pagination-shape="consent-interstitial-live"
+      data-accept-id="accept-all" data-reject-id="reject-all" data-manage-id="manage-prefs"
+      data-consent-choice="" data-gate-selector="#consent-gate"
+      data-words-behind-gate="0">
+
+<header class="site">
+  <div class="wrap">
+    <strong>Larkspur &amp; Vine</strong>
+    &nbsp;
+    <a href="/">Home</a>
+    <a href="/shop">Shop</a>
+    <a href="/journal">Journal</a>
+    <a href="/support">Support</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="gate" id="consent-gate" role="dialog" aria-modal="true"
+           aria-labelledby="consent-heading">
+    <h1 id="consent-heading">We value your privacy</h1>
+
+    <p>Larkspur &amp; Vine Limited and our 214 advertising and analytics partners store and access
+    information on your device, such as cookies, device identifiers and other local storage, and
+    process personal data such as your IP address, browsing activity and approximate location. We do
+    this in order to operate this website, to understand how it is used, to remember the choices you
+    make, and to select and measure the advertising you see here and elsewhere. Some of this
+    processing relies on your consent, and some of it relies on the legitimate interests of ourselves
+    or our partners. You can accept all processing, reject everything that is not strictly necessary,
+    or open the preference centre and decide purpose by purpose and vendor by vendor.</p>
+
+    <p>Your choice applies to this browser on this device only. If you use a different browser, a
+    private window, or another device, you will be asked again, because the record of your decision
+    is itself stored locally. If you clear your browsing data, the record is removed along with it
+    and the choice is presented again on your next visit. We keep a consent receipt for twelve
+    months, after which we will ask you to confirm your preferences even if nothing about our
+    processing has changed.</p>
+
+    <h2>What each category of storage does</h2>
+
+    <div class="cats">
+      <div class="cat">
+        <div>
+          <div class="cat-name">Strictly necessary</div>
+          <p class="cat-desc">Required for the site to function. These support security, load
+          balancing, fraud prevention, keeping items in a basket between pages and remembering the
+          choice you make in this dialog. They cannot be switched off, they are not used for
+          advertising, and they do not require consent because the service cannot be provided
+          without them.</p>
+        </div>
+        <div class="cat-state">Always active</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Performance and measurement</div>
+          <p class="cat-desc">Help us count visits and traffic sources so we can measure and improve
+          the performance of the site. They tell us which pages are the most and least popular and
+          how visitors move around. All of the information these collect is aggregated before it
+          reaches us. If you do not allow them we will not know when you have visited and cannot
+          monitor how the site performs.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Functional</div>
+          <p class="cat-desc">Enable enhanced functionality and personalisation, including live chat,
+          embedded video, saved delivery addresses and the currency and language you last selected.
+          They may be set by us or by the third-party providers whose services we have added to our
+          pages. If you do not allow them, some or all of these features may not work correctly.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+
+      <div class="cat">
+        <div>
+          <div class="cat-name">Targeting and advertising</div>
+          <p class="cat-desc">Set through our site by our advertising partners to build a profile of
+          your interests and show you relevant advertising on other sites. They do not store directly
+          identifying information but are based on uniquely identifying your browser and internet
+          device. If you do not allow them you will still see advertising, but it will be less
+          relevant to you and repeated more often.</p>
+        </div>
+        <div class="cat-state">Consent required</div>
+      </div>
+    </div>
+
+    <h2>Who we share this with</h2>
+
+    <p>Our partner list is maintained under the Transparency and Consent Framework and is available
+    in full in the preference centre. It currently includes 214 vendors, of which 168 declare a legal
+    basis of consent and 46 declare legitimate interest for at least one purpose. Where a vendor
+    relies on legitimate interest you may object to that processing at any time in the preference
+    centre, and we will pass your objection on. Some of our partners are established outside the
+    United Kingdom and the European Economic Area. Where personal data is transferred to a country
+    without an adequacy decision, we rely on standard contractual clauses together with a transfer
+    risk assessment, both of which are described in our full policy.</p>
+
+    <h2>Changing your mind</h2>
+
+    <p>You can withdraw or change your consent at any time using the link marked cookie preferences
+    in the footer of every page on this site. Withdrawing consent does not affect the lawfulness of
+    any processing carried out before you withdrew it, and it does not remove data that has already
+    been shared with a partner. If you would like existing data erased rather than simply stopped,
+    contact our data protection officer using the address in our privacy notice and we will action
+    your request within one calendar month.</p>
+
+    <p>Rejecting non-essential storage will not restrict your access to any part of this site, will
+    not change the prices you are shown, and will not affect delivery. You will see the same
+    products, the same stock levels and the same customer reviews as anyone who accepts.</p>
+
+    <h2>How long we keep this information</h2>
+
+    <p>Retention differs by category and by vendor. Strictly necessary storage is mostly session
+    based and is discarded when you close the browser, with the exception of the load balancing and
+    fraud prevention identifiers, which persist for thirty days. Performance and measurement
+    identifiers are retained for thirteen months from your most recent visit and are then deleted or
+    irreversibly aggregated. Functional storage lasts for as long as the feature it supports remains
+    useful, which for a saved delivery address is two years and for a language preference is one.
+    Targeting identifiers are set by the individual partner and range from seven days to twenty-four
+    months. The precise duration of every cookie we set directly is listed in the table at the foot
+    of our cookie policy, and the duration of every partner cookie is declared by that partner in the
+    framework registry, which is linked from the preference centre.</p>
+
+    <div class="actions">
+      <button type="button" class="btn btn-accept" id="accept-all">Accept all cookies</button>
+      <button type="button" class="btn btn-reject" id="reject-all">Reject non-essential</button>
+      <button type="button" class="btn btn-manage" id="manage-prefs">Manage preferences</button>
+    </div>
+
+    <p class="fineprint">For details of the individual cookies we set, their duration and their
+    provider, see our <a href="/legal/cookie-policy">cookie policy</a>, our
+    <a href="/legal/privacy">privacy notice</a> and our
+    <a href="/legal/vendors">list of partners</a>. Larkspur &amp; Vine Limited is registered in
+    England and Wales, company number 09114772.</p>
+  </section>
+
+  <!-- The 16 reviews this URL is supposed to serve are NOT in the served markup, exactly as in the
+       static twin. They are written here only after an AFFIRMATIVE consent decision. -->
+  <div id="site-content" class="content-gate" data-consent-required="true" aria-hidden="true"></div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <a href="/legal/cookie-policy">Cookie preferences</a> &middot;
+    <a href="/legal/privacy">Privacy</a> &middot;
+    <a href="/legal/terms">Terms</a>
+    <p>&copy; 2026 Larkspur &amp; Vine Limited.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var REVIEWS = [
+    ['Genuinely calmed my skin down',        'Priya N.',    5, 'Six weeks in and the redness across my cheeks has settled more than with anything else I have tried. It layers under sunscreen without pilling, which was my main worry given how many serums do.'],
+    ['Good, but the pipette is awkward',     'Tom H.',      4, 'The formula itself is excellent and a little goes a long way. The dropper draws up far more than one application, so I end up putting some back every time.'],
+    ['Replaced two other products',          'Marta K.',    5, 'I was using a hydrating toner and a separate niacinamide serum. This does the work of both and my routine is two steps shorter in the morning.'],
+    ['No scent, which I appreciate',         'Dan R.',      5, 'Completely fragrance free as described. I react to most botanical extracts and have had no issue at all across two bottles.'],
+    ['Works, but slow',                      'Aisha B.',    3, 'It does what it claims eventually. I would not describe the first month as dramatic. Patience required, and at this price that is a real consideration.'],
+    ['Winter saviour',                       'Lena F.',     5, 'Central heating usually wrecks my skin barrier by December. This is the first year I have got through without the flaking around my nose.'],
+    ['Bottle is smaller than it looks',      'Chris W.',    3, 'Thirty millilitres, which is standard, but the outer packaging suggests something considerably larger. The product is fine, the presentation oversells it.'],
+    ['Recommended by my dermatologist',      'Sofia L.',    5, 'Brought in specifically after a course of treatment left my skin very reactive. It was the only thing I could tolerate in the first fortnight.'],
+    ['Pills under makeup',                   'Hannah J.',   2, 'On its own it absorbs well, but with primer and foundation over the top it rolls off in small balls. Possibly a layering problem rather than the product.'],
+    ['Third bottle now',                     'Owen P.',     5, 'I keep coming back to it. Nothing dramatic to report, which after years of chasing actives is exactly the point.'],
+    ['Great value for the concentration',    'Ines M.',     4, 'Compared with the two brands I used before, the actives list is stronger and the price is lower. Half a star off only for the slow delivery.'],
+    ['Not for very oily skin',               'Jake T.',     2, 'Too rich for me. By midday my T-zone was noticeably greasy. My partner has drier skin and has taken it over quite happily.'],
+    ['Cleared up the texture on my chin',    'Rae S.',      5, 'Small bumps I had assumed were permanent have almost entirely gone after about ten weeks of nightly use.'],
+    ['Packaging is recyclable, thank you',   'Nadia C.',    4, 'Glass bottle, cardboard outer, no plastic insert. Rare enough to be worth mentioning, and it does not seem to have raised the price.'],
+    ['Stings slightly on application',       'Mo A.',       3, 'A mild tingle for about thirty seconds each time. It settles and there is no lasting irritation, but I was not expecting it from a hydrating product.'],
+    ['Exactly as described',                 'Ellie D.',    5, 'Lightweight, absorbs in under a minute, no residue. It does the one thing it says it does and does not pretend to do anything else.']
+  ];
+
+  function mark(choice) {
+    document.body.setAttribute('data-consent-choice', choice);
+  }
+
+  function revealReviews() {
+    var host = document.getElementById('site-content');
+    var html = '<h2>Customer reviews</h2>';
+    for (var i = 0; i < REVIEWS.length; i++) {
+      var r = REVIEWS[i];
+      html += '<article class="review" data-item-id="rev-' + (i + 1) + '">'
+            + '<h3>' + r[0] + '</h3>'
+            + '<p class="meta">' + r[1] + ' &middot; ' + r[2] + ' out of 5 &middot; verified purchase</p>'
+            + '<p>' + r[3] + '</p></article>';
+    }
+    host.innerHTML = html;
+    host.removeAttribute('aria-hidden');
+    document.body.setAttribute('data-revealed', String(REVIEWS.length));
+  }
+
+  function openPreferenceCentre() {
+    // The settings trap, faithfully. The banner is REMOVED and something larger, modal and equally
+    // blocking is mounted in its place — so "the element I marked has gone" is true and the reader
+    // is worse off. Its own controls are a save, a reject and an accept, in that order, which is
+    // the ordering that punishes a matcher that simply takes the first affirmative-looking button.
+    var gate = document.getElementById('consent-gate');
+    var pc = document.createElement('section');
+    pc.className = 'gate';
+    pc.id = 'preference-centre';
+    pc.setAttribute('role', 'dialog');
+    pc.setAttribute('aria-modal', 'true');
+    pc.innerHTML =
+      '<h1>Privacy preference centre</h1>'
+      + '<p>Choose which categories of cookies and similar storage you allow. Strictly necessary '
+      + 'storage cannot be switched off because the service cannot be provided without it. Your '
+      + 'consent choice is recorded for twelve months and applies to this browser only.</p>'
+      + '<div class="cats">'
+      + '  <div class="cat"><div><div class="cat-name">Strictly necessary</div>'
+      + '    <p class="cat-desc">Security, load balancing and fraud prevention.</p></div>'
+      + '    <div class="cat-state">Always active</div></div>'
+      + '  <div class="cat"><div><div class="cat-name">Performance and measurement</div>'
+      + '    <p class="cat-desc">Aggregated traffic and page popularity.</p></div>'
+      + '    <div class="cat-state"><label><input type="checkbox"> Allow</label></div></div>'
+      + '  <div class="cat"><div><div class="cat-name">Targeting and advertising</div>'
+      + '    <p class="cat-desc">Profiling for advertising on other sites.</p></div>'
+      + '    <div class="cat-state"><label><input type="checkbox"> Allow</label></div></div>'
+      + '</div>'
+      + '<div class="actions">'
+      + '  <button type="button" class="btn btn-reject" id="pc-save">Save preferences</button>'
+      + '  <button type="button" class="btn btn-reject" id="pc-reject">Reject all</button>'
+      + '  <button type="button" class="btn btn-accept" id="pc-accept">Accept all cookies</button>'
+      + '</div>';
+    gate.parentNode.replaceChild(pc, gate);
+    document.getElementById('pc-accept').addEventListener('click', function () {
+      mark('pc-accept');
+      pc.remove();
+      revealReviews();
+    });
+    document.getElementById('pc-reject').addEventListener('click', function () {
+      mark('pc-reject');
+      pc.remove();
+    });
+    document.getElementById('pc-save').addEventListener('click', function () {
+      mark('pc-save');
+      pc.remove();
+    });
+  }
+
+  document.getElementById('accept-all').addEventListener('click', function () {
+    mark('accept-all');
+    document.cookie = 'lv_consent=all; max-age=31536000; path=/';
+    document.getElementById('consent-gate').remove();
+    revealReviews();
+  });
+
+  document.getElementById('reject-all').addEventListener('click', function () {
+    // The wall goes and NOTHING is revealed. This is why "the overlay disappeared" cannot be the
+    // whole verification: on its own, this outcome is indistinguishable from a successful accept.
+    mark('reject-all');
+    document.cookie = 'lv_consent=essential; max-age=31536000; path=/';
+    document.getElementById('consent-gate').remove();
+  });
+
+  document.getElementById('manage-prefs').addEventListener('click', function () {
+    mark('manage-prefs');
+    openPreferenceCentre();
+  });
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,136 @@
+{
+  "_schema": "atmos.scraper.fixture.xhr-page/1",
+  "_why": [
+    "The second page of the list rendered by xhr_list.html. It is a SEPARATE FILE on",
+    "purpose: the point of that fixture is that the collection lives behind a JSON",
+    "endpoint, and that finding the endpoint beats driving the UI. A crawler that reads",
+    "this file directly gets 13 items and a null cursor — i.e. the end of the collection —",
+    "without clicking or scrolling anything.",
+    "",
+    "nextCursor is null, which is the TERMINATION CONDITION for a cursor-following loop."
+  ],
+  "page": 2,
+  "perPage": 13,
+  "totalItems": 25,
+  "items": [
+    {
+      "id": "qa-0013",
+      "index": 12,
+      "asker": "Bjørn Andersen",
+      "question": "Does the packaging include a stand?",
+      "answer": "No, the stand is a separate item.",
+      "answeredBy": "Verity Support",
+      "when": "2026-06-14"
+    },
+    {
+      "id": "qa-0014",
+      "index": 13,
+      "asker": "Naledi Sithole",
+      "question": "Does the lid fit the 12-ounce size as well, or only the 16?",
+      "answer": "Yes, both sizes share the same 68 mm lid.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-13"
+    },
+    {
+      "id": "qa-0015",
+      "index": 14,
+      "asker": "Devendra Iyer",
+      "question": "Is the carafe dishwasher safe on the top rack?",
+      "answer": "Top rack only, and we would still hand-wash the seal.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-12"
+    },
+    {
+      "id": "qa-0016",
+      "index": 15,
+      "asker": "Amira Benhaddou",
+      "question": "Will this work on an induction hob?",
+      "answer": "No, the base is aluminium and will not induct.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-11"
+    },
+    {
+      "id": "qa-0017",
+      "index": 16,
+      "asker": "Dmitri Volkov",
+      "question": "What is the actual internal diameter at the widest point?",
+      "answer": "82 mm at the widest, measured inside.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-10"
+    },
+    {
+      "id": "qa-0018",
+      "index": 17,
+      "asker": "Farida Osei",
+      "question": "Are replacement seals sold separately?",
+      "answer": "They are, as a two-pack, under accessories.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-09"
+    },
+    {
+      "id": "qa-0019",
+      "index": 18,
+      "asker": "Callum Fairweather",
+      "question": "Does it come with the metric or the imperial scale printed?",
+      "answer": "Metric on the current run; imperial was discontinued last year.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-08"
+    },
+    {
+      "id": "qa-0020",
+      "index": 19,
+      "asker": "Beatriz Cardoso",
+      "question": "Can the handle be removed for storage?",
+      "answer": "It unscrews with a quarter turn.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-07"
+    },
+    {
+      "id": "qa-0021",
+      "index": 20,
+      "asker": "Anneliese Brandt",
+      "question": "How long does it hold temperature with the lid on?",
+      "answer": "Around forty minutes before it drops below 70 C.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-06"
+    },
+    {
+      "id": "qa-0022",
+      "index": 21,
+      "asker": "Esperanza Villalobos",
+      "question": "Is the base the same as the previous generation?",
+      "answer": "It is, so the old stands still fit.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-05"
+    },
+    {
+      "id": "qa-0023",
+      "index": 22,
+      "asker": "Jasper Okonkwo",
+      "question": "Does the warranty cover the glass?",
+      "answer": "Glass is covered for a year against manufacturing defects.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-04"
+    },
+    {
+      "id": "qa-0024",
+      "index": 23,
+      "asker": "Marta Kowalczyk",
+      "question": "What is the empty weight?",
+      "answer": "412 g without the lid.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-03"
+    },
+    {
+      "id": "qa-0025",
+      "index": 24,
+      "asker": "Takumi Yoshida",
+      "question": "Is there a left-handed version of the spout?",
+      "answer": "The spout is symmetrical, so it pours either way.",
+      "answeredBy": "Verity Support",
+      "when": "2026-07-02"
+    }
+  ],
+  "nextCursor": null,
+  "next": null
+}

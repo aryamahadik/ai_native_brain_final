@@ -1,0 +1,7 @@
+Sitemap: https://example.test/sitemap-index.xml
+User-agent: *
+Disallow: /a/
+Sitemap: https://example.test/sitemap-1.xml
+Host: example.test
+Content-signal: search=no, ai-train=no
+Disallow: /b/

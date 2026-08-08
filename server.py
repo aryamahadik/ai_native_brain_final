@@ -19643,88 +19643,238 @@ def chat_complete(req: CompleteReq):
                     except Exception:
                         pass
 
-                if _fresh and _inline_cfg:                  # one-shot ("scrape X, 5 pages, med") → search (topic from router)
-                    _cfg_one = {"query": _topic, "max_pages": _inline_cfg["max_pages"],
-                                "intensity": _inline_cfg["intensity"], "match_keywords": []}
-                    print(f"[scrape] orchestrator: one-shot → SEARCH cfg={_cfg_one}", flush=True)
-                    _seen = {"elicit": False}
-                    for _ev in _do_search(_cfg_one, _seen):
-                        yield sse(_ev)
-                    if _seen["elicit"]:                     # only claim success + advance if a popup actually fired
-                        yield sse({"type": "content", "delta": f"Here are the sources I found for **{_topic}**. "
-                                   "Tap your choice above to continue."})
-                        _scrape_set_phase(req.thread_id, "awaiting_paid")
-                    else:                                   # search failed/empty → be honest, don't strand the user
-                        yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_topic}** "
-                                   "just now — the web search came back empty (the search service may be unavailable). "
-                                   "Try again in a moment."})
+                # ── ONE user answer → ONE phase advance. `_scrape_flow_step` is a PURE decision (no I/O,
+                # no model call, no DNS); everything below just EXECUTES the action it returns. Keeping
+                # the decision pure is what lets a test drive every path in-process and assert the two
+                # invariants that matter: one advance per turn, and no start before the user confirmed.
+                _rec = _scrape_get_rec(req.thread_id)
+                _act, _next, _patch = _scrape_flow_step(
+                    _phase, _rec, _last_user_msg, is_fresh=_fresh, inline_cfg=_inline_cfg,
+                    paid_decision=_decision, msgs=msgs)
+                _rec = {**_rec, **{k: v for k, v in _patch.items() if not k.startswith("_")}}
+                if _act != "none":
+                    print(f"[scrape] orchestrator: phase={_phase!r} act={_act} → {_next!r}", flush=True)
+
+                def _commit(next_phase, query=None):
+                    """Persist the advance. Every field a LATER phase reads rides on this record, so a
+                    dev reload between the question and the answer cannot leave a phase without its data."""
+                    if next_phase is None:
                         _scrape_set_phase(req.thread_id, None)
-                    _scrape_handled = True
-                elif _fresh:                                # scrape request → config wizard (topic from the LLM router)
-                    _q = _topic
-                    _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
-                    print(f"[scrape] orchestrator: STEP 1 config wizard for {_q!r}", flush=True)
-                    yield sse(_config_wizard_elicit(_q))
-                    yield sse({"type": "content", "delta": f"Let's set up the scrape for **{_q}**. Tap your "
-                               "choices above — pages per site and search intensity — and I'll find the sources."})
-                    _scrape_set_phase(req.thread_id, "awaiting_config", query=_q)   # REMEMBER the clean topic
-                    _scrape_handled = True
-                elif _phase == "awaiting_config":           # answered the config wizard → SEARCH + paid wizard
-                    _cfg = _parse_scrape_config(msgs) or {"max_pages": 5, "intensity": "med"}
-                    # use the CLEAN topic REMEMBERED at STEP 1 (the config-wizard answer echoes the question
-                    # text "…scrape for X? → 5 pages", so re-deriving the topic from it would garble it).
-                    _cfg["query"] = _scrape_get_query(req.thread_id) or "the topic"
-                    _cfg["match_keywords"] = []             # NO keyword matching — scrape every page for the query
-                    print(f"[scrape] orchestrator: STEP 2 SEARCH cfg={_cfg}", flush=True)
+                    else:
+                        _scrape_set_phase(req.thread_id, next_phase, query=query,
+                                          **{k: _rec.get(k) for k in
+                                             ("mode", "urls", "pages", "intensity", "prompt", "schema")})
+
+                def _run_search():
+                    """SEARCH branch: run /search and advance to the paid wizard (or stop honestly)."""
+                    _cfg = {"query": _scrape_get_query(req.thread_id) or _topic or "the topic",
+                            "max_pages": _rec.get("pages") or 5,
+                            "intensity": _rec.get("intensity") or "med",
+                            "match_keywords": []}
                     _seen = {"elicit": False}
                     for _ev in _do_search(_cfg, _seen):
                         yield sse(_ev)
                     if _seen["elicit"]:                     # only claim success + advance if a popup actually fired
                         yield sse({"type": "content", "delta": f"Here are the sources I found for **{_cfg['query']}**. "
                                    "Tap your choice above to continue."})
-                        _scrape_set_phase(req.thread_id, "awaiting_paid")
+                        _commit("awaiting_paid")
                     else:                                   # search failed/empty → be honest, don't strand the user
                         yield sse({"type": "content", "delta": f"I couldn't pull any sources for **{_cfg['query']}** "
                                    "just now — the web search came back empty (the search service may be unavailable). "
                                    "Try again in a moment."})
-                        _scrape_set_phase(req.thread_id, None)
+                        _commit(None)
+
+                def _schema_note():
+                    """Never let a derived schema imply an extraction this build cannot perform."""
+                    return ("" if _scrape_schema_supported() else
+                            "\n\n⚠️ Heads up: this build's scraper can't apply a custom field list yet — I'll "
+                            "send it along, but the pages will be extracted with the default extractor.")
+
+                if _act == "search_oneshot":               # one-shot ("scrape X, 5 pages, med") — unchanged
+                    _rec = {**_rec, "mode": "search", "pages": _inline_cfg["max_pages"],
+                            "intensity": _inline_cfg["intensity"]}
+                    _scrape_set_phase(req.thread_id, "awaiting_config", query=_topic)   # remember the clean topic
+                    yield from _run_search()
                     _scrape_handled = True
-                elif _phase == "awaiting_paid" and _decision:   # answered the paid wizard → START / CANCEL
-                    if _decision == "cancel":
-                        print("[scrape] orchestrator: CANCEL", flush=True)
-                        _scrape_set_phase(req.thread_id, None)
-                        yield sse({"type": "content", "delta": "Okay — cancelled. Just ask again whenever "
-                                   "you'd like to scrape something."})
+                elif _act == "mode_elicit":                # STEP 0 — search the web, or use pasted URLs
+                    _WEBSCRAPE.update({"search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {}})
+                    yield sse(_mode_wizard_elicit(_topic))
+                    yield sse({"type": "content", "delta": f"Let's set up the scrape for **{_topic}**. Should I "
+                               "go and find the pages, or do you already have the links?"})
+                    _commit("awaiting_mode", query=_topic)
+                    _scrape_handled = True
+                elif _act == "mode_reask":
+                    yield sse(_mode_wizard_elicit(_scrape_get_query(req.thread_id) or _topic))
+                    yield sse({"type": "content", "delta": "Tap one of the two options above — I can find the "
+                               "sources myself, or scrape links you paste."})
+                    _scrape_handled = True
+                elif _act == "config_elicit":              # SEARCH branch — pages + intensity (unchanged wizard)
+                    _q = _scrape_get_query(req.thread_id) or _topic
+                    yield sse(_config_wizard_elicit(_q))
+                    yield sse({"type": "content", "delta": f"Finding the sources for **{_q}**. Tap your "
+                               "choices above — pages per site and search intensity."})
+                    _commit("awaiting_config", query=_q)
+                    _scrape_handled = True
+                elif _act in ("urls_ask", "urls_reask", "urls_rejected"):
+                    if _act == "urls_rejected":
+                        # NEVER silently drop one: each rejection is named with its reason, and NOTHING is
+                        # accepted from a list that contained one — a partial start scrapes a set the user
+                        # never confirmed.
+                        _lines = "\n".join(f"- `{_u}` — {_why}" for _u, _why in (_patch.get("_rejected") or [])[:10])
+                        yield sse({"type": "content", "delta":
+                                   f"I can't use {len(_patch.get('_rejected') or [])} of those links:\n{_lines}\n\n"
+                                   "Paste the list again without them and I'll take it from there."})
+                    elif _act == "urls_reask":
+                        yield sse({"type": "content", "delta": "I didn't spot a link in that. Paste the full "
+                                   "URL(s) — one per line is fine — and I'll scrape exactly those."})
                     else:
-                        _inc = (_decision == "include")
-                        _pend = _WEBSCRAPE.get("pending") or {}
-                        # the persisted per-thread topic survives a dev reload (which wipes _WEBSCRAPE['search_query']
-                        # → the started-widget title showed "scrape"); fall back to live search_query, then pending.
-                        _start_q = (_scrape_get_query(req.thread_id) or _WEBSCRAPE.get("search_query")
-                                    or _pend.get("query") or "the topic")
-                        print(f"[scrape] orchestrator: STEP 3 START include_paid={_inc} query={_start_q!r}", flush=True)
-                        _scrape_gate_reset(req.thread_id)   # deterministic confirmed start — never gate it
-                        _hstart = agentloop.registry.handler("web_scrape_start")
-                        for _ev in _hstart({"query": _start_q,
-                                            "max_pages": _pend.get("max_pages", 5),
-                                            "intensity": _pend.get("intensity") or "med",
-                                            "match_keywords": _pend.get("match_keywords") or [],
-                                            "include_paid": _inc}, []):
-                            if isinstance(_ev, dict) and _ev.get("type") != "widget":
-                                yield sse(_ev)
-                        # I039/I041: re-stamp the SEC-006 owner from the reliable in-context workspace (the
-                        # start self-call also falls back to the racy _AGENT_TURN global for the owner tag).
-                        try:
-                            _owid = _auth_ctx.active_workspace_id()
-                            if _owid and _WEBSCRAPE.get("status") == "running":
-                                _WEBSCRAPE["workspace"] = _owid
-                        except Exception:
-                            pass
-                        # the deterministic path has no model text → emit the one-line confirmation ourselves
-                        # (the live view lives in the ScrapeDock panel, not an in-chat dashboard)
-                        yield sse({"type": "content", "delta": "Starting web scraping now — you can watch it "
-                                   "live in the panel on the right."})
-                        _scrape_set_phase(req.thread_id, None)
+                        yield sse({"type": "content", "delta": "Paste the URL(s) you'd like me to scrape — one "
+                                   "per line. I'll skip the web search and go straight to those pages."})
+                    _commit("awaiting_urls")
+                    _scrape_handled = True
+                elif _act == "pages_elicit":               # MANUAL branch — pages only (no search → no intensity)
+                    _urls = _rec.get("urls") or []
+                    yield sse(_manual_pages_elicit(len(_urls)))
+                    yield sse({"type": "content", "delta": f"Got {len(_urls)} link(s) — all public and reachable. "
+                               "How many pages should I follow from each?"})
+                    _commit("awaiting_manual_pages")
+                    _scrape_handled = True
+                elif _act == "pages_reask":
+                    yield sse(_manual_pages_elicit(len(_rec.get("urls") or [])))
+                    yield sse({"type": "content", "delta": "Pick how many pages to follow from each link."})
+                    _scrape_handled = True
+                elif _act == "prompt_ask":                 # the skippable extraction-prompt step
+                    yield sse(_prompt_step_elicit(_scrape_get_query(req.thread_id) or _topic))
+                    yield sse({"type": "content", "delta": "Last thing — **what should I pull off each page?** "
+                               "Describe it in plain words (e.g. “product name, price, rating, in-stock”), or tap "
+                               "*Use the default* and I'll extract the usual reviews/sentiment."})
+                    _commit("awaiting_prompt")
+                    _scrape_handled = True
+                elif _act == "derive":                     # ONE model call, pinned for the whole run
+                    _schema = _scrape_derive_schema(_rec.get("prompt") or "")
+                    _rec["schema"] = _schema or None
+                    if not _schema:
+                        # {} means "extract normally" — never "extract nothing", and never a silent switch:
+                        # the user is TOLD the run fell back, so a generic result is never mistaken for the
+                        # fields they asked for. Continues to the same next step the skip path reaches.
+                        _rec["prompt"] = ""
+                        yield sse({"type": "content", "delta": "I couldn't turn that into a clean field list, so "
+                                   "I'll extract with the default extractor instead. Tell me to change it if "
+                                   "you'd rather describe the fields differently."})
+                        if _rec.get("mode") == "urls":
+                            yield sse(_manual_confirm_elicit(_rec))
+                            _commit("awaiting_manual_confirm")
+                        else:
+                            _commit("awaiting_prompt")     # keep the record's data; _run_search sets the phase
+                            yield from _run_search()
+                    else:
+                        _fields = "\n".join(
+                            f"- **{(f.get('name') or '')}** ({f.get('type') or 'string'})"
+                            + (f" — {f.get('description')}" if f.get("description") else "")
+                            for f in (_schema.get("fields") or [])[:20])
+                        yield sse(_schema_preview_elicit(_schema))
+                        yield sse({"type": "content", "delta":
+                                   f"Here's what I'll pull — one **{_schema.get('item_name') or 'item'}** per row:\n"
+                                   f"{_fields}\n\nUse this, change it, or fall back to the default."
+                                   + _schema_note()})
+                        _commit("awaiting_schema")
+                    _scrape_handled = True
+                elif _act == "schema_reask":
+                    yield sse(_schema_preview_elicit(_rec.get("schema") or {}))
+                    yield sse({"type": "content", "delta": "Tap one of the options above, or just describe the "
+                               "fields differently and I'll redo the list."})
+                    _scrape_handled = True
+                elif _act == "manual_confirm":             # MANUAL branch final gate (the paid wizard's counterpart)
+                    _urls = _rec.get("urls") or []
+                    _what = (f"the **{(_rec.get('schema') or {}).get('item_name') or 'item'}** fields you confirmed"
+                             if _rec.get("schema") else "the default reviews/sentiment extraction")
+                    yield sse(_manual_confirm_elicit(_rec))
+                    yield sse({"type": "content", "delta":
+                               f"Ready to scrape **{len(_urls)} link(s)**, {_rec.get('pages') or 5} page(s) each, "
+                               f"pulling {_what}. No web search — just your links. Start?"})
+                    _commit("awaiting_manual_confirm")
+                    _scrape_handled = True
+                elif _act == "manual_reask":
+                    yield sse(_manual_confirm_elicit(_rec))
+                    yield sse({"type": "content", "delta": "Tap **Start scraping** when you're ready, or Cancel."})
+                    _scrape_handled = True
+                elif _act == "search":                     # config/extraction settled → run the search
+                    _commit("awaiting_prompt")             # keep the record's data; _run_search sets the next phase
+                    yield from _run_search()
+                    _scrape_handled = True
+                elif _act == "reset":
+                    # A phase this build cannot advance (written by another build). Clearing it is what stops
+                    # the thread being pinned to the agent lane for the rest of the TTL.
+                    print(f"[scrape] orchestrator: UNKNOWN phase {_phase!r} → reset", flush=True)
+                    _scrape_set_phase(req.thread_id, None)
+                    yield sse({"type": "content", "delta": "That scrape setup expired — tell me what you'd like "
+                               "to scrape and we'll start fresh."})
+                    _scrape_handled = True
+                elif _act == "cancel":
+                    print("[scrape] orchestrator: CANCEL", flush=True)
+                    _scrape_set_phase(req.thread_id, None)
+                    yield sse({"type": "content", "delta": "Okay — cancelled. Just ask again whenever "
+                               "you'd like to scrape something."})
+                    _scrape_handled = True
+                elif _act in ("start_search", "start_manual"):   # the user confirmed → START
+                    _manual = (_act == "start_manual")
+                    _inc = (_decision == "include")
+                    # the persisted per-thread topic survives a dev reload (which wipes _WEBSCRAPE['search_query']
+                    # → the started-widget title showed "scrape"); fall back to live search_query.
+                    _start_q = (_scrape_get_query(req.thread_id) or _WEBSCRAPE.get("search_query") or _topic
+                                or "the topic")
+                    # PAGES COME FROM THE RECORD. They used to be read from `_WEBSCRAPE['pending']`, which is
+                    # only ever CLEARED (`"pending": {}`) and never populated — so `.get("max_pages", 5)` was a
+                    # constant 5 and the wizard's pages answer was silently discarded at the last step. The
+                    # manual branch asks for pages and nothing else, so that had to be real before it shipped.
+                    _pages = _rec.get("pages") or 5
+                    _intensity = _rec.get("intensity") or "med"
+                    print(f"[scrape] orchestrator: START manual={_manual} include_paid={_inc} "
+                          f"pages={_pages} query={_start_q!r} schema={'yes' if _rec.get('schema') else 'no'}",
+                          flush=True)
+                    _scrape_gate_reset(req.thread_id)   # deterministic confirmed start — never gate it
+                    # HAND THE RUN'S EXTRAS TO /start VIA THIS THREAD'S PENDING RECORD. The agent tool
+                    # `web_scrape_start` builds its own request body from a fixed key list, so anything not
+                    # in that list (the pasted seeds, the extraction prompt, the derived schema) cannot be
+                    # passed as a tool argument. The pending record is the seam /start ALREADY reads for
+                    # preset URLs, so the settings travel there — and it is workspace-stamped from THIS
+                    # request's context, which is what /start checks before honouring any of it.
+                    try:
+                        _pw = _auth_ctx.active_workspace_id()
+                    except Exception:
+                        _pw = None
+                    _pend_fields = {"extract_prompt": _rec.get("prompt") or "",
+                                    "extract_schema": _rec.get("schema") or None,
+                                    "settings": {"intensity": _intensity, "match_keywords": [],
+                                                 "max_pages": _pages}}
+                    if _manual:
+                        # SKIP gather_urls entirely — these exact, already-SSRF-validated pages are the seeds.
+                        _pend_fields.update({"search_query": _start_q, "manual_urls": list(_rec.get("urls") or []),
+                                             "public_urls": list(_rec.get("urls") or []),
+                                             "paid": [], "paid_sources": [], "started": False})
+                    if _pw is not None:
+                        _pend_fields["workspace"] = _pw
+                    _scrape_pending_set(None, req.thread_id, **_pend_fields)
+                    _hstart = agentloop.registry.handler("web_scrape_start")
+                    _start_args = {"query": _start_q, "max_pages": _pages, "intensity": _intensity,
+                                   "match_keywords": [], "include_paid": (False if _manual else _inc)}
+                    for _ev in _hstart(_start_args, []):
+                        if isinstance(_ev, dict) and _ev.get("type") != "widget":
+                            yield sse(_ev)
+                    # I039/I041: re-stamp the SEC-006 owner from the reliable in-context workspace (the
+                    # start self-call also falls back to the racy _AGENT_TURN global for the owner tag).
+                    try:
+                        _owid = _auth_ctx.active_workspace_id()
+                        if _owid and _WEBSCRAPE.get("status") == "running":
+                            _WEBSCRAPE["workspace"] = _owid
+                    except Exception:
+                        pass
+                    # the deterministic path has no model text → emit the one-line confirmation ourselves
+                    # (the live view lives in the ScrapeDock panel, not an in-chat dashboard)
+                    yield sse({"type": "content", "delta":
+                               ("Starting the scrape on your links now" if _manual else
+                                "Starting web scraping now") + " — you can watch it live in the panel on the right."})
+                    _scrape_set_phase(req.thread_id, None)
                     _scrape_handled = True
 
             if _scrape_handled:
@@ -22547,6 +22697,14 @@ _SCRAPES_LOCK = threading.RLock()
 # Each concurrent job is a Chrome plus a Python interpreter. Bounded so a runaway UI cannot exhaust
 # the box; 0/absent = the default.
 SCRAPE_MAX_CONCURRENT = max(1, int(os.environ.get("SCRAPE_MAX_CONCURRENT", "3")))
+# PER-TENANT QUOTA (scraper_quota.py) — a rolling-window ceiling on runs/pages/estimated-$ per
+# workspace. Distinct from BOTH guards above it: `SCRAPE_MAX_CONCURRENT` bounds how many run AT ONCE
+# and says nothing about volume over a day, and `_ratelimit_heavy("scrape", …)` is an in-memory burst
+# limiter that resets on every deploy. It is also not billing — `billing.record_usage` meters a
+# scrape for invoicing, it does not refuse one. With P9 concurrency landing, the volume of
+# third-party personal data a single tenant can pull down per day is the thing that needs a ceiling.
+# The module's own limit knobs are read per call; this one gates the wiring itself.
+QUOTA_ENABLED = os.environ.get("SCRAPER_QUOTA_ENABLED", "1") not in ("0", "false", "")
 
 
 # PENDING SEARCH, PER THREAD. A search happens BEFORE a scrape id exists, so it cannot live in the
@@ -22638,30 +22796,159 @@ def _scrape_for_thread(tid):
     return mine[-1]
 
 
+# ─── Orphan-Chrome cleanup: the marker is OURS, not the driver's ─────────────
+#
+# THE ONE TOKEN that identifies a Chrome THIS PRODUCT launched for a scrape. The server puts it in
+# the run's `--user-data-dir` (exported as SCRAPER_CHROME_PROFILE_DIR at spawn, below), so it lands
+# in Chrome's argv and `pkill -f` can find it — under selenium_driverless, under Patchright /
+# Playwright, and under whatever replaces them.
+#
+# ⚠️ THE FRAGILITY THIS REPLACES, because it is the whole lesson of this change. The sweep used to
+# match the literal `selenium_driverless_`. That is NOT a marker we set: it is the prefix ONE library
+# happens to give its temp profile directory, observed leaking into argv via its own --user-data-dir.
+# Swapping the browser driver changes that string (Playwright's default profile dir is
+# `playwright_chromiumdev_profile-*`, driver/package/lib/server/browserType.js:164), and the match
+# then silently stops matching: `pkill` exits 0, reaps nothing, and every crashed run's Chrome
+# accumulates on the box with nothing logged anywhere and no test failing. A cleanup keyed to a third
+# party's implementation detail can only be kept correct by someone reading that third party's
+# source, which nobody does at migration time.
+#
+# RULE: key on what WE set, and set it in the same file that matches it. Both ends of this contract
+# are now this constant.
+SCRAPE_CHROME_PROFILE_TAG = "atmos-scrape-chrome-"
+
+# Profile prefixes belonging to a driver we USED to run — Chromes left behind by a build that
+# predates the marker above. Reaped best-effort so the migration does not leak browsers; drop this
+# (SCRAPE_SWEEP_LEGACY_CHROME=0) once no pre-Patchright build can still be running on the box.
+#
+# ⚠️ DELIBERATELY NOT LISTED HERE: Playwright's own default `playwright_chromiumdev_profile-`. It is
+# not ours, and on a dev box it is what an unrelated Playwright script or test suite uses — matching
+# it would make "start a scrape" kill someone else's browser, which is the exact class of bug the
+# guards below exist to prevent. A Patchright Chrome that WE launch carries SCRAPE_CHROME_PROFILE_TAG
+# and is reaped by the owned match; one we did not launch is none of our business.
+_LEGACY_CHROME_PROFILE_TAGS = ("selenium_driverless_",)
+SCRAPE_SWEEP_LEGACY_CHROME = os.environ.get("SCRAPE_SWEEP_LEGACY_CHROME", "1") not in ("0", "false", "")
+
+
+_STEALTH_PROBE_WARNED = [False]
+
+
+def _stealth_lane_lock():
+    """The web-search lane's browser lock, or None when the probe could not be taken.
+
+    `webtool/search.py::_stealth_html` (the §0br stealth rescue for bot-walled pages) drives
+    `ai_web_scraper._get_driver()` IN THIS PROCESS, on a worker thread, to read a page the plain
+    fetch could not. That browser is NOT a scrape, so `_scrape_live()` cannot see it — and it is
+    launched by the same module the scrape uses, so it can carry the same profile marker. Its
+    `_STEALTH_LOCK` is held for exactly the window in which its Chrome exists, which makes a
+    non-blocking acquire a precise liveness probe AND, while held, a mutex that stops a rescue
+    starting mid-pkill.
+
+    ⚠️ THIS REACHES FOR A PRIVATE NAME IN ANOTHER MODULE, so it can rot: rename `_STEALTH_LOCK` and
+    this returns None. The caller therefore treats None as BUSY, not as free — rule 3 of this design
+    is that the sweep must never kill a browser another lane is reading through, and a rot that
+    silently re-enabled that kill would reproduce the §0w incident. Refusing instead leaks orphans,
+    which is recoverable and visible in `ps`; to stop THAT from being silent too, the loss of the
+    probe is logged (once per process, since it would otherwise print on every scrape start).
+    """
+    try:
+        from webtool import search as _wsearch          # `webtool` is already imported at module scope
+        lk = getattr(_wsearch, "_STEALTH_LOCK", None)
+    except Exception:                                                     # noqa: BLE001
+        lk = None
+    if lk is None and not _STEALTH_PROBE_WARNED[0]:
+        _STEALTH_PROBE_WARNED[0] = True
+        print("[scrape] orphan sweep DISABLED: webtool.search._STEALTH_LOCK is unreachable, so the "
+              "sweep cannot tell whether the web-search stealth lane is holding a browser. Crashed-run "
+              "Chromes will accumulate until this probe is restored (see _stealth_lane_lock).",
+              flush=True)
+    return lk
+
+
 def _sweep_orphan_chromes():
-    """Kill Chrome left behind by a CRASHED scrape. Only safe when no run is live — the match is
-    unscoped (every selenium_driverless Chrome), so running it while a scrape is going would kill
-    that scrape's browser. The scraper subprocess is no longer allowed to do this itself."""
+    """Kill Chrome left behind by a CRASHED scrape. Driver-agnostic: it matches OUR profile marker
+    (SCRAPE_CHROME_PROFILE_TAG), so it keeps working across a browser-driver swap.
+
+    TWO GUARDS, and both are load-bearing — CLAUDE.md §0w records an unscoped kill taking out another
+    conversation's live browser:
+      1. no scrape may be running (`_scrape_live()`), because the match cannot tell a crashed run's
+         orphan from a healthy run's browser; and
+      2. the WEB-SEARCH lane's stealth rescue must not be holding a browser either. That lane is
+         invisible to `_scrape_live()` and shares `ai_web_scraper._get_driver()` with the scrape, so
+         it can end up behind the same marker. Fails CLOSED: if the probe cannot be taken, we skip
+         the sweep — leaking an orphan is recoverable, killing a browser another lane is reading
+         through is not.
+    The scraper subprocess is still never allowed to do this itself (SCRAPER_SKIP_CHROME_KILL=1).
+    """
     if _scrape_live():
         return False
     import sys as _sys                      # `sys` is not a top-level import in this module
+    import shlex as _shlex
     if _sys.platform not in ("darwin", "linux"):
         return False
+
+    _lock = _stealth_lane_lock()
+    if _lock is None:
+        return False                        # probe lost → assume busy (see _stealth_lane_lock)
     try:
-        subprocess.run("pkill -9 -f 'selenium_driverless_' 2>/dev/null || true",
-                       shell=True, timeout=10)
-        return True
+        _held = bool(_lock.acquire(blocking=False))
     except Exception:                                                     # noqa: BLE001
-        return False
+        _held = False
+    if not _held:
+        return False                        # a stealth rescue is reading a page right now — hands off
+    try:
+        _tags = [SCRAPE_CHROME_PROFILE_TAG]
+        if SCRAPE_SWEEP_LEGACY_CHROME:
+            _tags += list(_LEGACY_CHROME_PROFILE_TAGS)
+        _swept = False
+        for _tag in _tags:
+            try:
+                # ⚠️ THE `|| true` IS GONE ON PURPOSE. It discarded pkill's exit code, which is the
+                # ONLY signal distinguishing "reaped an orphan" (0) from "matched nothing" (1) — and
+                # "matched nothing, on every sweep, forever" is precisely how the driver-specific
+                # token failed silently for as long as it did. Nothing raises here either way
+                # (`check` is not set), so the code is captured rather than thrown away, and a real
+                # reap is logged. A matchless sweep stays quiet: with no crashed runs that IS the
+                # healthy case, and logging it every start would be noise that hides the real line.
+                _r = subprocess.run(f"pkill -9 -f {_shlex.quote(_tag)} 2>/dev/null",
+                                    shell=True, timeout=10)
+                _swept = True
+                if _r.returncode == 0:
+                    print(f"[scrape] orphan sweep: killed Chrome matching {_tag!r}"
+                          + ("  ⚠️ LEGACY driver profile — a pre-migration build left this behind"
+                             if _tag in _LEGACY_CHROME_PROFILE_TAGS else ""), flush=True)
+            except Exception:                                             # noqa: BLE001
+                pass                        # one tag failing must not skip the others
+        return _swept
+    finally:
+        if _held:
+            _lock.release()                 # try/finally: a leaked hold would block every rescue
 
 
 def _kill_chrome_group(chrome_pid_file):
     """SIGKILL the browser's OWN process group, read from the file the run publishes.
 
-    selenium_driverless launches Chrome with `preexec_fn=os.setsid` (webdriver.py:236), so Chrome
-    leads its OWN session — it is NOT in the scrape's process group, and no signal derived from
-    that group can ever reach it. This is the only handle the server has on the browser, and it is
-    what makes Stop actually close it when the run had to be killed outright."""
+    THE FILE CONTRACT IS UNCHANGED ACROSS THE DRIVER SWAP, and that was verified by reading both
+    launchers rather than assumed:
+      · selenium_driverless spawns Chrome with `preexec_fn=os.setsid` (webdriver.py:236);
+      · Patchright/Playwright spawns it from its Node driver with `detached: process.platform !==
+        "win32"` (driver/package/lib/server/utils/processLauncher.js:111), and node's `detached`
+        IS `setsid()` on POSIX — Playwright then reaps it with `process.kill(-spawnedProcess.pid)`
+        (same file, :201), i.e. exactly the group kill performed here.
+    Under BOTH, Chrome leads its own session and process group: it is NOT in the scrape's group, so
+    no signal derived from that group can reach it, and this file is the only handle the server has.
+
+    ⚠️ WHAT DID CHANGE, and why the leader check below exists. Playwright inserts a Node DRIVER
+    process between the scrape and the browser, and that node process is spawned by
+    `asyncio.create_subprocess_exec` with no `start_new_session` (patchright/_impl/_transport.py:93)
+    — so it sits in the SCRAPE's group, not its own. Playwright's Python API also exposes no browser
+    pid at all, so the adapter has to derive one. If it ever publishes the node driver's pid instead
+    of Chrome's, `killpg(getpgid(node))` targets the scrape's group: it kills the run, leaves the
+    browser alive, and returns True — a silent regression that looks exactly like success. Chrome is
+    a group LEADER under both drivers, so `pgid == pid` is a real invariant of a correct pid file,
+    and asserting it turns that silent miss into a visible refusal. It also shrinks the blast radius
+    of a recycled pid, since a recycled pid is rarely a group leader.
+    """
     if not chrome_pid_file:
         return False
     try:
@@ -22673,6 +22960,10 @@ def _kill_chrome_group(chrome_pid_file):
     except Exception:                                                     # noqa: BLE001
         return False                                   # already gone
     if pgid == os.getpgid(0):                          # would be us — refuse
+        return False
+    if pgid != pid:                                    # not a group leader → not the browser
+        print(f"[scrape] refusing to kill pgid {pgid} for chrome pid {pid}: the published pid does "
+              f"not lead its own group, so it is not the browser (see _kill_chrome_group)", flush=True)
         return False
     try:
         os.killpg(pgid, signal.SIGKILL)
@@ -22761,9 +23052,9 @@ def _scrape_owned_by_caller(request=None, job=None) -> bool:
 # bursts this server does (the kg_worker pre-warm alone spawns a ~1GB torch/KG load, plus the sync
 # ArcadeDB endpoints that hold the GIL through their JSON), and the scraper does not tolerate that:
 # `driver.get(..., timeout=20)` and the 6×1s page_source poll time out under starvation →
-# `_reset_driver()` → the next page re-enters `_get_driver()` → `_kill_orphan_driverless_chromes()`
-# runs `pkill -9 -f selenium_driverless_` and relaunches Chrome. Cascading page failures end the run
-# early, which is exactly what "it stopped" looks like. Nothing was ever calling stop.
+# `_reset_driver()` → the next page re-enters `_get_driver()` → the scraper's own orphan `pkill` ran
+# (it no longer does; SCRAPER_SKIP_CHROME_KILL=1) and Chrome was relaunched. Cascading page failures
+# end the run early, which is exactly what "it stopped" looks like. Nothing was ever calling stop.
 #
 # As its own session-detached process the scrape has its own interpreter, its own Chrome, and its own
 # CPU scheduling — a chat turn cannot starve it, a uvicorn dev reload cannot kill it, and a server
@@ -22778,13 +23069,28 @@ _SCRAPE_RUN_DIR = Path(os.path.expanduser("~/.cache/atmos_kg/scrapes/_runs"))
 _WEBSCRAPE_STATE_FILE = Path(os.path.expanduser("~/.cache/atmos_kg")) / "webscrape_state.json"
 
 
+def _scrape_chrome_profile_dir(base, sid):
+    """This run's Chrome `--user-data-dir`, named so it carries SCRAPE_CHROME_PROFILE_TAG.
+
+    Passed to the child as SCRAPER_CHROME_PROFILE_DIR. Two jobs, both of them the point of this
+    design: it is the POSITIVE, owned marker `_sweep_orphan_chromes` matches on (rather than a
+    string some library chose), and it carries the run's `sid`, so the argv of a stray Chrome names
+    the run that leaked it. Per-run rather than shared because two concurrent scrapes cannot share
+    one Chrome profile directory.
+    """
+    return str(Path(base) / f"{SCRAPE_CHROME_PROFILE_TAG}{sid}")
+
+
 def _webscrape_persist():
     """Persist the detached scrape's reconnect info so a server restart can re-attach to a live subprocess."""
     try:
         _WEBSCRAPE_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         keep = {k: _WEBSCRAPE.get(k) for k in
                 ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
-                 "workspace", "thread_id", "kg_sync")}  # SEC F029: keep the owner so a restored scrape stays scoped to its workspace
+                 "workspace", "thread_id", "kg_sync",
+                 # what the run is extracting — so a server restart that re-attaches to a live subprocess
+                 # can still report the run's schema instead of describing it as a default extraction.
+                 "extract_prompt", "extract_schema", "seed_source")}  # SEC F029: keep the owner so a restored scrape stays scoped to its workspace
         _WEBSCRAPE_STATE_FILE.write_text(json.dumps(keep), encoding="utf-8")
     except Exception as e:
         print(f"[scrape] state persist failed: {e}")
@@ -22816,6 +23122,139 @@ def _kg_db_for_workspace(wid):
     except Exception:
         pass
     return ARCADE_KG_DB
+
+
+_WS_DB_CACHE = {}
+
+
+def _db_for_workspace(wid):
+    """Resolve a workspace_id → its PRIMARY db name (`db_name`, the atmos-equivalent), for the scrape
+    quota bookkeeping that fires outside a request context.
+
+    The sibling `_kg_db_for_workspace` answers the KG half; this one exists because the quota rows
+    live beside the other per-workspace application state (`activity_events`, `bi_charts`), i.e. in
+    `active_db()`, not the graph.
+
+    ⚠️ THE CONTEXTVAR IS NOT AN OPTION HERE, and that is the whole point. `_webscrape_reconcile`
+    finalises a job from three places that are NOT its owner's request: the polled status route, the
+    pre-guard reconcile inside `webscrape_start` (which reconciles the process-global slot — very
+    possibly ANOTHER tenant's job), and `_webscrape_restore()` at startup with no context at all. So
+    the owning workspace is read off the JOB and resolved here, never inferred from whoever happened
+    to trigger the finalisation — otherwise one tenant's usage lands in another's ledger.
+
+    Cached because a finished scrape is reconciled repeatedly (every status poll) and this is an
+    extra round-trip to `atmos_auth` on a hot path. A workspace's db name never changes after
+    creation, so there is nothing to invalidate."""
+    if not wid:
+        return ARCADE_DB
+    hit = _WS_DB_CACHE.get(str(wid))
+    if hit:
+        return hit
+    try:
+        _adb = os.environ.get("ARCADEDB_AUTH_DATABASE", "atmos_auth")
+        r = _arcade_http("query", _adb, "SELECT db_name FROM workspaces WHERE id = :w LIMIT 1",
+                         {"w": wid}, timeout=10)
+        if r and r[0].get("db_name"):
+            if len(_WS_DB_CACHE) > 512:
+                _WS_DB_CACHE.clear()
+            _WS_DB_CACHE[str(wid)] = r[0]["db_name"]
+            return r[0]["db_name"]
+    except Exception:
+        pass
+    return ARCADE_DB
+
+
+def _scrape_quota_counts(job):
+    """(pages, items) actually produced by ONE finished run, read from its own output file.
+
+    ⚠️ INTENTIONALLY NOT `_webscrape_pages(job)`, which gates on `_auth_ctx.active_workspace_id()`.
+    That gate is right for its callers — they hand the data back to a requester — but this is
+    finalisation bookkeeping that runs from a poll in another tenant's context or from startup with
+    no context at all, so that gate would silently return [] and every scrape would be booked as
+    0 pages / 0 items. A zero that looks like a measurement is exactly the failure mode §0ca C10
+    exists to stop.
+
+    Reading ungated is safe HERE and nowhere else, on the same argument `_scrape_sidecar_read`
+    records for the cost ledger: the numbers are attributed to the job's OWN workspace and are never
+    returned to the caller — they go into that workspace's quota row and stop. A NEW CALLER MUST NOT
+    COPY THIS: `job["output"]` encodes the owning workspace, so reading it ungated on any path that
+    hands bytes back to a requester leaks another tenant's crawl."""
+    out = (job or {}).get("output")
+    if not out:
+        return 0, 0
+    try:
+        path = Path(__file__).parent / out
+        if not path.exists():
+            return 0, 0
+        pages = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                                 # noqa: BLE001
+        return 0, 0
+    pages = [p for p in (pages if isinstance(pages, list) else []) if isinstance(p, dict)]
+    items = sum(len([i for i in ((p.get("data") or {}).get("items") or []) if isinstance(i, dict)])
+                for p in pages)
+    return len(pages), items
+
+
+def _scrape_quota_record(job=None):
+    """Book a FINISHED scrape against its owning workspace's quota window. Best-effort, never raises.
+
+    Idempotent twice over: a flag on the in-memory job (so a re-poll does not even make the call) and
+    DELETE-by-run_id inside `scraper_quota.record` (so a server restart, which loses the flag, still
+    cannot double-count). Both are needed — `_webscrape_reconcile` is genuinely re-entrant and a
+    quota that double-counts locks a tenant out of work they never did.
+
+    `usd` is NOT recomputed: it is the run's own `_scrape_llm_ledger()` figure, so the number the
+    quota enforces is the same number `/api/webscrape/status` and the Storage receipt already show.
+    (It is an ESTIMATE from list prices, as that ledger's own docstring says — the same estimate
+    everywhere rather than a second, disagreeing one.)"""
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    try:
+        if not QUOTA_ENABLED:
+            return
+        sid = job.get("id") or ""
+        # Only a run that actually reached a terminal state, and only once. 'running' must never be
+        # booked — the reconciler calls this on every poll.
+        if not sid or job.get("status") == "running" or job.get("quota_recorded_id") == sid:
+            return
+        wid = job.get("workspace")
+        if not wid:
+            return                       # unattributable (dev/unscoped) — nothing to charge
+        pages, items = _scrape_quota_counts(job)
+        usd = 0.0
+        try:
+            usd = float((_scrape_llm_ledger(job) or {}).get("usd") or 0.0)
+        except (TypeError, ValueError):
+            usd = 0.0
+        import scraper_quota as _quota
+        ok = _quota.record(wid, pages=pages, items=items, usd=usd, run_id=sid,
+                           db=_db_for_workspace(wid))
+        if ok:
+            # Only latch on SUCCESS. Latching regardless would silently drop the usage of every run
+            # that finished during a database blip — the quota would under-count exactly when the
+            # system was already unhealthy.
+            job["quota_recorded_id"] = sid
+    except Exception as e:                                            # noqa: BLE001
+        print(f"[scrape-quota] finalise skipped for {(job or {}).get('id')}: {e}")
+
+
+def _scrape_quota_usage(request=None):
+    """The CALLER's workspace quota usage for display, or None when quotas are off/unattributable.
+
+    Resolved from the caller (`_scrape_owner_ws`), not from the job — the panel is showing "your
+    allowance". Every route that surfaces this already ran `_scrape_owned_by_caller`, so the two are
+    the same workspace there; resolving from the caller means a future ungated caller still cannot
+    read another tenant's numbers."""
+    try:
+        if not QUOTA_ENABLED:
+            return None
+        wid = _scrape_owner_ws(request)
+        if not wid:
+            return None
+        import scraper_quota as _quota
+        return _quota.usage(wid, db=_db_for_workspace(wid))
+    except Exception as e:                                            # noqa: BLE001
+        print(f"[scrape-quota] usage unavailable: {e}")
+        return None
 
 
 def _spawn_scrape_ingest(kg_db, scrape_file, scrape_id=None, query=None, status_file=None):
@@ -23200,6 +23639,27 @@ def _webscrape_register_storage(job=None):
                   "page_count": doc.get("page_count") or 0,
                   "sources": (doc.get("sources") or [])[:200],
                   "output": job.get("output") or "",
+                  # What the run COST in model calls/tokens/estimated $. Metadata only — the dataset
+                  # bytes above are untouched. This is the ledger's only DURABLE home: once the KG
+                  # ingest completes, `/api/webscrape/result` flips to `_persisted_workspace_scrapes`,
+                  # which reconstructs from signal_clean and has no concept of cost, and the run's
+                  # sidecar on disk is not swept but is not guaranteed either. Cheap: six scalars
+                  # plus a handful of flat per-job dicts. Reached only after `_webscrape_dataset`
+                  # above returned data, i.e. after `_webscrape_pages` passed its own owner check.
+                  "llm": _scrape_llm_ledger(job),
+                  # …and how it FETCHED. Same durability argument, same read: once KG ingest
+                  # completes `/api/webscrape/result` flips to `_persisted_workspace_scrapes`, which
+                  # reconstructs from signal_clean and has no concept of either receipt.
+                  "clearance": _scrape_clearance_receipt(job),
+                  # …and the two receipts that change what `item_count` above MEANS. `exhaust`
+                  # carries `capped` — at least one list stopped on a budget, so the count is a
+                  # FLOOR — and `dedup` carries what was removed before it was counted. The live
+                  # panel shows both while the run is watched, but the panel is transient and this
+                  # row is the durable artifact: without them a reader coming back to a stored
+                  # scrape sees a bare number with no way to know it was truncated. Same
+                  # durability argument as `llm` above, same single sidecar read, metadata only.
+                  "exhaust": _scrape_exhaust_receipt(job),
+                  "dedup": _scrape_dedup_receipt(job),
                   "truncated": doc.get("truncated") or None})
         job["storage_done_id"] = sid
         # The live coordinator may already have mapped early pages.  Its idempotent final tick
@@ -23236,6 +23696,11 @@ def _webscrape_reconcile(job=None):
             job["status"] = "done" if _webscrape_items(job) else "stopped"
         job["pid"] = None
         _webscrape_register_storage(job)
+        # Book the finished run against its OWNER's quota window. Deliberately NOT inside
+        # `_webscrape_register_storage`, which returns early when the run produced no dataset — a
+        # scrape that finished empty still burned a Chrome, a crawl and model spend, so it must
+        # still count. Idempotent per run id, so both terminal branches calling it is correct.
+        _scrape_quota_record(job)
         _webscrape_kg_tick(final=True, job=job)
         _webscrape_persist()
         return
@@ -23247,6 +23712,9 @@ def _webscrape_reconcile(job=None):
         job["status"] = "done" if _webscrape_items(job) else "stopped"
     job["pid"] = None
     _webscrape_register_storage(job)
+    # Crash / SIGKILL path (no done-file, dead pid). A run that died partway still fetched pages and
+    # still spent model budget, so it is booked exactly like a clean finish.
+    _scrape_quota_record(job)
     _webscrape_kg_tick(final=True, job=job)
     _webscrape_persist()
 
@@ -23266,7 +23734,9 @@ def _webscrape_restore():
     # re-enforces the scrape's ownership — the legitimate owner reconnects, and (paired with the
     # fail-CLOSED _scrape_owned_by_caller) no other workspace can read/control/ingest the restored scrape.
     for k in ("id", "status", "query", "output", "error", "pid", "log_file", "stop_file", "done_file",
-              "workspace", "thread_id", "kg_sync"):
+              "workspace", "thread_id", "kg_sync",
+              # mirrors the persist list — a restored run keeps knowing what it was asked to extract.
+              "extract_prompt", "extract_schema", "seed_source"):
         if k in d:
             _WEBSCRAPE[k] = d[k]
     if d.get("status") == "running":
@@ -23373,12 +23843,37 @@ _SCRAPE_PHASE_FILE = _ROUTE_CACHE_DIR / "scrape_phase.json"
 _SCRAPE_PHASE_TTL = 3600
 
 
+# EVERY phase the orchestrator can ACT on. A record whose phase is not in this set is dropped on load
+# (see `_scrape_phase_load`) and reset to None if it somehow reaches the orchestrator anyway.
+#
+# ⚠️ WHY THIS SET EXISTS — the STRANDING failure mode a new phase value introduces.
+# The phase file is shared by whatever build is running. Roll a new phase (`awaiting_urls`) out, then
+# roll BACK, and the old code matches none of its branches — so nothing handles the turn, the record is
+# never cleared, and `route_agent` is force-set for that thread on EVERY later turn until the 1h TTL.
+# The thread is stuck in a flow no running code can advance. Dropping unknown phases AT LOAD makes a
+# roll-forward immune, and the `_scrape_flow_step` unknown-phase branch resets rather than falls
+# through, so a value written by a NEWER build can never strand this one either.
+_SCRAPE_PHASES = {
+    "awaiting_mode",            # mode selector shown: search the web vs. paste URLs
+    "awaiting_config",          # SEARCH branch: pages + intensity wizard shown
+    "awaiting_urls",            # MANUAL branch: waiting for the user's pasted URL(s)
+    "awaiting_manual_pages",    # MANUAL branch: pages-per-site (intensity is meaningless without a search)
+    "awaiting_prompt",          # both branches: "what should I extract?" (skippable)
+    "awaiting_schema",          # both branches: derived field list shown for confirmation
+    "awaiting_manual_confirm",  # MANUAL branch: final params preview before spending
+    "awaiting_paid",            # SEARCH branch: paid Include/Skip shown
+}
+
+
 def _scrape_phase_load():
     try:
         d = json.loads(_SCRAPE_PHASE_FILE.read_text(encoding="utf-8")) or {}
         now = time.time()
         return {k: v for k, v in d.items()
-                if isinstance(v, dict) and now - (v.get("ts") or 0) <= _SCRAPE_PHASE_TTL}
+                if isinstance(v, dict) and now - (v.get("ts") or 0) <= _SCRAPE_PHASE_TTL
+                # a phase this build cannot advance would pin the thread to the agent lane until the
+                # TTL expires (see the note on `_SCRAPE_PHASES`) — drop it and let the user start over.
+                and v.get("phase") in _SCRAPE_PHASES}
     except Exception:
         return {}
 
@@ -23399,10 +23894,17 @@ _PAID_GO_RX      = re.compile(r"\b(start|begin|proceed|go\s*ahead|kick\s*off|run
 _PAID_CANCEL_RX  = re.compile(r"\b(cancel|never\s*mind|nevermind|stop|abort|don'?t)\b", re.I)
 
 
-def _scrape_set_phase(tid, phase, query=None):
+def _scrape_set_phase(tid, phase, query=None, **fields):
     """Set the phase and (optionally) REMEMBER the clean scrape topic. The query is captured at STEP-1 from
     the original request and REUSED at STEP-2 — never re-extracted from the config-wizard answer, whose text
-    echoes the question ('…should I scrape for "X"? → 5 pages') and otherwise garbles the search query."""
+    echoes the question ('…should I scrape for "X"? → 5 pages') and otherwise garbles the search query.
+
+    `**fields` carries the rest of the wizard's answers (mode, seed urls, pages, intensity, the extraction
+    prompt and its derived schema). They live HERE, on the persisted record, for the same reason the query
+    does: the dev reloader restarts the process mid-flow, and state held anywhere else is gone when the
+    user's next answer arrives — which is how a phase can survive while the data it needs does not, i.e. a
+    branch that cannot complete and cannot be re-entered. Everything a later phase reads is written here.
+    """
     if not tid:
         return
     with _SCRAPE_GATE_LOCK:
@@ -23414,7 +23916,20 @@ def _scrape_set_phase(tid, phase, query=None):
             d["ts"] = time.time()
             if query is not None:
                 d["query"] = query
+            for k, v in (fields or {}).items():
+                d[k] = v
     _scrape_phase_persist()   # survive a dev-mode reload mid-flow
+
+
+def _scrape_get_rec(tid):
+    """The whole persisted flow record (mode / urls / pages / prompt / schema), or {}. Everything a later
+    phase needs rides here, so a restart mid-flow loses nothing."""
+    with _SCRAPE_GATE_LOCK:
+        d = _SCRAPE_PHASE.get(tid)
+        if d and time.time() - (d.get("ts") or 0) > _SCRAPE_PHASE_TTL:
+            _SCRAPE_PHASE.pop(tid, None)
+            d = None
+        return dict(d) if d else {}
 
 
 def _scrape_get_phase(tid):
@@ -23486,6 +24001,359 @@ def _parse_scrape_config(msgs):
     # NO keyword/relevance matching — we scrape every page found for the query (the search already returns
     # quality, query-relevant URLs). match_keywords stays empty.
     return {"max_pages": mp, "intensity": intensity, "match_keywords": []}
+
+
+# ── WIZARD PHASE 4: mode selector · pasted URLs · plain-language extraction ───────────────────────
+# Two additions to the SAME server-owned phase machine (the LLM still never orchestrates it):
+#   (a) "I have URLs" — skip the search entirely and scrape exactly what the user pasted.
+#   (b) "What should I extract?" — a plain-language prompt becomes a pinned extraction schema, shown
+#       back as a field list for confirmation BEFORE anything is spent (Firecrawl's params preview).
+# With no prompt the scrape behaves exactly as it did: no schema is derived and none is sent.
+
+# The elicit stepper submits ONE combined message that ECHOES each question: 'How many pages? → 5 pages'.
+# §0w-j-2 lost a whole scrape to that echo (the topic was re-derived from it and came back garbled), so
+# EVERY answer here is read from the VALUE side of the arrow, never from the line as a whole. Without
+# this, the mode prompt's own words ("Search the web or …") would satisfy a search-mode test even when
+# the user tapped "I have URLs".
+_ELICIT_ARROW_RX = re.compile(r"\s*(?:→|->|:=)\s*")
+
+
+def _elicit_values(text):
+    """The ANSWER side of each line of an elicit reply. A line with no arrow is returned whole (the user
+    typed a free-form reply), so this is safe for both tapped and typed answers."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = _ELICIT_ARROW_RX.split(line)
+        out.append(parts[-1].strip() if len(parts) > 1 else line)
+    return out or [(text or "").strip()]
+
+
+# Option VALUES are deliberately token-disjoint from the prompts that carry them, so a prompt echo can
+# never be mistaken for the answer even if the arrow split is ever lost.
+_MODE_URLS_RX   = re.compile(r"\b(i\s*have\s*urls?|paste|my\s+own\s+urls?|provide\s+urls?|these\s+urls?)\b", re.I)
+_MODE_SEARCH_RX = re.compile(r"\b(find\s+sources?|search\s+the\s+web|web\s*search|discover)\b", re.I)
+
+
+def _scrape_mode_choice(text):
+    """The user's answer to the mode selector → 'urls' | 'search' | None (unclear → re-ask)."""
+    for v in _elicit_values(text):
+        if _MODE_URLS_RX.search(v):
+            return "urls"
+        if _MODE_SEARCH_RX.search(v):
+            return "search"
+    # a reply that is nothing but pasted links answers the question by itself
+    if _scrape_extract_urls(text):
+        return "urls"
+    return None
+
+
+# Anything scheme://rest, so a NON-http(s) scheme is CAPTURED and REPORTED rather than silently skipped by
+# the extractor and never mentioned again — "never silently drop one" starts here, not at validation.
+_URL_TOKEN_RX = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://\S+")
+# A bare host/path (people paste 'example.com/reviews'). Requires a real dotted TLD so ordinary prose
+# words can't become targets. Only consulted inside the paste step, where the whole message IS the list.
+_BARE_HOST_RX = re.compile(r"(?<![\w./@:-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(/\S*)?(?![\w.-])", re.I)
+_URL_TRIM = "\"'“”‘’<>()[]{},;:!?。、"
+# Same ceiling /start enforces on seed URLs, applied at PASTE time so the user is told rather than having
+# the tail of their list disappear silently between the confirmation and the run.
+_SCRAPE_SEED_CAP = max(1, int(os.environ.get("SCRAPE_MAX_URLS", "300")))
+_SCRAPE_PROMPT_MAX = max(40, int(os.environ.get("SCRAPE_PROMPT_MAX_CHARS", "600")))
+
+
+def _scrape_extract_urls(text, allow_bare=True):
+    """Every URL-ish token in the message, deduped, order preserved. Bad schemes are INCLUDED so the
+    validator can name them; bare hosts are normalised to https:// so a paste of 'example.com' works."""
+    t = text or ""
+    found, seen = [], set()
+
+    def _add(u):
+        u = (u or "").strip().strip(_URL_TRIM)
+        if u and u.lower() not in seen:
+            seen.add(u.lower())
+            found.append(u)
+
+    spans = []
+    for m in _URL_TOKEN_RX.finditer(t):
+        spans.append(m.span())
+        _add(m.group(0))
+    if allow_bare:
+        for m in _BARE_HOST_RX.finditer(t):
+            # don't re-capture the host of a URL already taken whole
+            if any(s <= m.start() < e for s, e in spans):
+                continue
+            _add("https://" + m.group(0))
+    return found[:_SCRAPE_SEED_CAP]
+
+
+def _scrape_validate_urls(cands):
+    """Validate pasted URLs → (ok, rejected[(url, reason)]).
+
+    A pasted URL is UNTRUSTED INPUT heading for a server-side fetch, so it goes through the SAME
+    `security.net_guard.assert_public_url` gate every other URL in the product does — no bypass, no
+    "it's from the wizard so it's fine". Every rejection is returned WITH its URL and reason: a silently
+    dropped seed is a scrape that quietly runs on a different set than the user confirmed.
+    """
+    from security.net_guard import assert_public_url, SsrfError
+    ok, bad = [], []
+    for u in cands:
+        scheme = (u.split("://", 1)[0] or "").lower() if "://" in u else ""
+        if scheme not in ("http", "https"):
+            bad.append((u, f"only http:// and https:// can be scraped (got {scheme or 'no'}://)"))
+            continue
+        try:
+            assert_public_url(u)
+            ok.append(u)
+        except SsrfError as e:
+            bad.append((u, f"not a public address — {e}"))
+        except Exception as e:                                     # noqa: BLE001 — fail CLOSED
+            bad.append((u, f"could not be verified as public ({type(e).__name__})"))
+    return ok, bad
+
+
+def _parse_manual_pages(text):
+    """Pages-per-site from the manual-branch elicit. Returns int | 'all' | None."""
+    for v in _elicit_values(text):
+        if re.search(r"\b(all|every|infinite|unlimited)\b", v, re.I):
+            return "all"
+        m = re.search(r"\b(\d{1,4})\b", v)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+# Only a WHOLE answer that is a skip token skips — a real extraction prompt often contains the word
+# "default" ("the default variant's price"), and matching it anywhere would silently discard the prompt.
+_PROMPT_SKIP_RX = re.compile(
+    r"^(skip|no|nope|none|nothing|n/?a|default|the\s+default|use\s+the\s+default(\s+extraction)?|"
+    r"standard|as\s+usual|just\s+scrape|leave\s+(it\s+)?blank)\.?$", re.I)
+
+
+def _scrape_prompt_answer(text):
+    """The extraction-prompt step → ('skip', '') or ('prompt', <what to extract>)."""
+    vals = [v for v in _elicit_values(text) if v.strip()]
+    joined = " ".join(vals).strip()
+    if not joined:
+        return "skip", ""
+    for v in vals:
+        if _PROMPT_SKIP_RX.match(v.strip()):
+            return "skip", ""
+    return "prompt", joined[:_SCRAPE_PROMPT_MAX]
+
+
+_SCHEMA_OK_RX      = re.compile(r"\b(looks?\s*good|use\s+(this|these)\s+fields?|schema\s*ok|start\s+(the\s+)?scrape|go\s*ahead|confirm)\b", re.I)
+_SCHEMA_CHANGE_RX  = re.compile(r"\b(change\s+it|edit|revise|redo|different\s+fields?|try\s+again|not\s+right|rewrite)\b", re.I)
+_SCHEMA_DEFAULT_RX = re.compile(r"\b(use\s+the\s+default(\s+extraction)?|forget\s+it|never\s*mind\s+the\s+fields?|normal\s+extraction)\b", re.I)
+
+
+def _scrape_schema_confirm(text):
+    """The schema preview answer → 'go' | 'change' | 'default' | 'revise' (new prompt typed) | None."""
+    vals = [v for v in _elicit_values(text) if v.strip()]
+    for v in vals:
+        if _SCHEMA_DEFAULT_RX.search(v):     # checked first: it also contains 'default', not 'good'
+            return "default"
+        if _SCHEMA_CHANGE_RX.search(v):
+            return "change"
+        if _SCHEMA_OK_RX.search(v):
+            return "go"
+    if _PAID_CANCEL_RX.search(text or ""):
+        return "cancel"
+    # typed a fresh description instead of tapping → treat it as a revised prompt, not an error
+    joined = " ".join(vals).strip()
+    if len(joined.split()) >= 3:
+        return "revise"
+    return None
+
+
+def _mode_wizard_elicit(q):
+    """STEP 0 — search the web, or scrape URLs the user already has."""
+    q = (q or "your topic").strip()
+    eid = "scrapemode_" + hashlib.sha1(q.encode("utf-8", "ignore")).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "mode", "prompt": f"For “{q}” — should I go and find the pages, or do you already have the links?",
+         "options": [{"label": "Find sources for me", "value": "find sources"},
+                     {"label": "I have URLs", "value": "I have URLs"}]}]}}
+
+
+def _manual_pages_elicit(n):
+    """MANUAL branch — pages per site only. Intensity governs how many SEARCH variations are issued, so
+    with no search it controls nothing; asking for it would be a question whose answer is discarded."""
+    eid = "scrapempages_" + hashlib.sha1(str(n).encode()).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "pages", "prompt": f"How many pages should I follow from each of those {n} link(s)?",
+         "options": [{"label": "Just that page", "value": "1 page"}, {"label": "2 pages", "value": "2 pages"},
+                     {"label": "5 pages", "value": "5 pages"}, {"label": "10 pages", "value": "10 pages"},
+                     {"label": "All pages", "value": "all pages"}]}]}}
+
+
+def _prompt_step_elicit(q):
+    """The extraction-prompt step. Skippable in one tap so the no-prompt path stays a single extra turn."""
+    eid = "scrapeextract_" + hashlib.sha1((q or "").encode("utf-8", "ignore")).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "extract", "prompt": "What should I pull off each page? Describe it in your own words "
+                                    "(e.g. “product name, price, rating and stock status”), or skip for the default.",
+         "options": [{"label": "Use the default", "value": "use the default extraction"}]}]}}
+
+
+def _schema_preview_elicit(schema):
+    """Show the DERIVED fields back before anything is spent — the user confirms the shape of the data,
+    not just the topic."""
+    eid = "scrapeschema_" + hashlib.sha1(json.dumps(schema, sort_keys=True).encode()).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "schema", "prompt": f"I'll pull one “{schema.get('item_name') or 'item'}” per row with "
+                                   f"{len(schema.get('fields') or [])} field(s). Use this?",
+         "options": [{"label": "Looks good", "value": "looks good"},
+                     {"label": "Change it", "value": "change it"},
+                     {"label": "Use the default", "value": "use the default extraction"}]}]}}
+
+
+def _manual_confirm_elicit(rec):
+    """MANUAL branch final gate. The SEARCH branch's last gate is the paid Include/Skip wizard; with no
+    search there are no paid sources, so this is its counterpart — nothing starts without a deliberate tap."""
+    urls = rec.get("urls") or []
+    eid = "scrapemanual_" + hashlib.sha1(("|".join(urls)).encode("utf-8", "ignore")).hexdigest()[:10]
+    return {"type": "elicit", "elicit": {"id": eid, "questions": [
+        {"id": "go", "prompt": f"Ready — {len(urls)} link(s), {rec.get('pages') or 5} page(s) each. Start scraping?",
+         "options": [{"label": "Start scraping", "value": "go ahead"},
+                     {"label": "Cancel", "value": "cancel"}]}]}}
+
+
+_SCRAPE_SCHEMA_OK = None       # tri-state probe cache: None = not probed yet
+
+
+def _scrape_schema_supported():
+    """Can THIS build's scraper actually apply a derived schema to every page?
+
+    `derive_extraction_schema`, `process_html(extract_schema=…)` and `envelope_item` all exist, but the
+    run entry point does not yet carry the schema from the args file down to `process_html`, so a schema
+    we send is accepted and ignored. That is precisely the silent-success shape this codebase keeps
+    getting burned by, so it is DETECTED (not assumed) and the answer is told to the user before they
+    confirm. The probe is the run entry point's own signature — it becomes true the moment the hop lands,
+    with no change here.
+    """
+    global _SCRAPE_SCHEMA_OK                                       # noqa: PLW0603 — one-shot probe cache
+    if _SCRAPE_SCHEMA_OK is None:
+        try:
+            import inspect
+            import ai_web_scraper as _aws
+            _SCRAPE_SCHEMA_OK = "extract_schema" in inspect.signature(_aws.ai_web_scraper).parameters
+        except Exception:
+            _SCRAPE_SCHEMA_OK = False
+    return _SCRAPE_SCHEMA_OK
+
+
+def _scrape_derive_schema(prompt):
+    """ONE model call, pinned for the whole run. {} (extract normally) on empty prompt or any failure —
+    never an abort, and never an empty field list presented as a working schema."""
+    try:
+        import ai_web_scraper as _aws
+        s = _aws.derive_extraction_schema(prompt or "")
+        if isinstance(s, dict) and (s.get("fields") or []):
+            return s
+    except Exception as e:                                         # noqa: BLE001
+        print(f"[scrape] schema derive failed ({type(e).__name__}) — extracting normally", flush=True)
+    return {}
+
+
+def _scrape_flow_step(phase, rec, text, *, is_fresh=False, inline_cfg=None,
+                      paid_decision=None, validate_urls=None, msgs=None):
+    """PURE transition for ONE user turn → (action, next_phase, patch).
+
+    Pure by design: no I/O, no model call, no DNS. The orchestrator performs the action; this decides it.
+    That is what makes the whole machine driveable turn-by-turn in a test with no server, no browser and
+    no network — which is the only practical way to prove the two invariants that matter: ONE phase
+    advance per user answer, and no scrape started before the user has confirmed.
+
+    `validate_urls` is injected (defaults to the real SSRF gate) so a test can drive the reject path
+    without network, while production always gets the real check.
+    """
+    rec = rec or {}
+    mode = rec.get("mode") or "search"          # a record from before this step existed is a search flow
+    validate_urls = validate_urls or _scrape_validate_urls
+
+    def _after_prompt(patch):
+        """Where both branches go once extraction is settled."""
+        if mode == "urls":
+            return "manual_confirm", "awaiting_manual_confirm", patch
+        return "search", "awaiting_paid", patch
+
+    if phase is None:
+        if is_fresh and inline_cfg:
+            return "search_oneshot", "awaiting_paid", {}          # unchanged one-shot path
+        if is_fresh:
+            return "mode_elicit", "awaiting_mode", {"mode": None, "urls": [], "pages": None,
+                                                    "intensity": None, "prompt": "", "schema": None}
+        return "none", None, {}
+
+    if phase == "awaiting_mode":
+        choice = _scrape_mode_choice(text)
+        if choice == "urls":
+            return "urls_ask", "awaiting_urls", {"mode": "urls"}
+        if choice == "search":
+            return "config_elicit", "awaiting_config", {"mode": "search"}
+        return "mode_reask", "awaiting_mode", {}
+
+    if phase == "awaiting_config":
+        cfg = _parse_scrape_config(msgs or [{"role": "user", "content": text}]) or {"max_pages": 5, "intensity": "med"}
+        return "prompt_ask", "awaiting_prompt", {"pages": cfg["max_pages"], "intensity": cfg["intensity"]}
+
+    if phase == "awaiting_urls":
+        cands = _scrape_extract_urls(text)
+        if not cands:
+            return "urls_reask", "awaiting_urls", {}
+        ok, bad = validate_urls(cands)
+        if bad:
+            # NOT an advance. A rejected list is re-asked with the offending URL named — accepting the
+            # survivors would scrape a set the user never agreed to.
+            return "urls_rejected", "awaiting_urls", {"_rejected": bad, "_accepted": ok}
+        return "pages_elicit", "awaiting_manual_pages", {"urls": ok}
+
+    if phase == "awaiting_manual_pages":
+        pages = _parse_manual_pages(text)
+        if pages is None:
+            return "pages_reask", "awaiting_manual_pages", {}
+        return "prompt_ask", "awaiting_prompt", {"pages": pages}
+
+    if phase == "awaiting_prompt":
+        kind, p = _scrape_prompt_answer(text)
+        if kind == "skip":
+            return _after_prompt({"prompt": "", "schema": None})
+        return "derive", "awaiting_schema", {"prompt": p}
+
+    if phase == "awaiting_schema":
+        d = _scrape_schema_confirm(text)
+        if d == "go":
+            return _after_prompt({})
+        if d == "default":
+            return _after_prompt({"prompt": "", "schema": None})
+        if d == "change":
+            return "prompt_ask", "awaiting_prompt", {"schema": None}
+        if d == "revise":
+            return "derive", "awaiting_schema", {"prompt": _scrape_prompt_answer(text)[1]}
+        if d == "cancel":
+            return "cancel", None, {}
+        return "schema_reask", "awaiting_schema", {}
+
+    if phase == "awaiting_manual_confirm":
+        if _PAID_CANCEL_RX.search(text or ""):
+            return "cancel", None, {}
+        if _PAID_GO_RX.search(text or "") or _PAID_INCLUDE_RX.search(text or ""):
+            return "start_manual", None, {}
+        return "manual_reask", "awaiting_manual_confirm", {}
+
+    if phase == "awaiting_paid":
+        if paid_decision == "cancel":
+            return "cancel", None, {}
+        if paid_decision:
+            return "start_search", None, {}
+        return "none", phase, {}                                   # unchanged: wait for a clear decision
+
+    # UNKNOWN PHASE (a record written by a different build). Reset instead of falling through: a phase no
+    # branch handles keeps `_scrape_get_phase` truthy, which pins this thread to the agent lane on every
+    # later turn until the TTL — a flow no running code can advance. See `_SCRAPE_PHASES`.
+    return "reset", None, {}
 
 
 class WebSearchToolReq(BaseModel):
@@ -23711,6 +24579,13 @@ class WebScrapeReq(BaseModel):
     # WHICH CONVERSATION owns this run. Sent by the client; NOT sniffed from _AGENT_TURN, whose
     # process-global fallback would stamp a browser-started scrape with the last agent turn's thread.
     thread_id: str | None = None
+    # PROMPT-DRIVEN EXTRACTION (wizard phase 4). `extract_prompt` is what the user typed; `extract_schema`
+    # is the schema derived from it ONCE and pinned for the whole run, so every page extracts the same
+    # fields. Both optional — absent means the default reviews/sentiment extractor, i.e. today's behaviour.
+    # The chat wizard passes these on the thread's pending record (the agent tool's body has a fixed key
+    # list); a direct caller such as the Sources page may pass them here instead.
+    extract_prompt: str | None = None
+    extract_schema: dict | None = None
 
 
 def _webscrape_headless() -> bool:
@@ -23772,6 +24647,53 @@ def _scrape_same_topic(a: str, b: str) -> bool:
     # 'software' alone and are not the same subject. Deliberately biased STRICT — a false positive serves
     # the wrong topic's URLs silently, a false negative just costs one re-search.
     return shared / smaller >= 0.5 and (shared >= 2 or smaller == 1)
+
+
+class WebScrapeSchemaReq(BaseModel):
+    prompt: str = ""            # the user's plain-language "what to extract"
+    query: str = ""             # the topic, for context only — never used to derive fields
+
+
+@app.post("/api/webscrape/schema")
+async def webscrape_schema(req: WebScrapeSchemaReq, request: Request):
+    """PREVIEW the extraction field list a prompt-driven run would be pinned to. Derives nothing else
+    and scrapes nothing.
+
+    ── WHY THIS ROUTE EXISTS ─────────────────────────────────────────────────────────────────────
+    The whole point of prompt-driven extraction is that the user sees the exact fields BEFORE any
+    money is spent — a schema is pinned once for a whole run, so getting it wrong costs every page.
+    The wizard card was built around that step and calls this path; the derivation
+    (`_scrape_derive_schema`) already existed and was reachable only from the AGENT-driven chat flow,
+    so the card's fetch 404'd and it fell through to its own degrade note ("this server can't preview
+    the fields yet") on EVERY run. The capability was complete on both sides with no road between
+    them: the model call, `process_html(extract_schema=…)`, `envelope_item`, and `/start` accepting
+    `extract_schema` are all in place and verified.
+
+    ── `supported` IS PART OF THE ANSWER, NOT A DETAIL ───────────────────────────────────────────
+    `_scrape_schema_supported()` probes the run entry point's OWN signature for whether this build
+    can actually carry a schema down to every page. A build that cannot would accept the schema and
+    silently extract normally — the exact silent-success shape this rebuild keeps closing — so the
+    answer is reported rather than assumed, and a caller can say so before the user confirms.
+
+    Costs ONE model call, so it is rate-limited on its own budget: it is the cheapest thing on this
+    surface to hold open in a loop, and unlike /search it produces no cacheable state to reuse."""
+    prompt = (req.prompt or "").strip()
+    # No ask ⇒ nothing to preview. Answered BEFORE the rate limiter so an empty box can never spend a
+    # caller's budget, and BEFORE the model so it costs nothing at all.
+    if not prompt:
+        return {"ok": False, "error": "Say what to extract and I'll show you the fields first.",
+                "schema": None, "supported": _scrape_schema_supported()}
+    _ratelimit_heavy("scrape_schema", limit=int(os.environ.get("RL_SCRAPE_SCHEMA_LIMIT", "30")),
+                     window=300)
+    schema = await run_in_threadpool(_scrape_derive_schema, prompt)
+    if not schema:
+        # `_scrape_derive_schema` already swallows and logs the failure and returns {} — which means
+        # "extract normally", a perfectly good outcome. It is NOT an error the user caused, and the
+        # run is still startable, so it is reported as "couldn't preview" rather than as a failure.
+        return {"ok": False, "schema": None, "supported": _scrape_schema_supported(),
+                "error": "Couldn’t turn that into a field list. Reword it, or start anyway and the "
+                         "page will be read normally."}
+    return {"ok": True, "schema": schema, "supported": _scrape_schema_supported()}
 
 
 @app.post("/api/webscrape/search")
@@ -23867,6 +24789,34 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     q = (req.query or "").strip()
     if not q:
         return {"ok": False, "error": "Enter a search query."}
+    # ── PER-TENANT QUOTA ─────────────────────────────────────────────────────────────────────────
+    # Placed HERE deliberately: after the cheap/immediate refusals (already-running, at-capacity,
+    # empty query — each of which is more actionable to a person than "you're out of allowance") and
+    # BEFORE the confirm gate, so a workspace with nothing left is told so plainly instead of being
+    # walked through a paid-sources confirmation it cannot act on. Nothing has been committed at this
+    # point — `_scrape_pending_set(..., started=True)` is further down — so the thread's wizard state
+    # survives and the user can simply retry once the window rolls.
+    #
+    # `reason` is a complete sentence naming the limit and when it resets, because this string is
+    # rendered VERBATIM into a chat reply by the agent's scrape flow; it must never read as a code.
+    # Fails OPEN (allows) on any database error or slowness — see scraper_quota's module header.
+    if QUOTA_ENABLED:
+        _q_ws = _scrape_owner_ws(request)
+        if _q_ws:
+            try:
+                import scraper_quota as _quota
+                _q_ok, _q_reason, _q_state = _quota.check(_q_ws, db=_db_for_workspace(_q_ws))
+            except Exception as _qe:                                  # noqa: BLE001
+                print(f"[scrape-quota] gate skipped (allowing) for {_q_ws}: {_qe}")
+                _q_ok, _q_reason, _q_state = True, "", None
+            if not _q_ok:
+                activity.record("scrape.quota_blocked", title="Web scrape blocked by quota",
+                                category="scrape", detail=_q_reason, target_type="scrape",
+                                target_label=q,
+                                meta={"blocked_by": (_q_state or {}).get("blocked_by"),
+                                      "used": (_q_state or {}).get("used"),
+                                      "limits": (_q_state or {}).get("limits")})
+                return {"ok": False, "error": _q_reason, "quota": _q_state, "quota_blocked": True}
     # CONFIRM-FIRST gate (agent lane only): block a /start that fires in the SAME turn as the /search — the
     # agent must first show the user the paid sources and let them decide. The per-thread turn flag is reset
     # at the next agent turn (route_agent), so a start on a LATER turn goes through. The SourcesPage UI never
@@ -23910,9 +24860,24 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     # THE SEEDS COME FROM THIS THREAD'S OWN WIZARD. Reading them from the process-global slot is
     # what let one conversation start a scrape on another conversation's candidate URLs.
     _pending = _scrape_pending_get(request, _tid)
+    # OWNERSHIP OF THE PENDING RECORD ITSELF, not of the newest job. `_scrape_owned_by_caller` compares
+    # against the process-global `_WEBSCRAPE`, which for a manual-URL run (no search ever ran) points at
+    # some OTHER conversation's job — so it is the wrong question to ask about this thread's wizard state.
+    # Fail CLOSED exactly like `_scrape_owned_by_caller`: only genuinely-unscoped (both None) stays open.
+    _pend_ws, _caller_ws = _pending.get("workspace"), _scrape_owner_ws(request)
+    _pend_mine = (_caller_ws is None) if not _pend_ws else (
+        _caller_ws is not None and str(_caller_ws) == str(_pend_ws))
     preset = list(req.public_urls or [])
     if not preset and _own and (_pending.get("search_query") or "").strip().lower() == q.lower():
         preset = list(_pending.get("public_urls") or [])
+    if not preset and _pend_mine and _pending.get("manual_urls"):
+        # WIZARD "I have URLs": every one passed `assert_public_url` at paste time, which is what lets the
+        # wizard REJECT a bad link to the user's face and name it. That check is not the security boundary
+        # and is not re-run here: a validation done at start time is stale by the time the fetch happens
+        # (net_guard's own DNS-rebinding note), so enforcement stays where it belongs — in the scraper,
+        # which validates and IP-PINS each URL immediately before fetching it and re-checks every redirect
+        # hop. Seeds from the Sources page (`req.public_urls`) go through that same gate.
+        preset = [u for u in (_pending.get("manual_urls") or []) if u]
     if req.include_paid and _own:
         preset += [p["url"] for p in (_pending.get("paid") or []) if p.get("url")]
     preset = list(dict.fromkeys([u for u in preset if u]))
@@ -23920,6 +24885,16 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
     _MAX_URLS = int(os.environ.get("SCRAPE_MAX_URLS", "300"))
     if len(preset) > _MAX_URLS:
         preset = preset[:_MAX_URLS]
+    # PROMPT-DRIVEN EXTRACTION. Body first (a direct caller such as the Sources page), else this thread's
+    # wizard record. Absent → None, which is exactly today's behaviour: no schema is derived and none is
+    # sent, so the default reviews/sentiment extractor runs unchanged.
+    _ex_prompt = ((req.extract_prompt or "").strip()
+                  or ((_pending.get("extract_prompt") or "") if _pend_mine else ""))[:_SCRAPE_PROMPT_MAX]
+    _ex_schema = req.extract_schema if isinstance(req.extract_schema, dict) else None
+    if not _ex_schema and _pend_mine and isinstance(_pending.get("extract_schema"), dict):
+        _ex_schema = _pending["extract_schema"]
+    if not (isinstance(_ex_schema, dict) and (_ex_schema.get("fields") or [])):
+        _ex_schema = None            # {} / fieldless means "extract normally", never "extract nothing"
     # start committed → CONSUME THIS THREAD'S pending search state (so no later turn can re-search or
     # re-show the paid question from these now-used results). Marked rather than deleted so the
     # /search idempotency check can tell "already started" from "never searched".
@@ -23944,6 +24919,11 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
         done_file = str(_base / f"scrape_{sid}.done")
         chrome_pid_file = str(_base / f"scrape_{sid}.chromepid")
         args_file = str(_base / f"scrape_{sid}_args.json")
+        # The run's Chrome profile dir — the OWNED marker `_sweep_orphan_chromes` matches on. It is
+        # deliberately created by the CHILD (Chrome/the driver makes it), not here: an empty dir left
+        # by a start that then failed would look like a live profile to nothing at all, and the
+        # stale-profile sweep below is what reclaims it either way.
+        chrome_profile_dir = _scrape_chrome_profile_dir(_base, sid)
         try:
             # sweep stale scrape_* temp files from prior runs (logs/sentinels/args/output) so the dir
             # doesn't accumulate them; keep anything from the run we're about to start.
@@ -23964,46 +24944,104 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                             _old.unlink()
                     except Exception:
                         pass
+            # STALE CHROME PROFILE DIRS. These need their own pass, and the reason is worth stating:
+            # they are DIRECTORIES (`unlink()` raises on one, and the loop above swallows it, so they
+            # would pile up silently) and they are named for the marker, not `scrape_*`, so the globs
+            # above cannot see them. A Chrome profile is not small — leaving them is a real disk leak.
+            # Same retention rule: never a live run's, never the one we are about to start.
+            try:
+                import shutil as _shutil
+                _keep_sids = {str(sid)} | {str(j.get("id")) for j in _scrape_live() if j.get("id")}
+                for _prof in _base.glob(f"{SCRAPE_CHROME_PROFILE_TAG}*"):
+                    try:
+                        if (_prof.name[len(SCRAPE_CHROME_PROFILE_TAG):] not in _keep_sids
+                                and _prof.stat().st_mtime < _cut):
+                            _shutil.rmtree(_prof, ignore_errors=True)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             for _p in (stop_file, done_file):
                 if os.path.exists(_p):
                     os.remove(_p)
-            Path(args_file).write_text(json.dumps({
+            _args_payload = {
                 "query": q, "output": out, "max_pages": _mp, "intensity": (req.intensity or "low"),
                 "match_keywords": list(req.match_keywords or []), "preflight_urls": preset or None,
                 "headless": _webscrape_headless(), "done_file": done_file,
-            }), encoding="utf-8")
+            }
+            if _ex_schema:
+                # Written ONLY when a schema exists, so a run with no prompt produces a byte-identical
+                # args file to before. ⚠️ `ai_web_scraper.main()` reads a FIXED key list and does not
+                # yet read this one — see `_scrape_schema_supported`, which is what stops the wizard
+                # promising an extraction this build cannot perform. The key is written now so the hop
+                # lands with no change here.
+                _args_payload["extract_schema"] = _ex_schema
+                _args_payload["extract_prompt"] = _ex_prompt
+            Path(args_file).write_text(json.dumps(_args_payload), encoding="utf-8")
             Path(log_file).write_text("", encoding="utf-8")
+            # ⚠️ THIS IS AN ALLOWLIST, AND IT IS THE ONLY THING THE SCRAPE SUBPROCESS INHERITS.
+            # `untrusted_env` (security/subproc_env.py) starts from a safe SYSTEM baseline and adds
+            # ONLY what matches below — everything else (ArcadeDB creds, ATMOS_SECRET_KEY,
+            # LIVECHAT_ENC_KEY, ATMOS_INTERNAL_TOKEN, OAuth/SMTP, every unrelated API key) is
+            # WITHHELD, because this child parses attacker-controlled input (remote pages, in
+            # Chromium). So the failure mode of a MISSING entry is silent: an env var the scraper
+            # reads but that matches no prefix here is simply absent in the child and its knob is
+            # inert in production, with nothing logged anywhere.
+            #
+            # `SCRAPER_` is the deliberate catch-all for the scraper's own knobs — every fingerprint
+            # / budget / limit var it reads is named `SCRAPER_*` precisely so it travels without
+            # hand-listing (SCRAPER_WINDOW_SIZE, _DISABLE_GPU, _UA_CLEAN, _TIMEZONE, _LOCALE,
+            # _ACCEPT_LANGUAGE, _CHROME_BIN, _EGRESS_PROXY, _CHROME_PIN_DNS, _MAX_RUN_USD, …).
+            # `SCRAPE_` covers the run-lifecycle vars the server itself injects below.
+            #
+            # THE RULE FOR ANYONE ADDING TO THIS LIST: a new scraper knob must be named `SCRAPER_*`
+            # (then it needs no change here). Do NOT widen the prefixes to reach a var with another
+            # name — a prefix is a standing grant to every current and future var that starts with
+            # it, and the security property of this list is exactly that secrets are never given a
+            # prefix that appears in it. If a one-off non-`SCRAPER_` var is genuinely needed, add
+            # its EXACT name to `allow_names`, which grants nothing else.
             _env = untrusted_env(
                 allow_prefixes=("MISTRAL_API_KEY", "READ_WEB_SEARXNG", "SCRAPER_", "SCRAPE_", "PLAYWRIGHT_"),
                 allow_names=("NET_GUARD_ALLOW_PRIVATE", "ATMOS_ENV", "ENV", "ENVIRONMENT"),
                 extra={"SCRAPE_LOG_FILE": log_file, "SCRAPE_STOP_FILE": stop_file,
                        "SCRAPE_HEADLESS": "1" if _webscrape_headless() else "0",
-                       # ⚠️ THE HAZARD THAT MAKES CONCURRENCY UNSAFE WITHOUT THIS LINE.
-                       # ai_web_scraper._kill_orphan_driverless_chromes() runs an UNSCOPED
-                       # `pkill -9 -f 'selenium_driverless_'` at the start of every run AND on every
-                       # driver launch/relaunch inside _get_driver(). With one run at a time that is
-                       # harmless orphan cleanup. With several it is mutual destruction: a second run
-                       # kills the first's browser on startup, and thereafter either run merely
-                       # hitting a page timeout (_reset_driver → _get_driver) kills the other's
-                       # Chrome mid-page. Dropping the single slot WITHOUT this would have turned
-                       # "B stops A" into "A and B kill each other repeatedly" — the same reported
-                       # symptom with a harder-to-find cause. So the sweep is skipped when another
-                       # run is already live; the first/only run still reaps crashed-run orphans,
-                       # which is what it exists for.
-                       # ALWAYS skip. The scraper's orphan cleanup is an UNSCOPED
-                       # `pkill -9 -f selenium_driverless_`, and it re-runs on every driver
-                       # relaunch (a page timeout is enough) — so any run allowed to do it kills
-                       # every OTHER conversation's Chrome. This used to be
-                       # `"1" if _scrape_live() else "0"`, evaluated ONCE at spawn: the first run
-                       # started got "0" and stayed a landmine for every run after it.
-                       # Orphan cleanup now happens server-side, below, and only when nothing is
-                       # live — the one moment an unscoped kill is safe.
+                       # ⚠️ THE HAZARD THAT MAKES CONCURRENCY UNSAFE WITHOUT THIS LINE. ALWAYS skip.
+                       # The scraper's own orphan cleanup is a PROCESS-WIDE `pkill` that re-runs on
+                       # every driver launch/relaunch inside _get_driver() — and a page timeout is
+                       # enough to trigger a relaunch. With one run at a time that is harmless orphan
+                       # cleanup. With several it is mutual destruction: a second run kills the
+                       # first's browser on startup, and thereafter either run merely hitting a page
+                       # timeout (_reset_driver → _get_driver) kills the other's Chrome mid-page.
+                       # Dropping the single slot WITHOUT this would have turned "B stops A" into "A
+                       # and B kill each other repeatedly" — the same reported symptom with a
+                       # harder-to-find cause. This used to be `"1" if _scrape_live() else "0"`,
+                       # evaluated ONCE at spawn: the first run started got "0" and stayed a landmine
+                       # for every run after it.
+                       # ⚠️ AND IT STAYS "1" AFTER THE DRIVER SWAP. A per-run profile marker
+                       # (SCRAPER_CHROME_PROFILE_DIR, below) makes the SERVER's sweep precise, but a
+                       # child cannot safely sweep even a precise marker: every concurrent run wears
+                       # the same tag, so a child-side kill is still mutual destruction. Orphan
+                       # cleanup happens server-side in _sweep_orphan_chromes, and only when nothing
+                       # is live — the one moment a process-wide kill is safe.
                        "SCRAPER_SKIP_CHROME_KILL": "1",
-                       # Where the run publishes its Chrome pid. selenium_driverless setsids Chrome
-                       # into its OWN session, so it is NOT in the run's process group — this file
+                       # Where the run publishes its Chrome pid. BOTH drivers put Chrome in its own
+                       # session (selenium_driverless `preexec_fn=os.setsid`; Playwright/Patchright
+                       # node `detached: true`), so it is NOT in the run's process group — this file
                        # is the only way the server can reach the browser if the run has to be
-                       # SIGKILLed before it can clean up after itself.
-                       "SCRAPE_CHROME_PID_FILE": chrome_pid_file})
+                       # SIGKILLed before it can clean up after itself. ⚠️ It must hold CHROME's pid,
+                       # not the Playwright node driver's; `_kill_chrome_group` refuses a pid that
+                       # does not lead its own group precisely because that mistake is otherwise
+                       # silent (it would kill the run and leave the browser).
+                       "SCRAPE_CHROME_PID_FILE": chrome_pid_file,
+                       # ⚠️ THE MARKER THAT MAKES ORPHAN CLEANUP DRIVER-AGNOSTIC. The child must pass
+                       # this as Chrome's `--user-data-dir`, which puts it in the browser's argv,
+                       # which is what `_sweep_orphan_chromes` matches. Do NOT let the driver pick
+                       # its own temp profile: that is how the old sweep ended up keyed to
+                       # `selenium_driverless_` and silently reaped nothing once the driver changed.
+                       # `SCRAPER_`-prefixed, so it travels through the allowlist above by the rule
+                       # documented there and needs no change to it.
+                       "SCRAPER_CHROME_PROFILE_DIR": chrome_profile_dir,
+                       "SCRAPER_CHROME_PROFILE_TAG": SCRAPE_CHROME_PROFILE_TAG})
             _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
             # The SCRIPT and the cwd stay in the REPO (that is where ai_web_scraper.py and its
             # sibling imports live) — only the run's log/stop/done/args files moved to `_base`.
@@ -24024,6 +25062,11 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                            # the conversation that OWNS this job — only it is offered web_scrape_stop
                            "thread_id": _tid,
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
+                           # what this run was asked to extract, and the schema pinned for it (None = the
+                           # default extractor). Carried on the job so status/result readers can say what
+                           # the run is pulling, and persisted so a restart re-attaches to the same answer.
+                           "extract_prompt": _ex_prompt, "extract_schema": _ex_schema,
+                           "seed_source": "manual" if (preset and not _pending.get("search_query")) else "search",
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
         _webscrape_persist()
     else:
@@ -24048,10 +25091,22 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                            # the conversation that OWNS this job — only it is offered web_scrape_stop
                            "thread_id": _tid,
                            "search_query": "", "public_urls": [], "paid": [], "paid_sources": [], "pending": {},
+                           # what this run was asked to extract, and the schema pinned for it (None = the
+                           # default extractor). Carried on the job so status/result readers can say what
+                           # the run is pulling, and persisted so a restart re-attaches to the same answer.
+                           "extract_prompt": _ex_prompt, "extract_schema": _ex_schema,
+                           "seed_source": "manual" if (preset and not _pending.get("search_query")) else "search",
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
 
         async def _run():
             try:
+                # Prompt-driven extraction is passed ONLY when the installed scraper actually accepts it
+                # (`_scrape_schema_supported`). Passing an unsupported kwarg here is a TypeError that
+                # kills the run, and silently dropping it is the failure this whole probe exists to
+                # prevent — the wizard has already told the user which of the two they are getting.
+                _kw = {}
+                if _ex_schema and _scrape_schema_supported():
+                    _kw["extract_schema"] = _ex_schema
                 await aws.ai_web_scraper(
                     query=q,
                     output_filename=out,
@@ -24062,6 +25117,7 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                     match_keywords=list(req.match_keywords or []),      # RELEVANCE GATE
                     preflight_urls=preset or None,                      # scrape these exact URLs when provided
                     product_id=None, scrape_id=None, dedup_exclude_seen=False,   # no Supabase — file output only
+                    **_kw,
                 )
                 _WEBSCRAPE["status"] = "stopped" if aws.is_stopped() else "done"
             except asyncio.CancelledError:                            # the user pressed Stop → hard-cancel
@@ -24082,6 +25138,10 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                 # reconciler called the storage/KG hook, so normal live scrapes never entered the graph.
                 if _WEBSCRAPE.get("id") == sid:
                     _webscrape_register_storage()
+                    # IN-PROCESS terminal point. `_webscrape_reconcile` only ever runs for a
+                    # DETACHED job (it returns immediately when there is no pid), so without this
+                    # the whole SCRAPE_DETACHED=0 fallback would consume quota and never book it.
+                    _scrape_quota_record(_WEBSCRAPE)
                     _webscrape_kg_tick(final=True)
                 _WEBSCRAPE["task"] = None
 
@@ -24138,14 +25198,55 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
             except Exception:
                 logs = []
         kg_ingest = _webscrape_kg_tick(final=_job.get("status") != "running", job=_job)
+        # `llm` = the run's model-cost ledger, read from its status sidecar. This is the primary
+        # surface for it: the panel already polls THIS endpoint, so it costs no new request, and the
+        # detached branch is gated on `log_file` (not `pid`), so the same call that served the live
+        # cost keeps serving the final one after the run ends. It is OPTIONAL by construction —
+        # None until the run's first url outcome writes the sidecar, and absent entirely from the
+        # not-owner branch above — so every consumer must optional-chain it, exactly like kg_ingest.
         return {"ok": True, "status": _job["status"], "query": _job["query"],
                 "scrape_id": _job["id"], "error": _job["error"], "logs": logs,
-                "kg_ingest": kg_ingest}
+                "kg_ingest": kg_ingest, "llm": _scrape_llm_ledger(_job),
+                # `clearance` = how the run FETCHED (cheap tier vs browser), from the SAME sidecar
+                # read as `llm` above — one file read, three receipts. Optional on exactly the same
+                # terms, so every consumer must optional-chain it.
+                "clearance": _scrape_clearance_receipt(_job),
+                # `exhaust` = what DYNAMIC PAGINATION recovered (lists driven to exhaustion by
+                # clicking/scrolling), out of that same read. Carries `capped`, so a truncated list
+                # can never be presented as a complete one — see `_scrape_exhaust_receipt`.
+                "exhaust": _scrape_exhaust_receipt(_job),
+                # `dedup` = the MIRROR of that: items dropped as near-duplicates before they
+                # reached the run file, so the item count above is understood as post-dedup rather
+                # than as everything collected. Same read, same optionality.
+                "dedup": _scrape_dedup_receipt(_job),
+                # `quota` = the CALLER's remaining scrape allowance for the rolling window. Not a
+                # per-run receipt like the three above — it is workspace state, which is why it is
+                # resolved from the caller rather than from `_job`. Optional on the same terms as
+                # the others (None when quotas are off or the caller is unattributable), so every
+                # consumer must optional-chain it. ⚠️ It carries `degraded` — a True there means the
+                # numbers are unknown, NOT that usage is zero; render it as unknown.
+                "quota": _scrape_quota_usage(request)}
     _cur = _job if isinstance(_job, dict) else _WEBSCRAPE
     kg_ingest = _webscrape_kg_tick(final=_cur.get("status") != "running", job=_cur)
+    # The in-process branch (SCRAPE_DETACHED=0) reads the SAME file rather than `aws.llm_ledger()`
+    # in-process: the sidecar is written by `scrape_multiple_urls_to_file`, which is common to both
+    # modes, so one file-based reader covers both and there is no second code path to keep in step.
     return {"ok": True, "status": _cur["status"], "query": _cur["query"],
             "scrape_id": _cur["id"], "error": _cur["error"], "logs": aws.get_logs(500),
-            "kg_ingest": kg_ingest}
+            "kg_ingest": kg_ingest, "llm": _scrape_llm_ledger(_cur),
+            # Same file-based reader in BOTH modes on purpose. In-process the server DOES hold the
+            # live `scraper_clearance._STORE`, but reading it here would be a second, differently-
+            # derived answer that disagrees with the detached one — and `_STORE` has no page tally
+            # to give anyway (see `_scrape_clearance_receipt`).
+            "clearance": _scrape_clearance_receipt(_cur),
+            # Same reasoning again for the exhaust receipt: `scraper_exhaust` keeps NO module-level
+            # accumulator at all, so there is no in-process source to prefer even here — the sidecar
+            # is the single channel in both modes.
+            "exhaust": _scrape_exhaust_receipt(_cur),
+            # Same single sidecar read again for the dedup receipt — see the note above.
+            "dedup": _scrape_dedup_receipt(_cur),
+            # Same workspace-level quota block as the detached branch — see the note there.
+            "quota": _scrape_quota_usage(request)}
 
 
 def _persisted_workspace_scrapes(limit=5000):
@@ -24270,6 +25371,387 @@ def webscrape_trace(request: Request, scrape_id: str | None = None, thread_id: s
     if not rows or not rows[0].get("signal_id"):
         return {"error": "awaiting_graph_signal", "stages": []}
     return brain_trace(rows[0]["signal_id"])
+
+
+# ── The scrape's STATUS SIDECAR — `<output>_status.json`, and the LLM cost ledger inside it ──────
+# ⚠️ NOT `_scrape_kg_status_file()` (~:22843). That one is the KG *ingest worker's* receipt under
+# ~/.cache/atmos_kg/scrape_kg/<id>.json. THIS one is written by the scrape SUBPROCESS itself
+# (ai_web_scraper.save_tracker) next to its output file, and it is the only place the run's LLM cost
+# ledger — how many model calls the scrape made, how many tokens, and the estimated spend — is ever
+# persisted. Nothing in this server read it before.
+#
+# Three properties of that file drive every guard below, all of them from how it is written:
+#   • It is written ONLY from the five `mark_*` url-outcome sites — at neither run start nor run end.
+#     A run that dies before its first url outcome leaves NO file. Absent means "no data yet", never
+#     "error", and must never render as $0.00.
+#   • It is refreshed on EVERY url outcome, so the cost is readable DURING the run and survives a
+#     crash — which is the whole point, and why this is file-based rather than a return value.
+#   • It is written with a plain `open(..,"w")`, NOT the atomic writer the output file uses. A poll
+#     landing mid-write reads truncated JSON, so the reader keeps the last good value instead of
+#     flickering the cost to nothing.
+_SCRAPE_STATUS_MAX_BYTES = int(os.environ.get("SCRAPE_STATUS_MAX_BYTES", str(32 * 1024 * 1024)))
+# abs path -> (st_mtime_ns, st_size, {"llm": …|None, "clearance": …|None})
+# ONE cache for the whole sidecar, not one per receipt: /status is polled every ~2s per open panel
+# and now reads two receipts out of this document, so a second cache would mean a second full
+# json.loads of a file that also carries the entire per-url tracker.
+_SCRAPE_LEDGER_CACHE = {}
+
+
+def _scrape_status_path(job=None):
+    """`<output>_status.json` for one run, or None when the job has no output path yet."""
+    job = job if isinstance(job, dict) else _WEBSCRAPE
+    out = job.get("output")
+    if not out:
+        return None
+    # Same absolute-join as `_webscrape_pages`: `output` is already absolute on every live path, and
+    # pathlib collapses `repo / "/abs/…"` to the absolute path, so this is right either way.
+    p = Path(__file__).parent / out
+    # ⚠️ Derived from the BASENAME, never `str.replace(".json", "_status.json")` over the whole path:
+    # replace() rewrites EVERY occurrence, so a directory component containing ".json" would be
+    # rewritten too and we would look in a directory that does not exist.
+    return p.with_name(p.stem + "_status.json")
+
+
+def _scrape_sidecar_read(job=None):
+    """All of the run's receipts out of its status sidecar, or None. NEVER raises.
+
+    Returns ``{"llm": …, "clearance": …, "exhaust": …, "dedup": …}``, each ``<raw dict|None>``. Each
+    key is independently optional: a run predating any one instrumentation simply has no such key,
+    which is "no data" and never "a measured zero" (contract C10 in docs/SCRAPER_REBUILD.md).
+
+    ⚠️ ONE READ SERVES ALL FOUR. Adding a receipt here costs nothing on the polled /status route —
+    a per-receipt reader would mean a second and third full `json.loads` of a document that also
+    carries the entire per-url tracker, which is exactly why `_SCRAPE_LEDGER_CACHE` is keyed on the
+    FILE and not on the receipt.
+
+    ⚠️ NO WORKSPACE GATE LIVES HERE, deliberately — every call site is already gated, and a second
+    gate here would be a second, DIFFERENTLY-RESOLVED answer to the same question rather than defence
+    in depth: `_scrape_owned_by_caller` resolves the caller via contextvar → the internal-token-gated
+    X-Atmos-Workspace header → _AGENT_TURN, while `_webscrape_pages` uses the contextvar alone, so a
+    third check would disagree with one of them on the agent's cookie-less self-call and silently
+    blank the cost. The gated callers are: `/api/webscrape/status`, which runs
+    `_scrape_owned_by_caller` (fail-closed) before it reaches this; and `_webscrape_register_storage`,
+    which cannot get here at all unless `_webscrape_dataset` → `_webscrape_pages` already passed its
+    own owner check. A NEW CALLER MUST GATE ITSELF — the path comes from `job["output"]`, which
+    encodes the owning workspace, so reading it ungated leaks another tenant's spend and crawl shape.
+    """
+    p = _scrape_status_path(job)
+    if p is None:
+        return None
+    key = str(p)
+    try:
+        st = p.stat()
+    except OSError:
+        # The file is gone (never written, or swept). A cached value is not "last good" here, it is
+        # stale — drop it and report no data.
+        _SCRAPE_LEDGER_CACHE.pop(key, None)
+        return None
+    hit = _SCRAPE_LEDGER_CACHE.get(key)
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2]
+    # Memoised on (mtime, size) because /status is polled every ~2s per open panel, per live run
+    # (up to SCRAPE_MAX_CONCURRENT), and this document also carries the full per-url tracker.
+    if st.st_size > _SCRAPE_STATUS_MAX_BYTES:
+        return hit[2] if hit else None      # never json.loads an unbounded file on a polled route
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:                                                    # noqa: BLE001
+        # Truncated mid-write (see the note above) → keep the last good value, and do NOT cache the
+        # failure, so the next poll re-reads instead of latching onto it.
+        return hit[2] if hit else None
+    if not isinstance(doc, dict):
+        doc = {}
+    val = {}
+    # ⚠️ THIS TUPLE IS AN ALLOWLIST, AND FORGETTING TO ADD TO IT FAILS SILENTLY. A receipt the
+    # scraper writes but that is not named here is dropped on the floor: its `_scrape_*_receipt`
+    # reader gets None, returns None, and the surface renders nothing — indistinguishable from a
+    # run that genuinely had nothing to report. Adding a receipt means adding it BOTH here and in
+    # its own reader; `dedup` was written by `save_tracker` for a whole phase while this tuple did
+    # not name it, which is exactly how it stayed invisible.
+    for k in ("llm", "clearance", "exhaust", "dedup"):
+        v = doc.get(k)
+        # A run predating this receipt has no such key at all — not an error.
+        val[k] = v if isinstance(v, dict) else None
+    if len(_SCRAPE_LEDGER_CACHE) > 32:      # bounded; runs are few and their paths are per-workspace
+        _SCRAPE_LEDGER_CACHE.clear()
+    _SCRAPE_LEDGER_CACHE[key] = (st.st_mtime_ns, st.st_size, val)
+    return val
+
+
+def _scrape_llm_ledger(job=None):
+    """The run's LLM cost ledger from its status sidecar, or None. NEVER raises.
+
+    Shape (`ai_web_scraper.llm_ledger`): calls / prompt_tokens / completion_tokens / usd / seconds /
+    errors / by_job{job_label -> those same six}. `by_job` is populated lazily, so a label only
+    appears once that job has actually fired — read its keys, never a hard-coded list.
+
+    ⚠️ `usd` is an ESTIMATE from env-overridable list prices, not billed spend. The token counts are
+    the ground truth; label the dollar figure as approximate wherever it is shown.
+
+    See `_scrape_sidecar_read` for the ownership rule every caller of this is standing on.
+    """
+    return (_scrape_sidecar_read(job) or {}).get("llm")
+
+
+def _nonneg_int(v):
+    """`v` as a count, or None when it is not one. ⚠️ `isinstance(True, int)` is True in Python, so
+    bool is rejected explicitly — otherwise a writer emitting `"cheap": true` would render as the
+    number 1, i.e. a fabricated measurement. NaN/±inf raise out of int() and land in the except."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if n >= 0 else None
+
+
+def _scrape_clearance_receipt(job=None):
+    """How the run FETCHED its pages: the cheap clearance tier vs the browser. None, or a validated
+    receipt. NEVER raises.
+
+    ── THE CONTRACT (for whoever owns `ai_web_scraper.py::save_tracker` this phase) ──────────────
+    Write a `"clearance"` key into `<output>_status.json` beside the existing `"llm"` one, refreshed
+    on the same cadence, holding per-RUN totals:
+
+        "clearance": {"cheap": 31, "browser": 9,          # REQUIRED, non-negative ints
+                      "declined": 2, "domains": 4,        # optional
+                      "seconds_saved": 74.3}              # optional
+
+      · `cheap`   — pages served by `scraper_clearance.fetch()` (curl_cffi, no browser launched)
+      · `browser` — pages served by the browser
+      · `declined`— a clearance was held but could not serve (re-challenge or transport error), so
+                    the page fell through to the browser. Those pages are counted in `browser`;
+                    this is the reason, not a third bucket.
+      · `domains` — domains that earned a clearance during the run
+      · `seconds_saved` — measured, not modelled: sum over cheap-served pages of
+                    (this domain's mean browser fetch seconds − this page's cheap fetch seconds).
+
+    ── WHY THE SIDECAR, AND NOT THE TWO THINGS THAT LOOK CLOSER ─────────────────────────────────
+    `scraper_clearance.stats()` cannot answer this from here, twice over: its `_STORE` is
+    PER-PROCESS and the production scrape runs in a detached subprocess (SCRAPE_DETACHED=1), so the
+    server's copy is empty on every real run; and it carries no counters at all — domains, cookie
+    names and an age, never a page tally.
+
+    Nor can it be counted from the log. The cheap-tier lines (`⚡ Cheap tier:` / `HTML fetched`) go
+    to the stdlib logger → stderr, and the detached spawn sets `stderr=subprocess.DEVNULL`;
+    `SCRAPE_LOG_FILE` only ever receives explicit `_add_log()` calls, which that path does not make.
+    Counting log prose would also make this number silently collapse to zero the day the wording
+    changes — and a silent zero here reads as "the clearance tier did nothing", which is exactly the
+    false claim C10 exists to prevent. The sidecar is the one channel that already crosses the
+    process boundary, so this rides it rather than inventing a second mechanism.
+
+    ── VALIDATION ────────────────────────────────────────────────────────────────────────────────
+    A shape we cannot trust renders as ABSENT, never as zero. Both counts must be present and be
+    non-negative integers, and their sum must be > 0 — a run that fetched no pages has nothing to
+    claim about how it fetched them.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("clearance")
+    if not isinstance(raw, dict):
+        return None
+    cheap = _nonneg_int(raw.get("cheap"))
+    browser = _nonneg_int(raw.get("browser"))
+    if cheap is None or browser is None:
+        return None
+    pages = cheap + browser
+    if pages <= 0:
+        return None
+    # `pages` is derived HERE rather than trusted from the writer, so the three numbers the UI
+    # prints can never fail to add up.
+    out = {"cheap": cheap, "browser": browser, "pages": pages}
+    for k in ("declined", "domains"):
+        v = _nonneg_int(raw.get(k))
+        if v is not None:
+            out[k] = v
+    sec = raw.get("seconds_saved")
+    if isinstance(sec, (int, float)) and not isinstance(sec, bool):
+        f = float(sec)
+        if f == f and f not in (float("inf"), float("-inf")) and f >= 0:   # f == f rejects NaN
+            out["seconds_saved"] = round(f, 1)
+    return out
+
+
+# The dynamic-list KINDS `scraper_exhaust.exhaust()` can report. An ALLOWLIST rather than a
+# sanitiser: these strings are rendered in a shared panel, and an allowlist means an unexpected
+# value cannot reach the DOM at all — it simply does not render — whereas a sanitiser has to be
+# right about every input it has never seen. `none` is deliberately absent: it is what the probe
+# reports for a page that had no dynamic list, i.e. nothing to claim.
+# ⚠️ MIRRORS `scraper_exhaust._LEDGER_KINDS` — a kind the writer can emit and this list does not
+# name is dropped by the validator, so the whole receipt renders ABSENT rather than incomplete.
+# "static" was added when the writer stopped calling every un-paginated page an infinite scroll.
+_EXHAUST_KINDS = ("load_more", "infinite_scroll", "static")
+
+
+def _scrape_exhaust_receipt(job=None):
+    """What DYNAMIC PAGINATION recovered: lists driven to exhaustion by clicking and scrolling.
+    None, or a validated receipt. NEVER raises.
+
+    ── THE CONTRACT (for whoever owns `ai_web_scraper.py::save_tracker` this phase) ──────────────
+    `scraper_exhaust.exhaust()` returns a PER-PAGE receipt and `ai_web_scraper.scrape()` currently
+    reads only its `steps` and drops the rest on the floor, so nothing about it survives the page.
+    Accumulate those receipts across the run and write a `"exhaust"` key into `<output>_status.json`
+    beside the existing `"llm"` one, refreshed on the same cadence, holding per-RUN totals:
+
+        "exhaust": {"pages": 3, "items": 118, "capped": 1,   # REQUIRED, non-negative ints
+                    "steps": 27,                             # optional
+                    "kinds": {"load_more": 2,                # optional
+                              "infinite_scroll": 1},
+                    "endpoints": 1, "walkable": 1}           # optional
+
+      · `pages`     — pages where exhaustion actually DID something (its `steps` > 0). A page with
+                      no dynamic list is not one of these; it was never paginated, so counting it
+                      would dilute the only number that means anything here.
+      · `items`     — sum of `items_seen` over those pages. This is DISTINCT ITEM IDENTITIES, which
+                      is the whole point: a virtualised list recycles its nodes, so 50 items can
+                      live behind 8 of them and a node count would report 8.
+      · `capped`    — how many of those pages STOPPED ON A CAP (`capped: True`, i.e. reason ∈
+                      {item_cap, wall_clock, dom_size_cap, step_cap}) rather than reaching the end
+                      of the list. See below — this one is load-bearing.
+      · `steps`     — total clicks + scrolls issued across the run.
+      · `kinds`     — how many pages of each kind; keys from `_EXHAUST_KINDS`, anything else dropped.
+      · `endpoints` — pages where `discover_list_endpoint()` found the JSON endpoint behind the list.
+      · `walkable`  — of those, how many carried a page/offset/cursor parameter.
+
+    ── WHY `capped` IS REQUIRED AND IS NEVER DEFAULTED TO ZERO ───────────────────────────────────
+    Every other optional field here degrades to "not shown". This one CANNOT, because its absence
+    is not neutral: rendering "118 items recovered" while silently defaulting `capped` to 0 asserts
+    that 118 is the WHOLE list. A capped page is a truncated list, and a truncated list presented
+    as complete is the precise failure this rebuild keeps closing — the same error as counting a
+    bounded read's cap as a total (§0bb) or reporting a sampled check as a proof (§0bw). So a
+    receipt that cannot say whether it was truncated is a receipt we cannot show at all, and the
+    whole thing renders ABSENT rather than reassuringly complete.
+
+    `capped > pages` is likewise rejected outright rather than clamped: it can only mean the writer
+    is counting two different populations, and once the two numbers disagree neither is evidence.
+
+    ── WHY COUNTS OF ENDPOINTS, AND NOT THEIR URLs ───────────────────────────────────────────────
+    A discovered list endpoint is a URL the page's own JavaScript called, and its query string
+    routinely carries a session token, an API key or a signed parameter. /status is polled by an
+    open panel and its answer is rendered in shared UI, so the URL is the one part of that receipt
+    that must not travel. The COUNT answers the question the surface actually asks — did we find
+    the data behind the list, and can it be paged directly — with none of that exposure.
+
+    ── WHAT IS DELIBERATELY NOT CARRIED ──────────────────────────────────────────────────────────
+    The per-page `reason` string. `capped` already carries the only part of it that changes what
+    the user should believe, and `reason` includes free-form `error:<ExceptionName>` values that
+    would need arbitrary-string handling on a route that renders into the DOM. Fewer strings from
+    the crawl reach the browser this way, and nothing informative is lost at run level.
+
+    ── VALIDATION ────────────────────────────────────────────────────────────────────────────────
+    A shape we cannot trust renders as ABSENT, never as zero. `pages`, `items` and `capped` must
+    all be present non-negative integers; `pages` must be > 0 (a run that exhausted nothing has
+    nothing to claim, exactly as `_scrape_clearance_receipt` treats a run that fetched nothing);
+    and `capped` must not exceed `pages`.
+
+    See `_scrape_sidecar_read` for the ownership rule every caller of this is standing on.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("exhaust")
+    if not isinstance(raw, dict):
+        return None
+    pages = _nonneg_int(raw.get("pages"))
+    items = _nonneg_int(raw.get("items"))
+    # NOT `_nonneg_int(...) or 0` — see the contract above. A missing or malformed `capped` is
+    # "we do not know whether this list was truncated", which is not the same fact as "it was not".
+    capped = _nonneg_int(raw.get("capped"))
+    if pages is None or items is None or capped is None:
+        return None
+    if pages <= 0 or capped > pages:
+        return None
+    out = {"pages": pages, "items": items, "capped": capped}
+    for k in ("steps", "endpoints", "walkable"):
+        v = _nonneg_int(raw.get(k))
+        if v is not None:
+            out[k] = v
+    # `walkable` is a subset of `endpoints` by construction; if the writer disagrees, drop the
+    # narrower claim rather than print two numbers that cannot both be true.
+    if out.get("walkable", 0) > out.get("endpoints", 0):
+        out.pop("walkable", None)
+    kinds_raw = raw.get("kinds")
+    if isinstance(kinds_raw, dict):
+        kinds = {}
+        for k in _EXHAUST_KINDS:                 # iterate the ALLOWLIST, never the writer's keys
+            v = _nonneg_int(kinds_raw.get(k))
+            if v:                                # a measured zero adds no information to a breakdown
+                kinds[k] = v
+        # A breakdown that overcounts the whole is worse than no breakdown.
+        if kinds and sum(kinds.values()) <= pages:
+            out["kinds"] = kinds
+    return out
+
+
+def _scrape_dedup_receipt(job=None):
+    """How many items the run DROPPED as near-duplicates before they reached the run file. None, or
+    a validated receipt. NEVER raises.
+
+    ── WHY THIS IS SURFACED AT ALL ───────────────────────────────────────────────────────────────
+    It is the mirror image of `_scrape_exhaust_receipt`. That one says "the list held MORE than the
+    number you are reading"; this one says "the number you are reading is SMALLER than what was
+    collected, and here is why". Both change what the headline item count means, and both were
+    invisible outside the run log.
+
+    `ai_web_scraper` writes it on every tracker save (`_dedup`) and says so in its own log — *"a
+    dropped item is content that will never reach the KG, and a silent drop is exactly the class of
+    failure this rebuild exists to remove"* — but nothing read it, so the browser only ever saw the
+    post-dedup total with no note that anything had been removed. Dropping duplicates is the right
+    behaviour; doing it without saying so is not.
+
+    Shape written by `ai_web_scraper.save_tracker` (`"dedup"`):
+
+        {"items_seen": 312, "duplicates_dropped": 41,      # REQUIRED, non-negative ints
+         "by_domain": {"reddit.com": 30, …},               # optional
+         "hamming_threshold": 3, "bands": 8,               # optional; null when dedup is off
+         "enabled": true}
+
+    ── VALIDATION, AND WHY IT IS DELIBERATELY LOOSER THAN `exhaust` ──────────────────────────────
+    `exhaust` renders ABSENT when `capped` is unreadable, because its absence is not neutral — a
+    missing `capped` would let a truncated list read as complete. Here the dangerous direction is
+    the opposite: the risk is claiming a drop that did not happen, so an unreadable field means
+    absent and a measured ZERO means "nothing was dropped", which is a real, useful answer that the
+    consumer is free to render as nothing at all. `duplicates_dropped > items_seen` is rejected
+    outright rather than clamped — the two numbers then count different populations and neither is
+    evidence, exactly as `capped > pages` is treated.
+
+    `enabled: false` (no index built for this run) yields None: there is no dedup to report, and a
+    row of zeroes would assert that the run was de-duplicated and found nothing.
+
+    ── WHAT IS DELIBERATELY NOT CARRIED ──────────────────────────────────────────────────────────
+    `bands`. It is an internal LSH parameter with no meaning to a reader and no bearing on what to
+    believe about the count. `hamming_threshold` IS carried, because it is the whole answer to "how
+    similar did two items have to be before you called them the same thing".
+
+    See `_scrape_sidecar_read` for the ownership rule every caller of this is standing on.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("dedup")
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("enabled") is False:
+        return None
+    seen = _nonneg_int(raw.get("items_seen"))
+    dropped = _nonneg_int(raw.get("duplicates_dropped"))
+    if seen is None or dropped is None or dropped > seen:
+        return None
+    out = {"items_seen": seen, "duplicates_dropped": dropped}
+    thr = _nonneg_int(raw.get("hamming_threshold"))
+    if thr is not None:
+        out["hamming_threshold"] = thr
+    by_domain = raw.get("by_domain")
+    if isinstance(by_domain, dict):
+        # Domains come off the crawl, so they are third-party strings heading for the DOM: keep the
+        # biggest few, cap the length, and drop anything that is not a plain host-ish token. The
+        # tally is also checked against the whole — a breakdown that overcounts is dropped, not
+        # clamped, on the same grounds as `exhaust.kinds`.
+        pairs = []
+        for k, v in by_domain.items():
+            n = _nonneg_int(v)
+            if not n or not isinstance(k, str):
+                continue
+            host = k.strip().lower()[:120]
+            if host and re.fullmatch(r"[a-z0-9._:\-\[\]]+", host):
+                pairs.append((host, n))
+        pairs.sort(key=lambda p: (-p[1], p[0]))       # deterministic: same run → same order
+        if pairs and sum(n for _, n in pairs) <= dropped:
+            out["by_domain"] = dict(pairs[:8])
+    return out
 
 
 def _webscrape_items(job=None) -> list:
