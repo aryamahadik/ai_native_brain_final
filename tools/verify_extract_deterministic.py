@@ -1244,17 +1244,24 @@ check("D17 the split card is read as ONE record per pair", len(_go_items) == _GO
 
 # The three numbers N5 was raised on. Each is a SHARE of the DOM truth, so a reader that claimed
 # fewer records could not pass by carrying fields on all of them.
+# ⚠️ COUNTED AGAINST WHAT THE PAGE ACTUALLY STATES, NOT AGAINST THE DOM ELEMENT COUNT. go.dev ships
+# 273 `<span class="author">` of which 2 are EMPTY and 273 `<p class="blogsummary">` of which 2 are
+# empty, so "271 of 273" is a full read and a 98%-share assertion would also have accepted a real
+# loss of five. The denominators are re-derived here from the markup.
+_GO_AUTH_NONEMPTY = sum(1 for _e in _go.select("span.author") if _e.get_text(strip=True))
+_GO_SUM_NONEMPTY = sum(1 for _e in _go.select("p.blogsummary") if _e.get_text(strip=True))
 _go_sum_txt = sum(1 for i in _go_items
                   if (i.get("text") or "") and (i.get("text") or "") in _go.get_text())
 _go_authors = sum(1 for i in _go_items if (i.get("fields") or {}).get("author"))
 _go_titles = sum(1 for i in _go_items if i.get("title"))
-check("D17 the SUMMARY reaches the item text — 0 of 273 did before", _go_sum_txt >= 0.98 * _GO_SUM,
-      f"({_go_sum_txt}/{_GO_SUM} items whose text is verbatim page text)")
-check("D17 the AUTHOR reaches the item as a named field — 0 of 273 did before, on a page whose "
-      "query asked for authors", _go_authors >= 0.98 * _GO_AUTH,
-      f"({_go_authors}/{_GO_AUTH})")
+check("D17 the SUMMARY reaches the item text — 0 of 273 did before", _go_sum_txt == _GO_N,
+      f"({_go_sum_txt}/{_GO_N} items whose text is verbatim page text; {_GO_SUM_NONEMPTY} of the "
+      f"{_GO_SUM} summary elements carry any text at all)")
+check("D17 the AUTHOR reaches EVERY item that has one — 0 of 273 did before, on a page whose "
+      "query asked for authors", _go_authors == _GO_AUTH_NONEMPTY,
+      f"({_go_authors}/{_GO_AUTH_NONEMPTY} non-empty of {_GO_AUTH} author elements)")
 check("D17 the HEADLINE is still carried, as the title — the summary becoming the body must not "
-      "cost the most identifying string on the card", _go_titles >= 0.98 * _GO_N,
+      "cost the most identifying string on the card", _go_titles == _GO_N,
       f"({_go_titles}/{_GO_N})")
 _go_med = sorted(len(i.get("text") or "") for i in _go_items)[len(_go_items) // 2]
 check("D17 …and the median item is a record rather than a truncated headline",
@@ -1402,8 +1409,6 @@ _PERMA_ONE = ("<html><body><main><ul>" + "".join(
     f"<li class='r'><a href='/p{k}'>Headline number {k}</a>"
     f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"
     for k in range(6)) + "</ul></main></body></html>")
-_PERMA_TWO = _PERMA_ONE.replace("<p class='b'>", "<a href='/u{}'>Author {}</a><p class='b'>")
-_PERMA_TWO = "".join(_PERMA_TWO.replace("{}", str(k)) if False else _PERMA_TWO for _ in [0])
 _PERMA_TWO = ("<html><body><main><ul>" + "".join(
     f"<li class='r'><a href='/p{k}'>Headline number {k}</a><a href='/u{k}'>Author {k}</a>"
     f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"

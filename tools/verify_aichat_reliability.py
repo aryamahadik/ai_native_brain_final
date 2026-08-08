@@ -312,6 +312,30 @@ def g9_render_html_size(src: str) -> None:
     ok("large datasets are aggregated", "aggregate" in t)
 
 
+def g12_explainer_behaviour() -> None:
+    print("\nG12 — the explainer produces a real reason for every shape a provider sends")
+    driver = os.path.join(ROOT, "tools", "_verify_aichat_explain.mjs")
+    if not os.path.exists(driver):
+        return skip("explainError behaviour", "driver missing")
+    try:
+        r = subprocess.run(["node", driver, ROUTE], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        return skip("explainError behaviour", "node not on PATH")
+    except subprocess.TimeoutExpired:
+        return ok("explainError driver completed", False, "timed out")
+    if r.returncode != 0:
+        return ok("explainError driver ran", False, (r.stderr or r.stdout)[-300:].strip())
+    try:
+        res = json.loads([l for l in r.stdout.strip().splitlines() if l.startswith("{")][-1])
+    except Exception:
+        return ok("explainError driver emitted JSON", False, r.stdout[-300:])
+    if res.get("unsupported"):
+        # A toolchain gap is not a code failure — say so, do not pass silently.
+        return skip("explainError behaviour", f"node cannot strip types ({res['unsupported']})")
+    for c in res["cases"]:
+        ok(f"[explain] {c['name']}", c["pass"], c.get("detail", ""))
+
+
 def g11_thread_priming() -> None:
     print("\nG11 — the first message does not wait for the thread to be minted")
     p = os.path.join(ROOT, "frontend", "components", "runtime", "demo-runtime-provider.tsx")
@@ -378,6 +402,7 @@ def main() -> int:
     g8_truncation_disclosed(adapter)
     g9_render_html_size(raw_src)
     g11_thread_priming()
+    g12_explainer_behaviour()
     g10_audit()
     print(f"\n{_p} passed, {_f} failed, {_s} skipped")
     if _fails:

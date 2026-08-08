@@ -375,18 +375,102 @@ async function isAuthed(req: Request): Promise<boolean> {
    Reasons are already sanitised at the source: `backendJson` throws `backend <status>: <body
    slice>` and the provider's own message reaches us via @ai-sdk/openai-compatible. We cap the
    length and log the full text server-side. */
+/* Dig a human message out of whatever the failure actually is.
+   ⚠️ `String(error)` IS NOT ENOUGH, and shipping that produced a second, more embarrassing bug:
+   the user got "Something went wrong generating the answer — [object Object]". A provider failure
+   does not arrive as an `Error` — `@ai-sdk/openai-compatible` surfaces the parsed error FRAME, so
+   `error` is a plain object like `{error:{message,code}}` or `{message,type,param,code}`, and
+   `String()` on that is the useless literal above. Walk the shapes providers actually send, then
+   fall back to JSON rather than to a stringified type name. */
+const ERR_KEYS = ["message", "error_message", "detail", "reason", "statusText", "error", "data", "cause", "body"];
+
+/** A provider's error body arrives as a JSON STRING. Parse it if it is one; otherwise hand back the
+ *  string unchanged so it is still readable rather than discarded. */
+function tryJson(s: string): unknown {
+  const t = s.trim();
+  if (!t.startsWith("{") && !t.startsWith("[")) return s;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return s;
+  }
+}
+
+function errText(e: unknown, depth = 0): string {
+  if (e == null) return "";
+  if (typeof e === "string") return e.trim();
+  if (typeof e === "number" || typeof e === "boolean") return String(e);
+  if (e instanceof Error) {
+    const m = (e.message || "").trim();
+    const o = e as unknown as Record<string, unknown>;
+    /* The AI SDK's `APICallError` carries the STATUS as its message ("Bad Request") and the actual
+       reason in `responseBody` — so the useful half is the half `e.message` throws away. Append it
+       when it says something the message does not. `responseBody` is the provider's own JSON error,
+       which is why it is parsed rather than pasted. */
+    let deep = "";
+    if (depth < 3) {
+      for (const k of ["responseBody", "data", "cause"]) {
+        const v = o[k];
+        const t = typeof v === "string" ? tryJson(v) : v;
+        deep = errText(t, depth + 1);
+        if (deep) break;
+      }
+    }
+    if (m && deep && !m.toLowerCase().includes(deep.toLowerCase().slice(0, 40))) return `${m} — ${deep}`;
+    return m || deep;
+  }
+  if (typeof e === "object") {
+    const o = e as Record<string, unknown>;
+    for (const k of ERR_KEYS) {
+      const v = o[k];
+      if (typeof v === "string" && v.trim()) return v.trim();
+      if (v && typeof v === "object" && depth < 3) {
+        const nested = errText(v, depth + 1);
+        if (nested) return nested;
+      }
+    }
+    try {
+      const j = JSON.stringify(e);
+      // "{}" tells the user nothing; an empty verdict is handled as "cancelled" upstream.
+      if (j && j !== "{}" && j !== "null") return j.slice(0, 300);
+    } catch {
+      /* circular or non-serialisable — fall through */
+    }
+  }
+  return "";
+}
+
+/** Everything we know, for the SERVER log only. The user gets a sentence; an operator gets the
+ *  whole object, because the fields that identify a provider failure (status, code, responseBody)
+ *  are exactly the ones too noisy — and sometimes too sensitive — to put on screen. */
+function errDump(e: unknown): string {
+  if (e instanceof Error) {
+    const extra: Record<string, unknown> = {};
+    for (const k of ["name", "statusCode", "status", "code", "url", "responseBody", "data", "cause"]) {
+      const v = (e as unknown as Record<string, unknown>)[k];
+      if (v !== undefined) extra[k] = v;
+    }
+    return `${e.message} ${JSON.stringify(extra)}`.slice(0, 2000);
+  }
+  try {
+    return JSON.stringify(e)?.slice(0, 2000) ?? String(e);
+  } catch {
+    return String(e);
+  }
+}
+
 function explainError(error: unknown): string {
-  const msg = (error instanceof Error ? error.message : String(error ?? "")).trim();
+  const msg = errText(error);
 
   // Stop / navigation. Not a failure — never log it as one.
   if (!msg || /abort/i.test(msg)) return "That request was cancelled.";
 
   if (/network|fetch failed|ECONNRESET|ECONNREFUSED|terminated|socket|premature close/i.test(msg)) {
-    console.error("[aichat] transport failed:", msg);
+    console.error("[aichat] transport failed:", errDump(error));
     return "The model connection dropped mid-response — please send that again.";
   }
   if (/timeout|timed out|ETIMEDOUT|headers timeout|body timeout/i.test(msg)) {
-    console.error("[aichat] timed out:", msg);
+    console.error("[aichat] timed out:", errDump(error));
     return (
       "That took too long and was cut off. If you attached a large file or asked for a big " +
       "page, ask for it in smaller pieces — or send it again."
@@ -395,17 +479,17 @@ function explainError(error: unknown): string {
   // A tool call the provider cut off mid-argument: the JSON never closes, so the SDK cannot
   // parse it. Say what it means rather than showing the parse error.
   if (/tool call|toolcall|invalid json|json parse|unexpected end of json|malformed/i.test(msg)) {
-    console.error("[aichat] tool-call payload failed to parse:", msg);
+    console.error("[aichat] tool-call payload failed to parse:", errDump(error));
     return (
       "The answer was cut off part-way through building that result — it came out longer than " +
       "one response can carry. Ask for a smaller or simpler version and it will go through."
     );
   }
   if (/rate.?limit|429|quota|insufficient|exhausted/i.test(msg)) {
-    console.error("[aichat] provider limit:", msg);
+    console.error("[aichat] provider limit:", errDump(error));
     return "The model is rate-limited right now — please try that again in a moment.";
   }
-  console.error("[aichat] run failed:", msg);
+  console.error("[aichat] run failed:", errDump(error));
   return `Something went wrong generating the answer — ${msg.slice(0, 300)}`;
 }
 

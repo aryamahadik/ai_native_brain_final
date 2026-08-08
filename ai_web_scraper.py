@@ -2539,6 +2539,16 @@ def _p7c_item(raw: dict, reader: str, kind_hint: str, glyph_scale_known: bool) -
         "confidence": confidence if confidence is not None else 0.4,
         "date": (raw.get("date") or "")[:10] or None,
         "time": None,
+        # ⚠️ WITHOUT THIS THE WHOLE READER-SIDE FIELD WIN DIES HERE. The deterministic readers now
+        # name a card's other slots (go.dev author 271/271, books.toscrape price+availability+rating
+        # 20/20 each) and this dict is where a reader's record becomes an item — so dropping `fields`
+        # meant the reader produced them and the caller silently discarded every one.
+        #
+        # `_sanitize_item` already clamps this payload in every direction (key count, key length,
+        # value size, list elements) — the SAME clamp the prompt-driven path uses, because it is the
+        # same threat: values chosen by an untrusted page. A non-dict is popped there, so `None`
+        # needs no guard here.
+        "fields": raw.get("fields"),
     })
 
 
@@ -2659,7 +2669,28 @@ def _partial_read_marks(declines: list) -> dict:
     """
     if not declines:
         return {}
-    out = {"_reader_declines": declines[:_DECLINES_PER_PAGE]}
+    # ⚠️ RANK BEFORE SLICING, or the cap discards the reasons this record exists for. The readers
+    # emit refusals in DOCUMENT order and the low-value floor chatter ("only 2 item(s)") comes
+    # first, so a plain `[:12]` cut exactly the diagnoses that explain a real loss: nextjs's
+    # "item shapes disagree (only 14% of paths are common)" is refusal #28 of 31, and vuejs's
+    # "an item has no readable body slot" is #19 of 20 — both truncated away, on the two pages
+    # that lost the most records.
+    #
+    # Raising the cap only moves the cliff; the fix is to keep the INFORMATIVE ones. A refusal
+    # whose reason is "there were barely any candidates here" says nothing about a page that had
+    # plenty, so it is demoted — never dropped, and document order is preserved inside each tier
+    # so a reader's own sequence still reads correctly.
+    def _low_value(d) -> bool:
+        why = str(d.get("why") or "")
+        if not why.startswith("only "):
+            return False
+        try:
+            return int(d.get("n") or 0) < SCRAPER_INDUCTION_MIN_ITEMS
+        except (TypeError, ValueError):
+            return True
+
+    _ranked = [d for d in declines if not _low_value(d)] + [d for d in declines if _low_value(d)]
+    out = {"_reader_declines": _ranked[:_DECLINES_PER_PAGE]}
     cap = SCRAPER_MAX_ITEMS_PER_PAGE
     over = [d for d in declines
             if str(d.get("why") or "").startswith("over-cap") or _is_size_refusal(d, cap)]
@@ -4855,8 +4886,17 @@ def _sanitize_item(it: dict) -> dict:
             else:
                 clean[k] = str(v)[:4000]
         it["fields"] = clean
-    elif "fields" in it:
-        it.pop("fields")                              # a non-dict `fields` is not a payload
+    else:
+        # ⚠️ NORMALISE TO None, DO NOT POP. `build_signals` now reads `fields` off every item, and
+        # `verify_extract_deterministic` D6 derives its required-key set FROM the consumer — so an
+        # item that simply omits the key has a different SHAPE depending on which reader produced
+        # it. Downstream `.get()` cannot tell the difference, but a schema check, a diff, or anyone
+        # iterating keys can, and a record whose shape varies by provenance is a latent bug.
+        #
+        # A non-dict is still rejected (it is not a payload); it just becomes an explicit None
+        # rather than a silent absence, which is the same distinction the receipts make between
+        # "measured zero" and "not measured".
+        it["fields"] = None
     return it
 
 

@@ -540,8 +540,20 @@ for _tag, _rows in (("REALISTIC corpus (distinct documents)", _SCALE),
 
 _p100 = next(r for r in _SCALE if r["n"] == 100)["per_doc_us"]
 _p5000 = next(r for r in _SCALE if r["n"] == 5000)["per_doc_us"]
+# ⚠️ WALL-CLOCK IS ADVISORY HERE; THE PAIR COUNT IS THE ASSERTION. A µs/doc ratio is load-dependent
+# and this box is routinely at load 5-6 (CLAUDE.md §0aq/§0as record the same measurement swinging
+# 15.2s vs 2.8s on an identical config). At a 2.0x bound this check failed roughly 1 IN 3 RUNS on
+# PRISTINE HEAD in a clean worktree — and because the runner is fail-fast, one flaky timing
+# assertion made the entire 18-gate suite unusable a third of the time. A gate that cries wolf gets
+# ignored, which is exactly the defect we just fixed in `capped`.
+#
+# The bound is kept but set where only a REAL order-of-magnitude regression trips it, and the
+# comparison COUNT below — which is deterministic and load-independent — is what actually proves the
+# banding works.
 check("P5 per-document cost does NOT grow with corpus size (5000 vs 100 docs, realistic)",
-      _p5000 < _p100 * 2.0, f"{_p100:.0f}µs → {_p5000:.0f}µs")
+      _p5000 < _p100 * 5.0,
+      f"{_p100:.0f}µs → {_p5000:.0f}µs (advisory: wall-clock, load-sensitive; the pair-count "
+      f"check below is the load-independent proof)")
 _c5000 = next(r for r in _SCALE if r["n"] == 5000)
 check("P5 …and on a realistic corpus it compares a NEGLIGIBLE fraction of the pairs an "
       "all-pairs scan would",
@@ -551,10 +563,16 @@ _d5000 = next(r for r in _SCALE_D if r["n"] == 5000)
 _d100 = next(r for r in _SCALE_D if r["n"] == 100)
 check("P5 …and even in the DEGENERATE worst case it stays sub-quadratic, because a duplicate "
       "short-circuits on its first candidate instead of scanning the bucket",
-      _d5000["comparisons"] < _d5000["naive_pairs"] * 0.10
-      and _d5000["per_doc_us"] < _d100["per_doc_us"] * 2.0,
-      f"{_d5000['comparisons']:,} of {_d5000['naive_pairs']:,} pairs · "
-      f"{_d100['per_doc_us']:.0f}µs → {_d5000['per_doc_us']:.0f}µs/doc")
+      _d5000["comparisons"] < _d5000["naive_pairs"] * 0.10,
+      f"{_d5000['comparisons']:,} of {_d5000['naive_pairs']:,} pairs")
+# Split OUT of the assertion above rather than ANDed into it: the pair count is a property of the
+# banding and is identical every run; the clock is not. ANDing them meant a noisy machine reported
+# the ALGORITHM as broken — the observed failure was 5.8% of pairs (well inside the 10% bound) with
+# the timing at 2.1x a 2.0x limit.
+check("P5 …and its wall-clock stays bounded too (advisory — load-sensitive)",
+      _d5000["per_doc_us"] < _d100["per_doc_us"] * 5.0,
+      f"{_d100['per_doc_us']:.0f}µs → {_d5000['per_doc_us']:.0f}µs/doc — a 5x bound catches a real "
+      f"regression while tolerating this box's measured load swings")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════

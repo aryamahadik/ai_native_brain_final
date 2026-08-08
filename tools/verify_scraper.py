@@ -2666,16 +2666,34 @@ else:
               f"(number {_cf.get('ok_number')!r}, bool {_cf.get('ok_bool')!r}, "
               f"none present {'ok_none' in _cf})")
 
-    # A NON-DICT payload is REMOVED, not stored. Storing a list under `fields` hands every downstream
-    # `.get()` a type it does not expect, and the clamps above cannot run on it at all.
+    # A NON-DICT payload is NEVER STORED AS A PAYLOAD. That is the property; "the key is removed"
+    # was only ever the mechanism, and asserting the mechanism put this gate in direct contradiction
+    # with `verify_extract_deterministic` D6, which derives its required-key set FROM `build_signals`
+    # and therefore demands `fields` on every item once the consumer reads it.
+    #
+    # Normalising to None satisfies BOTH: a downstream `.get("fields")` still never receives a type
+    # it does not expect (which is the whole of G18's stated concern — "storing a list hands every
+    # downstream `.get()` a type it does not expect"), and an item's SHAPE no longer varies by which
+    # reader produced it. It is also a strictly stronger assertion than `not in`: this catches a
+    # present-but-wrong-type value, which a key-absence check cannot see.
     for _bad, _label in (([1, 2, 3], "a list"), ("just a string", "a string"), (42, "an int"),
                          (None, "None"), (True, "a bool")):
         _o = _san({"text": "t", "fields": _bad})
-        check(f"G18 `fields` set to {_label} is REMOVED, never stored", "fields" not in _o,
-              f"(left {_o.get('fields')!r})")
-    # …and an item that never had one is left alone (the generic extractor's items have no `fields`).
+        _v = _o.get("fields")
+        check(f"G18 `fields` set to {_label} is never stored as a payload",
+              _v is None or isinstance(_v, dict), f"(left {_v!r} of type {type(_v).__name__})")
+        check(f"G18 …and {_label} specifically becomes None, not a coerced value",
+              _v is None, f"(left {_v!r})")
+    # …and an item that never had one carries an EXPLICIT None — the same distinction the receipts
+    # draw between "measured zero" and "not measured", applied to an item's own shape.
     _plain = _san({"text": "t", "sentiment": "positive", "confidence": 0.5})
-    check("G18 an item with no `fields` at all is untouched", "fields" not in _plain, f"({_plain})")
+    check("G18 an item with no `fields` at all carries an explicit None",
+          "fields" in _plain and _plain["fields"] is None, f"({_plain})")
+    # NON-VACUITY: a real payload must still survive, or the rule above could be "always None".
+    _keep = _san({"text": "t", "fields": {"author": "A. Name", "price": "£12.84"}})
+    check("G18 (non-vacuity) a genuine dict payload still survives",
+          isinstance(_keep.get("fields"), dict) and _keep["fields"].get("author") == "A. Name",
+          f"({_keep.get('fields')!r})")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════

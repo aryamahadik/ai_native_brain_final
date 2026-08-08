@@ -192,6 +192,12 @@ def build_signals(pages, scrape_id=None, query=None):
                     "scrape_subject": subject if anchor else None,
                     "scrape_subject_candidate": subject,
                     "scrape_subject_evidence": anchor,
+                    # The card's OTHER named slots — author, price, availability, rating — which the
+                    # deterministic readers extract per item. Without this they stop at the run file
+                    # and never reach the graph, so a record that HAS an author is stored as one that
+                    # does not. Already clamped upstream by `_sanitize_item`; `or None` keeps an
+                    # absent payload absent rather than storing an empty dict as a fact.
+                    "item_fields": (it.get("fields") or None),
                 },
             })
     return out
