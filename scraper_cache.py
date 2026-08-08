@@ -11,6 +11,13 @@ Two independent mechanisms, one module, because they answer the same question on
   (b) NEAR-DUPLICATE DEDUP — one crawl of one site returns many pages that are 95% boilerplate.
       64-bit simhash over token shingles, banded so lookup does not degrade into all-pairs.
 
+⚠️ (a) AND (b) ANSWER THE SAME QUESTION ABOUT DIFFERENT THINGS, AND CONFLATING THEM DELETED DATA.
+The cache asks *have we already paid to read this PAGE?* — so the page's text is the whole key, and
+`normalize_text` below is deliberately built for that. Dedup asks *have we already collected this
+RECORD?* — and a record is the card the page rendered, not its body. Keying (b) on the body alone
+therefore deleted 844 of 1,595 iana TLD records that share a sponsoring organisation. See
+`record_identity` / `IDENTITY_FIELDS`; the two keys are now built separately on purpose.
+
 ──────────────────────────────────────────────────────────────────────────────────────────────
 THE VARIANT KEY IS THE WHOLE CORRECTNESS ARGUMENT
 ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -177,6 +184,13 @@ def record_identity(item) -> str:
 
 # How much of a dropped/kept record's descriptors ride along in a drop receipt. Bounded because a
 # receipt lands in the run file and `fields` may legitimately carry two dozen slots.
+#
+# The index keeps one of these per INDEXED record so a receipt can name the record that was kept in
+# a dropped one's place — the whole point of the receipt — rather than only the body the two were
+# already known to share. MEASURED on the 2,352-record run-#5 corpus: +33 µs and +246 B per record
+# against the pre-N5A path, i.e. ~+3 s and ~+25 MB on a 100k-record run. Bounded and paid on every
+# record, so it is stated rather than assumed; a cap on the map itself was rejected because an
+# evicted entry makes exactly the receipts an auditor needs go blind again.
 RECEIPT_FIELD_CHARS = int(os.environ.get("SCRAPER_DEDUP_RECEIPT_CHARS", "400"))
 
 _conn = None

@@ -54,6 +54,21 @@ asserted by AST, never by substring and never by line number (C11).
       reaches the run receipt.
 
   P9  Both modules parse.
+
+  N5A IDENTITY IS THE RECORD, NOT THE BODY. Both identity functions — `dedup_items` here and
+      `brain/ingest_scrape`'s `external_id`/`content_key` one process later — used to key on
+      `text` alone, so two cards that merely SHARE a body became one record. MEASURED on run #5:
+      844 of 1,595 iana TLDs (53%), 6 Windows import-lib crates, the annual "Happy Birthday, Go!",
+      and with the crawl-time filter switched OFF the ingest pair deleted the identical 867
+      records — which is why fixing one layer alone is cosmetic. Checks here pin: the measured
+      shapes survive; a genuine duplicate still collapses on BOTH the exact and the near path; the
+      discriminator gates the near path too; an item with no descriptors behaves exactly as it did
+      before; `fields` is excluded on the measured ground that it carries volatile values
+      (`date_modified`, `comment_count`) that would re-mint every record on the next scrape, and
+      the receipt SAYS so; ids are unique so `duplicate_of` names one record; and the two layers
+      share ONE imported rule rather than two copies.
+      ⚠️ The letters here are `N5A`, not the next free `P`: `verify_scraper.py` has already
+      re-assigned its `G` ladder twice under concurrent edit, and P1-P9 above are this phase's.
 """
 from __future__ import annotations
 
@@ -657,7 +672,8 @@ check("P7 …and no key was added to a kept item",
 check("P7 NO kept item was made textless (C1: build_signals silently drops one)",
       all((k.get("text") or "").strip() for k in _kept))
 check("P7 the drop carries a receipt naming what it duplicated",
-      _dropped and set(_dropped[0]) == {"text_preview", "duplicate_of", "source"}
+      _dropped and set(_dropped[0]) == {"text_preview", "duplicate_of", "source", "match",
+                                        "dropped", "kept", "differs"}
       and _dropped[0]["source"] == "example.com")
 
 # An item that ARRIVED without text is not a duplicate of anything — passing it through is the
@@ -1017,6 +1033,149 @@ check("P9 scraper_cache imports with the standard library alone "
                     for n in ast.walk(CACHE_AST) if isinstance(n, ast.Import) for a in n.names}
            | {(n.module or "").split(".")[0]
               for n in ast.walk(CACHE_AST) if isinstance(n, ast.ImportFrom)}})
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════
+section("N5A  IDENTITY IS THE RECORD, NOT THE BODY — a distinct record must survive")
+
+# The shapes below are the ones MEASURED on run #5, reduced to their smallest form:
+#   iana    1,595 TLDs, 751 sponsors — the body is the sponsor, the title is the TLD
+#   crates  6 Windows import-lib crates sharing one description
+#   go/rust an annual post whose body repeats verbatim, one per year
+_IANA = [{"text": "Binky Moon, LLC", "title": f".t{i}", "date": None, "time": None, "fields": None}
+         for i in range(20)]
+_CRATES = [{"text": "Import lib for Windows", "title": f"windows_{a}", "date": None, "time": None,
+            "fields": {"version": "v0.53.1"}} for a in ("x86_64_gnu", "aarch64_msvc", "i686_msvc")]
+_ANNUAL = [{"text": "Happy Birthday, Go!", "title": f"{y} Years of Go", "date": f"{2019+i}-11-10",
+            "time": None, "fields": None} for i, y in enumerate(("Ten", "Eleven", "Twelve"))]
+
+for _name, _set, _n in (("iana: 20 TLDs, one sponsor", _IANA, 20),
+                        ("crates: 3 crates, one description", _CRATES, 3),
+                        ("annual: 3 posts, one body", _ANNUAL, 3)):
+    _k, _d = SC.dedup_items([dict(x) for x in _set], SC.SimhashIndex(), source="s")
+    check(f"N5A {_name} → {_n} records survive", len(_k) == _n and not _d,
+          f"kept {len(_k)}, dropped {len(_d)}")
+
+# …and the SAME record twice is still one record, on both paths.
+check("N5A a genuine duplicate (same body AND same descriptors) is still dropped",
+      len(SC.dedup_items([dict(_IANA[0]), dict(_IANA[0])], SC.SimhashIndex(), source="s")[1]) == 1)
+_nearA = ("Our returns policy allows any unopened item to be sent back within thirty days of "
+          "delivery for a full refund, provided the original packaging is intact and undamaged")
+_nearB = _nearA + "."                      # different bytes, fingerprint distance 0
+assert SC.normalize_text(_nearA) != SC.normalize_text(_nearB), "fixture is exact, not near"
+assert SC.hamming(SC.simhash(_nearA), SC.simhash(_nearB)) <= SC.SIMHASH_DIST, "fixture is not near"
+_kn, _dn = SC.dedup_items([{"text": _nearA, "title": "Returns", "date": "2026-01-01"},
+                           {"text": _nearB, "title": "Returns", "date": "2026-01-01"}],
+                          SC.SimhashIndex(), source="s")
+check("N5A …including a NEAR duplicate of the same record", len(_kn) == 1 and len(_dn) == 1
+      and _dn[0]["match"].startswith("near"), f"match={_dn and _dn[0]['match']}")
+# ⚠️ THE DISCRIMINATOR MUST GATE THE NEAR PATH TOO. Folding it into the exact key alone would leave
+# every long-bodied annual repeat — the go.dev and rust-lang shapes — still being deleted.
+_kn2, _dn2 = SC.dedup_items([{"text": _nearA, "title": "Returns", "date": "2026-01-01"},
+                             {"text": _nearB, "title": "Returns", "date": "2019-01-01"}],
+                            SC.SimhashIndex(), source="s")
+check("N5A …but the same prose under a DIFFERENT date is two records (the NEAR path is gated too)",
+      len(_kn2) == 2 and not _dn2, f"kept {len(_kn2)}")
+
+# The identity rule itself: what is in it, what is deliberately not, and the empty-string contract.
+check("N5A the identity is title+date+time — asserted values, not judgements",
+      SC.IDENTITY_FIELDS == ("title", "date", "time"), str(SC.IDENTITY_FIELDS))
+check("N5A an item with NO descriptors yields '' — the pre-N5A behaviour, byte for byte",
+      SC.record_identity({"text": "x", "title": None, "date": None, "time": None}) == ""
+      and SC.record_identity({}) == "" and SC.record_identity("not a dict") == "")
+check("N5A …so two such items still collapse exactly as before",
+      len(SC.dedup_items([{"text": _nearA}, {"text": _nearA}], SC.SimhashIndex())[1]) == 1)
+# `fields` is EXCLUDED on measured evidence: stackoverflow emits date_modified/comment_count, and a
+# volatile value in an identity re-mints every record on the page at the next scrape.
+_vol = [{"text": "Q", "title": "T", "date": "2026-01-01", "time": None,
+         "fields": {"comment_count": str(n)}} for n in (6, 7)]
+check("N5A a VOLATILE field does not change the identity (a re-scrape must not re-mint)",
+      SC.record_identity(_vol[0]) == SC.record_identity(_vol[1]))
+check("N5A …and the receipt SAYS the two disagreed on `fields`, so the exclusion is reviewable",
+      (lambda d: bool(d) and d[0].get("differs") == ["fields"])(
+          SC.dedup_items(_vol, SC.SimhashIndex(), source="s")[1]))
+check("N5A a judgement (rating/sentiment/confidence) is NOT identity — the model wobbles on it",
+      SC.record_identity({"title": "T", "date": "d", "time": None, "rating": 5,
+                          "sentiment": "positive", "confidence": 0.9})
+      == SC.record_identity({"title": "T", "date": "d", "time": None, "rating": 1,
+                             "sentiment": "negative", "confidence": 0.4}))
+check("N5A a re-typeset heading is the same heading (whitespace is collapsed)",
+      SC.record_identity({"title": " Go's\n  Sweet 16 "}) == SC.record_identity({"title": "Go's Sweet 16"}))
+
+# Receipt integrity: `duplicate_of` has to name ONE record. It used to be f"{source}#{len(index)}",
+# and __len__ counts only fingerprinted entries — so every short item on a page shared one id.
+_ix5 = SC.SimhashIndex()
+SC.dedup_items([{"text": "Short one here"}, {"text": _nearA}, {"text": "Short two here"}],
+               _ix5, source="s")
+check("N5A every indexed record gets a UNIQUE id (a receipt must name one record, not a bucket)",
+      _ix5.seq == 3 and len({_ix5.next_id("s") for _ in range(50)}) == 50)
+_kr, _dr = SC.dedup_items([dict(_IANA[0]), dict(_IANA[0])], SC.SimhashIndex(), source="s")
+# `.get`, not `[...]`, on purpose: a mutation that REMOVES a receipt key must produce a named
+# failing check, not a traceback. A gate that crashes tells a reader strictly less than one that
+# says which property broke.
+check("N5A a drop receipt carries BOTH sides, so an auditor can disagree with it",
+      bool(_dr) and set(_dr[0].get("dropped") or {}) == {"title", "date", "time", "fields", "text"}
+      and (_dr[0].get("kept") or {}).get("title") == ".t0" and _dr[0].get("match") == "exact")
+
+# ── ONE RULE, IMPORTED — the two identity functions are one process apart ──────────────────────
+_ING_SRC = open(os.path.join(REPO, "brain", "ingest_scrape.py"), encoding="utf-8").read()
+_ING_AST = ast.parse(_ING_SRC)
+check("N5A brain/ingest_scrape IMPORTS record_identity from scraper_cache",
+      any(isinstance(n, ast.ImportFrom) and n.module == "scraper_cache"
+          and any(a.name == "record_identity" for a in n.names) for n in ast.walk(_ING_AST)))
+check("N5A …and does not restate the rule (a second copy is how the two start disagreeing)",
+      find_def(_ING_AST, "record_identity") is None)
+for _fn, _arg in (("_content_hash", "identity"), ("_content_key", "identity")):
+    _d = find_def(_ING_AST, _fn)
+    check(f"N5A brain/ingest_scrape.{_fn} takes the record identity",
+          _d is not None and _arg in [a.arg for a in _d.args.args], _fn)
+_bs = find_def(_ING_AST, "build_signals")
+check("N5A build_signals derives the identity and feeds it to external_id",
+      _bs is not None
+      and any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "record_identity"
+              for n in ast.walk(_bs))
+      and any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_content_hash"
+              and len(n.args) == 3 for n in ast.walk(_bs)))
+# The URL-free key is strictly MORE aggressive than external_id, so leaving the identity out of it
+# would re-open the whole defect one line below the fix (measured: 867 records, the identical set).
+_ig = find_def(_ING_AST, "ingest_signals")
+check("N5A …and the URL-free content key carries it too",
+      _ig is not None and any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_content_key"
+                              and len(n.args) == 2 for n in ast.walk(_ig)))
+_ek = find_def(_ING_AST, "_existing_keys")
+check("N5A _existing_keys derives the key a re-scrape would mint for a STORED row "
+      "(else a widened identity doubles everything the graph already holds)",
+      _ek is not None and any(isinstance(n, ast.Call)
+                              and getattr(n.func, "id", "") == "_content_hash" for n in ast.walk(_ek)))
+
+# ── AND THE INGEST KEYS ARE RUN, NOT JUST INSPECTED ───────────────────────────────────────────
+# A signature check proves a parameter EXISTS, not that it reaches the digest. The two functions
+# are lifted and executed rather than imported, because importing `brain.ingest_scrape` drags in
+# the database client and this gate must stay DB-free.
+import unicodedata as _ud                                                        # noqa: E402
+_keep = [n for n in _ING_AST.body
+         if (isinstance(n, ast.FunctionDef) and n.name in ("_content_hash", "_content_key", "_fold"))
+         or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in
+             ("_ZW", "_DASHES", "_PUNCT", "_WS", "DEDUP_MIN_TOKENS") for t in n.targets))]
+_ns = {"hashlib": hashlib, "os": os, "re": __import__("re"), "unicodedata": _ud}
+exec(compile(ast.Module(body=_keep, type_ignores=[]), "<ingest>", "exec"), _ns)
+_CH, _CK = _ns["_content_hash"], _ns["_content_key"]
+_BODY = "Binky Moon, LLC"
+_LONGBODY = "a body long enough to clear the eight word minimum token floor here"
+check("N5A external_id: two TLDs sharing a sponsor are TWO ids",
+      _CH("u", _BODY, SC.record_identity(_IANA[0])) != _CH("u", _BODY, SC.record_identity(_IANA[1])))
+check("N5A external_id: the SAME record on ?page=1 and ?page=2 is ONE id (identity is stable)",
+      _CH("u", _BODY, SC.record_identity(_IANA[0])) == _CH("u", _BODY, SC.record_identity(dict(_IANA[0]))))
+check("N5A external_id: an item with no descriptors keeps the pre-N5A digest",
+      _CH("u", _BODY, "") == _CH("u", _BODY))
+check("N5A content_key: the URL-free key separates them too "
+      "(it is more aggressive than external_id, so it must not be left behind)",
+      _CK(_LONGBODY, SC.record_identity(_ANNUAL[0])) != _CK(_LONGBODY, SC.record_identity(_ANNUAL[1]))
+      and _CK(_LONGBODY, "") != "")
+# The minimum-length floor exists so "Read more" cannot swallow every short blurb. Letting a long
+# heading push a two-word body over it would quietly repurpose the guard into its own opposite.
+check("N5A content_key: the length floor still measures the BODY ONLY",
+      _CK("too short", "a very long heading indeed that has many many words in it") == ""
+      and _CK("too short") == "")
 
 shutil.rmtree(_TMP, ignore_errors=True)
 

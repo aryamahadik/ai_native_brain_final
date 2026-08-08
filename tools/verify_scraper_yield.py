@@ -1106,37 +1106,63 @@ def g10_absent_title() -> None:
 _DIRECTIVE = ("&lt;DynamicPageList&gt; category={i} suppresserrors=true stablepages=only "
               "category=article googlehack=true showcurid=true &lt;/DynamicPageList&gt;")
 
+# The country column of fr.wikinews.org's stock/FX ticker — the words the model actually returned.
+_NAMES = ["Etats-Unis", "Royaume-Uni", "Japon", "Allemagne", "Australie", "Canada",
+          "Suisse", "Suede", "Norvege", "Danemark", "Islande"]
 
-def _unrendered_page(n=7):
-    """The fr.wikinews.org shape, reduced: a repeating day list whose bodies are DIRECTIVES.
 
-    ⚠️ THE ENTITIES ARE THE FIXTURE. Written as literal `<DynamicPageList>` the parser builds an
-    ELEMENT and the reader accepts the group (measured: 7 items returned, verdict False) — the whole
-    phenomenon is that a wiki HTML-ESCAPES a tag it cannot expand, so the directive arrives as a
-    visible TEXT NODE. A fixture that skips the escaping tests nothing.
+def _ticker(n=11):
+    """The FURNITURE: a ticker whose rows are a country label and two numbers.
+
+    Its own refusal is `median item text 22 chars < 40` — a READER threshold, i.e. exactly the kind
+    of reason that must NOT reach the model. It is in both fixtures so the two differ by one thing.
     """
-    rows = "".join(f'<div class="journee"><h3>Jour {i}</h3><p>{_DIRECTIVE.format(i=i)}</p></div>'
+    return "".join(f'<div class="cours"><a href="/p/{s}">{s}</a><span>{1000 + i},44</span>'
+                   f'<em>0,89 %</em></div>' for i, s in enumerate(_NAMES[:n]))
+
+
+def _journee(n=7):
+    """THE CONTENT LIST, unrendered: `div.journee`, one per day, each body a bare directive.
+
+    ⚠️ THE HTML ENTITIES ARE THE FIXTURE. Written as a literal `<DynamicPageList>` the parser builds
+    an ELEMENT and the reader ACCEPTS the group (measured: 7 items returned, verdict False). The
+    whole phenomenon is that a wiki HTML-ESCAPES a tag it cannot expand, so the directive arrives as
+    a visible TEXT NODE indistinguishable from prose. A fixture that skips the escaping tests nothing.
+    """
+    return "".join(f'<div class="journee"><h3>Jour {i}</h3><p>{_DIRECTIVE.format(i=i)}</p></div>'
                    for i in range(1, n + 1))
-    return f"<html><body><main>{rows}</main></body></html>"
 
 
-def _rendered_page(n=7):
-    """The SAME markup that did render — the control that keeps every check below non-vacuous."""
-    rows = "".join(
-        f'<div class="journee"><h3>Jour {i}</h3>'
-        f'<p>Un article publie le jour {i} avec un corps de texte reel et suffisamment long pour '
-        f'etre un vrai enregistrement de contenu.</p></div>' for i in range(1, n + 1))
-    return f"<html><body><main>{rows}</main></body></html>"
+def _unrendered_page():
+    """fr.wikinews.org reduced: an unrendered news list ABOVE the ticker. Verdict True."""
+    return f"<html><body><main>{_journee()}{_ticker()}</main></body></html>"
+
+
+def _rendered_page():
+    """⚠️ THE CONTROL, AND IT DIFFERS FROM THE FIXTURE ABOVE BY THE DIRECTIVE BLOCK AND NOTHING ELSE.
+
+    Same ticker, same labels, same model answer, same grounding outcome, and it falls through to the
+    model for the same reason the real page does — its only group is refused for thin text. The ONLY
+    variable between the two e2e directions is whether a reader said the page did not render, which
+    is the entire claim being tested.
+
+    An earlier version of this control used a page that RENDERED, and it was worthless: it was read
+    deterministically, the model was never called, and the check passed while testing nothing. A
+    control that does not reach the code under test is not a control.
+    """
+    return f"<html><body><main>{_ticker()}</main></body></html>"
 
 
 def _label_answer(n=11):
-    """A model answer of the shape fr.wikinews produced: country labels off a ticker, text == title."""
-    names = ["Etats-Unis", "Royaume-Uni", "Japon", "Allemagne", "Australie", "Canada",
-             "Suisse", "Suede", "Norvege", "Danemark", "Islande"]
+    """The answer fr.wikinews actually produced: country labels off the ticker, `text == title`.
+
+    Every label is VERBATIM on both pages, so grounding keeps all 11 — deliberately, because a
+    fixture where grounding did the work would prove nothing about this filter.
+    """
     return json.dumps({"page_type": "articles", "overall_sentiment": "neutral",
                        "overall_confidence": 0.8,
-                       "items": [{"type": "article", "title": names[i % len(names)],
-                                  "text": names[i % len(names)], "sentiment": "neutral",
+                       "items": [{"type": "article", "title": _NAMES[i % len(_NAMES)],
+                                  "text": _NAMES[i % len(_NAMES)], "sentiment": "neutral",
                                   "confidence": 0.5} for i in range(n)],
                        "pagination": {"type": "none", "href": None, "has_link": False}})
 
@@ -1186,8 +1212,13 @@ def g11_render_failure() -> None:
           f"{len(d_bad)} declines")
     check("G11 `_page_did_not_render` reads that verdict off the real declines",
           S._page_did_not_render(d_bad) is True)
-    check("G11 …and the SAME markup that rendered carries no verdict (non-vacuous control)",
+    check("G11 …and the control page — same ticker, no directive block — carries NO verdict",
           S._page_did_not_render(d_ok) is False, f"{len(d_ok)} declines")
+    # The control must fall to the MODEL for the same reason the real page does, or the e2e
+    # direction below tests nothing at all. Its refusal is a READER threshold, and that is the point.
+    check("G11 …and it still falls through to the model, refused on a READER threshold",
+          any("median item text" in d["why"] for d in d_ok),
+          "; ".join(d["why"][:40] for d in d_ok))
 
     # ⚠️ THE CHECK THIS GATE EXISTS FOR. Every OTHER refusal in the corpus is a reader's own limit
     # and must leave the model completely alone; a rule that fired on any of these would zero the
@@ -1225,17 +1256,51 @@ def g11_render_failure() -> None:
     # "only 1 item(s)" floor records — so the 12-record slice cut the one line that explains the
     # page, and the receipt's top reason was the TICKER. That cost this investigation a wrong first
     # conclusion, which is precisely what N4-D says a receipt must not do.
-    noise = [{"reader": "induction", "n": 1, "why": "only 1 item(s) — a content list has at least 4",
-              "measured": False} for _ in range(40)]
-    rf = {"reader": "induction", "n": 7, "measured": True,
-          "why": "an item's text is an unrendered template directive, not content — the page's "
-                 "list did not render"}
-    marks = S._partial_read_marks(noise + [rf], n_items=0)
-    check("G11 the render-failure record SURVIVES the slice, from position 41 of 41",
+    #
+    # ⚠️ THE TICKER RECORD IS PART OF THE FIXTURE AND MUST BE BIGGER THAN THE DIRECTIVE ONE.
+    # MUTATION-CAUGHT: with only the 7-item render record measured, `expect` is 7 and the EXISTING
+    # `measured and n == expect` rule promotes it for free — so deleting the render promotion
+    # entirely left this section green. The real page is not shaped that way: `_measured_candidates`
+    # there is 8 (`tr.blanco-hover`, the ticker), the render record is 7, and nothing promoted it.
+    # A fixture that makes the old rule sufficient is a fixture that cannot see the new one.
+    #
+    # ⚠️ THE NOISE HAS TO BE THE REAL NOISE, and MUTATION-CAUGHT TWICE ON THIS ONE FIXTURE:
+    #   v1  every filler record was `only 1 item(s)`, which `_low_value` DEMOTES to the last tier —
+    #       so the render record floated into the slice unaided and deleting the promotion changed
+    #       nothing. The real page's blockers are `no shared class or data-attribute` and the table
+    #       refusals, and NONE of those is low-value.
+    #   v2  the only measured record was the render one, so `expect == 7` and the pre-existing
+    #       `measured and n == expect` rule promoted it for free.
+    # The shape below is fr.wikinews.org's own: 124 declines, a LARGER measured group (the ticker,
+    # n=8) and 22 non-demoted records standing between document position 0 and the render record at
+    # 123. Without the promotion it is cut; the mutation suite is what proves that.
+    def _d(n, why, measured=False):
+        return {"reader": "induction", "n": n, "why": why, "measured": measured}
+
+    noise = ([_d(0, "no schema.org subjects are declared in this vocabulary (itemscope/itemtype)"),
+              _d(0, "no schema.org subjects are declared in this vocabulary (typeof)"),
+              _d(0, "no <rss> or <feed> root — this document is not a syndication feed")]
+             + [_d(0, "the table contains another table — a nesting this reader will not guess at")
+                for _ in range(13)]
+             + [_d(1, "only 1 item(s) — a content list has at least 4") for _ in range(100)]
+             + [_d(n, "no shared class or data-attribute — a run of bare prose or links")
+                for n in (21, 99, 39, 52, 28)])
+    ticker = _d(8, "median item text 33 chars < 40", True)
+    rf = _d(7, "an item's text is an unrendered template directive, not content — the page's "
+               "list did not render", True)
+    _dec = noise + [ticker, _d(7, "median item text 31 chars < 40", True), rf]
+    check("G11 the ranking fixture is the real page's shape (124 declines, render record last)",
+          len(_dec) == 124 and _dec[-1] is rf, f"{len(_dec)} declines")
+    marks = S._partial_read_marks(_dec, n_items=0)
+    check("G11 the fixture reproduces the real shape: the LARGEST measured group is not the "
+          "render-failed one, so the pre-existing promotion cannot carry it",
+          marks.get("_reader_expected") == 8, str(marks.get("_reader_expected")))
+    check("G11 the render-failure record SURVIVES the slice, from position 42 of 42",
           any(S._RENDER_FAILURE_MARKERS[0] in d["why"] for d in marks["_reader_declines"]),
           f"{len(marks['_reader_declines'])} kept")
-    check("G11 …and it is FIRST, ahead of the floor chatter it was buried behind",
-          S._RENDER_FAILURE_MARKERS[0] in marks["_reader_declines"][0]["why"])
+    check("G11 …and it is promoted ahead of the 40 floor records it was buried behind",
+          any(S._RENDER_FAILURE_MARKERS[0] in d["why"] for d in marks["_reader_declines"][:2]),
+          marks["_reader_declines"][0]["why"][:60])
     check("G11 …and the page is marked", marks.get("_reader_render_failed") is True, str(marks)[:90])
     check("G11 …and a page whose list did not render is a PARTIAL read, so `🟢 OPEN` cannot claim it",
           marks.get("_reader_partial") is True)
@@ -1267,13 +1332,17 @@ def g11_render_failure() -> None:
         check("G11 e2e: …and still reports what the model returned",
               bad.get("_zero_dropped") == 11, str(bad.get("_zero_dropped")))
 
-        # ⚠️ THE DIRECTION THAT MATTERS MORE. Identical model answer, a page with NO verdict: every
-        # item must survive. A list of country NAMES is a real records page — this corpus contains
-        # one — and a rule that ate it would be the worse defect by the margin this whole design is
-        # built around. MUTATION-CAUGHT: dropping the `_page_did_not_render` gate from the filter
-        # leaves every check above green and turns this one red.
+        # ⚠️ THE DIRECTION THAT MATTERS MORE, and the two inputs differ by the directive block ALONE.
+        # Same ticker, same model answer, same grounding outcome, same fall-through to the model —
+        # only the verdict differs. Every item must survive: a list of country NAMES is a real
+        # records page (this corpus contains one, ja.wikipedia's 国の一覧), and a rule that ate it
+        # would be the worse defect by the margin this whole design is built around.
+        # MUTATION-CAUGHT: dropping the `_page_did_not_render` gate from the filter leaves every
+        # check above green and turns this one red — 11 → 0.
         calls["n"] = 0
         good = json.loads(S.process_html(_rendered_page(), "https://x.test/list", "countries"))
+        check("G11 e2e: the control reached the MODEL too (or it is not a control)",
+              calls["n"] == 1, f"calls={calls['n']}")
         check("G11 e2e: WITHOUT the verdict the same 11 label items are ALL KEPT",
               len(good.get("items") or []) == 11, f"items={len(good.get('items') or [])}")
         check("G11 e2e: …and the page is not marked, filtered or re-labelled in any way",
@@ -1299,20 +1368,52 @@ def g11_render_failure() -> None:
 
     # ── 6. the prompt note: present only with the verdict, and OUTSIDE the untrusted fence ───────
     src = SRC
-    fn = ast.get_source_segment(SRC, next(
-        n for n in ast.walk(TREE) if isinstance(n, ast.FunctionDef) and n.name == "process_html"))
+    ph_node = next(n for n in ast.walk(TREE)
+                   if isinstance(n, ast.FunctionDef) and n.name == "process_html")
+    fn = ast.get_source_segment(SRC, ph_node)
     i_note = fn.find("UNRENDERED TEMPLATE MARKUP")
     i_end = fn.find("<<<END_PAGE_CONTENT>>>")
     check("G11 the model is TOLD the list did not render", i_note > 0)
     check("G11 …and the note is appended AFTER the untrusted fence, never inside it — a rule placed "
           "inside is a rule the security preamble tells the model to ignore",
-          i_end > 0 and i_note > i_end)
-    check("G11 …and it is gated on the verdict, so no other page's prompt (or cache key) moves",
-          "if _page_did_not_render(_declines):" in fn)
+          i_end > 0 and i_note > i_end, f"note@{i_note} fence-end@{i_end}")
+
+    # ⚠️ AST, NOT A SUBSTRING, AND THE MUTATION SUITE IS WHY. `"if _page_did_not_render(_declines):"
+    # in fn` was satisfied by the FILTER's guard further down the same function, so ungating the
+    # PROMPT — sending the note on every page, and moving every page's cache key with it — left this
+    # check green. Assert on the statement that actually guards `full_prompt +=`.
+    def _verdict_guarded(node) -> bool:
+        return isinstance(node, ast.If) and any(
+            isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            and c.func.id == "_page_did_not_render" for c in ast.walk(node.test))
+
+    _note_guard = [n for n in ast.walk(ph_node) if _verdict_guarded(n) and any(
+        isinstance(s, ast.AugAssign) and isinstance(s.target, ast.Name)
+        and s.target.id == "full_prompt" for s in ast.walk(n))]
+    check("G11 …and the note is gated on the verdict, so no other page's prompt — or cache key — moves",
+          len(_note_guard) == 1, f"{len(_note_guard)} guarded `full_prompt +=` blocks")
+
+    _filter_guard = [n for n in ast.walk(ph_node) if _verdict_guarded(n) and any(
+        isinstance(s, ast.Call) and isinstance(s.func, ast.Name)
+        and s.func.id == "_is_bodyless_record" for s in ast.walk(n))]
+    check("G11 …and the FILTER is gated on the verdict structurally, not only behaviourally",
+          len(_filter_guard) == 1, f"{len(_filter_guard)} guarded filter blocks")
+    check("G11 …and `_is_bodyless_record` is reachable from NOWHERE else in the module — the gate "
+          "is the safety argument and an ungated second caller would silently void it",
+          sum(1 for n in ast.walk(TREE) if isinstance(n, ast.Call)
+              and isinstance(n.func, ast.Name) and n.func.id == "_is_bodyless_record") == 1)
 
     # ── 7. the run says so out loud ──────────────────────────────────────────────────────────────
     check("G11 the crawl loop has a `render_failed` reason of its own",
           '"render_failed": (' in src)
+    # MEASURED LIVE: once the prompt note shipped, the model returned NOTHING on fr.wikinews (549 →
+    # 67 output tokens), so `_zero_reason` is honestly `model_empty` — a label that invites a retry
+    # on a page where a retry provably cannot work. The page verdict must survive that.
+    check("G11 …and the page verdict is APPENDED even when the model's own reason is something else",
+          'if result_json.get("_reader_render_failed") and _zr != "render_failed":' in src)
+    check("G11 …and the measured count is never offered as a count of what was ASKED for — those 8 "
+          "are the ticker, and an unqualified number sends a reader hunting for 8 lost articles",
+          "(in OTHER groups — the list you asked for did not render)" in src)
     check("G11 …and leads the PARTIAL READ line with the render verdict, not with the ticker count",
           'if result_json.get("_reader_render_failed"):' in src)
     check("G11 …and the filter runs on the POST-grounding items, so the two receipts stay separate",

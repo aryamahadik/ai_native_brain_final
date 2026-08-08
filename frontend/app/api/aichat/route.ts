@@ -1204,7 +1204,7 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               // (1.12-1.44x) — quote the direction, not a multiple. Wall clock is unusable here:
               // the SAME arm measured 390s, 659s and 906s across three runs.
               "SIZE MATTERS: this document is a single tool argument, so a long one is slow to " +
-              "produce and can be cut off mid-way. Keep what YOU write under ~60 KB.\n" +
+              "produce and can be cut off mid-way. Keep what YOU write under ~15 KB — and note that this is NOT a limit on how rich the page is. Depth comes from the CODE, not from its length: one chart function called six times, one row template looped over every record, one shared style block. A page that repeats near-identical markup is not more detailed, it is just slower to write and likelier to be cut off before it reaches the user.\n" +
               "VISUALISING AN ATTACHED FILE — do this, it is the difference between a page that " +
               "arrives and one that never finishes: write `const DATA = __ATTACHMENT_JSON__;` in " +
               "your <script> and the server replaces that token with the attached file's FULL " +

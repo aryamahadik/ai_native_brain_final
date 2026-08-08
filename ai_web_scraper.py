@@ -7341,9 +7341,29 @@ async def scrape_multiple_urls_to_file(
                             f"returned {result_json.get('_zero_dropped') or 0} item(s) and every "
                             f"one was page furniture carrying no body of its own"),
                     }.get(_zr, "no items were extracted")
+                    # ── N7: THE PAGE-LEVEL FACT SURVIVES WHATEVER THE MODEL DID ─────────────────
+                    # `_zero_reason` is about the MODEL and stays that way — MEASURED live, once the
+                    # prompt note was added the model returned nothing at all, so the reason is
+                    # honestly `model_empty` and the filter never fired. But `model_empty` invites a
+                    # retry, and on this page a retry cannot work: the list is unrendered markup in
+                    # the DOM and no model will find what is not there. So the page verdict is
+                    # APPENDED rather than substituted — both facts are true and they answer
+                    # different questions ("what did the model do" / "what can be done about it").
+                    if result_json.get("_reader_render_failed") and _zr != "render_failed":
+                        _why += (" — and this page's list DID NOT RENDER (it is unrendered template "
+                                 "markup in the DOM), so there was nothing here to extract and "
+                                 "re-running will not change that")
                     if _contradicted:
-                        print(f"⛔ NO DATA from {url} — {_why}. This page's own readers measured "
-                              f"{_reader_expect or _reader_over or 'more'} record(s) on it, so this "
+                        # ⚠️ AND THE COUNT MUST NOT BE OFFERED AS A COUNT OF THE THING ASKED FOR.
+                        # On fr.wikinews `_reader_expected` is 8 and those 8 are the STOCK TICKER
+                        # (`tr.blanco-hover`, refused for thin text) — the news list is the 7
+                        # unrendered directives. Printing "your readers measured 8 records" sends a
+                        # reader hunting for 8 missing articles that were never articles.
+                        _cnt = (f"measured {_reader_expect or _reader_over or 'more'} record(s) on "
+                                f"it (in OTHER groups — the list you asked for did not render)"
+                                if result_json.get("_reader_render_failed")
+                                else f"measured {_reader_expect or _reader_over or 'more'} record(s) on it")
+                        print(f"⛔ NO DATA from {url} — {_why}. This page's own readers {_cnt}, so this "
                               f"is a LOSS and the site is reported INCOMPLETE.")
                     else:
                         print(f"⚪ NO DATA from {url} — {_why}. No reader found records here "

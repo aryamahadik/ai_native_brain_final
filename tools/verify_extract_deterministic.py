@@ -1819,6 +1819,74 @@ check("D23 the new rule introduces NO key collision the old rule did not already
       not _new_collisions, f"(collisions: {_new_collisions[:3]})")
 
 
+# ── N5-C. `C++` AND `C` NORMALISED TO THE SAME KEY ───────────────────────────────────────────────
+# `\W+` → `_` followed by `.strip("_")` DELETES a trailing symbol outright, so both headings became
+# `c` — and the caller is `if not key or key in fields: continue`, which drops the second column with
+# no record anywhere. `C#` survived only because `#` was already transliterated.
+check("D23 `C++` and `C` are DIFFERENT keys — a trailing symbol that carries meaning IN the name is "
+      "transliterated, not deleted",
+      SX._label_field_name("C++") != SX._label_field_name("C")
+      and SX._label_field_name("C++") == "c_plus_plus" and SX._label_field_name("C") == "c",
+      f"({SX._label_field_name('C++')!r} vs {SX._label_field_name('C')!r})")
+check("D23 …and the symbol rule stays consistent across the whole family",
+      [SX._label_field_name(_t) for _t in ("C#", "F#", "A+", "% of world")]
+      == ["c_num", "f_num", "a_plus", "pct_of_world"],
+      f"({[SX._label_field_name(_t) for _t in ('C#', 'F#', 'A+', '% of world')]})")
+# ⚠️ `-` IS DELIBERATELY NOT TRANSLITERATED, even though `C--` collides with `C` by the same
+# mechanism. A hyphen is an ordinary word separator in a heading, so transliterating it would rewrite
+# `objective_c` → `objective_minus_c` across the corpus to rescue a language essentially no page
+# tabulates. Pinned so the asymmetry is a decision on the record rather than an oversight.
+check("D23 …and a HYPHEN is still a word separator, not a symbol — `Objective-C` keeps its key",
+      SX._label_field_name("Objective-C") == "objective_c"
+      and SX._label_field_name("Year-over-year") == "year_over_year",
+      f"({SX._label_field_name('Objective-C')!r}, {SX._label_field_name('Year-over-year')!r})")
+
+
+def _pre_n5c_label_key(label):
+    """The rule as it shipped BEFORE `+` was transliterated — so the sweep is a COMPARISON.
+
+    ⚠️ Deliberately does NOT read `SX._LABEL_SYMBOLS`: that tuple now contains `+`, so borrowing it
+    would compare the new rule against itself and report a clean sweep no matter what.
+    """
+    t = SX.unicodedata.normalize("NFKC", str(label or "")).strip()
+    while True:
+        stripped = SX._LABEL_CITE_RX.sub("", t)
+        if stripped == t or not stripped:
+            break
+        t = stripped
+    if not t:
+        return None
+    for sym, word in (("%", " pct "), ("#", " num "), ("&", " and ")):
+        t = t.replace(sym, word)
+    t = SX._CAMEL_RX.sub(r"_\1", t)
+    return re.sub(r"\W+", "_", t, flags=re.UNICODE).strip("_").lower()[:80] or None
+
+
+# ⚠️ THE WAY THIS FIX COULD BE WORSE THAN THE DEFECT, measured rather than argued: if transliterating
+# `+` mapped two headings that USED to differ onto one key, it would trade one silent column loss for
+# another. Swept over every `<th>` AND every `<dt>` on every page of the real corpus — `<dt>` included
+# because `_label_field_name` is the key rule for definition lists too, and a sweep that only looked
+# at tables would not have seen half its own blast radius.
+_plus_labels, _plus_new, _plus_old = 0, [], []
+for _n in sorted(_GT):
+    _soup = soup_of(real_fixture(_n))
+    _labels = {re.sub(r"\s+", " ", _el.get_text(" ", strip=True))
+               for _el in _soup.find_all(["th", "dt"], limit=800)}
+    _plus_labels += len(_labels)
+    for _keyfn, _bucket in ((SX._label_field_name, _plus_new), (_pre_n5c_label_key, _plus_old)):
+        _by = {}
+        for _l in _labels:
+            _by.setdefault(_keyfn(_l), set()).add(_l)
+        _bucket += [(_n, _k, sorted(_ls)) for _k, _ls in _by.items()
+                    if _k is not None and len(_ls) > 1]
+_plus_regress = [_c for _c in _plus_new if _c not in _plus_old]
+check(f"D23 transliterating `+` introduces NO new key collision anywhere in the real corpus — swept "
+      f"{_plus_labels} distinct <th>/<dt> labels across {len(_GT)} pages",
+      not _plus_regress,
+      f"({_plus_labels} labels; before={len(_plus_old)} collisions, after={len(_plus_new)}, "
+      f"introduced={len(_plus_regress)} {_plus_regress[:2]})")
+
+
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 section("D24 A DATED <dl> IS A DIARY, NOT A GLOSSARY — the `<dt>` names a role, and the role can "
         "be a date")
@@ -1910,6 +1978,165 @@ check("D25 …and the rule is ANCHORED: the one item carrying trailing prose is 
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D26 THE DATED-LIST JUDGEMENT IS NOT ENGLISH-ONLY — and half-recognising a month was worse "
+        "than not recognising it")
+# N5-B. `_is_dateish` decides whether a `<dt>` run is a DIARY; `_iso_date` decides what date each
+# entry carries. They were built from two different vocabularies, and the GAP between them was the
+# defect: on a German list `_is_dateish` matched 4 of 12 months (the four Germans spell as English
+# does) while `_iso_date` read 0 of 12 — so the list cleared the diary bar, stopped being read as a
+# glossary, and then no entry could be placed in time. Recognising a name well enough to change a
+# decision but not well enough to act on it is strictly worse than not recognising it at all.
+_LANG_MONTHS = {
+    "en": "January February March April May June July August September October November December",
+    "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember",
+    "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+    "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+    "it": "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre "
+          "dicembre",
+    "pt": "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro",
+    "nl": "januari februari maart april mei juni juli augustus september oktober november december",
+}
+# The form each language actually PUBLISHES — the vocabulary is only half the problem. German writes
+# an ordinal dot (`7. August 2026`) and Portuguese/Spanish write the connector out (`7 de agosto de
+# 2026`); neither fits the English pattern, which is why the four shared month names still parsed to
+# None before this fix.
+_LANG_FORM = {"en": "7 {m} 2026", "de": "7. {m} 2026", "fr": "7 {m} 2026", "es": "7 de {m} de 2026",
+              "it": "7 {m} 2026", "pt": "7 de {m} de 2026", "nl": "7 {m} 2026"}
+_cov = {}
+for _lang, _names in _LANG_MONTHS.items():
+    _ms = _names.split()
+    _f = _LANG_FORM[_lang]
+    _cov[_lang] = (sum(1 for _m in _ms if SX._is_dateish(_f.format(m=_m))),
+                   sum(1 for _i, _m in enumerate(_ms, 1)
+                       if SX._iso_date(_f.format(m=_m)) == f"2026-{_i:02d}-07"))
+check("D26 every supported language reads 12/12 months in the form it actually publishes — German "
+      "was 4/12 dateish and 0/12 readable, French and Spanish 0/12 on both",
+      all(_c == (12, 12) for _c in _cov.values()),
+      f"({ {_l: f'{_a}/12 dateish, {_b}/12 read' for _l, (_a, _b) in _cov.items()} })")
+
+# ⚠️ THE INVARIANT THAT MAKES THE DEFECT UNREACHABLE, not merely fixed. `_is_dateish` is ALLOWED to
+# be looser than `_iso_date` in exactly one way — the year may be absent, where `_iso_date` rightly
+# refuses to invent one. Any OTHER divergence recreates the 4-of-12 failure. So: a string this
+# corpus calls date-shaped AND that carries a 4-digit year must be readable, over every month of
+# every language in every supported syntax.
+_inv_bad = []
+for _lang, _names in _LANG_MONTHS.items():
+    for _m in _names.split():
+        for _f in ("7 {m} 2026", "7. {m} 2026", "7 de {m} de 2026", "{m} 7, 2026", "{m} 7 2026",
+                   "1er {m} 2026", "31 {m} 2026", "31. {m} 2026"):
+            _s = _f.format(m=_m)
+            if SX._is_dateish(_s) and SX._iso_date(_s) is None:
+                _inv_bad.append((_lang, _s))
+check("D26 dateish AND a 4-digit year ⟹ readable — the ONE allowed asymmetry is the missing year, "
+      "and any other gap is the defect returning",
+      not _inv_bad, f"({len(_inv_bad)} violations, e.g. {_inv_bad[:3]})")
+
+check("D26 …and the year-less asymmetry is still DELIBERATELY there — `Aug. 4` is date-SHAPED and "
+      "still unreadable, because the year would have to be invented",
+      SX._is_dateish("Aug. 4") and SX._iso_date("Aug. 4") is None
+      and SX._is_dateish("4. August") and SX._iso_date("4. August") is None,
+      f"({SX._iso_date('Aug. 4')!r}, {SX._iso_date('4. August')!r})")
+
+# ⚠️ WIDENING THE VOCABULARY MUST NOT WIDEN THE REFUSAL. A month NAME states which month is meant in
+# every language in the table; `05/08/2026` states it in none of them. Adding languages adds names
+# to read, never a numeric form to guess at.
+_refused = {_s: SX._iso_date(_s) for _s in
+            ("05/08/2026", "03/04/2026", "7/8/26", "2026", "08.05.2026", "2026/08/05")}
+check("D26 an ambiguous purely-numeric date is STILL refused in every form — 7 languages of month "
+      "names bought no licence to guess at `05/08/2026`",
+      all(_v is None for _v in _refused.values()), f"({_refused})")
+
+# One table drives the matcher AND the reader, so a name the regex can match is a name the lookup
+# can resolve. Asserted structurally rather than by sampling: every alternative in the pattern is
+# resolved back through the public lookup.
+_alt_names = [_a.replace("\\", "") for _a in SX._MONTH_ALT.split("|")]
+check("D26 the matcher and the reader share ONE vocabulary — every name the pattern can match "
+      "resolves to a month, so the two cannot drift apart by adding a name to one of them",
+      _alt_names and all(SX._month_index(_a) for _a in _alt_names),
+      f"({len(_alt_names)} names; unresolvable: {[a for a in _alt_names if not SX._month_index(a)][:3]})")
+
+# MEASURED across the whole table: no spelling means one month in one language and another month in
+# a different one, which is what lets a page in an unknown language still be read correctly.
+_conflict = [_a for _a in _alt_names
+             if len({SX._month_index(_a)}) != 1 or SX._month_index(_a) is None]
+check("D26 …and no spelling is ambiguous ACROSS languages, so the reader needs no language context",
+      not _conflict and len(set(_alt_names)) == len(_alt_names),
+      f"({len(_alt_names)} names, {len(set(_alt_names))} distinct)")
+
+# ⚠️ THE PREFIX HAZARD THAT FORCED WHOLE-NAME LOOKUP. The old readers did `_MONTHS.get(mon[:3])`,
+# which is correct for English and silently wrong for French: `juin` and `juillet` both truncate to
+# `jui`, so a prefix rule reads every French July as a June — a date wrong by a month, which is the
+# exact harm `_iso_date`'s numeric refusal exists to prevent.
+check("D26 French July is not read as June — the `jui` prefix collision is why the lookup is on the "
+      "WHOLE name and never on `name[:3]`",
+      SX._month_index("juillet") == 7 and SX._month_index("juin") == 6
+      and SX._iso_date("7 juillet 2026") == "2026-07-07"
+      and SX._iso_date("7 juin 2026") == "2026-06-07",
+      f"(juillet={SX._month_index('juillet')}, juin={SX._month_index('juin')}, "
+      f"'7 juillet 2026'→{SX._iso_date('7 juillet 2026')!r})")
+
+check("D26 the length ceiling still clears the longest readable date — the wider Spanish/Portuguese "
+      "syntax is 24 characters against a cap of 32, so widening the syntax did not outgrow it",
+      SX._is_dateish("31 de septiembre de 2026")
+      and len("31 de septiembre de 2026") < SX._DATEISH_MAX_CHARS,
+      f"(longest={len('31 de septiembre de 2026')}, cap={SX._DATEISH_MAX_CHARS})")
+# ⚠️ THE CAP AND THE ANCHOR DO DIFFERENT JOBS, and an earlier version of this check credited the cap
+# with the anchor's work — it paired the cap with a prose sentence, which is refused because it does
+# not MATCH, at any length. That check could not go red when the cap was removed, i.e. it was
+# vacuous. MEASURED: `We shipped this in August 2026 …` fails the anchored pattern outright, while
+# `(((((((((((((7 de agosto de 2026)))))))))))))` MATCHES it (leading/trailing `\W*` is deliberate)
+# at 45 characters and is refused by the ceiling alone. Each is now asserted against the rule that
+# actually rejects it.
+check("D26 …and the ceiling is what refuses a date buried in decoration, which the pattern's own "
+      "`\\W*` margins would otherwise admit",
+      bool(SX._DATEISH_RX.match("(((((((((((((7 de agosto de 2026)))))))))))))"))
+      and not SX._is_dateish("(((((((((((((7 de agosto de 2026)))))))))))))"),
+      f"(len=45, cap={SX._DATEISH_MAX_CHARS})")
+check("D26 …while ORDINARY PROSE is refused by the ANCHOR, not by the ceiling — a sentence that "
+      "merely mentions a month is not date-shaped at any length",
+      not SX._DATEISH_RX.match("We shipped this in August 2026 and it was three weeks late")
+      and not SX._is_dateish("We shipped this in August 2026 and it was three weeks late"),
+      "(anchored match: False)")
+
+# ── the real-markup pair: same publisher, same list, same markup, ONLY the language differs ───────
+_gnu_pt = SX.dl_items(soup_of(real_fixture("gnu_press_ptbr")))
+_gnu_en = SX.dl_items(soup_of(real_fixture("gnu_press_en")))
+check("D26 every gnu.org pt-BR press entry is placeable in time — 0 of 33 were, because "
+      "`14 de Janeiro de 2004` matched no pattern the reader had",
+      len(_gnu_pt) == _GT["gnu_press_ptbr"]["items"] and all(_i.get("date") for _i in _gnu_pt),
+      f"({sum(1 for _i in _gnu_pt if _i.get('date'))}/{len(_gnu_pt)}, "
+      f"first={_gnu_pt[0].get('date') if _gnu_pt else None})")
+check("D26 …and no pt-BR record is TITLED with its own date, nor claims glossary vocabulary for a "
+      "diary — the N4-B defect reached purely by changing language",
+      not any(_i.get("title") for _i in _gnu_pt)
+      and sorted({_k for _i in _gnu_pt for _k in (_i.get("fields") or {})}) == ["date", "description"],
+      f"(titles={[_i.get('title') for _i in _gnu_pt[:2]]}, "
+      f"keys={sorted({_k for _i in _gnu_pt for _k in (_i.get('fields') or {})})})")
+check("D26 …and its ENGLISH TWIN reads identically, which is what makes the pair evidence: the only "
+      "variable between the two pages is the language, not the markup",
+      len(_gnu_en) == len(_gnu_pt) == 33
+      and [( _i.get("title"), bool(_i.get("date"))) for _i in _gnu_en]
+          == [(_i.get("title"), bool(_i.get("date"))) for _i in _gnu_pt],
+      f"(en: {sum(1 for _i in _gnu_en if _i.get('date'))}/{len(_gnu_en)} dated, "
+      f"pt: {sum(1 for _i in _gnu_pt if _i.get('date'))}/{len(_gnu_pt)} dated)")
+check("D26 …and the two pages read the SAME dates, in ISO, from two different spellings",
+      [_i["date"] for _i in _gnu_en] == [_i["date"] for _i in _gnu_pt],
+      f"(en[:3]={[_i['date'] for _i in _gnu_en[:3]]}, pt[:3]={[_i['date'] for _i in _gnu_pt[:3]]})")
+
+# ⚠️ THE OTHER DIRECTION — a wider month vocabulary must not turn a GLOSSARY into a diary. This is
+# the regression the fix could most easily have caused, and it is checked on the corpus's largest
+# definition list rather than argued.
+_gloss = SX.dl_items(soup_of(real_fixture("python_glossary")))
+check("D26 a glossary is STILL a glossary — 174 term/definition pairs, none of them dated",
+      len(_gloss) == _GT["python_glossary"]["items"]
+      and sorted({_k for _i in _gloss for _k in (_i.get("fields") or {})}) == ["definition", "term"]
+      and not any(_i.get("date") for _i in _gloss),
+      f"({len(_gloss)} entries, "
+      f"keys={sorted({_k for _i in _gloss for _k in (_i.get('fields') or {})})}, "
+      f"dated={sum(1 for _i in _gloss if _i.get('date'))})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
 section("D9 MUTATION TABLE — every check above must be able to go RED")
 
 # ⚠️ EVERY MUTATION IS ASSERTED TO HAVE APPLIED BEFORE ITS VERDICT IS BELIEVED. A replacement that
@@ -1931,6 +2158,33 @@ def mutate_knob(label, knob, value, probe, expect_change=True):
     caught = (after != before) if expect_change else (after == before)
     _MUT.append((label, applied, caught, f"{before} → {after}"))
     check(f"D9 (setup) {label}: the mutation actually changed the knob", applied,
+          "— an unchanged knob reports a false 'not caught'")
+    check(f"D9 {label} → CAUGHT", caught, f"({before} → {after})")
+
+
+def mutate_knobs(label, values: dict, probe, expect_change=True):
+    """Flip SEVERAL knobs together, re-run a probe, and put them all back.
+
+    ⚠️ NEEDED BECAUSE A DERIVED CONSTANT DOES NOT FOLLOW ITS SOURCE. `_MONTH_ALT` and the two date
+    patterns are built FROM `_MONTH_NAMES` at import, so flipping the table alone shrinks what the
+    READER can resolve while leaving what the MATCHER can match untouched — which is a different
+    defect (the half-recognised state) from the one being modelled. Restoring the real pre-N5-B
+    behaviour means flipping the whole derived set at once, and a single-knob helper would silently
+    model the wrong thing while reporting a clean catch.
+    """
+    old = {k: getattr(SX, k) for k in values}
+    applied = any(old[k] != v for k, v in values.items())
+    for k, v in values.items():
+        setattr(SX, k, v)
+    try:
+        after = probe()
+    finally:
+        for k, v in old.items():
+            setattr(SX, k, v)
+    before = probe()
+    caught = (after != before) if expect_change else (after == before)
+    _MUT.append((label, applied, caught, f"{before} → {after}"))
+    check(f"D9 (setup) {label}: the mutation actually changed the knobs", applied,
           "— an unchanged knob reports a false 'not caught'")
     check(f"D9 {label} → CAUGHT", caught, f"({before} → {after})")
 
@@ -2740,6 +2994,88 @@ mutate_src("…and the directive-body requirement is dropped, so a matching tag 
            "_is_unrendered_markup",
            _ret_const("bool(_ESCAPED_ELEMENT_RX.match(str(text or '').strip()))"),
            _probe_code_sample)
+
+# ── N5-B / N5-C ──────────────────────────────────────────────────────────────────────────────────
+_PT_SOUP = soup_of(real_fixture("gnu_press_ptbr"))
+_probe_pt_dated = lambda: sum(1 for i in SX.dl_items(_PT_SOUP) if i.get("date"))         # noqa: E731
+_probe_pt_keys = lambda: sorted({k for i in SX.dl_items(_PT_SOUP)                        # noqa: E731
+                                 for k in (i.get("fields") or {})})
+_probe_de_iso = lambda: SX._iso_date("7. August 2026")                                   # noqa: E731
+_probe_fr_july = lambda: SX._iso_date("7 juillet 2026")                                  # noqa: E731
+_probe_cpp = lambda: SX._label_field_name("C++") == SX._label_field_name("C")            # noqa: E731
+
+# THE DEFECT ITSELF, restored — the whole derived set, so the vocabulary shrinks for the MATCHER and
+# the READER together. That is the genuine pre-N5-B state: `_is_dateish` stops matching a Portuguese
+# date, the `<dt>` run misses the diary bar, and the list goes back to being read as a glossary.
+_EN_ONLY = {**SX._MONTHS, "sept": 9,
+            **{_m: _i for _i, _m in enumerate(
+                ("january february march april may june july august september october november "
+                 "december").split(), 1)}}
+_EN_ALT = "|".join(re.escape(_m) for _m in sorted(_EN_ONLY, key=lambda m: (-len(m), m)))
+_EN_KNOBS = {
+    "_MONTH_NAMES": _EN_ONLY,
+    "_MONTH_ALT": _EN_ALT,
+    "_WORD_DATE_RX": re.compile(
+        rf"\b(?:(?P<d1>\d{{1,2}}){SX._DAY_ORD}{SX._DAY_MON_SEP}(?P<mon>{_EN_ALT})|"
+        rf"(?P<mon2>{_EN_ALT})\.?\s+(?P<d2>\d{{1,2}}){SX._DAY_ORD})"
+        rf"{SX._MON_YEAR_SEP}(?P<y>\d{{4}})\b", re.I),
+    "_DATEISH_RX": re.compile(
+        rf"^\W*(?:\d{{4}}-\d{{2}}-\d{{2}}|"
+        rf"(?:{_EN_ALT})\.?\s+\d{{1,2}}{SX._DAY_ORD}|"
+        rf"\d{{1,2}}{SX._DAY_ORD}{SX._DAY_MON_SEP}(?:{_EN_ALT}))"
+        rf"(?:{SX._MON_YEAR_SEP}\d{{4}})?\W*$", re.I),
+}
+mutate_knobs("the month vocabulary is English-only again (N5-B — 33 pt-BR dates are lost)",
+             _EN_KNOBS, _probe_pt_dated)
+mutate_knobs("…and with it the pt-BR payload goes back to claiming glossary vocabulary for a diary",
+             _EN_KNOBS, _probe_pt_keys)
+
+# ⚠️ THE ASYMMETRY, ISOLATED. The vocabulary is untouched here — only the READER's lookup is
+# crippled — so `_is_dateish` still matches every pt-BR date while `_iso_date` reads none of them.
+# That is precisely the 4-of-12 state: the list is judged a diary and then nothing can be dated.
+mutate_src("the reader's month lookup fails while the MATCHER still matches — the exact "
+           "half-recognised state that was worse than recognising nothing",
+           "_month_index", _ret_const("None"), _probe_pt_dated)
+mutate_src("the month lookup goes back to a 3-char prefix, so French July is read as June",
+           "_month_index", _ret_const("_MONTHS.get(str(name or '').strip().lower()[:3])"),
+           _probe_fr_july)
+# The SYNTAX half, separately from the vocabulary half: German's ordinal dot.
+mutate_knob("the ordinal dot is dropped from the date syntax, so `7. August 2026` is unreadable "
+            "even though its month name is spelled exactly as English spells it",
+            "_WORD_DATE_RX",
+            re.compile(rf"\b(?:(?P<d1>\d{{1,2}})\s*(?:st|nd|rd|th)?\s+(?P<mon>{SX._MONTH_ALT})|"
+                       rf"(?P<mon2>{SX._MONTH_ALT})\s+(?P<d2>\d{{1,2}})\s*(?:st|nd|rd|th)?)"
+                       rf",?\s+(?P<y>\d{{4}})\b", re.I),
+            _probe_de_iso)
+# ⚠️ THE REGRESSION A WIDER VOCABULARY COULD MOST EASILY CAUSE, modelled directly: if the month
+# table grew until an ordinary GLOSSARY term looked date-shaped, a 174-entry vocabulary would be
+# re-read as a diary and lose its term/definition roles. Driven to the limit — every term dateish —
+# because python_glossary has 0 of 176 dateish `<dt>` today and no realistic widening reaches it,
+# so a subtler mutation would be caught by nothing and prove nothing.
+_probe_gloss_keys = lambda: sorted({k for i in SX.dl_items(soup_of(real_fixture(                # noqa: E731
+    "python_glossary"))) for k in (i.get("fields") or {})})
+mutate_src("the month vocabulary grows until a GLOSSARY term is date-shaped, converting 174 "
+           "definitions into a diary", "_is_dateish", _ret_const("True"), _probe_gloss_keys)
+
+# The two halves of the length ceiling, each against the rule that actually enforces it.
+_probe_long_date = lambda: SX._is_dateish("31 de septiembre de 2026")                    # noqa: E731
+_probe_decorated = lambda: SX._is_dateish("(((((((((((((7 de agosto de 2026)))))))))))))")  # noqa: E731
+mutate_knob("the ceiling is lowered below the longest readable date, so Spanish/Portuguese dates "
+            "stop being recognised", "_DATEISH_MAX_CHARS", 12, _probe_long_date)
+mutate_knob("…and raised away entirely, so a date buried in 13 brackets of decoration is admitted",
+            "_DATEISH_MAX_CHARS", 400, _probe_decorated)
+
+# N5-C — `+` deleted rather than transliterated, so two real columns land on one key.
+mutate_knob("`+` is deleted rather than transliterated, so `C++` and `C` collide on one key (N5-C)",
+            "_LABEL_SYMBOLS", (("%", " pct "), ("#", " num "), ("&", " and ")), _probe_cpp)
+# ⚠️ THE DELIBERATE ASYMMETRY, pinned from the other side: transliterating `-` would rescue `C--`
+# and mangle every hyphenated heading in the corpus. Modelled so the decision stays a decision.
+_probe_hyphen = lambda: SX._label_field_name("Objective-C")                              # noqa: E731
+mutate_knob("`-` is transliterated too, so every hyphenated heading is rewritten to rescue a "
+            "language no page tabulates",
+            "_LABEL_SYMBOLS",
+            (("%", " pct "), ("#", " num "), ("&", " and "), ("+", " plus "), ("-", " minus ")),
+            _probe_hyphen)
 
 
 print()
