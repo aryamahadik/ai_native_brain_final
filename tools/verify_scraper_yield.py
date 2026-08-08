@@ -50,6 +50,7 @@ area: a cleanup pass that could not tell site chrome from a column LABEL and del
 from __future__ import annotations
 
 import ast
+import builtins
 import json
 import os
 import sys
@@ -1427,31 +1428,30 @@ def g11_render_failure() -> None:
                  if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
                  and n.id not in _bound and not hasattr(__builtins__, n.id)
                  and n.id not in dir(__builtins__)}
+        # ⚠️ READ G43's namespace from the function that BUILDS it, not from an `_ns = {...}`
+        # literal. It used to be a literal; it is now `_attr_ns()`, and a reader keyed on the old
+        # shape silently matched an unrelated 4-key dict elsewhere in the file and reported the
+        # whole block as undeclared. Keying on the builder is what makes this survive that refactor.
         _vs = ast.parse((ROOT / "tools" / "verify_scraper.py").read_text(encoding="utf-8"))
         _declared = set()
         for n in ast.walk(_vs):
-            if (isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
-                    and any(isinstance(t, ast.Name) and t.id == "_ns" for t in n.targets)):
-                _declared |= {k.value for k in n.value.keys if isinstance(k, ast.Constant)}
-        check("G11 …and G43's `_ns` was readable, so this comparison is not vacuous",
+            if isinstance(n, ast.FunctionDef) and n.name == "_attr_ns":
+                for r in ast.walk(n):
+                    if isinstance(r, ast.Return) and isinstance(r.value, ast.Dict):
+                        _declared |= {k.value for k in r.value.keys
+                                      if isinstance(k, ast.Constant)}
+        check("G11 …and G43's exec namespace was readable, so this comparison is not vacuous",
               len(_declared) >= 8, f"{len(_declared)} names declared")
-        # ⚠️ TWO UNDECLARED NAMES ALREADY LIVE IN THAT BLOCK AND THEY ARE NOT MINE — recorded here
-        # rather than papered over by widening the check, because they are a LATENT version of the
-        # failure this pin exists to stop. `soup` and `settle_pagination` sit in the pagination
-        # override, which G43's fixtures never reach (their model answers carry no `pagination`), so
-        # the `exec` has never touched them. The first fixture that does will NameError out of
-        # `exec` and take the whole scraper gate's tally with it. That is a note for the owner of
-        # `verify_scraper.py`/the pagination code, not something to fix from this side — but a check
-        # that quietly tolerated them would be a check that could not see my own regression either.
-        _known_pre_existing = {"soup", "settle_pagination"}
-        _new = _free - _declared - _known_pre_existing
-        check("G11 …and the block introduces NO NEW free name G43 does not declare — the N7 filter "
-              "is OUTSIDE it for exactly this reason",
-              not _new, f"undeclared and new: {sorted(_new)}")
-        _still = sorted((_free - _declared) & _known_pre_existing)
-        check("G11 …(recorded, not fixed) the pre-existing undeclared names are still exactly the "
-              "two that pre-date N7 — a THIRD would mean this class is growing",
-              set(_still) <= _known_pre_existing, f"pre-existing: {_still}")
+        # The two names I first recorded here as "pre-existing, not mine" — `soup` and
+        # `settle_pagination` — are now DECLARED, and the allowance for them is gone rather than
+        # carried. They were never the module-killer I first called them: they are read inside a
+        # bare `except Exception: pass`, so the NameError was SWALLOWED and the D6/D10 pagination
+        # override was simply DEAD under exec — a vacuous pass, which §0bw says is the worse of the
+        # two. PROVEN by running both paths on one input: production settled an article link down to
+        # `{"type": "none"}` while the exec'd block kept `{"type": "next_page", …}`.
+        check("G11 the block introduces NO free name G43 does not declare — the N7 filter is "
+              "OUTSIDE it for exactly this reason",
+              _free <= _declared, f"undeclared: {sorted(_free - _declared)}")
         for _nm in ("_page_did_not_render", "_is_bodyless_record", "_apply_render_verdict"):
             check(f"G11 …specifically, `{_nm}` is never called from inside it", _nm not in _free)
 
@@ -1484,12 +1484,233 @@ def g11_render_failure() -> None:
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G12  the dedup drop receipts reach the run artifact — a deletion nobody can argue with
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+def _lift_dedup_page(dedup: dict, index):
+    """Lift the REAL `_dedup_page` closure out of `scrape_multiple_urls_to_file` and bind it.
+
+    ⚠️ THE NAMESPACE IS DERIVED FROM THE FUNCTION, NEVER HAND-KEPT — the lesson `verify_scraper`'s
+    G43 paid for twice. A hand-listed namespace rots in two directions: a missing name read outside
+    a try kills the module before its tally, and one read inside a try is SWALLOWED, leaving every
+    check over it green on a dead branch. So the free names are computed and their completeness is
+    asserted before anything executes.
+    """
+    fn_node = next(n for n in ast.walk(TREE)
+                   if isinstance(n, ast.FunctionDef) and n.name == "_dedup_page")
+    bound = {a.arg for a in fn_node.args.args} | {a.arg for a in fn_node.args.kwonlyargs}
+    bound |= {x.id for x in ast.walk(fn_node)
+              if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
+    bound |= {h.name for h in ast.walk(fn_node) if isinstance(h, ast.ExceptHandler) and h.name}
+    free = {x.id for x in ast.walk(fn_node)
+            if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load)
+            and x.id not in bound and x.id not in dir(builtins)}
+    ns = {"_cache": C, "_dedup_index": index, "_dedup": dedup, "log": S.log,
+          "_DEDUP_RECEIPTS_PER_PAGE": S._DEDUP_RECEIPTS_PER_PAGE}
+    missing = sorted(free - set(ns))
+    check("G12 every free name `_dedup_page` reads is supplied — derived from the function, so "
+          "this cannot rot into a swallowed TypeError the way G43's hand-kept list did",
+          not missing, f"missing: {missing}")
+    check("G12 …and the derivation is real (it does read free names)",
+          len(free) >= 4, f"{len(free)} derived: {sorted(free)}")
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(ROOT / "ai_web_scraper.py"),
+                 "exec"), ns)
+    return ns["_dedup_page"]
+
+
+_DEDUP_BODY = ("Registry information for this top-level domain is maintained by the sponsoring "
+               "organisation named in the IANA root zone database record shown on this page.")
+
+
+def g12_dedup_receipts() -> None:
+    """The dedup receipts stopped at `_dedup_page`, which consumed exactly `len(dropped)`.
+
+    THE DEFECT THIS MAKES VISIBLE. Dedup deleted **867 of 2,352 records (36.9%)** across four pages
+    and went unnoticed for FIVE runs, because the receipt named only `text_preview` — the one value
+    the two records were known to SHARE. A receipt that can only ever agree with the decision it
+    documents is not evidence, and `duplicates_dropped` on its own is a number a human must simply
+    believe.
+
+    `scraper_cache.dedup_items` now returns `differs`: the descriptor keys on which the kept and the
+    dropped record DISAGREE. Empty is a correct drop; non-empty is the entire argument that a drop
+    was wrong. None of it reached any artifact, because this call site read only the length.
+
+    ⚠️ AND THE SPLIT MATTERS: receipts carry `title`, `fields` and 120 chars of scraped body, so they
+    ride on the PAGE's record in the run artifact. `_dedup` goes to the STATUS SIDECAR, which
+    `server._scrape_dedup_receipt` serves to a browser and which already treats even the domain keys
+    as "third-party strings heading for the DOM" — so only COUNTS go there.
+    """
+    section("G12  dedup drop receipts reach the run artifact — and the disputed ones lead")
+
+    # ── 1. the producer, both directions, on the real function ───────────────────────────────────
+    kept, dropped = C.dedup_items(
+        [{"title": "Decision 2026/14", "date": "2026-03-04", "text": _DEDUP_BODY}] * 2,
+        C.SimhashIndex(), source="ecb.europa.eu")
+    check("G12 a CORRECT drop reports `differs` empty — the two records agree on every descriptor",
+          len(dropped) == 1 and dropped[0]["differs"] == [], str(dropped[:1])[:110])
+    check("G12 …and still names WHICH test fired, so the drop is reproducible",
+          dropped[0]["match"] == "exact", dropped[0].get("match"))
+
+    # The iana / crates_io shape: identical boilerplate prose, a DIFFERENT record underneath.
+    disp = {}
+    for name, items in (
+            ("iana", [{"title": "root zone", "date": "2026-03-04", "text": _DEDUP_BODY,
+                       "fields": {"tld": ".com", "registry": "Verisign"}},
+                      {"title": "root zone", "date": "2026-03-04", "text": _DEDUP_BODY,
+                       "fields": {"tld": ".net", "registry": "Verisign Inc"}}]),
+            ("crates_io", [{"title": "serde", "text": _DEDUP_BODY,
+                            "fields": {"downloads": "412,003,118"}},
+                           {"title": "serde", "text": _DEDUP_BODY,
+                            "fields": {"downloads": "88,441,002"}}])):
+        _k, _d = C.dedup_items(items, C.SimhashIndex(), source=name)
+        disp[name] = _d
+        check(f"G12 a WRONG drop ({name} shape) names the distinguishing field",
+              len(_d) == 1 and _d[0]["differs"] == ["fields"], str(_d and _d[0].get("differs")))
+        check(f"G12 …and carries BOTH sides, so an auditor can disagree with it ({name})",
+              len(_d) == 1 and _d[0]["kept"]["fields"] != _d[0]["dropped"]["fields"]
+              and _d[0]["kept"]["fields"] and _d[0]["dropped"]["fields"],
+              f"kept={str(_d[0]['kept']['fields'])[:40]} dropped={str(_d[0]['dropped']['fields'])[:40]}")
+
+    # ⚠️ NON-VACUITY the other way: the identity fix means a genuinely different record is not a
+    # duplicate at all, so `differs` is not the only thing standing between us and a wrong drop.
+    _k2, _d2 = C.dedup_items(
+        [{"title": ".com", "date": "2026-03-04", "text": _DEDUP_BODY},
+         {"title": ".net", "date": "2026-05-01", "text": _DEDUP_BODY}],
+        C.SimhashIndex(), source="iana.org")
+    check("G12 (non-vacuity) a record with a different title/date is not dropped at all",
+          len(_k2) == 2 and not _d2, f"kept={len(_k2)} dropped={len(_d2)}")
+
+    # ── 2. the plumbing: the receipts reach the PAGE's record ────────────────────────────────────
+    ded = {"items_seen": 0, "duplicates_dropped": 0, "by_domain": {}, "differs_dropped": 0,
+           "differs_keys": {}, "hamming_threshold": None, "bands": None, "enabled": True}
+    idx = C.SimhashIndex()
+    ded["hamming_threshold"], ded["bands"] = idx.max_dist, idx.bands
+    dedup_page = _lift_dedup_page(ded, idx)
+
+    page = {}
+    items = [{"title": "root zone", "date": "2026-03-04", "text": _DEDUP_BODY,
+              "fields": {"tld": ".com"}},
+             {"title": "root zone", "date": "2026-03-04", "text": _DEDUP_BODY,
+              "fields": {"tld": ".net"}}]
+    out = dedup_page(items, "iana.org", into=page)
+    check("G12 the page carries the receipts the call site used to consume as a length",
+          isinstance(page.get("_dedup_dropped"), list) and len(page["_dedup_dropped"]) == 1,
+          str(sorted(page))[:100])
+    check("G12 …with the field that disputes the drop still on it",
+          page["_dedup_dropped"][0].get("differs") == ["fields"])
+    check("G12 …and the page says how many were dropped in total, not just how many it kept",
+          page.get("_dedup_dropped_total") == 1 and len(out) == 1)
+    check("G12 …and flags the disputed subset separately from the total",
+          page.get("_dedup_disputed") == 1, str(page.get("_dedup_disputed")))
+    check("G12 the run counters separate disputed drops from agreed ones",
+          ded["duplicates_dropped"] == 1 and ded["differs_dropped"] == 1
+          and ded["differs_keys"] == {"fields": 1}, str(ded)[:150])
+
+    # An UNDISPUTED drop must not raise the alarm — the counter has to mean something.
+    ded2 = {"items_seen": 0, "duplicates_dropped": 0, "by_domain": {}, "differs_dropped": 0,
+            "differs_keys": {}, "hamming_threshold": None, "bands": None, "enabled": True}
+    idx2 = C.SimhashIndex()
+    ded2["hamming_threshold"], ded2["bands"] = idx2.max_dist, idx2.bands
+    page2 = {}
+    _lift_dedup_page(ded2, idx2)(
+        [{"title": "Decision 2026/14", "date": "2026-03-04", "text": _DEDUP_BODY}] * 2,
+        "ecb.europa.eu", into=page2)
+    check("G12 (non-vacuity) an agreed drop is still receipted but raises NO dispute",
+          ded2["duplicates_dropped"] == 1 and ded2["differs_dropped"] == 0
+          and ded2["differs_keys"] == {} and "_dedup_disputed" not in page2
+          and len(page2.get("_dedup_dropped") or []) == 1, str(ded2)[:130])
+
+    # ── 3. ranking, for the reason N4-D states: the record that justifies the alarm must survive ──
+    ded3 = {"items_seen": 0, "duplicates_dropped": 0, "by_domain": {}, "differs_dropped": 0,
+            "differs_keys": {}, "hamming_threshold": None, "bands": None, "enabled": True}
+    idx3 = C.SimhashIndex()
+    ded3["hamming_threshold"], ded3["bands"] = idx3.max_dist, idx3.bands
+    page3 = {}
+    # 20 honest duplicates FIRST, then the one disputed drop — document order buries it well past
+    # the per-page cap, exactly as the render-failure decline was buried at #125 of 126.
+    bulk = ([{"title": "Decision 2026/14", "date": "2026-03-04", "text": _DEDUP_BODY}] * 21
+            + [{"title": "Decision 2026/14", "date": "2026-03-04", "text": _DEDUP_BODY,
+                "fields": {"annex": "II"}}])
+    _lift_dedup_page(ded3, idx3)(bulk, "ecb.europa.eu", into=page3)
+    _rec = page3.get("_dedup_dropped") or []
+    check("G12 the per-page receipt list is BOUNDED — it lands in the run file",
+          len(_rec) == S._DEDUP_RECEIPTS_PER_PAGE and page3.get("_dedup_dropped_total") == 21,
+          f"{len(_rec)} kept of {page3.get('_dedup_dropped_total')}")
+    check("G12 …and the DISPUTED drop is first, surviving a cut that document order would lose it to",
+          _rec and _rec[0].get("differs") == ["fields"],
+          f"position of disputed in doc order: last of 21")
+
+    # ── 4. PII: page-derived text stays out of the sidecar the server hands a browser ─────────────
+    for k in ("text_preview", "title", "fields", "dropped", "kept"):
+        check(f"G12 `{k}` never reaches `_dedup`, which is served to the browser",
+              k not in ded, f"keys: {sorted(ded)}")
+    check("G12 …and `differs_keys` carries only OUR closed vocabulary, never page content",
+          set(ded["differs_keys"]) <= {"title", "date", "time", "fields"},
+          str(ded["differs_keys"]))
+
+    # ── 5. wiring: both tiers, and the run summary ───────────────────────────────────────────────
+    fn = ast.get_source_segment(SRC, next(
+        n for n in ast.walk(TREE)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.name == "scrape_multiple_urls_to_file"))
+    check("G12 BOTH call sites pass the page — the bypass tier and the main tier, the parity trap "
+          "this rebuild has hit four times",
+          fn.count("_dedup_page(items, root_domain, into=result_json)") == 2,
+          f"{fn.count('_dedup_page(items, root_domain, into=result_json)')} wired")
+    check("G12 …and no call site drops the receipts on the floor",
+          "_dedup_page(items, root_domain)" not in fn.replace(
+              "_dedup_page(items, root_domain, into=result_json)", ""))
+    check("G12 the run summary names the disputed subset rather than folding it into the total",
+          "differs_dropped" in fn and "DISAGREED" in fn)
+    check("G12 …and says so explicitly when there were none, so silence is never the answer",
+          "no disputed drop in this run" in fn)
+
+    # ── 6. the summary WORDING, executed rather than grepped ─────────────────────────────────────
+    # ⚠️ A LIVE RUN CANNOT REACH THIS ON DEMAND. `_dedup_index` is scoped to ONE
+    # `scrape_multiple_urls_to_file` call, so two sites serving identical content get two indexes
+    # and never collide — MEASURED: quotes_list + quotes_js, the same quotes at different URLs, 5
+    # pages, ZERO drops. Building a duplicate-serving fixture would need a loopback server, which
+    # `_ssrf_pin` correctly refuses (and `NET_GUARD_ALLOW_PRIVATE` must never be set to get around
+    # it — C5). So the real statement is lifted and run against both states instead.
+    _sum_node = next(
+        (s for s in ast.walk(next(n for n in ast.walk(TREE)
+                                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                  and n.name == "scrape_multiple_urls_to_file"))
+         if isinstance(s, ast.If) and "duplicates_dropped" in (ast.dump(s.test) or "")), None)
+    check("G12 the summary statement is findable", _sum_node is not None)
+    if _sum_node is not None:
+        import contextlib
+        import io
+
+        def _render(d):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                exec(compile(ast.Module(body=[_sum_node], type_ignores=[]),
+                             str(ROOT / "ai_web_scraper.py"), "exec"), {"_dedup": d})
+            return buf.getvalue()
+
+        _agreed = _render({"duplicates_dropped": 41, "items_seen": 312, "hamming_threshold": 3,
+                           "by_domain": {"x.test": 41}, "differs_dropped": 0, "differs_keys": {}})
+        check("G12 with no disputes the run SAYS the drops agreed — it does not go quiet",
+              "no disputed drop in this run" in _agreed and "41" in _agreed,
+              _agreed.strip().splitlines()[-1][:90])
+        _bad = _render({"duplicates_dropped": 867, "items_seen": 2352, "hamming_threshold": 3,
+                        "by_domain": {"x.test": 867}, "differs_dropped": 12,
+                        "differs_keys": {"fields": 12}})
+        check("G12 …and a disputed drop is named, counted and pointed at its receipts — the 867-of-"
+              "2,352 shape that hid for five runs",
+              "DISAGREED" in _bad and "12" in _bad and "_dedup_dropped" in _bad,
+              _bad.strip().splitlines()[-1][:110])
+        check("G12 …and the two states render DIFFERENTLY (the wording is not boilerplate)",
+              _agreed != _bad)
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
 def main() -> int:
     print("D1/D2/D3/D5 + N4-C/N4-D/N7 — what the page holds vs what the run carried\n")
     for fn in (g1_measured_declines, g2_shortfall, g3_zero_pages, g4_column_labels,
                g5_cache_staleness, g6_end_to_end, g7_size_refusal_channel,
                g8_justifying_record, g9_size_refusal_e2e, g10_absent_title,
-               g11_render_failure):
+               g11_render_failure, g12_dedup_receipts):
         try:
             fn()
         except Exception as e:                                         # noqa: BLE001

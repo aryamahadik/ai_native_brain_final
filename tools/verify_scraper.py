@@ -6687,22 +6687,41 @@ else:
                 # unresolvable name is a defect in this gate and must say so.
                 "settle_pagination": _grnd_required("settle_pagination")}
 
+    # ⚠️ BUILDING THE NAMESPACE MUST NOT BE ABLE TO KILL THIS MODULE, and my own first version of
+    # this fix could: `_grnd_required` raises, it is called while the dict is built, and that call
+    # sat outside any handler — so removing a name from `_GRND_NAMES` produced exactly the "no
+    # tally, exit=1" death this section exists to eliminate. MUTATION-CAUGHT. The probe is guarded,
+    # the failure is a NAMED CHECK, and the exec-based checks then SKIP (counted, visible) rather
+    # than cascading into a wall of confusing reds over a namespace that was never built.
+    _ns_error = ""
+    try:
+        _probe_ns = _attr_ns("{}")
+    except Exception as _nse:                                          # noqa: BLE001
+        _probe_ns, _ns_error = {}, f"{type(_nse).__name__}: {_nse}"
+    check("G43 the exec namespace can be built at all — a name that did not lift is a defect in "
+          "THIS gate and is reported with a tally, never as a module that vanishes",
+          not _ns_error, _ns_error)
+
     def _run_attr(model_json, **kw):
         """Execute the REAL grounding/attribution block from process_html.
 
-        A NameError here is a DEFECT IN THIS GATE, not in the scraper, and it must be reported as
-        one: re-raised as a named failing check by the caller below rather than allowed to kill the
-        module before its tally.
+        A NameError here is a DEFECT IN THIS GATE, not in the scraper, and it is reported as one.
+        When the namespace could not be built the block is NOT executed and the model answer comes
+        back untouched: every check below then fails on its own terms, loudly, WITH A TALLY and with
+        the root cause already named above — which is the whole point. A module that dies inside
+        `exec` reports nothing at all, and `run_all_gates` cannot tell it from a crashed dependency.
         """
+        if _ns_error:
+            return model_json
         _ns = _attr_ns(model_json, **kw)
         exec(compile(ast.Module(body=[_attr_block], type_ignores=[]), SCRAPER_PATH, "exec"), _ns)
         return _ns["text"]
 
-    _undeclared = sorted(_blk_free - set(_attr_ns("{}")))
+    _undeclared = sorted(_blk_free - set(_probe_ns)) if _probe_ns else sorted(_blk_free)
     check("G43 every free name the attribution block reads is declared in the exec namespace — "
           "an undeclared one either kills this module before its tally or, if it is read inside a "
           "try, silently makes the block behave differently here than in production",
-          not _undeclared, f"undeclared: {_undeclared}")
+          not _undeclared and not _ns_error, f"undeclared: {_undeclared}")
 
     # ⚠️ NON-VACUITY: the derivation must actually find names, or the check above is a tautology.
     check("G43 …and the derivation is real (the block does read free names)",

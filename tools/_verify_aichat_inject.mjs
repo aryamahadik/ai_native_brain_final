@@ -25,10 +25,38 @@ const grab = (re) => {
   return m[0];
 };
 
+
+/** Extract a top-level `function NAME(...) {...}` by MATCHING BRACES, not by regex.
+ *  ⚠️ A `[\s\S]*?\n\}` pattern stops at the first line beginning with `}` — and a function whose
+ *  body contains a template literal (`})();</script>`) has one INSIDE a string. That silently
+ *  truncates the source and the import fails with ERR_INVALID_TYPESCRIPT_SYNTAX, which reads like a
+ *  bug in the code rather than in the extractor. */
+const grabFn = (name) => {
+  const start = src.indexOf(`function ${name}(`);
+  if (start < 0) throw new Error(`not found in route.ts: ${name}`);
+  /* ⚠️ NOT the first `{` after the name — a RETURN-TYPE annotation has one
+     (`): { html: string; injected: boolean } {`), and counting from there closes on the type and
+     yields only the signature, whose export then "is not defined". The BODY brace is the last one
+     on the signature line. */
+  const sigEnd = src.indexOf("\n", start);
+  const i = src.lastIndexOf("{", sigEnd);
+  let depth = 0, q = null;
+  for (let j = i; j < src.length; j++) {
+    const c = src[j], p = src[j - 1];
+    if (q) { if (c === q && p !== "\\") q = null; continue; }
+    if (c === '"' || c === "'" || c === "`") { q = c; continue; }
+    if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return src.slice(start, j + 1);
+  }
+  throw new Error(`unbalanced: ${name}`);
+};
+
 const extracted = [
   grab(/^const DATA_PLACEHOLDER =[\s\S]*?;$/m),
-  grab(/^function lastAttachmentUrl\([\s\S]*?\n\}/m),
-  grab(/^function injectAttachmentData\([\s\S]*?\n\}/m),
+  grabFn("lastAttachmentUrl"),
+  grabFn("injectAttachmentData"),
+  // injectAttachmentData CALLS this, so the driver must carry it or the import fails.
+  grabFn("withErrorReporter"),
 ].join("\n");
 
 const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aichat-inject-")), "inject.ts");
@@ -111,7 +139,12 @@ if (parsed) {
 const hostile = JSON.stringify({ items: [{ text: 'oops </script><img src=x onerror=alert(1)>' }] });
 const h = injectAttachmentData(`<script>const D = ${DATA_PLACEHOLDER};</script>`, hostile).html;
 ok("the data's `<` is escaped", h.includes("\\u003c/script"));
-ok("only ONE real closing tag remains", (h.match(/<\/script>/gi) || []).length === 1);
+/* The DATA must contribute NO closing tag — that is the breakout. The page legitimately has two:
+   the caller's own <script>, plus the error reporter injectAttachmentData prepends. So assert the
+   data's contribution is zero rather than counting tags and hoping. */
+const dataPart = h.slice(h.indexOf("const D = "));
+ok("the data itself closes no tag", !/<\/script>/i.test(dataPart.slice(0, dataPart.indexOf(";"))));
+ok("the error reporter is present", h.includes("__atmos_err"));
 try {
   const d = (0, eval)("(" + h.match(/const D = ([\s\S]*?);<\/script>/)[1] + ")");
   ok("escaping round-trips to the original text", d.items[0].text.includes("</script>"));

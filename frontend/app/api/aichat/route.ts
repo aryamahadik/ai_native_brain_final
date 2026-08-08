@@ -656,9 +656,48 @@ function injectAttachmentData(html: string, raw: string): { html: string; inject
     payload = JSON.stringify(raw);
   }
   return {
-    html: html.split(DATA_PLACEHOLDER).join(payload.replace(/</g, "\\u003c")),
+    html: withErrorReporter(html.split(DATA_PLACEHOLDER).join(payload.replace(/</g, "\\u003c"))),
     injected: true,
   };
+}
+
+/* ── ONE BAD LINE MUST NOT BLANK THE PAGE ─────────────────────────────────────
+   MEASURED end to end in a real browser: a generated dashboard loaded, drew its headings, and then
+   died on `pts.indexOf([x, y])` — a fresh array literal, so `indexOf` compares by reference, returns
+   -1, `mkeys[-1]` is undefined, and `.sum` throws. Everything below that line never ran: zero
+   canvases, no charts. Nothing anywhere said so. The user sees a half-empty dashboard and concludes
+   the feature is broken.
+
+   That is the real shape of "the detailed one doesn't work": a bigger page is more hand-written
+   chart code, one uncaught error kills the rest of the script, and the failure is SILENT.
+
+   We cannot make the model's JavaScript correct. We can stop it failing invisibly: an error handler
+   installed BEFORE the model's script says what broke, on the page, where the user is looking.
+   It only ever ADDS a report — a page that works never shows it. */
+function withErrorReporter(html: string): string {
+  const reporter = `<script>(function(){
+  function show(msg, src, line){
+    try{
+      var d = document.getElementById("__atmos_err") || (function(){
+        var el = document.createElement("div"); el.id = "__atmos_err";
+        el.setAttribute("style","position:fixed;left:0;right:0;bottom:0;z-index:2147483647;"
+          + "background:#7f1d1d;color:#fff;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;"
+          + "padding:10px 14px;max-height:35vh;overflow:auto;white-space:pre-wrap");
+        (document.body||document.documentElement).appendChild(el); return el; })();
+      d.textContent = "This page hit a script error, so part of it did not render:\\n"
+        + msg + (line ? "  (line " + line + ")" : "");
+    }catch(e){}
+  }
+  window.addEventListener("error", function(e){ show(e.message, e.filename, e.lineno); });
+  window.addEventListener("unhandledrejection", function(e){
+    show("Unhandled promise rejection: " + (e.reason && e.reason.message || e.reason));
+  });
+})();</script>`;
+  // Before the model's own script, so it is already listening when that script runs. `<head>` when
+  // there is one (an error can fire before <body> exists); otherwise prepend.
+  return html.includes("</head>")
+    ? html.replace("</head>", reporter + "</head>")
+    : reporter + html;
 }
 
 /** Replace each `<attachment …>…</attachment>` block with a short `[attached: name]` marker.
@@ -1261,6 +1300,7 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               "abbreviate them, sample them, or 'summarise the rest': the page gets all of them " +
               "either way, and typing them out is what makes a large request time out. Write the " +
               "token exactly, once per place the data is needed.\n" +
+              "WRITE IT SO ONE MISTAKE CANNOT BLANK THE PAGE: put each chart/section render inside its own try/catch, so a bug in one leaves the rest of the dashboard standing. And never look an array or object up with indexOf/includes on a freshly-built value (`pts.indexOf([x,y])` compares by reference and is ALWAYS -1) — use the index you already have from map/forEach.\n" +
               "If there is no attached file, put the data in a compact inline array instead and " +
               "still render it with a loop — never one hand-written block per record.",
           ),
