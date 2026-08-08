@@ -93,6 +93,36 @@ function useBackendChatThreadRuntime() {
   transport.__internal_setGetThreadListItem(() =>
     aui.threadListItem.source ? aui.threadListItem() : undefined,
   );
+
+  /* MINT THE THREAD WHILE THEY ARE STILL TYPING.
+     `AssistantChatTransport.prepareSendMessagesRequest` awaits `threadListItem.initialize()`
+     BEFORE the /api/aichat request body exists, and for a brand-new thread that `initialize()`
+     is a real network round-trip: `POST /api/chat/threads` (backend-thread-adapter.tsx). So the
+     very first message of a conversation waits for the backend to mint a thread, and only THEN
+     starts the model call — with the composer already showing "Connecting…" for all of it.
+     It is the ONE cost in this path that is uniquely first-message, which is exactly the shape
+     of the reported symptom ("the FIRST query … got stuck at connecting").
+
+     It is worst precisely when it is most visible: `POST /api/chat/threads` is a sync FastAPI
+     route, and for ~108s after a deploy the boot-time torch warm competes with those for CPU
+     (§0ay) — MEASURED, one GIL-bound thread inflates a single ArcadeDB round-trip 28.7x.
+
+     `initialize()` is already MEMOISED by the runtime (RemoteThreadListThreadListRuntimeCore
+     keeps `initializeTask` and hands the same promise to every later caller), so starting it
+     early costs exactly one request — the same one — and the send path then awaits an
+     already-resolved promise. Fire-and-forget on purpose: a failure here must not surface, it
+     just leaves the send path to make the call itself, as it does today. */
+  const primedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!id || primedRef.current === id) return;
+    primedRef.current = id;
+    try {
+      if (aui.threadListItem.source) void aui.threadListItem().initialize()?.catch?.(() => {});
+    } catch {
+      /* the thread item is not mounted yet — the send path will initialize it as before */
+    }
+  }, [id, aui]);
+
   return runtime;
 }
 

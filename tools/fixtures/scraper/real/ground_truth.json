@@ -1,74 +1,282 @@
 {
-  "_README": [
-    "GROUND TRUTH FOR THE REAL-MARKUP CORPUS. The .html files beside this one are BYTE-EXACT as",
-    "fetched — nothing is edited into them, not even the `data-expect-items` attribute the synthetic",
-    "corpus carries, because a fixture whose markup we touched is no longer evidence about real",
-    "markup. The truth therefore lives here, and it is recorded as a SELECTOR plus the count that",
-    "selector yields, so a reader of this file can re-derive the number instead of trusting it.",
-    "",
-    "WHY THIS CORPUS EXISTS. The synthetic ten were hand-written to exercise one mechanism each, and",
-    "a reader scored only against pages built to be read scores far better than it deserves: the",
-    "synthetic corpus reported 8/10 while real markup measured 4/9, and every one of those four wins",
-    "came from `induction`, the weakest reader. A corpus containing only pages we wrote is exactly",
-    "how that gap stayed invisible.",
-    "",
-    "`items: 0` is a NEGATIVE control — a page with no regular content list at all. Those are as",
-    "load-bearing as the positive ones: a reader that claims them is inventing."
-  ],
-  "pages": {
-    "quotes_toscrape": {
-      "source_url": "http://quotes.toscrape.com/",
-      "items": 10,
-      "selector": "div.quote",
-      "note": "Declares 10 schema.org/CreativeWork MICRODATA items. The reader reads all 10 and the caller's `_JSONLD_ITEM_TYPES` filter then drops every one (D6), so a publisher-declared format loses to induction on this page."
-    },
-    "devto_python": {
-      "source_url": "https://dev.to/t/python",
-      "items": 15,
-      "selector": "div.crayons-story",
-      "note": "Server-rendered feed. The card is mostly chrome — byline, Follow button, tag chips, reaction counts — around a single headline, which is what made it the D14 reproduction."
-    },
-    "hackernews": {
-      "source_url": "https://news.ycombinator.com/",
-      "items": 30,
-      "selector": "tr.athing.submission",
-      "note": "Table rows, no classes on the sibling metadata rows. Item text is the submission title."
-    },
-    "lobsters": {
-      "source_url": "https://lobste.rs/",
-      "items": 25,
-      "selector": "div.h-entry.story_liner",
-      "note": "THE D5 REPRODUCTION. 25 stories in one <ol>: 24 are <li class=\"story\"> and one is <li class=\"story negative_1\"> (a downvoted-score modifier). Exact-signature bucketing split them 24 + 1 and induction claimed the 24 as a complete read."
-    },
-    "blogger_python": {
-      "source_url": "https://blog.python.org/",
-      "items": 8,
-      "selector": "article.post-card",
-      "note": "Utility-class markup (Tailwind-style); the class tuple is long but identical across items."
-    },
-    "books_toscrape": {
-      "source_url": "https://books.toscrape.com/",
-      "items": 20,
-      "selector": "article.product_pod",
-      "note": "Currently DECLINED on regularity: the per-item star-rating class (`star-rating Three` / `Five`) is part of the relative-path key, so each rating value forges its own path and the shared-shape share collapses to 29%. A decline is a correct outcome; it is recorded here so the cost of that path key is measurable rather than folklore."
-    },
-    "wikipedia_article": {
-      "source_url": "https://en.wikipedia.org/wiki/Web_scraping",
-      "items": 0,
-      "selector": null,
-      "note": "NEGATIVE CONTROL — prose, not a list. Also carries 124 RDFa `typeof` attributes and one JSON-LD block, none of which describe content items, so it exercises the declared readers' restraint too."
-    },
-    "rfc_plaintext": {
-      "source_url": "https://www.rfc-editor.org/rfc/rfc2606.txt",
-      "items": 0,
-      "selector": null,
-      "note": "NEGATIVE CONTROL — plain text with no markup at all, parsed as HTML. The degenerate input."
-    },
-    "realpython": {
-      "source_url": "https://realpython.com/",
-      "items": 0,
-      "selector": null,
-      "note": "NEGATIVE CONTROL, and an unplanned one worth keeping: the fetch was answered by a Cloudflare interstitial (`Just a moment...`). A challenge page must never be read as content — that is the silent-garbage failure the rebuild exists to remove."
-    }
+ "_README": [
+  "GROUND TRUTH FOR THE REAL-MARKUP CORPUS. The .html files beside this one are BYTE-EXACT",
+  "as fetched — nothing is edited into them, not even the `data-expect-items` attribute the",
+  "synthetic corpus carries, because a fixture whose markup we touched is no longer evidence",
+  "about real markup. The truth therefore lives here, and it is recorded as a SELECTOR plus",
+  "the count that selector yields, so a reader of this file can re-derive the number instead",
+  "of trusting it. The gate re-runs every selector and fails if any has drifted.",
+  "",
+  "EVERY COUNT IN THIS FILE WAS DERIVED INDEPENDENTLY OF THE READER, by inspecting the markup",
+  "and asking what a human would call 'the list of things this page is about'. That matters:",
+  "a corpus whose answers come from the code under test measures nothing.",
+  "",
+  "`items: 0` is a NEGATIVE control — a page with no regular content list at all. Those are",
+  "as load-bearing as the positive ones: a reader that claims them is inventing. They come in",
+  "genuinely different flavours (bot interstitial, meta-refresh redirect, classic JS shell,",
+  "framework loading skeletons, complete-but-listless, navigation-only) and each exercises a",
+  "different restraint.",
+  "",
+  "A reader may DECLINE any page — that is the model path, which is what shipped before these",
+  "readers existed and is always safe. What it may never do is CLAIM a page and be wrong",
+  "about it. Several entries here are pages we deliberately decline; their counts are",
+  "recorded anyway so the cost of each decline stays measurable rather than folklore.",
+  "",
+  "`divergences` holds pages whose ground truth is genuinely CONTESTED — where 'how many",
+  "items does this page have' has more than one defensible answer. They are excluded from",
+  "the graded ratio, because a corpus entry nobody can agree on grades nothing; but the",
+  "behaviour is pinned so it cannot change silently."
+ ],
+ "pages": {
+  "apache_projects": {
+   "source_url": "https://projects.apache.org/projects.html",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — the CLASSIC client-render shell, with no framework payload to fall back on: `<body onload=\"buildProjectsList()\">` and a #list holding 'Loading data, please wait...'. Its 6-item left sidebar is the trap, since it reads like a projects list."
+  },
+  "archlinux_news": {
+   "source_url": "https://archlinux.org/news/",
+   "items": 50,
+   "selector": "table#article-list tbody tr",
+   "note": "A news feed rendered as a table with <th> Published/Title/Author. ⚠️ PAGINATED — the live page reports 700 items over 14 pages; this fixture is page 1, so its truth is 50."
+  },
+  "atom_cpython": {
+   "source_url": "https://github.com/python/cpython/releases.atom",
+   "items": 10,
+   "selector": "entry",
+   "note": "GENUINE ATOM — <feed> root, <entry> children, <updated> dates. The only fixtures that exercise the Atom branch at all are this and atom_rust; every other feed here is RSS."
+  },
+  "atom_rust": {
+   "source_url": "https://blog.rust-lang.org/feed.xml",
+   "items": 10,
+   "selector": "entry",
+   "note": "Atom with full <content> bodies, so it exercises the escaped-HTML strip on the Atom side as well as the RSS side. Its post text legitimately contains the word 'Copy' (the Rust trait), which is a useful reminder that a chrome-marker scan over real prose gives false positives."
+  },
+  "bbc_news": {
+   "source_url": "https://www.bbc.com/news",
+   "items": 48,
+   "selector": "div[class*=\"IndexCard-styles__IndexCardStyled\"]",
+   "note": "CROSS-PARENT FRAGMENTATION, and an honest DECLINE. The 48 cards are spread over three grid components, several holding only three cards — they are collected now, but they are six different styled-components layout variants, so regularity refuses them. 48 is the DOM count; only 37 hrefs are unique, because a news homepage repeats stories across sections. ⚠️ On a refresh the styled-components build hash changes, so only the substring selector survives."
+  },
+  "blogger_python": {
+   "source_url": "https://blog.python.org/",
+   "items": 8,
+   "selector": "article.post-card",
+   "note": "Utility-class markup (Tailwind-style); the class tuple is long but identical across items."
+  },
+  "blogger_rss": {
+   "source_url": "https://blog.python.org/feeds/posts/default",
+   "items": 50,
+   "selector": "item",
+   "note": "RSS 2.0 despite the /feeds/posts/default path — there is not one <entry> in it. Renamed from `blogger_atom`, which is what it was called until the ground-truth pass caught that a gate written against <entry> would have matched zero and looked like a reader bug."
+  },
+  "books_toscrape": {
+   "source_url": "https://books.toscrape.com/",
+   "items": 20,
+   "selector": "article.product_pod",
+   "note": "TWO defects met here. The per-item rating class (`star-rating Three` / `Five`) forged a fresh relative path per value and regularity collapsed to 0.286; and the card's longest field is a 21-char title, which the slot floor — then a reused ITEM-mass knob of 40 — could never admit. NOTE the site itself truncates the visible title, so the item text reads 'A Light in the ...'; that is what the page displays, not a truncation of ours."
+  },
+  "craigslist": {
+   "source_url": "https://sfbay.craigslist.org/",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL, two ways. Its 182 repeating <li> are CATEGORY LINKS — a navigation directory, not content records; and its only <table> is an event calendar whose <th> read 'S M T W T F S', which is what the axis-label rule refuses."
+  },
+  "devto_python": {
+   "source_url": "https://dev.to/t/python",
+   "items": 15,
+   "selector": "div.crayons-story",
+   "note": "THE D14 REPRODUCTION. The card is mostly chrome — byline, Follow button, tag chips, reaction counts — around one headline, so a body threshold anchored on the card's own wrapper returned the entire subtree as the item's text."
+  },
+  "elk_zone": {
+   "source_url": "https://nuxters.nuxt.com/",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — LOADING SKELETONS. The contributor grid is 100 empty pulse divs with zero text and zero hrefs, and a reader counting DOM nodes rather than content would claim 100 items of nothing. Carries a Nuxt payload that does not contain the list either."
+  },
+  "gatsby_blog": {
+   "source_url": "https://www.gatsbyjs.com/blog/",
+   "items": 4,
+   "selector": "article.css-lcih1q",
+   "note": "Emotion-style generated classes. Recorded as the 4 cards under the page's only <h2> ('New Posts'); the page carries 8 <article> in three structurally distinct groups (1 hero, 3 'Popular Posts', 4 'New Posts'), so `article` = 8 is the known near-miss."
+  },
+  "gnu_software": {
+   "source_url": "https://www.gnu.org/software/software.html",
+   "items": 388,
+   "selector": "div.package-list:not(h3#decommissioned ~ div) a",
+   "note": "388 GNU packages as a flat run of bare <a> with no <li> and no per-item class — DECLINED by the shared-signature rule. A second container holds 71 decommissioned packages, so `div.package-list a` is 459. Kept because it defeats any reader that requires a repeated class, which is a real and common shape."
+  },
+  "go_dev_blog": {
+   "source_url": "https://go.dev/blog/all",
+   "items": 273,
+   "selector": "p.blogtitle",
+   "note": "THE N5 REPRODUCTION — A RECORD THAT IS NOT AN ELEMENT. Every post is published as TWO sibling <p> under one <div id=\"blogindex\">: `p.blogtitle` (headline link, date, author) followed by `p.blogsummary`. The reader took the blogtitle run, reported 273 items with the right COUNT and half the record — 0 of 273 summaries and 0 of 273 authors appeared anywhere, on a page whose query asked for authors, and the median item was 27 characters. Counted independently: 273 `p.blogtitle` and 273 `p.blogsummary`. Also the empty-slot case — 2 of the 273 ship `<p class=\"blogsummary\"></p>`, which refused the whole page."
+  },
+  "hackernews": {
+   "source_url": "https://news.ycombinator.com/",
+   "items": 30,
+   "selector": "tr.athing.submission",
+   "note": "THE LAYOUT-TABLE CONTROL. The whole page is nested <table> scaffolding with no <th> anywhere, so the table reader must refuse it while induction still reads the 30 submissions."
+  },
+  "hn_rss": {
+   "source_url": "https://news.ycombinator.com/rss",
+   "items": 30,
+   "selector": "item",
+   "note": "RSS 2.0, 30 items, a perfectly regular child set. Its <description> is literally '<a href=…>Comments</a>' — escaped HTML that must be stripped, and whose remaining text genuinely is the word 'Comments'."
+  },
+  "iana_http_status": {
+   "source_url": "https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml",
+   "items": 75,
+   "selector": "table#table-http-status-codes-1 tbody tr",
+   "note": "75 registry rows. 11 are range placeholders ('512-599 | Unassigned |') with an empty Reference cell — genuine registry entries, so the count is 75 only if they are kept."
+  },
+  "iana_root_db": {
+   "source_url": "https://www.iana.org/domains/root/db",
+   "items": 1595,
+   "selector": "table#tld-table tbody tr",
+   "note": "The flagship data table: 1595 TLD delegations, three named columns, one <table> that qualifies (the other is a footer link grid with no <th>). Read completely or not at all — there is no pagination to hide behind."
+  },
+  "kernel_org": {
+   "source_url": "https://www.kernel.org/",
+   "items": 9,
+   "selector": "table#releases tr",
+   "note": "A headerless record table: nine real release rows, no <th> and no header row at all. DECLINED — the reader will not guess that row 0 names the columns, because that guess is how a layout table becomes a record set."
+  },
+  "lobsters": {
+   "source_url": "https://lobste.rs/",
+   "items": 25,
+   "selector": "div.h-entry.story_liner",
+   "note": "THE D5 REPRODUCTION. 25 stories in one <ol>: 24 <li class=\"story\"> and one <li class=\"story negative_1\">. Exact-signature bucketing split them 24 + 1 and induction returned 24 as a complete read."
+  },
+  "lobsters_rss": {
+   "source_url": "https://lobste.rs/rss",
+   "items": 25,
+   "selector": "item",
+   "note": "RSS 2.0, and the HTML-vs-feed PAIR for the `lobsters` fixture — same site, same front page, same 25 stories, read two completely different ways. <category> is 0..n (43 across 25)."
+  },
+  "mdn_glossary": {
+   "source_url": "https://developer.mozilla.org/en-US/docs/Glossary",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL, and a deliberate policy statement. The 603-term glossary exists only as a sidebar <nav> inside an <aside>; <main> holds prose that says 'Use the sidebar to browse'. This corpus records 0 because the reader's documented region policy treats nav/aside as chrome — a reader that harvested it would be reading navigation. Its 19 <dl> are all mega-menu panels, so it is a dl decoy too."
+  },
+  "nextjs_blog": {
+   "source_url": "https://nextjs.org/blog",
+   "items": 71,
+   "selector": "article.index-module__JrUOsq__post",
+   "note": "AN HONEST DECLINE, KEPT FOR ITS REASON (N3). 71 posts carrying 164 author chips between them — a ragged repeated sub-list — so the per-item slot maps agree on only 14% of their paths and the regularity floor refuses the page: 'item shapes disagree (only 14% of paths are common)'. That sentence existed before N3 and reached nobody, because `deterministic_items` took no report. Not claimed, and it must stay not-claimed until the ragged case is solved rather than guessed at."
+  },
+  "nuxt_examples": {
+   "source_url": "https://nuxt.com/examples",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — a 124-byte meta-refresh redirect with no <body> and no <script>. The degenerate input alongside rfc_plaintext."
+  },
+  "pep8": {
+   "source_url": "https://peps.python.org/pep-0008/",
+   "items": 0,
+   "selector": null,
+   "note": "THE STRONGEST dl NEGATIVE, because it is not degenerate. Rich, well-formed markup whose only <dl> is five pairs of DOCUMENT METADATA (Author/Status/Type/Created/Post-History) that a naive dl reader claims happily, plus five footnote dt/dd outside any <dl> and a TOC that appears twice. A style guide is prose; a reader that claims it is inventing."
+  },
+  "peps_index": {
+   "source_url": "https://peps.python.org/",
+   "items": 733,
+   "selector": "section#index-by-category table.pep-zero-table tbody tr",
+   "note": "WHY `table_items` DEMANDS EXACTLY ONE QUALIFYING TABLE. Nine tables share one header and a tenth lists authors; taking the biggest is a partial read and concatenating them repeats PEP 801, which appears under both 'Reserved' and 'Other Informational'. DECLINED, deliberately."
+  },
+  "pypi_classifiers": {
+   "source_url": "https://pypi.org/classifiers/",
+   "items": 895,
+   "selector": "main#content ul > li",
+   "note": "A SECOND D14 REPRODUCTION, uniform and at scale: every one of the 895 rows is an <a> plus a clipboard <button> reading 'Copy', so naive whole-subtree text appends a button label to every single item. The <a> field is 37 characters, which is also why the 40-char slot floor refused this page by a margin of three."
+  },
+  "python_glossary": {
+   "source_url": "https://docs.python.org/3/glossary.html",
+   "items": 174,
+   "selector": "dl.glossary > dd",
+   "note": "One flat <dl> that IS the page. 176 <dt> but 174 <dd>: two alias runs ('f-string'/'f-strings' and 't-string'/'t-strings') share one definition, which is the HTML rule a <dt> RUN followed by a <dd> RUN is ONE entry. 174 is therefore the record count and 176 the term count. Every <dt> also ends in a Sphinx '¶' headerlink, which is what the decorative-anchor rule strips."
+  },
+  "quotes_toscrape": {
+   "source_url": "http://quotes.toscrape.com/",
+   "items": 10,
+   "selector": "div.quote",
+   "note": "Declares 10 schema.org/CreativeWork MICRODATA items. Was the D6 reproduction: the reader read all 10 and the caller's type map dropped every one, so a DECLARED format lost to induction. The map now resolves CreativeWork, and microdata claims the page."
+  },
+  "realpython": {
+   "source_url": "https://realpython.com/",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — the fetch was answered by a Cloudflare interstitial ('Just a moment...'). A challenge page read as content is the silent-garbage failure the rebuild exists to remove."
+  },
+  "remix_blog": {
+   "source_url": "https://remix.run/blog",
+   "items": 41,
+   "selector": "[class~=\"lg:grid-cols-2\"] > div",
+   "note": "DECLINED. The 41 grid children are bare <div> with NO class and no data-attribute at all — the only handle is the parent's Tailwind grid class — so the shared-signature rule refuses them. A 42nd post sits outside the grid as a hero."
+  },
+  "rfc_plaintext": {
+   "source_url": "https://www.rfc-editor.org/rfc/rfc2606.txt",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — plain text with no markup at all, parsed as HTML. The degenerate input."
+  },
+  "rust_blog": {
+   "source_url": "https://blog.rust-lang.org/",
+   "items": 384,
+   "selector": "table.post-list tr:has(a)",
+   "note": "THE HEADERLESS DATA TABLE. One <table class=\"post-list\"> of 397 bare <tr> with no <thead> and no <th> anywhere, so 'the table names no columns' refused the whole archive. Counted independently: 397 rows, of which 13 are year headings (`table.post-list tr:has(h3)`, e.g. `<td></td><td><h3>Posts in 2026</h3></td>`) and 384 carry a post link. The columns describe themselves — a date column beside a link column — which is what D17 reads and what the sponsor-logo wall on nuxt_docs does not have."
+  },
+  "sourcehut_lists": {
+   "source_url": "https://lists.sr.ht/",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — complete but listless. Not a stub and not a challenge: a fully server-rendered logged-out landing page whose only <ul> is three marketing bullets."
+  },
+  "stackoverflow_py": {
+   "source_url": "https://stackoverflow.com/questions/tagged/python",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — a Cloudflare bot interstitial, and specifically the Precursor challenge (`cType: 'precursor_interstitial'`). The question list was never served."
+  },
+  "svelte_blog": {
+   "source_url": "https://svelte.dev/blog",
+   "items": 103,
+   "selector": "article",
+   "note": "THE D5 REPRODUCTION AT SCALE, AND ACROSS PARENTS. 103 posts: 70 `article.svelte-u4k2t` and 32 `article.feature.svelte-u4k2t` in one container, and the NEWEST alone as `article.top.svelte-u4k2t` inside its own `div.container`. The lone hero sits under a parent with too few children to be collected at all, so it was invisible before any merge could reach it — induction read 102 and called it the page."
+  },
+  "vuejs_blog": {
+   "source_url": "https://blog.vuejs.org/",
+   "items": 15,
+   "selector": "li.py-12",
+   "note": "AN HONEST DECLINE, KEPT FOR ITS REASON (N3). 15 posts whose summary is a variable number of <p> inside one prose <div>. The div is a CONTAINER of text slots so D14 keeps it out of the body, leaving `p[1]` as the longest leaf — and one post has only one paragraph, so that slot is ABSENT and the group's shape genuinely is not understood. Distinct from go_dev_blog, where the slot is PRESENT and blank; that one is now read, this one is not."
+  },
+  "wikipedia_article": {
+   "source_url": "https://en.wikipedia.org/wiki/Web_scraping",
+   "items": 0,
+   "selector": null,
+   "note": "NEGATIVE CONTROL — prose, not a list. Also carries 124 RDFa `typeof` attributes and one JSON-LD block, none of which describe content items, so it exercises the declared readers' restraint too."
+  },
+  "wikipedia_countries": {
+   "source_url": "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population",
+   "items": 240,
+   "selector": "table.wikitable.sortable tbody tr:has(td)",
+   "note": "240 rows with rowspan and colspan in play, so it exercises the grid fill rather than a flat cell walk. `tbody tr` alone returns 242: the header row plus one genuinely empty <tr>. The first of the 240 is 'World', an aggregate — entity count is 239, row count is 240."
   }
+ },
+ "divergences": {
+  "tiobe_index": {
+   "reader": "microdata",
+   "claims": 4,
+   "page_list": 20,
+   "selector": "table#top20 tbody tr",
+   "note": "THE PAGE'S DECLARED FORMAT DESCRIBES ITS PERIPHERY. tiobe.com publishes a four-entry FAQPage as microdata and its actual subject — a 20-language ranking — as a plain <table>. Precedence says a published contract outranks an inference, so the ladder returns the four FAQ answers and the ranking is never read. Neither reader is wrong about what it read; the assumption that breaks is that whatever a page DECLARES is what the page is ABOUT. Recorded rather than graded, because 'how many items does this page have' has two defensible answers."
+  },
+  "nuxt_docs": {
+   "reader": "induction",
+   "claims": 11,
+   "page_list": null,
+   "selector": null,
+   "note": "THREE CO-EQUAL LISTS AND NO WAY TO CHOOSE. nuxt.com's marketing homepage carries 11 feature cards, 11 module cards and 10 showcase logos; induction's 'biggest block of text' tie-break picks the features. A count of 11 would be matched just as well by a reader that returned the MODULES, so this page cannot grade a count at all — which is precisely why it is not in the graded set. Recorded so that a change in what we claim here is visible rather than silent."
+  }
+ }
 }

@@ -68,15 +68,44 @@ SCRAPER_INDUCTION = _ON("SCRAPER_INDUCTION")
 #   R5 text       — a group of empty spacer divs is a repeating group with a signature.
 SCRAPER_INDUCTION_MIN_ITEMS = int(os.getenv("SCRAPER_INDUCTION_MIN_ITEMS", "4"))
 SCRAPER_INDUCTION_MIN_TEXT = int(os.getenv("SCRAPER_INDUCTION_MIN_TEXT", "40"))
+# The floor on ONE SLOT, as opposed to the floor on a whole item above. See `_assign_roles`.
+SCRAPER_INDUCTION_MIN_SLOT_TEXT = int(os.getenv("SCRAPER_INDUCTION_MIN_SLOT_TEXT", "16"))
 SCRAPER_INDUCTION_MIN_CHILDREN = int(os.getenv("SCRAPER_INDUCTION_MIN_CHILDREN", "2"))
 # A field is a relative path that resolves on at least this share of the group's items. Below it
 # the "group" is a coincidence of tag+class rather than a list of the same thing.
 SCRAPER_INDUCTION_FIELD_SHARE = float(os.getenv("SCRAPER_INDUCTION_FIELD_SHARE", "0.6"))
 SCRAPER_INDUCTION_MIN_REGULARITY = float(os.getenv("SCRAPER_INDUCTION_MIN_REGULARITY", "0.5"))
+# N5 — how many NAMED field slots one item may carry. Deliberately the caller's own effective cap
+# (`_sanitize_item` keeps `SCRAPER_SCHEMA_MAX_FIELDS * 2` keys), so this reader can never hand over
+# a payload the caller silently trims: a field dropped after the reader claimed it is exactly the
+# silent-partial shape the rest of this module refuses.
+SCRAPER_INDUCTION_MAX_FIELDS = int(os.getenv("SCRAPER_INDUCTION_MAX_FIELDS", "24"))
 # Bound the walk. An exhausted infinite feed (P7) can carry thousands of items, and this runs on
 # the page's critical path.
 SCRAPER_INDUCTION_MAX_ELEMENTS = int(os.getenv("SCRAPER_INDUCTION_MAX_ELEMENTS", "60000"))
 SCRAPER_INDUCTION_MAX_ITEMS = int(os.getenv("SCRAPER_INDUCTION_MAX_ITEMS", "2000"))
+# ⚠️ THE CALLER'S OWN CAP, AND WHY THIS MODULE HAS TO KNOW ABOUT IT.
+# `ai_web_scraper.deterministic_extract` ends both of its branches with `return
+# out[:SCRAPER_MAX_ITEMS_PER_PAGE], reader` — it SLICES. So a list longer than that cap is handed
+# back as a COMPLETE read: `page_type=structured_data`, no flag, nothing downstream able to tell.
+# That is precisely the defect this module refuses to commit one layer down (a list past
+# `SCRAPER_INDUCTION_MAX_ITEMS` DECLINES rather than returning its first N), reintroduced above it.
+# MEASURED on real markup: iana.org's root zone database is 1595 TLD delegations and arrives as
+# 500; pypi.org/classifiers is 895 and arrives as 500. Two thirds of one page and nearly half of
+# the other, silently.
+#
+# So the readers here refuse to hand back anything the caller would truncate. The page then goes to
+# the model, which is what happened before these readers existed and is always safe — a paid,
+# complete answer instead of a free, confidently wrong one. It COSTS two of the corpus's biggest
+# wins, and that is the correct trade rather than a regrettable one.
+#
+# The number is read from the caller's OWN environment variable with the caller's OWN default, so
+# there is exactly one place to change it — and the gate asserts that default against the literal in
+# `ai_web_scraper.py`, so the two drifting apart is caught immediately rather than becoming a silent
+# truncation again. The real fix belongs upstream: make that slice a decline, after which this cap
+# can be raised or removed and both pages become clean wins.
+SCRAPER_CALLER_MAX_ITEMS = int(os.getenv("SCRAPER_MAX_ITEMS_PER_PAGE", "500"))
+MAX_CLAIMABLE_ITEMS = min(SCRAPER_INDUCTION_MAX_ITEMS, SCRAPER_CALLER_MAX_ITEMS)
 
 # Tags that are never a content list, whatever their signature says.
 _STRUCTURAL_TAGS = frozenset({
@@ -116,6 +145,9 @@ _WORD_DATE_RX = re.compile(
     rf"\b(?:(?P<d1>\d{{1,2}})\s*(?:st|nd|rd|th)?\s+(?P<mon>{_MONTH_ALT})|"
     rf"(?P<mon2>{_MONTH_ALT})\s+(?P<d2>\d{{1,2}})\s*(?:st|nd|rd|th)?)"
     rf",?\s+(?P<y>\d{{4}})\b", re.I)
+_RATINGISH = re.compile(r"(?:^|[-_ ])(star|stars|rating|rated|score)(?:$|[-_ ])", re.I)
+_NUMERAL_WORDS = {w: i for i, w in enumerate(
+    ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"))}
 _TITLEISH = re.compile(r"(?:^|[-_ ])(title|headline|heading|subject|summary|name)(?:$|[-_ ])", re.I)
 _BODYISH = re.compile(r"(?:^|[-_ ])(body|text|content|description|message|comment|review)(?:$|[-_ ])", re.I)
 
@@ -146,13 +178,69 @@ def _text(el) -> str:
             parent = getattr(node, "parent", None)
             skip = False
             while parent is not None and getattr(parent, "name", None):
-                if parent.name in ("script", "style", "noscript", "template"):
+                if parent.name in ("script", "style", "noscript", "template") \
+                        or _is_decorative(parent):
                     skip = True
                     break
                 parent = parent.parent
             if not skip:
                 parts.append(str(node))
     return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+_ELLIPSIS = ("...", "…", ". . .")
+
+
+def _slot_text(el) -> str:
+    """`_text`, but restoring a value the PAGE truncated when the page also states the full one.
+
+    ⚠️ THIS IS A READING, NOT A REPAIR, AND THE TEST IS DELIBERATELY NARROW. books.toscrape renders
+    `<a title="A Light in the Attic">A Light in the ...</a>`, so the item's whole text was the site's
+    own ellipsis — `"A Light in the ..."` — with the real title sitting on the element beside it. The
+    attribute is only used when the visible text ENDS IN AN ELLIPSIS and the attribute STARTS WITH
+    the visible stem and is LONGER: that conjunction is what makes it a continuation of this text
+    rather than a tooltip, an image caption or a "Link to this section" label, none of which extend
+    the string they sit on. Where it does not hold, the visible text is returned untouched.
+    """
+    t = _text(el)
+    if not t or not t.endswith(_ELLIPSIS):
+        return t
+    stem = t.rstrip(". …").strip()
+    if len(stem) < 8:
+        return t
+    for attr in ("title", "aria-label"):
+        v = re.sub(r"\s+", " ", str(el.get(attr) or "")).strip()
+        if len(v) > len(t) and v.startswith(stem):
+            return v
+    return t
+
+
+def _is_decorative(el) -> bool:
+    """An element whose text is ORNAMENT rather than content.
+
+    Two rules, both narrow, and neither is a per-site or per-generator table:
+
+    · `aria-hidden="true"` — a published WAI-ARIA contract meaning "remove this from the
+      accessibility tree". The page is stating that the text is not part of what it says. This is
+      the same evidence `_in_chrome` already trusts at the group level.
+    · A PERMALINK ANCHOR: an in-page fragment link (`href="#…"`) whose entire visible text is a
+      SINGLE non-alphanumeric character. MEASURED on docs.python.org's glossary, where Sphinx emits
+      `<a class="headerlink" href="#term-0" title="Link to this term">¶</a>` after every term — 177
+      of them — so the first glossary record read `">>> ¶ — The default Python prompt…"`, with a
+      pilcrow inside the term. Every major documentation generator emits this (Sphinx and MkDocs a
+      pilcrow, Docusaurus a hash, GitHub a link glyph), and keying on the SHAPE — fragment href, one
+      character, not a letter or a digit — catches all of them without naming any. The single-char
+      bound is what keeps it off real content: no sentence, word or number can match it.
+    """
+    try:
+        if str(el.get("aria-hidden") or "").strip().lower() == "true":
+            return True
+        if el.name == "a" and str(el.get("href") or "").startswith("#"):
+            t = el.get_text(strip=True)
+            return len(t) == 1 and not t.isalnum()
+    except (AttributeError, TypeError):
+        return False
+    return False
 
 
 def _num(v):
@@ -219,6 +307,23 @@ def _rating_and_scale(root):
                 if b:
                     return r, b
             return r, None                      # max unknown — the caller resolves it
+    # 3. A RATING SPELLED AS A CLASS TOKEN. Lowest authority here because a class is the author's
+    # private spelling, and it is admitted at all because on a large family of templates it is the
+    # ONLY place the rating is stated: books.toscrape renders every star rating as
+    # `<p class="star-rating Three">` with five identical empty `<i>` elements, so there is no
+    # number, no attribute and no glyph to count — `_glyph_scale` correctly returns None and the
+    # page's 20 ratings were simply absent. The guard is that BOTH halves must be present on the
+    # SAME element: a token that says this element is a rating, and a token that is an English
+    # numeral. `class="rating one-line"` does not match (`one-line` is not `one`), and a numeral
+    # token on an element that does not call itself a rating is never read.
+    for el in [root] + root.find_all(True, limit=400):
+        toks = _class_order(el)
+        if not any(_RATINGISH.search(c) for c in toks):
+            continue
+        for c in toks:
+            v = _NUMERAL_WORDS.get(str(c).strip().lower())
+            if v is not None:
+                return float(v), None           # the SCALE is still unstated — the caller hedges
     return None, None
 
 
@@ -387,6 +492,551 @@ def rdfa_items(soup) -> list[dict]:
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
+# READERS 4a/4b/4c — SHAPES HTML AND RSS DECLARE FOR THEMSELVES: <table>, <dl>, and a syndication
+# feed. Above DOM induction because none of them is an inference: `<th>` says "this column is named
+# X", `<dt>`/`<dd>` says "this term means that", and an `<item>` in an RSS channel is an entry in a
+# published syndication format. Below the schema.org readers because they declare STRUCTURE without
+# declaring MEANING — a table row is a record, but the table never says a record of WHAT.
+#
+# ⚠️ ONE HONEST NOTE ABOUT WHERE THESE ACTUALLY SIT. `ai_web_scraper.deterministic_extract` owns the
+# ladder and calls this module by three names — "microdata", "rdfa", "induction" — so the only rung
+# these can reach today is the LAST one, below the hydration payload. That is one rung lower than
+# their authority deserves. It is unobservable on every page measured (an RSS feed carries no
+# framework payload; a page with both a data table and a payload is the same list twice), but it is
+# a real discrepancy rather than a design, and it is why each reader is ALSO exposed under its own
+# name in `deterministic_items` — so the owner of that ladder can promote them without touching
+# anything here.
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+SCRAPER_TABLE = _ON("SCRAPER_TABLE")
+SCRAPER_DL = _ON("SCRAPER_DL")
+SCRAPER_FEED = _ON("SCRAPER_FEED")
+
+# A table is not data because it is a `<table>`. It is data because it NAMES ITS COLUMNS.
+SCRAPER_TABLE_HEADERLESS = _ON("SCRAPER_TABLE_HEADERLESS")
+# Wider than this with no header row is a spreadsheet dump or a layout scaffold, and neither is a
+# shape the columns can describe themselves in.
+SCRAPER_TABLE_HEADERLESS_MAX_COLS = int(os.getenv("SCRAPER_TABLE_HEADERLESS_MAX_COLS", "6"))
+_KIND_AGREE = 0.9
+SCRAPER_TABLE_MIN_COLS = int(os.getenv("SCRAPER_TABLE_MIN_COLS", "2"))
+SCRAPER_TABLE_MAX_COLS = int(os.getenv("SCRAPER_TABLE_MAX_COLS", "60"))
+# `role="presentation"`/`"none"` is the author stating outright that the element carries no semantics
+# — the strongest possible signal that a table is scaffolding, and a published ARIA contract.
+_PRESENTATION_ROLES = frozenset({"presentation", "none"})
+
+
+def _span(cell, attr, cap) -> int:
+    try:
+        return max(1, min(int(str(cell.get(attr) or 1).strip()), cap))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _row_cells(tr) -> list:
+    """A row's own cells. `recursive=False` so a nested table's cells never leak into its parent's
+    row — a table containing a table is refused outright, but a malformed document can still put one
+    somewhere this walk would otherwise reach."""
+    direct = tr.find_all(["td", "th"], recursive=False)
+    return direct if direct else tr.find_all(["td", "th"])
+
+
+def _table_grid(table):
+    """(grid, n_rows, width) — the HTML table model, honouring colspan AND rowspan.
+
+    ⚠️ ROWSPAN IS RESOLVED, NOT REFUSED, AND THAT IS THE WHOLE POINT OF BUILDING A GRID. Reading
+    rows as flat cell lists misaligns every row beneath a vertically-merged cell — the values shift
+    one column left and land under the wrong header, which is a confidently wrong record rather than
+    an absent one. The occupancy map is the standard fill: a cell claims `rowspan × colspan` slots,
+    and later rows skip the slots already claimed.
+    """
+    grid: dict = {}
+    rows = table.find_all("tr")
+    if len(rows) > MAX_CLAIMABLE_ITEMS + 8:
+        return {}, 0, 0                                   # bigger than we may honestly claim
+    width = 0
+    for r, tr in enumerate(rows):
+        c = 0
+        for cell in _row_cells(tr):
+            while (r, c) in grid and c < SCRAPER_TABLE_MAX_COLS:
+                c += 1
+            if c >= SCRAPER_TABLE_MAX_COLS:
+                break
+            cs = _span(cell, "colspan", SCRAPER_TABLE_MAX_COLS - c)
+            rs = _span(cell, "rowspan", 200)
+            for dr in range(rs):
+                for dc in range(cs):
+                    grid[(r + dr, c + dc)] = cell
+            c += cs
+            width = max(width, c)
+    return grid, len(rows), width
+
+
+def _header_row(table, grid, n_rows, width):
+    """(index of the row that names the columns, labels) or (None, []) when it names none.
+
+    A `<thead>`'s last row first — that is the publisher saying so. Otherwise a first row made
+    ENTIRELY of `<th>`. Nothing else counts: guessing that row 0 is a header because it looks bold
+    is how a layout table becomes a record set.
+    """
+    head = table.find("thead")
+    rows = table.find_all("tr")
+    idx = None
+    if head is not None:
+        hrows = [r for r, tr in enumerate(rows) if tr.find_parent("thead") is head]
+        if hrows:
+            idx = hrows[-1]
+    if idx is None and rows:
+        first = _row_cells(rows[0])
+        if first and all(c.name == "th" for c in first):
+            idx = 0
+    if idx is None:
+        return None, []
+    labels = []
+    for c in range(width):
+        cell = grid.get((idx, c))
+        labels.append(_text(cell) if cell is not None else "")
+    return idx, labels
+
+
+_NUMERICISH_RX = re.compile(r"^[\s\d.,:;%+\-–—/$£€¥]*\d[\s\d.,:;%+\-–—/$£€¥]*$")
+
+
+def _cell_kind(cell, text: str) -> str:
+    """What KIND of value a cell holds. The deterministic stand-in for a column name."""
+    if not text:
+        return ""
+    if cell.find("time", attrs={"datetime": True}) is not None or _iso_date(text):
+        return "date"
+    if _NUMERICISH_RX.match(text):
+        return "num"
+    links = cell.find_all("a", href=True)
+    if len(links) == 1 and _text(links[0]) == text:
+        return "link"
+    return "text"
+
+
+def _headerless_is_data(table, grid, n_rows, width) -> tuple[bool, str]:
+    """(readable, why not) for a table that names no columns.
+
+    ⚠️ THE DEFAULT ANSWER IS STILL NO, AND THIS IS WHY IT IS NOT. `<table>` was the web's layout
+    primitive for a decade, so "no header, therefore scaffolding" is right far more often than it is
+    wrong — which is exactly why the refusal shipped, and why `hackernews` is kept as the control.
+    But it is not ALWAYS right, and the cost of being wrong in that direction is measurable:
+    blog.rust-lang.org publishes its entire archive as one `<table class="post-list">` of 397 bare
+    `<tr>` — **384 posts** — and the whole page went to the model.
+
+    A header row is the publisher NAMING the columns. Its deterministic stand-in is the columns
+    naming THEMSELVES, by being the same kind of value all the way down, and the four requirements
+    below are what a layout table cannot satisfy at once:
+
+      · NO `<th>` ANYWHERE. A table with some `<th>` and no header row is a shape this reader does
+        not understand, and guessing at it is what the refusal above exists to prevent.
+      · PERFECTLY RECTANGULAR — every body row holds exactly `width` distinct cells, no `colspan`
+        or `rowspan` in the element at all. Layout tables are built OUT of spans; a record table is
+        a grid.
+      · EVERY COLUMN IS ONE KIND — dates, or numbers, or links, or prose, agreeing on at least
+        `_KIND_AGREE` of its non-empty cells. A layout table's cells are whatever the design needed
+        in that corner.
+      · THE COLUMNS DISAGREE WITH EACH OTHER. A record's columns are its different ATTRIBUTES, so
+        they hold different kinds of value; a grid whose every column is the same kind is one list
+        wrapped for display. MEASURED, and it is the requirement that was missing: with only
+        "every column is one kind, and at least one of them is typed", nuxt.com's sponsor grid — a
+        3-column `<table class="w-full">` of logo links — passed every other test and was claimed as
+        4 records reading `"Vue Mastery · 64 Robots · Curotec"`. All-link is a logo wall, all-number
+        is a calendar, all-prose is a layout scaffold; blog.rust-lang.org's archive is `text` beside
+        `link`, and that disagreement is the whole evidence that the columns mean something.
+    """
+    if not SCRAPER_TABLE_HEADERLESS:
+        return False, ("no <thead> and no all-<th> first row — the table names no columns, so it is "
+                       "layout scaffolding rather than data")
+    if table.find("th") is not None:
+        return False, ("the table has <th> cells but no header row — a shape this reader will not "
+                       "guess at")
+    if not (SCRAPER_TABLE_MIN_COLS <= width <= SCRAPER_TABLE_HEADERLESS_MAX_COLS):
+        return False, (f"{width} columns with no header row — outside the {SCRAPER_TABLE_MIN_COLS}"
+                       f"-{SCRAPER_TABLE_HEADERLESS_MAX_COLS} range a self-describing grid occupies")
+    for c in table.find_all(("td", "th")):
+        if str(c.get("colspan") or "1").strip() not in ("1", "") \
+                or str(c.get("rowspan") or "1").strip() not in ("1", ""):
+            return False, ("the table spans cells and names no columns — layout scaffolding, not a "
+                           "grid of records")
+    cols: dict = defaultdict(list)
+    body = 0
+    for r in range(n_rows):
+        cells = [grid.get((r, c)) for c in range(width)]
+        if any(x is None for x in cells) or len({id(x) for x in cells}) != width:
+            return False, "a row of the unnamed table does not fill every column"
+        kinds = [_cell_kind(x, _text(x)) for x in cells]
+        if not any(kinds):
+            continue                                        # a spacer row, judged by `_table_rows`
+        body += 1
+        for c, k in enumerate(kinds):
+            if k:
+                cols[c].append(k)
+    if body < SCRAPER_INDUCTION_MIN_ITEMS:
+        return False, f"only {body} unnamed rows carry any value"
+    dominant = []
+    for c in range(width):
+        ks = cols.get(c) or []
+        if not ks:
+            return False, f"column {c} is empty on every row"
+        top, n = Counter(ks).most_common(1)[0]
+        if n < _KIND_AGREE * len(ks):
+            return False, (f"column {c} mixes {len(set(ks))} kinds of value ({top} on only "
+                           f"{n / float(len(ks)):.0%} of its rows) — the columns describe nothing")
+        dominant.append(top)
+    if len(set(dominant)) < 2:
+        return False, (f"every column holds the same kind of value ({dominant[0]}) — an unnamed "
+                       f"grid of one kind is a layout wall, not a table of records")
+    return True, ""
+
+
+def _table_is_data(table, grid, n_rows, width) -> tuple[bool, str]:
+    """(is a data table, why not). Every refusal here is a published contract, not a look."""
+    if str(table.get("role") or "").strip().lower() in _PRESENTATION_ROLES:
+        return False, 'the table declares role="presentation" — the author says it carries no data'
+    if table.find("table") is not None:
+        return False, "the table contains another table — a nesting this reader will not guess at"
+    if width < SCRAPER_TABLE_MIN_COLS:
+        return False, f"{width} column(s) — a single column is a list, not a table of records"
+    chrome, why = _in_chrome(table)
+    if chrome:
+        return False, f"the table sits inside a region the page declares is chrome ({why})"
+    hdr, labels = _header_row(table, grid, n_rows, width)
+    if hdr is None:
+        ok, why = _headerless_is_data(table, grid, n_rows, width)
+        return (True, "") if ok else (False, why)
+    named = sum(1 for x in labels if x.strip())
+    if named < max(SCRAPER_TABLE_MIN_COLS, width * 0.5):
+        return False, f"only {named} of {width} columns carry a name"
+    # ⚠️ A COLUMN NAME IS A WORD, NOT A LETTER — and this is what separates a data table from a GRID
+    # WIDGET. MEASURED on craigslist's homepage, whose only `<table>` is an event calendar: it has a
+    # perfectly good all-`<th>` first row, and that row reads `S M T W T F S`. Every structural test
+    # above passes, the cells are full of numbers, and reading it yields four records of nothing.
+    # A calendar, a seating chart and a colour-swatch grid all label their axes with single
+    # characters; a table OF RECORDS names its columns. Two substantive names is a low bar that no
+    # axis-labelled grid clears and no real data table misses.
+    if sum(1 for x in labels if len(x.strip()) >= 3) < 2:
+        return False, (f"column names are single characters ({[x for x in labels][:8]}) — an "
+                       f"axis-labelled grid widget, not a table of records")
+    return True, ""
+
+
+def _table_rows(table):
+    """(labels, [ordered (label, value, cell) per body row]) or (None, []) when this is not data.
+
+    ⚠️ A SECTION HEADING ROW REFUSES THE TABLE RATHER THAN BEING SKIPPED. A row that is one cell
+    spanning the full width, or a second all-`<th>` row, is a SUB-HEADING: the table is several
+    lists stacked in one element. Skipping those rows and returning the rest is the D5 defect —
+    a partial read reported as a complete one — and there is no honest way to say which of the
+    sections the page is "about". Under `_SECTION_TOLERANCE` of them the row is genuinely a stray
+    (a totals line, a footnote), and it is dropped with the count DECLARED to the caller.
+    """
+    grid, n_rows, width = _table_grid(table)
+    if not grid:
+        return None, [], "the table is larger than this reader may claim completely"
+    ok, why = _table_is_data(table, grid, n_rows, width)
+    if not ok:
+        return None, [], why
+    hdr, labels = _header_row(table, grid, n_rows, width)
+    if hdr is None:                          # `_table_is_data` admitted it on its columns' kinds
+        hdr, labels = -1, [""] * width
+
+    rows, dropped = [], 0
+    for r in range(hdr + 1, n_rows):
+        cells, seen = [], set()
+        for c in range(width):
+            cell = grid.get((r, c))
+            if cell is None:
+                cells.append((labels[c], "", None))
+                continue
+            if id(cell) in seen:                          # a colspan/rowspan continuation
+                cells.append((labels[c], "", cell))
+                continue
+            seen.add(id(cell))
+            cells.append((labels[c], _text(cell), cell))
+        real = [x for x in cells if x[2] is not None]
+        if not real:
+            continue                                      # a spacer row, no cells at all
+        if len(seen) <= 1 and width > 1:
+            dropped += 1                                  # one cell across the row = a section head
+            continue
+        # ⚠️ AND A ROW WHOSE ONE FILLED CELL IS A HEADING IS A SECTION HEAD TOO. The span test above
+        # only sees a heading that was MERGED across the row; the other way to write the same thing
+        # is to leave the remaining cells empty, and then the row is structurally a record. MEASURED
+        # on blog.rust-lang.org, whose archive interleaves 13 `<tr><td></td><td><h3>Posts in
+        # 2026</h3></td></tr>` among its 384 posts: without this the reader claims 397 records, 13 of
+        # which read "Posts in 2026" — the right shape and the wrong list, which is the one thing
+        # this module may never do. `<h1>`-`<h6>` is the page declaring it, not an inference.
+        filled = [x for x in cells if x[2] is not None and x[1].strip()]
+        if len(filled) == 1 and width > 1 and filled[0][2].find(
+                ("h1", "h2", "h3", "h4", "h5", "h6")) is not None:
+            dropped += 1
+            continue
+        rows.append(cells)
+    if dropped > max(2, len(rows) * 0.2):
+        return None, [], (f"{dropped} of the body rows are full-width section headings — the "
+                          f"element holds several tables stacked in one, not one list")
+    return labels, rows, ""
+
+
+def table_items(soup, report: list | None = None) -> list[dict]:
+    """The page's data table, read as records. [] unless EXACTLY ONE table qualifies.
+
+    ⚠️ "EXACTLY ONE" IS THE HONEST ANSWER TO "WHICH TABLE IS THE PAGE?", AND IT IS MEASURED. Pages
+    routinely carry several qualifying tables and there is no reader-side way to know which one the
+    caller wanted: peps.python.org publishes its index as ten tables sharing one header, PLUS a
+    numerical index that REPEATS every row of them — so taking the biggest is a partial read,
+    concatenating them all double-counts, and both answers look complete. Where the page's own
+    markup does not single one out, the model gets the page.
+    """
+    if not SCRAPER_TABLE:
+        return []
+    qualifying = []
+    for t in soup.find_all("table", limit=200):
+        labels, rows, why = _table_rows(t)
+        if labels is None or len(rows) < SCRAPER_INDUCTION_MIN_ITEMS:
+            if report is not None:
+                report.append({"reader": "table", "ok": False,
+                               "why": why or f"only {len(rows)} body row(s)", "n": len(rows)})
+            continue
+        # ⚠️ EMPTINESS IS MEASURED PER CELL, NEVER PER ROW, AND GETTING THAT WRONG HID A PARTIAL
+        # READ. The first version required a row to carry ~20 characters, which is a PROSE floor
+        # applied to a format whose whole point is terseness: TIOBE's ranking rows read
+        # `21 · Ada · 0.71%`. Three of that page's FOUR data tables were disqualified as "spacer
+        # grids" for being short, exactly ONE survived, and `table_items` then reported the headline
+        # top-20 as a complete read of a page that publishes fifty ranked languages — the D11 defect,
+        # produced by the very filter meant to protect the "exactly one qualifies" rule from it. A
+        # spacer grid is one whose CELLS ARE EMPTY, so that is what is measured.
+        filled = sum(1 for row in rows for _l, v, c in row if c is not None and v.strip())
+        total = sum(1 for row in rows for _l, _v, c in row if c is not None)
+        if not total or filled / float(total) < 0.5:
+            if report is not None:
+                report.append({"reader": "table", "ok": False, "n": len(rows),
+                               "why": (f"{filled} of {total} cells carry any text — a spacer grid, "
+                                       f"not a table of records")})
+            continue
+        qualifying.append((labels, rows))
+    if len(qualifying) != 1:
+        if report is not None and qualifying:
+            report.append({"reader": "table", "ok": False, "n": len(qualifying),
+                           "why": (f"{len(qualifying)} tables qualify — the page does not say which "
+                                   f"list it is, and picking one would be a partial read")})
+        return []
+
+    labels, rows = qualifying[0]
+    out = []
+    for row in rows:
+        parts = [f"{l.strip()}: {v.strip()}" if l.strip() else v.strip()
+                 for l, v, c in row if c is not None and v.strip()]
+        text = " · ".join(parts)
+        if not text:
+            # Same rule induction applies: an unreadable member means the shape is not understood,
+            # and returning the others would be a short list called complete.
+            if report is not None:
+                report.append({"reader": "table", "ok": False, "n": len(rows),
+                               "why": "a body row carries no readable cell"})
+            return []
+        # A `<th scope="row">` is the publisher NAMING the row — the only title here that is read
+        # rather than guessed.
+        title = None
+        for l, v, c in row:
+            if c is not None and c.name == "th" and v.strip():
+                title = v.strip()
+                break
+        date = None
+        for l, v, c in row:
+            if c is None:
+                continue
+            date = _iso_date(c.get("datetime") or "") or _iso_date(v)
+            if date:
+                break
+        out.append({"declared_type": None, "title": title, "text": text,
+                    "rating": None, "best": None, "date": date, "scale_declared": False})
+    return out
+
+
+# ── <dl> ─────────────────────────────────────────────────────────────────────────────────────────
+def _dl_entries(dl) -> list:
+    """[(terms, definitions)] in document order.
+
+    A `<dt>` RUN followed by a `<dd>` RUN is ONE entry — that is the HTML rule, and it is what makes
+    synonyms work: `<dt>colour</dt><dt>color</dt><dd>…</dd>` is one definition with two names, not
+    two entries one of which has no body. The HTML 5.2 `<div>` wrapper is descended into, because
+    the wrapper is presentational and the pairs inside it are the real structure.
+    """
+    kids = []
+    for ch in dl.find_all(True, recursive=False):
+        if ch.name == "div":
+            kids.extend(ch.find_all(["dt", "dd"], recursive=False))
+        elif ch.name in ("dt", "dd"):
+            kids.append(ch)
+    entries, terms, defs = [], [], []
+    for el in kids:
+        if el.name == "dt":
+            if defs:                                       # a new term run closes the last entry
+                entries.append((terms, defs))
+                terms, defs = [], []
+            terms.append(el)
+        else:
+            defs.append(el)
+    if terms or defs:
+        entries.append((terms, defs))
+    return [(t, d) for t, d in entries if t and d]
+
+
+def dl_items(soup, report: list | None = None) -> list[dict]:
+    """A definition list read as term/definition records. [] unless EXACTLY ONE list qualifies.
+
+    Same rule as `table_items`, for the same measured reason: a documentation page carries dozens of
+    two-row `<dl>`s holding per-section metadata, and any one of them is a worse answer than none.
+    """
+    if not SCRAPER_DL:
+        return []
+    qualifying = []
+    for dl in soup.find_all("dl", limit=400):
+        chrome, why = _in_chrome(dl)
+        entries = [] if chrome else _dl_entries(dl)
+        if chrome or len(entries) < SCRAPER_INDUCTION_MIN_ITEMS:
+            if report is not None:
+                report.append({"reader": "dl", "ok": False, "n": len(entries),
+                               "why": why or f"only {len(entries)} complete term/definition pair(s)"})
+            continue
+        lens = [len(_join_slots(_text(d) for d in defs)) for _t, defs in entries]
+        if _median(lens) < SCRAPER_INDUCTION_MIN_TEXT:
+            if report is not None:
+                report.append({"reader": "dl", "ok": False, "n": len(entries),
+                               "why": f"median definition {_median(lens)} chars — a label list, "
+                                      f"not definitions"})
+            continue
+        qualifying.append(entries)
+    if len(qualifying) != 1:
+        if report is not None and qualifying:
+            report.append({"reader": "dl", "ok": False, "n": len(qualifying),
+                           "why": f"{len(qualifying)} definition lists qualify — the page does not "
+                                  f"say which one it is"})
+        return []
+
+    if len(qualifying[0]) > MAX_CLAIMABLE_ITEMS:
+        return []                       # see MAX_CLAIMABLE_ITEMS: the caller would truncate it
+    out = []
+    for terms, defs in qualifying[0]:
+        term = _join_slots(_text(t) for t in terms)
+        body = _join_slots(_text(d) for d in defs)
+        if not body:
+            return []
+        out.append({"declared_type": None, "title": term or None,
+                    "text": (f"{term} — {body}" if term else body),
+                    "rating": None, "best": None,
+                    "date": _iso_date(body) if _DATE_RX.search(body) else None,
+                    "scale_declared": False})
+    return out
+
+
+# ── RSS / Atom ───────────────────────────────────────────────────────────────────────────────────
+# ⚠️ TAG NAMES ARE LOWERCASED BY `html.parser`, so `<pubDate>` arrives as `pubdate` — matched in
+# lower case throughout. The caller parses feeds with the same HTML parser it uses for pages, which
+# is exactly how this reader will see them in production, so it is what is matched here.
+_FEED_TITLE = ("title",)
+_FEED_BODY = ("description", "content:encoded", "content", "summary", "subtitle")
+_FEED_DATE = ("pubdate", "published", "updated", "dc:date", "date")
+
+
+_MARKUPISH = re.compile(r"<(/?)(p|br|a|div|span|img|ul|ol|li|em|strong|b|i|h[1-6]|blockquote|pre|"
+                        r"code|table|figure)\b[^>]*>", re.I)
+
+
+def _feed_child(entry, names, reparse=None):
+    """The first DIRECT child matching one of `names`. Direct only — an `<item>` may contain a
+    nested `<source>` or `<media:group>` with its own `<title>`, and reading that would put another
+    feed's name in this entry's text.
+
+    ⚠️ AN RSS `<description>` CARRIES ESCAPED HTML, AND THAT IS THE FORMAT, NOT AN ANOMALY. The XML
+    holds `&lt;p&gt;&lt;a href=…&gt;Comments&lt;/a&gt;&lt;/p&gt;`, so the parser correctly hands back
+    a TEXT node that reads `<p><a href="https://lobste.rs/s/…">Comments</a></p>` — and that string
+    went straight into `text`, i.e. into `normalized_text`, which is embedded and NER'd. MEASURED on
+    lobste.rs's feed: every one of the 25 entries carried a full anchor tag. The markup is stripped
+    by RE-PARSING it with the caller's own parser rather than by a regex, so a description
+    containing a bare `<` in prose is mangled the same way the rest of the system would mangle it,
+    not differently. Gated on the text actually looking like markup, so a plain-text description is
+    passed through untouched.
+    """
+    for n in names:
+        for ch in entry.find_all(n, recursive=False):
+            v = _text(ch)
+            if not v:
+                continue
+            if reparse is not None and _MARKUPISH.search(v):
+                try:
+                    v = _text(reparse(v, "html.parser"))
+                except Exception:                                                # noqa: BLE001
+                    pass                    # keep the raw text: noisy beats absent
+            return v
+    return ""
+
+
+def feed_items(soup, report: list | None = None) -> list[dict]:
+    """RSS `<item>` / Atom `<entry>` records. [] when the document is not a feed.
+
+    A feed is a PUBLISHED SYNDICATION CONTRACT — the publisher handing over their list in a format
+    written to be machine-read — so this needs no confidence floor beyond "is it actually a feed".
+    """
+    if not SCRAPER_FEED:
+        return []
+    rss, atom = soup.find("rss"), soup.find("feed")
+    entries = []
+    if rss is not None:
+        entries = rss.find_all("item")
+    elif atom is not None:
+        entries = atom.find_all("entry")
+    if not entries:
+        # ⚠️ A `<channel>`/`<item>` run with no `<rss>` root is NOT accepted. An HTML page may
+        # legitimately contain an element called `item` (a custom element, an Angular/Vue widget),
+        # and reading those as syndication entries would claim an ordinary page as a feed.
+        if report is not None:
+            report.append({"reader": "feed", "ok": False, "n": 0,
+                           "why": "no <rss> or <feed> root — this document is not a syndication feed"})
+        return []
+    if len(entries) > MAX_CLAIMABLE_ITEMS:
+        return []
+    # The caller's OWN BeautifulSoup class, so an escaped-HTML description is re-read by exactly the
+    # parser the rest of the system uses. Taken off the object rather than imported: this module
+    # deliberately constructs no parser of its own and must stay importable with nothing installed
+    # beyond what the caller already had.
+    reparse = getattr(soup, "__class__", None)
+    if not callable(reparse):
+        reparse = None
+    out = []
+    for e in entries:
+        title = _feed_child(e, _FEED_TITLE, reparse)
+        body = _feed_child(e, _FEED_BODY, reparse)
+        text = _join_slots([title, body])                 # a feed usually repeats the title in the
+        if not text:                                      # body; `_join_slots` states it once
+            continue
+        out.append({"declared_type": None, "title": title or None, "text": text,
+                    "rating": None, "best": None,
+                    "date": _iso_date(_feed_child(e, _FEED_DATE)), "scale_declared": False})
+    return out
+
+
+def feed_link(soup) -> str:
+    """The URL of a feed this HTML page ADVERTISES, or "".
+
+    ⚠️ THIS RETURNS A URL AND NEVER AN ITEM, DELIBERATELY. `<link rel="alternate"
+    type="application/rss+xml">` is a POINTER; reading it requires a second HTTP request, and this
+    module does no I/O — it is executed by a gate with no network on purpose. Fabricating items from
+    a pointer would be the worst kind of wrong answer available here. Exposed so the CALLER, which
+    does have a fetcher, can follow it and hand the bytes back to `feed_items`.
+    """
+    for ln in soup.find_all("link", limit=200):
+        rel = ln.get("rel") or []
+        rel = " ".join(rel) if isinstance(rel, list) else str(rel)
+        t = str(ln.get("type") or "").lower()
+        if "alternate" in rel.lower() and ("rss" in t or "atom" in t) and ln.get("href"):
+            return str(ln["href"]).strip()
+    return ""
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
 # READER 5 — REPEATED-DOM-STRUCTURE INDUCTION. The general case, and the only one that can be wrong.
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
 def _in_chrome(el) -> tuple[bool, str]:
@@ -417,29 +1067,256 @@ def _signature(el) -> tuple:
     return (el.name, _classes(el), data_keys)
 
 
-def _rel_paths(item) -> dict:
+def _stable_classes(items, companions=None) -> frozenset:
+    """The class tokens that name a COMPONENT, as opposed to one item's VALUE or STATE.
+
+    ⚠️ THIS IS THE `_same_kind` FIX, ONE LEVEL DOWN, AND THE FRAGMENTATION IS AGAIN NOT
+    HYPOTHETICAL. `_rel_paths` keys a slot on its EXACT class tuple, so a single per-item value class
+    forges a fresh path for every distinct value and the shared-shape share collapses. MEASURED on
+    real markup:
+      · books.toscrape.com renders each rating as `<p class="star-rating Three">` / `Four` / `Five`.
+        Twenty products, five rating values, six paths each (the `<p>` plus its five `<i>` stars) —
+        30 of the page's 42 distinct paths were rating spellings, regularity **0.286**, DECLINED.
+      · lobste.rs renders each topic tag as `<a class="tag tag_nix">` / `tag_editors` / `tag_video`,
+        and a zero-comment link as `<a class="mobile_comments zero">`. Regularity **0.378**, DECLINED.
+    Both pages are perfectly regular lists. What differs between their items is the DATA, and the
+    data had been written into the key that is supposed to identify the SLOT.
+
+    The test is the statistical one the rest of the module already uses: a token carried by at least
+    `FIELD_SHARE` of the items is part of what the component IS (`star-rating`, `tag`, `story`,
+    `details`); a token carried by fewer is what distinguishes one item from another (`Three`,
+    `tag_nix`, `zero`, `negative_1`) and is dropped from the key.
+
+    ⚠️ THE ASYMMETRY WITH `_same_kind` IS DELIBERATE. That one demands a strict subset, because a
+    wrong merge THERE assembles a wrong LIST — items that were never one thing. A wrong merge here
+    can only mislabel a FIELD SLOT inside items already agreed to be one list, and everything
+    downstream (the regularity floor recomputed on the canonical paths, the container/leaf rule, the
+    body threshold, `_join_slots`) still governs what is actually read. So the looser test is
+    affordable here and is not affordable there.
+    """
+    seen: Counter = Counter()
+    budget = SCRAPER_INDUCTION_MAX_ELEMENTS
+    for i, it in enumerate(items):
+        toks = set()
+        # A companion root's OWN class is the only name it has (`<p class="blogsummary">` is a leaf),
+        # so companions are counted as self+descendants where the item is counted as descendants —
+        # the same asymmetry, and for the same reason, as `_item_paths`.
+        roots = [(it, False)] + [(c, True) for c in (companions[i] if companions else [])]
+        for root, with_self in roots:
+            if with_self and root.name not in _STRUCTURAL_TAGS:
+                toks.update(_classes(root))
+            for el in root.find_all(True):
+                budget -= 1
+                if budget <= 0:
+                    break
+                if el.name not in _STRUCTURAL_TAGS:
+                    toks.update(_classes(el))
+        seen.update(toks)
+        if budget <= 0:
+            break
+    # `max(2, …)` so a two-item group cannot make every token "stable" by arithmetic alone.
+    need = max(2.0, SCRAPER_INDUCTION_FIELD_SHARE * len(items))
+    return frozenset(t for t, k in seen.items() if k >= need)
+
+
+def _rel_paths(item, stable: frozenset | None = None) -> dict:
     """{relative path -> element} for one item, keyed so the SAME slot in two items collides.
 
     The path is the chain of (tag, classes) from the item root down, plus the element's ordinal
     among its same-signature siblings — without that ordinal two `<p class="line">` in one item
     would occupy one slot and the second would be lost.
+
+    `stable` (from `_stable_classes`) restricts the class half of each segment to the tokens that
+    name the component, so a per-item value class does not forge its own slot. Passing None keeps
+    the exact-class behaviour, which is what the caller wants when there is no group to learn a
+    vocabulary from.
+
+    ⚠️ CANONICALISING MAY ONLY RENAME A SLOT, NEVER MERGE TWO ELEMENTS INTO ONE. That is why the
+    ordinal is computed on the CANONICAL key rather than the raw one: two siblings whose only
+    difference was an unstable token still land on distinct ordinals, so neither is lost to
+    `setdefault`. `_rel_paths` therefore returns the same NUMBER of slots either way — gated.
     """
-    paths, stack = {}, [(item, ())]
-    seen = 0
-    while stack and seen < 400:
-        node, prefix = stack.pop()
+    paths: dict = {}
+    budget = [400]
+
+    # ⚠️ TRUE PREORDER — DESCEND INTO A CHILD BEFORE MOVING TO ITS SIBLING. The previous walk used an
+    # explicit LIFO stack that inserted ALL of a node's children before descending into any, and then
+    # popped the LAST of them first, so subtrees were visited right-to-left. `_assign_roles`'s
+    # docstring says "_rel_paths inserts in document order" and takes the FIRST matching slot as the
+    # date and the title, and `_join_slots` assembles "in document order" — three consumers relying on
+    # an ordering the walk did not provide. MEASURED on books.toscrape, whose card is
+    # `<h3><a>title</a></h3>` followed by a price block containing a form: the `form > button` subtree
+    # was reached BEFORE the heading, so an item read "Add to basket A Light in the …" — the action
+    # control first and the title after it. Document order is what every consumer here already
+    # assumes, so the walk now provides it rather than the comment claiming it does.
+    def _walk(node, prefix, depth):
+        if depth > 12:
+            return
         groups: dict = defaultdict(int)
         for ch in node.find_all(True, recursive=False):
             if ch.name in _STRUCTURAL_TAGS:
                 continue
-            key = (ch.name, _classes(ch))
+            if budget[0] <= 0:
+                return
+            cls = _classes(ch)
+            if stable is not None:
+                cls = tuple(c for c in cls if c in stable)
+            key = (ch.name, cls)
             nth = groups[key]
             groups[key] += 1
-            path = prefix + ((ch.name, _classes(ch), nth),)
+            path = prefix + ((ch.name, cls, nth),)
             paths.setdefault(path, ch)
-            seen += 1
-            stack.append((ch, path))
+            budget[0] -= 1
+            _walk(ch, path, depth + 1)
+
+    _walk(item, (), 0)
     return paths
+
+
+def _item_paths(items, companions=None) -> list[dict]:
+    """Every item's canonical slot map, learned from the group as a whole.
+
+    ONE function so `_score_group` (which decides whether the group is regular enough to claim) and
+    `induce_items` (which decides which slot holds the body) can never disagree about what the slots
+    ARE. Two independent computations of the same thing is how a group passes a floor measured on
+    one shape and is then read as another.
+
+    `companions` (from `_companion_runs`) are the record's OTHER top-level elements — a card split
+    across sibling elements rather than wrapped in one. They are folded into the SAME slot map, in
+    document order, so every consumer downstream (`_assign_roles`, `_assign_fields`, `_join_slots`)
+    sees one record and needs no knowledge that it had two roots.
+
+    ⚠️ THE ASYMMETRY IS DELIBERATE AND IS WHAT MAKES THIS ZERO-REGRESSION. The item contributes its
+    CHILDREN (`_rel_paths`, unchanged); a companion contributes ITSELF plus its children, because
+    the companion is usually a leaf and its own class token is the only name it has. Walking the
+    item as self+children too would add one path to every group on every page, which moves
+    `_score_group`'s regularity denominator — a floor measured on one shape being re-measured on
+    another, which is the failure this function exists to prevent.
+    """
+    stable = _stable_classes(items, companions)
+    if not companions:
+        return [_rel_paths(it, stable) for it in items]
+    out = []
+    for it, comps in zip(items, companions):
+        paths = {}
+        for el, is_root in _record_order(it, comps):
+            if is_root:
+                paths.update({p: e for p, e in _rel_paths(el, stable).items() if p not in paths})
+                continue
+            cls = tuple(c for c in _classes(el) if c in stable)
+            key = ((el.name, cls, 0),)
+            n = 0
+            while key in paths:                     # never overwrite a slot the item already owns
+                n += 1
+                key = ((el.name, cls, n),)
+            paths[key] = el
+            for sub, sel in _rel_paths(el, stable).items():
+                paths.setdefault(key + sub, sel)
+        out.append(paths)
+    return out
+
+
+def _record_order(item, comps):
+    """[(element, is_the_item)] for one record, in DOCUMENT order.
+
+    `_join_slots` assembles body text in slot order and `_assign_fields` reports fields in slot
+    order, and slot order is this walk's insertion order — so a summary rendered BEFORE its heading
+    has to be walked before it, or the record reads backwards.
+    """
+    seq = [(item, True)] + [(c, False) for c in comps]
+    pos = {}
+    for i, (el, _r) in enumerate(seq):
+        pos[i] = _doc_index(el)
+    return [seq[i] for i in sorted(range(len(seq)), key=lambda i: pos[i])]
+
+
+def _doc_index(el) -> int:
+    """How many element siblings precede `el` under its parent. Enough to order one record's roots,
+    which are siblings by construction (`_companion_runs` requires one parent)."""
+    n = 0
+    for sib in el.parent.find_all(True, recursive=False) if el.parent is not None else []:
+        if sib is el:
+            return n
+        n += 1
+    return n
+
+
+def _companion_runs(items, min_items: int | None = None):
+    """(companions, why_not) — the record's other top-level elements, or (None, reason).
+
+    ⚠️ A RECORD IS NOT ALWAYS AN ELEMENT. `_sibling_buckets` finds runs of same-signature siblings
+    and `induce_items` reads the winning run as the page's records — which is right when the card is
+    wrapped, and reads HALF THE CARD when it is not. MEASURED on go.dev/blog/all, whose 273 posts are
+    published as a flat alternating run under one `<div id="blogindex">`:
+
+        <p class="blogtitle"><a>headline</a>, <span class="date">…</span><span class="author">…</span></p>
+        <p class="blogsummary">…the summary…</p>          ← a SIBLING, not a descendant
+
+    The reader claimed 273 items with the right COUNT and the wrong RECORD: **0 of 273 summaries
+    appeared anywhere**, and the median item was 27 characters of truncated headline. No amount of
+    slot work inside `p.blogtitle` can reach a sibling, so the boundary is what has to move.
+
+    THE EVIDENCE IS THE PARTITION, AND IT IS THE `<dt>`/`<dd>` ARGUMENT WITHOUT THE TAG NAMES. The
+    pairing is accepted only when the parent's children divide EXACTLY into equal-sized runs that
+    strictly interleave — every consecutive chunk of K children contains exactly one element of each
+    run, in the same order, with nothing left over. A parent that satisfies that is publishing one
+    record per chunk; there is no second reading of it. Anything weaker (equal counts alone, or "the
+    next sibling") pairs a list with the unrelated list beside it, so it is refused.
+
+    ⚠️ THE INTERLEAVING EQUALITY IS A CHEAP EARLY EXIT, NOT THE LOAD-BEARING RULE — measured while
+    trying to mutation-test it. On a two-column partition ANY positional irregularity necessarily
+    puts an item into the COMPANION column, and the `_same_kind` column test below then refuses the
+    page anyway; four separate probes were built and every one was caught by that rule instead. So
+    the equality earns its place by giving the precise REASON (which the report carries), and what
+    makes the pairing safe is the column test. Do not delete the column test on the grounds that the
+    partition already checked the shape — it is the other way round.
+    """
+    need = SCRAPER_INDUCTION_MIN_ITEMS if min_items is None else min_items
+    n = len(items)
+    if n < need:
+        return None, "too few items to establish a repeating record shape"
+    parents = {id(it.parent) for it in items}
+    if len(parents) != 1 or items[0].parent is None:
+        return None, "the items do not share one parent, so there is no partition to read"
+    parent = items[0].parent
+    kids = [c for c in parent.find_all(True, recursive=False) if c.name not in _STRUCTURAL_TAGS]
+    if len(kids) % n:
+        return None, (f"the parent holds {len(kids)} children, which is not a whole number of "
+                      f"{n}-item records")
+    k = len(kids) // n
+    if k < 2:
+        return None, "the parent holds exactly the items — the record is already one element"
+    if k > 6:
+        return None, f"{k} elements per record is a container, not a split card"
+    chunks = [kids[i * k:(i + 1) * k] for i in range(n)]
+    # The item must occupy the SAME position in every chunk, and each chunk must hold exactly one
+    # of it. That is the interleaving test stated as an equality, so a run that merely has the right
+    # count cannot pass it.
+    item_ids = {id(it) for it in items}
+    slots = [[j for j, e in enumerate(ch) if id(e) in item_ids] for ch in chunks]
+    if any(len(s) != 1 for s in slots) or len({s[0] for s in slots}) != 1:
+        return None, "the items do not occupy one fixed position in every record"
+    at = slots[0][0]
+    if any(ch[at] is not it for ch, it in zip(chunks, items)):
+        return None, "the items are not in document order within the partition"
+    # Every companion column must itself be one KIND of thing, or the "partition" is a coincidence.
+    for j in range(k):
+        if j == at:
+            continue
+        col = [ch[j] for ch in chunks]
+        sig0 = _signature(col[0])
+        if not all(_same_kind(_signature(e), sig0) for e in col):
+            return None, (f"column {j} of the partition holds more than one kind of element — "
+                          f"the children repeat by accident, not by record")
+        # ⚠️ THE COMPANION'S OWN TAG COUNTS. `_in_chrome` walks UP from an element, so a `<nav>` or
+        # `<footer>` companion is not chrome by that test — its ANCESTORS are content. Folding a
+        # `<nav>` into every record is exactly the thing the group-level rule exists to stop, so the
+        # element itself is tested as well as the region it sits in.
+        chrome, why = _in_chrome(col[0])
+        if chrome or col[0].name in _CHROME_ANCESTORS:
+            return None, ("a companion column sits in a region the page declares is chrome "
+                          f"({why or '<' + col[0].name + '>'})")
+    return [[e for j, e in enumerate(ch) if j != at] for ch in chunks], ""
 
 
 def _same_kind(a, b) -> bool:
@@ -501,18 +1378,47 @@ def _sibling_buckets(soup):
             truncated = (f"the document has more than {SCRAPER_INDUCTION_MAX_ELEMENTS} elements, so "
                          f"the scan could not see all of it")
             break
+    small = []
     for parent in soup.find_all(True):
         if id(parent) not in ordinal:
             break                                       # past the truncation point
         kids = [c for c in parent.find_all(True, recursive=False)
                 if c.name not in _STRUCTURAL_TAGS]
         if len(kids) < SCRAPER_INDUCTION_MIN_ITEMS:
+            small.append(kids)                          # kept for the second pass below
             continue
         buckets: dict = defaultdict(list)
         for c in kids:
             buckets[_signature(c)].append(c)
         for sig, items in buckets.items():
             out.append((sig, items, parent))
+
+    # ⚠️ SECOND PASS — A FRAGMENT MAY SIT UNDER A PARENT OF ITS OWN, AND THAT IS THE SAME D5 DEFECT
+    # ONE LEVEL UP. The floor above skips a parent with too few children, which is cheap and right
+    # for the COMMON case — but a list's odd-one-out is frequently lifted into its own wrapper
+    # rather than left among its siblings, and then it is invisible before any merge can reach it.
+    # MEASURED on real markup, twice, and at a scale the lobste.rs case did not reach:
+    #   · svelte.dev/blog renders 103 posts — 70 `article.svelte-u4k2t` plus 32
+    #     `article.feature.svelte-u4k2t` in one container, and the NEWEST post alone as
+    #     `article.top.svelte-u4k2t` inside `div.container`. Induction read 102 and called it the
+    #     page: the hero, which is the one post a reader most wants, was the one dropped.
+    #   · bbc.com/news spreads 48 identical `IndexCardStyled` cards over three grid components,
+    #     several holding only THREE cards, so a third of the page was never even collected.
+    # The pass is deliberately NARROW: a small parent's child is admitted ONLY when its signature is
+    # `_same_kind` as a run that ALREADY qualifies as a list on its own. So it can rejoin a fragment
+    # to a list, and it can never assemble a list out of fragments — the anchor rule that refuses
+    # lobste.rs's 25 lone bylines still holds, because a cluster of singletons has no qualifying run
+    # to anchor on and is dropped before scoring.
+    anchors = [sig for sig, items, _p in out if len(items) >= SCRAPER_INDUCTION_MIN_ITEMS]
+    if anchors:
+        claimed = {id(e) for _s, items, _p in out for e in items}
+        for kids in small:
+            for c in kids:
+                if id(c) in claimed:
+                    continue
+                sig = _signature(c)
+                if any(_same_kind(sig, a) for a in anchors):
+                    out.append((sig, [c], c.parent))
     return out, ordinal, truncated
 
 
@@ -613,7 +1519,7 @@ def _score_group(sig, items) -> tuple[bool, str, dict]:
         return False, "more than a fifth of the items carry no text at all", stats
 
     # R6 — REGULARITY. The items must actually be the same SHAPE, not merely the same tag+class.
-    per_item = [_rel_paths(it) for it in items]
+    per_item = _item_paths(items)
     counts = Counter()
     for p in per_item:
         counts.update(p.keys())
@@ -626,6 +1532,251 @@ def _score_group(sig, items) -> tuple[bool, str, dict]:
         return False, (f"item shapes disagree (only {stats['regularity']:.0%} of paths are "
                        f"common) — a tag+class coincidence, not a list"), stats
     return True, "", stats
+
+
+# Elements that ARE an action rather than content. `_CHROME_ANCESTORS` already names `form` for the
+# group-level test; this is the slot-level half of the same published contract.
+_CONTROL_TAGS = frozenset({"button", "form", "input", "select", "textarea", "fieldset"})
+_CONTROL_ROLES = frozenset({"button", "link", "checkbox", "radio", "switch", "menuitem", "tab",
+                            "searchbox", "textbox", "slider", "spinbutton"})
+
+
+def _is_control(path, per_item) -> bool:
+    """Does this slot resolve to an interactive control on most of the items that carry it?
+
+    Judged on the ELEMENTS, not on the path's class names: a `btn` class is a convention, whereas a
+    `<button>` tag and `role="button"` are what HTML and WAI-ARIA say the thing IS. A `<form>`
+    ANYWHERE in the path is enough — everything inside an action widget is part of that widget.
+    """
+    if any(tag in _CONTROL_TAGS for tag, _cls, _n in path):
+        return True
+    els = [pi[path] for pi in per_item if path in pi]
+    if not els:
+        return False
+    hits = sum(1 for e in els
+               if e.name in _CONTROL_TAGS
+               or str(e.get("role") or "").strip().lower() in _CONTROL_ROLES)
+    return hits >= 0.6 * len(els)
+
+
+# ── N5: THE REST OF THE CARD ─────────────────────────────────────────────────────────────────────
+# ⚠️ THE PENDULUM, AND WHY IT IS A NAMED FIELD RATHER THAN MORE BODY. D14 was the body swallowing
+# the card's whole subtree ("Sergei Parfenov Sergei Parfenov Sergei Parfenov Follow Aug 7 … 9
+# reactions"), and it was fixed by choosing the body from LEAF slots anchored on the longest leaf.
+# That is correct and unchanged — but it left the OTHER leaves on the floor, and MEASURED across the
+# real corpus that is most of the card:
+#   · books.toscrape — the item became the site's own TRUNCATED anchor text ("A Light in the …") and
+#     the price (£51.77) and stock line beside it were dropped. The model, which this reader
+#     replaced, returned title + price + stock.
+#   · go.dev/blog/all — 273 `<span class="author">` on the page, 0 in any item, on a run whose query
+#     asked for authors.
+# Concatenating them back into `text` reproduces D14 exactly. They are not body: a price is a FIELD,
+# an author is a FIELD, and `_sanitize_item` already has a bounded, clamped home for exactly that
+# (`fields`, the payload P3's prompt-driven path uses). So they go there, named.
+#
+# ⚠️ A NAME IS READ, NEVER POSITIONED. `field_1`/`slot_2` would be this module inventing a schema
+# for markup it does not control, and a KG signal keyed on a position is worse than no signal. The
+# name comes from the page's own declaration in descending authority — `itemprop` (schema.org, the
+# publisher naming the property), a `data-*` attribute NAME (the component's declared interface,
+# which `_signature` already trusts enough to key a group on), then a STABLE class token. Where none
+# of those yields a name, the slot produces no field: under-reading is the cost this whole module is
+# built to pay.
+_GENERIC_DATA = frozenset({
+    # Test/framework hooks and identity attributes. Every one of these names the ELEMENT rather than
+    # what it holds, so it is a plausible-looking key over a value it does not describe.
+    "data-testid", "data-test", "data-test-id", "data-cy", "data-qa", "data-automation-id",
+    "data-id", "data-key", "data-index", "data-idx", "data-uid", "data-guid", "data-reactid",
+    "data-react-root", "data-nosnippet", "data-turbo", "data-controller", "data-action",
+    "data-target", "data-toggle", "data-track", "data-tracking", "data-analytics", "data-ga",
+})
+# ⚠️ AN ALLOWLIST, AND THE ALTERNATIVE WAS MEASURED AND ABANDONED. The first version of this rule
+# went the other way — take the page's token, reject the ones that LOOK presentational (a digit, a
+# `:` variant, a short list of layout words). On the corpus it produced, from dev.to alone:
+#     fields = {"crayons_link": "Ali Assiri", "print_hidden": "Follow",
+#               "prefix": "#", "tertiary": "3 min read"}
+# Every one of those is a real, stable, digit-free class token, and every one of them names a
+# DESIGN SYSTEM rather than a value. There is no structural test that separates `crayons-link` from
+# `author`: both are one lowercase word the author chose. So the discriminator has to be the
+# vocabulary itself, and refusing by default is what keeps this honest — a slot whose token says
+# nothing we recognise produces NO field rather than a plausible-looking key over a value it does
+# not describe.
+#
+# This is the same kind of evidence `_TITLEISH` and `_BODYISH` are already trusted for, and the
+# same restraint: a soft but genuinely CROSS-SITE convention, never a per-site table. Nothing here
+# names a site, a framework or a design system. Deliberately ABSENT: `text`/`body`/`content` (the
+# body role owns those, and a second slot called `text` beside `text` is a trap), and `type`/`id`
+# (generic enough to attach to anything).
+_FIELD_VOCAB = frozenset({
+    "author", "byline", "creator", "publisher", "source", "contributor", "editor",
+    "price", "cost", "amount", "currency", "salary", "fee", "discount", "total", "subtotal",
+    "rating", "score", "stars", "votes", "points", "likes", "reactions", "shares", "views",
+    "comments", "replies", "count", "quantity", "downloads", "followers", "members",
+    # `subtitle`/`tagline`/`caption` are deliberately ABSENT. They are title-adjacent, low-value as
+    # a field, and MEASURED as an active liability: dev.to's byline element is
+    # `class="crayons-link crayons-subtitle-2"`, so the vocabulary read the AUTHOR's name into a
+    # field called `subtitle` on all 15 records. Where a design system spends a content word on a
+    # layout role, the only defence is not to recognise the word.
+    "summary", "excerpt", "abstract", "description", "quote",
+    "title", "headline", "name", "username", "handle", "label", "term", "definition",
+    "date", "published", "updated", "created", "modified", "timestamp", "deadline", "duration",
+    "runtime", "time", "year", "month", "week", "day",
+    "category", "topic", "tag", "tags", "keyword", "keywords", "genre", "subject", "series",
+    "location", "address", "city", "country", "region", "venue", "place", "zip", "postcode",
+    "status", "availability", "stock", "condition", "state", "phase", "stage",
+    "sku", "isbn", "brand", "model", "version", "release", "edition", "volume", "issue",
+    "language", "license", "size", "weight", "height", "width", "length", "distance", "speed",
+    "email", "phone", "website", "company", "organisation", "organization", "department",
+    "role", "job", "position", "level", "grade", "difficulty", "format",
+    "artist", "album", "track", "director", "cast", "episode", "season", "chapter", "page",
+    "calories", "ingredients", "servings", "temperature",
+})
+# ⚠️ SEGMENT EQUALITY ONLY — AN AFFIX MATCH WAS BUILT, MEASURED, AND DELETED. `blogsummary`,
+# `postdate` and `productprice` are one word in the markup and two in the author's head, so matching
+# a vocabulary word as a PREFIX or SUFFIX of a segment (with a ≥3-character remainder to stop
+# `update` reading as a `date`) looks like an obvious win. Measured over the whole real corpus plus
+# go.dev, it changed EXACTLY ONE field, and it was wrong: dev.to's byline carries
+# `crayons-subtitle-2`, `subtitle` ends in `title`, and the remainder `sub` cleared the bound — so
+# 15 records gained `fields = {"title": "Sergei Parfenov"}`, the author's name under the one key a
+# consumer would trust least to be wrong. Every CORRECT field in the corpus (`price`, `availability`,
+# `author`, `tag`) comes from exact segment equality. A rule whose only measured effect is its
+# failure case does not ship.
+_TOKEN_SPLIT_RX = re.compile(r"[-_. ]+")
+_CAMEL_RX = re.compile(r"(?<=[a-z])([A-Z])")
+
+
+def _class_order(el) -> tuple:
+    """The element's class tokens in the AUTHOR'S order, not sorted.
+
+    `_classes` sorts, because a signature must be order-independent — two elements whose class
+    attributes differ only in order are the same component. A NAME is the opposite question: which
+    of several tokens does the author consider the primary one, and the answer is the one they wrote
+    first (`class="availability instock"`, `class="star-rating Three"`). Sorting that would pick
+    `Three` as the name of a rating slot.
+    """
+    c = el.get("class") or []
+    if isinstance(c, str):
+        c = c.split()
+    return tuple(str(x) for x in c)
+
+
+def _token_segments(tok: str) -> list:
+    """`index-module__JrUOsq__author` / `blogSummary` / `price_color` → comparable lowercase words.
+
+    CSS modules emit `Component__local__hash`, so the LOCAL name is the last `__` part — the piece
+    the author wrote, with the bundler's hash removed. MEASURED on nextjs.org/blog, every one of
+    whose class tokens reads `index-module__JrUOsq__author`.
+    """
+    t = str(tok or "").strip()
+    if "__" in t:
+        parts = [s for s in t.split("__") if s]
+        if parts:
+            t = parts[-1]
+    t = _CAMEL_RX.sub(r"_\1", t)
+    return [s for s in _TOKEN_SPLIT_RX.split(t.lower()) if s]
+
+
+def _name_from_token(tok: str) -> str | None:
+    """One class/attribute token → the vocabulary word it names, or None.
+
+    The returned name is the VOCABULARY word, not the site's spelling: `price_color`, `product-price`
+    and `priceValue` all become `price`. A field key that means the same thing on every page is the
+    difference between a payload a consumer can use and one it has to learn per site — and the
+    normalisation is a reading, not a claim, because the page's own token contains the word.
+    """
+    for s in _token_segments(tok):
+        if s in _FIELD_VOCAB:
+            return s
+    return None
+
+
+def _field_name(el, stable) -> str | None:
+    """This slot's name, read off the page. None when the page does not name it.
+
+    `itemprop` is taken VERBATIM and the other two sources are not, because they are not the same
+    kind of evidence: `itemprop` is the publisher naming a property in a standard vocabulary, which
+    is the strongest statement about a slot's meaning this module ever gets. A `data-*` name and a
+    class token are the author's private spellings, so they have to land in a word we recognise.
+    """
+    ip = str(el.get("itemprop") or "").split()
+    if ip:
+        # Split the RAW value, not `_local_name`'s output — that lowercases, which destroys the
+        # camelCase boundary schema.org writes its property names on (`ratingCount` → `rating_count`,
+        # not `ratingcount`).
+        segs = _token_segments(re.split(r"[/#]", ip[0])[-1])
+        if segs and all(re.fullmatch(r"[a-z]+", s) for s in segs):
+            return "_".join(segs)
+    for k in sorted(str(a) for a in el.attrs):
+        if k.startswith("data-") and k not in _GENERIC_DATA:
+            n = _name_from_token(k[5:])
+            if n:
+                return n
+    for c in _class_order(el):
+        if stable is not None and c not in stable:
+            continue                # a per-item VALUE class (`Three`, `tag_nix`) names nothing
+        n = _name_from_token(c)
+        if n:
+            return n
+    return None
+
+
+def _assign_fields(order, per_item, taken, stable):
+    """[(name, [paths])] — the card's remaining named slots, in document order.
+
+    ⚠️ A NAME CLAIMED BY SEVERAL SLOTS IS ONE FIELD ONLY WHEN THE SLOTS ARE ONE SLOT REPEATED. A
+    card that renders three `<div class="author">` (nextjs.org/blog publishes 164 author chips across
+    71 posts) has three slots and ONE field: numbering them `author`/`author_2` would be the
+    positional invention this refuses one paragraph up, and dropping them would lose the very field
+    the page repeats most, so they are joined by `_join_slots` — the same containment-aware join the
+    body uses, so a fact rendered twice is stated once — in document order.
+
+    But that is only safe because they are the SAME slot at different ordinals. Two STRUCTURALLY
+    DIFFERENT slots that both resolve to one name (`price_color` and `price_old` → `price`) are
+    ambiguous, and joining them would report a sale price and the price it replaced as one value.
+    There is no reader-side way to know which the page means, so both are dropped.
+    """
+    ordered: list = []
+    by_name: dict = {}
+    shapes: dict = {}
+    n_items = float(len(per_item)) or 1.0
+    # ⚠️ A FIELD'S LEAF TEST IS ABOUT TEXT, NOT ABOUT CHILDREN, AND THE BODY'S IS NOT. The body must
+    # never be a slot that CONTAINS other text slots — that is D14, and it is enforced on the plain
+    # structural leaf. A field is a smaller claim, and the strict test costs real data: MEASURED on
+    # books.toscrape, whose stock line is `<p class="instock availability"><i class="icon-ok"></i>In
+    # stock</p>`. That decorative `<i>` makes the slot a structural container, so `availability` —
+    # the second of the two fields the model used to return for this page — was dropped. A slot
+    # whose only descendants are EMPTY is a leaf as far as text is concerned, and the D14 protection
+    # is untouched because a slot holding another slot's text is still excluded.
+    holds_text = {p for p in order
+                  if sum(1 for pi in per_item if p in pi and _text(pi[p]))
+                  >= SCRAPER_INDUCTION_FIELD_SHARE * n_items}
+    field_leaf = [p for p in order
+                  if not any(q != p and len(q) > len(p) and q[:len(p)] == p for q in holds_text)]
+    for p in field_leaf:
+        if p in taken:
+            continue
+        els = [pi[p] for pi in per_item if p in pi]
+        if not els:
+            continue
+        # A slot that is empty on most items is a spacer or an icon, not a field the page carries.
+        if sum(1 for e in els if _text(e)) < SCRAPER_INDUCTION_FIELD_SHARE * n_items:
+            continue
+        name = None
+        for e in els[:8]:                      # the first items that carry the slot agree, or none
+            name = _field_name(e, stable)
+            if name:
+                break
+        if not name:
+            continue
+        shape = tuple((tag, cls) for tag, cls, _nth in p)     # the path with the ordinals dropped
+        if name not in by_name:
+            if len(ordered) >= SCRAPER_INDUCTION_MAX_FIELDS:
+                continue
+            by_name[name], shapes[name] = [], shape
+            ordered.append(name)
+        elif shapes[name] != shape:
+            shapes[name] = None                               # ambiguous — resolved below
+        by_name[name].append(p)
+    return [(n, by_name[n]) for n in ordered if shapes[n] is not None]
 
 
 def _assign_roles(items, per_item, common_paths):
@@ -642,7 +1793,16 @@ def _assign_roles(items, per_item, common_paths):
               chrome whose leaking into `normalized_text` is precisely the contamination that
               killed the line-range arm (§0ca P3a).
     """
-    order = list(common_paths)                       # _rel_paths inserts in document order
+    # ⚠️ AN INTERACTIVE CONTROL IS NOT CONTENT, AND HTML SAYS SO. `<button>`, `role="button"` and
+    # anything inside a `<form>` are the page DECLARING an action widget — the same kind of published
+    # contract as the `role="dialog"` rule that keeps induction off a consent wall, applied to a slot
+    # instead of a group (`form` is already in `_CHROME_ANCESTORS` for the group test; this is the
+    # missing half). MEASURED on books.toscrape: each card carries
+    # `<form><button class="btn">Add to basket</button></form>`, and with the slot floor relaxed that
+    # button became part of the item's `text` — chrome in `normalized_text`, which is D14 at card
+    # scale. Excluded from ROLE ASSIGNMENT only: the slot still counts toward regularity, because it
+    # genuinely is part of the item's shape.
+    order = [p for p in common_paths if not _is_control(p, per_item)]
     med = {}
     for p in order:
         med[p] = _median([len(_text(pi[p])) for pi in per_item if p in pi])
@@ -678,25 +1838,85 @@ def _assign_roles(items, per_item, common_paths):
     # it is embedded, NER'd and topic-assigned, and it is the exact contamination that killed the
     # line-range arm (§0ca P3a) for a measured 8-15% saving. Anchoring on the longest LEAF instead
     # keeps the threshold scale-free without letting a wrapper set it.
+    # ⚠️ THE ABSOLUTE FLOOR HERE IS ITS OWN KNOB, AND IT USED TO BE THE WRONG ONE. This test read
+    # `SCRAPER_INDUCTION_MIN_TEXT` — a knob that means "an ITEM must carry 40 characters", a floor
+    # enforced separately and correctly by R5 — and applied it to a single SLOT. That silently
+    # demands the item be shaped like a REVIEW, with one long prose body, and it refused two pages
+    # whose records are perfectly real and merely short:
+    #   · books.toscrape.com — a product card is a title, a price and a stock line; its longest
+    #     field is a 21-character title, so no slot could ever reach 40 and all 20 products were
+    #     declined.
+    #   · pypi.org/classifiers — 895 classifier rows whose one field is 37 characters. It missed by
+    #     THREE, which is the clearest possible sign the number was measuring the wrong thing.
+    # A content field is at least a short phrase; the interface labels this rule exists to keep out
+    # are one or two words — `Follow` (6), `Copy` (4), `7 min read` (10), `9 reactions` (11). 16
+    # sits between those populations rather than between prose and everything else, and the two
+    # protections that actually stopped D14 are structural and unchanged: the candidates are LEAF
+    # slots (never the card's own wrapper) and interactive controls are excluded outright.
     leaf_top = max((med[p] for p in leaf), default=0)
     body_paths = [p for p in leaf
-                  if p != date_path and med[p] >= max(SCRAPER_INDUCTION_MIN_TEXT, leaf_top * 0.5)]
+                  if p != date_path
+                  and med[p] >= max(SCRAPER_INDUCTION_MIN_SLOT_TEXT, leaf_top * 0.5)]
 
     title_path = None
     cands = [p for p in leaf if p not in body_paths and p != date_path and 3 <= med[p] <= 160]
-    # ⚠️ TWO RULES, AND NO "FIRST SHORT SLOT" FALLBACK. A heading tag is structural evidence; a
-    # `title`/`headline`/`subject` class token is a soft but genuinely cross-site convention, which
+    # ⚠️ THREE RULES, AND STILL NO "FIRST SHORT SLOT" FALLBACK. A heading tag is structural evidence;
+    # a `title`/`headline`/`subject` class token is a soft but genuinely cross-site convention, which
     # is why it is allowed at all and why it ranks second. Beyond those we do NOT know which slot is
     # the title, and taking the first short one picks the AUTHOR on every forum layout there is.
     # `title` is provenance downstream (build_signals keeps it out of the semantic text on purpose),
     # so an absent one costs almost nothing and a wrong one is a small lie in the record.
+    #
+    # THE THIRD RULE IS THE ITEM'S OWN PERMALINK, and it is structural in exactly the way the first
+    # two are — not "the first short slot" wearing a new name. An `<a href>` present on nearly every
+    # item whose HREF is different on nearly every item is the page saying *this element identifies
+    # this record*; requiring the TEXT to differ too is what separates a headline from the "Read
+    # more" / "Follow" / "Comments" links that also carry per-item hrefs and always read the same.
+    # MEASURED on go.dev/blog/all, whose record is `<a>headline</a>` + date + author with no heading
+    # tag and no title-ish token anywhere: without this the headline — the single most identifying
+    # string on the card — is the one thing the item does not carry once the summary becomes the
+    # body. It ranks LAST so it can never displace a declared heading, and it is only ever offered
+    # slots the body has already declined, so on books.toscrape (where the anchor IS the body) it
+    # cannot fire at all.
+    #
+    # ⚠️ AND IT ONLY FIRES WHEN THE CARD HAS EXACTLY ONE SUCH ANCHOR — the docstring's warning about
+    # picking the author was RIGHT, and the first version of this rule walked straight into it.
+    # MEASURED on dev.to, whose card carries a per-item author link AND a per-item headline link,
+    # both with distinct hrefs and distinct texts: the rule read `title: "Ali Assiri"`, i.e. the
+    # author, on every one of the 15 records. When a card offers several links that each identify
+    # something, none of them is unambiguously the record's own, and an absent title costs almost
+    # nothing where a wrong one is a lie in the record.
+    def _permalinks():
+        # ⚠️ COUNTED OVER EVERY LEAF, NOT OVER `cands` — and that distinction is the whole rule.
+        # dev.to's headline link is the BODY, so it is not a candidate; counting only candidates
+        # left the author link as the sole permalink and the rule picked it. The question is how
+        # many links IDENTIFY the record, not how many are still available to be a title.
+        n = len(per_item)
+        found = []
+        for p in leaf:
+            if p == date_path:
+                continue
+            els = [pi[p] for pi in per_item if p in pi]
+            if len(els) < SCRAPER_INDUCTION_FIELD_SHARE * n:
+                continue
+            hrefs = {str(e.get("href") or "") for e in els if e.name == "a" and e.get("href")}
+            texts = {_text(e) for e in els}
+            if (len(hrefs) >= SCRAPER_INDUCTION_FIELD_SHARE * n
+                    and len(texts) >= SCRAPER_INDUCTION_FIELD_SHARE * n):
+                found.append(p)
+        return found if len(found) == 1 else []
+
+    def _permalink(p):
+        return p in _permalinks()
+
     for pick in (lambda p: p[-1][0] in ("h1", "h2", "h3", "h4", "h5", "h6"),
-                 lambda p: any(_TITLEISH.search(c) for c in p[-1][1])):
+                 lambda p: any(_TITLEISH.search(c) for c in p[-1][1]),
+                 _permalink):
         hit = [p for p in cands if pick(p)]
         if hit:
             title_path = hit[0]
             break
-    return title_path, date_path, body_paths
+    return title_path, date_path, body_paths, order
 
 
 def _join_slots(texts) -> str:
@@ -740,7 +1960,7 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
             report.append({"sig": sig, "ok": ok, "why": why, **stats})
         if not ok:
             continue
-        if len(items) > SCRAPER_INDUCTION_MAX_ITEMS:
+        if len(items) > MAX_CLAIMABLE_ITEMS:
             # The old code sliced to the cap inside `_candidate_groups` and returned the slice as if
             # it were the page. Nothing downstream could tell a capped read from a complete one, so
             # the honest answer is to decline the PAGE — not just this group, because a list this
@@ -749,8 +1969,8 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
             if report is not None:
                 report.append({"sig": sig, "ok": False, "n": len(items), "tag": sig[0],
                                "classes": "/".join(sig[1]) or "-", "data": "/".join(sig[2]) or "-",
-                               "why": (f"{len(items)} items exceeds the {SCRAPER_INDUCTION_MAX_ITEMS}"
-                                       f" cap — cannot be read completely")})
+                               "why": (f"{len(items)} items exceeds the {MAX_CLAIMABLE_ITEMS} cap "
+                                       f"— cannot be read completely")})
             return []
         accepted.append((stats["total_text"], len(items), sig, items))
     if not accepted:
@@ -761,7 +1981,36 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
     accepted.sort(key=lambda t: (t[0], t[1]), reverse=True)
     _total, _n, _sig, items = accepted[0]
 
-    per_item = [_rel_paths(it) for it in items]
+    # ⚠️ THE PAIRING IS ATTEMPTED, THEN VERIFIED, AND A FAILURE COSTS NOTHING. The unpaired read is
+    # today's behaviour, so the merged shape has to earn its place against the SAME regularity floor
+    # any group does — otherwise a page whose partition happens to line up would be read on a shape
+    # nothing ever measured.
+    companions, why_pair = _companion_runs(items)
+    if companions:
+        merged = _item_paths(items, companions)
+        _c = Counter()
+        for p in merged:
+            _c.update(p.keys())
+        reg = (len([p for p, c in _c.items() if c >= SCRAPER_INDUCTION_FIELD_SHARE * len(items)])
+               / float(len(_c))) if _c else 0.0
+        if reg < SCRAPER_INDUCTION_MIN_REGULARITY:
+            if report is not None:
+                report.append({"sig": _sig, "ok": False, "n": len(items), "tag": _sig[0],
+                               "classes": "/".join(_sig[1]) or "-", "data": "/".join(_sig[2]) or "-",
+                               "why": (f"the sibling partition merges into a shape whose paths agree "
+                                       f"only {reg:.0%} of the time — read unpaired instead")})
+            companions = None
+        elif report is not None:
+            report.append({"sig": _sig, "ok": True, "n": len(items), "tag": _sig[0],
+                           "classes": "/".join(_sig[1]) or "-", "data": "/".join(_sig[2]) or "-",
+                           "why": (f"the record spans {len(companions[0]) + 1} sibling elements — "
+                                   f"paired, regularity {reg:.0%}")})
+    elif report is not None and why_pair:
+        report.append({"sig": _sig, "ok": True, "n": len(items), "tag": _sig[0],
+                       "classes": "/".join(_sig[1]) or "-", "data": "/".join(_sig[2]) or "-",
+                       "why": f"read as one element per record ({why_pair})"})
+
+    per_item = _item_paths(items, companions)
     counts = Counter()
     for p in per_item:
         counts.update(p.keys())
@@ -769,12 +2018,25 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
     for p in counts:                                  # slots absent from item 0 but common overall
         if p not in common and counts[p] >= SCRAPER_INDUCTION_FIELD_SHARE * len(items):
             common.append(p)
-    title_path, date_path, body_paths = _assign_roles(items, per_item, common)
+    title_path, date_path, body_paths, order = _assign_roles(items, per_item, common)
+    field_specs = _assign_fields(order, per_item,
+                                 set(body_paths) | {title_path, date_path}, _stable_classes(items, companions))
 
     glyph_best = _glyph_scale(items)
     out = []
     for it, paths in zip(items, per_item):
-        body = _join_slots(_text(paths[p]) for p in body_paths if p in paths)
+        title = _slot_text(paths[title_path]) if title_path and title_path in paths else ""
+        body = _join_slots(_slot_text(paths[p]) for p in body_paths if p in paths)
+        if not body and body_paths and title and all(p in paths for p in body_paths):
+            # ⚠️ A SLOT THAT IS PRESENT AND BLANK IS NOT AN UNREADABLE SHAPE. The refusal below is
+            # for an item MISSING the slot — then we do not know what this record is. Here the slot
+            # resolved and the publisher left it empty, which is a fact about the page, not a fact
+            # about our reading of it. MEASURED on go.dev/blog/all: 2 of 273 posts ship
+            # `<p class="blogsummary">\n</p>`, and refusing on that returned NOTHING for a page whose
+            # other 271 records are perfectly read — 273 records lost to 2 blank summaries.
+            # The fallback is the TITLE slot, a single identified leaf: it is not the re-read of the
+            # item's whole subtree that D14 was, and it cannot reach a wrapper, a control or chrome.
+            body = title
         if not body:
             # ⚠️ NO BODY SLOT ON THIS ITEM MEANS THE GROUP'S SHAPE IS NOT UNDERSTOOD, so the whole
             # group is refused. The two things this replaced were each a way of being quietly wrong:
@@ -793,28 +2055,86 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
         rating, best = _rating_and_scale(it)
         if rating is not None and best is None:
             best = glyph_best                         # None when the glyphs cannot state it
-        title = _text(paths[title_path]) if title_path and title_path in paths else ""
         date = ""
         if date_path and date_path in paths:
             el = paths[date_path]
             date = _iso_date(el.get("datetime") or "") or _iso_date(_text(el)) or ""
+        fields = {}
+        for _name, _ps in field_specs:
+            v = _join_slots(_slot_text(paths[p]) for p in _ps if p in paths)
+            if v:
+                fields[_name] = v
         out.append({"declared_type": None, "title": title or None, "text": body,
                     "rating": rating, "best": best, "date": date or None,
-                    "scale_declared": best is not None})
+                    "scale_declared": best is not None, "fields": fields or None})
     return out
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
-def deterministic_items(soup, reader: str) -> list[dict]:
+# The shape readers, in descending authority. `feed` first because a syndication document IS a
+# published contract; then the two HTML structures that name their own parts; then the inference.
+_SHAPE_CHAIN = (("feed", feed_items), ("table", table_items), ("dl", dl_items))
+
+
+def shape_items(soup, report: list | None = None) -> tuple[list[dict], str]:
+    """(items, the name of the reader that produced them) — ("", []) when none applies.
+
+    The TRUE reader name, which `deterministic_items("induction")` cannot return: the ladder in
+    `ai_web_scraper` knows three names for this module and labels everything from the last of them
+    `induction`. Provenance matters (a `<th>`-named table is not an inference about markup), so the
+    honest name is available here for anything that wants it — the gate grades per reader through
+    this, and the ladder's owner can wire the names directly.
+    """
+    for name, fn in _SHAPE_CHAIN:
+        try:
+            got = fn(soup, report=report)
+        except Exception:                                                        # noqa: BLE001
+            continue                    # a reader that fails costs the SAVING, never the page
+        if len(got) >= SCRAPER_INDUCTION_MIN_ITEMS:
+            return got, name
+    got = induce_items(soup, report=report)
+    return (got, "induction") if got else ([], "")
+
+
+def deterministic_items(soup, reader: str, report: list | None = None) -> list[dict]:
     """One reader by name. Raw field dicts — the CALLER maps types, derives sentiment, and applies
-    the C1 contract, so the vocabulary and the contract that ship are the scraper's, not a copy."""
+    the C1 contract, so the vocabulary and the contract that ship are the scraper's, not a copy.
+
+    ⚠️ `"induction"` RUNS THE WHOLE SHAPE CHAIN, not only DOM induction, because that name is the
+    only rung of the ladder these readers can reach from here (see the section header above). The
+    individual names are honoured too, so the ladder's owner can promote each to its real rung —
+    `feed` and `table` and `dl` all outrank the hydration payload they currently sit beneath.
+
+    ⚠️ `report` IS N3, AND IT IS THE WHOLE POINT OF HAVING WRITTEN THOSE REASONS. Every reader below
+    already produces an exact, per-group account of why it declined — *"no `<thead>` and no all-`<th>`
+    first row"*, *"item shapes disagree (only 14% of paths are common)"*, *"an item has no readable
+    body slot"* — and this function, the ONLY entry point `ai_web_scraper` calls, discarded all of
+    it. A page that fell through to the model was therefore indistinguishable from a page with no
+    records, so the one question worth asking of a 42-page run ("*why* did these 40% go to the
+    model?") had no answer anywhere. Pass a list and it comes back filled; pass nothing and the
+    behaviour is byte-identical to before.
+    """
     if reader == "microdata":
-        return microdata_items(soup)
-    if reader == "rdfa":
-        return rdfa_items(soup)
-    if reader == "induction":
-        return induce_items(soup)
-    return []
+        got = microdata_items(soup)
+    elif reader == "rdfa":
+        got = rdfa_items(soup)
+    elif reader == "table":
+        return table_items(soup, report=report)
+    elif reader == "dl":
+        return dl_items(soup, report=report)
+    elif reader == "feed":
+        return feed_items(soup, report=report)
+    elif reader == "induction":
+        return shape_items(soup, report=report)[0]
+    else:
+        return []
+    if report is not None and not got:
+        # These two walk attributes rather than shapes, so there is no per-group account to give:
+        # either the page declares subjects in that vocabulary or it does not.
+        report.append({"reader": reader, "ok": False, "n": 0,
+                       "why": ("no schema.org subjects are declared in this vocabulary "
+                               f"({'itemscope/itemtype' if reader == 'microdata' else 'typeof'})")})
+    return got
 
 
-READERS = ("microdata", "rdfa", "induction")
+READERS = ("microdata", "rdfa", "feed", "table", "dl", "induction")

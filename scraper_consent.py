@@ -70,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import time
 
 # ── budgets ──────────────────────────────────────────────────────────────────
@@ -99,6 +100,101 @@ if CONSENT_MAX_ATTEMPTS * _MIN_ATTEMPT_SEC > CONSENT_MAX_SEC:
 # `scraper_exhaust`'s `data-atmos-more`. They are removed on the way out.
 _BOX_ATTR = "data-atmos-consent-box"
 _OK_ATTR = "data-atmos-consent-ok"
+
+
+# ── THE RUN LEDGER (D13) ─────────────────────────────────────────────────────────────────────────
+# `dismiss()` returns a PER-PAGE receipt and a per-page receipt dies with the page. Every sibling in
+# this pipeline — llm, dedup, grounding, exhaust, clearance — accumulates a per-RUN ledger into
+# `<output>_status.json`; consent was the one that did not, so a run in which a consent wall was
+# never dismissed was, downstream, byte-indistinguishable from one with no walls at all. Modelled
+# on `scraper_exhaust._LEDGER` deliberately: same lock, same never-raise contract, same
+# invariants-by-construction discipline.
+#
+# ⚠️ THE INVARIANTS HOLD BY CONSTRUCTION, NOT BY HOPE (the rule `scraper_exhaust` records):
+#     attempted + blocked == walls <= pages
+#     confirmed + unconfirmed + failed == attempted
+# `walls` is incremented on exactly the pages that then increment exactly ONE of attempted/blocked,
+# and the three outcomes partition `attempted`. A reader can therefore treat a violation as
+# corruption rather than as a case it has to interpret.
+#
+# ⚠️ THE COLUMNS ARE NAMED FOR THE ACT AND THE OUTCOME SEPARATELY, because collapsing them is the
+# defect one level down (D13). There is deliberately no column called `dismissed`: on the
+# cross-origin path we frequently cannot know, and a count that answers "did it work?" with "we
+# clicked" is the number that made 6437 → 6437 read as a success.
+#     attempted    we clicked something
+#     confirmed    …and OBSERVED the wall gone, or content that was not there before
+#     unconfirmed  …and could observe nothing either way — attempted, not confirmed
+#     failed       …and a wall is demonstrably STILL standing
+#     blocked      a wall was in play and we clicked nothing at all
+_LEDGER_LOCK = threading.Lock()
+
+
+def _blank_consent_ledger() -> dict:
+    return {"pages": 0, "walls": 0, "attempted": 0, "confirmed": 0, "unconfirmed": 0,
+            "failed": 0, "blocked": 0, "cross_origin": 0, "words_gained": 0, "hows": {}}
+
+
+_LEDGER: dict = _blank_consent_ledger()
+
+
+def record_page(info: dict) -> None:
+    """Fold ONE page's consent receipt into the run ledger. Never raises — a malformed receipt must
+    cost a statistic, never a page."""
+    try:
+        if not info:
+            # `dismiss` threw, or was never reached. A page we failed to probe is NOT a page with
+            # no wall, and counting it as one would quietly inflate the denominator every other
+            # number here is read against.
+            return
+        how = str(info.get("how") or "")
+        if how == "disabled":
+            return                      # the knob is off; there is nothing to account for
+        with _LEDGER_LOCK:
+            _LEDGER["pages"] += 1
+            if info.get("cross_origin"):
+                _LEDGER["cross_origin"] += 1
+            # A WALL WAS IN PLAY when something was clicked, or when the page reported a wall it
+            # could not dismiss. `no_wall` and the probe failures are neither.
+            blocked_how = how.startswith(("cross_origin:", "no_affirmative_control", "still_walled",
+                                          "wall_clock"))
+            if not (info.get("clicked") or blocked_how):
+                return
+            _LEDGER["walls"] += 1
+            if info.get("clicked"):
+                _LEDGER["attempted"] += 1
+                # Ordered worst-evidence-first so the three outcomes PARTITION `attempted` even if
+                # a future path ever set both flags: a wall we can still see outranks any claim.
+                if "still_walled" in how:
+                    _LEDGER["failed"] += 1
+                elif info.get("verified"):
+                    _LEDGER["confirmed"] += 1
+                else:
+                    _LEDGER["unconfirmed"] += 1
+                _LEDGER["words_gained"] += max(
+                    0, int(info.get("words_after") or 0) - int(info.get("words_before") or 0))
+            else:
+                _LEDGER["blocked"] += 1
+            _LEDGER["hows"][how] = _LEDGER["hows"].get(how, 0) + 1
+    except Exception:                                                  # noqa: BLE001
+        pass
+
+
+def consent_ledger() -> dict:
+    """A DEEP copy — this is serialised into the status file and handed to callers, and handing out
+    the live dict lets any consumer corrupt the run's own accounting (`llm_ledger`'s rule)."""
+    with _LEDGER_LOCK:
+        out = dict(_LEDGER)
+        out["hows"] = dict(_LEDGER["hows"])
+        return out
+
+
+def reset_consent_ledger() -> None:
+    """Zero it PER RUN. A long-lived process shares module globals across runs, so a cumulative
+    ledger would report the PREVIOUS run's unconfirmed dismissals against this one — which is worse
+    than a missing receipt, because a summed number reads exactly like one run's total."""
+    global _LEDGER
+    with _LEDGER_LOCK:
+        _LEDGER = _blank_consent_ledger()
 
 
 # ── the page-side script ──────────────────────────────────────────────────────
@@ -772,8 +868,18 @@ async def _oopif_dismiss(driver, hosts=None, log=None) -> tuple:
 async def dismiss(driver, log=None) -> dict:
     """Dismiss a cookie/consent interstitial in place. Returns a receipt; NEVER raises.
 
-    Contract: {"clicked": bool, "how": str} — plus measurements, because a number nobody can check
-    is a claim rather than a receipt. `how` is a mechanism, not a mood:
+    Contract: {"clicked": bool, "verified": bool, "how": str} — plus measurements, because a number
+    nobody can check is a claim rather than a receipt.
+
+    ⚠️ `clicked` AND `verified` ARE DIFFERENT FACTS AND MUST NOT BE COLLAPSED (D13). `clicked` is an
+    ACT we performed; `verified` is an OUTCOME we OBSERVED — the wall re-examined and gone, or
+    content that was not there before. On the top-document path both hold together. On the
+    cross-origin path they can come apart and routinely do: the wall lives in a frame we may not
+    read, so there is nothing to re-examine and only arriving content is evidence. A receipt that
+    reported the act as the outcome is what let "Consent wall dismissed" print at 6437 → 6437 words
+    with the wall still up.
+
+    `how` is a mechanism, not a mood:
 
         disabled                 the knob is off
         no_wall                  probed, nothing there                       (the common case)
@@ -782,6 +888,8 @@ async def dismiss(driver, log=None) -> dict:
                                  affirmative control
         api:<cmp>                the vendor's documented accept-all was called
         cross_origin_frame:<x>   clicked inside an out-of-process CMP frame via its own target
+        …(unconfirmed)           clicked, and NOTHING OBSERVABLE CHANGED — attempted, not confirmed
+        …+still_walled           clicked, and a wall is demonstrably still standing
         cross_origin:<host>      a wall was found in a frame we may not touch and DID NOT dismiss
         no_affirmative_control   a wall was found and every control read as reject/manage
         still_walled             something was clicked and a wall is still standing
@@ -790,8 +898,8 @@ async def dismiss(driver, log=None) -> dict:
     The DOM is left in its final state, so the caller reads `page_source` afterwards exactly as it
     always has — the same contract `scraper_exhaust.exhaust` keeps.
     """
-    info = {"clicked": False, "how": "disabled", "attempts": 0, "cmp": "", "label": "",
-            "words_before": 0, "words_after": 0, "cross_origin": [], "capped": False}
+    info = {"clicked": False, "verified": False, "how": "disabled", "attempts": 0, "cmp": "",
+            "label": "", "words_before": 0, "words_after": 0, "cross_origin": [], "capped": False}
     if not CONSENT_ENABLED:
         return info
 
@@ -832,12 +940,53 @@ async def dismiss(driver, log=None) -> dict:
                     if xo:
                         did, how = await _oopif_dismiss(driver, hosts=xo, log=log)
                         if did:
+                            # ⚠️ THIS BRANCH USED TO ASSERT A DISMISSAL IT NEVER CHECKED (D13). It
+                            # already CALLED `verify` — and read only `words` from it, throwing
+                            # away `gone` and `stillWalled`, the two fields that say whether
+                            # anything happened. So `clicked=True` and "Consent dismissed" were
+                            # published on the strength of a click INSIDE an opaque frame, whose
+                            # effect on the page nobody had looked at. MEASURED on go.dev/blog:
+                            # "dismissed" at words 6437 → 6437, with the wall still standing.
+                            #
+                            # A click is an ACT; a dismissal is an OUTCOME. They are now separate
+                            # fields, because on this path the outcome genuinely may not be
+                            # knowable: the wall lives in a frame we cannot read, so "no wall in
+                            # the top document" was already true before we clicked and proves
+                            # nothing. Content arriving is the only positive evidence available.
                             await asyncio.sleep(CONSENT_SETTLE_MS / 1000.0)
                             after = await _js(driver, "verify")
+                            if after.get("words") is not None and \
+                                    int(after.get("words") or 0) <= info["words_before"]:
+                                # Same second-settle the main path gets, and for the same reason:
+                                # the content a CMP was gating is fetched only after consent is
+                                # recorded, so one settle can read as a no-op on a real dismissal.
+                                await asyncio.sleep(CONSENT_CONTENT_WAIT_MS / 1000.0)
+                                after = await _js(driver, "verify")
                             info["clicked"] = True
-                            info["how"] = how
                             info["words_after"] = int(after.get("words") or 0)
-                            _log(f"   🍪 Consent dismissed in a cross-origin frame ({how})")
+                            _gain = info["words_after"] - info["words_before"]
+                            if after.get("stillWalled"):
+                                # A wall is standing that was NOT there before we clicked, or the
+                                # frame's wall reprojected into the top document. Either way this
+                                # is not a dismissal, and the main loop's own vocabulary for it is
+                                # `still_walled`.
+                                info["how"] = f"{how}+still_walled"
+                                _log(f"   ⚠️  Clicked accept in a cross-origin frame and a wall is "
+                                     f"STILL standing ({after.get('stillCmp') or 'generic'}) — "
+                                     f"NOT dismissed.")
+                            elif _gain > 0:
+                                info["verified"] = True
+                                info["how"] = how
+                                _log(f"   🍪 Consent dismissed in a cross-origin frame ({how}) — "
+                                     f"confirmed by content: {info['words_before']} → "
+                                     f"{info['words_after']} words")
+                            else:
+                                # The honest answer, and the one this branch could never give.
+                                info["how"] = f"{how}(unconfirmed)"
+                                _log(f"   ·  Clicked accept in a cross-origin frame ({how}); the "
+                                     f"wall is not readable from here and no content appeared "
+                                     f"({info['words_before']} → {info['words_after']} words) — "
+                                     f"ATTEMPTED, NOT CONFIRMED.")
                             break
                         info["how"] = f"cross_origin:{xo[0]}"
                         _log(f"   ⚠️  An opaque cross-origin frame ({xo[0]}) may be a consent wall "
@@ -911,6 +1060,11 @@ async def dismiss(driver, log=None) -> dict:
                 continue
 
             info["clicked"] = True
+            # POSITIVE EVIDENCE, not an assumption: `gone` is the marked box being absent AND a
+            # FRESH `detect()` finding no wall, both read after the settle. That is the top
+            # document actually re-examined, which is why this path — unlike the cross-origin one
+            # above — can say "dismissed" and mean it.
+            info["verified"] = True
             hows.append(how)
             info["how"] = "+".join(hows)
             gain = words - info["words_before"]

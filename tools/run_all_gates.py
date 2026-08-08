@@ -56,6 +56,14 @@ GATES = [
     # gate runs correctly under either interpreter. Kept on system python so it exercises the one
     # the server actually runs, not because venv is broken.
     ("tools.verify_scrape_stop",          "system", []),
+    # D6/D7/D13. No browser and no network — it LIFTS the pagination functions out of
+    # `ai_web_scraper.py` rather than importing it, and drives `scraper_exhaust`/`scraper_consent`
+    # against in-process fakes. ⚠️ SYSTEM ANYWAY, and it is not cosmetic: `_oopif_dismiss` imports
+    # `selenium_driverless.types.by`, which `.venv` does not have, so under venv the whole
+    # cross-origin consent branch returns before doing anything and 6 D13 checks measure their own
+    # absence. The gate SKIPS them with a named reason there rather than passing — but the run that
+    # counts is the one where they execute.
+    ("tools.verify_scraper_receipts",     "system", []),
     ("tools.verify_scraper_cache",        "venv",   []),
     ("tools.verify_batch_0726",           "venv",   []),
     ("tools.verify_tier_parity",          "venv",   []),
@@ -70,6 +78,11 @@ GATES = [
     # work or defeats the limit. Runs against an in-process fake, so no database is needed.
     ("tools.verify_quota",                "system", []),
     ("tools.verify_robots",               "system", []),
+    # The durable work ledger. `system` for two reasons, both load-bearing: its frontier derivation
+    # runs the REAL SSRF gate, which resolves hosts (with no DNS every frontier check would pass
+    # having refused everything — see its own G0 abort), and it SPAWNS AND SIGKILLS real child
+    # processes with `sys.executable`, so it should exercise the interpreter the server runs.
+    ("tools.verify_queue",                "system", []),
     ("tools.verify_scrape_concurrency",   "system", []),
     ("tools.verify_context_isolation",    "system", []),
     ("tools.verify_exhaust_live",         "system", []),

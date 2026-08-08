@@ -42,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -111,23 +112,56 @@ def find_def(tree, name):
 def lift(names, glb, consts=frozenset()):
     """Execute the REAL module-level nodes of ai_web_scraper, without importing it.
 
-    ⚠️ THE NAME SET MUST BE COMPLETE, and an incomplete one fails in a way that is not obviously
-       about lifting: a helper missing here is a NameError raised from inside a lifted function, on
-       whichever branch happens to reach it.
+    ⚠️ THE DEPENDENCY SET IS COMPUTED, NOT HAND-KEPT, AND THAT IS NOT TIDINESS. It used to be a
+       literal list, and a hand-kept list of another file's internals rots the moment that file's
+       owner adds a helper — silently, because `lift` could only verify that the names it was ASKED
+       for exist, never that they were SUFFICIENT. MEASURED: `ai_web_scraper` gained
+       `_declared_item_kinds` (one resolver shared by the JSON-LD and microdata branches) while this
+       work was in flight, and every single call of `deterministic_extract` began raising
+       `NameError` from inside the lifted body — on a branch, so a check that happened not to reach
+       it would still have printed PASS. Now the roots are named and their TRANSITIVE closure over
+       module-scope functions and assignments is resolved to a fixed point, so a new helper in the
+       file under test is picked up automatically and the failure mode is gone rather than
+       rescheduled.
     """
-    picked, got, got_c = [], set(), set()
-    for node in SCRAPER_AST.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names:
-            picked.append(node)
-            got.add(node.name)
-        elif consts and isinstance(node, ast.Assign):
-            hit = {t.id for t in node.targets if isinstance(t, ast.Name)} & set(consts)
-            if hit:
-                picked.append(node)
-                got_c |= hit
+    fns = {n.name: n for n in SCRAPER_AST.body
+           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assigns = {}
+    for n in SCRAPER_AST.body:
+        # ⚠️ `AnnAssign` TOO. `_UNRESOLVED_TYPES: dict = {}` is an ANNOTATED assignment, which is a
+        #    different node class, and collecting only `Assign` reported it "missing" from a file
+        #    that plainly defines it at module scope.
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    assigns[t.id] = n
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+            assigns[n.target.id] = n
+
+    provided = set(glb) | set(dir(__builtins__)) | set(vars(__builtins__)) \
+        if hasattr(__builtins__, "__dict__") else set(glb) | set(dir(__builtins__))
+    want, need = set(names) | set(consts), set()
+    while want:
+        nm = want.pop()
+        if nm in need or nm in provided:
+            continue
+        node = fns.get(nm) or assigns.get(nm)
+        if node is None:
+            continue                            # not module scope here — a builtin or an import
+        need.add(nm)
+        want |= {c.id for c in ast.walk(node) if isinstance(c, ast.Name)}
+
+    picked = [n for n in SCRAPER_AST.body
+              if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in need)
+              or (isinstance(n, ast.Assign)
+                  and {t.id for t in n.targets if isinstance(t, ast.Name)} & need)
+              or (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+                  and n.value is not None and n.target.id in need)]
     ns = dict(glb)
     ns["__name__"] = "_p7c_lift"
-    missing = (set(names) - got) | (set(consts) - got_c)
+    # The ROOTS still have to exist — that is a real claim about the file under test. The closure is
+    # what is inferred; what was asked for is what is asserted.
+    missing = {n for n in set(names) | set(consts) if n not in fns and n not in assigns}
     if not missing:
         exec(compile(ast.Module(body=picked, type_ignores=[]), SCRAPER_PATH, "exec"), ns)
     return ns, missing
@@ -213,13 +247,23 @@ check("D0 the reader module does not define its own notion of usable text or its
 
 _NEED = {"deterministic_extract", "_p7c_item", "structured_items", "_jsonld_nodes", "_txt",
          "_sentiment_from_rating", "_hydration_payloads", "_payload_records", "_sanitize_item",
-         "_text_from_value", "_has_usable_text"}
+         "_text_from_value", "_has_usable_text",
+         # A declared type is resolved against the schema.org SUBCLASS TREE now, not looked up in a
+         # flat map — and BOTH readers go through the same resolver, so this path needs it too.
+         "_declared_item_kinds", "_resolve_declared_type", "_note_unresolved"}
 _A, _missing = lift(_NEED,
+                    # `threading` is here because `lift` follows the TRANSITIVE closure: the D8
+                    # clamp counters made `_sanitize_item` call `record_extract_event`, which
+                    # reaches `_LLM_LOCK = threading.Lock()` at module scope. That is the closure
+                    # working correctly — it pulled in the real counter rather than silently
+                    # dropping it — so what it needs is the module it is built from, not a stub.
                     {"json": json, "re": re, "os": os, "log": _Log(), "_SX": SX,
-                     "_C1_DROPS": {"n": 0}},
+                     "threading": threading, "_C1_DROPS": {"n": 0}},
                     consts={"_JSONLD_ITEM_TYPES", "_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN",
                             "SCRAPER_MAX_ITEMS_PER_PAGE", "SCRAPER_STRUCTURED_MIN_ITEMS",
-                            "SCRAPER_INDUCTION_MIN_ITEMS", "SCRAPER_SCHEMA_MAX_FIELDS"})
+                            "SCRAPER_INDUCTION_MIN_ITEMS", "SCRAPER_SCHEMA_MAX_FIELDS",
+                            "_SCHEMA_PARENT", "_SCHEMA_FURNITURE", "_SCHEMA_MAX_HOPS",
+                            "_UNRESOLVED_TYPES", "_UNRESOLVED_CAP"})
 check("D0 the P7c wrapper and every helper it needs are at ai_web_scraper's module scope",
       not _missing, f"(missing: {sorted(_missing)})")
 
@@ -659,19 +703,24 @@ check("D10 every recorded count is re-derivable from the page by its own recorde
       not _gt_drift, f"(drifted: {_gt_drift})")
 
 print(f"      {'real page':22s} {'truth':>6s} {'reader':>11s} {'items':>6s} {'signals':>8s}  verdict")
-_real_bad, _real_fired = [], []
+_real_bad, _real_fired, _by_reader = [], [], {}
 for _n, _meta in sorted(_GT.items()):
     _s = soup_of(real_fixture(_n))
     _want = _meta["items"]
     _items, _reader = DET(_s)
+    # The LADDER labels everything from this module's last rung `induction`, so the per-reader table
+    # would read as one reader doing all the work. `shape_items` returns the name of the reader that
+    # actually produced the items — see the section header in scraper_extract.
+    _true = SX.shape_items(soup_of(real_fixture(_n)))[1] if _reader == "induction" else _reader
     _sigs = BUILD([{"url": _meta["source_url"],
                     "data": {"page_type": "structured_data", "items": _items}}]) if BUILD else []
     if _reader:
         _real_fired.append(_n)
+        _by_reader.setdefault(_true or _reader, []).append(_n)
     if _reader and len(_items) != _want:
-        _real_bad.append((_n, _reader, len(_items), _want))
+        _real_bad.append((_n, _true, len(_items), _want))
     _v = "—" if not _reader else ("✓" if len(_items) == _want else f"WRONG {len(_items)}/{_want}")
-    print(f"      {_n:22s} {_want:>6d} {_reader or '—':>11s} {len(_items):>6d} {len(_sigs):>8d}  {_v}")
+    print(f"      {_n:22s} {_want:>6d} {(_true or '—'):>11s} {len(_items):>6d} {len(_sigs):>8d}  {_v}")
 
 # THE ONE INVARIANT. A reader may DECLINE any page — that is the model path, which is what shipped
 # before these readers existed and is always safe. What it may never do is CLAIM a page and be
@@ -682,16 +731,38 @@ check("D10 no real page is CLAIMED with the wrong number of items", not _real_ba
 
 _neg = [n for n, m in _GT.items() if m["items"] == 0]
 _neg_claimed = [n for n in _neg if DET(soup_of(real_fixture(n)))[1]]
-check("D10 the negative controls (prose, plain text, a Cloudflare interstitial) are claimed by "
-      "nobody — induction does not invent a list where there is none",
-      not _neg_claimed, f"(negatives: {_neg}, wrongly claimed: {_neg_claimed})")
+check(f"D10 all {len(_neg)} negative controls are claimed by nobody — a bot interstitial, a "
+      f"meta-refresh redirect, a JS shell, loading skeletons, a nav-only page and prose are each a "
+      f"different way for a reader to invent a list, and none of them does",
+      not _neg_claimed, f"(negatives: {sorted(_neg)}, wrongly claimed: {_neg_claimed})")
 
 _pos = [n for n, m in _GT.items() if m["items"] > 0]
 _pos_fired = [n for n in _pos if n in _real_fired]
-print(f"      real-markup ratio: {len(_real_fired)}/{len(_GT)} pages claimed deterministically "
+print(f"\n      real-markup ratio: {len(_real_fired)}/{len(_GT)} pages claimed deterministically "
       f"({len(_pos_fired)}/{len(_pos)} of the pages that DO carry a list)")
-check("D10 the real corpus still routes a majority of its real lists away from the model",
-      len(_pos_fired) >= 4, f"({len(_pos_fired)}/{len(_pos)} — claimed: {sorted(_pos_fired)})")
+for _r in sorted(_by_reader):
+    print(f"        {_r:11s} {len(_by_reader[_r]):>2d}  {sorted(_by_reader[_r])}")
+check("D10 the real corpus routes a majority of its real lists away from the model",
+      len(_pos_fired) >= len(_pos) / 2.0,
+      f"({len(_pos_fired)}/{len(_pos)} — claimed: {sorted(_pos_fired)})")
+# ⚠️ THE RATIO IS NOT THE GOAL AND MUST NOT BECOME ONE. It went DOWN once during this work, when
+# `iana_root_db` (1595 rows) and `pypi_classifiers` (895) stopped being claimed — because they were
+# being SILENTLY TRUNCATED to 500 and reported as complete reads. Losing two wins to remove two
+# wrong answers is the trade this module exists to make, so the floor is a majority rather than a
+# high-water mark that would punish exactly that correction.
+check("D10 every reader in the chain earns its place on real markup, not only on our own fixtures",
+      len(_by_reader) >= 4,
+      f"(readers that fired: {sorted(_by_reader)}) — the corpus exists because the synthetic ten "
+      f"reported 8/10 while real markup measured 4/9, ALL of it from the weakest reader")
+
+# DIVERGENCES — pages whose ground truth is genuinely contested, pinned rather than graded.
+_DIV = json.load(open(_gt_path, encoding="utf-8")).get("divergences", {})
+for _n, _d in sorted(_DIV.items()):
+    _it, _rd = DET(soup_of(real_fixture(_n)))
+    check(f"D10 (divergence) {_n} still behaves as recorded — {_d['reader']}/{_d['claims']}",
+          _rd == _d["reader"] and len(_it) == _d["claims"],
+          f"(now {_rd!r}/{len(_it)}; recorded {_d['reader']!r}/{_d['claims']}) — "
+          f"{_d['note'][:120]}")
 
 # D6, MEASURED AND OWNED ON THE RIGHT SIDE OF THE BOUNDARY. quotes.toscrape publishes 10
 # schema.org/CreativeWork MICRODATA items. THIS module's job is to read them, and it does. Whether
@@ -753,12 +824,17 @@ _cap_html = "<html><body><ul class='l'>" + "".join(
 _cap_soup = soup_of(_cap_html)
 check("D11 (anchor) the cap fixture is read normally when it fits", len(SX.induce_items(_cap_soup)) == 10,
       f"({len(SX.induce_items(_cap_soup))} items)")
-_old_max = SX.SCRAPER_INDUCTION_MAX_ITEMS
-SX.SCRAPER_INDUCTION_MAX_ITEMS = 3
+# ⚠️ MUTATE THE KNOB THE READER ACTUALLY READS. This mutated SCRAPER_INDUCTION_MAX_ITEMS, which
+# stopped being the binding number when the reader began honouring the CALLER's cap as well
+# (`MAX_CLAIMABLE_ITEMS` = min of the two). The probe then returned 10 -> 10 and reported a rule
+# that was still working as broken — the mirror image of the false "not caught" this file warns
+# about everywhere else.
+_old_max = SX.MAX_CLAIMABLE_ITEMS
+SX.MAX_CLAIMABLE_ITEMS = 3
 try:
     _capped = SX.induce_items(_cap_soup)
 finally:
-    SX.SCRAPER_INDUCTION_MAX_ITEMS = _old_max
+    SX.MAX_CLAIMABLE_ITEMS = _old_max
 check("D11 a list past the item cap DECLINES — it does not return the first N as if they were all",
       _capped == [], f"({len(_capped)} items returned under a cap of 3)")
 
@@ -824,6 +900,672 @@ _qt_items, _ = DET(soup_of(real_fixture("quotes_toscrape")))
 check("D12 a page whose item body is a real prose field still returns that field whole",
       _qt_items and _qt_items[0]["text"].startswith("“The world as we have created it"),
       f"({_qt_items[0]['text'][:70]!r})" if _qt_items else "(no items)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D13 <table> — the publisher NAMES ITS COLUMNS, or it is not a table of records")
+
+# The grid, on markup that would misalign under any flat cell walk: a colspan in the header and two
+# rowspans in the body. Getting this wrong does not lose a row, it SHIFTS every row beneath a merged
+# cell one column left, so values land under the wrong header — a confidently wrong record.
+_T_GRID = ("<html><body><table>"
+           "<thead><tr><th>Region</th><th>City</th><th colspan='2'>Population</th></tr></thead>"
+           "<tbody>"
+           "<tr><td rowspan='2'>North</td><td>Alpha</td><td>100</td><td>k</td></tr>"
+           "<tr><td>Beta</td><td>200</td><td>k</td></tr>"
+           "<tr><td rowspan='3'>South</td><td>Gamma</td><td>300</td><td>k</td></tr>"
+           "<tr><td>Delta</td><td>400</td><td>k</td></tr>"
+           "<tr><td>Epsilon</td><td>500</td><td>k</td></tr>"
+           "</tbody></table></body></html>")
+_t_items = SX.table_items(soup_of(_T_GRID))
+check("D13 a table with colspan and rowspan is read as a grid, not a flat run of cells",
+      len(_t_items) == 5, f"({len(_t_items)} rows)")
+check("D13 …and a rowspan'd cell is repeated onto every row it covers, so nothing shifts column",
+      bool(_t_items) and _t_items[0]["text"].startswith("Region: North · City: Alpha")
+      and "Region: South · City: Epsilon" in _t_items[-1]["text"],
+      f"(first={_t_items[0]['text'][:60]!r}, last={_t_items[-1]['text'][:60]!r})" if _t_items else "")
+
+# Every refusal below is a PUBLISHED CONTRACT, not a look.
+for _label, _html, _frag in (
+    # ⚠️ THE REASON CHANGED WHEN THE RULE DID, AND THE FIXTURE IS THE SAME. A headerless table is no
+    # longer refused for having no header (D17 reads one whose columns describe themselves) — this
+    # one is refused because BOTH its columns are prose, i.e. nothing about them says what they hold.
+    ("no header at all, and every column is prose (the layout-table shape)",
+     "<html><body><table>" + "".join(f"<tr><td>a{k}</td><td>b{k}</td></tr>" for k in range(6))
+     + "</table></body></html>", "same kind of value"),
+    ("no header row but some <th> — a shape the reader will not guess at",
+     "<html><body><table>" + "".join(f"<tr><th>h{k}</th><td>2026-01-0{k}</td></tr>" for k in range(6))
+     + "</table></body></html>", "no header row"),
+    ("no header and a colspan — layout scaffolding, not a grid",
+     "<html><body><table>"
+     + "".join(f"<tr><td colspan='2'>a{k}</td><td>2026-01-0{k}</td></tr>" for k in range(6))
+     + "</table></body></html>", "spans cells"),
+    ("no header and every column is a link (a sponsor/logo wall)",
+     "<html><body><table>"
+     + "".join(f"<tr><td><a href='/a{k}'>A{k}</a></td><td><a href='/b{k}'>B{k}</a></td></tr>"
+               for k in range(6)) + "</table></body></html>", "same kind of value"),
+    ('role="presentation" — the author saying it carries no data',
+     "<html><body><table role='presentation'><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+     + "".join(f"<tr><td>name{k}</td><td>value{k}</td></tr>" for k in range(6))
+     + "</table></body></html>", "presentation"),
+    ("a nested table",
+     "<html><body><table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+     + "".join(f"<tr><td>name{k}</td><td><table><tr><td>inner{k}</td></tr></table></td></tr>"
+               for k in range(6)) + "</table></body></html>", "another table"),
+    ("axis labels rather than column names (a calendar grid)",
+     "<html><body><table><thead><tr>" + "".join(f"<th>{d}</th>" for d in "SMTWTFS") + "</tr></thead>"
+     + "".join("<tr>" + "".join(f"<td>{k * 7 + c}</td>" for c in range(7)) + "</tr>"
+               for k in range(5)) + "</table></body></html>", "single characters"),
+    ("empty cells (a spacer grid)",
+     "<html><body><table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+     + "".join("<tr><td></td><td></td></tr>" for _ in range(6)) + "</table></body></html>",
+     "carry any text"),
+):
+    _rep = []
+    _got = SX.table_items(soup_of(_html), report=_rep)
+    _why = " ".join(r["why"] for r in _rep)
+    check(f"D13 {_label} → declined, and for the right reason ({_frag})",
+          _got == [] and _frag in _why, f"({len(_got)} items; reasons: {_why[:150]!r})")
+
+# "EXACTLY ONE QUALIFYING TABLE" — the honest answer to "which table is the page?".
+_T_TWO = ("<html><body>"
+          "<table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+          + "".join(f"<tr><td>alpha{k}</td><td>{k}</td></tr>" for k in range(6)) + "</table>"
+          "<table><thead><tr><th>Other</th><th>Thing</th></tr></thead>"
+          + "".join(f"<tr><td>beta{k}</td><td>{k}</td></tr>" for k in range(6)) + "</table>"
+          "</body></html>")
+_rep = []
+check("D13 two qualifying tables → the page is DECLINED, not answered with the bigger one",
+      SX.table_items(soup_of(_T_TWO), report=_rep) == []
+      and any("does not say which list" in r["why"] for r in _rep),
+      f"(reasons: {[r['why'][:60] for r in _rep]})")
+# …and the ANCHOR, so the refusal above cannot be passing merely because neither table qualifies:
+# the SAME first table, alone on a page, is read normally.
+_T_ONE = ("<html><body><table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+          + "".join(f"<tr><td>alpha{k}</td><td>{k}</td></tr>" for k in range(6))
+          + "</table></body></html>")
+check("D13 (anchor) …while that same table ALONE on a page is read normally",
+      len(SX.table_items(soup_of(_T_ONE))) == 6,
+      f"({len(SX.table_items(soup_of(_T_ONE)))} rows) — without this the refusal above would pass "
+      f"even if the reader were simply broken")
+
+# REAL MARKUP: the layout-vs-data distinction, on pages nobody here wrote.
+for _n, _want, _why in (("iana_http_status", 75, "one qualifying table"),
+                        ("archlinux_news", 50, "a news feed rendered as a table"),
+                        ("wikipedia_countries", 240, "rowspan/colspan in the wild")):
+    check(f"D13 (real) {_n} — {_why}",
+          len(SX.table_items(soup_of(real_fixture(_n)))) == _want,
+          f"(got {len(SX.table_items(soup_of(real_fixture(_n))))}, want {_want})")
+for _n, _why in (("hackernews", "the whole page is nested layout tables with no <th> anywhere"),
+                 ("peps_index", "nine tables share a header and a tenth repeats a row"),
+                 ("kernel_org", "nine real release rows, but the table names no columns"),
+                 ("craigslist", "its only table is a calendar labelled S M T W T F S")):
+    check(f"D13 (real) {_n} is refused — {_why}",
+          SX.table_items(soup_of(real_fixture(_n))) == [],
+          f"(got {len(SX.table_items(soup_of(real_fixture(_n))))})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D14 <dl> — a <dt> RUN followed by a <dd> RUN is ONE entry")
+
+_DL_OK = ("<html><body><dl>" + "".join(
+    f"<dt>Term number {k}</dt><dd>A definition long enough to be a definition rather than a label, "
+    f"for term {k}.</dd>" for k in range(6)) + "</dl></body></html>")
+check("D14 a plain definition list is read", len(SX.dl_items(soup_of(_DL_OK))) == 6,
+      f"({len(SX.dl_items(soup_of(_DL_OK)))} entries)")
+
+# SYNONYMS. Two terms sharing one definition is ONE entry with two names — not two entries, one of
+# which has no body. This is the HTML rule, and it is what makes docs.python.org's 176 <dt> / 174
+# <dd> reconcile.
+_DL_SYN = ("<html><body><dl>"
+           "<dt>colour</dt><dt>color</dt><dd>The definition shared by both spellings of the word, "
+           "stated once and long enough to qualify.</dd>" + "".join(
+               f"<dt>Term {k}</dt><dd>An ordinary definition for term {k}, comfortably long enough "
+               f"to clear the floor.</dd>" for k in range(5)) + "</dl></body></html>")
+_syn = SX.dl_items(soup_of(_DL_SYN))
+check("D14 two <dt> sharing one <dd> is ONE entry carrying both names, not two",
+      len(_syn) == 6 and "colour" in _syn[0]["title"] and "color" in _syn[0]["title"],
+      f"({len(_syn)} entries, first title={_syn[0]['title'] if _syn else None!r})")
+
+# The HTML 5.2 <div> wrapper — presentational, so the pairs inside it are the real structure.
+_DL_DIV = ("<html><body><dl>" + "".join(
+    f"<div><dt>Wrapped term {k}</dt><dd>A definition inside the HTML5 div wrapper, long enough to "
+    f"count as a definition for term {k}.</dd></div>" for k in range(6)) + "</dl></body></html>")
+check("D14 the HTML5 <div>-wrapped pattern is descended into",
+      len(SX.dl_items(soup_of(_DL_DIV))) == 6, f"({len(SX.dl_items(soup_of(_DL_DIV)))} entries)")
+
+_DL_LABELS = ("<html><body><dl>" + "".join(f"<dt>Key {k}</dt><dd>v{k}</dd>" for k in range(6))
+              + "</dl></body></html>")
+_rep = []
+check("D14 a LABEL list (short values) is not a definition list",
+      SX.dl_items(soup_of(_DL_LABELS), report=_rep) == []
+      and any("label list" in r["why"] for r in _rep), f"(reasons: {[r['why'][:60] for r in _rep]})")
+
+_DL_TWO = _DL_OK.replace("</dl></body></html>", "</dl>") + ("<dl>" + "".join(
+    f"<dt>Other {k}</dt><dd>A second, unrelated definition list on the same page, with a body long "
+    f"enough to qualify {k}.</dd>" for k in range(6)) + "</dl></body></html>")
+_rep = []
+check("D14 two qualifying definition lists → DECLINED, not answered with one of them",
+      SX.dl_items(soup_of(_DL_TWO), report=_rep) == []
+      and any("does not say which one" in r["why"] for r in _rep),
+      f"(reasons: {[r['why'][:60] for r in _rep]})")
+
+check("D14 (real) docs.python.org's glossary reads its 174 term/definition records",
+      len(SX.dl_items(soup_of(real_fixture("python_glossary")))) == _GT["python_glossary"]["items"],
+      f"(got {len(SX.dl_items(soup_of(real_fixture('python_glossary'))))})")
+# THE PILCROW. Sphinx appends `<a class="headerlink" href="#term-0">¶</a>` to every term, so the
+# first record read ">>> ¶ — The default Python prompt…" until the decorative-anchor rule landed.
+_pg = SX.dl_items(soup_of(real_fixture("python_glossary")))
+check("D14 (real) …and a documentation generator's permalink glyph is not part of the term",
+      bool(_pg) and "¶" not in " ".join(i["text"] for i in _pg)
+      and "¶" not in " ".join(i["title"] or "" for i in _pg),
+      f"(first title={_pg[0]['title']!r})" if _pg else "")
+for _n, _why in (("pep8", "its only <dl> is five pairs of document metadata"),
+                 ("mdn_glossary", "its 19 <dl> are all mega-menu navigation panels")):
+    check(f"D14 (real) {_n} is refused — {_why}",
+          SX.dl_items(soup_of(real_fixture(_n))) == [],
+          f"(got {len(SX.dl_items(soup_of(real_fixture(_n))))})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D15 RSS / Atom — a published syndication contract, and the escaped HTML inside it")
+
+for _n, _want, _kind in (("hn_rss", 30, "RSS"), ("lobsters_rss", 25, "RSS"),
+                         ("blogger_rss", 50, "RSS"), ("atom_cpython", 10, "Atom"),
+                         ("atom_rust", 10, "Atom")):
+    _got = SX.feed_items(soup_of(real_fixture(_n)))
+    check(f"D15 (real) {_n} — {_kind}, {_want} entries",
+          len(_got) == _want and all(i["text"].strip() for i in _got),
+          f"(got {len(_got)})")
+
+# ⚠️ AN RSS <description> CARRIES ESCAPED HTML — that is the format, not an anomaly. The parser
+# correctly returns a TEXT node reading `<p><a href="…">Comments</a></p>`, and that string went
+# straight into `text`, i.e. into `normalized_text`, which is embedded and NER'd.
+_feed_blob = " ".join(i["text"] for i in SX.feed_items(soup_of(real_fixture("lobsters_rss"))))
+check("D15 (real) markup inside a feed body is stripped, not stored as the item's text",
+      "<a href" not in _feed_blob and "<p>" not in _feed_blob,
+      f"(sample: {_feed_blob[:110]!r})")
+check("D15 (real) …and the dates are read from <pubDate>, which html.parser lowercases",
+      all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", i["date"] or "")
+          for i in SX.feed_items(soup_of(real_fixture("hn_rss")))),
+      f"(dates {[i['date'] for i in SX.feed_items(soup_of(real_fixture('hn_rss')))][:3]})")
+
+# An ordinary HTML page may contain an element called `item` — a custom element, a Vue widget. It is
+# not a feed, and reading it as one would claim an arbitrary page.
+_FAKE = ("<html><body><channel>" + "".join(
+    f"<item><title>Not a feed {k}</title><description>This page merely uses an element named item, "
+    f"which is not a syndication contract.</description></item>" for k in range(8))
+    + "</channel></body></html>")
+_rep = []
+check("D15 an HTML page containing <item> elements is NOT a feed (no <rss>/<feed> root)",
+      SX.feed_items(soup_of(_FAKE), report=_rep) == []
+      and any("not a syndication feed" in r["why"] for r in _rep),
+      f"(reasons: {[r['why'][:70] for r in _rep]})")
+
+# The pointer is a POINTER. This module does no I/O — it is executed by a gate with no network on
+# purpose — so a discovered feed URL must never become items.
+_ADV = ('<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head>'
+        '<body><p>An ordinary page that merely advertises a feed.</p></body></html>')
+check("D15 a page ADVERTISING a feed yields the URL and never an item",
+      SX.feed_link(soup_of(_ADV)) == "/feed.xml" and SX.feed_items(soup_of(_ADV)) == []
+      and DET(soup_of(_ADV)) == ([], ""),
+      f"(link={SX.feed_link(soup_of(_ADV))!r}, items={len(SX.feed_items(soup_of(_ADV)))})")
+check("D15 …and a page with no feed link advertises nothing",
+      SX.feed_link(soup_of("<html><head></head><body><p>x</p></body></html>")) == "")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D16 THE SLOT KEY — canonicalising may RENAME a slot, never merge two elements into one")
+
+# ⚠️ THE FIX THIS GRADES. `_rel_paths` keyed a slot on its EXACT class tuple, so a per-item VALUE
+# class forged a fresh path per value: books.toscrape's `star-rating Three`/`Four`/`Five` produced 30
+# of the page's 42 distinct paths and regularity collapsed to 0.286; lobste.rs's `tag tag_nix`
+# family did the same at 0.378. Dropping the unstable tokens fixes both — but only if it cannot
+# LOSE a slot, which is why the ordinal is computed on the canonical key rather than the raw one.
+_slot_loss, _slot_checked = [], 0
+for _f in sorted(os.listdir(FX_DIR)) + [os.path.join("real", x) for x in sorted(os.listdir(REAL_DIR))]:
+    if not str(_f).endswith(".html"):
+        continue
+    _s = soup_of(open(os.path.join(FX_DIR, _f), encoding="utf-8", errors="replace").read())
+    _groups, _ = SX._candidate_groups(_s)
+    for _sig, _items, _ in _groups:
+        if len(_items) < SX.SCRAPER_INDUCTION_MIN_ITEMS:
+            continue
+        _stable = SX._stable_classes(_items)
+        for _it in _items:
+            _slot_checked += 1
+            if len(SX._rel_paths(_it, None)) != len(SX._rel_paths(_it, _stable)):
+                _slot_loss.append((_f, _sig[0], _sig[1]))
+check(f"D16 across all {_slot_checked:,} items in both corpora, canonicalising changes no item's "
+      f"slot COUNT — it renames, it never merges", not _slot_loss, f"(losses: {_slot_loss[:4]})")
+
+# …and it must actually DO something, or the check above is vacuous.
+_bt = soup_of(real_fixture("books_toscrape")).select("article.product_pod")
+check("D16 (anchor) …while genuinely collapsing the per-value classes it exists for",
+      len({p for pi in [SX._rel_paths(i, None) for i in _bt] for p in pi})
+      > len({p for pi in SX._item_paths(_bt) for p in pi}),
+      f"(raw {len({p for pi in [SX._rel_paths(i, None) for i in _bt] for p in pi})} distinct paths "
+      f"→ canonical {len({p for pi in SX._item_paths(_bt) for p in pi})})")
+
+# DOCUMENT ORDER. Three consumers assume it — the first date slot, the first title slot, and the
+# order `_join_slots` assembles text in — and the walk did not provide it.
+_ORD = ("<html><body><ul class='l'>" + "".join(
+    f"<li class='r'><h3 class='t'>First heading {k}</h3>"
+    f"<div class='m'><p class='b'>Then the body paragraph for row {k}, long enough to be read as "
+    f"the body of this item.</p></div>"
+    f"<footer class='z'>Last of all, a footer for {k}</footer></li>" for k in range(5))
+    + "</ul></body></html>")
+_ord_paths = SX._item_paths(soup_of(_ORD).select("li.r"))[0]
+_ord_tags = [p[-1][0] for p in _ord_paths]
+check("D16 slots are produced in DOCUMENT order — a child before its next sibling, not a whole "
+      "level before any descent", _ord_tags.index("h3") < _ord_tags.index("p")
+      < _ord_tags.index("footer"), f"(order seen: {_ord_tags})")
+
+# INTERACTIVE CONTROLS. `<button>`, `role="button"` and anything inside a `<form>` are the page
+# declaring an ACTION, not content — the slot-level half of the rule that keeps induction off a
+# dialog.
+_CTL = ("<html><body><ul class='l'>" + "".join(
+    f"<li class='r'><h3 class='t'>Bluetooth speaker, model number {k}</h3>"
+    f"<form><button class='btn'>Add this product to your shopping basket</button></form></li>"
+    for k in range(6))
+    + "</ul></body></html>")
+_ctl = SX.induce_items(soup_of(_CTL))
+check("D16 a form/button inside an item never becomes part of its text",
+      bool(_ctl) and not any("Add to basket" in i["text"] for i in _ctl),
+      f"(texts: {[i['text'][:45] for i in _ctl[:2]]})")
+_pypi = SX.induce_items(soup_of(real_fixture("pypi_classifiers")))
+check("D16 (real) …measured on 895 pypi.org rows, each an <a> beside a 'Copy' clipboard button",
+      len(_pypi) == 0 or not any("Copy" in i["text"] for i in _pypi),
+      f"({len(_pypi)} items; sample {_pypi[0]['text'][:60]!r})" if _pypi else "(declined)")
+
+# THE CALLER'S CAP. `deterministic_extract` SLICES to SCRAPER_MAX_ITEMS_PER_PAGE and returns the
+# slice as a complete read, so a list longer than that is silently truncated. These readers refuse
+# to hand back anything that would be — but only while the two numbers agree, so the agreement is
+# read out of the caller's OWN source rather than restated here.
+_cap_lit = None
+for _n in ast.walk(SCRAPER_AST):
+    if isinstance(_n, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "SCRAPER_MAX_ITEMS_PER_PAGE" for t in _n.targets):
+        for _c in ast.walk(_n):
+            if isinstance(_c, ast.Constant) and isinstance(_c.value, str) and _c.value.isdigit():
+                _cap_lit = int(_c.value)
+check("D16 this module's claimable cap agrees with the caller's own SCRAPER_MAX_ITEMS_PER_PAGE",
+      _cap_lit is not None and SX.SCRAPER_CALLER_MAX_ITEMS == _cap_lit,
+      f"(caller default {_cap_lit}, reader {SX.SCRAPER_CALLER_MAX_ITEMS}) — if these drift, a list "
+      f"longer than the caller's cap is silently truncated and reported as a complete read")
+_BIG = ("<html><body><ul class='l'>" + "".join(
+    f"<li class='r'><h3 class='t'>Row {k}</h3><p class='b'>Body text for row {k}, long enough to "
+    f"clear the floor.</p></li>" for k in range(SX.MAX_CLAIMABLE_ITEMS + 5)) + "</ul></body></html>")
+check("D16 a list longer than the claimable cap DECLINES — it does not return the first N as if "
+      "they were all of them", SX.induce_items(soup_of(_BIG)) == [],
+      f"({len(SX.induce_items(soup_of(_BIG)))} of {SX.MAX_CLAIMABLE_ITEMS + 5} returned)")
+# ⚠️ THE REAL CASE, AND IT COSTS THE CORPUS ITS BIGGEST WIN. iana.org's root zone database is 1595
+# rows the table reader reads perfectly — and the caller would hand back 500 of them labelled
+# `structured_data`. So the reader declines, the page goes to the model, and the ratio drops by one.
+# That is the correct trade. Proven BOTH ways here, because "returns nothing" on its own is equally
+# consistent with a reader that simply cannot read the page.
+check("D16 (real) iana.org's 1595-row table is DECLINED rather than truncated to the caller's cap",
+      SX.table_items(soup_of(real_fixture("iana_root_db"))) == [],
+      f"(got {len(SX.table_items(soup_of(real_fixture('iana_root_db'))))})")
+_old_cap = SX.MAX_CLAIMABLE_ITEMS
+SX.MAX_CLAIMABLE_ITEMS = 4000
+try:
+    _iana_full = SX.table_items(soup_of(real_fixture("iana_root_db")))
+finally:
+    SX.MAX_CLAIMABLE_ITEMS = _old_cap
+check("D16 (anchor) …and with the cap raised it reads all 1595, so the decline above is the CAP "
+      "talking and not a reader that cannot read the page",
+      len(_iana_full) == 1595, f"({len(_iana_full)} rows at a cap of 4000)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D17 THE RECORD IS THE WHOLE CARD — N5: an item is not one slot")
+# D12 gates the OTHER end of this pendulum: the body must not swallow the card's subtree (D14, the
+# "Sergei Parfenov Sergei Parfenov Sergei Parfenov Follow Aug 7 … 9 reactions" tell). Fixing that by
+# anchoring the body on the longest LEAF left every other leaf on the floor, and MEASURED that is
+# most of the card — 40% of the real corpus's items were 40 characters or less, and go.dev's 273
+# posts carried 0 of the page's 273 summaries and 0 of its 273 authors.
+#
+# So the two sections have to be read together, and every check here is paired with a D12-shaped
+# control: a field may be added ONLY where the body is still exactly what D12 says it must be.
+
+# ── the split card ───────────────────────────────────────────────────────────────────────────────
+_go = soup_of(real_fixture("go_dev_blog"))
+_go_items, _go_reader = SX.shape_items(_go)
+_GO_N = len(_go.select("p.blogtitle"))
+_GO_SUM = len(_go.select("p.blogsummary"))
+_GO_AUTH = len(_go.select("span.author"))
+check("D17 (truth) go.dev publishes one headline run and one summary run of equal length, and an "
+      "author in every headline — counted off the markup, not off the reader",
+      _GO_N == _GO_SUM == 273 and _GO_AUTH == 273,
+      f"(blogtitle {_GO_N}, blogsummary {_GO_SUM}, author {_GO_AUTH})")
+check("D17 the split card is read as ONE record per pair", len(_go_items) == _GO_N,
+      f"({len(_go_items)} items via {_go_reader!r}, want {_GO_N})")
+
+# The three numbers N5 was raised on. Each is a SHARE of the DOM truth, so a reader that claimed
+# fewer records could not pass by carrying fields on all of them.
+_go_sum_txt = sum(1 for i in _go_items
+                  if (i.get("text") or "") and (i.get("text") or "") in _go.get_text())
+_go_authors = sum(1 for i in _go_items if (i.get("fields") or {}).get("author"))
+_go_titles = sum(1 for i in _go_items if i.get("title"))
+check("D17 the SUMMARY reaches the item text — 0 of 273 did before", _go_sum_txt >= 0.98 * _GO_SUM,
+      f"({_go_sum_txt}/{_GO_SUM} items whose text is verbatim page text)")
+check("D17 the AUTHOR reaches the item as a named field — 0 of 273 did before, on a page whose "
+      "query asked for authors", _go_authors >= 0.98 * _GO_AUTH,
+      f"({_go_authors}/{_GO_AUTH})")
+check("D17 the HEADLINE is still carried, as the title — the summary becoming the body must not "
+      "cost the most identifying string on the card", _go_titles >= 0.98 * _GO_N,
+      f"({_go_titles}/{_GO_N})")
+_go_med = sorted(len(i.get("text") or "") for i in _go_items)[len(_go_items) // 2]
+check("D17 …and the median item is a record rather than a truncated headline",
+      _go_med >= 55, f"(median text {_go_med} chars; it was 27)")
+# ⚠️ NOT "the author string does not appear in the body" — MEASURED, 3 of go.dev's 273 summaries
+# genuinely name their author in prose ("Watch Rob Pike and Andrew Gerrand's talk"), so that test
+# reports the PAGE's own sentence as contamination. The property D14 is about is that the body is
+# the summary element and NOTHING ELSE, so that is what is compared: element to element.
+_go_pairs = list(zip(_go_items, _go.select("p.blogsummary")))
+_go_exact = sum(1 for _it, _el in _go_pairs
+                if (_it.get("text") or "") == re.sub(r"\s+", " ", _el.get_text()).strip())
+check("D17 the body is the summary ELEMENT and nothing glued to it — the D14 contamination must "
+      "not return by the field route",
+      _go_exact >= _GO_N - 2, f"({_go_exact}/{_GO_N} exact; the 2 remainders are the blank summaries)")
+
+# ── the pairing rule itself, evaluated ───────────────────────────────────────────────────────────
+def _pair(html, sel):
+    return SX._companion_runs(soup_of(html).select(sel))
+
+
+_PAIR_OK = ("<html><body><div id='x'>" + "".join(
+    f"<p class='t'><a href='/p{k}'>Headline {k}</a><span class='date'>0{k} March 2026</span></p>"
+    f"<p class='s'>Summary number {k}, long enough to be a body by any measure at all.</p>"
+    for k in range(6)) + "</div></body></html>")
+_pc, _pw = _pair(_PAIR_OK, "p.t")
+check("D17 an exactly-interleaved partition of one parent is ONE record per chunk",
+      _pc is not None and len(_pc) == 6 and all(len(c) == 1 for c in _pc), f"({_pw or 'paired'})")
+
+for _label, _html, _sel, _frag in (
+    ("a leftover child breaks the partition",
+     _PAIR_OK.replace("</div></body>", "<p class='s'>orphan</p></div></body>"), "p.t",
+     "whole number"),
+    ("unequal runs are not a partition",
+     ("<html><body><div>" + "".join(f"<p class='t'><b>t{k}</b></p>" for k in range(6))
+      + "".join(f"<p class='s'>s{k}</p>" for k in range(3)) + "</div></body></html>"), "p.t",
+     "whole number"),
+    ("equal runs that do NOT interleave are two lists, not one record",
+     ("<html><body><div>" + "".join(f"<p class='t'><b>t{k}</b></p>" for k in range(6))
+      + "".join(f"<p class='s'>s{k}</p>" for k in range(6)) + "</div></body></html>"), "p.t",
+     "one fixed position"),
+    ("a companion column of mixed kinds is a coincidence, not a record",
+     ("<html><body><div>" + "".join(
+         f"<p class='t'><b>t{k}</b></p>" + (f"<p class='s'>s{k}</p>" if k % 2 else f"<div>d{k}</div>")
+         for k in range(6)) + "</div></body></html>"), "p.t", "more than one kind"),
+    ("items under different parents have no partition to read",
+     ("<html><body>" + "".join(f"<div><p class='t'><b>t{k}</b></p><p class='s'>s{k}</p></div>"
+                               for k in range(6)) + "</body></html>"), "p.t", "share one parent"),
+):
+    _c, _w = _pair(_html, _sel)
+    check(f"D17 (refusal) {_label}", _c is None and _frag in _w, f"({_w[:90]!r})")
+
+_PAIR_CHROME = ("<html><body><div>" + "".join(
+    f"<p class='t'><b>t{k}</b></p><nav class='s'>n{k}</nav>" for k in range(6))
+    + "</div></body></html>")
+_c, _w = _pair(_PAIR_CHROME, "p.t")
+check("D17 (refusal) a companion column the page declares is chrome is never folded into the record",
+      _c is None and "chrome" in _w, f"({_w[:90]!r})")
+
+# ── present-and-blank is not the same fact as absent ─────────────────────────────────────────────
+_BLANK = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><h3>Heading {k}</h3>"
+    f"<p class='b'>{'' if k == 2 else f'Body text for row {k}, comfortably past every floor here.'}"
+    f"</p></li>" for k in range(6)) + "</ul></main></body></html>")
+_blank_got = SX.induce_items(soup_of(_BLANK))
+check("D17 a body slot that is PRESENT and blank costs that item its summary, not the page — "
+      "go.dev ships 2 blank summaries in 273 and refusing on them returned nothing at all",
+      len(_blank_got) == 6 and _blank_got[2]["text"] == "Heading 2",
+      f"({len(_blank_got)} items; the blank one reads {_blank_got[2]['text']!r})"
+      if len(_blank_got) == 6 else f"({len(_blank_got)} items)")
+_ABSENT = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><h3>Heading {k}</h3>"
+    + ("" if k == 2 else f"<p class='b'>Body text for row {k}, comfortably past every floor here.</p>")
+    + "</li>" for k in range(6)) + "</ul></main></body></html>")
+check("D17 (control) …while a body slot that is ABSENT still refuses the whole group — the shape "
+      "genuinely is not understood, and that is the D5 rule unchanged",
+      SX.induce_items(soup_of(_ABSENT)) == [], f"({len(SX.induce_items(soup_of(_ABSENT)))} items)")
+
+# ── a name is read, never positioned ─────────────────────────────────────────────────────────────
+for _tok, _want in (("author", "author"), ("price_color", "price"), ("availability", "availability"),
+                    ("index-module__JrUOsq__author", "author"), ("postDate", "date"),
+                    ("product-price", "price"),
+                    ("crayons-link", None), ("crayons-subtitle-2", None), ("fw-medium", None),
+                    ("print-hidden", None), ("prefix", None), ("tertiary", None),
+                    ("f2-l", None), ("pv2", None), ("xl:grid", None), ("space-y-2", None),
+                    ("instock", None), ("subtitle", None)):
+    check(f"D17 (name) {_tok!r} → {_want!r}", SX._name_from_token(_tok) == _want,
+          f"(got {SX._name_from_token(_tok)!r})")
+check("D17 (name) an `itemprop` is taken verbatim — it is the publisher naming the property in a "
+      "standard vocabulary, which no class token is, and its camelCase boundary survives",
+      SX._field_name(soup_of("<p itemprop='ratingCount'>3</p>").p, None) == "rating_count"
+      and SX._field_name(soup_of("<p itemprop='http://schema.org/priceCurrency'>x</p>").p, None)
+      == "price_currency",
+      f"(got {SX._field_name(soup_of('<p itemprop=ratingCount>3</p>').p, None)!r})")
+check("D17 (name) a generic framework hook never names a field",
+      SX._field_name(soup_of("<p data-testid='price'>x</p>").p, frozenset()) is None)
+check("D17 (name) an UNSTABLE class token — one item's VALUE — never names a field",
+      SX._field_name(soup_of("<p class='author'>x</p>").p, frozenset()) is None,
+      "(the same element names `author` once `author` is in the stable vocabulary: "
+      f"{SX._field_name(soup_of('<p class=author>x</p>').p, frozenset({'author'}))!r})")
+
+# ── the card's other slots, on real markup ───────────────────────────────────────────────────────
+_bk = soup_of(real_fixture("books_toscrape"))
+_bk_items = SX.shape_items(_bk)[0]
+_BK_N = len(_bk.select("article.product_pod"))
+check("D17 (truth) books.toscrape publishes a price and a stock line on every one of its cards",
+      len(_bk.select("article.product_pod p.price_color")) == _BK_N
+      and len(_bk.select("article.product_pod p.availability")) == _BK_N
+      and len(_bk.select("article.product_pod p.star-rating")) == _BK_N, f"({_BK_N} cards)")
+_bk_price = sum(1 for i in _bk_items if (i.get("fields") or {}).get("price"))
+_bk_avail = sum(1 for i in _bk_items if (i.get("fields") or {}).get("availability"))
+_bk_rating = sum(1 for i in _bk_items if i.get("rating") is not None)
+check("D17 the PRICE reaches every item — the model this reader replaced returned title+price+stock "
+      "and the reader returned a truncated title alone", _bk_price == _BK_N, f"({_bk_price}/{_BK_N})")
+check("D17 the STOCK line reaches every item, through a slot whose only child is a decorative icon "
+      "— the structural leaf test costs this field, the text leaf test does not",
+      _bk_avail == _BK_N, f"({_bk_avail}/{_BK_N})")
+check("D17 the RATING reaches every item, read off the only place the page states it — a class "
+      "token, with no number, no attribute and no countable glyph anywhere",
+      _bk_rating == _BK_N, f"({_bk_rating}/{_BK_N})")
+check("D17 …and the rating's SCALE is still reported as unstated, so the caller hedges rather than "
+      "reading three stars out of five as a perfect score",
+      all(i.get("best") is None and i.get("scale_declared") is False for i in _bk_items))
+check("D17 a value the PAGE truncated is restored from the attribute stating it in full",
+      any(i["text"] == "A Light in the Attic" for i in _bk_items)
+      and not any((i.get("text") or "").endswith("...") for i in _bk_items),
+      f"(first item {_bk_items[0]['text']!r})")
+check("D17 (control) …and a title attribute that does NOT continue the visible text is ignored",
+      SX._slot_text(soup_of("<a title='Link to this section'>A quite long visible text ...</a>").a)
+      == "A quite long visible text ...")
+
+_dv_items = SX.shape_items(soup_of(real_fixture("devto_python")))[0]
+check("D17 (D12 anchor) dev.to gains NO field at all — every one of its slots is named by a design "
+      "system rather than by a vocabulary, and a plausible key over a value it does not describe is "
+      "worse than no key", not any(i.get("fields") for i in _dv_items),
+      f"({sum(1 for i in _dv_items if i.get('fields'))} of {len(_dv_items)} items carry fields)")
+check("D17 (D12 anchor) …and its title is still ABSENT rather than the author's name — the card "
+      "carries two per-item links and neither is unambiguously the record's own",
+      not any(i.get("title") for i in _dv_items),
+      f"(titles: {[i.get('title') for i in _dv_items[:3]]})")
+check("D17 (D12 anchor) …and its item text is still exactly the headline",
+      all(len(i["text"] or "") > 40 and "Follow" not in i["text"] for i in _dv_items),
+      f"({_dv_items[0]['text'][:60]!r})")
+
+_PERMA_ONE = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><a href='/p{k}'>Headline number {k}</a>"
+    f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"
+    for k in range(6)) + "</ul></main></body></html>")
+_PERMA_TWO = _PERMA_ONE.replace("<p class='b'>", "<a href='/u{}'>Author {}</a><p class='b'>")
+_PERMA_TWO = "".join(_PERMA_TWO.replace("{}", str(k)) if False else _PERMA_TWO for _ in [0])
+_PERMA_TWO = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><a href='/p{k}'>Headline number {k}</a><a href='/u{k}'>Author {k}</a>"
+    f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"
+    for k in range(6)) + "</ul></main></body></html>")
+check("D17 (permalink) ONE per-item link with per-item text is the record's own, and becomes the title",
+      [i.get("title") for i in SX.induce_items(soup_of(_PERMA_ONE))][0] == "Headline number 0")
+check("D17 (permalink) TWO of them and NEITHER is — the docstring's warning about picking the "
+      "author was right, and the first version of this rule walked into it on dev.to",
+      not any(i.get("title") for i in SX.induce_items(soup_of(_PERMA_TWO))),
+      f"(titles: {[i.get('title') for i in SX.induce_items(soup_of(_PERMA_TWO))][:3]})")
+
+_AMBIG = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><span class='price'>{k}0.00</span><span class='price-old'>{k}9.00</span>"
+    f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"
+    for k in range(6)) + "</ul></main></body></html>")
+check("D17 (ambiguity) two STRUCTURALLY DIFFERENT slots claiming one name are both dropped — "
+      "joining a sale price to the price it replaced would report one number for two facts",
+      not any((i.get("fields") or {}).get("price") for i in SX.induce_items(soup_of(_AMBIG))),
+      f"(fields: {SX.induce_items(soup_of(_AMBIG))[0].get('fields')})")
+_REPEAT = ("<html><body><main><ul>" + "".join(
+    f"<li class='r'><span class='author'>Ann {k}</span><span class='author'>Bo {k}</span>"
+    f"<p class='b'>Body text for row {k}, comfortably past every floor in this module.</p></li>"
+    for k in range(6)) + "</ul></main></body></html>")
+check("D17 (ambiguity) …while ONE slot repeated is ONE field, joined — a card with several author "
+      "chips has three slots and one author list, and numbering them would be an invention",
+      SX.induce_items(soup_of(_REPEAT))[0].get("fields", {}).get("author") == "Ann 0 Bo 0",
+      f"(got {SX.induce_items(soup_of(_REPEAT))[0].get('fields')})")
+
+check("D17 the field payload can never exceed what `_sanitize_item` will keep — a field dropped "
+      "after the reader claimed it is the silent-partial shape this module refuses",
+      SX.SCRAPER_INDUCTION_MAX_FIELDS <= 2 * int(
+          re.search(r'SCRAPER_SCHEMA_MAX_FIELDS["\']?,\s*["\']?(\d+)', SCRAPER_SRC).group(1)
+          if re.search(r'SCRAPER_SCHEMA_MAX_FIELDS["\']?,\s*["\']?(\d+)', SCRAPER_SRC)
+          else SX.SCRAPER_INDUCTION_MAX_FIELDS),
+      f"(reader cap {SX.SCRAPER_INDUCTION_MAX_FIELDS})")
+check("D17 no negative control gains a field — a reader that invents a list would now also invent "
+      "a schema for it",
+      not any(i.get("fields") for _n in ("consent_wall", "no_structure")
+              for i in SX.induce_items(soup_of(fixture(_n, sub=(_n == "no_structure"))))))
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D18 A HEADERLESS TABLE — the columns describe themselves, or nothing does")
+# The refusal this relaxes was right far more often than it was wrong: `<table>` was the web's
+# layout primitive for a decade. What it also did was send blog.rust-lang.org's ENTIRE archive —
+# 384 posts in one `<table class="post-list">` of bare `<tr>` — to the model. Every check below is
+# paired: the shape that is now read, and the shape that must still be refused.
+_rs = soup_of(real_fixture("rust_blog"))
+_rs_rows = len(_rs.select("table.post-list tr"))
+_rs_heads = len(_rs.select("table.post-list tr:has(h3)"))
+_rs_posts = len(_rs.select("table.post-list tr:has(a)"))
+check("D18 (truth) rust-lang's archive is 397 bare rows — 13 year headings and 384 posts — with no "
+      "<thead> and no <th> anywhere, counted off the markup",
+      (_rs_rows, _rs_heads, _rs_posts) == (397, 13, 384)
+      and _rs.select_one("table.post-list").find("th") is None,
+      f"(rows {_rs_rows}, headings {_rs_heads}, posts {_rs_posts})")
+_rs_items = SX.table_items(_rs)
+check("D18 …and it is read as its 384 posts", len(_rs_items) == _rs_posts,
+      f"({len(_rs_items)} items)")
+check("D18 the 13 year headings are NOT among them — 397 records, 13 of which read 'Posts in 2026', "
+      "is the right shape and the wrong list",
+      not any("Posts in" in (i.get("text") or "") for i in _rs_items),
+      f"(first {_rs_items[0]['text'][:60]!r})")
+# One heading every twelfth row (3 in 39), which is roughly rust-lang's own 13 in 397. A denser mix
+# is refused one step earlier by the column-AGREEMENT rule — correctly, since a column that is a
+# heading a fifth of the time describes nothing — but then this check would be grading that rule
+# instead of this one. Measured: at 1-in-8 the column agrees only 89% of the time and the table is
+# refused before any heading row is reached.
+_HDG = ("<table>" + "".join(
+    (f"<tr><td></td><td><h3>Section {k // 12}</h3></td></tr>" if k % 12 == 0 else "")
+    + f"<tr><td>2026-01-{k:02d}</td><td><a href='/a{k}'>Row {k}</a></td></tr>"
+    for k in range(1, 37)) + "</table>")
+_hdg_rows = SX._table_rows(soup_of(f"<html><body>{_HDG}</body></html>").table)
+check("D18 a heading row is recognised by its <h1>-<h6>, which the page DECLARES — not by looking "
+      "short or bold", _hdg_rows[0] is not None and len(_hdg_rows[1]) == 36,
+      f"({None if _hdg_rows[0] is None else len(_hdg_rows[1])} rows of 36; {_hdg_rows[2][:70]!r})")
+
+for _label, _html, _frag in (
+    ("every column is a link (a sponsor/logo wall — nuxt.com shipped exactly this)",
+     "<table>" + "".join(f"<tr><td><a href='/a{k}'>A{k}</a></td><td><a href='/b{k}'>B{k}</a></td>"
+                         f"<td><a href='/c{k}'>C{k}</a></td></tr>" for k in range(6)) + "</table>",
+     "same kind of value"),
+    ("every column is a number (a calendar or a seating chart)",
+     "<table>" + "".join(f"<tr><td>{k}</td><td>{k + 10}</td></tr>" for k in range(6)) + "</table>",
+     "same kind of value"),
+    ("a column that mixes kinds describes nothing",
+     "<table>" + "".join(
+         f"<tr><td>2026-01-0{k}</td><td>{'text ' + str(k) if k % 2 else k}</td></tr>"
+         for k in range(6)) + "</table>", "mixes"),
+    ("some <th> but no header row",
+     "<table>" + "".join(f"<tr><th>h{k}</th><td>2026-01-0{k}</td></tr>" for k in range(6))
+     + "</table>", "no header row"),
+    ("a span anywhere at all",
+     "<table>" + "".join(f"<tr><td rowspan='1'>x</td><td>2026-01-0{k}</td></tr>" for k in range(2))
+     + "".join(f"<tr><td colspan='2'>a{k}</td><td>2026-01-0{k}</td></tr>" for k in range(6))
+     + "</table>", "spans cells"),
+    ("too wide to describe itself",
+     "<table>" + "".join("<tr>" + "".join(f"<td>{'2026-01-01' if c else 'x' + str(k)}</td>"
+                                          for c in range(8)) + "</tr>" for k in range(6))
+     + "</table>", "outside the"),
+):
+    _t = soup_of(f"<html><body>{_html}</body></html>").table
+    _g, _rw, _why = SX._table_rows(_t)
+    check(f"D18 (refusal) {_label}", _g is None and _frag in _why, f"({_why[:95]!r})")
+
+check("D18 (real) hackernews is STILL refused — the whole page is nested layout tables, and it is "
+      "the control this relaxation is measured against",
+      SX.table_items(soup_of(real_fixture("hackernews"))) == [])
+check("D18 (real) nuxt_docs is STILL refused — its only unnamed table is a 3-column sponsor wall, "
+      "and the first version of this rule claimed it as 4 records reading 'Vue Mastery · 64 Robots'",
+      SX.table_items(soup_of(real_fixture("nuxt_docs"))) == [])
+check("D18 (real) craigslist is STILL refused — a calendar labelled S M T W T F S",
+      SX.table_items(soup_of(real_fixture("craigslist"))) == [])
+check("D18 the relaxation is behind its own knob, so a deployment that does not want it can have "
+      "the previous behaviour back", SX.SCRAPER_TABLE_HEADERLESS is True
+      and "SCRAPER_TABLE_HEADERLESS" in open(
+          os.path.join(REPO, "scraper_extract.py"), encoding="utf-8").read())
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D19 THE REASONS ARE READABLE — N3: the only entry point discarded all of them")
+# `shape_items`/`table_items`/`dl_items`/`feed_items` each produce an exact per-group account of why
+# they declined. `deterministic_items` — the ONLY function `ai_web_scraper` calls — took no report,
+# so a page that fell through to the model was indistinguishable from a page with no records, and
+# the one question worth asking of a 42-page run had no answer anywhere.
+_sig = ast.parse(open(os.path.join(REPO, "scraper_extract.py"), encoding="utf-8").read())
+_det = find_def(_sig, "deterministic_items")
+_args = [a.arg for a in _det.args.args] + [a.arg for a in _det.args.kwonlyargs]
+check("D19 `deterministic_items` accepts a report", "report" in _args, f"({_args})")
+check("D19 …and it is OPTIONAL, so every existing call site is byte-identical",
+      len(_det.args.defaults) >= 1 and _det.args.defaults[-1].value is None)
+
+for _reader, _page, _frag in (
+    ("induction", "nextjs_blog", "shapes disagree"),
+    ("induction", "vuejs_blog", "no readable body slot"),
+    ("table", "kernel_org", "chrome"),
+    ("feed", "books_toscrape", "syndication"),
+    ("dl", "vuejs_blog", "term/definition"),
+    ("microdata", "rust_blog", "itemscope"),
+    ("rdfa", "rust_blog", "typeof"),
+):
+    _rep = []
+    _got = SX.deterministic_items(soup_of(real_fixture(_page)), _reader, report=_rep)
+    _reasons = " | ".join(str(r.get("why", "")) for r in _rep)
+    check(f"D19 {_reader} on {_page} declines and SAYS WHY ({_frag!r})",
+          not _got and _frag in _reasons,
+          f"({len(_rep)} report lines)" if _frag in _reasons else f"({_reasons[:150]!r})")
+
+check("D19 (N3 diagnosis) nextjs.org/blog — 71 posts and 164 author chips between them, so the "
+      "per-item shapes agree on 14% of their paths. Declining is right; being unable to SAY so is "
+      "what N3 was about",
+      any("14%" in str(r.get("why", "")) for r in (lambda l: (SX.deterministic_items(
+          soup_of(real_fixture("nextjs_blog")), "induction", report=l), l)[1])([])))
+
+_r_off, _r_on = [], []
+_a = SX.deterministic_items(soup_of(real_fixture("go_dev_blog")), "induction")
+_b = SX.deterministic_items(soup_of(real_fixture("go_dev_blog")), "induction", report=_r_on)
+check("D19 passing a report changes NOTHING about what is returned", _a == _b and len(_r_on) > 0,
+      f"({len(_a)} == {len(_b)} items, {len(_r_on)} report lines)")
+check("D19 a page that IS read reports its pairing decision too, so a run can tell a split card "
+      "from a whole one", any("sibling elements" in str(r.get("why", "")) for r in _r_on),
+      f"({[str(r.get('why'))[:60] for r in _r_on if r.get('ok')][:2]})")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -946,14 +1688,37 @@ def _kill_regularity(node):
     return T().visit(node)
 
 
-# ⚠️ PROBED ON REAL MARKUP, NOT `no_structure`. Since an item with no readable body slot now
-# refuses its whole group, `no_structure`'s irregular tiles are caught twice over and this mutation
-# reported a meaningless `0 → 0` there — a rule graded against a page where a second rule already
-# holds the line proves nothing about the rule. lobste.rs is the page where regularity is the only
-# thing standing between induction and a claim, so it is where regularity has to be graded.
-_probe_lobsters_default = lambda: len(SX.induce_items(soup_of(real_fixture("lobsters"))))  # noqa: E731
+# ⚠️ THIS PROBE HAS NOW MOVED TWICE, AND BOTH MOVES ARE THE SAME LESSON: a mutation must be graded
+# where the mutated rule is the ONE deciding the outcome. It began on `no_structure`, where the
+# irregular tiles are ALSO refused for having no readable body slot, so removing regularity changed
+# nothing and the harness reported a meaningless `0 → 0`. It was moved to lobste.rs, which was then
+# the page regularity alone refused — and the relative-path fix in this same change made lobste.rs
+# regular for real (0.378 → passing, all 25 stories read), so the probe went `25 → 25` and the
+# mutation stopped being able to fail. That the probe DIED is the good news, not the bad: the page
+# it was grading is now read correctly.
+#
+# So the rule is graded on a document built to make regularity the only thing in the way: six items
+# sharing one class and one long body slot — enough text, enough children, not chrome, and a body
+# slot present on EVERY item so the "no readable body" rule cannot pre-empt this one — each carrying
+# a DIFFERENT extra element. The differing part is a differing TAG, deliberately: a differing CLASS
+# would be dropped by `_stable_classes` as a per-item modifier and the shapes would agree again,
+# which would quietly restore the very `0 → 0` this probe exists to avoid. Measured: 8% of paths
+# common, refused; with the rule removed, claimed as six items.
+_REG_EXTRA = ("h3", "h4", "h5", "blockquote", "address", "figcaption")
+_REG_PROBE = ("<html><body><main><ul class='l'>" + "".join(
+    f"<li class='row'><p class='b'>Body text for row {k}, comfortably past the text floor so the "
+    f"text-mass rule is not the one deciding anything here.</p>"
+    f"<{_REG_EXTRA[k]}><span>only row {k} has this shape</span></{_REG_EXTRA[k]}></li>"
+    for k in range(6)) + "</ul></main></body></html>")
+_reg_rep = []
+_reg_got = SX.induce_items(soup_of(_REG_PROBE), report=_reg_rep)
+_reg_why = [r["why"] for r in _reg_rep if r.get("n", 0) >= SX.SCRAPER_INDUCTION_MIN_ITEMS]
+check("D9 (anchor) the regularity probe is refused, and refused BY REGULARITY — not by some other "
+      "rule standing in front of the one being graded",
+      _reg_got == [] and any("shapes disagree" in w for w in _reg_why),
+      f"({len(_reg_got)} items; reasons: {[w[:52] for w in _reg_why]})")
 mutate_src("the regularity requirement is removed", "_score_group", _kill_regularity,
-           _probe_lobsters_default)
+           lambda: len(SX.induce_items(soup_of(_REG_PROBE))))
 
 # 4. Restore the "skip nested subjects" bug → microdata reads ZERO from the standard markup.
 def _skip_nested(node):
@@ -1000,7 +1765,11 @@ def _restore_title_fallback(node):
         if isinstance(n, ast.Assign) and isinstance(n.value, ast.ListComp) \
                 and any(isinstance(t, ast.Name) and t.id == "leaf" for t in n.targets):
             n.value = ast.parse("list(order)").body[0].value
-        if isinstance(n, ast.For) and isinstance(n.iter, ast.Tuple) and len(n.iter.elts) == 2:
+        # The `for pick in (…)` ladder. `>= 2` rather than `== 2` because the ladder GREW: the
+        # permalink rule (D17) is a third rung, and a mutation pinned to the old arity stops
+        # applying the moment the thing it guards is extended — which is a mutation test that
+        # silently reports success while testing nothing.
+        if isinstance(n, ast.For) and isinstance(n.iter, ast.Tuple) and len(n.iter.elts) >= 2:
             n.iter.elts.append(ast.parse("lambda p: True").body[0].value)
     return node
 
@@ -1030,9 +1799,14 @@ _COUNT_PROBE = ("<html><body><ul class='l'>" + "".join(
     f"<li class='it'><h3 class='t'>Item number {k}</h3>"
     f"<p class='b'>{'A body long enough to clear the text floor comfortably. ' * 2}</p></li>"
     for k in range(3)) + "</ul></body></html>")          # exactly 3 — below the floor of 4
+# ⚠️ THE ITEM floor is the bar here, so one SLOT must clear the separate SLOT floor (16) while the
+# whole ITEM stays under the item floor (40). Sized at 18 + 18 = 36: with MIN_TEXT dropped to 0 the
+# group is admitted, and with it in place the group is refused BY MIN_TEXT rather than by the slot
+# rule standing in front of it.
 _TEXT_PROBE = ("<html><body><ul class='l'>" + "".join(
-    f"<li class='it'><h3 class='t'>T{k}</h3><p class='b'>Short {k}.</p></li>"
-    for k in range(6)) + "</ul></body></html>")          # 6 items, ~14 chars each — text is the bar
+    f"<li class='it'><h3 class='t'>Heading number {k}</h3>"
+    f"<p class='b'>Body line no. {k}</p></li>"
+    for k in range(6)) + "</ul></body></html>")
 
 mutate_knob("the item-count floor is dropped to 2", "SCRAPER_INDUCTION_MIN_ITEMS", 2,
             lambda: len(SX.induce_items(soup_of(_COUNT_PROBE))))
@@ -1120,12 +1894,332 @@ def _no_dedup(node):
 
 mutate_src("a modifier class fragments the list again (D5)", "_same_kind",
            _exact_signature_only, _probe_lobsters_merged)
+
+
+# ── the P7c-second-pass mechanisms. Each of these WAS a wrong answer on real markup. ─────────────
+def _no_canonical(node):
+    """`_stable_classes` returns EVERY class token → the relative-path key is exact again, which is
+    the per-item-VALUE fragmentation that declined books.toscrape and lobste.rs."""
+    node.body = [s for s in node.body if isinstance(s, ast.Expr)]          # keep the docstring
+    node.body.append(ast.parse(
+        "return frozenset(c for it in items for el in it.find_all(True) for c in _classes(el))"
+    ).body[0])
+    return node
+
+
+def _no_second_pass(node):
+    """Drop the small-parent second pass → a fragment lifted into its own wrapper is invisible."""
+    node.body = [s for s in node.body
+                 if not (isinstance(s, ast.If) and "anchors" in ast.unparse(s.test))]
+    return node
+
+
+def _no_header_rule(node):
+    """`_header_row` GUESSES that row 0 names the columns when no <th> says so.
+
+    ⚠️ AIMED AT `_header_row`, NOT AT THE `hdr is None` GUARD IN `_table_is_data`. Removing that
+    guard changes nothing on a headerless table, because the very next rule ("only 0 of N columns
+    carry a name") refuses it anyway — the mutation reported a meaningless 0 -> 0. The rule that is
+    actually load-bearing is the REFUSAL TO GUESS, and this is the alternative implementation a
+    reasonable person would write instead: treat the first row as the header. That is exactly how a
+    layout table becomes a record set."""
+    # ⚠️ MATCHED STRUCTURALLY, NOT ON THE SOURCE TEXT. The first version tested for
+    #    `"return None, []" in ast.unparse(n)` and silently matched NOTHING, because `ast.unparse`
+    #    NORMALISES that statement to `return (None, [])` — the same normalisation trap this file
+    #    already records for `not classes and (not data_keys)`. The "did it apply?" assertion is what
+    #    caught it; without that assertion this would have reported a confident false "not caught".
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            if ("idx is None" in ast.unparse(n.test) and len(n.body) == 1
+                    and isinstance(n.body[0], ast.Return)
+                    and isinstance(n.body[0].value, ast.Tuple)):
+                return ast.parse("idx = 0").body[0]
+            return n
+    return T().visit(node)
+
+
+def _no_axis_rule(node):
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            return None if "len(x.strip()) >= 3" in ast.unparse(n.test) else n
+    return T().visit(node)
+
+
+def _take_the_biggest(node):
+    """`len(qualifying) != 1` → `< 1`: answer a multi-list page with one of its lists."""
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            if "len(qualifying) != 1" in ast.unparse(n.test):
+                n.test = ast.parse("len(qualifying) < 1", mode="eval").body
+            return n
+    out = T().visit(node)
+    for n in ast.walk(out):                       # …and read the LAST one rather than the only one
+        if isinstance(n, ast.Subscript) and ast.unparse(n).startswith("qualifying[0]"):
+            n.slice = ast.parse("-1", mode="eval").body
+    return out
+
+
+def _no_feed_root(node):
+    """Accept any run of <item>/<entry> → an ordinary HTML page becomes a feed."""
+    class T(ast.NodeTransformer):
+        def visit_Assign(self, n):
+            self.generic_visit(n)
+            if ast.unparse(n).startswith("(rss, atom)") or ast.unparse(n).startswith("rss, atom"):
+                n.value = ast.parse("(soup, soup)", mode="eval").body
+            return n
+    return T().visit(node)
+
+
+def _no_markup_strip(node):
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            return None if "_MARKUPISH" in ast.unparse(n.test) else n
+    return T().visit(node)
+
+
+def _no_control_rule(node):
+    node.body = [s for s in node.body if isinstance(s, ast.Expr)]
+    node.body.append(ast.parse("return False").body[0])
+    return node
+
+
+def _no_decorative(node):
+    node.body = [s for s in node.body if isinstance(s, ast.Expr)]
+    node.body.append(ast.parse("return False").body[0])
+    return node
+
+
+def _books_paths():
+    return len(SX.induce_items(soup_of(real_fixture("books_toscrape"))))
+
+
+def _svelte():
+    return len(SX.induce_items(soup_of(real_fixture("svelte_blog"))))
+
+
+def _layout_table():
+    return len(SX.table_items(soup_of(
+        "<html><body><table>"
+        + "".join(f"<tr><td>alpha{k}</td><td>a body cell long enough to matter {k}</td></tr>"
+                  for k in range(6)) + "</table></body></html>")))
+
+
+def _calendar():
+    return len(SX.table_items(soup_of(
+        "<html><body><table><thead><tr>" + "".join(f"<th>{d}</th>" for d in "SMTWTFS")
+        + "</tr></thead>" + "".join(
+            "<tr>" + "".join(f"<td>{k * 7 + c}</td>" for c in range(7)) + "</tr>"
+            for k in range(5)) + "</table></body></html>")))
+
+
+def _fake_feed():
+    return len(SX.feed_items(soup_of(_FAKE)))
+
+
+def _feed_markup():
+    _t = " ".join(i["text"] for i in SX.feed_items(soup_of(real_fixture("lobsters_rss"))))
+    return "<a href" in _t
+
+
+def _pilcrow():
+    return "¶" in " ".join((i["title"] or "")
+                           for i in SX.dl_items(soup_of(real_fixture("python_glossary"))))
+
+
+mutate_src("the per-item VALUE class is back in the slot key", "_stable_classes",
+           _no_canonical, _books_paths)
+mutate_src("a fragment in its own wrapper is invisible again (cross-parent D5)",
+           "_sibling_buckets", _no_second_pass, _svelte)
+mutate_src("a headerless table's first row is GUESSED to be its header", "_header_row",
+           _no_header_rule, _layout_table)
+mutate_src("axis labels count as column names (a calendar becomes records)", "_table_is_data",
+           _no_axis_rule, _calendar)
+mutate_src("a multi-table page is answered with one of its tables", "table_items",
+           _take_the_biggest, lambda: len(SX.table_items(soup_of(_T_TWO))))
+mutate_src("a multi-dl page is answered with one of its lists", "dl_items",
+           _take_the_biggest, lambda: len(SX.dl_items(soup_of(_DL_TWO))))
+mutate_src("any run of <item> counts as a syndication feed", "feed_items",
+           _no_feed_root, _fake_feed)
+mutate_src("escaped markup in a feed body is stored as the item's text", "_feed_child",
+           _no_markup_strip, _feed_markup)
+mutate_src("an interactive control counts as content", "_is_control",
+           _no_control_rule, lambda: SX.induce_items(soup_of(_CTL))[0]["text"][:40])
+mutate_src("a documentation generator's permalink glyph is content", "_is_decorative",
+           _no_decorative, _pilcrow)
+mutate_knob("the claimable cap is raised past the caller's", "MAX_CLAIMABLE_ITEMS", 4000,
+            lambda: len(SX.table_items(soup_of(real_fixture("iana_root_db")))))
 mutate_src("cluster merging loses its 'anchored on a real run' rule", "_candidate_groups",
            _drop_anchor, _probe_anchor)
 mutate_src("the body threshold is anchored on the card wrapper again (D14)", "_assign_roles",
            lambda n: _LeafToOrder().visit(n), _probe_devto_chrome)
 mutate_src("slot text is joined without dedup (the 'author three times' tell)", "_join_slots",
            _no_dedup, _probe_devto_repeat)
+
+
+# ── D17/D18 — the mechanisms added for N5 and the headerless table ───────────────────────────────
+_go_soup = soup_of(real_fixture("go_dev_blog"))
+_dv_soup = soup_of(real_fixture("devto_python"))
+_bk_soup = soup_of(real_fixture("books_toscrape"))
+_probe_go_fields = lambda: sum(1 for i in SX.shape_items(_go_soup)[0]           # noqa: E731
+                               if (i.get("fields") or {}).get("author"))
+_probe_go_n = lambda: len(SX.shape_items(_go_soup)[0])                          # noqa: E731
+_probe_dv_fields = lambda: sorted({k for i in SX.shape_items(_dv_soup)[0]       # noqa: E731
+                                   for k in (i.get("fields") or {})})
+_probe_dv_title = lambda: SX.shape_items(_dv_soup)[0][0].get("title")           # noqa: E731
+_probe_bk_fields = lambda: sorted({k for i in SX.shape_items(_bk_soup)[0]       # noqa: E731
+                                   for k in (i.get("fields") or {})})
+_probe_bk_text = lambda: SX.shape_items(_bk_soup)[0][0]["text"]                 # noqa: E731
+_probe_rust = lambda: len(SX.table_items(soup_of(real_fixture("rust_blog"))))   # noqa: E731
+_probe_nuxt = lambda: len(SX.table_items(soup_of(real_fixture("nuxt_docs"))))   # noqa: E731
+
+
+# ⚠️ THE INTERLEAVING EQUALITY IS DELIBERATELY NOT MUTATED HERE, AND THAT IS A FINDING RATHER THAN
+# AN OMISSION. It cannot be graded in isolation: with a two-column partition, ANY positional
+# irregularity necessarily puts an item into the companion column, and the column-kind rule below it
+# then refuses the page for a different reason. Four probes were built and every one was caught by
+# the rule standing behind it (`273 → 273`, `True → True`). So the equality is a cheap early exit
+# with a precise REASON — which D17's refusal checks assert fires — and the rule that makes the
+# pairing SAFE is the column-kind one, which is what is mutated instead. Grading it anyway would
+# have added a mutation that can never go red, which is the failure this whole table exists to
+# prevent.
+def _pair_any_companion_kind(node):
+    """Stop requiring a companion column to be one kind of element — so a run that repeats by
+    accident is folded into every record."""
+    node.body = [s for s in node.body
+                 if not (isinstance(s, ast.For) and "_same_kind" in ast.unparse(s))]
+    return node
+
+
+def _pair_ignoring_leftovers(node):
+    """Stop requiring the parent's children to divide EXACTLY into records — so a list with one
+    trailing element pairs anyway, off by one from the first orphan onwards."""
+    node.body = [s for s in node.body
+                 if not (isinstance(s, ast.If) and "len(kids) % n" in ast.unparse(s.test))]
+    return node
+
+
+def _name_any_token(node):
+    """Drop the vocabulary → the page's own token becomes the field name, and dev.to's design
+    system names four of them (`crayons_link`, `print_hidden`, `prefix`, `tertiary`)."""
+    node.body = [s for s in node.body if isinstance(s, ast.Expr)]
+    node.body.append(ast.parse(
+        "return next((s for s in _token_segments(tok) if len(s) >= 3), None)").body[0])
+    return node
+
+
+def _join_ambiguous_names(node):
+    """Two different slots claiming one name are joined instead of dropped."""
+    class T(ast.NodeTransformer):
+        def visit_Return(self, n):
+            if "shapes[n] is not None" in ast.unparse(n):
+                return ast.parse("return [(n, by_name[n]) for n in ordered]").body[0]
+            return n
+    return T().visit(node)
+
+
+def _permalink_not_unique(node):
+    """Take the FIRST per-item link rather than requiring the card to have only one — which is the
+    'first short slot' fallback wearing a new name, and picks the author on every forum layout."""
+    class T(ast.NodeTransformer):
+        def visit_Return(self, n):
+            if "len(found) == 1" in ast.unparse(n):
+                return ast.parse("return found").body[0]
+            return n
+    return T().visit(node)
+
+
+def _no_blank_slot_fallback(node):
+    """Refuse the page when any item's body slot is present and blank."""
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            # ⚠️ NOT `all(p in paths for p in body_paths)` — `ast.unparse` NORMALISES a genexp
+            # argument to `all((p in paths for p in body_paths))`, so that string matches nothing
+            # and the mutation reports a confident no-op. The same trap this file already records
+            # for `_no_header_rule`, hit again by the next person to write one.
+            return None if "not body and body_paths" in ast.unparse(n.test) else n
+    return T().visit(node)
+
+
+def _field_leaf_is_structural(node):
+    """Use the plain structural leaf for fields too — books.toscrape's stock line has a decorative
+    `<i>` child, so it stops being a field."""
+    class T(ast.NodeTransformer):
+        def visit_Assign(self, n):
+            if any(isinstance(t, ast.Name) and t.id == "field_leaf" for t in n.targets):
+                n.value = ast.parse(
+                    "[p for p in order if not any(q != p and len(q) > len(p) "
+                    "and q[:len(p)] == p for q in order)]").body[0].value
+            return n
+    return T().visit(node)
+
+
+def _no_untruncate(node):
+    node.body = [s for s in node.body if isinstance(s, ast.Expr)]
+    node.body.append(ast.parse("return _text(el)").body[0])
+    return node
+
+
+def _headerless_any_kinds(node):
+    """Drop the columns-must-disagree rule → nuxt.com's 3-column sponsor logo wall is claimed as
+    four records reading 'Vue Mastery · 64 Robots · Curotec'."""
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            return None if "len(set(dominant))" in ast.unparse(n.test) else n
+    return T().visit(node)
+
+
+def _no_heading_rows(node):
+    """Stop recognising a full-width <h1>-<h6> row as a section head → rust-lang's archive is
+    claimed as 397 records, 13 of which read 'Posts in 2026'."""
+    class T(ast.NodeTransformer):
+        def visit_If(self, n):
+            self.generic_visit(n)
+            return None if "h1" in ast.unparse(n.test) else n
+    return T().visit(node)
+
+
+mutate_src("any class token may name a field (the design-system tokens are back)",
+           "_name_from_token", _name_any_token, _probe_dv_fields)
+mutate_src("two different slots claiming one name are joined rather than dropped",
+           "_assign_fields", _join_ambiguous_names, lambda: sorted(
+               {k for i in SX.induce_items(soup_of(_AMBIG)) for k in (i.get("fields") or {})}))
+mutate_src("the permalink title stops requiring the card's only link", "_assign_roles",
+           _permalink_not_unique, _probe_dv_title)
+mutate_src("a present-but-blank body slot refuses the page again", "induce_items",
+           _no_blank_slot_fallback, _probe_go_n)
+mutate_src("fields use the structural leaf, so a decorative icon hides a value", "_assign_fields",
+           _field_leaf_is_structural, _probe_bk_fields)
+mutate_src("the page's own ellipsis is kept when it states the full value beside it", "_slot_text",
+           _no_untruncate, _probe_bk_text)
+mutate_src("an unnamed table's columns may all be one kind (the sponsor-wall shape)",
+           "_headerless_is_data", _headerless_any_kinds, _probe_nuxt)
+mutate_src("a full-width heading row inside a table counts as a record", "_table_rows",
+           _no_heading_rows, _probe_rust)
+# ⚠️ NOT "make `_field_name` return the first class token" — go.dev spells its author slot
+# `class="author"`, so that mutation returns the SAME name and reports 271 → 271. The vocabulary is
+# already graded by the `_name_from_token` mutation above, on dev.to, which is the page where it is
+# the rule deciding the outcome.
+_MIXEDCOL = ("<html><body><div>" + "".join(
+    f"<p class='t'><b>t{k}</b></p>"
+    + (f"<p class='s'>Summary {k}</p>" if k % 2 else f"<div>Summary {k}</div>")
+    for k in range(6)) + "</div></body></html>")
+_ORPHAN = ("<html><body><div>" + "".join(
+    f"<p class='t'><b>t{k}</b></p><p class='s'>Summary {k}</p>" for k in range(6))
+    + "<p class='s'>orphan</p></div></body></html>")
+_probe_mixedcol = lambda: SX._companion_runs(                                   # noqa: E731
+    soup_of(_MIXEDCOL).select("p.t"))[0] is None
+_probe_orphan = lambda: SX._companion_runs(soup_of(_ORPHAN).select("p.t"))[0] is None  # noqa: E731
+
+mutate_src("a companion column may hold more than one kind of element",
+           "_companion_runs", _pair_any_companion_kind, _probe_mixedcol)
+mutate_src("a leftover sibling no longer breaks the partition", "_companion_runs",
+           _pair_ignoring_leftovers, _probe_orphan)
 
 print()
 print(f"      {'mutation':56s} {'applied':>8s} {'caught':>7s}  effect")

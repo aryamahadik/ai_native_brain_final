@@ -300,18 +300,123 @@ async function backendJson(
   return r.json();
 }
 
+/* THE FIRST THING EVERY TURN AWAITS — before a single byte streams, so its latency IS the
+   "Connecting…" the user stares at.
+
+   It used to `fetch` with NO timeout and NO abort signal, which is precisely the failure
+   `backendJson` carries a timeout to prevent: a backend that is slow rather than down leaves the
+   turn hanging with nothing on screen and no way out. That is not hypothetical here — for ~108s
+   after every backend restart the boot-time torch warm competes for CPU with the sync FastAPI
+   routes (§0ay), and a deploy restarts the backend, so "first message after a deploy" is exactly
+   when this is slowest.
+
+   Two bounds, and they nest deliberately: AUTH_TIMEOUT_MS is the wait for a VERDICT, and it is
+   far shorter than a turn because this is one localhost round-trip; `req.signal` means a user who
+   gives up and presses Stop is not still holding a socket open.
+
+   ⚠️ It fails CLOSED. A timeout returns false → 401, which the client shows as "not signed in".
+   That is the honest answer: we could not establish that this caller is authenticated, and
+   guessing "probably yes" on a gate that scopes the whole workspace is not a trade worth making
+   to save a few seconds. */
+const AUTH_TIMEOUT_MS = Number(process.env.AICHAT_AUTH_TIMEOUT_MS || 8_000);
+
 async function isAuthed(req: Request): Promise<boolean> {
   const cookie = req.headers.get("cookie") || "";
   if (!cookie.includes("atmos_session=")) return false;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), AUTH_TIMEOUT_MS);
+  const onAbort = () => ac.abort();
+  req.signal?.addEventListener("abort", onAbort, { once: true });
+  const t0 = Date.now();
   try {
-    const r = await fetch(`${BACKEND_BASE}/api/auth/me`, {
+    /* `/api/auth/me/public`, NOT `/api/auth/me` — and the difference is measurable on exactly the
+       turn the user complained about. Both are gated by the SAME `deps.require_user`, and both sit
+       under `/api/auth/*`, which the workspace middleware allows unscoped — so the verdict is
+       identical. What differs is the work: `/api/auth/me` builds `_session_payload`, whose own
+       comment records it as 13 distinct row reads (35 before de-duplication), while `me/public` is
+       a single `get_user_by_id`. We are asking a yes/no question and were paying for the entire
+       session snapshot to answer it — on the critical path of every turn, before a byte streams.
+       It matters most when it hurts most: these are sync FastAPI routes, and MEASURED, one
+       GIL-bound thread inflates a single ArcadeDB round-trip 28.7x, so during the post-deploy
+       torch warm the difference is ~13 inflated round-trips versus one. */
+    const r = await fetch(`${BACKEND_BASE}/api/auth/me/public`, {
       headers: { cookie },
       cache: "no-store",
+      signal: ac.signal,
     });
     return r.ok;
   } catch {
+    // Say WHICH of the two it was: a backend that is merely slow is a very different operational
+    // problem from one that is refusing connections, and both used to be an identical silent false.
+    const ms = Date.now() - t0;
+    console.error(
+      ms >= AUTH_TIMEOUT_MS - 50
+        ? `[aichat] auth check timed out after ${ms}ms — backend slow or saturated`
+        : `[aichat] auth check failed after ${ms}ms — backend unreachable`,
+    );
     return false;
+  } finally {
+    clearTimeout(timer);
+    req.signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/* ── ONE error explainer, for EVERY stream in this file ───────────────────────
+   Turns whatever went wrong into a line the user can act on and a developer can diagnose.
+
+   It exists because the AI SDK's default does the opposite: every `toUIMessageStream` /
+   `createUIMessageStream` that is handed no `onError` REDACTS the reason to the fixed string
+   "An error occurred." (ai/dist/index.js:7272 — a deliberate choice, per its typings, "so
+   server-side error details are not leaked to the client"). That default is right for a
+   generic library and wrong for us: this route is first-party, already behind the session
+   cookie, and a chat that cannot say WHY it failed cannot be debugged from the UI at all —
+   which is exactly how a failed render_html turn arrived as four words and nothing else.
+
+   Reasons are already sanitised at the source: `backendJson` throws `backend <status>: <body
+   slice>` and the provider's own message reaches us via @ai-sdk/openai-compatible. We cap the
+   length and log the full text server-side. */
+function explainError(error: unknown): string {
+  const msg = (error instanceof Error ? error.message : String(error ?? "")).trim();
+
+  // Stop / navigation. Not a failure — never log it as one.
+  if (!msg || /abort/i.test(msg)) return "That request was cancelled.";
+
+  if (/network|fetch failed|ECONNRESET|ECONNREFUSED|terminated|socket|premature close/i.test(msg)) {
+    console.error("[aichat] transport failed:", msg);
+    return "The model connection dropped mid-response — please send that again.";
+  }
+  if (/timeout|timed out|ETIMEDOUT|headers timeout|body timeout/i.test(msg)) {
+    console.error("[aichat] timed out:", msg);
+    return (
+      "That took too long and was cut off. If you attached a large file or asked for a big " +
+      "page, ask for it in smaller pieces — or send it again."
+    );
+  }
+  // A tool call the provider cut off mid-argument: the JSON never closes, so the SDK cannot
+  // parse it. Say what it means rather than showing the parse error.
+  if (/tool call|toolcall|invalid json|json parse|unexpected end of json|malformed/i.test(msg)) {
+    console.error("[aichat] tool-call payload failed to parse:", msg);
+    return (
+      "The answer was cut off part-way through building that result — it came out longer than " +
+      "one response can carry. Ask for a smaller or simpler version and it will go through."
+    );
+  }
+  if (/rate.?limit|429|quota|insufficient|exhausted/i.test(msg)) {
+    console.error("[aichat] provider limit:", msg);
+    return "The model is rate-limited right now — please try that again in a moment.";
+  }
+  console.error("[aichat] run failed:", msg);
+  return `Something went wrong generating the answer — ${msg.slice(0, 300)}`;
+}
+
+/** Append one short italic note to a finished answer as its own text part. Its own id, so it
+ *  cannot collide with (or be swallowed by) the model's text parts still in flight. */
+/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+function writeNote(writer: { write: (chunk: any) => void }, text: string) {
+  const id = `note-${crypto.randomUUID()}`;
+  writer.write({ type: "text-start", id });
+  writer.write({ type: "text-delta", id, delta: text });
+  writer.write({ type: "text-end", id });
 }
 
 /* ── message helpers ─────────────────────────────────────────────────────────── */
@@ -948,7 +1053,22 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               "<style> tag and all JS in a <script> tag, inline. It runs ISOLATED and OFFLINE — it " +
               "cannot load anything over the network, so no CDN scripts, no external stylesheets, " +
               "no web fonts and no remote images. Draw with CSS/SVG/canvas and use system fonts. " +
-              "Data URIs for images are fine.",
+              "Data URIs for images are fine. " +
+              // ⚠️ THE SIZE RULE. This whole document is ONE tool-call argument, so every character
+              // is an output token and the page cannot start rendering until the last one arrives.
+              // A/B'd twice on the 98-review scrape attachment that produced the reported failure,
+              // both arms run CONCURRENTLY so they shared provider conditions. Completion tokens,
+              // per-record markup vs one JSON array + a render loop: 10,121 -> 7,045 and
+              // 12,371 -> 11,095. The DIRECTION is consistent (2/2) and the magnitude is NOT
+              // (1.12-1.44x) — quote the direction, not a multiple. Wall clock is unusable here:
+              // the SAME arm measured 390s, 659s and 906s across three runs.
+              "SIZE MATTERS: this document is a single tool argument, so a long one is slow to " +
+              "produce and can be cut off mid-way. Keep it under ~100 KB. When you are visualising " +
+              "a dataset the user gave you, put the records ONCE in a compact " +
+              "<script>const DATA=[...]</script> array (short keys, no indentation, no prose " +
+              "repeated per record) and RENDER them with a small loop — never hand-write one block " +
+              "of markup per record. For a large dataset, aggregate (counts, averages, top-N, " +
+              "distributions) and show a sample of individual records rather than all of them.",
           ),
       }),
       execute: async (input) => {
@@ -1013,11 +1133,11 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
    size of the longest marker, so a marker split across two deltas is still caught before
    any of it is emitted. Only the OPENING of a leak is judged — prose that merely mentions
    `<tool_call>` later in a sentence is left alone unless it opens a real call. */
+/* Markers that can OPEN a leak. Matched anywhere in the text, because a real one often follows
+   prose — DeepSeek's is literally `Let me check.<｜tool▁call▁begin｜>…`. */
 const LEAK_MARKERS = [
   "<tool_call",
-  "</tool_call",
   "<function=",
-  "</function>",
   "<parameter=",
   "<|tool",
   "<|python_tag|>",
@@ -1026,26 +1146,51 @@ const LEAK_MARKERS = [
   "commentary to=functions.",
   "to=functions.",
 ];
-const LEAK_HOLDBACK = Math.max(...LEAK_MARKERS.map((m) => m.length));
+
+/* ⚠️ CLOSING markers are held SEPARATELY, and this is a correctness fix, not tidying.
+   They used to sit in the list above and be matched anywhere — but a closing tag cannot BEGIN a
+   tool call, so every match on one in ordinary prose was a pure false positive. MEASURED against
+   this exact transform: the answer
+       "In OpenAI harmony syntax a call is closed with </function> and then the model continues…"
+   was cut at "closed with" and 110 characters were DISCARDED — silently, with no fallback text,
+   at every delta size. For a product with a code-analysis lane that is a legitimate answer.
+
+   They are still needed for the split case: if a leak's opener landed in an EARLIER text part, its
+   tail can arrive in a later one with no opener of its own. So they arm only once this message has
+   already produced a confirmed leak — which is exactly the condition under which a stray `</function>`
+   is machinery rather than prose. A real single-part leak is unaffected: `findLeak` returns the
+   EARLIEST match and the opener always precedes its own closer. */
+const LEAK_CLOSERS = ["</tool_call", "</function>"];
+const LEAK_HOLDBACK = Math.max(...[...LEAK_MARKERS, ...LEAK_CLOSERS].map((m) => m.length));
 
 /** Normalize length-PRESERVINGLY so match offsets stay valid on the original string. */
 function normLeak(s: string) {
   return s.replace(/｜/g, "|").replace(/▁/g, "_").toLowerCase();
 }
 
-function findLeak(buf: string): number {
+function findLeak(buf: string, leakSeen = false, atStart = true): number {
   const hay = normLeak(buf);
   let best = -1;
-  for (const m of LEAK_MARKERS) {
+  for (const m of leakSeen ? [...LEAK_MARKERS, ...LEAK_CLOSERS] : LEAK_MARKERS) {
     const i = hay.indexOf(normLeak(m));
     if (i >= 0 && (best < 0 || i < best)) best = i;
   }
-  // a bare-JSON tool call, but ONLY when it opens the message (a normal answer can
-  // legitimately contain a JSON block later, e.g. in a fenced code example)
-  const head = buf.trimStart();
-  if (/^\{\s*"(tool|name|function|recipient)"\s*:/.test(head)) {
-    const i = buf.indexOf(head[0]);
-    if (i >= 0 && (best < 0 || i < best)) best = i;
+  /* A bare-JSON tool call — but ONLY when it opens the message. A normal answer can legitimately
+     contain a JSON block later ("Here is the record:\n\n{"name": "acme"}").
+
+     ⚠️ `atStart` MUST be passed in, and getting this from `buf` alone was a real bug. The caller
+     RESETS `s.buf` to "" after every emit, so a few deltas into a perfectly ordinary answer the
+     buffer legitimately begins with `{` — and this rule, reading only the buffer, fired. MEASURED:
+     that exact sentence survived at delta 4/8/12/16 and was KILLED at delta 24, keeping just
+     "Here is the record:" and discarding the record itself. A guard whose verdict depends on the
+     provider's chunk size is not a guard. `!s.sent` is the honest test for "nothing of this part
+     has been shown yet". */
+  if (atStart) {
+    const head = buf.trimStart();
+    if (/^\{\s*"(tool|name|function|recipient)"\s*:/.test(head)) {
+      const i = buf.indexOf(head[0]);
+      if (i >= 0 && (best < 0 || i < best)) best = i;
+    }
   }
   return best;
 }
@@ -1058,9 +1203,15 @@ const LEAK_JSON_OPENERS = ['{"tool":', '{"name":', '{"function":', '{"recipient"
  * Returns 0 for ordinary prose, so normal text streams with NO added latency — only a
  * genuine partial marker (`…<tool`, `…<func`) is held back until the next delta resolves it.
  */
-function leakTailHold(buf: string, atStart: boolean): number {
+function leakTailHold(buf: string, atStart: boolean, leakSeen = false): number {
   const hay = normLeak(buf);
-  const cands = atStart ? [...LEAK_MARKERS, ...LEAK_JSON_OPENERS] : LEAK_MARKERS;
+  // Mirrors findLeak's candidate set exactly — hold back only what could still become something
+  // this message is actually willing to kill, or the guard stalls text it would then emit anyway.
+  const cands = [
+    ...LEAK_MARKERS,
+    ...(leakSeen ? LEAK_CLOSERS : []),
+    ...(atStart ? LEAK_JSON_OPENERS : []),
+  ];
   const max = Math.min(LEAK_HOLDBACK - 1, hay.length);
   for (let k = max; k > 0; k--) {
     const tail = hay.slice(hay.length - k);
@@ -1096,7 +1247,9 @@ function leakGuardTransform<T extends ToolSet>(): StreamTextTransform<T> {
           if (s.killed) return; // everything after a confirmed leak is machinery
           s.buf += part.text;
 
-          const at = findLeak(s.buf);
+          // `killedAny` is MESSAGE-level: once a leak has been confirmed anywhere in this turn,
+          // a bare closing tag arriving later is its tail, not prose. Before that, it is prose.
+          const at = findLeak(s.buf, killedAny);
           if (at >= 0) {
             const keep = s.buf.slice(0, at).replace(/\s+$/, "");
             s.buf = "";
@@ -1110,7 +1263,7 @@ function leakGuardTransform<T extends ToolSet>(): StreamTextTransform<T> {
           }
           // Hold back ONLY a tail that could still become a marker — ordinary prose
           // streams through untouched, so the guard adds no perceptible latency.
-          const hold = leakTailHold(s.buf, !s.sent);
+          const hold = leakTailHold(s.buf, !s.sent, killedAny);
           const out = hold ? s.buf.slice(0, s.buf.length - hold) : s.buf;
           s.buf = hold ? s.buf.slice(s.buf.length - hold) : "";
           if (out) {
@@ -1332,6 +1485,10 @@ function investigationResponse(
   const TOOL = "investigation_step";
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       const assistantMessageId = `msg-${crypto.randomUUID()}`;
       writer.write({ type: "start", messageId: assistantMessageId });
@@ -1701,6 +1858,10 @@ function investigationResponse(
 function webScrapeResponse(messages: unknown[], query: string, _cookie: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
       writer.write({ type: "start-step" });
@@ -1747,6 +1908,10 @@ function webScrapeResponse(messages: unknown[], query: string, _cookie: string) 
 function investigationScrapeGateResponse(messages: unknown[], query: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
       writer.write({ type: "start-step" });
@@ -1781,6 +1946,10 @@ const DEMO_TRIGGERS = new Set(["tool", "tools", "/tool", "tool demo"]);
 function toolDemoResponse(messages: unknown[]) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       const messageId = `msg-${crypto.randomUUID()}`;
       writer.write({ type: "start", messageId });
@@ -1883,6 +2052,10 @@ function toolDemoResponse(messages: unknown[]) {
 function missingKeyResponse(messages: unknown[], keyEnv: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       const messageId = `msg-${crypto.randomUUID()}`;
       const textId = "fallback-text";
@@ -1902,7 +2075,9 @@ function missingKeyResponse(messages: unknown[], keyEnv: string) {
   return createUIMessageStreamResponse({ stream });
 }
 
-export async function POST(req: Request) {
+/* The turn itself. `POST` below is a thin wrapper that guarantees every throw in here still
+   reaches the user as readable chat text — see the wrapper for why that is not optional. */
+async function runTurn(req: Request): Promise<Response> {
   // `config` (the old picker's modelName/reasoningEffort) is deliberately NOT read — the model is
   // pinned server-side so a stale client can't select one.
   const { messages, system } = await req.json();
@@ -1967,6 +2142,7 @@ export async function POST(req: Request) {
   // → activeTools:[]) so the model MUST synthesize a text answer instead of stopping
   // mid-tool-call — which is what left a web-research turn with cards but NO answer.
   const MAX_STEPS = 10;
+  const MAX_OUTPUT_TOKENS = Number(process.env.AICHAT_MAX_OUTPUT_TOKENS || 65_536);
   // Everything the web tools actually retrieved this turn, filled in as the run proceeds
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
@@ -1989,6 +2165,19 @@ export async function POST(req: Request) {
       makeTools(cookie, sourceSink, lastDraftPageId(messages), lastToolCallId(messages, "render_html")),
     ),
     stopWhen: stepCountIs(MAX_STEPS),
+    /* A RUNAWAY GUARD, not a working limit — and the difference decides the number.
+       No output budget was set at all, so nothing bounded a step: MEASURED live against the
+       pinned model, one `render_html` turn over the 98-item scrape attachment ran 390s and
+       emitted 13,521 completion tokens (14k chars of reasoning + a 30.5k-char tool argument),
+       and it would have been allowed to keep going indefinitely.
+       65,536 is ~4.8x that real usage, so it cannot guillotine legitimate work, while still
+       capping a genuinely pathological loop. PROBED on all three models in the chain
+       (deepseek-v4-flash, both nemotrons): each accepts max_tokens up to 131,072 with HTTP 200,
+       so this value can never itself become a 400 — which a "safe-looking" lower guess taken
+       from brain/provider.py's 65,536 DeepInfra ceiling could have been on another gateway.
+       When it DOES fire, `finishReason === "length"` is now reported rather than swallowed
+       (see below) — a cut-off answer must not look like a finished one. */
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps
     // after the UI has already returned to idle.
@@ -2021,22 +2210,48 @@ export async function POST(req: Request) {
     // the real answer, "This model does not support image inputs", existed only in the server
     // console. Keep the friendly line for a transport hiccup and SAY the reason otherwise, so the
     // next failure of this class is diagnosable from the UI instead of from a log.
-    onError: (error) => {
-      const msg = (error instanceof Error ? error.message : String(error)).trim();
-      if (/network|fetch failed|timeout|ECONNRESET|terminated/i.test(msg)) {
-        return "The model connection dropped mid-response — please send that again.";
-      }
-      // An abort (Stop pressed, or the client simply went away) arrives here with an empty or
-      // AbortError message. That is not a failure and must not be logged as one.
-      if (!msg || /abort/i.test(msg)) {
-        return "Something went wrong generating the answer — please try again.";
-      }
-      console.error("[aichat] run failed:", msg);
-      return `Something went wrong generating the answer — ${msg.slice(0, 300)}`;
-    },
+    onError: explainError,
     execute: async ({ writer }) => {
-      writer.merge(result.toUIMessageStream({ sendReasoning: true, sendFinish: false }));
-      await result.finishReason;          // the run is over → sourceSink is complete
+      // ⚠️ `onError` HERE IS LOAD-BEARING, and its absence is what produced the bare
+      // "An error occurred." the user saw — not assistant-ui's fallback (that one has NO
+      // trailing period and is unreachable in this app). It is the AI SDK's OWN default:
+      //   ai/dist/index.js:7272  `onError = () => "An error occurred.",`
+      // and its typings say so outright — "Defaults to `() => 'An error occurred.'` so
+      // server-side error details are not leaked to the client; supply your own to surface
+      // richer messages."
+      //
+      // The outer `onError` above only sees throws from THIS `execute` callback. Everything
+      // that goes wrong inside the model run — a provider error frame, a truncated tool
+      // argument, an aborted upstream — is errored by the INNER stream, which was redacting
+      // it to that fixed string. So the route had a perfectly good error explainer that the
+      // real failures could never reach.
+      writer.merge(
+        result.toUIMessageStream({ sendReasoning: true, sendFinish: false, onError: explainError }),
+      );
+      const finishReason = await result.finishReason;   // the run is over → sourceSink is complete
+
+      /* A TRUNCATED ANSWER USED TO BE INDISTINGUISHABLE FROM A FINISHED ONE. `finishReason` was
+         awaited purely for its timing and its VALUE thrown away, so a run the provider cut at the
+         output ceiling — or one that burned all 10 agentic steps without ever synthesising —
+         rendered as a normal, complete, confident reply that simply happened to stop early. The
+         user has no way to tell, and the natural reading of a confident answer is that it is whole.
+         Say it, once, in the answer itself. */
+      if (finishReason === "length") {
+        writeNote(
+          writer,
+          "\n\n---\n*This answer hit the maximum length and was cut off here. Ask me to continue, " +
+            "or for a shorter or more specific version.*",
+        );
+      } else if (finishReason === "tool-calls") {
+        // Ran out of steps mid-tool-loop: `prepareStep` disables tools on the last step precisely
+        // so this cannot happen, so reaching it means the loop ended somewhere it should not have.
+        console.error("[aichat] run ended on tool-calls — no synthesis step");
+        writeNote(
+          writer,
+          "\n\n---\n*I ran out of steps before I could finish writing this up. Ask me to continue " +
+            "and I'll pick it up from here.*",
+        );
+      }
 
       // MERGE by URL, with READ winning. The sink is search-first, read-second, and a plain
       // `seen` skip therefore kept the ENCOUNTERED copy of a page and discarded the READ one —
@@ -2080,10 +2295,46 @@ export async function POST(req: Request) {
   return createUIMessageStreamResponse({ stream });
 }
 
+/* THE OUTERMOST NET. `runTurn`'s prologue — `req.json()`, `isAuthed`, `parseCommand`,
+   `convertToModelMessages` — runs BEFORE any stream exists, so a throw there cannot be reported
+   by any of the `onError`s above: it escapes the handler, Next answers 500 with an HTML/JSON body
+   the chat transport cannot parse, and the turn dies with no usable reason anywhere on screen.
+   (`convertToModelMessages` in particular throws on a malformed part, and `isAuthed` throws
+   nothing today only because it catches internally.)
+
+   So: catch everything and answer 200 with a normal message stream carrying the explained
+   reason. A 401 is NOT an error and keeps its status — the client checks for it. */
+export async function POST(req: Request) {
+  // Cloned FIRST: `runTurn` consumes the body with `req.json()`, and a Request cannot be cloned
+  // once its body has been read — a clone taken in the catch block would itself throw and lose
+  // the very error it was there to report.
+  const echo = req.clone();
+  try {
+    return await runTurn(req);
+  } catch (e) {
+    if ((e as { name?: string })?.name === "AbortError") {
+      // the client went away mid-prologue; nothing to deliver and nothing wrong
+      return new Response(null, { status: 499 });
+    }
+    const reason = explainError(e);
+    let messages: unknown[] = [];
+    try {
+      messages = (await echo.json())?.messages ?? [];
+    } catch {
+      /* the body is what failed to parse — an empty transcript still renders the reason */
+    }
+    return webOnlyText(messages, reason);
+  }
+}
+
 // tiny helper: a plain one-shot text response (lane guardrails)
 function webOnlyText(messages: unknown[], text: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
+    // Without this the SDK redacts every failure in this lane to "An error occurred." (see
+    // explainError). The command lanes are the LONGEST turns in the product — an investigation
+    // runs for minutes — so they are exactly the ones that must be able to say what went wrong.
+    onError: explainError,
     execute: async ({ writer }) => {
       writer.write({ type: "start", messageId: `msg-${crypto.randomUUID()}` });
       writer.write({ type: "start-step" });

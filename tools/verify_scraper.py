@@ -407,13 +407,14 @@ thing here to be quietly forgotten, which is exactly what these four exist to st
    so calling it would put this gate on the network. G15 is structural for that reason.
 """
 import ast
+import builtins
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -827,6 +828,73 @@ def lift_funcs(names, glb, consts=frozenset()):
     if not missing:
         exec(compile(ast.Module(body=picked, type_ignores=[]), SCRAPER_PATH, "exec"), ns)
     return ns, missing
+
+
+def lift_closure(roots, glb, also=frozenset()):
+    """Like lift_funcs, but the DEPENDENCY SET IS COMPUTED rather than hand-kept.
+
+    ⚠️ THIS EXISTS BECAUSE A HAND-KEPT `consts=` LIST ROTS SILENTLY, AND IT ROTTED TWICE IN ONE DAY.
+       `lift_funcs` can only verify that the names it was ASKED for exist — never that they were
+       SUFFICIENT — so a helper added by the owner of ai_web_scraper.py (a file this gate does not
+       own and which is under concurrent edit) turns into a `NameError` raised from INSIDE a lifted
+       body. Both failures happened here and both were expensive to read:
+         · `_GROUND` is a comprehension over `_GROUND_ZERO`. Naming only `_GROUND` made this gate
+           crash AT IMPORT with `NameError: _GROUND_ZERO` — no tally, no named check, exit 1 —
+           while `ai_web_scraper` itself imported perfectly.
+         · naming only the public entry points made `ground_items` raise
+           `NameError: ground_phrase_supported` AT RUN TIME, which is strictly harder to read
+           because the gate had already printed hundreds of passing checks first.
+       A repair that GUESSES the next five names is the same mistake one level up — my first one
+       guessed five and got all five wrong. So the closure is resolved to a FIXED POINT over
+       module-scope functions and assignments, and a new helper in the file under test is picked up
+       automatically. Same approach as `tools/verify_extract_deterministic.py::lift`, which switched
+       to computing its closure after hitting exactly this failure.
+
+    `roots` and `also` are the names this gate is ASSERTING exist — that is a real claim about
+    ai_web_scraper.py and it is still checked. What is INFERRED is only what they transitively need.
+    Returns (namespace, missing_roots, resolved_closure) — the closure rides out so a check can
+    assert the knobs under test really came from the file rather than from a default this gate
+    supplied.
+    """
+    fns = {n.name: n for n in SCRAPER_AST.body
+           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assigns = {}
+    for n in SCRAPER_AST.body:
+        # ⚠️ `AnnAssign` TOO — an annotated module-level assignment is a different node class, and
+        #    collecting only `Assign` reports it "missing" from a file that plainly defines it.
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    assigns[t.id] = n
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+            assigns[n.target.id] = n
+
+    provided = set(glb) | set(dir(builtins))
+    want, need = set(roots) | set(also), set()
+    while want:
+        nm = want.pop()
+        if nm in need or nm in provided:
+            continue
+        node = fns.get(nm) or assigns.get(nm)
+        if node is None:
+            continue                       # not module scope here — a builtin, an import, or a local
+        need.add(nm)
+        want |= {c.id for c in ast.walk(node) if isinstance(c, ast.Name)}
+
+    picked = [n for n in SCRAPER_AST.body
+              if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in need)
+              or (isinstance(n, ast.Assign)
+                  and {t.id for t in n.targets if isinstance(t, ast.Name)} & need)
+              or (isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+                  and n.value is not None and n.target.id in need)]
+    ns = dict(glb)
+    ns["__name__"] = "_aws_lift"
+    missing = {n for n in set(roots) | set(also) if n not in fns and n not in assigns}
+    if not missing:
+        # Source order is preserved by construction (SCRAPER_AST.body is walked in order), so a
+        # constant defined above its user still lands first.
+        exec(compile(ast.Module(body=picked, type_ignores=[]), SCRAPER_PATH, "exec"), ns)
+    return ns, missing, need
 
 
 def module_assign(name):
@@ -1625,12 +1693,23 @@ def fixture_soup(name):
 #    and the whole gate died mid-report with no summary. _P2_PATH is reused below to assert that
 #    none of these calls the model.
 _P2_PATH = ("structured_items", "_jsonld_nodes", "_txt", "_sentiment_from_rating",
-            "_hydration_payloads", "_payload_records", "_structured_pagination", "canonical_url")
+            "_hydration_payloads", "_payload_records", "_structured_pagination", "canonical_url",
+            # `_JSONLD_ITEM_TYPES` stopped being a flat lookup: a declared type is now resolved
+            # against the schema.org SUBCLASS TREE, so the tables and the resolver come too.
+            "_declared_item_kinds", "_resolve_declared_type", "_note_unresolved")
+# ⚠️ `_structured_pagination`'s HELPERS MUST BE LIFTED WITH IT (N2). It now calls `_same_site`,
+# `_pagination_shape_ok` and `_is_next_label` from inside its own broad `except Exception: pass`, so
+# a helper missing from this set does not raise — it silently returns "no next page", and every G16
+# check then fails as though the reader had gone timid. That is a gate defect wearing a product
+# defect's clothes, and it is the same shape G16 exists to catch.
 _P2, _p2_missing = lift_funcs(
-    set(_P2_PATH) | {"_sanitize_item"},
-    {"json": json, "re": re, "os": os, "urlparse": urlparse},
+    set(_P2_PATH) | {"_sanitize_item", "_same_site", "_pagination_shape_ok", "_mask_digits",
+                     "_is_next_label", "_norm_url"},
+    {"json": json, "re": re, "os": os, "urlparse": urlparse, "urljoin": urljoin},
     consts={"_JSONLD_ITEM_TYPES", "_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN",
-            "SCRAPER_STRUCTURED_MIN_ITEMS"})
+            "SCRAPER_STRUCTURED_MIN_ITEMS", "_SCHEMA_PARENT", "_SCHEMA_FURNITURE",
+            "_SCHEMA_MAX_HOPS", "_UNRESOLVED_TYPES", "_UNRESOLVED_CAP",
+            "_NEXT_TOKENS", "_NEXT_GLYPHS", "_NEXT_FILLER", "_PAGE_PATH_WORDS"})
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -2208,9 +2287,15 @@ else:
         if _soup is None:
             check(f"G16 {_name} loads", False, f"({_why})")
             continue
-        # A stand-in current URL: never resolved, never fetched — _structured_pagination only string-
-        # compares against it, and the fixtures are RFC-2606 names regardless.
-        _p = _pag(_soup, "https://reviews.example.com/placeholder?page=1")
+        # ⚠️ THE PARENT URL IS LOAD-BEARING NOW, AND THE OLD COMMENT HERE WAS WHY THIS BROKE.
+        # It said "_structured_pagination only string-compares against it" — true until N2, which
+        # made a DECLARED `rel=next` prove it is the same document at a different offset (Sphinx
+        # emits a document-order rel=next to the next CHAPTER). Against a `/placeholder` parent a
+        # perfectly good `?page=2` declaration is not number-shaped, so the fixture's own
+        # declaration was refused and G16 read it as the reader going blind.
+        # The page's `<link rel=canonical>` is its REAL address, is a different tag from the one
+        # under test (so this is not circular), and is what a live crawl would pass here.
+        _p = _pag(_soup, _canon(_soup) or "https://reviews.example.com/placeholder?page=1")
         _want_next = _row["has_next_anchor"]
         if bool(_p["has_link"]) != bool(_want_next) or (_p["type"] == "next_page") != bool(_want_next):
             _mismatch_next.append((_name, _want_next, _p))
@@ -2231,7 +2316,7 @@ else:
         if _soup is None:
             check(f"G16 {_name}", False, f"({_why})")
             continue
-        _p = _pag(_soup, "https://reviews.example.com/placeholder?page=1")
+        _p = _pag(_soup, _canon(_soup) or "https://reviews.example.com/placeholder?page=1")
         _want = FX.FIXTURES[_name]["has_next_anchor"]
         check(f"G16 {_name} → has_link={_want}  ({_label})",
               bool(_p["has_link"]) is bool(_want)
@@ -2250,7 +2335,7 @@ else:
         _want_href = FX.FIXTURES[_name]["header_link_next"]
         if _soup is None or not _want_href:
             continue
-        _p = _pag(_soup, "https://reviews.example.com/placeholder?page=1")
+        _p = _pag(_soup, _canon(_soup) or "https://reviews.example.com/placeholder?page=1")
         check(f"G16 {_name}'s DOM rel=next matches the Link header the capture recorded",
               _p["href"] == _want_href, f"(DOM {_p['href']!r} vs header {_want_href!r})")
 
@@ -5564,12 +5649,18 @@ except Exception as _e:                                                         
 _P11_PATH = ("_safe_items", "_sanitize_item", "informative_page_text", "_has_usable_text",
              "_text_from_value")
 _P11, _p11_missing = lift_funcs(
-    set(_P11_PATH),
+    # `record_extract_event` is LIFTED, not stubbed, for the same reason `_C1_DROPS` rides along:
+    # the two clamps in `_sanitize_item`/`_safe_items` now report through it (D8), so a stub would
+    # test the gate's idea of the counter instead of the scraper's — and "the clamp is counted" is
+    # exactly the claim under test. Lifting it also means the checks below can read the REAL ledger.
+    set(_P11_PATH) | {"record_extract_event"},
     {"json": json, "re": re, "os": _EnvShim({}), "log": _LogShim(),
-     "BeautifulSoup": _BS11, "extract": _TF_EXTRACT},
+     "threading": threading, "BeautifulSoup": _BS11, "extract": _TF_EXTRACT},
     consts={"_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN", "SCRAPER_MAX_ITEMS_PER_PAGE",
             "SCRAPER_SCHEMA_MAX_FIELDS", "SCRAPER_MAX_INFORMATIVE_CHARS",
-            "SCRAPER_MAX_REVIEW_ARTICLES", "_C1_DROPS"})
+            "SCRAPER_MAX_REVIEW_ARTICLES", "_C1_DROPS",
+            # D8: the extraction receipt's own state, so the counters are observable here.
+            "_LLM_LOCK", "_EXTRACT_LEDGER", "_EXTRACT_UNKNOWN_KEYS"})
 
 
 def _p11_run(fn, *a, **k):
@@ -5851,6 +5942,36 @@ else:
     check(f"G38 the items-per-page cap holds at {_CAP_N:,}",
           isinstance(_many38, list) and len(_many38) == _CAP_N,
           f"({_many_err38 or 'kept %s' % format(len(_many38 or []), ',')})")
+
+    # ── (6) D8: A CLAMP THAT CANNOT BE COUNTED IS A SILENT DROP ─────────────────────────────────
+    # Both clamps above USED to fire with no log and no counter, so a page that extracted 1,200
+    # items returned 500 and read downstream exactly like a page that had 500, and a 40,000-char
+    # review reached the KG truncated and read as whole. This module's own rule is that the silent
+    # drop is the failure mode, not the drop itself — so the counter is part of the clamp, and it
+    # is asserted here against the REAL ledger (`record_extract_event` is lifted, not stubbed).
+    #
+    # Both clamps ran above, so the counters are read rather than re-provoked: re-provoking would
+    # test a fresh call instead of the one whose OUTPUT the checks above just asserted on.
+    _led38 = _P11.get("_EXTRACT_LEDGER") or {}
+    check("G38 …and the text clamp is COUNTED, not silent",
+          _led38.get("clamped_text", 0) >= 1,
+          f"(clamped_text={_led38.get('clamped_text')!r}) — an uncounted clamp puts a truncated "
+          f"body in the graph that reads as a whole one")
+    check("G38 …and the items-per-page clamp is COUNTED, not silent",
+          _led38.get("clamped_items", 0) >= 1,
+          f"(clamped_items={_led38.get('clamped_items')!r}) — this is the clamp that discards whole "
+          f"RECORDS, so it must be the loudest of the four, not the quietest")
+    # NON-VACUITY: the counters must be capable of reading zero, or the two checks above pass on any
+    # ledger at all. A fresh page that clamps nothing must leave them alone.
+    _base38 = dict(_led38)
+    _p11_run(_sani38, {"type": "review", "text": "short enough", "title": "t"})
+    _p11_run(_safe38, [dict(_M_GOOD, text=f"only a few {i}") for i in range(3)])
+    check("G38 (non-vacuity) an unclamped page moves neither counter",
+          (_P11.get("_EXTRACT_LEDGER") or {}).get("clamped_text") == _base38.get("clamped_text")
+          and (_P11.get("_EXTRACT_LEDGER") or {}).get("clamped_items") == _base38.get("clamped_items"),
+          f"(before={_base38.get('clamped_text')}/{_base38.get('clamped_items')} "
+          f"after={(_P11.get('_EXTRACT_LEDGER') or {}).get('clamped_text')}/"
+          f"{(_P11.get('_EXTRACT_LEDGER') or {}).get('clamped_items')})")
     print("      `fields` clamping is NOT re-checked here — G18 owns it end to end")
 
 
@@ -6119,13 +6240,38 @@ print("      · the prompt-driven and killed line-range arms are NOT re-checked:
 #                         It is the false-positive case, and it is why (4) in
 #                         `_ground_supported_dates` exists.
 #      · static_page1     literal ISO dates. The ordinary case.
+# ⚠️ THE HELPERS A LIFTED FUNCTION CALLS MUST BE LIFTED TOO. This block used to name its
+# dependencies by hand and the list rotted TWICE IN ONE DAY — once at import (`_GROUND` is a
+# comprehension over `_GROUND_ZERO`, so naming only `_GROUND` crashed the whole gate with no tally)
+# and once at run time (naming only the public entry points made `ground_items` raise
+# `NameError: ground_phrase_supported` after hundreds of passing checks had already printed). It is
+# now resolved to a FIXED POINT by `lift_closure`; see its docstring for why guessing the next five
+# names is the same mistake one level up.
+#
+# THESE ARE THE ROOTS — the names this gate ASSERTS ai_web_scraper.py still defines. Everything they
+# transitively need is INFERRED, so the owner of that file can add a helper without silently
+# breaking this one.
+# `apply_boilerplate_strip` and `_partial_read_marks` are ROOTS, not incidental dependencies:
+# N6 moved the boilerplate pass out of `ground_items` into a function with TWO call sites (the model
+# path AND the deterministic one), and N4 added the partial-read marks the attribution block writes.
+# Both are reached by G43's exec'd block, which resolves names from THIS namespace.
 _GRND_NAMES = ["_ground_tokens", "_ground_supported_dates", "page_grounding", "ground_coverage",
-               "ground_items", "grounding_ledger", "reset_grounding_ledger"]
-_GRND_CONSTS = frozenset({
-    "_GROUND_TOK_RX", "_GROUND_STOP", "_GROUND_ATTRS", "_YEAR_RX", "_MONTH_NAMES", "_MONTH_NUM",
-    "_G_ISO_RX", "_G_MD_RX", "_G_DM_RX", "_G_NUM_RX", "_GROUND",
+               "ground_items", "grounding_ledger", "reset_grounding_ledger",
+               "ground_phrase_supported", "strip_shared_boilerplate",
+               "apply_boilerplate_strip", "_partial_read_marks"]
+# The KNOBS under test. Not needed to make the closure resolve (every one of them is already
+# reachable from a root), but named on purpose: a knob that vanished from the file would otherwise
+# be reported as "the closure got smaller" rather than as the deleted rule it is, and G44/G45 read
+# these values out of the lifted namespace as the shipped defaults.
+_GRND_KNOBS = frozenset({
     "SCRAPER_GROUND", "SCRAPER_GROUND_DATES", "SCRAPER_GROUND_MIN_COVERAGE",
-    "SCRAPER_GROUND_MIN_TOKENS"})
+    "SCRAPER_GROUND_MIN_TOKENS",
+    # the phrase-support rule (fabrications kept 21/21 -> 0/21 at an unchanged false-positive rate)
+    "SCRAPER_GROUND_PHRASE", "SCRAPER_GROUND_PHRASE_N", "SCRAPER_GROUND_PHRASE_MIN_WORDS",
+    "SCRAPER_GROUND_PHRASE_CAP",
+    # shared-boilerplate stripping, which grounding structurally cannot see (site chrome IS on the page)
+    "SCRAPER_BOILERPLATE", "SCRAPER_BOILERPLATE_N", "SCRAPER_BOILERPLATE_SHARE",
+    "SCRAPER_BOILERPLATE_MIN_ITEMS", "SCRAPER_BOILERPLATE_MIN_KEEP"})
 
 
 class _GrndLog:
@@ -6147,11 +6293,11 @@ _GRND_LOG = _GrndLog()
 # gate-only TypeError on the one branch that rejects an impossible calendar date.
 from datetime import datetime as _grnd_datetime                             # noqa: E402
 
-_grnd_ns, _grnd_missing = lift_funcs(
+_grnd_ns, _grnd_missing, _grnd_closure = lift_closure(
     _GRND_NAMES,
     {"re": re, "os": os, "json": json, "log": _GRND_LOG, "datetime": _grnd_datetime,
      "BeautifulSoup": _BS},
-    consts=_GRND_CONSTS)
+    also=_GRND_KNOBS)
 
 
 def _grnd(name):
@@ -6235,13 +6381,28 @@ else:
     #        item SURVIVES — the rest of it is still the page's.
     if _cw is not None:
         _grnd("reset_grounding_ledger")()
-        _body41 = " ".join(sorted(_cw["tokens"])[:40])          # verbatim page words → text passes
+        # ⚠️ A CONTIGUOUS RUN OF THE PAGE'S OWN TEXT, not a bag of its tokens. This was
+        # `" ".join(sorted(_cw["tokens"])[:40])` — the page's vocabulary in ALPHABETICAL order,
+        # which passes token COVERAGE while sharing no verbatim phrase with the page. That is
+        # exactly the recombination the phrase-support rule was added to catch, so the fixture
+        # became a fabrication by construction and this check started failing on correct code.
+        # G41 is about DATES: the text must be unambiguously the page's so the date is the only
+        # unsupported thing left, otherwise the check cannot isolate what it claims to test.
+        # Built from the page's OWN verbatim 4-grams, which `page_grounding` already exposes:
+        # each phrase is a contiguous run of real page text, so the body passes both coverage and
+        # phrase support and the DATE is the only thing left unsupported.
+        _ph41 = sorted(_cw.get("phrases") or [])[:10]
+        _body41 = (" ".join(" ".join(p) if isinstance(p, tuple) else str(p) for p in _ph41)
+                   or " ".join(sorted(_cw["tokens"])[:40]))
         _it41 = [{"type": "review", "text": _body41, "date": "2024-03-15", "rating": 5.0}]
         _kept41 = _grnd("ground_items")(_it41, _cw, "example.com")
         check("G41 an unsupported date is NULLED and the item is KEPT",
               len(_kept41) == 1 and _kept41[0].get("date") is None
               and _kept41[0].get("rating") == 5.0,
-              f"({_kept41}) — the date was never the page's; the rest of the item still is")
+              # ⚠️ Never index into `_kept41` here: when the check FAILS the list is usually EMPTY,
+              # and an IndexError in a failure message replaces a readable red with a traceback.
+              f"(kept {len(_kept41)} item(s): {_kept41}) — the date was never the page's; the rest "
+              f"of the item still is")
         check("G41 …and the nulling is counted in the receipt, not just logged",
               _grnd("grounding_ledger")()["dates_dropped"] == 1,
               f"({_grnd('grounding_ledger')()['dates_dropped']})")
@@ -6252,12 +6413,19 @@ else:
     if _sp1 is not None:
         _grnd("reset_grounding_ledger")()
         _real41 = sorted(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", FX.load("static_page1")))[0]
-        _body41b = " ".join(sorted(_sp1["tokens"])[:40])
+        # Same correction as the sibling above: contiguous page phrases, not a sorted token bag —
+        # otherwise this "non-vacuity" check is itself testing a fabrication.
+        _ph41b = sorted(_sp1.get("phrases") or [])[:10]
+        _body41b = (" ".join(" ".join(p) if isinstance(p, tuple) else str(p) for p in _ph41b)
+                    or " ".join(sorted(_sp1["tokens"])[:40]))
         _k41b = _grnd("ground_items")([{"text": _body41b, "date": _real41}], _sp1, "example.com")
         check("G41 (non-vacuity) a SUPPORTED date survives untouched",
               len(_k41b) == 1 and _k41b[0].get("date") == _real41,
-              f"(kept {_k41b[0].get('date')!r}, expected {_real41!r}) — so a null above is the "
-              f"page's silence, not a function that nulls everything")
+              # No `_k41b[0]` in the message: on failure the list is empty and an IndexError here
+              # replaces a readable red with a traceback — which is how this gate stopped reporting
+              # a tally at all.
+              f"(kept {len(_k41b)} item(s): {_k41b}, expected date {_real41!r}) — so a null above "
+              f"is the page's silence, not a function that nulls everything")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -6428,11 +6596,20 @@ if _attr_block is None:
     check("G43 the model path signs its output", False,
           "— no statement in process_html assigns _reader after the model call")
 else:
-    def _run_attr(model_json, *, schema=None, ground=True, page="<p>a page</p>", url=""):
+    def _run_attr(model_json, *, schema=None, ground=True, page="<p>a page</p>", url="",
+                  declines=None):
         """Execute the REAL grounding/attribution block from process_html."""
+        # ⚠️ EVERY FREE NAME THE BLOCK READS MUST BE HERE, INCLUDING THE ONES ADDED LATER. N4 gave
+        # the block `_g.update(_partial_read_marks(_declines))` — the record of which free readers
+        # turned this page away, which is attribution and belongs beside `_reader`/`_extraction`.
+        # Missing either name is a NameError out of `exec`, which kills this module before its
+        # tally and reads to `run_all_gates` as "no tally, exit=1" rather than as a named check.
+        # `_declines` defaults to the empty list a page with no refusals genuinely has, so the
+        # marks are `{}` and the pre-existing G43 assertions see exactly the shape they always did.
         _ns = {"json": json, "log": _GRND_LOG, "urlparse": urlparse,
                "text": model_json, "html": page, "current_url": url, "extract_schema": schema,
-               "SCRAPER_GROUND": ground,
+               "SCRAPER_GROUND": ground, "_declines": list(declines or []),
+               "_partial_read_marks": _grnd("_partial_read_marks"),
                "page_grounding": _grnd("page_grounding"), "ground_items": _grnd("ground_items")}
         exec(compile(ast.Module(body=[_attr_block], type_ignores=[]), SCRAPER_PATH, "exec"), _ns)
         return _ns["text"]
@@ -6580,6 +6757,691 @@ if not _grnd_missing:
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
+# SHARED FIXTURE BUILDERS for G44/G45.
+#
+# ⚠️ AN ITEM BODY MUST BE BUILT FROM THE PAGE'S OWN CONTIGUOUS PHRASES, NEVER FROM A BAG OF ITS
+#    TOKENS. Two checks in G41 were built as `" ".join(sorted(index["tokens"])[:40])` — the page's
+#    vocabulary in ALPHABETICAL order — which passes token COVERAGE while sharing no verbatim run
+#    with the page. That is precisely the recombination G44 exists to convict, so those fixtures
+#    were fabrications by construction and they started failing correct code the day the rule
+#    shipped. The distinction is the whole subject of this pair of gates, so it is drawn once here
+#    and both sections build from these:
+#      · `_g_run(...)`     a CONTIGUOUS run of the page's visible text  → a legitimate quotation
+#      · `_g_recomb(...)`  the page's vocabulary, reordered             → a fabrication
+_G_CONTENT_FX = ["static_page1", "static_page2", "static_page3", "consent_wall", "loadmore",
+                 "infinite", "virtualised", "jsonld", "nextdata", "loadmore_exhausted"]
+
+
+def _g_words(fixture):
+    """The page's VISIBLE words, in page order — the same text `page_grounding` indexes."""
+    s = FX.load_soup(fixture)
+    for t in s(["script", "style", "noscript"]):
+        t.decompose()
+    return re.sub(r"\s+", " ", s.get_text(" ", strip=True)).strip().split()
+
+
+def _g_run(words, start, n):
+    """A contiguous run of real page text. A quotation, and a legitimate field value."""
+    return " ".join(words[start:start + n])
+
+
+def _g_sep(page_words):
+    """A field separator that is NOT one of the page's own words.
+
+    ⚠️ MEASURED, NOT CHOSEN BY TASTE. The first version of the field-join fixture below used " · ",
+       and `infinite.html` USES "·" as a real separator in its own visible text — so the joined
+       string reconstructed a genuine 5-word page run ("repeating it? 60 replies ·") and the N=5
+       wall reported a false disagreement on that one fixture. The instrument was measuring the
+       separator instead of the field boundary. Derived per page so it cannot happen again on a
+       fixture nobody has looked at yet.
+    """
+    seen = {w.lower() for w in page_words}
+    for cand in ("~", "¦", "‖", "@@"):
+        if cand not in seen:
+            return f" {cand} "
+    return " @@ "                                   # no page uses this; the ladder is belt-and-braces
+
+
+def _g_join(words, page_words, lens=(4, 4, 2), starts=(30, 70, 110)):
+    """A legitimate extracted item: verbatim page fields welded together.
+
+    This is the shape the prompt ASKS the model for, and §0ca killed the line-range arm rather than
+    force verbatim text — so a rule that convicted this would be re-litigating a settled decision.
+    The run length such an item can offer is bounded by its LONGEST field, which is the whole reason
+    N cannot be raised.
+    """
+    sep = _g_sep(page_words)
+    return sep.join(_g_run(words, s, n) for s, n in zip(starts, lens))
+
+
+def _g_recomb(index, n=30):
+    """The page's OWN vocabulary in alphabetical order — every word is on the page, no run is.
+
+    This is the exact shape the coverage rule cannot see, and building it from `index["tokens"]`
+    rather than by hand is what keeps it honest: nothing here is invented, so a coverage check has
+    nothing to object to.
+    """
+    return " ".join(sorted(index["tokens"])[:n])
+
+
+def _g_verdict_at_n(fixture, n, text):
+    """`ground_phrase_supported(text)` for a page, evaluated end-to-end at phrase length `n`.
+
+    ⚠️ BOTH SIDES READ THE KNOB, AND THEY MUST READ THE SAME VALUE. `page_grounding` reads
+       SCRAPER_GROUND_PHRASE_N when it BUILDS the phrase set, and `ground_phrase_supported` reads it
+       again when it SCORES — so the knob has to be held for the whole round trip. My first version
+       built the index inside a `try/finally` and returned a closure that scored LATER, after the
+       finally had restored the knob: every verdict then compared 4-grams against a 3-gram index and
+       came back False, which read as "the N=3 wall does not exist" — a real red on correct code,
+       caused entirely by the instrument. Found by mutation, and the shape is the one this repo
+       keeps rediscovering: when two limits govern one operation, make them share a scope.
+
+    The knob is restored on EVERY path; leaving it mutated would silently re-grade every check below
+    and the report would attribute the damage to whatever ran next.
+    """
+    _old = _grnd_ns["SCRAPER_GROUND_PHRASE_N"]
+    _grnd_ns["SCRAPER_GROUND_PHRASE_N"] = n
+    try:
+        idx = _grnd("page_grounding")(FX.load(fixture))
+        return _grnd("ground_phrase_supported")(text, idx)[0]
+    finally:
+        _grnd_ns["SCRAPER_GROUND_PHRASE_N"] = _old
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("G44 D3b — a RECOMBINATION of the page's own words is not a quotation")
+
+# THE DEFECT. Token coverage cannot separate a QUOTATION from a RECOMBINATION, because a
+# recombination is BUILT OUT OF THE PAGE'S OWN VOCABULARY and therefore scores at coverage's
+# CEILING. MEASURED on the 44-page real-site corpus: 21 of 493 kept items shared no 4-word run with
+# the page they claimed to come from, and every one scored 0.706-0.882 — comfortably above the 0.70
+# gate. `ground_phrase_supported` asks the one question that separates them: does the item contain
+# even ONE verbatim N-word run from the page?
+#
+# CORPUS RESULT, for provenance — 533 items over 23 real pages: fabrications KEPT 21/21 -> 0/21,
+# false positives UNCHANGED at 4/512. Those numbers are not re-derivable offline (the corpus is not
+# committed), so everything below re-proves the MECHANISM on committed bytes instead of restating
+# the tally: a mechanism that reproduces is a claim, a tally in a comment is a memory.
+
+if _grnd_missing or _BS is None or FX is None:
+    skip("G44 phrase support", f"could not lift {sorted(_grnd_missing)} / bs4={_BS_ERR or 'ok'}")
+else:
+    _PH = _grnd("ground_phrase_supported")
+    _COV = _grnd("ground_coverage")
+    _N44 = _grnd_ns["SCRAPER_GROUND_PHRASE_N"]
+    _T44 = _grnd_ns["SCRAPER_GROUND_MIN_COVERAGE"]
+
+    _idx44 = {}
+    for _n44 in _G_CONTENT_FX:
+        _i44, _ = _grnd_page(_n44)
+        if _i44 is not None and _i44.get("phrases"):
+            _idx44[_n44] = _i44
+
+    # ── (1) THE BLIND SPOT, on every committed content fixture. The recombination scores coverage
+    #        1.000 — its ceiling — so this is not a case for a HIGHER threshold: there is no
+    #        threshold at all that reaches it, and raising the one we have only deletes real items.
+    _blind = [(f, _COV(_g_recomb(i), i)[0], _PH(_g_recomb(i), i)[0]) for f, i in _idx44.items()]
+    check("G44 the page's own vocabulary REORDERED scores coverage at its CEILING",
+          bool(_blind) and all(c == 1.0 for _, c, _ in _blind),
+          f"({len(_blind)} fixtures, all coverage 1.000 vs the {_T44:.0%} gate) — every word IS on "
+          f"the page, so no coverage threshold can ever convict this; the rule needed a different "
+          f"question, not a stricter one")
+    check("G44 …and the SAME text shares no verbatim phrase, so phrase support convicts it",
+          bool(_blind) and all(ok is False for _, _, ok in _blind),
+          f"({sum(1 for _, _, ok in _blind if ok is False)}/{len(_blind)} fixtures convicted) — "
+          f"this is the 21-of-493 shape, reproduced on committed bytes")
+
+    # ── (2) THE POSITIVE CONTROL. A quotation contains a phrase, so it must pass — a rule that
+    #        dropped real page text would be worse than the bug it closes.
+    _quotes = []
+    for _f44, _i44 in _idx44.items():
+        _w44 = _g_words(_f44)
+        _q44 = _g_run(_w44, 20, 24)
+        if len(_q44.split()) >= 8:
+            _quotes.append((_f44, _COV(_q44, _i44)[0], _PH(_q44, _i44)[0]))
+    check("G44 (positive control) a CONTIGUOUS run of the page's own text passes",
+          bool(_quotes) and all(ok is True and c >= _T44 for _, c, ok in _quotes),
+          f"({len(_quotes)} fixtures) — the only difference from (1) is word ORDER, which is "
+          f"exactly the signal coverage throws away")
+
+    # ── (3) N=4 IS THE ONLY VALUE IN THE BAND, and both walls are demonstrated rather than quoted.
+    #        MEASURED on the corpus: N=3 caught 11/21 at 0/512 FP · N=4 caught 21/21 at 0/512 ·
+    #        N=5 caught 21/21 at 8/512 (1.56%) · N=6 at 12/512 (2.34%). Below: the MECHANISM behind
+    #        each wall, on committed bytes.
+    #
+    #        LOWER WALL — a recombination that borrows ONE real 3-word run survives at N=3. That is
+    #        why 3 catches only half of them: a fabrication routinely lifts a short label.
+    _lo44 = []
+    for _f44, _i44 in _idx44.items():
+        _w44 = _g_words(_f44)
+        _hyb = _g_run(_w44, 6, 3) + " " + _g_recomb(_i44, 26)
+        _lo44.append((_f44, _g_verdict_at_n(_f44, 3, _hyb), _g_verdict_at_n(_f44, 4, _hyb)))
+    _lo_bad = [f for f, a, b in _lo44 if not (a is True and b is False)]
+    check("G44 N=3 is too short — a recombination borrowing one 3-word run survives it",
+          bool(_lo44) and not _lo_bad,
+          f"({len(_lo44) - len(_lo_bad)}/{len(_lo44)} fixtures: kept at N=3, convicted at N=4"
+          + (f"; DISAGREED: {_lo_bad}" if _lo_bad else "")
+          + ") — the corpus number this mechanism produces is 11 of 21 caught at N=3 versus 21 of "
+            "21 at N=4")
+
+    #        UPPER WALL — a legitimate JOIN of verbatim fields is convicted at N=5, because a join
+    #        is mostly SEAMS: the run length a real item can offer is bounded by its shortest field.
+    #        §0ca killed the line-range arm for forcing verbatim text, so a rule that failed a join
+    #        would be re-litigating a decision that was already measured and settled.
+    _hi44 = []
+    for _f44, _i44 in _idx44.items():
+        _w44 = _g_words(_f44)
+        # two verbatim runs and a SHORT trailing field — a real extracted item's shape
+        _join = _g_join(_w44, _w44)
+        _hi44.append((_f44, _g_verdict_at_n(_f44, 4, _join), _g_verdict_at_n(_f44, 5, _join)))
+    _hi_bad = [f for f, a, b in _hi44 if not (a is True and b is False)]
+    check("G44 N=5 is too long — a legitimate JOIN of verbatim fields is convicted by it",
+          bool(_hi44) and not _hi_bad,
+          f"({len(_hi44) - len(_hi_bad)}/{len(_hi44)} fixtures: kept at N=4, deleted at N=5"
+          + (f"; DISAGREED: {_hi_bad}" if _hi_bad else "")
+          + ") — this is the 8/512 = 1.56% false positives the corpus measured at N=5, and it is "
+            "real content being deleted")
+    check(f"G44 …so the shipped N={_N44} is the ONE value with both walls outside it",
+          _N44 == 4,
+          "(3 catches half; 5 starts deleting real items) — not a tuned value, the only value")
+
+    # ── (4) THE TWO ALTERNATIVES THAT WERE BUILT, MEASURED AND REJECTED. Recorded EXECUTABLY so
+    #        nobody re-proposes them from first principles: both look obviously better on paper and
+    #        both convict legitimate content here.
+    def _tail_supported(text, index, n):
+        """REJECTED: require the item's LAST n words to be a page phrase. 19.53% FP (100/512)."""
+        w = re.sub(r"\s+", " ", text).strip().lower().split()
+        return len(w) < n or " ".join(w[-n:]) in index["phrases"]
+
+    def _gram_coverage(text, index, n):
+        """REJECTED: the FRACTION of the item's n-grams that are on the page. 2.15% FP."""
+        w = re.sub(r"\s+", " ", text).strip().lower().split()
+        if len(w) < n:
+            return 1.0
+        g = [" ".join(w[j:j + n]) for j in range(len(w) - n + 1)]
+        return sum(1 for x in g if x in index["phrases"]) / len(g)
+
+    _alt = []
+    for _f44, _i44 in _idx44.items():
+        _w44 = _g_words(_f44)
+        _join = _g_join(_w44, _w44)
+        _alt.append((_f44, _PH(_join, _i44)[0],
+                     _tail_supported(_join, _i44, _N44), _gram_coverage(_join, _i44, _N44)))
+    _n_tail = sum(1 for _, _, t, _ in _alt if not t)
+    _n_gram = sum(1 for _, _, _, g in _alt if g < _T44)
+    _n_ship = sum(1 for _, s, _, _ in _alt if not s)
+    check("G44 (rejected) TAIL support deletes legitimate items the shipped rule keeps",
+          bool(_alt) and _n_tail == len(_alt) and _n_ship == 0,
+          f"(tail convicts {_n_tail}/{len(_alt)} legitimate field joins; shipped convicts "
+          f"{_n_ship}) — a model's last few words routinely land on a field seam or a truncation, "
+          f"which is why this measured 19.53% false positives (100 of 512) on the corpus for the "
+          f"same 21 catches: a measured 0.00% traded for a guess")
+    check("G44 (rejected) n-gram COVERAGE deletes them too — a join is nearly all seams",
+          bool(_alt) and _n_gram == len(_alt) and _n_ship == 0,
+          f"(gram-coverage convicts {_n_gram}/{len(_alt)} at the {_T44:.0%} gate; the joins score "
+          f"~0.22 because every seam is an unmatched n-gram) — measured 2.15% FP on the corpus. "
+          f"ONE phrase anywhere is deliberately the WEAKEST form of the question, and that is why "
+          f"it costs nothing")
+
+    # ── (5) IT UNDER-CATCHES, AND THAT IS PINNED RATHER THAN HIDDEN. Three items on the corpus'
+    #        two worst pages quote the article's TITLE and invent the sentence around it. A hybrid
+    #        that borrows one real phrase is not separable from a quotation BY THIS RULE, and the
+    #        honest response is to say so — raising N is what costs real content, per (3).
+    _under = []
+    for _f44, _i44 in _idx44.items():
+        _w44 = _g_words(_f44)
+        _under.append((_f44, _PH(_g_run(_w44, 6, 5) + " " + _g_recomb(_i44, 26), _i44)[0]))
+    check("G44 (known limit) an item quoting a real TITLE and inventing the rest SURVIVES",
+          bool(_under) and all(ok is True for _, ok in _under),
+          f"({len(_under)} fixtures kept) — ~3 of the 21 on the corpus are this shape. PINNED, not "
+          f"fixed: this check going red means someone raised N, which (3) measures as deleting "
+          f"real items. Closing it needs a different question, not a bigger number")
+
+    # ── (5b) THE OTHER KNOWN EDGE, SURFACED HERE BECAUSE THIS GATE FOUND IT. Phrase matching is on
+    #         RAW whitespace tokens, so punctuation the model ATTACHES to a field's last word breaks
+    #         that word ("replies" -> "replies;") and with it the run. MEASURED across all 10
+    #         fixtures: a punctuated join needs one field of at least N+1 words to survive — at
+    #         exactly N words every fixture is convicted, at N+1 none is. The corpus says this costs
+    #         little in practice (4/512 FP overall), and it is the price of the rule being verbatim.
+    #         It is pinned so a future tokenisation change is VISIBLE rather than discovered by a
+    #         user losing content.
+    _punct = {}
+    for _flen in (_N44, _N44 + 1):
+        _c = 0
+        for _f44, _i44 in _idx44.items():
+            _w44 = _g_words(_f44)
+            _pj = "; ".join([_g_run(_w44, 30, _flen), _g_run(_w44, 70, _flen),
+                             _g_run(_w44, 110, 2)])
+            _c += 0 if _PH(_pj, _i44)[0] else 1
+        _punct[_flen] = _c
+    check(f"G44 (known edge) a PUNCTUATED join needs one field of {_N44 + 1}+ words to survive",
+          _punct.get(_N44) == len(_idx44) and _punct.get(_N44 + 1) == 0,
+          f"(fields of {_N44} words + '; ' -> convicted on {_punct.get(_N44)}/{len(_idx44)}; "
+          f"fields of {_N44 + 1} words -> {_punct.get(_N44 + 1)}/{len(_idx44)}) — attached "
+          f"punctuation changes the WORD, so a field of exactly N words offers no N-run. This is a "
+          f"real sensitivity of a verbatim rule, measured rather than assumed, and pinned so a "
+          f"tokenisation change shows up here instead of as lost content")
+
+    # ── (6) THE SHORT-ITEM FLOOR. A join of two or three page fields can legitimately contain no
+    #        N-word run at all, so below the floor an item cannot be convicted — the same reasoning
+    #        as SCRAPER_GROUND_MIN_TOKENS, and the same conservative direction.
+    _MW44 = _grnd_ns["SCRAPER_GROUND_PHRASE_MIN_WORDS"]
+    _any44 = next(iter(_idx44.values()), None)
+    if _any44 is not None:
+        _tiny = " ".join(f"zqx{k}" for k in range(_MW44 - 1))          # on NO page, under the floor
+        _big = " ".join(f"zqx{k}" for k in range(_MW44 + 4))           # on NO page, over the floor
+        check(f"G44 an item under {_MW44} words is exempt, not convicted",
+              _PH(_tiny, _any44)[0] is True,
+              f"({len(_tiny.split())} words of pure nonsense, kept) — a two-field join is not "
+              f"evidence of anything either way")
+        check("G44 (non-vacuity) …and the same nonsense ABOVE the floor is convicted",
+              _PH(_big, _any44)[0] is False,
+              f"({len(_big.split())} words) — so the exemption is a floor on a real check, not a "
+              f"check that never fires")
+
+        # ── (7) IT ABSTAINS RATHER THAN CONVICTS when there is nothing to check against. A page
+        #        whose phrase index failed to build must not delete every item on it — that is an
+        #        instrument failure becoming total, silent data loss (the G42(7) contract).
+        check("G44 with no phrase index the rule ABSTAINS, it does not convict",
+              _PH(_big, {"tokens": set(), "phrases": set()})[0] is True,
+              "— the same shape as an empty grounding index: a missing measurement must never "
+              "render as a failed one")
+
+    # ── (8) THROUGH THE REAL ground_items — the verdict has to reach the caller, be COUNTED
+    #        SEPARATELY from a coverage drop, be stamped on the item, and be said out loud.
+    if "static_page1" in _idx44:
+        _i44 = _idx44["static_page1"]
+        _w44 = _g_words("static_page1")
+        _GRND_LOG.lines.clear()
+        _grnd("reset_grounding_ledger")()
+        _in44 = [{"text": _g_run(_w44, 20, 24)},        # a quotation      → keep
+                 {"text": _g_recomb(_i44, 30)}]         # a recombination  → drop
+        _out44 = _grnd("ground_items")(_in44, _i44, "example.com")
+        _l44 = _grnd("grounding_ledger")()
+        check("G44 ground_items KEEPS the quotation and DROPS the recombination",
+              len(_out44) == 1 and _out44 == [_in44[0]],
+              # No `_out44[0]` in this message: on failure the list is routinely EMPTY and an
+              # IndexError here replaces a readable red with a traceback and no tally at all.
+              f"(kept {len(_out44)} of 2)")
+        check("G44 …and the phrase drop is counted SEPARATELY from a coverage drop",
+              _l44["items_dropped_phrase"] == 1 and _l44["items_dropped"] == 1,
+              f"(items_dropped={_l44['items_dropped']}, phrase={_l44['items_dropped_phrase']}) — "
+              f"one number for two rules cannot answer 'which rule is deleting my content?'")
+        check("G44 …and the ledger declares the rule that produced the count",
+              _l44.get("phrase_enabled") is True and _l44.get("phrase_n") == _N44,
+              f"(phrase_enabled={_l44.get('phrase_enabled')}, phrase_n={_l44.get('phrase_n')}) — a "
+              f"drop count without its threshold is not auditable")
+        check("G44 …and the verdict is STAMPED on the item that survived",
+              _in44[0].get("_grounding_phrase") is True,
+              f"(_grounding_phrase={_in44[0].get('_grounding_phrase')}) — so a downstream reader "
+              f"can tell a checked item from an unchecked one")
+        # ⚠️ BOTH LINES, ASSERTED SEPARATELY. The first version of this check matched
+        #    f"{N}-word phrase", which the SUMMARY line also contains — so deleting the PER-ITEM
+        #    reason left it green (mutation G44-M8 went unnoticed). Two log lines carrying two
+        #    different facts need two assertions on markers unique to each, or the cheaper one
+        #    silently stands in for the other.
+        _sum44 = [m for m in _GRND_LOG.lines if "NOT SUPPORTED by" in m and "sharing no" in m]
+        _det44 = [m for m in _GRND_LOG.lines if "word coverage was" in m]
+        check("G44 …and the drop is said out loud — the SUMMARY counts it by rule",
+              bool(_sum44) and f"{_N44}-word phrase" in _sum44[0],
+              f"({len(_sum44)} summary line(s)) — a silent drop is the exact failure mode this "
+              f"rebuild exists to remove, and one number for two rules is not a receipt")
+        check("G44 …and the PER-ITEM line names the coverage the dropped item scored",
+              bool(_det44) and "built from the page's own" in _det44[0],
+              f"({len(_det44)} detail line(s)) — 'coverage was 100% and I dropped it anyway' is "
+              f"unreadable without the reason, and that sentence is the whole point of this rule")
+
+    # ── (9) THE RULE'S ORDER INSIDE ground_items. It runs only on items coverage already ACCEPTED,
+    #        so it can only ever catch what was being KEPT — it can never widen the coverage rule.
+    _gi44 = find_def(SCRAPER_AST, "ground_items")
+    _cov_first = False
+    if _gi44:
+        for _n in ast.walk(_gi44):
+            if isinstance(_n, ast.For):
+                _body = _n.body
+                _ci = _pi = None
+                for _k, _s in enumerate(_body):
+                    _txt = ast.dump(_s)
+                    if "ground_coverage" in _txt and _ci is None:
+                        _ci = _k
+                    if "ground_phrase_supported" in _txt and _pi is None:
+                        _pi = _k
+                if _ci is not None and _pi is not None:
+                    _cov_first = _ci < _pi
+    check("G44 phrase support runs AFTER coverage, so it only ever narrows what is kept",
+          _cov_first,
+          "(statement index inside ground_items' item loop — a claim about control flow, which a "
+          "line-number comparison is not) — running it first would let it convict items coverage "
+          "was going to reject anyway, and the two counters would stop meaning what they say")
+
+    # ── (10) THE KNOB REALLY COMES FROM THE FILE. A freshly provisioned server sets none of these,
+    #         so `{}` is the production default rather than a synthetic case.
+    _asn44 = module_assign("SCRAPER_GROUND_PHRASE_N")
+    if _asn44 is not None:
+        _ns44 = {"os": _EnvShim({}), "int": int}
+        exec(compile(ast.Module(body=[_asn44], type_ignores=[]), SCRAPER_PATH, "exec"), _ns44)
+        _ns44b = {"os": _EnvShim({"SCRAPER_GROUND_PHRASE_N": "6"}), "int": int}
+        exec(compile(ast.Module(body=[_asn44], type_ignores=[]), SCRAPER_PATH, "exec"), _ns44b)
+        check("G44 (non-vacuity) N is a knob, and the DEFAULT is the measured 4",
+              _ns44["SCRAPER_GROUND_PHRASE_N"] == 4
+              and _ns44b["SCRAPER_GROUND_PHRASE_N"] == 6,
+              f"(unset -> {_ns44['SCRAPER_GROUND_PHRASE_N']}, env-set -> "
+              f"{_ns44b['SCRAPER_GROUND_PHRASE_N']}) — so the 4 above is the file's, not this "
+              f"gate's, and an operator can still move it")
+    _asn44e = module_assign("SCRAPER_GROUND_PHRASE")
+    if _asn44e is not None:
+        _ns44e = {"os": _EnvShim({})}
+        exec(compile(ast.Module(body=[_asn44e], type_ignores=[]), SCRAPER_PATH, "exec"), _ns44e)
+        check("G44 the rule is ON by default on a freshly provisioned box",
+              _ns44e["SCRAPER_GROUND_PHRASE"] is True,
+              "— an anti-fabrication rule that ships off is a rule that does not exist")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("G45 D11 — site chrome is ON the page, so grounding is structurally blind to it")
+
+# THE DEFECT GROUNDING CANNOT SEE. Grounding asks "is this text on the page?" — and a cookie notice,
+# a demo-site warning or a template banner IS on the page, so it scores 1.000 and passes every check
+# in G42/G44. Raising a threshold cannot reach it and would only delete real content. It needs a
+# different question, asked ACROSS items rather than against the page:
+#
+#     text repeated in most of a page's items is the SITE speaking, not the ITEM.
+#
+# MEASURED on books.toscrape.com page 2: 20 of 20 items came back as 24 words of site banner welded
+# onto 3 words of book, while page 3 OF THE SAME TEMPLATE extracted cleanly — one template, two
+# pages, two different answers, which is what proves this is a defect and not the page. It matters
+# because `text` becomes `normalized_text`, the KG's semantic input: 20 items whose text is 85%
+# identical embed as near-duplicates, collide in dedup, drag one another into a topic, and NER the
+# banner's nouns instead of the record's.
+
+if _grnd_missing or _BS is None or FX is None:
+    skip("G45 shared-boilerplate stripping",
+         f"could not lift {sorted(_grnd_missing)} / bs4={_BS_ERR or 'ok'}")
+else:
+    _STRIP = _grnd("strip_shared_boilerplate")
+    _BN = _grnd_ns["SCRAPER_BOILERPLATE_N"]
+    _BSHARE = _grnd_ns["SCRAPER_BOILERPLATE_SHARE"]
+    _BMIN = _grnd_ns["SCRAPER_BOILERPLATE_MIN_ITEMS"]
+    _BKEEP = _grnd_ns["SCRAPER_BOILERPLATE_MIN_KEEP"]
+    _i45, _why45 = _grnd_page("static_page1")
+
+    if _i45 is None:
+        skip("G45 boilerplate behaviour", _why45)
+    else:
+        _w45 = _g_words("static_page1")
+        # ⚠️ THE BANNER IS REAL PAGE TEXT, taken verbatim. That is the entire point: a synthetic
+        #    banner that was NOT on the page would be caught by grounding, and the check would be
+        #    testing the wrong thing. Site chrome grounds perfectly, which is why it needed this.
+        _BANNER = _g_run(_w45, 0, _BN + 3)
+        # Distinct per-item bodies, each a contiguous run from a DIFFERENT part of the page — so
+        # every item is legitimate underneath and nothing here is a fabrication by construction.
+        _BODIES = [_g_run(_w45, 40 + k * 9, 8) for k in range(6)]
+
+        def _mk45(bodies=None, banner=None, **extra):
+            return [dict(text=f"{b} {banner if banner is not None else _BANNER}", **extra)
+                    for b in (bodies if bodies is not None else _BODIES)]
+
+        # ── (1) THE BLIND SPOT, proven rather than asserted: the banner passes BOTH grounding
+        #        checks at their ceilings. So there is no value of either threshold that reaches it.
+        _bc45 = _grnd("ground_coverage")(_BANNER, _i45)[0]
+        _bp45 = _grnd("ground_phrase_supported")(_BANNER, _i45)[0]
+        check("G45 the banner scores 1.000 coverage AND passes phrase support",
+              _bc45 == 1.0 and _bp45 is True,
+              f"(coverage {_bc45:.3f}, phrase {_bp45}) — it IS on the page, so G42 and G44 are "
+              f"structurally blind to it; this is a cross-ITEM question, not a page question")
+
+        # ── (2) IT FIRES, and it leaves NO REMNANT. The merge is POSITIONAL — every word covered by
+        #        a shared n-gram is marked and contiguous covered runs are removed as one — because
+        #        removing matching phrases one at a time leaves the overlapping variants behind
+        #        ("…This is a demo website for web" survived that way in testing).
+        _it45 = _mk45()
+        _ch45, _ph45 = _STRIP(_it45)
+        check("G45 text repeated across most of a page's items is removed from all of them",
+              _ch45 == len(_BODIES),
+              f"({_ch45} of {len(_BODIES)} items changed)")
+        check("G45 …and NO word of the banner survives in any item",
+              all(_BANNER.lower() not in d["text"].lower() for d in _it45)
+              and not any(w.lower() in d["text"].lower().split()
+                          for d in _it45 for w in _BANNER.split()[:3]),
+              "— the positional merge removes the maximal covered run, so no overlapping remnant "
+              "is left behind")
+        check("G45 …while every item's OWN content survives intact",
+              all(b in d["text"] for b, d in zip(_BODIES, _it45)),
+              f"({len(_BODIES)} distinct bodies, all present) — what must never happen is deleting "
+              f"something an item did NOT share, and only words covered by a phrase the items hold "
+              f"IN COMMON are ever removed")
+        check("G45 …and the removed run is reported as ONE maximal phrase, for the receipt",
+              len(_ph45) == 1 and _ph45[0].strip() == _BANNER.strip(),
+              f"(reported {len(_ph45)} phrase(s)) — a caller that cannot see WHAT was removed "
+              f"cannot tell chrome-stripping from data loss")
+
+        # ── (2b) THE MERGE IS POSITIONAL, ASSERTED STRUCTURALLY — because the behavioural fixture
+        #         above CANNOT separate the two implementations, and pretending otherwise would be
+        #         the weak check this repo keeps rediscovering.
+        #
+        #         MEASURED: a mutation that replaced the positional merge with phrase-at-a-time
+        #         string removal left this section's behavioural checks GREEN. On a banner that is
+        #         one clean contiguous run whose n-grams tile it exactly, both implementations
+        #         produce the same output — the difference only appears when removing one gram
+        #         destroys the context a SECOND, OVERLAPPING gram needed to match, which is the
+        #         remnant the source documents from real testing ("…This is a demo website for web"
+        #         survived that way). Whether that occurs depends on the ORDER the grams come out of
+        #         a set, which is not a property a fixture can pin.
+        #
+        #         So the property is asserted where it is actually decidable: `shared` is a
+        #         MEMBERSHIP TEST over word positions, never something the code iterates and
+        #         subtracts from the text. That single clause rejects every phrase-at-a-time
+        #         rewrite, and it goes red on the mutation the fixture missed.
+        _sb45 = find_def(SCRAPER_AST, "strip_shared_boilerplate")
+        _iterates_shared = False
+        _has_cov = _has_zip = False
+        if _sb45:
+            for _n in ast.walk(_sb45):
+                if isinstance(_n, ast.For) and any(isinstance(c, ast.Name) and c.id == "shared"
+                                                   for c in ast.walk(_n.iter)):
+                    _iterates_shared = True
+                if isinstance(_n, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id == "cov" for t in _n.targets):
+                    _has_cov = True
+                if isinstance(_n, ast.Call) and isinstance(_n.func, ast.Name) \
+                        and _n.func.id == "zip" and any(
+                            isinstance(a, ast.Name) and a.id == "cov" for a in _n.args):
+                    _has_zip = True
+        check("G45 (structural) the merge is POSITIONAL — `shared` is tested, never iterated over",
+              bool(_sb45) and _has_cov and _has_zip and not _iterates_shared,
+              f"(coverage array {_has_cov}, kept-text built from zip(words, cov) {_has_zip}, "
+              f"iterates `shared` {_iterates_shared}) — removing matching phrases ONE AT A TIME "
+              f"leaves the overlapping variants behind; marking every covered word and then "
+              f"deleting contiguous covered runs cannot. The behavioural checks above do not "
+              f"separate these two, which is exactly why this one is here")
+
+        # ── (3) INSENSITIVE TO THE SHARE THRESHOLD, which is what says this is not tuned to a
+        #        corpus. On the 23 real pages it fires on exactly ONE page / 20 items and the answer
+        #        is identical from 0.50 to 1.00 — no other page has ANY 6-word phrase shared by even
+        #        half its items, which is what a page of genuinely distinct records looks like.
+        _sweep45 = []
+        for _s45 in (0.50, 0.60, 0.75, 0.90, 1.00):
+            _old45 = _grnd_ns["SCRAPER_BOILERPLATE_SHARE"]
+            _grnd_ns["SCRAPER_BOILERPLATE_SHARE"] = _s45
+            try:
+                _sweep45.append((_s45, _STRIP(_mk45())[0]))
+            finally:
+                _grnd_ns["SCRAPER_BOILERPLATE_SHARE"] = _old45
+        check("G45 the verdict is INSENSITIVE to the share threshold from 0.50 to 1.00",
+              len({c for _, c in _sweep45}) == 1 and _sweep45[0][1] == len(_BODIES),
+              f"({_sweep45}) — a knob whose value changes the answer is tuned to whatever it was "
+              f"measured on; this one is not, which is the argument that 0.60 is safe")
+        check(f"G45 (non-vacuity) …and the shipped share is {_BSHARE}, inside that flat region",
+              0.50 <= _BSHARE <= 1.00, f"({_BSHARE})")
+
+        # ── (4) IT CAN NEVER DELETE AN ITEM. Losing a whole record to a cleanup pass is exactly the
+        #        silent data loss this rebuild exists to remove, so the floor RESTORES the original
+        #        rather than shortening it.
+        _short45 = _mk45(bodies=["ab"] * 6)
+        _orig45 = [d["text"] for d in _short45]
+        _cs45, _ = _STRIP(_short45)
+        check(f"G45 when under {_BKEEP} words would survive, the ORIGINAL is kept byte-for-byte",
+              _cs45 == 0 and [d["text"] for d in _short45] == _orig45
+              and not any(d.get("_boilerplate_stripped") for d in _short45),
+              f"({_cs45} changed; texts identical: "
+              f"{[d['text'] for d in _short45] == _orig45}) — and it is not stamped either, so a "
+              f"reader cannot mistake an untouched item for a cleaned one")
+        _cnt45 = _mk45()
+        _before45 = len(_cnt45)
+        _STRIP(_cnt45)
+        check("G45 the pass NEVER drops an item — it only ever shortens text",
+              len(_cnt45) == _before45,
+              f"({len(_cnt45)} of {_before45}) — every failure mode here has to be 'left as "
+              f"extracted', never 'gone'")
+
+        # ── (5) A PROMPT-DRIVEN ITEM IS LEFT ALONE. Its `text` is a RENDERING of `fields` (see
+        #        envelope_item), so shortening the rendering while `fields` keeps the value
+        #        desynchronises the two with nothing to explain the discrepancy — and there a value
+        #        repeated on every row ("currency: USD") is data the user ASKED FOR, not chrome.
+        _f45 = _mk45(fields={"currency": "USD"})
+        check("G45 a prompt-driven item (it has `fields`) is skipped entirely",
+              _STRIP(_f45)[0] == 0 and not any(d.get("_boilerplate_stripped") for d in _f45),
+              "— its text renders `fields`; stripping one without the other desynchronises them")
+        _f45b = _mk45(fields={})
+        check("G45 (non-vacuity) …but an EMPTY `fields` is not a prompt-driven item",
+              _STRIP(_f45b)[0] == len(_BODIES),
+              "— the skip keys on `fields` having content, so a generic item that happens to "
+              "carry the key is still cleaned")
+
+        # ── (6) THE MIN-ITEMS FLOOR. Below it a repetition is not evidence of a template: two items
+        #        sharing a sentence are as likely to be two records that genuinely say the same
+        #        thing.
+        check(f"G45 under {_BMIN} items a repetition is not treated as a template",
+              _STRIP(_mk45(bodies=_BODIES[:_BMIN - 1]))[0] == 0,
+              f"({_BMIN - 1} items, untouched)")
+        check("G45 (non-vacuity) …and at the floor it fires",
+              _STRIP(_mk45(bodies=_BODIES[:_BMIN]))[0] == _BMIN,
+              f"({_BMIN} items, all cleaned) — so the floor bounds a real rule")
+
+        # ── (7) ORDER IS LOAD-BEARING, and this is the half that is easy to lose in a refactor.
+        #        Site chrome scores 1.000 and it LENDS that score to whatever it is welded to: an
+        #        invented sentence carrying a banner inherits the banner's phrases and passes both
+        #        checks. Stripping FIRST removes that shield, so the checks judge the item's own
+        #        words.
+        _fab45 = _g_recomb(_i45, 26)
+        check("G45 (the shield) a fabrication welded to the banner PASSES phrase support",
+              _grnd("ground_phrase_supported")(_fab45 + " " + _BANNER, _i45)[0] is True
+              and _grnd("ground_phrase_supported")(_fab45, _i45)[0] is False,
+              "— alone it is convicted; carrying the banner it is not. That is the shield, and it "
+              "is why the order is not a style choice")
+        _GRND_LOG.lines.clear()
+        _grnd("reset_grounding_ledger")()
+        _mix45 = _mk45() + [{"text": f"{_fab45} {_BANNER}"}]
+        _kept45 = _grnd("ground_items")(_mix45, _i45, "example.com")
+        _led45 = _grnd("grounding_ledger")()
+        check("G45 …and the SHIPPED order strips first, so the fabrication is caught anyway",
+              len(_kept45) == len(_BODIES) and _led45["items_dropped_phrase"] == 1,
+              f"(kept {len(_kept45)} of {len(_mix45)}; phrase drops "
+              f"{_led45['items_dropped_phrase']}) — reverse the two and this item ships")
+
+        # ── (8) STRUCTURAL, so (7) is a property of the code rather than of the inputs tried. The
+        #        strip must be called BEFORE the per-item loop, by statement index — a line-number
+        #        comparison is not a claim about control flow.
+        # ⚠️ N6 MOVED THE PASS ONE CALL AWAY, AND THESE TWO CHECKS FOLLOW IT RATHER THAN PINNING
+        # THE OLD SHAPE. It used to be an inline block in `ground_items`; it is now
+        # `apply_boilerplate_strip`, called from BOTH the model path and the deterministic one
+        # (the pass could not reach a deterministically-read page at all, which is 60% of the
+        # corpus, and both real boilerplate cases were there). The INVARIANTS are unchanged: the
+        # strip runs before the per-item loop, and a failure in it costs the cleanup, not the page.
+        _gi45 = find_def(SCRAPER_AST, "ground_items")
+        _si = _li = None
+        if _gi45:
+            for _k, _s in enumerate(_gi45.body):
+                if _si is None and "apply_boilerplate_strip" in ast.dump(_s):
+                    _si = _k
+                if _li is None and isinstance(_s, ast.For):
+                    _li = _k
+        check("G45 (structural) the strip is called BEFORE the per-item grounding loop",
+              _si is not None and _li is not None and _si < _li,
+              f"(strip at statement {_si}, item loop at {_li} inside ground_items)")
+
+        # ── (9) A CLEANUP PASS MUST NEVER COST A PAGE ITS CONTENT. This is a nicety bolted in front
+        #        of the rule that actually protects the graph; if it throws, the items are untouched
+        #        and the run continues.
+        #
+        # ⚠️ DRIVEN, NOT INFERRED FROM THE HANDLER'S SHAPE. The old check asserted the handler
+        # contained no `Return` — a sound proxy while the code was INLINE in `ground_items`, where
+        # returning would abandon the page. In a helper `return 0` means "changed 0 items" and is
+        # the CORRECT fail-open, so that proxy now reports the right behaviour as a defect. The
+        # property itself never needed a proxy: make the strip explode and see whether the page
+        # survives.
+        _boom45 = False
+        _real_strip45 = _grnd_ns.get("strip_shared_boilerplate")
+
+        def _explode45(_items):
+            raise RuntimeError("boilerplate pass blew up")
+
+        try:
+            _grnd_ns["strip_shared_boilerplate"] = _explode45
+            _mk_b45 = _mk45()
+            _kept_b45 = _grnd("ground_items")(_mk_b45, _i45, "example.com")
+            _boom45 = len(_kept_b45) == len(_BODIES)
+        except Exception:                                                   # noqa: BLE001
+            _boom45 = False                     # it raised out of ground_items — the page is lost
+        finally:
+            _grnd_ns["strip_shared_boilerplate"] = _real_strip45
+        check("G45 a failure in the cleanup leaves the items alone instead of costing the page",
+              _boom45,
+              "— a raising strip must degrade to 'items kept as extracted', never to a lost page")
+        check("G45 (non-vacuity) …and the real strip is back in place afterwards",
+              _grnd_ns.get("strip_shared_boilerplate") is _real_strip45 and _real_strip45 is not None)
+
+        # ── (10) THE RECEIPT. A cleanup nobody can count is indistinguishable from a page that
+        #         happened to have no chrome.
+        _GRND_LOG.lines.clear()
+        _grnd("reset_grounding_ledger")()
+        _grnd("ground_items")(_mk45(), _i45, "example.com")
+        _led45b = _grnd("grounding_ledger")()
+        check("G45 the cleaned items and the page are COUNTED in the grounding receipt",
+              _led45b["boilerplate_items"] == len(_BODIES) and _led45b["boilerplate_pages"] == 1,
+              f"(items={_led45b['boilerplate_items']}, pages={_led45b['boilerplate_pages']})")
+        check("G45 …and the ledger declares whether the rule was even on",
+              _led45b.get("boilerplate_enabled") is True,
+              f"(boilerplate_enabled={_led45b.get('boilerplate_enabled')}) — a zero from a disabled "
+              f"rule and a zero from a clean corpus must not render the same way")
+        # Same correction as G44's pair: two lines, two facts, two markers unique to each — a
+        # summary that happens to contain the detail's keyword would otherwise cover for its
+        # deletion.
+        _sum45 = [m for m in _GRND_LOG.lines if "carried the SAME text as" in m]
+        _det45 = [m for m in _GRND_LOG.lines if "· removed (" in m]
+        check("G45 …and it is said out loud — the SUMMARY says how many and why",
+              bool(_sum45) and "site chrome" in _sum45[0]
+              and f"{len(_BODIES)} of {len(_BODIES)}" in _sum45[0],
+              f"({len(_sum45)} summary line(s)) — 'no coverage check can see it' is the reason, "
+              f"and a reader who is not told that will read this as data loss")
+        check("G45 …and the DETAIL line prints the removed phrase itself, with its length",
+              bool(_det45) and _BANNER[:40] in _det45[0] and "words)" in _det45[0],
+              f"({len(_det45)} detail line(s)) — an operator who cannot see WHAT was removed "
+              f"cannot tell chrome-stripping from data loss without re-running the scrape")
+
+        # ── (11) THE KNOBS COME FROM THE FILE, at their measured defaults.
+        for _kn45, _want45 in (("SCRAPER_BOILERPLATE_N", 6), ("SCRAPER_BOILERPLATE_SHARE", 0.60),
+                               ("SCRAPER_BOILERPLATE_MIN_ITEMS", 4),
+                               ("SCRAPER_BOILERPLATE_MIN_KEEP", 3)):
+            _a45 = module_assign(_kn45)
+            if _a45 is None:
+                check(f"G45 {_kn45} is defined at module scope", False, "(not found)")
+                continue
+            _n45 = {"os": _EnvShim({}), "int": int, "float": float}
+            exec(compile(ast.Module(body=[_a45], type_ignores=[]), SCRAPER_PATH, "exec"), _n45)
+            check(f"G45 {_kn45} defaults to the measured {_want45}",
+                  _n45[_kn45] == _want45, f"({_n45[_kn45]})")
+        _a45e = module_assign("SCRAPER_BOILERPLATE")
+        if _a45e is not None:
+            _n45e = {"os": _EnvShim({})}
+            exec(compile(ast.Module(body=[_a45e], type_ignores=[]), SCRAPER_PATH, "exec"), _n45e)
+            check("G45 the pass is ON by default on a freshly provisioned box",
+                  _n45e["SCRAPER_BOILERPLATE"] is True,
+                  "— `text` is the KG's semantic input, so shipping this off ships the "
+                  "near-duplicate embedding problem it was built to remove")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
 # TODO — LATER PHASES. Deliberately left as named, empty sections so the next worker adds their gate
 # here rather than starting a second file, and so the gaps are visible in the report rather than
 # implied by absence.
@@ -6596,7 +7458,14 @@ if not _grnd_missing:
 #    leave. One bullet of it could not be gated there and was NOT quietly dropped; it is restated
 #    under G42 below, because it belongs to P2's deterministic path rather than to the model path.
 #
-# section("G44 PAGINATION — the next-page decision is bounded and cannot loop")
+# ⚠️ RENUMBERED 2026-08-08. The two placeholders below were G44/G45; those numbers are now LIVE
+#    (phrase support, boilerplate) and the placeholders moved to G46/G47 — which is this file's own
+#    stated rule three paragraphs up: the live gates keep the numbers and the placeholder moves,
+#    because nothing has ever printed a placeholder. They are RENUMBERED, not deleted: a reserved
+#    item with no slot at all is worse than a placeholder, and this repo has already lost two that
+#    way (P7b and P11, per CLAUDE.md §0ca).
+#
+# section("G46 PAGINATION — the next-page decision is bounded and cannot loop")
 #   · a resolved next-page URL stays on the parent's registrable domain
 #   · a cycle (page N linking back to page 1) terminates instead of crawling forever
 #   · the per-domain page cap is honoured by BOTH the normal and the bypass path
@@ -6605,7 +7474,7 @@ if not _grnd_missing:
 #   · canonical_url is actually FED INTO the already-scraped set; today G16 proves it is extracted
 #     correctly, not that anything consumes it, so the dedup saving is still unmeasured
 #
-# section("G45 the STRUCTURED path DECLINES the wrong list")
+# section("G47 the STRUCTURED path DECLINES the wrong list")
 #   · _payload_records' "biggest homogeneous list of record-like dicts" heuristic on a page whose
 #     BIGGEST such list is NOT the content (a nav tree, a related-products carousel). G11 proves it
 #     finds the right list on nextdata.html; nothing yet proves it declines the wrong one — and the

@@ -554,6 +554,11 @@ async def exhaust(driver, log=None) -> dict:
     _initial_seen = 0            # what the page showed BEFORE we touched it; set by the
                                  # first probe. Initialised here so an early raise cannot
                                  # leave `_gained` reading True against a missing name.
+    # Same reason, and it is load-bearing rather than tidy: a raise on the FIRST probe happens
+    # before these are assigned, and the settle below reads them — an unbound name there would make
+    # `exhaust()` raise, which is the one thing it promises never to do.
+    ctrl_ever = False            # a control was offered at least once
+    grew_ever = False            # the document got taller at least once
     try:
         probe = await driver.execute_script(f"return ({_PROBE_JS})()")
         if not isinstance(probe, dict):
@@ -569,6 +574,11 @@ async def exhaust(driver, log=None) -> dict:
         # though a static page had been exhaustively scrolled.
         info["kind"] = "load_more" if probe.get("hasMore") else "infinite_scroll"
         prev_height = probe.get("height") or 0
+        # THE EVIDENCE THE STATIC VERDICT IS BUILT FROM, collected as it happens rather than
+        # reconstructed at the end. `moved` is deliberately NOT among them: a static page SCROLLS
+        # (that is the whole reason a long static table travels to the step cap), so treating
+        # movement as evidence of content would make every tall page dynamic.
+        ctrl_ever = bool(probe.get("hasMore"))
 
         for step in range(EXHAUST_MAX_STEPS):
             if time.time() - t0 > EXHAUST_MAX_SEC:
@@ -608,6 +618,8 @@ async def exhaust(driver, log=None) -> dict:
             height = probe.get("height") or 0
             grew = height > prev_height
             prev_height = height
+            grew_ever = grew_ever or grew
+            ctrl_ever = ctrl_ever or bool(probe.get("hasMore"))
             if _progressed(len(seen) > before, moved, grew):
                 stable = 0
             else:
@@ -621,6 +633,9 @@ async def exhaust(driver, log=None) -> dict:
             info["capped"] = True
     except Exception as e:                                             # noqa: BLE001
         # A page that resists exhaustion must still be scraped. Never let this cost a page.
+        # The "claim no verdict" half is handled ONCE, by `_no_verdict` below, which reads this
+        # reason — an earlier version also forced the evidence flags here, and having two mechanisms
+        # for one property is how the live one gets deleted later as the redundant-looking one.
         info["reason"] = f"error:{type(e).__name__}"
         _log(f"   ⚠️  exhaust stopped early ({type(e).__name__}: {str(e)[:80]})")
 
@@ -635,9 +650,45 @@ async def exhaust(driver, log=None) -> dict:
     #
     # Judged on OUTCOME, not on a marker: `hasMore` is the page's own claim and a static page makes
     # no claim either way, so the only honest evidence is that nothing we did changed anything.
+    #
+    # ⚠️ AND THE FIRST VERSION OF THAT GATED ON `reason == "exhausted"`, WHICH IS THE ONE EXIT A
+    # STATIC PAGE OFTEN DOES NOT TAKE (D6/D7). A tall static page SCROLLS, so `moved` is True on
+    # every round, `_progressed` never lets `stable` accumulate, and the loop travels all the way to
+    # EXHAUST_MAX_STEPS — exiting on `step_cap`, which the gate excluded. MEASURED: 4 provably
+    # complete static pages (quotes_list, quotes_js ×2, python_peps) were each recorded
+    # `infinite_scroll` AND `capped=True` — "the list may hold more" — after ~24s of scrolling in
+    # which not one new item ever appeared.
+    #
+    # THAT IS A FALSE POSITIVE ON THE ONE FIELD THAT MUST NOT HAVE THEM. `capped` is the
+    # no-silent-truncation signal (§0h): its whole job is to mark a page whose list we did not
+    # finish, and a reader who learns it fires on complete pages learns to ignore it — which costs
+    # the real truncations it exists to report.
+    #
+    # So the verdict is judged on the EVIDENCE, which is independent of WHY we stopped: nothing was
+    # gained, the document never grew, and no control was ever offered. The exit reason is not
+    # evidence about the page, it is evidence about our budget. `reason` is left untouched and still
+    # reports `step_cap` honestly — only the CLAIM "the list may hold more" is retracted, because
+    # nothing measured supports it. A run that threw claims nothing at all (see the except above):
+    # an aborted probe has no evidence either way, and absence of evidence is not staticness.
+    #
+    # ⚠️ AND A VERDICT NEEDS AN OBSERVATION THAT RAN TO THE END. `probe_lost` means the probe stopped
+    # returning a result mid-run (a navigation, a teardown) — we did not watch this page stop
+    # changing, we stopped watching it. Seen LIVE on quotes.toscrape page 2: 30 steps, then
+    # `probe_lost`, and the page was labelled `static` on evidence that had run out. The error path
+    # already refuses to claim anything for exactly this reason; this is the same fact arriving by a
+    # quieter route, and it is why the guard is a REASON SET rather than one `except`.
+    _no_verdict = info.get("reason") in ("probe_lost", "probe_unavailable") \
+        or str(info.get("reason") or "").startswith("error:")
     _gained = info["items_seen"] > _initial_seen
-    if info["kind"] == "infinite_scroll" and not _gained and info.get("reason") == "exhausted":
+    if (info["steps"] and info["kind"] == "infinite_scroll" and not _no_verdict
+            and not _gained and not grew_ever and not ctrl_ever):
         info["kind"] = "static"
+        if info["capped"]:
+            # Say it out loud rather than silently flipping a flag — a retracted truncation claim
+            # is exactly the kind of change that must be visible in the log it used to appear in.
+            _log(f"   ·  {info['steps']} steps on {info['reason']} produced no item, no growth and "
+                 f"no control — a STATIC page, not a truncated list. Not claiming `capped`.")
+            info["capped"] = False
 
     if info["steps"]:
         _log(f"   🔄 Exhausted {info['kind']}: {info['steps']} steps, "

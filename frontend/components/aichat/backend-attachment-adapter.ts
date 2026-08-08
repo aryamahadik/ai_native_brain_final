@@ -102,6 +102,9 @@ export type ChatArtifact = {
   noteKind: string;
   /** the operator's remedy, when the server is what is missing */
   enginesMissing: string[];
+  /** The extractor hit its 120,000-char ceiling and CUT the document (chat_files.py:1099).
+   *  Carried all the way into the envelope on purpose — see `modelText`. */
+  truncated: boolean;
 };
 
 /** Mirrors CHAT_ATTACH_MAX_BYTES / UPLOAD_MAX_BYTES on the backend (25 MB). */
@@ -195,6 +198,21 @@ const attr = (v: string) =>
 const fenceSafe = (t: string) =>
   String(t ?? "").replace(/<(\/?)attachment\b/gi, "‹$1attachment");
 
+/* ⚠️ A CUT DOCUMENT MUST SAY SO. The extractor stops at 120,000 chars (chat_files.py:1099) and
+   returns `truncated: true`; chat_artifacts.py:198 hands that flag to us — and it used to die
+   right here, because the header was built from name/type/chars/extracted_by and nothing else.
+
+   MEASURED on the file that produced the reported failure ("Web scrape · jiffy shirts.json",
+   148,998 bytes, 98 items): the model was handed 119,999 chars of JSON severed mid-string-literal
+   — `"title": "Exceeding` — under a `chars="119999"` attribute that reads as the document's whole
+   size, with no marker of any kind. So the model had to either notice the JSON never closes and
+   say so, or do what a model does with a plausible-looking document: answer over it as if it were
+   complete. Either way nothing in the product knew a third of the file was missing.
+
+   This is the no-silent-truncation contract the evidence layer already keeps (§0h): a bounded read
+   must never report its cap as the whole. State it in the HEADER (machine-legible, survives into
+   the transcript) AND in the BODY at the exact point of the cut, because that is where a model
+   parsing forward actually runs out of document. */
 function modelText(a: ChatArtifact, text: string): string {
   const head = [
     `name="${attr(a.name)}"`,
@@ -203,11 +221,20 @@ function modelText(a: ChatArtifact, text: string): string {
     // The engine is stated so the model can calibrate: OCR'd text may carry recognition errors,
     // whereas a source file was read byte-for-byte and can be quoted exactly.
     a.engine ? `extracted_by="${attr(a.engine)}"` : "",
+    a.truncated ? `truncated="true"` : "",
   ]
     .filter(Boolean)
     .join(" ");
+  const cut = a.truncated
+    ? `\n\n[⚠️ TRUNCATED — this file was too large to include in full. The text above stops at ` +
+      `${a.chars.toLocaleString("en-US")} characters and the rest of the document is NOT here; it may ` +
+      `break off mid-sentence, and if it is JSON/CSV/XML the structure will be unclosed — that is the ` +
+      `cut, not a fault in the file. Work from what IS above, and when your answer depends on the ` +
+      `document being complete (a total, a count of all records, "every X"), say plainly that you only ` +
+      `received the first part. Do NOT infer or invent the missing content.]`
+    : "";
   const body = a.hasText
-    ? fenceSafe(text)
+    ? fenceSafe(text) + cut
     // `fenceSafe`, not `attr`: this is BODY prose, not an attribute value — HTML-escaping it would
     // put "&quot;" in front of the model. It only needs its delimiters neutralised like any body.
     //
@@ -332,6 +359,7 @@ export function createBackendAttachmentAdapter(
           note: String(res.note || ""),
           noteKind: String(res.note_kind || (res.has_text ? "ok" : "unreadable")),
           enginesMissing: Array.isArray(res.engines_missing) ? (res.engines_missing as string[]) : [],
+          truncated: !!res.truncated,
         };
         // TELL THE USER NOW, not via the model's next answer. The upload genuinely succeeded (the
         // bytes are stored and previewable), so this is not an upload error and the chip stays — but

@@ -799,11 +799,19 @@ def _gate_body():
 _DEFAULT_POLICY = object()   # NOT None — None is a VALUE under test (the tolerant-import case)
 
 
-def _run_wired(url, ua=CHROME, policy=_DEFAULT_POLICY):
+def _run_wired(url, ua=CHROME, policy=_DEFAULT_POLICY, booked=None):
     """Execute the real shared robots gate for `url`. Returns (result, slept, log_lines).
 
     result is False when the gate refused, True when it allowed the fetch to proceed — the gate's
     own boolean contract. (It used to be None / 'FELL-THROUGH' when this lifted scrape()'s wrapper.)
+
+    ⚠️ `record_robots_refusal` MUST BE IN THE NAMESPACE (N1). The gate now books the refusal at the
+    one place a refusal is DECIDED, so that both `scrape()` and `bypass_and_extract()` are covered
+    by construction — the repeated "a capability added to one caller and not the other" defect the
+    gate's own docstring warns about. A missing name here is a NameError out of `exec` that kills
+    this module before its tally, which reads to `run_all_gates` as "no tally, exit=1" rather than
+    as a named check. `booked` collects the urls it books, so the counting is ASSERTED and not
+    merely tolerated.
     """
     from urllib.parse import urlparse as _up
     fake = _FakeAsyncio()
@@ -816,8 +824,10 @@ def _run_wired(url, ua=CHROME, policy=_DEFAULT_POLICY):
         decorator_list=[], returns=None, type_params=[])
     mod = ast.Module(body=[fn], type_ignores=[])
     ast.fix_missing_locations(mod)
+    _booked = booked if booked is not None else []
     ns = {"_policy": (P if policy is _DEFAULT_POLICY else policy), "_to_thread": _to_thread_stub,
-          "log": log_, "asyncio": fake, "urlparse": _up, "current_user_agent": lambda: ua}
+          "log": log_, "asyncio": fake, "urlparse": _up, "current_user_agent": lambda: ua,
+          "record_robots_refusal": _booked.append}
     exec(compile(mod, "<wired>", "exec"), ns)
     return asyncio.run(ns["_wired"](url)), fake.slept, log_.lines
 
@@ -827,11 +837,23 @@ check("G9 the shared gate was found and can be lifted", _owner is not None and b
 
 if _owner is not None:
     P.reset()
-    _res, _slept, _lines = _run_wired(U("disallow_all"))
+    _booked9 = []
+    _res, _slept, _lines = _run_wired(U("disallow_all"), booked=_booked9)
     check("G9 a DISALLOWED url makes the gate return False", _res is False, f"got {_res!r}")
     check("G9 …and says why, at info level, naming the url", any("robots" in ln for ln in _lines),
           str(_lines))
     check("G9 …and does not sleep on a refusal", _slept == [], str(_slept))
+    # ── N1: A REFUSAL IS COMPLIANCE, AND COMPLIANCE HAS TO BE SHOWABLE ────────────────────────────
+    # The refusal used to reach `mark_failed(root_url, root_domain)` on the DEFAULT reason
+    # "fetch_failed", so a site we politely declined to crawl was byte-indistinguishable from one
+    # that timed out — and nothing counted refusals anywhere in the tree. Booking it INSIDE the
+    # shared gate is what makes both call sites covered by construction.
+    check("G9 N1: the refusal is BOOKED, not merely logged", _booked9 == [U("disallow_all")],
+          f"booked {_booked9!r}")
+    _booked9b = []
+    _res9b, _, _ = _run_wired(U("allow"), booked=_booked9b)
+    check("G9 N1: …and an ALLOWED url books nothing (non-vacuous)",
+          _res9b is True and _booked9b == [], f"res={_res9b!r} booked={_booked9b!r}")
 
     P.reset()
     _res, _slept, _ = _run_wired(U("allow"))

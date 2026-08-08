@@ -23660,6 +23660,12 @@ def _webscrape_register_storage(job=None):
                   # durability argument as `llm` above, same single sidecar read, metadata only.
                   "exhaust": _scrape_exhaust_receipt(job),
                   "dedup": _scrape_dedup_receipt(job),
+                  # `extract` = what the EXTRACTION step lost: model responses that hit the output
+                  # ceiling, what was salvaged from them, and the clamps that cut silently. Stored
+                  # on the row for the same durability reason as the two above — a reader coming
+                  # back to a finished scrape otherwise has no way to learn that a page's item list
+                  # was truncated rather than complete.
+                  "extract": _scrape_extract_receipt(job),
                   "truncated": doc.get("truncated") or None})
         job["storage_done_id"] = sid
         # The live coordinator may already have mapped early pages.  Its idempotent final tick
@@ -23667,6 +23673,125 @@ def _webscrape_register_storage(job=None):
         _webscrape_kg_tick(final=True)
     except Exception as e:                                            # noqa: BLE001
         print("scrape storage register failed:", e)
+
+
+def _webscrape_queue_finalize(job, status):
+    """Close a run in the DURABLE LEDGER and fold any resume PART file back into the canonical output.
+
+    Flag-gated (`SCRAPER_QUEUE`, default OFF) and best-effort: a ledger fault must never change what a
+    finished scrape reports.
+
+    ⚠️ THE ORDER IS LOAD-BEARING. This runs BEFORE `_webscrape_register_storage`, `_scrape_quota_record`
+    and `_webscrape_kg_tick`, every one of which reads `job["output"]`. Merging afterwards would register
+    the dataset, book the quota and ingest the KG from a canonical file still missing everything the
+    resumed process produced — a run that recovered its tail and then reported the pre-crash number.
+    """
+    try:
+        import scraper_queue as _sq
+        if not _sq.enabled():
+            return
+        sid, out = job.get("id"), (job.get("output") or "")
+        if not sid or not out:
+            return
+        _sq.merge_output(sid, str(Path(__file__).parent / out))
+        _sq.mark_terminal(sid, status if status in _sq.TERMINAL_RUN_STATES else "done")
+    except Exception as e:                                            # noqa: BLE001
+        print(f"[scrape] queue finalize skipped: {e}")
+
+
+def _webscrape_try_resume(job) -> bool:
+    """A detached run died WITHOUT writing its done-file. If the durable ledger still holds work for it,
+    spawn ONE continuation instead of finalising a half-finished crawl. Returns True if it did.
+
+    THE GAP THIS CLOSES: `SCRAPE_DETACHED` made a run survive a SERVER restart, and nothing made it
+    survive its OWN death. A child SIGKILLed at page 380 of 400 lands in the branch below, is marked
+    done, has its quota booked, and the remaining 20 pages are gone with no record that they were owed.
+
+    Everything here is deliberately conservative. It is flag-gated (`SCRAPER_QUEUE`, default OFF). It
+    never resumes a run the user STOPPED — the stop sentinel is the durable record of that decision, and
+    a stopped child may well have been SIGKILLed before it could write a done-file, so it arrives here
+    looking exactly like a crash. It never resumes past the ledger's own attempt budget. And every
+    failure path returns False, so the caller finalises exactly as it does today.
+
+    The continuation RE-USES THE ORIGINAL ARGS FILE — which already carries the query, the pinned
+    extraction schema, the intensity and the keywords — and overrides only three things:
+      · the URL list      — what the ledger says is still owed, and nothing already in the output file;
+      · the output file   — a PART (`…__r2.json`), so a second process can never truncate the canonical;
+      · the page budget   — reduced, because `parent_page_count` lives inside the crawl and resets with
+                            the process (see `scraper_queue.claim_resume` on why under-fetching is the
+                            only acceptable direction for a ceiling).
+    `claim_resume` computes all three and also returns the env override the resume REQUIRES; its
+    docstring records why a URL filter that collapses a pagination series to its LOWEST page — which is
+    precisely the page already in the output file — is fatal to a resume.
+    """
+    try:
+        import scraper_queue as _sq
+        if not _sq.enabled() or not SCRAPE_DETACHED:
+            return False
+        sid = job.get("id")
+        out = job.get("output") or ""
+        if not sid or not out or job.get("status") != "running":
+            return False
+        sf = job.get("stop_file")
+        if sf and os.path.exists(sf):
+            return False                                  # the user stopped it — this is not a crash
+        import sys as _sys
+        _repo = Path(__file__).parent
+        canon = _repo / out
+        status_path = _repo / ((out[:-5] + "_status.json") if out.endswith(".json")
+                               else (out + "_status.json"))
+        # The original args file IS the recipe. Without it there is nothing to re-run, and inventing a
+        # replacement would resume the crawl with a DIFFERENT extraction than the one it started with.
+        args_file = None
+        for _b in (_SCRAPE_RUN_DIR, _repo):
+            _p = Path(_b) / f"scrape_{sid}_args.json"
+            if _p.exists():
+                args_file = _p
+                break
+        if args_file is None:
+            return False
+        cfg = json.loads(args_file.read_text(encoding="utf-8"))
+        plan = _sq.claim_resume(sid, output_path=str(canon), status_path=str(status_path),
+                                canonical_output=out, max_pages=cfg.get("max_pages"))
+        if not plan:
+            return False                                  # nothing owed → finalise, never restart
+        base = args_file.parent
+        cfg2 = dict(cfg)
+        cfg2["output"] = plan["output"]
+        cfg2["preflight_urls"] = plan["urls"]
+        cfg2["max_pages"] = plan["max_pages"]
+        args2 = base / f"scrape_{sid}_args_r{plan['attempt']}.json"
+        args2.write_text(json.dumps(cfg2), encoding="utf-8")
+        # A FRESH Chrome profile dir for the continuation: the dead run's may still be held by a Chrome
+        # the server-side sweep has not reached, and a wedged profile is a far worse failure than a
+        # second directory. It still carries SCRAPE_CHROME_PROFILE_TAG, so the sweep still owns it.
+        _env = untrusted_env(
+            allow_prefixes=("MISTRAL_API_KEY", "READ_WEB_SEARXNG", "SCRAPER_", "SCRAPE_", "PLAYWRIGHT_"),
+            allow_names=("NET_GUARD_ALLOW_PRIVATE", "ATMOS_ENV", "ENV", "ENVIRONMENT"),
+            extra={"SCRAPE_LOG_FILE": job.get("log_file") or str(base / f"scrape_{sid}.log"),
+                   "SCRAPE_STOP_FILE": job.get("stop_file") or str(base / f"scrape_{sid}.stop"),
+                   "SCRAPE_HEADLESS": "1" if cfg.get("headless") else "0",
+                   "SCRAPER_SKIP_CHROME_KILL": "1",
+                   "SCRAPE_CHROME_PID_FILE": (job.get("chrome_pid_file")
+                                              or str(base / f"scrape_{sid}.chromepid")),
+                   "SCRAPER_CHROME_PROFILE_DIR": _scrape_chrome_profile_dir(
+                       base, f"{sid}__r{plan['attempt']}"),
+                   "SCRAPER_CHROME_PROFILE_TAG": SCRAPE_CHROME_PROFILE_TAG,
+                   **(plan.get("env") or {})})
+        _py = os.environ.get("BRAIN_PYTHON", _sys.executable)
+        _proc = subprocess.Popen(
+            [_py, str(_repo / "ai_web_scraper.py"), "--args-file", str(args2)],
+            cwd=str(_repo), env=_env, start_new_session=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        job["pid"] = _proc.pid
+        job["status"] = "running"
+        _webscrape_persist()
+        print(f"[scrape] {sid}: died with {len(plan['urls'])} URL(s) still owed — resumed as attempt "
+              f"{plan['attempt']} (pid {_proc.pid}, part {plan['output']})")
+        return True
+    except Exception as e:                                            # noqa: BLE001
+        print(f"[scrape] queue resume skipped: {e}")
+        return False
 
 
 def _webscrape_reconcile(job=None):
@@ -23695,6 +23820,9 @@ def _webscrape_reconcile(job=None):
         elif job.get("status") == "running":
             job["status"] = "done" if _webscrape_items(job) else "stopped"
         job["pid"] = None
+        # Fold any resume part back into the canonical output BEFORE anything reads it (see
+        # `_webscrape_queue_finalize` on why the order is load-bearing). No-op unless SCRAPER_QUEUE.
+        _webscrape_queue_finalize(job, job.get("status"))
         _webscrape_register_storage(job)
         # Book the finished run against its OWNER's quota window. Deliberately NOT inside
         # `_webscrape_register_storage`, which returns early when the run produced no dataset — a
@@ -23708,9 +23836,16 @@ def _webscrape_reconcile(job=None):
     if _pid_alive(pid):
         job["status"] = "running"
         return
+    # THE CRASH BRANCH — dead pid, no done-file. Before treating this as the end of the run, ask the
+    # durable ledger whether anything is still owed and, if so, CONTINUE it. A no-op unless
+    # SCRAPER_QUEUE is on, and it returns False for a stopped run, a spent attempt budget, or an empty
+    # queue — in every one of those cases the finalisation below runs exactly as it always has.
+    if _webscrape_try_resume(job):
+        return
     if job.get("status") == "running":
         job["status"] = "done" if _webscrape_items(job) else "stopped"
     job["pid"] = None
+    _webscrape_queue_finalize(job, job.get("status"))
     _webscrape_register_storage(job)
     # Crash / SIGKILL path (no done-file, dead pid). A run that died partway still fetched pages and
     # still spent model budget, so it is booked exactly like a clean finish.
@@ -25069,6 +25204,21 @@ async def webscrape_start(req: WebScrapeReq, request: Request):
                            "seed_source": "manual" if (preset and not _pending.get("search_query")) else "search",
                            "kg_sync": _new_scrape_kg_sync(sid), "kg_task": None})
         _webscrape_persist()
+        # ── DURABLE WORK LEDGER (flag-gated, `SCRAPER_QUEUE`, default OFF) ───────────────────────
+        # Record what this run OWES, so a child that dies is RESUMED rather than silently reported
+        # finished with its tail missing. `preset` is empty only when no `/search` preceded the start
+        # — that run searches for itself and the server never sees its seed list, so it is registered
+        # anyway (a crash still gets a ledger row) and its resume reaches only as far as the frontier
+        # derivation gets. Never raises into a start.
+        try:
+            import scraper_queue as _sq
+            if _sq.enabled():
+                _sq.seed(sid, preset or [], output=out, query=q,
+                         workspace=_scrape_owner_ws(request),
+                         meta={"max_pages": _mp, "args_file": args_file})
+                _sq.dispatch(sid, preset or [], "a1")   # this process generation owns them
+        except Exception as _qe:                                       # noqa: BLE001
+            print(f"[scrape] queue seed skipped: {_qe}")
     else:
         # I056: the in-process path also leaves scrape_<sid>.json at the repo root — sweep stale ones (>6h,
         # not the run we're starting) so possibly-cross-workspace scraped corpora don't accumulate on disk
@@ -25219,6 +25369,10 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
                 # reached the run file, so the item count above is understood as post-dedup rather
                 # than as everything collected. Same read, same optionality.
                 "dedup": _scrape_dedup_receipt(_job),
+                # `extract` = the THIRD way an item count can be smaller than what the page held:
+                # the model ran out of output budget mid-list and the tail was never written. Also
+                # carries `capped`, and is ABSENT rather than zeroed when it cannot say.
+                "extract": _scrape_extract_receipt(_job),
                 # `quota` = the CALLER's remaining scrape allowance for the rolling window. Not a
                 # per-run receipt like the three above — it is workspace state, which is why it is
                 # resolved from the caller rather than from `_job`. Optional on the same terms as
@@ -25245,6 +25399,8 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
             "exhaust": _scrape_exhaust_receipt(_cur),
             # Same single sidecar read again for the dedup receipt — see the note above.
             "dedup": _scrape_dedup_receipt(_cur),
+            # And the extraction receipt, from that same read — see the note in the branch above.
+            "extract": _scrape_extract_receipt(_cur),
             # Same workspace-level quota block as the detached branch — see the note there.
             "quota": _scrape_quota_usage(request)}
 
@@ -25468,7 +25624,7 @@ def _scrape_sidecar_read(job=None):
     # run that genuinely had nothing to report. Adding a receipt means adding it BOTH here and in
     # its own reader; `dedup` was written by `save_tracker` for a whole phase while this tuple did
     # not name it, which is exactly how it stayed invisible.
-    for k in ("llm", "clearance", "exhaust", "dedup"):
+    for k in ("llm", "clearance", "exhaust", "dedup", "extract"):
         v = doc.get(k)
         # A run predating this receipt has no such key at all — not an error.
         val[k] = v if isinstance(v, dict) else None
@@ -25676,6 +25832,80 @@ def _scrape_exhaust_receipt(job=None):
         # A breakdown that overcounts the whole is worse than no breakdown.
         if kinds and sum(kinds.values()) <= pages:
             out["kinds"] = kinds
+    return out
+
+
+def _scrape_extract_receipt(job=None):
+    """What the EXTRACTION step lost, and how. None, or a validated receipt. NEVER raises.
+
+    ── THE DEFECT THIS SURFACES ──────────────────────────────────────────────────────────────────
+    The model hit its 30,000-token output ceiling on a large table page; the response was
+    unterminated JSON; `json.loads` threw; the page yielded ZERO items after $0.0344 and 214
+    seconds — and the run reported `status: complete, failed: 0` and wrote no status file at all.
+    `finish_reason` was never read anywhere in the scraper (`grep -c` = 0), so the API's own "I
+    truncated this" was discarded along with ~4,300 lines of valid JSON.
+
+    Shape written by `ai_web_scraper.save_tracker` (`"extract"`):
+
+        {"pages": 44, "capped": 2,                      # REQUIRED, non-negative ints
+         "truncated": 1, "salvaged": 1, "salvaged_items": 396, "lost": 0,
+         "clamped_text": 3, "clamped_items": 1, "parse_failed": 0, "c1_drops": 12,
+         "unresolved_types": {"furniture:listitem": 30, …}}
+
+    ── WHY `capped` IS REQUIRED AND NEVER DEFAULTED TO ZERO ──────────────────────────────────────
+    Identical contract to `_scrape_exhaust_receipt`, for an identical reason. `capped` counts pages
+    whose data is KNOWN PARTIAL — a salvaged truncation, or an items list that stopped on the cap.
+    Rendering "396 items recovered" while silently defaulting `capped` to 0 asserts that 396 is the
+    WHOLE page, which is exactly the claim the salvage proves false. So a receipt that cannot say
+    whether it was truncated is a receipt we cannot show at all, and the whole thing renders ABSENT
+    rather than reassuringly complete.
+
+    `capped > pages` is rejected outright rather than clamped: it can only mean the writer is
+    counting two different populations, and once the two disagree neither is evidence.
+
+    ── WHY `unresolved_types` KEYS ARE NOT ECHOED ────────────────────────────────────────────────
+    They are `why:<declared-type>` strings built from schema.org types found IN THE CRAWLED PAGE —
+    attacker-influenced text on a route that is polled by an open panel and rendered into shared
+    UI. The COUNT of refusals answers what the surface asks (did the deterministic reader turn work
+    away) with none of that exposure, so only the total and the number of distinct reasons travel.
+    This is the same rule `_scrape_exhaust_receipt` applies to discovered endpoint URLs.
+
+    See `_scrape_sidecar_read` for the ownership rule every caller of this is standing on.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("extract")
+    if not isinstance(raw, dict):
+        return None
+    pages = _nonneg_int(raw.get("pages"))
+    # NOT `_nonneg_int(...) or 0` — see the contract above. A missing or malformed `capped` is "we
+    # do not know whether these pages were truncated", which is not the same fact as "they were not".
+    capped = _nonneg_int(raw.get("capped"))
+    if pages is None or capped is None:
+        return None
+    if pages <= 0 or capped > pages:
+        return None
+    out = {"pages": pages, "capped": capped}
+    for k in ("truncated", "salvaged", "salvaged_items", "lost",
+              "clamped_text", "clamped_items", "parse_failed", "c1_drops"):
+        v = _nonneg_int(raw.get(k))
+        if v is not None:
+            out[k] = v
+    # `salvaged` is a subset of `truncated` by construction, and `lost` is the rest of it. If the
+    # writer disagrees, drop the narrower claims rather than print numbers that cannot all be true.
+    if "truncated" in out and out.get("salvaged", 0) + out.get("lost", 0) > out["truncated"]:
+        out.pop("salvaged", None)
+        out.pop("lost", None)
+        out.pop("salvaged_items", None)
+    # Counts only — never the type strings themselves (see above).
+    ut = raw.get("unresolved_types")
+    if isinstance(ut, dict) and ut:
+        total = 0
+        for v in ut.values():
+            n = _nonneg_int(v)
+            if n:
+                total += n
+        if total:
+            out["unresolved_types"] = total
+            out["unresolved_kinds"] = len(ut)
     return out
 
 

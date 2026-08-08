@@ -116,6 +116,10 @@ class ExtractionError(RuntimeError):
 _WANT_CONSTS = (
     "_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN", "SCRAPER_MAX_INFORMATIVE_CHARS",
     "_JSONLD_ITEM_TYPES", "SCRAPER_STRUCTURED_FIRST", "SCRAPER_STRUCTURED_MIN_ITEMS",
+    # `_JSONLD_ITEM_TYPES` is no longer a flat lookup — a declared type is resolved against the
+    # schema.org subclass tree, so the ancestry tables and the refusal receipt come with it.
+    "_SCHEMA_PARENT", "_SCHEMA_FURNITURE", "_SCHEMA_MAX_HOPS",
+    "_UNRESOLVED_TYPES", "_UNRESOLVED_CAP",
 )
 _WANT_FUNCS = (
     "_sentiment_from_rating", "_jsonld_nodes", "_txt", "_sanitize_item",
@@ -124,6 +128,7 @@ _WANT_FUNCS = (
     # added to structured_items AFTER this harness was first written, and the explicit list above
     # is what turned that into a loud NameError instead of a quietly smaller measured saving.
     "_hydration_payloads", "_payload_records",
+    "_declared_item_kinds", "_resolve_declared_type", "_note_unresolved",
     "structured_items", "_structured_pagination", "canonical_url", "informative_page_text",
 )
 
