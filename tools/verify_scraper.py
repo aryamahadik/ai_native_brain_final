@@ -6276,7 +6276,13 @@ print("      · the prompt-driven and killed line-range arms are NOT re-checked:
 _GRND_NAMES = ["_ground_tokens", "_ground_supported_dates", "page_grounding", "ground_coverage",
                "ground_items", "grounding_ledger", "reset_grounding_ledger",
                "ground_phrase_supported", "strip_shared_boilerplate",
-               "apply_boilerplate_strip", "_partial_read_marks"]
+               "apply_boilerplate_strip", "_partial_read_marks",
+               # G43 execs the attribution block, which calls this inside a bare
+               # `except Exception: pass`. Absent from this list, `_grnd()` returns None, `None(…)`
+               # raises TypeError, and the exception handler eats it — so the D6/D10 override read
+               # as "declined on the evidence" when it had never run. Declaring the NAME in the exec
+               # namespace was not enough; it has to resolve to the real function.
+               "settle_pagination"]
 # The KNOBS under test. Not needed to make the closure resolve (every one of them is already
 # reachable from a root), but named on purpose: a knob that vanished from the file would otherwise
 # be reported as "the closure got smaller" rather than as the deleted rule it is, and G44/G45 read
@@ -6320,6 +6326,24 @@ _grnd_ns, _grnd_missing, _grnd_closure = lift_closure(
 
 def _grnd(name):
     return _grnd_ns.get(name)
+
+
+def _grnd_required(name):
+    """`_grnd`, but a name that did not lift RAISES instead of returning None.
+
+    ⚠️ THE None IS THE HAZARD. Every consumer of a lifted function in the G43 exec namespace is
+    reached from inside a bare `except Exception: pass`, so `None(…)` → TypeError → swallowed, and
+    the assertion over it goes green having measured a dead branch. MEASURED: `settle_pagination`
+    was absent from `_GRND_NAMES`, so declaring the NAME in the namespace changed nothing and the
+    D6/D10 pagination check still read the model's unfiltered answer. Use this for anything whose
+    absence would be silent.
+    """
+    fn = _grnd_ns.get(name)
+    if not callable(fn):
+        raise NameError(
+            f"{name!r} did not lift out of ai_web_scraper — add it to _GRND_NAMES. "
+            f"(missing from the closure: {sorted(_grnd_missing)[:6]})")
+    return fn
 
 
 def _grnd_page(fixture):
@@ -6614,23 +6638,97 @@ if _attr_block is None:
     check("G43 the model path signs its output", False,
           "— no statement in process_html assigns _reader after the model call")
 else:
-    def _run_attr(model_json, *, schema=None, ground=True, page="<p>a page</p>", url="",
-                  declines=None):
-        """Execute the REAL grounding/attribution block from process_html."""
-        # ⚠️ EVERY FREE NAME THE BLOCK READS MUST BE HERE, INCLUDING THE ONES ADDED LATER. N4 gave
-        # the block `_g.update(_partial_read_marks(_declines))` — the record of which free readers
-        # turned this page away, which is attribution and belongs beside `_reader`/`_extraction`.
-        # Missing either name is a NameError out of `exec`, which kills this module before its
-        # tally and reads to `run_all_gates` as "no tally, exit=1" rather than as a named check.
-        # `_declines` defaults to the empty list a page with no refusals genuinely has, so the
-        # marks are `{}` and the pre-existing G43 assertions see exactly the shape they always did.
-        _ns = {"json": json, "log": _GRND_LOG, "urlparse": urlparse,
-               "text": model_json, "html": page, "current_url": url, "extract_schema": schema,
-               "SCRAPER_GROUND": ground, "_declines": list(declines or []),
-               "_partial_read_marks": _grnd("_partial_read_marks"),
-               "page_grounding": _grnd("page_grounding"), "ground_items": _grnd("ground_items")}
+    # ── THE FREE NAMES THE BLOCK READS, DERIVED — NEVER A HAND-KEPT LIST ────────────────────────
+    # The hand-kept version rotted, exactly as its own warning predicted it would, and it did so in
+    # BOTH available directions:
+    #
+    #   · a name read OUTSIDE a try  → NameError out of `exec`, the module dies before its tally,
+    #                                  and `run_all_gates` reports "no tally, exit=1" with no named
+    #                                  check. MEASURED when the N7 filter was briefly placed inside
+    #                                  this block: the whole 672-check scraper gate vanished.
+    #   · a name read INSIDE one     → SILENTLY SWALLOWED, which is worse, because the block then
+    #                                  behaves DIFFERENTLY HERE THAN IN PRODUCTION and every check
+    #                                  over it passes vacuously (§0bw).
+    #
+    # The second is not hypothetical either. `soup` and `settle_pagination` were undeclared and are
+    # read inside a bare `except Exception: pass`, so the D6/D10 pagination override — the fix for
+    # the MEASURED rust-lang defect where the model returned an ARTICLE as `next_page` — was DEAD
+    # under exec. PROVEN by running both on one input: real `process_html` settles
+    # `{"type":"next_page","href":"/some-article/"}` down to `{"type":"none"}`; the exec'd block
+    # kept the model's wrong answer. Two checks would have been green over a dead code path.
+    #
+    # So the list is COMPUTED from the block, the completeness of `_ns` is ASSERTED before anything
+    # runs, and a NameError becomes a NAMED FAILING CHECK instead of either failure mode.
+    _blk_bound = {_x.id for _x in ast.walk(_attr_block)
+                  if isinstance(_x, ast.Name) and isinstance(_x.ctx, ast.Store)}
+    _blk_bound |= {h.name for h in ast.walk(_attr_block)
+                   if isinstance(h, ast.ExceptHandler) and h.name}
+    _blk_free = {_x.id for _x in ast.walk(_attr_block)
+                 if isinstance(_x, ast.Name) and isinstance(_x.ctx, ast.Load)
+                 and _x.id not in _blk_bound and _x.id not in dir(builtins)}
+
+    def _attr_ns(model_json, *, schema=None, ground=True, page="<p>a page</p>", url="",
+                 declines=None):
+        """The namespace the block is executed in. One place, so the completeness check is real."""
+        from bs4 import BeautifulSoup as _BS43
+        return {"json": json, "log": _GRND_LOG, "urlparse": urlparse,
+                "text": model_json, "html": page, "current_url": url, "extract_schema": schema,
+                "SCRAPER_GROUND": ground, "_declines": list(declines or []),
+                "_partial_read_marks": _grnd("_partial_read_marks"),
+                "page_grounding": _grnd("page_grounding"), "ground_items": _grnd("ground_items"),
+                # ⚠️ THE TWO THAT WERE MISSING. `soup` must be the SAME parse the block would have
+                # been handed in production — `process_html` builds it from this page's HTML — or
+                # the override is handed an empty document and looks like it declined on the
+                # evidence when it never saw any.
+                "soup": _BS43(page, "html.parser"),
+                # ⚠️ `_grnd` RETURNS None FOR A NAME IT DOES NOT HAVE, and every use of the result
+                # here sits inside a bare `except Exception`, so a missing lift becomes a swallowed
+                # TypeError and the check above it passes vacuously. Fail loudly instead: an
+                # unresolvable name is a defect in this gate and must say so.
+                "settle_pagination": _grnd_required("settle_pagination")}
+
+    def _run_attr(model_json, **kw):
+        """Execute the REAL grounding/attribution block from process_html.
+
+        A NameError here is a DEFECT IN THIS GATE, not in the scraper, and it must be reported as
+        one: re-raised as a named failing check by the caller below rather than allowed to kill the
+        module before its tally.
+        """
+        _ns = _attr_ns(model_json, **kw)
         exec(compile(ast.Module(body=[_attr_block], type_ignores=[]), SCRAPER_PATH, "exec"), _ns)
         return _ns["text"]
+
+    _undeclared = sorted(_blk_free - set(_attr_ns("{}")))
+    check("G43 every free name the attribution block reads is declared in the exec namespace — "
+          "an undeclared one either kills this module before its tally or, if it is read inside a "
+          "try, silently makes the block behave differently here than in production",
+          not _undeclared, f"undeclared: {_undeclared}")
+
+    # ⚠️ NON-VACUITY: the derivation must actually find names, or the check above is a tautology.
+    check("G43 …and the derivation is real (the block does read free names)",
+          len(_blk_free) >= 8, f"{len(_blk_free)} free names derived")
+
+    # THE PATH THAT WAS DEAD. `settle_pagination`/`soup` are only reached when the model's answer
+    # CARRIES pagination, which no other fixture here does — so this is the fixture that proves the
+    # two names are live, and it asserts the production behaviour they exist to produce.
+    try:
+        _r43p = json.loads(_run_attr(
+            json.dumps({"page_type": "reviews",
+                        "items": [{"text": "the quick brown fox jumped over the lazy dog today"}],
+                        "pagination": {"type": "next_page", "href": "/some-article/",
+                                       "has_link": True}}),
+            page="<html><body><p>the quick brown fox jumped over the lazy dog today</p>"
+                 "<a href='/some-article/'>Read the full story</a></body></html>",
+            url="https://x.test/blog"))
+        check("G43 the D6/D10 pagination override RUNS under exec — an article link is refused as "
+              "a next page, matching what real process_html does with the same input",
+              (_r43p.get("pagination") or {}).get("type") == "none",
+              f"{_r43p.get('pagination')} — before `soup`/`settle_pagination` were declared this "
+              f"read {{'type': 'next_page', …}}, i.e. the override was silently skipped")
+    except NameError as _ne:
+        check("G43 the attribution block executes without a NameError", False,
+              f"{_ne} — a name the block reads is missing from the exec namespace; the gate, not "
+              f"the scraper, is what is broken")
 
     _r43 = json.loads(_run_attr(json.dumps({"items": [], "page_type": "reviews"})))
     check("G43 the model path stamps _reader='model'", _r43.get("_reader") == "model",

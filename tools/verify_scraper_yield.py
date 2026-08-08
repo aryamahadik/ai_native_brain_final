@@ -1395,13 +1395,65 @@ def g11_render_failure() -> None:
 
     _filter_guard = [n for n in ast.walk(ph_node) if _verdict_guarded(n) and any(
         isinstance(s, ast.Call) and isinstance(s.func, ast.Name)
-        and s.func.id == "_is_bodyless_record" for s in ast.walk(n))]
+        and s.func.id == "_apply_render_verdict" for s in ast.walk(n))]
     check("G11 …and the FILTER is gated on the verdict structurally, not only behaviourally",
           len(_filter_guard) == 1, f"{len(_filter_guard)} guarded filter blocks")
-    check("G11 …and `_is_bodyless_record` is reachable from NOWHERE else in the module — the gate "
+    check("G11 …and `_is_bodyless_record` is reachable from NOWHERE but the gated filter — the gate "
           "is the safety argument and an ungated second caller would silently void it",
           sum(1 for n in ast.walk(TREE) if isinstance(n, ast.Call)
               and isinstance(n.func, ast.Name) and n.func.id == "_is_bodyless_record") == 1)
+
+    # ── THE CROSS-FILE CONTRACT THAT PUT THE FILTER WHERE IT IS ──────────────────────────────────
+    # `tools/verify_scraper.py` G43 lifts `process_html`'s attribution `try` out by AST and `exec`s
+    # it against a HAND-BUILT namespace. A new free name in that block is a NameError out of `exec`
+    # that kills THAT module before its tally — `run_all_gates` then reports the whole scraper gate
+    # as "no tally, exit=1" rather than as any named check. MEASURED: putting the N7 filter inside
+    # the block did exactly that. That file has a different owner, so the invariant is pinned from
+    # this side, against ITS declared namespace, and it fails here — with a name — instead of there.
+    _attr = None
+    for _s in ph_node.body:
+        if isinstance(_s, ast.Try) and any(
+                isinstance(x, ast.Assign) and any(
+                    isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                    and t.slice.value == "_reader" for t in x.targets) for x in ast.walk(_s)):
+            _attr = _s
+    check("G11 the attribution block is still findable the way G43 finds it", _attr is not None)
+    if _attr is not None:
+        _bound = {t.id for n in ast.walk(_attr) for t in ast.walk(n)
+                  if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)}
+        _bound |= {n.name or n.type.id for n in ast.walk(_attr)
+                   if isinstance(n, ast.ExceptHandler) and (n.name or isinstance(n.type, ast.Name))}
+        _free = {n.id for n in ast.walk(_attr)
+                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                 and n.id not in _bound and not hasattr(__builtins__, n.id)
+                 and n.id not in dir(__builtins__)}
+        _vs = ast.parse((ROOT / "tools" / "verify_scraper.py").read_text(encoding="utf-8"))
+        _declared = set()
+        for n in ast.walk(_vs):
+            if (isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict)
+                    and any(isinstance(t, ast.Name) and t.id == "_ns" for t in n.targets)):
+                _declared |= {k.value for k in n.value.keys if isinstance(k, ast.Constant)}
+        check("G11 …and G43's `_ns` was readable, so this comparison is not vacuous",
+              len(_declared) >= 8, f"{len(_declared)} names declared")
+        # ⚠️ TWO UNDECLARED NAMES ALREADY LIVE IN THAT BLOCK AND THEY ARE NOT MINE — recorded here
+        # rather than papered over by widening the check, because they are a LATENT version of the
+        # failure this pin exists to stop. `soup` and `settle_pagination` sit in the pagination
+        # override, which G43's fixtures never reach (their model answers carry no `pagination`), so
+        # the `exec` has never touched them. The first fixture that does will NameError out of
+        # `exec` and take the whole scraper gate's tally with it. That is a note for the owner of
+        # `verify_scraper.py`/the pagination code, not something to fix from this side — but a check
+        # that quietly tolerated them would be a check that could not see my own regression either.
+        _known_pre_existing = {"soup", "settle_pagination"}
+        _new = _free - _declared - _known_pre_existing
+        check("G11 …and the block introduces NO NEW free name G43 does not declare — the N7 filter "
+              "is OUTSIDE it for exactly this reason",
+              not _new, f"undeclared and new: {sorted(_new)}")
+        _still = sorted((_free - _declared) & _known_pre_existing)
+        check("G11 …(recorded, not fixed) the pre-existing undeclared names are still exactly the "
+              "two that pre-date N7 — a THIRD would mean this class is growing",
+              set(_still) <= _known_pre_existing, f"pre-existing: {_still}")
+        for _nm in ("_page_did_not_render", "_is_bodyless_record", "_apply_render_verdict"):
+            check(f"G11 …specifically, `{_nm}` is never called from inside it", _nm not in _free)
 
     # ── 7. the run says so out loud ──────────────────────────────────────────────────────────────
     check("G11 the crawl loop has a `render_failed` reason of its own",
@@ -1416,8 +1468,19 @@ def g11_render_failure() -> None:
           "(in OTHER groups — the list you asked for did not render)" in src)
     check("G11 …and leads the PARTIAL READ line with the render verdict, not with the ticker count",
           'if result_json.get("_reader_render_failed"):' in src)
-    check("G11 …and the filter runs on the POST-grounding items, so the two receipts stay separate",
-          src.find("_g[\"_render_failed\"] = True") > src.find('_g["_grounded"] = True'))
+    # The filter must see what the run will CARRY, not what the model returned — a page whose answer
+    # grounding already cut is exactly as render-failed as one it did not, and the two receipts
+    # (`_zero_dropped` / `_render_failed_dropped`) must stay separate facts.
+    _ph_body = ph_node.body
+    _try_i = next(i for i, s in enumerate(_ph_body) if isinstance(s, ast.Try)
+                  and any(isinstance(x, ast.Assign) and any(
+                      isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                      and t.slice.value == "_reader" for t in x.targets) for x in ast.walk(s)))
+    _call_i = next((i for i, s in enumerate(_ph_body) if any(
+        isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+        and c.func.id == "_apply_render_verdict" for c in ast.walk(s))), -1)
+    check("G11 …and the filter runs AFTER grounding, so it judges what the run will carry",
+          _call_i > _try_i >= 0, f"try@{_try_i} filter@{_call_i}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════════

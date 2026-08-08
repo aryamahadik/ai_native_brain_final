@@ -324,6 +324,32 @@ def g17_delete_sticks(_: str) -> None:
        re.search(r"async delete\(remoteId\)[\s\S]{0,1400}?throw e;", ad) is not None)
 
 
+def g18_transport_ceiling(src: str) -> None:
+    """undici caps headers AND body at 300s; this route runs turns of 900s.
+
+    TOKENS ARE NOT THE ISSUE — measured against the provider's own metadata: context 1,048,576,
+    max output 384,000, and a real dashboard turn spends 35,670 in + 8,342 out = 4.2% of context.
+    Every failure in this feature has been a clock, and this is the only one we control.
+    """
+    print("\nG18 — the transport can carry a turn as long as the turn may be")
+    ok("an undici Agent is imported", re.search(r'import \{ Agent \} from "undici"', src) is not None)
+    ok("a model-scoped fetch exists", "const modelFetch" in src)
+    ok("the provider is given it", re.search(r"fetch:\s*modelFetch", src) is not None)
+    for name in ("MODEL_HEADERS_TIMEOUT_MS", "MODEL_BODY_TIMEOUT_MS"):
+        m = re.search(rf"{name}\s*=\s*Number\([^)]*\|\|\s*([0-9_]+)\)", src)
+        ok(f"{name} has a default", m is not None)
+        if m:
+            ok(f"{name} clears undici's 300s default", int(m.group(1).replace("_", "")) > 300_000,
+               f"{m.group(1)}ms")
+    # Never global: backendJson's 25s guard must stay short or a dead backend becomes a hung chat.
+    ok("scoped to the model, not global", "setGlobalDispatcher" not in src)
+    ok("backendJson keeps its own short timeout", "BACKEND_TIMEOUT_MS" in src)
+    ok("it degrades to plain fetch", re.search(r"catch[\s\S]{0,220}?return fetch;", src) is not None)
+    pkg = os.path.join(ROOT, "frontend", "package.json")
+    if os.path.exists(pkg):
+        ok("undici is a declared dependency", "undici" in json.loads(read(pkg)).get("dependencies", {}))
+
+
 def g15_data_injection(src: str) -> None:
     """The model must not have to retype an attached dataset into the page it is building.
 
@@ -497,6 +523,7 @@ def main() -> int:
     g12_explainer_behaviour()
     g13_generating_indicator()
     g15_data_injection(src)
+    g18_transport_ceiling(src)
     g16_stop_persists(src)
     g17_delete_sticks(src)
     g10_audit()

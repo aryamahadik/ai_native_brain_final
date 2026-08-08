@@ -9,6 +9,8 @@ import {
 } from "ai";
 import type { StreamTextTransform, ToolSet } from "ai";
 import { z } from "zod";
+// Node's built-in fetch is undici, which caps headers AND body at 300s. See modelFetch below.
+import { Agent } from "undici";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
@@ -111,6 +113,49 @@ type StreamPart =
   Awaited<ReturnType<ChatModel["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 
 /** One configured model, or null when its provider's API key isn't set. */
+/* ── THE ONLY CLOCK WE CONTROL ────────────────────────────────────────────────
+   TOKENS ARE NOT THE PROBLEM AND NEVER WERE — measured against the provider's own model metadata:
+   context 1,048,576, max output 384,000, and one real dashboard turn spends 35,670 in + 8,342 out.
+   That is 4.2% of the context. Every failure here has been a CLOCK.
+
+   Node's fetch is undici, whose `headersTimeout` and `bodyTimeout` both default to 300s, on a route
+   whose `maxDuration` is 900 — a transport limit smaller than the work it carries.
+
+   ⚠️ I REMOVED THIS ONCE AND THE REMOVAL WAS WRONG. The evidence was "it was deployed with 600s/900s
+   and still timed out" — but at that time the model was still retyping all 98 records, a ~190,000-
+   character generation the PROVIDER abandoned, so no client-side ceiling could have saved it. Now
+   that the token substitution keeps the run to ~8,342 output tokens and it completes, the
+   pre-first-byte wait is once again the thing that can plausibly bite: a queued request at the
+   provider produces no headers for as long as it is queued, and 300s of queuing is not rare.
+   MEASURED that the mechanism works: against a server stalling 3s before headers, `headersTimeout:
+   1000` failed with UND_ERR_HEADERS_TIMEOUT at 1.5s and `10000` completed — so Node's built-in fetch
+   really does honour a dispatcher from the separately-installed undici.
+
+   Scoped to the MODEL call. `backendJson` keeps its own 25s abort: a workspace lookup that takes ten
+   minutes is broken, and this headroom would turn a dead backend into a hung chat. */
+const MODEL_HEADERS_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_HEADERS_TIMEOUT_MS || 600_000);
+const MODEL_BODY_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_BODY_TIMEOUT_MS || 600_000);
+
+/** A fetch for the provider only. Falls back to plain `fetch` if the dispatcher cannot be built — a
+ *  missing undici must degrade to today's behaviour, never break every chat turn. */
+const modelFetch: typeof fetch = (() => {
+  let dispatcher: unknown;
+  try {
+    dispatcher = new Agent({
+      headersTimeout: MODEL_HEADERS_TIMEOUT_MS,
+      bodyTimeout: MODEL_BODY_TIMEOUT_MS,
+      // The CONNECT stays short: a host that will not accept a socket is down, not busy, and the
+      // fallback chain should move on rather than sit for ten minutes.
+      connect: { timeout: 15_000 },
+    });
+  } catch (e) {
+    console.error("[aichat] undici Agent unavailable, using default fetch timeouts:", e);
+    return fetch;
+  }
+  return (input, init) =>
+    fetch(input, { ...(init ?? {}), dispatcher } as RequestInit & { dispatcher: unknown });
+})();
+
 function buildModel(key: string, effortWanted: string): ChatModel | null {
   const spec = CHAT_MODELS[key];
   if (!spec) return null;
@@ -127,6 +172,8 @@ function buildModel(key: string, effortWanted: string): ChatModel | null {
     baseURL: info.baseURL,
     apiKey,
     includeUsage: true,
+    // lifts the 300s undici ceiling for the model call only — see MODEL_HEADERS_TIMEOUT_MS
+    fetch: modelFetch,
     // Inject the top-level `reasoning_effort` string both providers accept (§0aw).
     ...(effort
       ? {
