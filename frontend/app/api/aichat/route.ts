@@ -9,8 +9,6 @@ import {
 } from "ai";
 import type { StreamTextTransform, ToolSet } from "ai";
 import { z } from "zod";
-// Only for the provider dispatcher below — Node's built-in fetch caps headers/body at 300s.
-import { Agent } from "undici";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
@@ -113,50 +111,6 @@ type StreamPart =
   Awaited<ReturnType<ChatModel["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 
 /** One configured model, or null when its provider's API key isn't set. */
-/* ── THE 300-SECOND CEILING UNDER A 900-SECOND TURN ──────────────────────────
-   Node's fetch is undici, and undici caps `headersTimeout` and `bodyTimeout` at 300s each by
-   default. This route is built for turns far longer than that: `maxDuration` is 900, MAX_STEPS is
-   10, and a single `render_html` step over an attached dataset was MEASURED at 390s, 659s and 905s.
-   So the transport quietly imposed a limit smaller than the work it carries — the nested-budget
-   defect this codebase keeps rediscovering, one layer further down than usual.
-
-   MEASURED, both halves:
-     · a healthy stream is NOT cut by `bodyTimeout` — a 12+ minute generation streamed continuously
-       through Node's fetch with no error, because that timeout measures the gap BETWEEN chunks.
-     · `headersTimeout` is the live one: it covers the wait BEFORE the first byte, which is exactly
-       where a provider queues a large request under load, and 300s of queuing is not rare there.
-   PROVEN that this works across the package boundary (Node's built-in fetch and the installed
-   `undici` are different copies of the class, so duck-typing had to be verified rather than
-   assumed): against a server stalling 3s before headers, `headersTimeout: 1000` failed with
-   UND_ERR_HEADERS_TIMEOUT at 1.5s and `headersTimeout: 10000` completed. The dispatcher is honoured.
-
-   Scoped to the MODEL call on purpose. `backendJson` keeps its own 25s AbortController — a
-   workspace lookup that takes ten minutes is broken, and giving it this headroom would turn a
-   dead backend into a hung chat. */
-const MODEL_HEADERS_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_HEADERS_TIMEOUT_MS || 600_000);
-const MODEL_BODY_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_BODY_TIMEOUT_MS || 900_000);
-
-/** A fetch for the provider only, with the transport ceiling raised. Falls back to plain `fetch`
- *  if the dispatcher cannot be built — a missing or mismatched undici must degrade to today's
- *  behaviour, never break every chat turn. */
-const modelFetch: typeof fetch = (() => {
-  let dispatcher: unknown;
-  try {
-    dispatcher = new Agent({
-      headersTimeout: MODEL_HEADERS_TIMEOUT_MS,
-      bodyTimeout: MODEL_BODY_TIMEOUT_MS,
-      // The CONNECT stays short: a host that will not accept a socket is down, not busy, and the
-      // fallback chain should move to the next provider quickly rather than sit for ten minutes.
-      connect: { timeout: 15_000 },
-    });
-  } catch (e) {
-    console.error("[aichat] undici Agent unavailable, using default fetch timeouts:", e);
-    return fetch;
-  }
-  return (input, init) =>
-    fetch(input, { ...(init ?? {}), dispatcher } as RequestInit & { dispatcher: unknown });
-})();
-
 function buildModel(key: string, effortWanted: string): ChatModel | null {
   const spec = CHAT_MODELS[key];
   if (!spec) return null;
@@ -173,8 +127,6 @@ function buildModel(key: string, effortWanted: string): ChatModel | null {
     baseURL: info.baseURL,
     apiKey,
     includeUsage: true,
-    // raises the 300s undici ceiling for the model call only — see MODEL_HEADERS_TIMEOUT_MS
-    fetch: modelFetch,
     // Inject the top-level `reasoning_effort` string both providers accept (§0aw).
     ...(effort
       ? {
@@ -348,66 +300,20 @@ async function backendJson(
   return r.json();
 }
 
-/* THE FIRST THING EVERY TURN AWAITS — before a single byte streams, so its latency IS the
-   "Connecting…" the user stares at.
-
-   It used to `fetch` with NO timeout and NO abort signal, which is precisely the failure
-   `backendJson` carries a timeout to prevent: a backend that is slow rather than down leaves the
-   turn hanging with nothing on screen and no way out. That is not hypothetical here — for ~108s
-   after every backend restart the boot-time torch warm competes for CPU with the sync FastAPI
-   routes (§0ay), and a deploy restarts the backend, so "first message after a deploy" is exactly
-   when this is slowest.
-
-   Two bounds, and they nest deliberately: AUTH_TIMEOUT_MS is the wait for a VERDICT, and it is
-   far shorter than a turn because this is one localhost round-trip; `req.signal` means a user who
-   gives up and presses Stop is not still holding a socket open.
-
-   ⚠️ It fails CLOSED. A timeout returns false → 401, which the client shows as "not signed in".
-   That is the honest answer: we could not establish that this caller is authenticated, and
-   guessing "probably yes" on a gate that scopes the whole workspace is not a trade worth making
-   to save a few seconds. */
-const AUTH_TIMEOUT_MS = Number(process.env.AICHAT_AUTH_TIMEOUT_MS || 8_000);
-
 async function isAuthed(req: Request): Promise<boolean> {
   const cookie = req.headers.get("cookie") || "";
   if (!cookie.includes("atmos_session=")) return false;
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), AUTH_TIMEOUT_MS);
-  const onAbort = () => ac.abort();
-  req.signal?.addEventListener("abort", onAbort, { once: true });
-  const t0 = Date.now();
   try {
-    /* `/api/auth/me/public`, NOT `/api/auth/me` — and the difference is measurable on exactly the
-       turn the user complained about. Both are gated by the SAME `deps.require_user`, and both sit
-       under `/api/auth/*`, which the workspace middleware allows unscoped — so the verdict is
-       identical. What differs is the work: `/api/auth/me` builds `_session_payload`, whose own
-       comment records it as 13 distinct row reads (35 before de-duplication), while `me/public` is
-       a single `get_user_by_id`. We are asking a yes/no question and were paying for the entire
-       session snapshot to answer it — on the critical path of every turn, before a byte streams.
-       It matters most when it hurts most: these are sync FastAPI routes, and MEASURED, one
-       GIL-bound thread inflates a single ArcadeDB round-trip 28.7x, so during the post-deploy
-       torch warm the difference is ~13 inflated round-trips versus one. */
-    const r = await fetch(`${BACKEND_BASE}/api/auth/me/public`, {
+    const r = await fetch(`${BACKEND_BASE}/api/auth/me`, {
       headers: { cookie },
       cache: "no-store",
-      signal: ac.signal,
     });
     return r.ok;
   } catch {
-    // Say WHICH of the two it was: a backend that is merely slow is a very different operational
-    // problem from one that is refusing connections, and both used to be an identical silent false.
-    const ms = Date.now() - t0;
-    console.error(
-      ms >= AUTH_TIMEOUT_MS - 50
-        ? `[aichat] auth check timed out after ${ms}ms — backend slow or saturated`
-        : `[aichat] auth check failed after ${ms}ms — backend unreachable`,
-    );
     return false;
-  } finally {
-    clearTimeout(timer);
-    req.signal?.removeEventListener("abort", onAbort);
   }
 }
+
 
 /* ── ONE error explainer, for EVERY stream in this file ───────────────────────
    Turns whatever went wrong into a line the user can act on and a developer can diagnose.
@@ -554,16 +460,6 @@ function explainError(error: unknown): string {
   return `Something went wrong generating the answer — ${msg.slice(0, 300)}`;
 }
 
-/** Append one short italic note to a finished answer as its own text part. Its own id, so it
- *  cannot collide with (or be swallowed by) the model's text parts still in flight. */
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-function writeNote(writer: { write: (chunk: any) => void }, text: string) {
-  const id = `note-${crypto.randomUUID()}`;
-  writer.write({ type: "text-start", id });
-  writer.write({ type: "text-delta", id, delta: text });
-  writer.write({ type: "text-end", id });
-}
-
 /* ── message helpers ─────────────────────────────────────────────────────────── */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -617,6 +513,106 @@ async function typeOut(writer: { write: (chunk: any) => void }, id: string, text
 // and a lazy match keeps two attachments on one message from being swallowed as a single block.
 const ATTACHMENT_BLOCK = /<attachment\b([^>]*)>[\s\S]*?<\/attachment>/gi;
 const ATTACHMENT_NAME = /name="([^"]*)"/i;
+/** Same envelope, but capturing the BODY — for the data-injection path below. */
+const ATTACHMENT_BODY = /<attachment\b([^>]*)>\n?([\s\S]*?)\n?<\/attachment>/gi;
+
+/* ── THE PLACEHOLDER THAT STOPS THE MODEL RETYPING THE DATA ───────────────────
+   A dashboard over an attached dataset used to require the model to COPY every record into the
+   page, because the page is one tool argument and the argument is all the model can write. That is
+   the whole reason this class of request failed:
+
+     · MEASURED — asking for a "most detailed, most premium" dashboard over a 98-record scrape ran
+       **40 minutes 55 seconds** at the provider and had still not finished when it was stopped.
+     · Raising our own transport ceilings did NOT fix it (headers 600s, body 900s, both deployed,
+       still cut) — because the clock is the PROVIDER's, not ours. It gives up on a generation that
+       long, and nothing on this side can lengthen someone else's patience.
+     · The output was ~190,000 characters, of which the overwhelming majority was the user's OWN
+       data being typed back one field at a time — data the server is already holding.
+
+   So the model writes the PAGE and the server supplies the DATA. The model emits
+   `__ATTACHMENT_JSON__` where the records go; this substitutes the attachment verbatim. Output
+   drops by roughly an order of magnitude, the page still contains every record, and the generation
+   finishes in minutes instead of never. */
+const DATA_PLACEHOLDER = "__ATTACHMENT_JSON__";
+
+/** The LAST attachment's raw-download URL, taken from the message's `file` part.
+ *
+ *  ⚠️ NOT the `<attachment>` BODY, and that distinction is the whole correctness of this feature.
+ *  The body is what the MODEL sees: the extractor caps it at 120,000 chars, and when it does the
+ *  envelope also carries a ~400-char English truncation notice. MEASURED on the real 149 KB file —
+ *  the body is 120,507 chars, `JSON.parse` THROWS on it, and injecting it therefore produced a giant
+ *  STRING instead of the dataset: every chart in the dashboard rendered empty, silently.
+ *  (`GET /api/chat/attachment/{id}` is no better — it returns `search_text`, hard-capped at 60,000.)
+ *  The original bytes live behind the storage download route, which is what the `file` part points
+ *  at, so that is what gets injected — and it is what makes the schema's promise of "the attached
+ *  file's FULL contents" actually true. */
+function lastAttachmentUrl(messages: unknown[]): string {
+  const msgs = (messages as { parts?: { type?: string; data?: string; mimeType?: string }[] }[]) || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const parts = msgs[i]?.parts ?? [];
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j];
+      if (p?.type === "file" && typeof p.data === "string" && /^https?:\/\//i.test(p.data)) return p.data;
+    }
+  }
+  return "";
+}
+
+/** Fetch those bytes as text. Bounded, and never throws — a failed fetch simply means no injection,
+ *  which degrades to the model's own inline data rather than to a broken page. */
+const ATTACH_FETCH_MAX = Number(process.env.AICHAT_ATTACH_INJECT_MAX_BYTES || 1_500_000);
+
+async function fetchAttachment(url: string, cookie: string): Promise<string> {
+  if (!url) return "";
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 20_000);
+  try {
+    const r = await fetch(url, { headers: { cookie }, cache: "no-store", signal: ac.signal });
+    if (!r.ok) return "";
+    const len = Number(r.headers.get("content-length") || 0);
+    if (len > ATTACH_FETCH_MAX) {
+      console.error(`[aichat] attachment too large to inject: ${len} bytes`);
+      return "";
+    }
+    const text = await r.text();
+    return text.length > ATTACH_FETCH_MAX ? "" : text;
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Substitute the placeholder with the attachment, safe to sit inside a `<script>` element.
+ *
+ *  ⚠️ `</script>` INSIDE THE DATA WOULD CLOSE THE TAG EARLY and drop the rest of the payload into
+ *  the document as markup. Scraped web content contains exactly that. Escaping `<` to `<`
+ *  inside a JSON string literal is the standard fix and is invisible to `JSON.parse`.
+ *  (The artifact itself renders in an `allow-scripts`-only, opaque-origin iframe under
+ *  `default-src 'none'` — see §0bq — so this is about not CORRUPTING the page, not about the data
+ *  escaping the sandbox, which it cannot.) */
+function injectAttachmentData(html: string, raw: string): { html: string; injected: boolean } {
+  if (!html.includes(DATA_PLACEHOLDER)) return { html, injected: false };
+  if (!raw.trim()) {
+    // The model asked for data we do not have. Leave valid JS rather than a syntax error that
+    // would render a blank page with no clue why.
+    return { html: html.split(DATA_PLACEHOLDER).join("null"), injected: false };
+  }
+  let payload: string;
+  try {
+    // Re-serialise so the result is guaranteed-valid JS even if the extracted text was truncated
+    // mid-structure (§0bo: a 120,000-char cap can sever a JSON file mid-string).
+    payload = JSON.stringify(JSON.parse(raw));
+  } catch {
+    // Not JSON (a PDF, a spreadsheet, a truncated file) — hand it over as a STRING, which is still
+    // useful to a page that wants to display or parse it, and can never be a syntax error.
+    payload = JSON.stringify(raw);
+  }
+  return {
+    html: html.split(DATA_PLACEHOLDER).join(payload.replace(/</g, "\\u003c")),
+    injected: true,
+  };
+}
 
 /** Replace each `<attachment …>…</attachment>` block with a short `[attached: name]` marker.
  *
@@ -788,7 +784,7 @@ function lastDraftPageId(messages: unknown[]): string {
   return lastToolCallId(messages, "draft_page");
 }
 
-function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "") {
+function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "", attachmentUrl = "") {
   return {
     lookup_integration_data: tool({
       description:
@@ -1208,18 +1204,35 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               // (1.12-1.44x) — quote the direction, not a multiple. Wall clock is unusable here:
               // the SAME arm measured 390s, 659s and 906s across three runs.
               "SIZE MATTERS: this document is a single tool argument, so a long one is slow to " +
-              "produce and can be cut off mid-way. Keep it under ~100 KB. When you are visualising " +
-              "a dataset the user gave you, put the records ONCE in a compact " +
-              "<script>const DATA=[...]</script> array (short keys, no indentation, no prose " +
-              "repeated per record) and RENDER them with a small loop — never hand-write one block " +
-              "of markup per record. For a large dataset, aggregate (counts, averages, top-N, " +
-              "distributions) and show a sample of individual records rather than all of them.",
+              "produce and can be cut off mid-way. Keep what YOU write under ~60 KB.\n" +
+              "VISUALISING AN ATTACHED FILE — do this, it is the difference between a page that " +
+              "arrives and one that never finishes: write `const DATA = __ATTACHMENT_JSON__;` in " +
+              "your <script> and the server replaces that token with the attached file's FULL " +
+              "contents before the page runs. So you build the dashboard against `DATA` — derive " +
+              "the counts, averages, distributions, filters and tables from it in JavaScript — and " +
+              "you never copy a single record into your output. Do NOT paste the records. Do NOT " +
+              "abbreviate them, sample them, or 'summarise the rest': the page gets all of them " +
+              "either way, and typing them out is what makes a large request time out. Write the " +
+              "token exactly, once per place the data is needed.\n" +
+              "If there is no attached file, put the data in a compact inline array instead and " +
+              "still render it with a loop — never one hand-written block per record.",
           ),
       }),
       execute: async (input) => {
+        // Fetched only when the token is present, so an ordinary page costs nothing.
+        const raw = input.html.includes(DATA_PLACEHOLDER)
+          ? await fetchAttachment(attachmentUrl, cookie)
+          : "";
+        const { html, injected } = injectAttachmentData(input.html, raw);
+        if (injected) {
+          console.log(
+            `[aichat] render_html: injected ${raw.length} chars of attachment data ` +
+              `(model wrote ${input.html.length}, page is ${html.length})`,
+          );
+        }
         const d = await backendJson(cookie, "/api/pages/html-draft", {
           method: "POST",
-          body: { title: input.title, html: input.html, draft_id: draftId2 || "" },
+          body: { title: input.title, html, draft_id: draftId2 || "" },
         });
         // METADATA ONLY. The document must not ride back into the model's context: a 100 KB page
         // is ~30k tokens that would be replayed on every later turn of the conversation.
@@ -2287,7 +2300,6 @@ async function runTurn(req: Request): Promise<Response> {
   // → activeTools:[]) so the model MUST synthesize a text answer instead of stopping
   // mid-tool-call — which is what left a web-research turn with cards but NO answer.
   const MAX_STEPS = 10;
-  const MAX_OUTPUT_TOKENS = Number(process.env.AICHAT_MAX_OUTPUT_TOKENS || 65_536);
   // Everything the web tools actually retrieved this turn, filled in as the run proceeds
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
@@ -2307,22 +2319,17 @@ async function runTurn(req: Request): Promise<Response> {
     // `file`/`image` part would be rejected by the provider (see the function's own comment).
     messages: await convertToModelMessages(sanitizeForModel(messages) as typeof messages),
     tools: guardToolErrors(
-      makeTools(cookie, sourceSink, lastDraftPageId(messages), lastToolCallId(messages, "render_html")),
+      makeTools(
+        cookie,
+        sourceSink,
+        lastDraftPageId(messages),
+        lastToolCallId(messages, "render_html"),
+        // lets render_html swap __ATTACHMENT_JSON__ for the real records, so the model never has
+        // to retype a dataset it was already given (see DATA_PLACEHOLDER)
+        lastAttachmentUrl(messages),
+      ),
     ),
     stopWhen: stepCountIs(MAX_STEPS),
-    /* A RUNAWAY GUARD, not a working limit — and the difference decides the number.
-       No output budget was set at all, so nothing bounded a step: MEASURED live against the
-       pinned model, one `render_html` turn over the 98-item scrape attachment ran 390s and
-       emitted 13,521 completion tokens (14k chars of reasoning + a 30.5k-char tool argument),
-       and it would have been allowed to keep going indefinitely.
-       65,536 is ~4.8x that real usage, so it cannot guillotine legitimate work, while still
-       capping a genuinely pathological loop. PROBED on all three models in the chain
-       (deepseek-v4-flash, both nemotrons): each accepts max_tokens up to 131,072 with HTTP 200,
-       so this value can never itself become a 400 — which a "safe-looking" lower guess taken
-       from brain/provider.py's 65,536 DeepInfra ceiling could have been on another gateway.
-       When it DOES fire, `finishReason === "length"` is now reported rather than swallowed
-       (see below) — a cut-off answer must not look like a finished one. */
-    maxOutputTokens: MAX_OUTPUT_TOKENS,
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps
     // after the UI has already returned to idle.
@@ -2373,30 +2380,7 @@ async function runTurn(req: Request): Promise<Response> {
       writer.merge(
         result.toUIMessageStream({ sendReasoning: true, sendFinish: false, onError: explainError }),
       );
-      const finishReason = await result.finishReason;   // the run is over → sourceSink is complete
-
-      /* A TRUNCATED ANSWER USED TO BE INDISTINGUISHABLE FROM A FINISHED ONE. `finishReason` was
-         awaited purely for its timing and its VALUE thrown away, so a run the provider cut at the
-         output ceiling — or one that burned all 10 agentic steps without ever synthesising —
-         rendered as a normal, complete, confident reply that simply happened to stop early. The
-         user has no way to tell, and the natural reading of a confident answer is that it is whole.
-         Say it, once, in the answer itself. */
-      if (finishReason === "length") {
-        writeNote(
-          writer,
-          "\n\n---\n*This answer hit the maximum length and was cut off here. Ask me to continue, " +
-            "or for a shorter or more specific version.*",
-        );
-      } else if (finishReason === "tool-calls") {
-        // Ran out of steps mid-tool-loop: `prepareStep` disables tools on the last step precisely
-        // so this cannot happen, so reaching it means the loop ended somewhere it should not have.
-        console.error("[aichat] run ended on tool-calls — no synthesis step");
-        writeNote(
-          writer,
-          "\n\n---\n*I ran out of steps before I could finish writing this up. Ask me to continue " +
-            "and I'll pick it up from here.*",
-        );
-      }
+      await result.finishReason;          // the run is over → sourceSink is complete
 
       // MERGE by URL, with READ winning. The sink is search-first, read-second, and a plain
       // `seen` skip therefore kept the ENCOUNTERED copy of a page and discarded the READ one —

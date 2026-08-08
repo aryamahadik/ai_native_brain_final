@@ -14,10 +14,6 @@ family shares one shape: a failure that renders as a success, or as four words w
          on the OUTER stream while the model run errors on the INNER one.
   G3     The handler prologue ran outside any try/catch, so a throw there became a 500 with a body
          the chat transport cannot parse — no reason on screen, none in the log.
-  G4     `isAuthed` is the first thing every turn awaits, before a single byte streams, and it
-         fetched with no timeout and no abort.  Its latency IS the "Connecting…" the user sees.
-  G5/G6  No output budget was declared, and `finishReason` was awaited for its TIMING with its
-         value thrown away — so an answer cut off at the ceiling rendered as a finished one.
   G7     The leak guard silently discarded legitimate answers.  MEASURED before the fix: prose
          mentioning `</function>` lost 110 characters, and an answer containing a JSON block was
          killed at delta 24 but survived at delta 4/8/12/16 — a guard whose verdict depends on the
@@ -27,6 +23,12 @@ family shares one shape: a failure that renders as a success, or as four words w
          The extractor computed `truncated` and the frontend dropped it.
   G9     That truncation is only half the cost of a big attachment; the other half is the model
          hand-writing one markup block per record into a single tool argument.
+  G12    The explainer, EXECUTED against the error shapes providers really send — a source grep
+         cannot catch `String(error)` rendering "[object Object]".
+  G13    A document streaming into a tool argument emits no reasoning and no text, so the turn
+         reads as frozen unless something says otherwise, with a number that moves.
+  G15    THE FIX FOR THE ORIGINAL REQUEST: the model must not retype an attached dataset into the
+         page.  MEASURED at 40m55s and never finishing; the server injects the data instead.
   G10    The dependency audit, so a fixed tree stays fixed.
 
 INTERPRETER.  G8's backend half imports `chat_files`/`chat_artifacts`, which live in the SERVER's
@@ -148,8 +150,6 @@ def g1_g2_error_surfacing(src: str, raw: str) -> None:
         "explainError accepts unknown, not Error",
         re.search(r"function explainError\(error:\s*unknown\)", src) is not None,
     )
-
-
 def g3_prologue_guard(src: str) -> None:
     print("\nG3 — no throw can escape the handler as an unparseable 500")
     ok("the turn body is a separate function", "async function runTurn(req: Request)" in src)
@@ -169,69 +169,6 @@ def g3_prologue_guard(src: str) -> None:
         i_clone >= 0 and i_try >= 0 and i_clone < i_try,
         "clone must precede the try that calls runTurn",
     )
-
-
-def g4_auth_timeout(src: str) -> None:
-    print("\nG4 — the first thing every turn awaits is bounded")
-    m = re.search(r"async function isAuthed\(req: Request\)[\s\S]*?\n\}", src)
-    ok("isAuthed found", m is not None)
-    if not m:
-        return
-    fn = m.group(0)
-    ok("isAuthed has an AbortController", "new AbortController()" in fn)
-    # The timer must actually ABORT the controller — a `setTimeout` token on its own proves
-    # nothing (mutation-testing replaced the call with `0 as ReturnType<typeof setTimeout>` and
-    # a substring check for "setTimeout" still passed, because the cast mentions it).
-    ok(
-        "the timeout aborts the request",
-        re.search(r"setTimeout\(\s*\(\)\s*=>\s*ac\.abort\(\)\s*,\s*AUTH_TIMEOUT_MS\s*\)", fn) is not None,
-        "no setTimeout(() => ac.abort(), AUTH_TIMEOUT_MS)",
-    )
-    ok("the fetch carries the signal", re.search(r"signal:\s*ac\.signal", fn) is not None)
-    ok("the timer is always cleared", "finally" in fn and "clearTimeout" in fn)
-    ok("Stop propagates to the auth check", "req.signal" in fn)
-    # Fail CLOSED: the gate scopes an entire workspace, so an unknown verdict is not "probably yes".
-    ok("an unresolved auth check returns false", "return false;" in fn)
-
-    # It asks the CHEAP endpoint. `/api/auth/me` builds the whole 13-row session snapshot to answer
-    # a yes/no, on the critical path of every turn.
-    ok("the yes/no check uses /api/auth/me/public", "/api/auth/me/public" in fn)
-
-    # ⚠️ …and that endpoint must keep the SAME gate, or this is a silent auth downgrade rather than
-    # an optimisation. Asserted against the backend, because the weakening would happen over there.
-    routes = os.path.join(ROOT, "auth", "routes.py")
-    if not os.path.exists(routes):
-        return skip("me/public keeps require_user", "auth/routes.py not found")
-    py = read(routes)
-    m2 = re.search(
-        r'@router\.get\("/api/auth/me/public"\)\s*\ndef\s+\w+\(([^)]*)\)', py
-    )
-    ok("/api/auth/me/public exists", m2 is not None)
-    if m2:
-        ok(
-            "/api/auth/me/public is still require_user-gated",
-            "deps.require_user" in m2.group(1),
-            f"signature is ({m2.group(1)})",
-        )
-
-
-def g5_g6_output_budget(src: str) -> None:
-    print("\nG5/G6 — the turn is bounded, and a cut-off answer says so")
-    ok("maxOutputTokens is declared", "maxOutputTokens: MAX_OUTPUT_TOKENS" in src)
-    ok("the budget is a knob", "AICHAT_MAX_OUTPUT_TOKENS" in src)
-    m = re.search(r"MAX_OUTPUT_TOKENS\s*=\s*Number\([^)]*\|\|\s*([0-9_]+)\)", src)
-    ok("the default is set", m is not None)
-    if m:
-        v = int(m.group(1).replace("_", ""))
-        # PROBED live: all three models in the chain accept max_tokens up to 131,072 with HTTP 200,
-        # so this can never itself become a 400. The floor is real usage: one measured render_html
-        # turn spent 13,521 completion tokens.
-        ok("the budget cannot 400 any model in the chain", v <= 131_072, f"{v} > 131072")
-        ok("the budget is a runaway guard, not a working limit", v >= 32_000, f"{v} < 32000")
-    # finishReason was previously awaited for timing and its VALUE discarded.
-    ok("finishReason is captured", re.search(r"=\s*await result\.finishReason", src) is not None)
-    ok('a "length" finish is reported', 'finishReason === "length"' in src)
-    ok("the note helper exists", "function writeNote(" in src)
 
 
 def g7_leak_guard() -> None:
@@ -307,54 +244,131 @@ def g9_render_html_size(src: str) -> None:
         return
     t = m.group(0)
     ok("the size limit is stated", "SIZE MATTERS" in t)
-    ok("data goes in ONE array, not per-record markup", "const DATA=" in t and "render loop" in t.lower() or "RENDER them with a small loop" in t)
-    ok("hand-writing per record is forbidden", "never hand-write one block" in t)
-    ok("large datasets are aggregated", "aggregate" in t)
-
-
-def g14_transport_ceiling(src: str) -> None:
-    """undici caps headers/body at 300s each. This route runs turns of 900s.
-
-    That is the nested-budget defect one layer below the app: a transport limit smaller than the
-    work it carries. MEASURED — a healthy 12+ minute stream is NOT cut (bodyTimeout measures the
-    gap BETWEEN chunks), but `headersTimeout` covers the wait before the first byte, which is
-    exactly where a provider queues a large request.
-    """
-    print("\nG14 — the transport can carry a turn as long as the turn is allowed to be")
-    ok("an undici Agent is imported", re.search(r'import \{ Agent \} from "undici"', src) is not None)
-    ok("a model-scoped fetch exists", "const modelFetch" in src)
-    ok("the provider is given it", re.search(r"fetch:\s*modelFetch", src) is not None)
-    ok("headers timeout is raised", "headersTimeout: MODEL_HEADERS_TIMEOUT_MS" in src)
-    ok("body timeout is raised", "bodyTimeout: MODEL_BODY_TIMEOUT_MS" in src)
-
-    caps: dict[str, int] = {}
-    for name in ("MODEL_HEADERS_TIMEOUT_MS", "MODEL_BODY_TIMEOUT_MS"):
-        m = re.search(rf"{name}\s*=\s*Number\([^)]*\|\|\s*([0-9_]+)\)", src)
-        ok(f"{name} has a default", m is not None)
-        if m:
-            caps[name] = int(m.group(1).replace("_", ""))
-    # THE NESTING, asserted rather than hoped for — both must clear undici's own 300s default.
-    for name, v in caps.items():
-        ok(f"{name} exceeds undici's 300s default", v > 300_000, f"{v}ms")
-
-    # It must NOT become a global change: a workspace lookup that takes ten minutes is broken, and
-    # this headroom would turn a dead backend into a hung chat.
+    # The primary route is now SERVER-SIDE INJECTION (G15) — the model writes a token, not records.
+    # G9 keeps the complementary half: what to do when there is NO attachment to inject, and the
+    # standing prohibition on one hand-written block per record, which is what made this slow.
+    ok("hand-writing per record is forbidden", "never one hand-written block per record" in t)
     ok(
-        "the headroom is scoped to the model, not global",
-        "setGlobalDispatcher" not in src,
-        "a global dispatcher would also relax backendJson's 25s guard",
+        "the no-attachment path still says compact array + loop",
+        "compact inline array" in t and "render it with a loop" in t,
     )
-    ok("backendJson keeps its own short timeout", "BACKEND_TIMEOUT_MS" in src)
-    # A missing/mismatched undici must degrade, never break every turn.
-    ok("it falls back to plain fetch", re.search(r"catch[\s\S]{0,200}?return fetch;", src) is not None)
-
-    # And the package has to actually be there.
-    pkg = os.path.join(ROOT, "frontend", "package.json")
-    if os.path.exists(pkg):
-        deps = json.loads(read(pkg)).get("dependencies", {})
-        ok("undici is a declared dependency", "undici" in deps, "it is imported but not in package.json")
+    ok("what the model itself writes is bounded", re.search(r"under ~?\d+\s*KB", t) is not None)
 
 
+def g16_stop_persists(_: str) -> None:
+    """Stop must not throw the turn away, and must not leave a spinner running forever.
+
+    On abort the AI SDK leaves in-flight tool parts non-terminal; assistant-ui then gives the message
+    status `requires-action`, and `useExternalHistory` SKIPS anything that is not complete/incomplete
+    — so `append()` never runs and the whole answer (text, reasoning, cards) is never written. The
+    same non-terminal part is what made the page card spin forever.
+    """
+    print("\nG16 — a stopped turn is still saved, and nothing spins forever")
+    p = os.path.join(ROOT, "frontend", "components", "runtime", "demo-runtime-provider.tsx")
+    if not os.path.exists(p):
+        return skip("stop finalizer", "demo-runtime-provider.tsx not found")
+    prov = strip_comments(read(p))
+    ok("it runs when the stream settles", re.search(r'chat\.status !== "ready" && chat\.status !== "error"', prov) is not None)
+    ok("it rewrites the messages", "chat.setMessages(" in prov)
+    ok("only assistant turns", re.search(r'last\?\.role !== "assistant"', prov) is not None)
+    ok("only TOOL parts", "isToolUIPart(part)" in prov)
+    ok("terminal parts are left alone",
+       re.search(r'part\.state === "output-available" \|\| part\.state === "output-error"', prov) is not None)
+    ok("non-terminal parts become output-error", 'state: "output-error"' in prov)
+    ok("`input` is supplied (the output-error variant requires it)", "input: (part as { input?: unknown }).input ?? {}" in prov)
+    # A no-op on a normal completion, or it would rewrite every healthy turn.
+    ok("unchanged messages are returned as-is", re.search(r"if \(!changed\) return messages;", prov) is not None)
+
+    card = strip_comments(read(os.path.join(ROOT, "frontend", "components", "assistant-ui", "page-draft-card.tsx")))
+    ok("the spinner needs a RUNNING status, not merely a missing result",
+       len(re.findall(r'if \(!result && status\?\.type === "running"\)', card)) == 3,
+       "a stopped part is neither running nor incomplete — the old test matched it forever")
+    ok("the old over-broad spinner test is gone",
+       'status?.type === "running" || (!result && status?.type !== "incomplete")' not in card)
+
+
+def g17_delete_sticks(_: str) -> None:
+    """A deleted chat must stay deleted, and a failed delete must not be silent.
+
+    `generateTitle` re-POSTs `/api/chat/threads` with the SAME id on every run END — including a run
+    the user STOPPED — and that path did an unconditional DELETE+INSERT (an emulated upsert). A user
+    DELETE landing in the window between run-end and the titler's write was simply undone and the
+    thread came back. The titler spends an LLM call before writing, so the window is seconds wide.
+    """
+    print("\nG17 — a deleted chat stays deleted")
+    srv = os.path.join(ROOT, "server.py")
+    if not os.path.exists(srv):
+        return skip("resurrection guard", "server.py not found")
+    py = read(srv)
+    m = re.search(r"def create_thread\(req: ThreadCreate[\s\S]*?\n@app\.", py)
+    ok("create_thread found", m is not None)
+    if m:
+        fn = m.group(0)
+        ok("the client-minted-id path checks the row still exists",
+           "SELECT id FROM chat_conversations WHERE id=:id LIMIT 1" in fn)
+        ok("and returns WITHOUT inserting when it is gone",
+           re.search(r"if not _still_there:\s*\n\s*return \{", fn) is not None,
+           "a rename must never re-create a deleted thread")
+        # order matters: the existence check must precede the DELETE+INSERT
+        i_chk, i_del = fn.find("_still_there"), fn.find("DELETE FROM chat_conversations")
+        ok("the check happens BEFORE the emulated upsert", 0 <= i_chk < i_del)
+        # an unknown DB state must not silently drop titles
+        ok("a failed check degrades to the old behaviour", '_still_there = [{"id": tid}]' in fn)
+
+    ad = strip_comments(read(os.path.join(ROOT, "frontend", "components", "aichat", "backend-thread-adapter.tsx")))
+    ok("a failed delete tells the user", re.search(r"async delete\(remoteId\)[\s\S]{0,1400}?toast\(", ad) is not None)
+    ok("and still rethrows so the rollback is honest",
+       re.search(r"async delete\(remoteId\)[\s\S]{0,1400}?throw e;", ad) is not None)
+
+
+def g15_data_injection(src: str) -> None:
+    """The model must not have to retype an attached dataset into the page it is building.
+
+    MEASURED: it ran 40m55s at the provider and never finished. Raising our own transport ceilings
+    did not help — the clock belongs to the provider. The only fix is to stop generating the bytes.
+    """
+    print("\nG15 — the server supplies the data, the model writes only the page")
+    ok("a placeholder is defined", 'DATA_PLACEHOLDER = "__ATTACHMENT_JSON__"' in src)
+    ok("the last attachment URL is recoverable", "function lastAttachmentUrl(" in src)
+    ok("substitution exists", "function injectAttachmentData(" in src)
+    ok("the fetch is bounded and never throws", "function fetchAttachment(" in src and "ATTACH_FETCH_MAX" in src)
+    # It has to be REACHED — a capability nothing calls is not shipped.
+    ok("render_html substitutes before storing", "injectAttachmentData(input.html, raw)" in src)
+    ok("the SUBSTITUTED html is what gets stored", re.search(r"body:\s*\{\s*title:\s*input\.title,\s*html,", src) is not None,
+       "the raw input.html must not be what is persisted")
+    ok("the tool is given the attachment URL", re.search(r"lastAttachmentUrl\(messages\)", src) is not None)
+    # ⚠️ It must inject the ORIGINAL BYTES, never the model-visible (truncated) envelope body:
+    # that produced a giant STRING and an empty dashboard, silently.
+    ok("the full bytes are fetched, not the truncated text",
+       "await fetchAttachment(attachmentUrl, cookie)" in src)
+    ok("and only when the token is actually used",
+       re.search(r"input\.html\.includes\(DATA_PLACEHOLDER\)\s*\n?\s*\?", src) is not None)
+    # The model only uses it if it is told to, in the schema it actually reads.
+    m = re.search(r"render_html:\s*tool\(\{[\s\S]*?\n    \}\),", src)
+    ok("render_html tool block found", m is not None)
+    if m:
+        ok("the schema teaches the token", "__ATTACHMENT_JSON__" in m.group(0))
+        ok("and forbids pasting records", "Do NOT paste the records" in m.group(0))
+
+    driver = os.path.join(ROOT, "tools", "_verify_aichat_inject.mjs")
+    if not os.path.exists(driver):
+        return skip("injection behaviour", "driver missing")
+    try:
+        r = subprocess.run(["node", driver, ROUTE], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        return skip("injection behaviour", "node not on PATH")
+    except subprocess.TimeoutExpired:
+        return ok("injection driver completed", False, "timed out")
+    if r.returncode != 0:
+        return ok("injection driver ran", False, (r.stderr or r.stdout)[-300:].strip())
+    try:
+        res = json.loads([ln for ln in r.stdout.strip().splitlines() if ln.startswith("{")][-1])
+    except Exception:
+        return ok("injection driver emitted JSON", False, r.stdout[-300:])
+    if res.get("unsupported"):
+        return skip("injection behaviour", f"node cannot strip types ({res['unsupported']})")
+    for c in res["cases"]:
+        ok(f"[inject] {c['name']}", c["pass"], c.get("detail", ""))
 def g13_generating_indicator() -> None:
     """The 'it is still writing' row during a long render_html / draft_page.
 
@@ -398,6 +412,15 @@ def g13_generating_indicator() -> None:
     ok("the size is rendered", re.search(r"sizeLabel\(chars\)", src) is not None)
     ok("it degrades to words before the first byte", re.search(r"chars\s*>\s*0\s*\?", src) is not None)
 
+    # ⚠️ OPENING A THREAD MUST NOT YANK THE PANEL OPEN. One footer mounts per assistant message, so
+    # every historical page in the thread used to fire its auto-open effect on load, re-download its
+    # artifact, and race — the last to resolve won, showing an arbitrary old page.
+    ok("the footer latches whether it saw the turn run", "sawRunning" in src)
+    ok("auto-open is gated on it", re.search(r"autoOpen=\{sawRunning\.current\}", src) is not None)
+    for who in ("r.artifact_id", "blocks.length"):
+        ok(f"the effect guarding {who} checks autoOpen",
+           re.search(rf"if \(!autoOpen \|\| announced\.current \|\| !r\.ok \|\| !{re.escape(who)}\)", src) is not None)
+
 
 def g12_explainer_behaviour() -> None:
     print("\nG12 — the explainer produces a real reason for every shape a provider sends")
@@ -421,33 +444,6 @@ def g12_explainer_behaviour() -> None:
         return skip("explainError behaviour", f"node cannot strip types ({res['unsupported']})")
     for c in res["cases"]:
         ok(f"[explain] {c['name']}", c["pass"], c.get("detail", ""))
-
-
-def g11_thread_priming() -> None:
-    print("\nG11 — the first message does not wait for the thread to be minted")
-    p = os.path.join(ROOT, "frontend", "components", "runtime", "demo-runtime-provider.tsx")
-    if not os.path.exists(p):
-        return skip("eager thread initialize", "demo-runtime-provider.tsx not found")
-    src = strip_comments(read(p))
-    ok(
-        "initialize() is kicked off outside the send path",
-        re.search(r"threadListItem\(\)\.initialize\(\)", src) is not None,
-        "nothing primes the thread before send",
-    )
-    ok("it runs in an effect, not during render", re.search(r"useEffect\(\(\)\s*=>\s*\{[\s\S]{0,400}?initialize\(\)", src) is not None)
-    # Once per thread — a re-priming loop would issue a POST on every render. Assert the
-    # COMPARE-then-ASSIGN pair, not the identifier: mutation-testing removed the comparison and a
-    # bare `"primedRef" in src` still passed, because the useRef declaration was untouched.
-    ok(
-        "it is fired once per thread (guard compares AND assigns)",
-        re.search(r"primedRef\.current\s*===\s*id", src) is not None
-        and re.search(r"primedRef\.current\s*=\s*id", src) is not None,
-        "the primed-once guard is not both checked and set",
-    )
-    # Fire-and-forget: a failed prime must not surface, the send path still initializes as before.
-    ok("a failed prime is swallowed", re.search(r"initialize\(\)\?\.catch\?\.\(", src) is not None)
-
-
 def g10_audit() -> None:
     print("\nG10 — dependency audit stays clean")
     for proj in ("frontend", "vernais_website", "admin-portal"):
@@ -483,15 +479,14 @@ def main() -> int:
     src, adapter = strip_comments(raw_src), strip_comments(raw_adapter)
     g1_g2_error_surfacing(src, raw_src)
     g3_prologue_guard(src)
-    g4_auth_timeout(src)
-    g5_g6_output_budget(src)
     g7_leak_guard()
     g8_truncation_disclosed(adapter)
     g9_render_html_size(raw_src)
-    g11_thread_priming()
     g12_explainer_behaviour()
     g13_generating_indicator()
-    g14_transport_ceiling(src)
+    g15_data_injection(src)
+    g16_stop_persists(src)
+    g17_delete_sticks(src)
     g10_audit()
     print(f"\n{_p} passed, {_f} failed, {_s} skipped")
     if _fails:

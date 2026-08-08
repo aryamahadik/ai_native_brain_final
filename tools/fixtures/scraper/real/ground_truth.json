@@ -261,6 +261,24 @@
    "items": 240,
    "selector": "table.wikitable.sortable tbody tr:has(td)",
    "note": "240 rows with rowspan and colspan in play, so it exercises the grid fill rather than a flat cell walk. `tbody tr` alone returns 242: the header row plus one genuinely empty <tr>. The first of the 240 is 'World', an aggregate — entity count is 239, row count is 240."
+  },
+  "wikipedia_ja": {
+   "source_url": "https://ja.wikipedia.org/wiki/%E5%9B%BD%E3%81%AE%E4%B8%80%E8%A6%A7",
+   "items": 193,
+   "selector": "table.wikitable > tbody > tr:has(> td:nth-of-type(2)):not(:has(> td:nth-of-type(3)))",
+   "note": "N4-A — THE SLUG THAT DELETED A WHOLE PAGE'S PAYLOAD. A 2-column wikitable whose headings are Japanese (日本語名称 / 現地語名称). The field-key slug filtered to [0-9a-zA-Z], so both headings produced None, the caller's `if not key: continue` dropped every field, and all 193 records came back `fields: None` while their own `text` proved the columns had been read. The SAME kind of list in Latin script returned 100% of its fields, which is what made the gap a SCRIPT problem rather than a markup one — measured on de.wikipedia's Liste der Staaten der Erde (207 of 207) in the run-#4 probe, and pinned here by the committed `wikipedia_countries` (240 of 240). The page carries THREE table.wikitable; the other two list disputed entities and have a THIRD column (国か否かに関する議論), which is what the selector's :not(td:nth-of-type(3)) excludes and why a looser `table.wikitable tr:has(td:nth-of-type(2))` re-derives 196 rather than 193. Within the country table, 204 <tr> = 1 header (th,th) + 9 kana section rows (single th: あ行…ら行) + 193 data rows (td,td) + 1 empty; the arithmetic closes exactly, which is how the count was derived without running the reader."
+  },
+  "ecb_press": {
+   "source_url": "https://www.ecb.europa.eu/press/pr/html/index.en.html",
+   "items": 10,
+   "selector": "div.sort-wrapper > dl > dt",
+   "note": "N4-B — A DATED LIST IS NOT A GLOSSARY. Eight <dl> on the page: one press-release list of 10 dt/dd pairs, and seven 2-entry metadata lists (`Abstract:`, `JEL Code:`) which the reader's min-items and median-definition-length floors already refuse, so exactly one qualifies. All 10 <dt> are dates (`7 August 2026`), and the reader used to write that date into `title`, leave `date` empty, and label the payload `term`/`definition` — glossary vocabulary for a diary. ⚠️ NOT A TRUNCATION: 62 of the page's 69 press links are navigation index pages, so 10 is the whole list. The date now goes to `date`, `title` stays absent (the entry's real name is inside the description and picking a span out of it would be an inference), and the keys are `date`/`description`."
+  },
+  "wikinews_fr": {
+   "source_url": "https://fr.wikinews.org/wiki/Accueil",
+   "items": 0,
+   "selector": null,
+   "note": "N7 — NEGATIVE CONTROL: THE PAGE'S LIST DID NOT RENDER. fr.wikinews names the DynamicPageList extension, which is not installed, so MediaWiki HTML-ESCAPED the tag and its 7 day blocks (div.journee > p) arrive in the DOM as visible text reading `<DynamicPageList> category=5 août 2026 suppresserrors=true … </DynamicPageList>`. Induction read all 7 as articles. The boilerplate pass correctly DECLINED (stripping the shared phrase leaves nothing), so nothing downstream could have caught it — the fault is that a template directive was read as content at all. ⚠️ THE 7th ITEM IS THE INTERESTING ONE: it appends `→ Voir plus` after the closing tag, so the ANCHORED rule does NOT call it a directive; refusing per-ITEM would have kept it and reported this as a ONE-article page. Refusing the GROUP is what makes 0 the answer. There is no other content list, so 0 is the whole truth rather than a refusal that costs real records."
   }
  },
  "divergences": {

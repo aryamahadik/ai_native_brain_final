@@ -64,6 +64,12 @@ GATES = [
     # absence. The gate SKIPS them with a named reason there rather than passing — but the run that
     # counts is the one where they execute.
     ("tools.verify_scraper_receipts",     "system", []),
+    # D1/D2/D3/D5 — what the page HOLDS vs what the run CARRIED, and the cache-staleness rule.
+    # ⚠️ SYSTEM, and for the same reason as its neighbour above: it IMPORTS `ai_web_scraper` and
+    # drives `process_html` end to end against a stub model, so it needs the interpreter that has
+    # the scraper stack. Under `.venv` the import dies at the module body and the whole gate is
+    # lost — a measurement belongs to an interpreter (§0bu).
+    ("tools.verify_scraper_yield",        "system", []),
     ("tools.verify_scraper_cache",        "venv",   []),
     ("tools.verify_batch_0726",           "venv",   []),
     ("tools.verify_tier_parity",          "venv",   []),

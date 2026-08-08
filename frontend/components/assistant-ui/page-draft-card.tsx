@@ -141,9 +141,11 @@ type CardProps = {
   toolCallId: string;
   result?: unknown;
   status?: { type?: string };
+  /** True only when this instance watched the turn finish — see the auto-open effects. */
+  autoOpen?: boolean;
 };
 
-const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
+const PageDraftBody = ({ toolCallId, result, status, autoOpen }: CardProps) => {
   const r = (result ?? {}) as DraftResult;
   const blocks = r.blocks ?? [];
   const openDraft = usePanel((s) => s.openPageDraft);
@@ -209,14 +211,28 @@ const PageDraftBody = ({ toolCallId, result, status }: CardProps) => {
   /* Open the preview automatically the FIRST time this draft resolves — the whole point is to see
      it — but only ever for this card. Guarded on `pageDraftId` so re-rendering an OLD card (a
      scroll, a reload, a later revision arriving) can never yank the panel back to a stale draft. */
+  /* ⚠️ ONLY WHEN THIS INSTANCE WATCHED THE TURN FINISH. `PageDraftFooter` renders once per assistant
+     message, so OPENING A THREAD mounts one of these for every historical page in it — each fires
+     this effect, each re-downloads its artifact, and whichever resolves last yanks the side panel
+     open on an arbitrary old page. `announced` does not help: it is per-instance, and on a reload
+     every instance is new. `autoOpen` is true only when the component saw `running` flip to done,
+     which is exactly "this page was just built", and is never true for history. */
   const announced = useRef(false);
   useEffect(() => {
-    if (announced.current || !r.ok || !blocks.length) return;
+    if (!autoOpen || announced.current || !r.ok || !blocks.length) return;
     announced.current = true;
     openDraft({ id: toolCallId, title: r.title || "Untitled", icon: r.icon, blocks });
-  }, [r.ok, r.title, r.icon, blocks, toolCallId, openDraft]);
+  }, [autoOpen, r.ok, r.title, r.icon, blocks, toolCallId, openDraft]);
 
-  if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
+  /* ⚠️ `running` IS NOT THE ONLY NON-TERMINAL STATE, and assuming it was is why a stopped page
+     span "Building the page…" forever. `PageDraftFooter` already returns before this body while the
+     message is running, so the `running` arm here is dead — and the real case it was matching was a
+     STOPPED tool call, whose part status resolves to the message's `requires-action`: not `running`,
+     not `incomplete`, no result. Spinner, permanently, until the user sent another message.
+     The finalizer in demo-runtime-provider now marks such parts `output-error`, so this falls
+     through to the real "couldn't build" card below; keeping the spinner arm would only bring the
+     hang back if anything ever left a part non-terminal again. */
+  if (!result && status?.type === "running") {
     return (
       <div className="aui-pgcard">
         <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
@@ -354,7 +370,11 @@ type ExportResult = { ok?: boolean; page?: { id?: string; title?: string; icon?:
 
 export const PageExportCard: ToolCallMessagePartComponent = ({ result, status }) => {
   const r = (result ?? {}) as ExportResult;
-  if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
+  /* Same narrowing as the two bodies above. This card IS rendered inline while running, so the
+     `running` arm is real here — but `!result && !== "incomplete"` also matched a STOPPED tool
+     call (status `requires-action`) and span forever. A cancelled part now carries an error
+     result, so the running test alone is both sufficient and correct. */
+  if (!result && status?.type === "running") {
     return (
       <div className="aui-pgcard">
         <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
@@ -391,7 +411,7 @@ type HtmlResult = { ok?: boolean; artifact_id?: string; title?: string; bytes?: 
 
 /** A model-authored HTML document: preview it, or turn it into a real page.
  *  Same shape as the page card — export runs IN PLACE and its durable memory is server-side. */
-const HtmlArtifactBody = ({ toolCallId, result, status }: CardProps) => {
+const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) => {
   const r = (result ?? {}) as HtmlResult;
   const openHtml = usePanel((s) => s.openHtml);
   const [sent, setSent] = useState(false);
@@ -421,14 +441,28 @@ const HtmlArtifactBody = ({ toolCallId, result, status }: CardProps) => {
     }
   }, [r.artifact_id, r.title, toolCallId, openHtml]);
 
+  /* ⚠️ ONLY WHEN THIS INSTANCE WATCHED THE TURN FINISH. `PageDraftFooter` renders once per assistant
+     message, so OPENING A THREAD mounts one of these for every historical page in it — each fires
+     this effect, each re-downloads its artifact, and whichever resolves last yanks the side panel
+     open on an arbitrary old page. `announced` does not help: it is per-instance, and on a reload
+     every instance is new. `autoOpen` is true only when the component saw `running` flip to done,
+     which is exactly "this page was just built", and is never true for history. */
   const announced = useRef(false);
   useEffect(() => {
-    if (announced.current || !r.ok || !r.artifact_id) return;
+    if (!autoOpen || announced.current || !r.ok || !r.artifact_id) return;
     announced.current = true;
     void show();
-  }, [r.ok, r.artifact_id, show]);
+  }, [autoOpen, r.ok, r.artifact_id, show]);
 
-  if (status?.type === "running" || (!result && status?.type !== "incomplete")) {
+  /* ⚠️ `running` IS NOT THE ONLY NON-TERMINAL STATE, and assuming it was is why a stopped page
+     span "Building the page…" forever. `PageDraftFooter` already returns before this body while the
+     message is running, so the `running` arm here is dead — and the real case it was matching was a
+     STOPPED tool call, whose part status resolves to the message's `requires-action`: not `running`,
+     not `incomplete`, no result. Spinner, permanently, until the user sent another message.
+     The finalizer in demo-runtime-provider now marks such parts `output-error`, so this falls
+     through to the real "couldn't build" card below; keeping the spinner arm would only bring the
+     hang back if anything ever left a part non-terminal again. */
+  if (!result && status?.type === "running") {
     return (
       <div className="aui-pgcard">
         <DotMatrix state="streaming" aria-hidden className="size-4 shrink-0" />
@@ -627,6 +661,9 @@ export const PageDraftFooter: FC = () => {
   // Hooks must run on every render, so this sits above the early return rather than inside the
   // `running` branch below.
   const showGen = useSettledDelay(!!running && !!generating, GEN_DELAY_MS);
+  // Latched, never reset: "this instance was mounted while the turn was still going".
+  const sawRunning = useRef(false);
+  if (running) sawRunning.current = true;
 
   /* ⚠️ THE "IS IT STILL WORKING" ANSWER MUST COME FIRST, ABOVE the `!last` return.
      It used to sit below it, so the indicator could only ever appear once `last` had resolved — and
@@ -652,9 +689,11 @@ export const PageDraftFooter: FC = () => {
   if (running) return null;
   const { part, html } = last;
   return html ? (
-    <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status} />
+    <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status}
+                      autoOpen={sawRunning.current} />
   ) : (
-    <PageDraftBody toolCallId={part.toolCallId} result={part.result} status={part.status} />
+    <PageDraftBody toolCallId={part.toolCallId} result={part.result} status={part.status}
+                   autoOpen={sawRunning.current} />
   );
 };
 /* eslint-enable @typescript-eslint/no-explicit-any */

@@ -13,6 +13,7 @@ import {
   useAISDKRuntime,
 } from "@assistant-ui/react-ai-sdk";
 import { useChat } from "@ai-sdk/react";
+import { isToolUIPart } from "ai";
 import {
   isDefaultTitle,
   useBackendHistoryAdapter,
@@ -47,6 +48,58 @@ function useBackendChatThreadRuntime() {
       }),
   );
   const chat = useChat({ id, transport });
+
+  /* ── STOP MUST NOT THROW THE TURN AWAY ────────────────────────────────────────────────────────
+     Pressing Stop while a tool call is in flight — which is exactly the multi-minute `render_html`
+     wait — used to lose the ENTIRE assistant turn. Reload, or switch threads and come back, and the
+     text, the reasoning and the tool cards were all gone. Four links, each read in the installed
+     packages:
+       1. on abort the AI SDK does NOT finalize in-flight tool parts (ai/dist/index.js:16961 returns
+          early on AbortError), so the part stays `state:"input-streaming"` with no output;
+       2. assistant-ui treats a tool-call part with no result as PENDING
+          (external-message-converter.js:10);
+       3. a message with a pending tool call gets status `requires-action` (auto-status.js);
+       4. and `useExternalHistory` SKIPS any message that is not `complete`/`incomplete`
+          (useExternalHistory.js:147) — so `backend-thread-adapter.append()` is never called and
+          nothing is written.
+     The same non-terminal part is also why the card span "Building the page…" forever: its status
+     resolves to the message's `requires-action`, which is neither `running` nor `incomplete`, so the
+     spinner branch matched permanently.
+
+     The library already has this exact routine — `completePendingToolCalls` in
+     useAISDKRuntime.js:116 — but it is wired only to the NEXT send, not to cancel. So run it when
+     the run ENDS: a settled stream with a non-terminal tool part is a cancelled or cut tool call,
+     and marking it errored is the truthful record AND the shape the library itself would write on
+     the next message. On a normal completion there is nothing non-terminal, so this is a no-op. */
+  useEffect(() => {
+    if (chat.status !== "ready" && chat.status !== "error") return;
+    chat.setMessages((messages) => {
+      const last = messages.at(-1);
+      if (last?.role !== "assistant") return messages;
+      let changed = false;
+      const parts = last.parts?.map((part) => {
+        if (!isToolUIPart(part)) return part;
+        if (part.state === "output-available" || part.state === "output-error") return part;
+        changed = true;
+        /* Shaped exactly like the library's own `completePendingToolCalls`: drop `approval` and
+           supply `input`, which the `output-error` variant requires but an `input-streaming` part
+           has not necessarily got yet. The cast is because that union is only expressible with the
+           per-tool generics the runtime erases here. */
+        const { approval: _approval, ...rest } = part as typeof part & { approval?: unknown };
+        return {
+          ...rest,
+          input: (part as { input?: unknown }).input ?? {},
+          state: "output-error",
+          errorText: "Stopped before this finished.",
+        } as unknown as typeof part;
+      });
+      if (!changed) return messages;
+      return [...messages.slice(0, -1), { ...last, parts }];
+    });
+    // `chat` is a fresh object every render; keying on the status alone is what makes this fire
+    // once per transition instead of on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat.status]);
   const history = useBackendHistoryAdapter();
   // EVERY file type. Each pick is uploaded to /api/chat/attachment, which extracts its text
   // (PP-OCRv6 medium for images and scanned PDFs, MarkItDown for Office, Kreuzberg for the rest,
@@ -93,36 +146,6 @@ function useBackendChatThreadRuntime() {
   transport.__internal_setGetThreadListItem(() =>
     aui.threadListItem.source ? aui.threadListItem() : undefined,
   );
-
-  /* MINT THE THREAD WHILE THEY ARE STILL TYPING.
-     `AssistantChatTransport.prepareSendMessagesRequest` awaits `threadListItem.initialize()`
-     BEFORE the /api/aichat request body exists, and for a brand-new thread that `initialize()`
-     is a real network round-trip: `POST /api/chat/threads` (backend-thread-adapter.tsx). So the
-     very first message of a conversation waits for the backend to mint a thread, and only THEN
-     starts the model call — with the composer already showing "Connecting…" for all of it.
-     It is the ONE cost in this path that is uniquely first-message, which is exactly the shape
-     of the reported symptom ("the FIRST query … got stuck at connecting").
-
-     It is worst precisely when it is most visible: `POST /api/chat/threads` is a sync FastAPI
-     route, and for ~108s after a deploy the boot-time torch warm competes with those for CPU
-     (§0ay) — MEASURED, one GIL-bound thread inflates a single ArcadeDB round-trip 28.7x.
-
-     `initialize()` is already MEMOISED by the runtime (RemoteThreadListThreadListRuntimeCore
-     keeps `initializeTask` and hands the same promise to every later caller), so starting it
-     early costs exactly one request — the same one — and the send path then awaits an
-     already-resolved promise. Fire-and-forget on purpose: a failure here must not surface, it
-     just leaves the send path to make the call itself, as it does today. */
-  const primedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!id || primedRef.current === id) return;
-    primedRef.current = id;
-    try {
-      if (aui.threadListItem.source) void aui.threadListItem().initialize()?.catch?.(() => {});
-    } catch {
-      /* the thread item is not mounted yet — the send path will initialize it as before */
-    }
-  }, [id, aui]);
-
   return runtime;
 }
 

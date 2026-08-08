@@ -1738,6 +1738,178 @@ check("D22 a NAMED table is left alone — its label already does this job, and 
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D23 THE KEY IS THE PUBLISHER'S OWN WORD — a field key that cannot be written is a field "
+        "that is silently dropped")
+# N4-A. The slug filtered a heading to `[0-9a-zA-Z]`, which is a DELETION, not a transliteration.
+# A wholly non-Latin heading came back None and `table_items`' `if not key: continue` dropped the
+# field — a whole page's payload lost with no error anywhere. Graded on the two pages that make the
+# script the only variable: the SAME list, in Japanese and in German.
+_ja_items = SX.table_items(soup_of(real_fixture("wikipedia_ja")))
+_de_items = SX.table_items(soup_of(real_fixture("wikipedia_countries")))
+_ja_fields = [i for i in _ja_items if i.get("fields")]
+check("D23 every record on ja.wikipedia's country table carries its payload — 0 of 193 did",
+      len(_ja_items) == 193 and len(_ja_fields) == 193,
+      f"({len(_ja_fields)}/{len(_ja_items)} carry fields)")
+check("D23 …and the keys are the page's OWN headings, not a romanisation of them",
+      sorted({k for i in _ja_fields for k in i["fields"]}) == ["日本語名称", "現地語名称"],
+      f"({sorted({k for i in _ja_fields for k in i['fields']})})")
+check("D23 …and the record's text still reads as the record (D12 — the key fix must not move text)",
+      "アイスランド" in (_ja_items[0].get("text") or ""), f"({_ja_items[0]['text'][:40]!r})")
+check("D23 (control) the Latin-script page that ALWAYS worked is unchanged — it is what made this "
+      "a script problem rather than a markup one",
+      all(i.get("fields") for i in _de_items) and len(_de_items) == 240,
+      f"({sum(1 for i in _de_items if i.get('fields'))}/{len(_de_items)})")
+# Accented Latin was mangled rather than kept: the filter deleted the letter it could not encode.
+check("D23 accented Latin keeps its FIRST letter — the old rule returned 'rzte'",
+      SX._label_field_name("Ärzte") == "ärzte", f"({SX._label_field_name('Ärzte')!r})")
+# ⚠️ THE PAIR IS `Straße`/`Strasse`, NOT `Größe`/`Grosse`. The obvious-looking pair does NOT collide
+#    under casefold — the umlaut still separates `grösse` from `grosse` — so a check written on it
+#    passes whether or not the rule is `.lower()`, and the mutation below reported a false "not
+#    caught" for exactly that reason. Found by the mutation harness, which is what it is for.
+check("D23 …and `ß` is lowered, never CASEFOLDED — casefolding maps it to 'ss', which makes "
+      "`Straße` and `Strasse` one key and silently drops a column",
+      SX._label_field_name("Straße") != SX._label_field_name("Strasse"),
+      f"({SX._label_field_name('Straße')!r} vs {SX._label_field_name('Strasse')!r})")
+_scripts = {"日本語名称": "ja", "Столица": "ru", "Πληθυσμός": "el", "الاسم": "ar", "면적": "ko"}
+check("D23 a heading in ANY script yields a key — every one of these returned None",
+      all(SX._label_field_name(t) for t in _scripts),
+      f"({ {t: SX._label_field_name(t) for t in _scripts} })")
+# The citation marker, and the restraint beside it.
+check("D23 a wiki citation marker is dropped from the key — `Fläche in km² [ 6 ]`",
+      SX._label_field_name("Fläche in km² [ 6 ]") == "fläche_in_km2",
+      f"({SX._label_field_name('Fläche in km² [ 6 ]')!r})")
+check("D23 (restraint) …but a bracket carrying the column's UNIT is NOT — dropping it would change "
+      "what the column means, which is the `% of world` trap one line up",
+      (SX._label_field_name("Price [USD]") == "price_usd"
+       and SX._label_field_name("Mass [kg]") == "mass_kg"),
+      f"({SX._label_field_name('Price [USD]')!r}, {SX._label_field_name('Mass [kg]')!r})")
+check("D23 (regression) every ASCII heading keeps the spelling it already shipped",
+      [SX._label_field_name(t) for t in ("Email Address", "% of world", "ratingCount", "  ")]
+      == ["email_address", "pct_of_world", "rating_count", None],
+      f"({[SX._label_field_name(t) for t in ('Email Address', '% of world', 'ratingCount', '  ')]})")
+
+
+def _old_label_key(label):
+    """The rule as it shipped before N4-A — stated here so the collision check is a COMPARISON."""
+    t = str(label or "").strip()
+    if not t:
+        return None
+    for sym, word in SX._LABEL_SYMBOLS:
+        t = t.replace(sym, word)
+    t = SX._CAMEL_RX.sub(r"_\1", t)
+    return re.sub(r"[^0-9a-zA-Z]+", "_", t).strip("_").lower()[:80] or None
+
+
+# ⚠️ THE ONE WAY THIS FIX COULD BE WORSE THAN THE DEFECT. `table_items` drops a key it has already
+# seen, so if the new rule mapped two headings that USED to differ onto one key, it would trade a
+# whole-page loss for a per-column one — the same silent drop wearing different clothes. Measured
+# over every <th> on every page of the real corpus rather than argued.
+_new_collisions = []
+for _n in sorted(_GT):
+    _labels = {re.sub(r"\s+", " ", th.get_text(" ", strip=True))
+               for th in soup_of(real_fixture(_n)).find_all("th", limit=400)}
+    _by_new = {}
+    for _l in _labels:
+        _by_new.setdefault(SX._label_field_name(_l), set()).add(_l)
+    for _k, _ls in _by_new.items():
+        if _k is not None and len(_ls) > 1 and len({_old_label_key(x) for x in _ls}) > 1:
+            _new_collisions.append((_n, _k, sorted(_ls)))
+check("D23 the new rule introduces NO key collision the old rule did not already have — a key that "
+      "cannot be written is dropped, and so is a key written twice",
+      not _new_collisions, f"(collisions: {_new_collisions[:3]})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D24 A DATED <dl> IS A DIARY, NOT A GLOSSARY — the `<dt>` names a role, and the role can "
+        "be a date")
+# N4-B. Every ecb.europa.eu/press entry came back `title='7 August 2026'`, `date=None`,
+# `fields={'term': …, 'definition': …}` — titled with a date, unplaceable in time, and a payload
+# claiming to be a glossary. The judgement mirrors `_date_columns` (D22): list-level, same bar.
+_ecb = SX.dl_items(soup_of(real_fixture("ecb_press")))
+check("D24 every ecb.europa.eu press entry is placeable in time — 0 of 10 were",
+      len(_ecb) == 10 and all(i.get("date") for i in _ecb),
+      f"({sum(1 for i in _ecb if i.get('date'))}/{len(_ecb)}, first={_ecb[0].get('date') if _ecb else None})")
+check("D24 …and no record is TITLED with its own date",
+      not any(SX._is_dateish(str(i.get("title") or "")) for i in _ecb),
+      f"(titles: {[i.get('title') for i in _ecb[:3]]})")
+check("D24 …and the payload no longer claims to be a glossary",
+      sorted({k for i in _ecb for k in (i.get("fields") or {})}) == ["date", "description"],
+      f"({sorted({k for i in _ecb for k in (i.get('fields') or {})})})")
+check("D24 …and the entry's real title reaches the FRONT of its text, where the date used to sit",
+      _ecb and _ecb[0]["text"].startswith("Letters to MEPs"), f"({_ecb[0]['text'][:46]!r})")
+# The control that matters: a glossary is still a glossary.
+_glo = SX.dl_items(soup_of(real_fixture("python_glossary")))
+check("D24 (control) docs.python.org's glossary is untouched — 174 term/definition records, none "
+      "of them dated",
+      (len(_glo) == 174 and sorted({k for i in _glo for k in (i.get("fields") or {})})
+       == ["definition", "term"] and not any(i.get("date") for i in _glo)),
+      f"({len(_glo)}, keys={sorted({k for i in _glo for k in (i.get('fields') or {})})}, "
+      f"dated={sum(1 for i in _glo if i.get('date'))})")
+# ⚠️ LIST-LEVEL, NEVER PER-ENTRY — reading half a list as a glossary and half as a diary would give
+# one page two vocabularies. A glossary that happens to define a date stays a glossary.
+_MIXED_DL = ("<html><body><dl>"
+             + "<dt>1 March 2026</dt><dd>" + "x" * 60 + "</dd>"
+             + "".join(f"<dt>term{k}</dt><dd>{'y' * 60}</dd>" for k in range(5))
+             + "</dl></body></html>")
+_mixed = SX.dl_items(soup_of(_MIXED_DL))
+check("D24 a <dl> whose terms are MOSTLY words stays a glossary, even with a date-shaped term in it",
+      len(_mixed) == 6 and sorted({k for i in _mixed for k in (i.get("fields") or {})})
+      == ["definition", "term"],
+      f"({len(_mixed)}, keys={sorted({k for i in _mixed for k in (i.get('fields') or {})})})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D25 AN UNRENDERED TEMPLATE DIRECTIVE IS NOT CONTENT — a rendered page never shows its own "
+        "tags")
+# N7. fr.wikinews names an extension that is not installed, so MediaWiki HTML-escaped the tag and
+# induction read all 7 escaped directives as the page's article list.
+_wn_rep = []
+_wn_items, _wn_reader = SX.shape_items(soup_of(real_fixture("wikinews_fr")), report=_wn_rep)
+check("D25 fr.wikinews.org is claimed by nobody — its 7 'articles' are template directives",
+      not _wn_items and not _wn_reader, f"({len(_wn_items)} items, reader={_wn_reader!r})")
+# ⚠️ NON-VACUITY: the page must be refused BY THIS RULE, not by some other one that happens to fire
+# first — otherwise the check passes with the fix reverted. Same shape as D9's regularity anchor.
+check("D25 …and it is refused FOR THAT REASON, not by some unrelated rule firing first",
+      any("unrendered template directive" in str(_e.get("why", "")) for _e in _wn_rep),
+      f"(reasons: {[str(_e.get('why'))[:44] for _e in _wn_rep if not _e.get('ok')][:3]})")
+check("D25 the rule names no tag — a different extension on a different wiki is caught too",
+      SX._is_unrendered_markup("<dpl>category=News count=10 mode=ordered</dpl>"))
+# The controls. A matching tag pair alone is NOT enough, or a documentation page loses its examples.
+check("D25 (restraint) an HTML CODE SAMPLE is not a directive — matching names, but a prose body",
+      not SX._is_unrendered_markup('<div class="card">Hello world</div>')
+      and not SX._is_unrendered_markup('<a href="/x">Read the announcement</a>'))
+check("D25 (restraint) prose that merely CONTAINS a tag is untouched",
+      not SX._is_unrendered_markup("Use <div> to group content")
+      and not SX._is_unrendered_markup("x = 1 and y = 2 are the settings"))
+check("D25 (restraint) a lone self-closing tag is deliberately NOT matched — nothing measured needs "
+      "it, and an item whose text is one tag is what a page teaching HTML publishes",
+      not SX._is_unrendered_markup("<references />"))
+check("D25 (restraint) an unmatched closing name is not a tag — the back-reference is the rule",
+      not SX._is_unrendered_markup("<Foo a=1 b=2></Bar>"))
+# ⚠️ THE 7th ITEM IS WHY THIS IS REFUSED AT THE GROUP AND NOT AT THE ITEM. Six of fr.wikinews' seven
+#    are the bare directive; the seventh appends `→ Voir plus`, so the ANCHORED rule declines it —
+#    correctly, because matching a directive anywhere in a body would strip prose that quotes one.
+#    Refusing per-item would therefore have kept that one and called the page a ONE-article list,
+#    which is worse than the seven it started with. Measured, not argued.
+_wn_texts = []
+_real_rule = SX._is_unrendered_markup
+try:
+    SX._is_unrendered_markup = lambda _t: False        # what WOULD have been claimed
+    _wn_texts = [str(i.get("text") or "") for i in SX.induce_items(soup_of(real_fixture("wikinews_fr")))]
+finally:
+    SX._is_unrendered_markup = _real_rule
+check("D25 (anchor) the page really did produce 7 directive items — the refusal above is not a page "
+      "that induction was going to decline anyway",
+      len(_wn_texts) == 7 and all(t.startswith("<DynamicPageList>") for t in _wn_texts),
+      f"({len(_wn_texts)} items)")
+check("D25 …and the rule is ANCHORED: the one item carrying trailing prose is NOT called a directive",
+      sum(1 for t in _wn_texts if SX._is_unrendered_markup(t)) == 6
+      and not SX._is_unrendered_markup(_wn_texts[6]),
+      f"({sum(1 for t in _wn_texts if SX._is_unrendered_markup(t))}/7 match; "
+      f"7th tail={_wn_texts[6][-16:]!r})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
 section("D9 MUTATION TABLE — every check above must be able to go RED")
 
 # ⚠️ EVERY MUTATION IS ASSERTED TO HAVE APPLIED BEFORE ITS VERDICT IS BELIEVED. A replacement that
@@ -2501,6 +2673,73 @@ def _dl_nofields(node):
 mutate_src("a <dl>'s declared term/definition roles report nothing", "dl_items", _dl_nofields,
            _probe_dl_fields)
 mutate_src("a <th>-named column reports nothing", "table_items", _dl_nofields, _probe_tbl_fields)
+
+# ── D23/D24/D25 ──────────────────────────────────────────────────────────────────────────────────
+# ⚠️ The wikipedia_ja soup is parsed ONCE and reused: it is 1.1 MB and `mutate_src` runs its probe
+#    twice. Safe because no reader here decomposes — `_text` says so explicitly and D20 grades it.
+_JA_SOUP = soup_of(real_fixture("wikipedia_ja"))
+_probe_ja_fields = lambda: sum(1 for i in SX.table_items(_JA_SOUP) if i.get("fields"))  # noqa: E731
+_probe_ss_collide = lambda: (SX._label_field_name("Straße")                             # noqa: E731
+                             == SX._label_field_name("Strasse"))
+_probe_unit_bracket = lambda: SX._label_field_name("Price [USD]")                       # noqa: E731
+_ECB_SOUP = soup_of(real_fixture("ecb_press"))
+_probe_ecb_dated = lambda: sum(1 for i in SX.dl_items(_ECB_SOUP) if i.get("date"))      # noqa: E731
+_probe_mixed_dl = lambda: sorted({k for i in SX.dl_items(soup_of(_MIXED_DL))            # noqa: E731
+                                  for k in (i.get("fields") or {})})
+_WN_SOUP = soup_of(real_fixture("wikinews_fr"))
+_probe_wikinews = lambda: len(SX.induce_items(_WN_SOUP))                                # noqa: E731
+_probe_code_sample = lambda: SX._is_unrendered_markup(                                  # noqa: E731
+    '<div class="card">Hello world</div>')
+
+# N4-A — the deletion this replaced, restored verbatim.
+mutate_src("a field key is ASCII-filtered again, so a non-Latin heading is deleted (N4-A)",
+           "_label_field_name",
+           _ret_const(r"""re.sub(r'[^0-9a-zA-Z]+', '_',"""
+                      r""" _CAMEL_RX.sub(r'_\1', str(label or '').strip()))"""
+                      r""".strip('_').lower()[:80] or None"""),
+           _probe_ja_fields)
+mutate_src("…and the key is CASEFOLDED rather than lowered, so `Straße` and `Strasse` become one key",
+           "_label_field_name",
+           _ret_const(r"""re.sub(r'\W+', '_', str(label or '').strip(),"""
+                      r""" flags=re.UNICODE).strip('_').casefold()[:80] or None"""),
+           _probe_ss_collide)
+# ⚠️ A KNOB mutation, not a source one: the restraint lives in the REGEX, and widening it to any
+#    trailing bracket is exactly the over-reach the check beside it forbids.
+mutate_knob("the citation stripper is widened to ANY trailing bracket, eating the column's unit",
+            "_LABEL_CITE_RX", re.compile(r"\s*\[[^\]]*\]\s*$"), _probe_unit_bracket)
+
+
+def _dl_never_dated(node):
+    """Remove the dated-list judgement — every <dl> is read as a glossary again."""
+    for n in ast.walk(node):
+        if (isinstance(n, ast.Assign) and n.targets and isinstance(n.targets[0], ast.Name)
+                and n.targets[0].id == "is_dated"):
+            n.value = ast.Constant(value=False)
+    return node
+
+
+def _dl_dated_per_entry(node):
+    """Drop the LIST-level agreement bar to a single entry — the D22 mistake, in the <dl> reader."""
+    for n in ast.walk(node):
+        if (isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.GtE)
+                and "_KIND_AGREE" in ast.unparse(n.comparators[0])):
+            n.comparators = [ast.Constant(value=1)]
+    return node
+
+
+mutate_src("a dated <dl> is read as a glossary again — the date returns to the title (N4-B)",
+           "dl_items", _dl_never_dated, _probe_ecb_dated)
+mutate_src("…and the dated judgement is made PER ENTRY, so one date-shaped term converts a glossary",
+           "dl_items", _dl_dated_per_entry, _probe_mixed_dl)
+
+# N7 — both halves of the rule, separately.
+mutate_src("an unrendered template directive is content again (N7 — fr.wikinews' 7 'articles')",
+           "_is_unrendered_markup", _ret_const("False"), _probe_wikinews)
+mutate_src("…and the directive-body requirement is dropped, so a matching tag pair is enough and an "
+           "HTML code sample is refused as a directive",
+           "_is_unrendered_markup",
+           _ret_const("bool(_ESCAPED_ELEMENT_RX.match(str(text or '').strip()))"),
+           _probe_code_sample)
 
 
 print()

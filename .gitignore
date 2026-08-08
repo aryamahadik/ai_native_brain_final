@@ -64,6 +64,9 @@ $SP/
 scrape_ws*.json
 _webscrape*.json
 _scrape_*.json
+# breadth-validation run artifacts (tools/validate_at_scale.py writes these to the repo root).
+# 18 were committed in 368086f before this rule existed; they are generated output, not source.
+atscale_*.json
 
 # DB migration tarballs / large local artifacts — NEVER commit
 arcade_migrate.tar.gz

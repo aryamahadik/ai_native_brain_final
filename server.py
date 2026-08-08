@@ -1382,10 +1382,27 @@ def create_thread(req: ThreadCreate = ThreadCreate()):
     # if the model/key is unavailable. So the sidebar shows a real title, not the raw message.
     title = generate_thread_title(raw) if raw and raw.lower() != "new chat" else "New chat"
     if _cid and tid == _cid:
-        # client-minted id (optimistic create): a thread-list heal may already have reconstructed this
-        # row from its messages → delete first so the INSERT can't duplicate it (emulated upsert; the
-        # project forbids the unique index a real UPSERT needs). list_threads rebuilds from messages,
-        # so the brief no-row window is harmless.
+        # A CLIENT-MINTED ID IS ONLY EVER A RENAME. The one caller that supplies `id` is the frontend's
+        # `generateTitle`, which re-POSTs here with the SAME id to reuse this endpoint's AI titler
+        # (backend-thread-adapter.tsx). It fires on every run END — including a run the user STOPPED.
+        #
+        # ⚠️ SO THIS PATH MUST NOT RESURRECT A DELETED THREAD, and it used to. The DELETE+INSERT below
+        # is an emulated upsert (the project forbids the unique index a real UPSERT needs), and it ran
+        # unconditionally: a user DELETE landing in the window between run-end and the titler's write
+        # was simply undone, and the thread reappeared in the sidebar. From the outside that is exactly
+        # "I deleted this chat and I can't get rid of it".
+        #
+        # The titler also spends an LLM call BEFORE writing (generate_thread_title above), which makes
+        # that window seconds wide rather than milliseconds — so this was not a rare race.
+        #
+        # Renaming something that no longer exists is a no-op, not a create. Check, then act.
+        try:
+            _still_there = arcade_query(
+                "SELECT id FROM chat_conversations WHERE id=:id LIMIT 1", {"id": tid})
+        except Exception:
+            _still_there = [{"id": tid}]   # unknown → behave as before rather than silently drop a title
+        if not _still_there:
+            return {"id": tid, "title": title, "created_at": ts, "updated_at": ts}
         try:
             arcade_command("DELETE FROM chat_conversations WHERE id=:id", {"id": tid})
         except Exception:

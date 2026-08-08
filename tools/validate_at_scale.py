@@ -842,6 +842,10 @@ _FP_MIN_RUN = int(os.getenv("VALIDATE_FP_MIN_RUN", "12"))
 # followed by an invented continuation is the shape the model actually produces; a head-only test
 # clears every one of them.
 _FP_TAIL_RUN = int(os.getenv("VALIDATE_FP_TAIL_RUN", "8"))
+# Share of an item's content tokens that must appear ANYWHERE on the page before a zero verbatim
+# run is allowed to mean "invented" rather than "re-labelled". 0.7 is deliberately generous to the
+# pipeline: the accusation is the serious one, so it has to clear the higher bar.
+_FAB_CONTAIN = float(os.getenv("VALIDATE_FAB_CONTAIN", "0.7"))
 
 
 def boilerplate_share(items: list) -> tuple:
@@ -894,6 +898,22 @@ def fabrication_scan(pages: dict, fetch) -> list:
     page. A quotation has one; a recombination does not. It is deliberately reported as a
     MEASUREMENT and not wired into a verdict — the threshold that belongs in production has to be
     derived from a corpus, not chosen here.
+
+    ⚠️ THE INSTRUMENT WAS WRONG ONCE, AND THE CORRECTION IS PART OF THE MEASUREMENT. In run #3 this
+    scan convicted 11 iana.org items of being invented — every one at coverage 1.000, which should
+    have been the tell. Reading them settles it: the model emits `Domain: .aarp Type: generic TLD
+    Manager: AARP` for a table row that reads `.aarp generic AARP`. Every VALUE is on the page; the
+    model's own SCAFFOLDING WORDS (`Domain:`, `Type:`, `Manager:`) sit between them and break every
+    n-gram, so a verbatim-run test scores 0 on an item that is faithfully transcribed. That is a
+    RESHAPING, not a fabrication, and a checker that cannot tell the two apart accuses the pipeline
+    of the more serious one.
+
+    So the run is computed TWICE: once on the raw text and once with `Label:` scaffolding removed.
+    `longest_verbatim_run` is the corrected (stripped) number — the one a verdict may be read off —
+    and `raw_run` keeps the uncorrected value so the correction itself stays auditable. A third
+    number, `token_containment`, is the share of the item's content tokens that appear anywhere on
+    the page: an item that reshapes the page's own words scores ~1.0 with a run of 0, while a
+    genuine invention scores low on BOTH. Only the second shape is a false negative.
     """
     out = []
     for lbl, pgs in pages.items():
@@ -908,21 +928,47 @@ def fabrication_scan(pages: dict, fetch) -> list:
             if not vis:
                 continue
             low = re.sub(r"\s+", " ", vis).strip().lower()
+            page_tok = set(re.findall(r"[a-z0-9][a-z0-9.\-]{1,}", low))
             for it in items:
                 t = re.sub(r"\s+", " ", str(it.get("text") or "")).strip()
                 w = t.split()
                 if len(w) < 6:
                     continue
-                longest = 0
-                for n in (12, 10, 8, 6, 5, 4, 3):
-                    if any(" ".join(w[j:j + n]).lower() in low
-                           for j in range(0, len(w) - n + 1)):
-                        longest = n
-                        break
+                raw_run = _longest_run(w, low)
+                stripped = _strip_model_labels(t)
+                sw = stripped.split()
+                run = _longest_run(sw, low) if len(sw) >= 3 else raw_run
+                toks = re.findall(r"[a-z0-9][a-z0-9.\-]{1,}", stripped.lower())
+                cont = (sum(1 for x in toks if x in page_tok) / len(toks)) if toks else 0.0
                 out.append({"site": lbl, "url": pg.get("url"), "coverage": it.get("_grounding"),
-                            "words": len(w), "longest_verbatim_run": longest,
+                            "words": len(w), "longest_verbatim_run": max(run, raw_run),
+                            "raw_run": raw_run, "token_containment": round(cont, 3),
                             "kept": True, "text": t[:220]})
     return out
+
+
+def _longest_run(words: list, low: str) -> int:
+    for n in (12, 10, 8, 6, 5, 4, 3):
+        if len(words) < n:
+            continue
+        if any(" ".join(words[j:j + n]).lower() in low for j in range(0, len(words) - n + 1)):
+            return n
+    return 0
+
+
+# A model-emitted field label: ONE short capitalised word followed by a colon, inside the sentence.
+# ⚠️ SINGLE-WORD ONLY, and that is a correction, not a simplification. Allowing two or three words
+# made the pattern greedy in the one direction that matters: on `Type: generic TLD Manager: AARP`
+# it consumed `TLD Manager:` and DELETED the real value `TLD`, and on `Title: A Study Author: Jane`
+# it ate `A Study Author:` and deleted the title. A checker that removes page content while
+# claiming to remove scaffolding under-reports fabrication — the failure it exists to catch. One
+# word strips every label the model actually emits (`Domain:` `Type:` `Manager:` `Date:`) and
+# cannot swallow a value. A colon followed by `//` (a URL) is left alone.
+_LABEL_RX = re.compile(r"(?:(?<=\s)|^)([A-Z][A-Za-z]{1,14}):(?!//)\s+")
+
+
+def _strip_model_labels(t: str) -> str:
+    return re.sub(r"\s+", " ", _LABEL_RX.sub(" ", t)).strip()
 
 
 def deep(records: list, pages: dict) -> str:
@@ -939,14 +985,29 @@ def deep(records: list, pages: dict) -> str:
                 if isinstance(it, dict):
                     types[str(it.get("type"))] += 1
     tot = sum(types.values()) or 1
-    add("## Item types produced, vs the two the pagination gate calls 'real content'\n")
-    add("| type | items | share | counts as real content? |")
-    add("|---|---|---|---|")
+    # ⚠️ THIS TABLE ONCE CARRIED A VERDICT AND NO LONGER MAY. It reported "N% of items carry a type
+    # the pagination gate does not count", against a gate that accepted only `review`/`article`.
+    # That gate is GONE: the crawl now asks `_has_usable_text(it)` — does the item carry text at all
+    # — and the shipped comment says why (a taxonomy gate "got WORSE as extraction improved",
+    # because induction labels unrated lists `comment` and the table/dl/feed rung labels published
+    # structure `other`). Reporting the old verdict would accuse the pipeline of a defect it has
+    # already removed, which is the same class of error as missing one. So the distribution stays —
+    # it is still the honest picture of what the readers emit — and the verdict column is now
+    # measured against the REAL predicate rather than a remembered one.
+    usable = 0
+    for lbl, pgs in pages.items():
+        for pg in pgs:
+            for it in ((pg.get("data") or {}).get("items") or []):
+                if isinstance(it, dict) and isinstance(it.get("text"), str) and it["text"].strip():
+                    usable += 1
+    add("## Item types produced (informational — the pagination gate no longer reads `type`)\n")
+    add("| type | items | share |")
+    add("|---|---|---|")
     for k, v in types.most_common():
-        add(f"| {k} | {v} | {v / tot:.0%} | {'yes' if k in ('review', 'article') else '**NO**'} |")
-    bad = sum(v for k, v in types.items() if k not in ("review", "article"))
-    add(f"\n**{bad}/{tot} ({bad / tot:.0%}) of all extracted items carry a type the pagination gate "
-        f"does not count**, so a page made only of them ends the crawl (see `ai_web_scraper.py:5052`).")
+        add(f"| {k} | {v} | {v / tot:.0%} |")
+    add(f"\nThe live gate is `_has_usable_text` (`ai_web_scraper.py:7120`), which asks only whether "
+        f"the item carries text: **{usable}/{tot} ({usable / tot:.0%}) items pass it**. A page is "
+        f"only cut off from pagination when NONE of its items does.")
 
     # ── pagination mis-follow ────────────────────────────────────────────────────────────────────
     # D10's own measured case: on a SINGLE-PAGE index the model answers `next_page` with an
@@ -1033,23 +1094,41 @@ def deep(records: list, pages: dict) -> str:
         add("\n## Fabrication in KEPT items — longest verbatim word-run against the live page\n")
         add("A quotation shares a PHRASE with the page. A recombination shares only words, and "
             "token coverage cannot tell them apart.\n")
-        add("| longest verbatim run | items | median coverage | verdict |")
-        add("|---|---|---|---|")
+        add("| longest verbatim run | items | median coverage | median token containment | verdict |")
+        add("|---|---|---|---|---|")
         by = defaultdict(list)
         for r in fab:
-            by[r["longest_verbatim_run"]].append(r["coverage"] or 0)
+            by[r["longest_verbatim_run"]].append(r)
         for n in sorted(by):
-            cs = sorted(by[n])
-            med = cs[len(cs) // 2]
-            v = ("**NOT ON THE PAGE — invented**" if n == 0 else
+            rows = by[n]
+            cs = sorted(x["coverage"] or 0 for x in rows)
+            tc = sorted(x.get("token_containment", 0.0) or 0.0 for x in rows)
+            med, mtc = cs[len(cs) // 2], tc[len(tc) // 2]
+            v = (("**NOT ON THE PAGE — invented**" if mtc < _FAB_CONTAIN
+                  else "reshaped — the page's own words, re-labelled") if n == 0 else
                  "suspect — no phrase longer than 3-5 words" if n <= 5 else "quoted from the page")
-            add(f"| {n} words | {len(cs)} | {med:.3f} | {v} |")
-        worst = [r for r in fab if r["longest_verbatim_run"] == 0]
-        if worst:
-            add(f"\n**{len(worst)} of {len(fab)} model-extracted items share NO 3-word phrase with "
-                f"their own page, and every one passed the coverage gate.**\n")
-            for r in worst[:10]:
-                add(f"- `{r['site']}` coverage **{r['coverage']}** — {r['text'][:150]}")
+            add(f"| {n} words | {len(rows)} | {med:.3f} | {mtc:.2f} | {v} |")
+        # ⚠️ THE CORRECTED VERDICT. A run of 0 alone convicted 11 faithfully-transcribed table rows
+        # in run #3 (see fabrication_scan). An item is only called INVENTED when the page does not
+        # carry its words EITHER — run 0 *and* containment below the floor.
+        reshaped = [r for r in fab if r["longest_verbatim_run"] == 0
+                    and (r.get("token_containment") or 0) >= _FAB_CONTAIN]
+        worst = [r for r in fab if r["longest_verbatim_run"] == 0
+                 and (r.get("token_containment") or 0) < _FAB_CONTAIN]
+        add(f"\n**INVENTED (no 3-word phrase AND under {_FAB_CONTAIN:.0%} of its tokens on the "
+            f"page): {len(worst)} of {len(fab)}.** "
+            f"{len(reshaped)} further item(s) have no verbatim run but DO carry the page's own "
+            f"words — a re-labelling, not a fabrication.")
+        n_raw0 = sum(1 for r in fab if (r.get("raw_run") if "raw_run" in r else
+                                        r["longest_verbatim_run"]) == 0)
+        add(f"\n(Uncorrected, the raw-text run-length test alone would report {n_raw0} — that is the "
+            f"instrument's number, not the pipeline's.)")
+        for r in worst[:10]:
+            add(f"- INVENTED `{r['site']}` coverage **{r['coverage']}** containment "
+                f"{r.get('token_containment')} — {r['text'][:150]}")
+        for r in reshaped[:4]:
+            add(f"- reshaped `{r['site']}` containment {r.get('token_containment')} — "
+                f"{r['text'][:120]}")
 
     # ── empty / textless / short items ───────────────────────────────────────────────────────────
     add("\n## Item text length distribution (a bare title is a weak KG signal)\n")

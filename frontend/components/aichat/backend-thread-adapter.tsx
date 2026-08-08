@@ -26,6 +26,7 @@ import {
   type ThreadMessage,
 } from "@assistant-ui/react";
 import { createAssistantStream } from "assistant-stream";
+import { toast } from "@/lib/notify";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 const ENVELOPE_KEY = "__aui";
@@ -141,9 +142,20 @@ export function useBackendThreadListAdapter(): RemoteThreadListAdapter {
       async unarchive() {},
 
       async delete(remoteId) {
-        await api(`/api/chat/threads/${encodeURIComponent(remoteId)}`, {
-          method: "DELETE",
-        });
+        /* ⚠️ A FAILED DELETE IS OTHERWISE COMPLETELY SILENT. `useThreadListItemDelete` calls this
+           without awaiting or catching, and the runtime's optimistic update ROLLS BACK on a
+           rejection — so the thread vanishes for one frame and comes straight back, with nothing
+           logged and nothing shown. Say it out loud; the throw is preserved so the rollback (which
+           is correct — the row really is still there) still happens. */
+        try {
+          await api(`/api/chat/threads/${encodeURIComponent(remoteId)}`, {
+            method: "DELETE",
+          });
+        } catch (e) {
+          toast("Couldn't delete that chat — please try again.", { type: "error" });
+          console.error("[chat] delete thread failed:", e);
+          throw e;
+        }
       },
 
       async generateTitle(remoteId, messages: readonly ThreadMessage[]) {

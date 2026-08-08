@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from collections import Counter, defaultdict
 
 # ── knobs ────────────────────────────────────────────────────────────────────────────────────────
@@ -283,6 +284,53 @@ def _is_decorative(el) -> bool:
     return False
 
 
+# An element written as LITERAL TEXT — `<Name …> … </Name>` with the two names matching — whose
+# interior is `key=value` directives rather than sentences.
+_ESCAPED_ELEMENT_RX = re.compile(r"^<\s*([A-Za-z][\w:.-]*)\b[^<>]*>(.*)</\s*\1\s*>$", re.S)
+_DIRECTIVE_RX = re.compile(r"[A-Za-z_][\w.-]*\s*=\s*\S")
+_MIN_DIRECTIVES = 2
+
+
+def _is_unrendered_markup(text: str) -> bool:
+    """The text is a TEMPLATE DIRECTIVE the page failed to render, not something the page says.
+
+    ⚠️ A RENDERED PAGE NEVER SHOWS ITS OWN TAGS. When a wiki names an extension that is not
+    installed, its parser gives up and HTML-ESCAPES the tag, so the directive arrives in the DOM as
+    a visible text node — indistinguishable from prose to every reader here. MEASURED on
+    fr.wikinews.org's front page: induction returned 7 items, one per day heading, and 6 of them read
+    `<DynamicPageList> category=5 août 2026 suppresserrors=true stablepages=only … </DynamicPageList>`
+    and nothing else. The boilerplate pass correctly declined to strip the shared phrase (removing it
+    would have left nothing), so nothing downstream could have caught it: the fault is that this was
+    read as content at all.
+
+    ⚠️ THE 7th IS WHY THE MATCH IS ANCHORED, AND WHY THE CALLER REFUSES THE GROUP. Its text is the
+    same directive followed by `→ Voir plus`, so it is NOT purely a directive and this returns False
+    for it — correctly, because a rule that matched a directive ANYWHERE in a body would strip real
+    prose that happens to quote one. Refusing per-ITEM would therefore have left that single item
+    standing and reported fr.wikinews as a one-article page, which is worse than the seven. The
+    group-level refusal at the call site is what makes the anchoring safe.
+
+    The signal is STRUCTURAL and names no tag. This corpus already spans German, French, Japanese
+    and Spanish wikis and the next one will use a different extension, so a name list would be
+    obsolete on arrival. Two things have to hold together, and neither alone is enough:
+
+    · the whole text is ONE element with a MATCHING closing name — prose that merely contains a `<`
+      does not match, and the name back-reference is what makes it a tag rather than a comparison;
+    · its interior is at least `_MIN_DIRECTIVES` `key=value` parameters — which is what separates a
+      directive from a CODE SAMPLE. `<div class="card">Hello world</div>` in a documentation list is
+      an element with matching names too, and its body is prose, so it is NOT flagged.
+
+    A lone self-closing tag (`<references />`) is deliberately NOT matched. It would be easy to add
+    and nothing measured needs it, while an item whose text is a single tag is exactly what a page
+    teaching HTML publishes — an unmeasured rule that can refuse a real page is not worth having.
+    """
+    t = str(text or "").strip()
+    if not (t.startswith("<") and t.endswith(">")):
+        return False
+    m = _ESCAPED_ELEMENT_RX.match(t)
+    return bool(m) and len(_DIRECTIVE_RX.findall(m.group(2))) >= _MIN_DIRECTIVES
+
+
 def _num(v):
     if v is None or isinstance(v, bool):
         return None
@@ -433,6 +481,14 @@ def _prop_field_name(raw: str) -> str | None:
 # would silently change what the column means, which is worse than either keeping or dropping it.
 _LABEL_SYMBOLS = (("%", " pct "), ("#", " num "), ("&", " and "))
 
+# A trailing WIKI CITATION MARKER on a column heading — `Fläche in km² [ 6 ]`, `Ärzte [note 2]`.
+# ⚠️ DELIBERATELY NARROW: only a bracket group whose entire content is a reference NUMBER (or the
+# word `note`/`nb` and a number). `Price [USD]` and `Mass [kg]` keep their brackets, because there
+# the bracket carries the column's UNIT and dropping it would silently change what the column means
+# — the same trap `_LABEL_SYMBOLS` above records for `% of world`. Anchored at the end and applied
+# repeatedly, since a heading may carry two markers.
+_LABEL_CITE_RX = re.compile(r"\s*\[\s*(?:\d{1,3}|(?:note|nb)\s*\.?\s*\d{1,3})\s*\]\s*$", re.I)
+
 
 def _label_field_name(label: str) -> str | None:
     """A `<th>` / `<dt>` label → a field key. Deliberately looser than `_prop_field_name`.
@@ -443,14 +499,46 @@ def _label_field_name(label: str) -> str | None:
     there is no vocabulary to check it against, so it is transliterated faithfully instead. Both
     land on the same key for the same word (`Email Address` → `email_address`), which is what keeps
     a consumer from having to learn a per-reader spelling.
+
+    ⚠️ THE LABEL'S OWN LETTERS ARE KEPT, WHATEVER SCRIPT THEY ARE IN — THIS IS NOT ASCII.
+    This used to filter to `[0-9a-zA-Z]`, which is not a transliteration but a deletion, and it
+    failed in two directions at once. MEASURED on ja.wikipedia.org's 193-row country table: every
+    heading is Japanese (`日本語名称`, `現地語名称`), every key came back `None`, and the caller's
+    `if not key: continue` dropped the payload — **193 of 193 records carried `fields: None`** while
+    their own `text` proved the columns had been read. The same page in German returned 207 of 207.
+    A whole-page silent payload loss, invisible from anywhere downstream. In the other direction it
+    quietly mangled Latin it *could* have kept: `Ärzte` → `rzte`, losing the first letter of the
+    word, and `Größe` → `gr_e`.
+
+    So there is ONE rule for every script: keep the letters and digits the publisher wrote, and
+    replace runs of anything else with `_`. Not romanisation — romanising faithfully needs a
+    per-script table and, for Japanese, a kanji-reading dictionary, none of which is available in a
+    stdlib-only module; a half-romanisation that drops what it cannot map is exactly the deletion
+    being removed here. The key stays stable (the same label always yields the same key) and stays
+    machine-usable (it is a JSON object key, which is Unicode by definition).
+
+    ⚠️ `.lower()`, NEVER `.casefold()`. Casefolding maps `ß` → `ss`, which makes `Straße` and
+    `Strasse` the SAME key (MEASURED — and note it does NOT collide `Größe` with `Grosse`, because
+    the umlaut still separates them, so the pair that looks like the obvious example is not one).
+    The caller drops a key it has already seen, so a collision is a silent column loss of the very
+    kind this docstring exists to record. Measured across both corpora, the rule below introduces
+    no key collision that did not already exist.
+
+    NFKC first, so two headings that differ only in compatibility form agree: `km²` → `km2`,
+    full-width `Ａ` → `A`, the `ﬁ` ligature → `fi`. It leaves `ß` and every CJK character alone.
     """
-    t = str(label or "").strip()
+    t = unicodedata.normalize("NFKC", str(label or "")).strip()
+    while True:
+        stripped = _LABEL_CITE_RX.sub("", t)
+        if stripped == t or not stripped:
+            break                      # a label that is ONLY a citation keeps it — else it vanishes
+        t = stripped
     if not t:
         return None
     for sym, word in _LABEL_SYMBOLS:
         t = t.replace(sym, word)
     t = _CAMEL_RX.sub(r"_\1", t)
-    return re.sub(r"[^0-9a-zA-Z]+", "_", t).strip("_").lower()[:80] or None
+    return re.sub(r"\W+", "_", t, flags=re.UNICODE).strip("_").lower()[:80] or None
 
 
 def _prop_value(el, subject_attr: str):
@@ -1177,12 +1265,34 @@ def dl_items(soup, report: list | None = None) -> list[dict]:
 
     if len(qualifying[0]) > MAX_CLAIMABLE_ITEMS:
         return []                       # see MAX_CLAIMABLE_ITEMS: the caller would truncate it
+    terms_text = [_join_slots(_text(t) for t in ts) for ts, _d in qualifying[0]]
+    # ⚠️ A `<dt>` RUN THAT IS DATES IS A DATED LIST, NOT A GLOSSARY — the SAME judgement `_date_columns`
+    # makes for an unnamed table's date column, at the same `_KIND_AGREE` bar and for the same reason:
+    # one date-shaped `<dt>` could be a glossary entry ABOUT a date, and a whole list of them is the
+    # page describing itself. MEASURED on ecb.europa.eu/press: every one of its 10 entries came back
+    # `title='7 August 2026'`, `date=None`, `fields={'term': '7 August 2026', 'definition': …}` — so
+    # every record was titled with a date, none could be placed in time, and the payload claimed to be
+    # a GLOSSARY, which is what `term`/`definition` mean. The real title sat mid-`text` behind the date.
+    # A LIST-level decision, never a per-entry one: reading half a list as a glossary and half as a
+    # diary would give one page two vocabularies.
+    dated = [t for t in terms_text if _is_dateish(t)]
+    is_dated = bool(terms_text) and len(dated) >= _KIND_AGREE * len(terms_text)
     out = []
-    for terms, defs in qualifying[0]:
-        term = _join_slots(_text(t) for t in terms)
+    for (_terms, defs), term in zip(qualifying[0], terms_text):
         body = _join_slots(_text(d) for d in defs)
         if not body:
             return []
+        if is_dated:
+            # The date goes to `date` and NOT into `text` — D7's lesson, which moved 384 rust-lang
+            # dates out of a title they had been glued to. `title` stays absent rather than guessed:
+            # the entry's real name is somewhere inside the description, and picking a span out of it
+            # would be an inference, not a reading.
+            out.append({"declared_type": None, "title": None, "text": body,
+                        "rating": None, "best": None, "date": _iso_date(term),
+                        "scale_declared": False,
+                        "fields": {k: v for k, v in (("date", term), ("description", body)) if v}
+                                  or None})
+            continue
         # ⚠️ THE FIELD KEYS ARE `term`/`definition`, NOT THE TERM ITSELF. Keying on the term would
         # give a 174-entry glossary 174 DIFFERENT field names, one per record — a payload no
         # consumer can index, and not what the format declares anyway. `<dt>` and `<dd>` name two
@@ -2346,6 +2456,25 @@ def induce_items(soup, report: list | None = None) -> list[dict]:
                                "classes": "/".join(_sig[1]) or "-", "data": "/".join(_sig[2]) or "-",
                                "why": "an item has no readable body slot — the group's shape is "
                                       "not understood"})
+            return []
+        if _is_unrendered_markup(body):
+            # ⚠️ THE GROUP IS REFUSED, NOT THE ITEM — the same rule the body refusal above states, for
+            # the same reason: dropping the directive entries would return a list SHORTER than the one
+            # on the page and call it complete, which is D5 one item at a time. A page whose repeated
+            # shape holds template directives is a page whose content did not render, so there is no
+            # list here to read; the model gets it, which is what happened before this reader existed.
+            # ⚠️ HONEST COST: were a page to publish real records AND a directive block in ONE group,
+            # this would decline the real ones too. That is the safe direction (declining is always
+            # allowed; claiming wrongly never is), and it is not observed — MEASURED over all 84 pages
+            # of both corpora it fires on exactly one, fr.wikinews.org. There, 6 of the 7 items are the
+            # bare directive and the 7th appends `→ Voir plus`, which the anchored rule declines: per-
+            # ITEM refusal would have kept that one and called the page a one-article list. Refusing
+            # the group is what turns 7 wrong records into 0 rather than into 1.
+            if report is not None:
+                report.append({"sig": _sig, "ok": False, "n": len(items), "tag": _sig[0],
+                               "classes": "/".join(_sig[1]) or "-", "data": "/".join(_sig[2]) or "-",
+                               "why": "an item's text is an unrendered template directive, not "
+                                      "content — the page's list did not render"})
             return []
         rating, best = _rating_and_scale(it)
         if rating is not None and best is None:

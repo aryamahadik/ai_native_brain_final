@@ -447,6 +447,28 @@ def g5_cache_staleness() -> None:
 
     check("G5 counters exist and are separable",
           all(k in C.stats() for k in ("suspect", "rechecked", "replaced")))
+
+    # ⚠️ TWO SCOPES, AND THE RUN SUMMARY MUST READ THE RIGHT ONE. `scraper_cache._stats` is
+    # PROCESS-lifetime, which is correct for `cache.info()` and wrong beside a per-run hit count:
+    # MEASURED, the validation harness scrapes eight sites in one process and the summary printed
+    # "3 hit(s) contradicted" under a site that had one. A number that silently means something
+    # other than what its neighbours mean is the defect class this whole file is about.
+    fn = ast.get_source_segment(SRC, next(
+        n for n in ast.walk(TREE) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.name == "scrape_multiple_urls_to_file"))
+    for k in ("cache_suspect", "cache_rechecked", "cache_replaced"):
+        check(f"G5 scope: `{k}` is a PER-RUN ledger counter", k in S._EXTRACT_LEDGER)
+        rsrc = ast.get_source_segment(SRC, next(
+            n for n in ast.walk(TREE) if isinstance(n, ast.FunctionDef)
+            and n.name == "reset_extract_ledger"))
+        check(f"G5 scope: `{k}` is zeroed per run", f'"{k}"' in rsrc)
+    check("G5 scope: the run summary reads the per-run ledger, not the process-lifetime stats",
+          "_ext['cache_suspect']" in fn and "_cst" not in fn, "still reading _cache.stats()")
+    ph = ast.get_source_segment(SRC, next(
+        n for n in ast.walk(TREE) if isinstance(n, ast.FunctionDef) and n.name == "process_html"))
+    check("G5 scope: …and BOTH ledgers are booked at each of the three decision points",
+          all(ph.count(f"record_extract_event({k}=1)") == 1
+              for k in ("cache_suspect", "cache_rechecked", "cache_replaced")))
     s0 = C.stats()
     C.record_recheck(suspect=1, rechecked=1, replaced=1)
     s1 = C.stats()
@@ -556,7 +578,51 @@ def g6_end_to_end() -> None:
         check("G6 …and the answer it keeps is the one it already had",
               len(out["items"]) == 1, f"items={len(out['items'])}")
 
-        # ── 5. the knob switches the whole mechanism off ────────────────────────────────────────
+        # ── 5. ⚠️ THE COST CHECK THAT MATTERS MOST, and the one this gate was missing ───────────
+        # Every check above can be satisfied by a mechanism that re-extracts on EVERY hit — the
+        # `checked` flag alone bounds each entry to one extra call, so a broken evidence gate still
+        # looks fine once an entry has been verified. MUTATION-CAUGHT: dropping the evidence test
+        # entirely (`_suspect = True`) left this gate fully green, i.e. it would have shipped a
+        # mechanism that pays full price for the FIRST hit of every page in the corpus.
+        #
+        # So the isolating case: a HEALTHY, NEVER-CHECKED entry. Nothing may fire on it.
+        C.clear()
+        plan["seq"] = [_answer(12)]
+        calls["n"] = 0
+        S.process_html(html, "https://x.test/list", "records")          # cold, stores a GOOD answer
+        check("G6 cold stored a healthy answer", calls["n"] == 1, f"calls={calls['n']}")
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_answer(0)]                                      # must never be reached
+        out = json.loads(S.process_html(html, "https://x.test/list", "records"))
+        _s1 = C.stats()
+        check("G6 a HEALTHY, never-checked hit is served FREE — no re-extraction at all",
+              calls["n"] == 0 and len(out["items"]) == 12, f"calls={calls['n']}")
+        check("G6 …and is not even booked as suspect (the evidence gate, in isolation)",
+              _s1["suspect"] == _s0["suspect"] and _s1["rechecked"] == _s0["rechecked"],
+              f"{_s0['suspect']}→{_s1['suspect']} suspect, "
+              f"{_s0['rechecked']}→{_s1['rechecked']} rechecked")
+        check("G6 …and the saving IS credited, because this time it was really made",
+              S.llm_ledger()["by_job"].get("extract", {}).get("cache_hits", 0) >= 1,
+              str(S.llm_ledger()["by_job"].get("extract", {}).get("cache_hits")))
+
+        # …and a page whose readers can measure NOTHING can never trigger a re-check, however poor
+        # the stored answer looks. Evidence, not suspicion — that is the whole rule.
+        blind = "<html><body><article><p>One paragraph of prose and nothing repeating.</p>" \
+                "</article></body></html>"
+        C.clear()
+        plan["seq"] = [_answer(1, page_n=1)]
+        calls["n"] = 0
+        S.process_html(blind, "https://x.test/blind", "records")
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_answer(12)]
+        S.process_html(blind, "https://x.test/blind", "records")
+        check("G6 no reader evidence → never suspect, never re-extracted (most hits)",
+              calls["n"] == 0 and C.stats()["suspect"] == _s0["suspect"],
+              f"calls={calls['n']} suspect {_s0['suspect']}→{C.stats()['suspect']}")
+
+        # ── 6. the knob switches the whole mechanism off ────────────────────────────────────────
         C.clear()
         S.SCRAPER_CACHE_RECHECK = False
         try:
@@ -574,10 +640,472 @@ def g6_end_to_end() -> None:
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G7  N4-C · the re-check reaches a page refused for SIZE, and never one merely refused
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# MEASURED over the 39 saved DOMs of run #4: 5 pages carry `_reader_over_cap` and only 2 of those
+# carry any `measured` decline, so on `iana_root_db` (a 1,595-row table) and `gov_uk_search` the D2
+# re-check was UNREACHABLE — a 1-item cached answer for a page whose own table reader refused it was
+# served free, forever.
+#
+# ⚠️ AND THE FIX IS NOT "FEED `_reader_over_cap` IN". That key is built by `_is_size_refusal`, whose
+# numeric-first branch fires on DISMISSALS, and MEASURED the contamination is the common case:
+#     iana   1596 ← "no shared class or data-attribute — a run of bare prose or links"
+#     gov_uk  897 ← "the group sits inside a region the page declares is chrome (role=\"search\")"
+#             …and that chrome record is gov_uk's ONLY over-cap record.
+# Both are counts of elements a reader had just declared are NOT records — the exact taxonomy G1
+# pins. So the two directions below are one test, not two: the size refusal must arm the gate and
+# the dismissal must not.
+# ⚠️ THE ROWS ARE DELIBERATELY VARIED. A table of near-identical rows is eaten by
+# `strip_shared_boilerplate` before grounding ever runs, which makes an answer's survival depend on
+# how many items it happened to contain — so the cost checks below would be measuring the cleanup
+# pass rather than the cache gate. Varied rows ground the same way at 3 items and at 12.
+_TLD_ROWS = [("wren", "sponsored", "Aviary Trust Holdings", "Reykjavik"),
+             ("quarry", "generic", "Basalt Mineral Board", "Perth"),
+             ("lantern", "generic", "Photic Registry Group", "Osaka"),
+             ("marsh", "country-code", "Wetlands Authority", "Cork"),
+             ("gantry", "infrastructure", "Portside Logistics Union", "Rotterdam"),
+             ("vellum", "sponsored", "Manuscript Conservators", "Bologna"),
+             ("thistle", "country-code", "Highland Naming Council", "Inverness"),
+             ("cobalt", "generic", "Pigment Standards Institute", "Dresden"),
+             ("harrow", "generic", "Tillage Equipment Syndicate", "Lincoln"),
+             ("plinth", "sponsored", "Monument Records Bureau", "Athens"),
+             ("kestrel", "country-code", "Falconry Register", "Ulaanbaatar"),
+             ("saffron", "generic", "Spice Provenance Council", "Herat")]
+
+
+def _tld_row(i):
+    n, kind, org, city = _TLD_ROWS[i % len(_TLD_ROWS)]
+    return f"{n}{i}", kind, f"{org} {i}", city
+
+
+def _oversize_table_page():
+    """The iana shape: a table past `MAX_CLAIMABLE_ITEMS`, refused with NO count (`n=0`)."""
+    import scraper_extract as X
+    rows = []
+    for i in range(X.MAX_CLAIMABLE_ITEMS + 20):
+        nm, kind, org, city = _tld_row(i)
+        rows.append(f"<tr><td>.{nm}</td><td>{kind}</td><td>{org}</td><td>{city}</td></tr>")
+    return ("<html><body><main><table><tr><th>Domain</th><th>Type</th><th>Manager</th>"
+            "<th>City</th></tr>" + "".join(rows) + "</table></main></body></html>")
+
+
+def _table_answer(k):
+    """A model answer whose text is VERBATIM off `_oversize_table_page`, so grounding keeps it.
+
+    ⚠️ THE TEXT IS BARE ROW TOKENS, NOT A SENTENCE. Wrapping the values in a shared template
+    ("`.x` is a generic domain managed by …") makes every item carry the same connective words, so
+    `strip_shared_boilerplate` removes them and the survival rate then depends on the item COUNT —
+    MEASURED, 3 items survived whole and 12 came back as 9. That would have made every cost check
+    below a measurement of the cleanup pass. With bare tokens the fixture grounds exactly at
+    0/1/3/6/8/12, so a changed item count can only mean the cache gate did something.
+    """
+    items = []
+    for i in range(k):
+        nm, kind, org, city = _tld_row(i)
+        items.append({"type": "other", "title": f".{nm}",
+                      "text": f".{nm} {kind} {org} {city}",
+                      "sentiment": "neutral", "confidence": 0.5})
+    return json.dumps({"page_type": "records", "overall_sentiment": "neutral",
+                       "overall_confidence": 0.8, "items": items,
+                       "pagination": {"type": "none", "href": None, "has_link": False}})
+
+
+def _chrome_region_page():
+    """The gov_uk shape: a huge `role="search"` region and NO genuine size refusal anywhere."""
+    import scraper_extract as X
+    n = X.MAX_CLAIMABLE_ITEMS + 20
+    return ("<html><body><div role=\"search\"><ul>"
+            + "".join(f"<li class=\"f\"><a href=\"/f/{i}\">Filter option number {i} for the "
+                      f"search facet</a></li>" for i in range(n))
+            + "</ul></div><main><p>One paragraph of prose.</p></main></body></html>")
+
+
+def g7_size_refusal_channel() -> None:
+    section("G7  N4-C · a size refusal arms the re-check; a dismissal never does")
+    cap = S.SCRAPER_MAX_ITEMS_PER_PAGE
+
+    # ── the discriminator itself, on the corpus's own decline records, VERBATIM ─────────────────
+    iana_table = {"reader": "table", "n": 0,
+                  "why": "the table is larger than this reader may claim completely"}
+    iana_dismiss = {"reader": "induction", "n": 1596,
+                    "why": "no shared class or data-attribute — a run of bare prose or links"}
+    govuk_chrome = {"reader": "induction", "n": 897,
+                    "why": "the group sits inside a region the page declares is chrome "
+                           "(role=\"search\")"}
+    peps_over = {"reader": "induction", "n": 552, "measured": True,
+                 "why": "552 items exceeds the 500 cap — cannot be read completely"}
+    w3c_meas = {"reader": "induction", "n": 1240, "measured": True,
+                "why": "item shapes disagree (only 11% of paths are common)"}
+
+    check("G7 iana: an UNCOUNTED table refusal IS a size refusal (the channel D2 could not see)",
+          S._size_refused([iana_table]))
+    check("G7 peps: a counted over-cap refusal is one too", S._size_refused([peps_over]))
+    check("G7 ⚠️ iana's 1596 is a DISMISSAL — on its own it arms nothing",
+          not S._size_refused([iana_dismiss]), "1596 bare prose/link elements are not records")
+    check("G7 ⚠️ gov_uk's 897 is a chrome DISMISSAL — on its own it arms nothing",
+          not S._size_refused([govuk_chrome]), "897 search-widget divs are not records")
+    check("G7 …and that is gov_uk's ONLY over-cap record, so the page stays free",
+          S._partial_read_marks([govuk_chrome], 1).get("_reader_over_cap") == 897
+          and S._page_record_evidence([govuk_chrome]) == (0, False),
+          str(S._page_record_evidence([govuk_chrome])))
+    check("G7 a measured count is unaffected — it was already the working channel",
+          S._page_record_evidence([w3c_meas]) == (1240, False))
+    # ⚠️ w3c's 1240 is OVER the cap and `measured`, and it is still NOT a size refusal: "item shapes
+    # disagree" is a READ failure that merely happens to be large. Counting it would mislabel it in
+    # the caller's log line and buy nothing — the floor channel already arms that page.
+    check("G7 …and a large MEASURED read-failure is not relabelled a size refusal",
+          not S._size_refused([w3c_meas]) and w3c_meas["n"] > cap,
+          "the floor channel already arms it; this one would only mislabel it")
+    check("G7 …and the two channels combine without either overwriting the other",
+          S._page_record_evidence([iana_table, iana_dismiss, w3c_meas]) == (1240, True))
+    check("G7 no declines at all → no evidence", S._page_record_evidence([]) == (0, False))
+    check("G7 rubbish declines never raise",
+          S._page_record_evidence([None, {}, 7, {"n": "x", "measured": True}]) == (0, False))
+
+    # ⚠️ THE FLAG IS NOT A COUNT. `(0, True)` means "not empty, size unknown" and must never be
+    # read as "the page holds nothing" — the misreading this whole channel exists to prevent.
+    fl, sr = S._page_record_evidence([iana_table])
+    check("G7 a bare refusal yields floor 0 meaning UNKNOWN, with the flag carrying the fact",
+          fl == 0 and sr is True, f"({fl}, {sr})")
+
+    # ── and on real markup, end to end through the readers ──────────────────────────────────────
+    from bs4 import BeautifulSoup
+    for label, html, want_ref in (("oversize table (iana)", _oversize_table_page(), True),
+                                  ("chrome region (gov_uk)", _chrome_region_page(), False)):
+        d: list = []
+        S.deterministic_extract(BeautifulSoup(html, "html.parser"), declines=d)
+        mk = S._partial_read_marks(d, 1)
+        fl, sr = S._page_record_evidence(d)
+        check(f"G7 {label}: reaches `_reader_over_cap` either way (the receipt is unchanged)",
+              mk.get("_reader_over_cap") is not None and mk.get("_reader_partial") is True,
+              str(mk.get("_reader_over_cap")))
+        check(f"G7 {label}: measured evidence is 0 — the old gate could not fire",
+              S._measured_candidates(d) < S.SCRAPER_INDUCTION_MIN_ITEMS, f"={fl}")
+        check(f"G7 {label}: size_refused is {want_ref} — the NEW gate {'arms' if want_ref else 'stays shut'}",
+              sr is want_ref, f"over_cap={mk.get('_reader_over_cap')} size_refused={sr}")
+    check("G7 …so the two pages are separated by the REASON, not by the number they both carry",
+          True)
+
+    # ── wiring: the re-check must actually read the new channel ─────────────────────────────────
+    ph_node = next(n for n in ast.walk(TREE)
+                   if isinstance(n, ast.FunctionDef) and n.name == "process_html")
+    ph = ast.get_source_segment(SRC, ph_node)
+    check("G7 wiring: the cache re-check reads `_page_record_evidence`, not `_measured_candidates`",
+          "_page_record_evidence(_declines)" in ph
+          and "_expect = _measured_candidates(_declines)" not in ph)
+
+    # ⚠️ ASSERT ON CODE, NOT ON SUBSTRINGS. The first version of this check was
+    # `"_reader_over_cap" not in ph` and it FAILED against a COMMENT this very fix had just
+    # written — the same way round it usually bites (a comment satisfying a check that should have
+    # gone red). Comments are not in the AST, so the walk below can only ever see a real reference.
+    ph_strs = {n.value for n in ast.walk(ph_node)
+               if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    ph_names = {n.id for n in ast.walk(ph_node) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(ph_node) if isinstance(n, ast.Attribute)}
+    check("G7 wiring: …and `_reader_over_cap` is NEVER what arms it (AST, not text)",
+          "_reader_over_cap" not in ph_strs and "_reader_over_cap" not in ph_names,
+          "a dismissal count must not buy a model call")
+    check("G7 wiring: the ratio trigger is guarded by a KNOWN floor",
+          "_floor_ok and _have < _expect * SCRAPER_CACHE_MIN_YIELD" in ph,
+          "an unknown count must not be divided against")
+    check("G7 wiring: `_measured_candidates` still serves the receipt, unchanged",
+          "expect = _measured_candidates(declines)" in SRC)
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G8  N4-D · a stated verdict ships with the record that justifies it
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# `_reader_over_cap: 1596` reached the run file with nothing in `_reader_declines` supporting it:
+# iana emits 35 declines, gov_uk 49, w3c 532, mdn 166, and the slice is 12, so the one record
+# carrying the count sat behind the floor chatter and was ranked out. That cost a validation pass a
+# wrong intermediate conclusion, caught only by recomputing on a saved DOM — i.e. the artifact was
+# not self-supporting, which is the one thing a receipt is for.
+def g8_justifying_record() -> None:
+    section("G8  N4-D · the record behind a stated number survives the cap")
+    cap = S._DECLINES_PER_PAGE
+    # ⚠️ THE FILLER HAS TO BE NON-LOW-VALUE OR THE FIXTURE PROVES NOTHING. My first version used
+    # "only N item(s)" chatter throughout — which the EXISTING demotion already sinks, so the old
+    # ranking floated the justifying record to the front and the "non-vacuous" check passed against
+    # a defect it had not reproduced. The real mechanism is the opposite: iana emits 13 declines
+    # that are NOT low-value (8 chrome-region + 3 vocabulary + the table refusal + the 1596), the
+    # slice is 12, and the record carrying the count is LAST in document order.
+    floor_noise = [{"reader": "induction", "n": 1, "why": "only 1 item"} for _ in range(cap * 3)]
+    chatter = [{"reader": "induction", "n": 5,
+                "why": "the group sits inside a region the page declares is chrome (role=\"nav\")"}
+               for _ in range(cap * 3)]
+
+    for label, verdict_key, rec in (
+            ("iana `_reader_over_cap` (uncounted table refusal)", "_reader_over_cap",
+             {"reader": "table", "n": 0,
+              "why": "the table is larger than this reader may claim completely"}),
+            ("iana `_reader_over_cap` (the 1596 the file states)", "_reader_over_cap",
+             {"reader": "induction", "n": 1596,
+              "why": "no shared class or data-attribute — a run of bare prose or links"}),
+            ("w3c `_reader_expected` = 1240", "_reader_expected",
+             {"reader": "induction", "n": 1240, "measured": True,
+              "why": "item shapes disagree (only 11% of paths are common)"}),
+            ("nasa `_reader_expected` = 53", "_reader_expected",
+             {"reader": "induction", "n": 53, "measured": True,
+              "why": "median item text 31 chars < 40"})):
+        # The justifying record LAST, behind three capfuls of chatter — the real document order.
+        dec = floor_noise + chatter + [rec]
+        mk = S._partial_read_marks(dec, n_items=1)
+        shipped = mk.get("_reader_declines") or []
+        check(f"G8 {label}: the verdict is stated", mk.get(verdict_key) is not None,
+              str(mk.get(verdict_key)))
+        check(f"G8 {label}: the record justifying it is IN the shipped slice",
+              any(r is rec for r in shipped), f"{len(shipped)} shipped of {len(dec)}")
+        check(f"G8 {label}: the slice is still capped", len(shipped) <= cap, f"{len(shipped)}")
+
+    # ⚠️ NON-VACUOUS: without the promotion the record is genuinely lost, so this is a real fix
+    # and not a fixture that would have passed anyway.
+    rec = {"reader": "induction", "n": 1596,
+           "why": "no shared class or data-attribute — a run of bare prose or links"}
+    dec = floor_noise + chatter + [rec]
+
+    def _old_rank(ds):
+        def lv(d):
+            w = str(d.get("why") or "")
+            if not w.startswith("only "):
+                return False
+            try:
+                return int(d.get("n") or 0) < S.SCRAPER_INDUCTION_MIN_ITEMS
+            except (TypeError, ValueError):
+                return True
+        return ([d for d in ds if not lv(d)] + [d for d in ds if lv(d)])[:cap]
+    check("G8 non-vacuous: the OLD ranking dropped that record (the measured defect)",
+          not any(r is rec for r in _old_rank(dec)))
+
+    # IDENTITY, NOT EQUALITY — equal dicts from different readers must not stand in for each other.
+    twin = dict(rec)
+    dec2 = [twin] + chatter + [rec]
+    mk2 = S._partial_read_marks(dec2, n_items=1)
+    check("G8 identity: the promotion keeps BOTH equal records, not one standing for the other",
+          sum(1 for r in (mk2.get("_reader_declines") or []) if r is rec or r is twin) == 2)
+
+    # The promotion must not swallow the slice: 1-3 records qualify per page across the corpus.
+    dec3 = [{"reader": "induction", "n": 900 + i, "measured": True,
+             "why": f"item shapes disagree {i}"} for i in range(40)]
+    mk3 = S._partial_read_marks(dec3, n_items=1)
+    check("G8 the promoted tier is itself capped — it cannot crowd the slice out",
+          len(mk3.get("_reader_declines") or []) == cap)
+
+    # Ordering and the pre-existing demotion must both survive.
+    good = {"reader": "induction", "n": 71, "why": "item shapes disagree"}
+    mk4 = S._partial_read_marks(floor_noise + [good], n_items=1)
+    ship4 = mk4.get("_reader_declines") or []
+    check("G8 unchanged: an informative decline still outranks floor chatter",
+          ship4 and ship4[0] is good)
+    check("G8 unchanged: no declines → no marks", S._partial_read_marks([]) == {})
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G9  N4-C · END TO END: the iana shape is re-extracted, the gov_uk shape is served FREE
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# ⚠️ THE ISOLATING CASE IS BUILT FIRST HERE, DELIBERATELY. G6 records that dropping the evidence
+# test entirely (`_suspect = True`) left that gate fully green, because `checked` bounds each entry
+# to one extra call and hides a broken gate once the entry has been verified. So the FIRST thing
+# asserted below is the never-checked healthy hit — the only shape in which a broken evidence gate
+# cannot hide.
+def g9_size_refusal_e2e() -> None:
+    section("G9  N4-C · end to end, both directions, with the cost measured")
+    tmp = tempfile.mkdtemp(prefix="yieldgate-n4c-")
+    C._reset_for_tests(path=os.path.join(tmp, "c.sqlite3"), ttl_days=7, max_mb=64, enabled_=True)
+    iana, govuk = _oversize_table_page(), _chrome_region_page()
+    calls = {"n": 0}
+    plan: dict = {"seq": []}
+    real = S.generate_content_with_intelligent_fallback
+
+    def stub(**kw):
+        calls["n"] += 1
+        return plan["seq"].pop(0) if plan["seq"] else _table_answer(0)
+    S.generate_content_with_intelligent_fallback = stub
+    try:
+        # ── ISOLATING CASE FIRST: a healthy, NEVER-CHECKED hit on a size-refused page ───────────
+        # If the new channel armed on evidence it does not have, this is where it shows.
+        C.clear()
+        plan["seq"] = [_table_answer(12)]
+        calls["n"] = 0
+        S.process_html(iana, "https://iana.test/db", "records")
+        check("G9 cold on the size-refused page stored a healthy answer", calls["n"] == 1)
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_table_answer(0)]                      # must never be reached
+        out = json.loads(S.process_html(iana, "https://iana.test/db", "records"))
+        check("G9 ISOLATING: a healthy never-checked hit is FREE even on a size-refused page",
+              calls["n"] == 0 and len(out["items"]) == 12, f"calls={calls['n']}")
+        check("G9 …and is not even booked suspect (the flag is not a blanket re-extract)",
+              C.stats()["suspect"] == _s0["suspect"], f"{_s0['suspect']}→{C.stats()['suspect']}")
+
+        # ⚠️ AND A NON-ZERO-BUT-SMALL ANSWER IS ALSO FREE HERE. The refusal carries NO count, so
+        # there is nothing to run a ratio against; judging 3 items against an unknown would be
+        # reading "size unknown" as "the page holds nothing".
+        C.clear()
+        plan["seq"] = [_table_answer(3)]
+        calls["n"] = 0
+        S.process_html(iana, "https://iana.test/db", "records")
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_table_answer(12)]
+        out = json.loads(S.process_html(iana, "https://iana.test/db", "records"))
+        check("G9 ISOLATING: a small non-zero answer is served free — unknown ≠ nothing",
+              calls["n"] == 0 and len(out["items"]) == 3 and C.stats()["suspect"] == _s0["suspect"],
+              f"calls={calls['n']} items={len(out['items'])}")
+
+        # ── THE FIX: a ZERO answer on a page a reader refused for size IS re-extracted ──────────
+        C.clear()
+        plan["seq"] = [_table_answer(0)]
+        calls["n"] = 0
+        S.process_html(iana, "https://iana.test/db", "records")
+        check("G9 cold stored the poisoned 0-item answer", calls["n"] == 1)
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_table_answer(12)]
+        out = json.loads(S.process_html(iana, "https://iana.test/db", "records"))
+        check("G9 FIX: the 0-item entry is re-extracted exactly ONCE", calls["n"] == 1,
+              f"calls={calls['n']}")
+        check("G9 …and the better answer is what the page now carries", len(out["items"]) == 12,
+              f"items={len(out['items'])}")
+        check("G9 …booked suspect → rechecked → replaced",
+              C.stats()["suspect"] > _s0["suspect"] and C.stats()["replaced"] > _s0["replaced"],
+              str(C.stats()))
+        calls["n"] = 0
+        plan["seq"] = [_table_answer(0)]
+        out = json.loads(S.process_html(iana, "https://iana.test/db", "records"))
+        check("G9 …and the repaired entry is then served FREE — the 48x win is intact",
+              calls["n"] == 0 and len(out["items"]) == 12, f"calls={calls['n']}")
+
+        # ── THE OTHER DIRECTION: the gov_uk shape must NEVER pay, however poor the answer ───────
+        # Its `_reader_over_cap: 897` is one chrome-region record. A fix that read the number
+        # instead of the reason would re-extract this page on every first hit, forever.
+        C.clear()
+        plan["seq"] = [_table_answer(0)]
+        calls["n"] = 0
+        S.process_html(govuk, "https://govuk.test/search", "records")
+        _s0 = dict(C.stats())
+        calls["n"] = 0
+        plan["seq"] = [_table_answer(12)]
+        out = json.loads(S.process_html(govuk, "https://govuk.test/search", "records"))
+        check("G9 OTHER DIRECTION: a 0-item hit on a DISMISSAL-only page is still served free",
+              calls["n"] == 0 and C.stats()["suspect"] == _s0["suspect"],
+              f"calls={calls['n']} — 897 search-widget divs must not buy a model call")
+
+        # ── and the knob still switches the whole mechanism off ─────────────────────────────────
+        C.clear()
+        S.SCRAPER_CACHE_RECHECK = False
+        try:
+            plan["seq"] = [_table_answer(0)]
+            S.process_html(iana, "https://iana.test/db", "records")
+            calls["n"] = 0
+            plan["seq"] = [_table_answer(12)]
+            out = json.loads(S.process_html(iana, "https://iana.test/db", "records"))
+            check("G9 knob OFF restores the old behaviour on the new channel too",
+                  calls["n"] == 0 and len(out["items"]) == 0, f"calls={calls['n']}")
+        finally:
+            S.SCRAPER_CACHE_RECHECK = True
+    finally:
+        S.generate_content_with_intelligent_fallback = real
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G10  an ABSENT title stays absent — a body is not a heading
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Run #4 recorded 1190 of 2623 written items (45%) carrying no `source_item_title`, concentrated
+# where "the text IS the title" (rust_blog 376/376, books 60/60, hn 60/60), and asked whether it
+# should mirror `text` instead. MEASURED over the 39 saved DOMs it is 1201 of 1825 reader items
+# (65.8%) — and the concentration does NOT hold:
+#
+#     rust_blog      384/384 no title   bodies ARE headlines  → a mirror would read fine
+#     wikipedia_de   206/207 no title   bodies are TABLE ROWS ("Staat: … · Hauptstadt: … · …")
+#     wikipedia_ja   193/193 no title   the same
+#     iana_status     75/75  no title   the same
+#     quotes_list     10/10  no title   a QUOTATION is not a heading
+#
+# So a blanket mirror fabricates a heading on the MAJORITY of the null cases. `source_item_title` is
+# PROVENANCE — `ingest_scrape.build_signals` says so in terms ("retained as provenance but must
+# never steer NER/ER or embeddings") — i.e. a claim about what the SOURCE said. Writing the body
+# there converts "this page gave this record no heading" into "this page titled this record with its
+# own body", which is a fabricated receipt reaching `external_signals.quotes[].title` and from there
+# the R10 prompt. It is also not data loss: `normalized_text` carries the body in full and BOTH
+# consumers already degrade correctly (`… or ""` / `… or None`, with `text`/`quote` alongside).
+#
+# The readers are already doing the right thing — a title when the markup declares one, absent when
+# it does not — so the asymmetry against the model path is the MODEL asserting more than it knows,
+# not the readers asserting less. DECISION: null is correct; this gate stops it being "fixed".
+def g10_absent_title() -> None:
+    section("G10  provenance · a record with no heading in the markup carries no title")
+    from bs4 import BeautifulSoup
+
+    # A heading IS declared → it is carried.
+    titled = ("<html><body><main><ul>"
+              + "".join(f'<li class="p"><h3>Post number {i}</h3>'
+                        f'<p>The body of post {i}, long enough to be a real record here.</p></li>'
+                        for i in range(8)) + "</ul></main></body></html>")
+    its, _ = S.deterministic_extract(BeautifulSoup(titled, "html.parser"), declines=[])
+    check("G10 a declared heading IS carried as the title",
+          len(its) >= 4 and all((i.get("title") or "").startswith("Post number") for i in its),
+          f"{len(its)} items, first title={its[0].get('title')!r}" if its else "no items")
+
+    # No heading anywhere → the title must stay ABSENT, and the body must still be intact.
+    bare = ("<html><body><main><table><tr><th>Staat</th><th>Hauptstadt</th><th>Einwohner</th></tr>"
+            + "".join(f"<tr><td>Land {i}</td><td>Stadt {i}</td><td>{1000 + i}</td></tr>"
+                      for i in range(9)) + "</table></main></body></html>")
+    its, _ = S.deterministic_extract(BeautifulSoup(bare, "html.parser"), declines=[])
+    check("G10 a table ROW carries no title — a row of fields is not a heading",
+          len(its) >= 4 and not any((i.get("title") or "").strip() for i in its),
+          f"{len(its)} items, titles={[i.get('title') for i in its[:3]]}")
+    check("G10 …and nothing is lost by that: the body is intact and carries the row",
+          all("Land" in (i.get("text") or "") for i in its), its[0].get("text", "")[:70])
+
+    # ⚠️ NON-VACUOUS: if the readers mirrored the body into the title, the check above would be the
+    # one that goes red — so state the mirrored shape explicitly and assert it is NOT what we emit.
+    check("G10 non-vacuous: the mirrored shape is materially different, and is not what we emit",
+          all((i.get("title") or "") != (i.get("text") or "") for i in its),
+          "mirroring would assert a heading the page never declared")
+
+    # ⚠️ AND THE CHECKS ABOVE ARE NOT ENOUGH — MUTATION-CAUGHT. They pin the READER, and the mirror
+    # would be written one layer down in `build_signals`, which is where `source_item_title` is
+    # actually set. Rewriting that line to `it.get("title") or it.get("text")` left this whole gate
+    # GREEN. So the write site is driven directly; it needs no DB.
+    try:
+        from brain.ingest_scrape import build_signals
+    except Exception as e:                                            # noqa: BLE001
+        skip("G10 the WRITE site refuses to mirror", f"build_signals unimportable: {e}")
+        return
+    pages = [{"url": "https://x.test/p", "data": {"page_type": "records", "items": [
+        {"type": "other", "text": "Staat: Land 0 · Hauptstadt: Stadt 0 · Einwohner: 1000"},
+        {"type": "other", "title": "Post number 1",
+         "text": "The body of post 1, long enough to be a real record."}]}}]
+    sigs = build_signals(pages, scrape_id="s1", query="q")
+    check("G10 WRITE SITE: an item with no title is written with `source_item_title` NULL",
+          len(sigs) == 2 and sigs[0]["structured_fields"]["source_item_title"] is None,
+          repr(sigs[0]["structured_fields"]["source_item_title"]) if sigs else "no signals")
+    check("G10 WRITE SITE: …and NOT mirrored from the body (the forbidden change)",
+          sigs and sigs[0]["structured_fields"]["source_item_title"] != sigs[0]["normalized_text"],
+          "a body is not a heading")
+    check("G10 WRITE SITE: a real title still rides through unchanged (non-vacuous)",
+          len(sigs) == 2 and sigs[1]["structured_fields"]["source_item_title"] == "Post number 1",
+          repr(sigs[1]["structured_fields"]["source_item_title"]) if len(sigs) > 1 else "-")
+    check("G10 …and the body is never lost by the title being absent",
+          sigs and "Einwohner: 1000" in sigs[0]["normalized_text"],
+          sigs[0]["normalized_text"][:60] if sigs else "-")
+
+    # The consumers must both degrade on an absent title rather than depend on one.
+    for mod, expr in (("brain/read/external_signals.py",
+                       '(f.get("source_item_title") or "")[:140] or None'),
+                      ("brain/read/agentic/probe.py",
+                       'str(f.get("source_item_title") or "")[:120]')):
+        p = ROOT / mod
+        check(f"G10 consumer {mod.split('/')[-1]} degrades on an absent title",
+              p.exists() and expr in p.read_text(encoding="utf-8"), expr)
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
 def main() -> int:
-    print("D1/D2/D3/D5 — what the page holds vs what the run carried\n")
+    print("D1/D2/D3/D5 + N4-C/N4-D — what the page holds vs what the run carried\n")
     for fn in (g1_measured_declines, g2_shortfall, g3_zero_pages, g4_column_labels,
-               g5_cache_staleness, g6_end_to_end):
+               g5_cache_staleness, g6_end_to_end, g7_size_refusal_channel,
+               g8_justifying_record, g9_size_refusal_e2e, g10_absent_title):
         try:
             fn()
         except Exception as e:                                         # noqa: BLE001
