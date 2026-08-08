@@ -17,6 +17,16 @@ Identity/provenance a scraped item gets:
   re-scrape; crawler pagination duplicates collapse) · normalized_text=item text ONLY (routes T → NER → triples) · structured_fields=a JSON
   provenance receipt (source_url/domain/title/type/rating/sentiment/date/query/scrape_id/scraped_at).
 
+⚠️ IDENTITY AND PROVENANCE ARE TWO DIFFERENT JOBS AND ARE TWO DIFFERENT VALUES (D8). The IDENTITY
+key is the CANONICAL url — pagination and tracking stripped — because that is what makes a re-scrape
+idempotent and collapses the same item served on `?page=1` and `?page=2`. The PROVENANCE is the url
+we ACTUALLY FETCHED, because "where did this record come from?" must name a page that contains the
+record. One value cannot answer both: `source_url` used to be the canonical, so a query-paginated
+crawl collapsed every page onto page 1 (MEASURED on a 34-site run: hn_front 60 records → 1 url,
+crates_io 94 → 1, and 30 huggingface page-2 records carrying `?sort=trending`, a url that was never
+fetched — 184 of 2863 records, 6.4%). Path-paginated sites were unaffected, so the SAME crawl shape
+got truthful or false provenance depending only on how the site spelt its pages.
+
 The title and website are provenance, never ML input. This prevents a publisher or
 page heading (for example, "Smart Customer Reviews") from becoming a graph entity.
 
@@ -92,11 +102,17 @@ _NON_CONTENT_QUERY_KEYS = frozenset({
 
 
 def _canonical_source_url(url):
-    """Keep the durable page identity, drop crawler/UI pagination and tracking.
+    """Keep the durable page IDENTITY, drop crawler/UI pagination and tracking.
 
     Search-result pages frequently repeat the same item on ``?page=2`` and on the
     canonical URL.  Text is the item identity, so retaining pagination in the
     external id turns that presentation duplicate into two KG signals.
+
+    ⚠️ THIS IS AN IDENTITY KEY, NOT A PROVENANCE URL, AND IT IS NOT SAFE AS ONE (D8). It
+    deliberately returns a string that MAY NEVER HAVE BEEN FETCHED — dropping ``p=1`` from
+    ``huggingface.co/datasets?p=1&sort=trending`` yields ``?sort=trending``, which is a real page
+    nobody requested. It is the right input to ``_content_hash`` and the WRONG answer to "where did
+    this record come from?". `build_signals` keeps the two apart on purpose; do not re-merge them.
     """
     try:
         p = urlparse(str(url or "").strip())
@@ -159,7 +175,14 @@ def build_signals(pages, scrape_id=None, query=None):
     for pg in (pages if isinstance(pages, list) else []):
         if not isinstance(pg, dict):
             continue
-        url = _canonical_source_url(pg.get("url", "") or "")
+        # TWO VALUES, TWO JOBS (D8) — see the module header and `_canonical_source_url`.
+        #   fetched  the url the crawler actually requested → PROVENANCE. It is the only string
+        #            that answers "where did this record come from?" with a page that contains it.
+        #   key      pagination/tracking stripped → IDENTITY. Feeds `_content_hash` and nothing
+        #            else that a reader is ever shown as a source, because it may name a page that
+        #            was never fetched.
+        fetched = str(pg.get("url") or "").strip()
+        key = _canonical_source_url(fetched)
         data = pg.get("data") or {}
         page_type = data.get("page_type") or "items"
         for it in (data.get("items") or []):
@@ -173,14 +196,28 @@ def build_signals(pages, scrape_id=None, query=None):
             if not body:
                 continue
             stream = str(it.get("type") or page_type or "items")[:60]
-            anchor = _subject_anchor(url, subject_host)
+            # The anchor reads the IDENTITY url deliberately: it searches the path/query/fragment
+            # for the target domain, and the canonical form has already dropped the tracking
+            # parameters — so `?utm_source=jiffy.com` cannot forge a `source_target_url` receipt.
+            anchor = _subject_anchor(key, subject_host)
             out.append({
                 "integration": INTEGRATION,
                 "stream": stream,
-                "external_id": _content_hash(url, body),
+                # KEY, not `fetched`: this is what makes a re-scrape idempotent and collapses the
+                # same item served on page 1 and page 2. Changing this input re-mints every scraped
+                # id in the graph.
+                "external_id": _content_hash(key, body),
                 "normalized_text": body[:8000],
                 "structured_fields": {
-                    "source_url": url, "source_domain": _domain(url), "source_item_title": title or None,
+                    # PROVENANCE: the page that was actually requested and that carries this record.
+                    "source_url": fetched,
+                    # …and the identity it was keyed under, so the collapse stays AUDITABLE: this is
+                    # the value that groups the pages of one paginated crawl, and it is how a reader
+                    # can tell "these two records are the same item seen twice" from "these two
+                    # records came from the same page". `source_domain` is derived from it because
+                    # the canonical form is lowercased and therefore stable.
+                    "source_page_key": key,
+                    "source_domain": _domain(key), "source_item_title": title or None,
                     "item_type": it.get("type"), "page_type": page_type,
                     "rating": it.get("rating"), "scale": it.get("scale"),
                     "sentiment": it.get("sentiment"), "confidence": it.get("confidence"),

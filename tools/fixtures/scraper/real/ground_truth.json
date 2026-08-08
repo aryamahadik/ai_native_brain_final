@@ -277,6 +277,14 @@
    "page_list": null,
    "selector": null,
    "note": "THREE CO-EQUAL LISTS AND NO WAY TO CHOOSE. nuxt.com's marketing homepage carries 11 feature cards, 11 module cards and 10 showcase logos; induction's 'biggest block of text' tie-break picks the features. A count of 11 would be matched just as well by a reader that returned the MODULES, so this page cannot grade a count at all — which is precisely why it is not in the graded set. Recorded so that a change in what we claim here is visible rather than silent."
+  },
+  "nuxt_blog": {
+   "source_url": "https://nuxt.com/blog",
+   "reader": "induction",
+   "claims": 49,
+   "page_list": 50,
+   "selector": "article",
+   "note": "THE D4 FIXTURE, AND A SEPARATE ONE-ITEM DIVERGENCE RECORDED RATHER THAN GRADED. Vue 3 SSR marks every fragment boundary with `<!--[-->` / `<!--]-->` and this page carries 1,099 of them, so before D4 all 49 items read `[ Nuxt 4.5 is our biggest release... ]` — the reproduction for `_text` reading a `bs4.Comment` as a text node. Counted independently: 50 `<article>` elements, each containing exactly one distinct `/blog/` link, so the page lists 50 posts. Induction returns 49 because the FEATURED card is the same component with a different layout (`lg:grid lg:grid-cols-2 col-span-full bg-default` where the other 49 carry `bg-elevated/50`), so its class signature does not join their cluster — all 50 do share `group/blog-post`. That is a real under-read of one item and it is NOT what D4 fixed, so the page is recorded here instead of being graded on a count the reader does not produce."
   }
  }
 }

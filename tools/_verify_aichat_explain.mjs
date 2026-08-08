@@ -63,6 +63,14 @@ const CASES = [
   ["APICallError (reason hides in responseBody)", Object.assign(new Error("Bad Request"), { statusCode: 400, responseBody: '{"error":{"message":"max_tokens too large"}}' }), "max_tokens too large"],
   ["Error with empty message + cause", Object.assign(new Error(""), { cause: new Error("socket hang up") }), "connection dropped"],
   ["truncated tool argument", new Error("Invalid JSON in tool call arguments: Unexpected end of JSON input"), "cut off part-way"],
+  /* The EXACT shape a transport timeout arrives as — measured live against a stalling server:
+     TypeError("fetch failed") with cause HeadersTimeoutError. It contains BOTH "fetch failed" and
+     "Headers Timeout Error", so it also proves the branches are ordered most-specific-first. */
+  ["undici headers timeout", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" }) }), "timed out"],
+  ["undici body timeout", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Body Timeout Error"), { code: "UND_ERR_BODY_TIMEOUT" }) }), "timed out"],
+  // …and a GENUINE socket drop must still read as a drop, or the reorder has over-fired.
+  ["genuine socket drop", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("terminated"), { code: "UND_ERR_SOCKET" }) }), "connection dropped"],
+  ["provider-side timeout", { error: { message: "Request timed out" } }, "timed out"],
   ["abort (Stop pressed)", Object.assign(new Error("The operation was aborted."), { name: "AbortError" }), "cancelled"],
   ["plain Error", new Error("This model does not support image inputs"), "does not support image inputs"],
   ["string", "boom", "boom"],
@@ -94,6 +102,13 @@ for (const [name, err, expect] of CASES) {
     // Never put credentials or server paths in front of the user.
     if (/Bearer |sk-[A-Za-z0-9]|api[_-]?key["' :=]|\/Users\/|\/root\/|node_modules/i.test(out)) {
       problems.push("leaks a secret or a server path");
+    }
+    /* A TIME limit must not be reported as a SIZE limit. The first wording said "if you attached a
+       large file … ask for it in smaller pieces", and the user who hit it replied "it's a 1M context
+       and it's only 190,000 chars, what is going on" — they were right, and they were sent to shrink
+       something that was never the problem. */
+    if (expect === "timed out" && /large file|too big/i.test(out) && !/nothing here was too big/i.test(out)) {
+      problems.push("blames the attachment for a transport timeout");
     }
   }
   cases.push({ name, pass: problems.length === 0, detail: problems.join("; ") });

@@ -1,0 +1,168 @@
+[
+  {
+    "url": "https://www.gov.uk/search/news-and-communications",
+    "index": 1,
+    "parent_url": null,
+    "data": {
+      "page_type": "news_articles",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.85,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/search/news-and-communications?page=2",
+        "has_link": true
+      },
+      "_grounded": true,
+      "_reader": "model",
+      "_extraction": "model",
+      "_reader_declines": [
+        {
+          "reader": "microdata",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (itemscope/itemtype)"
+        },
+        {
+          "reader": "rdfa",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (typeof)"
+        },
+        {
+          "reader": "feed",
+          "n": 0,
+          "why": "no <rss> or <feed> root — this document is not a syndication feed"
+        },
+        {
+          "reader": "induction",
+          "n": 16,
+          "why": "the group sits inside a region the page declares is chrome (hidden)"
+        },
+        {
+          "reader": "induction",
+          "n": 6,
+          "why": "the group sits inside a region the page declares is chrome (hidden)"
+        },
+        {
+          "reader": "induction",
+          "n": 4,
+          "why": "the group sits inside a region the page declares is chrome (role=\"search\")"
+        },
+        {
+          "reader": "induction",
+          "n": 897,
+          "why": "the group sits inside a region the page declares is chrome (role=\"search\")"
+        },
+        {
+          "reader": "induction",
+          "n": 20,
+          "why": "the group sits inside a region the page declares is chrome (<form>)"
+        },
+        {
+          "reader": "induction",
+          "n": 16,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 8,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 8,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 1,
+          "why": "only 1 item(s) — a content list has at least 4"
+        }
+      ],
+      "_reader_over_cap": 897,
+      "_reader_partial": true
+    }
+  },
+  {
+    "url": "https://www.gov.uk/search/news-and-communications?page=2",
+    "index": 2,
+    "parent_url": "https://www.gov.uk/search/news-and-communications",
+    "data": {
+      "page_type": "news_listing",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [],
+      "pagination": {
+        "type": "next_page",
+        "href": "/search/news-and-communications?page=3",
+        "has_link": true
+      },
+      "_grounded": true,
+      "_reader": "model",
+      "_extraction": "model",
+      "_reader_declines": [
+        {
+          "reader": "microdata",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (itemscope/itemtype)"
+        },
+        {
+          "reader": "rdfa",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (typeof)"
+        },
+        {
+          "reader": "feed",
+          "n": 0,
+          "why": "no <rss> or <feed> root — this document is not a syndication feed"
+        },
+        {
+          "reader": "induction",
+          "n": 16,
+          "why": "the group sits inside a region the page declares is chrome (hidden)"
+        },
+        {
+          "reader": "induction",
+          "n": 6,
+          "why": "the group sits inside a region the page declares is chrome (hidden)"
+        },
+        {
+          "reader": "induction",
+          "n": 4,
+          "why": "the group sits inside a region the page declares is chrome (role=\"search\")"
+        },
+        {
+          "reader": "induction",
+          "n": 897,
+          "why": "the group sits inside a region the page declares is chrome (role=\"search\")"
+        },
+        {
+          "reader": "induction",
+          "n": 20,
+          "why": "the group sits inside a region the page declares is chrome (<form>)"
+        },
+        {
+          "reader": "induction",
+          "n": 16,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 8,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 8,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 1,
+          "why": "only 1 item(s) — a content list has at least 4"
+        }
+      ],
+      "_reader_over_cap": 897,
+      "_reader_partial": true
+    }
+  }
+]

@@ -9,6 +9,8 @@ import {
 } from "ai";
 import type { StreamTextTransform, ToolSet } from "ai";
 import { z } from "zod";
+// Only for the provider dispatcher below — Node's built-in fetch caps headers/body at 300s.
+import { Agent } from "undici";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
@@ -111,6 +113,50 @@ type StreamPart =
   Awaited<ReturnType<ChatModel["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 
 /** One configured model, or null when its provider's API key isn't set. */
+/* ── THE 300-SECOND CEILING UNDER A 900-SECOND TURN ──────────────────────────
+   Node's fetch is undici, and undici caps `headersTimeout` and `bodyTimeout` at 300s each by
+   default. This route is built for turns far longer than that: `maxDuration` is 900, MAX_STEPS is
+   10, and a single `render_html` step over an attached dataset was MEASURED at 390s, 659s and 905s.
+   So the transport quietly imposed a limit smaller than the work it carries — the nested-budget
+   defect this codebase keeps rediscovering, one layer further down than usual.
+
+   MEASURED, both halves:
+     · a healthy stream is NOT cut by `bodyTimeout` — a 12+ minute generation streamed continuously
+       through Node's fetch with no error, because that timeout measures the gap BETWEEN chunks.
+     · `headersTimeout` is the live one: it covers the wait BEFORE the first byte, which is exactly
+       where a provider queues a large request under load, and 300s of queuing is not rare there.
+   PROVEN that this works across the package boundary (Node's built-in fetch and the installed
+   `undici` are different copies of the class, so duck-typing had to be verified rather than
+   assumed): against a server stalling 3s before headers, `headersTimeout: 1000` failed with
+   UND_ERR_HEADERS_TIMEOUT at 1.5s and `headersTimeout: 10000` completed. The dispatcher is honoured.
+
+   Scoped to the MODEL call on purpose. `backendJson` keeps its own 25s AbortController — a
+   workspace lookup that takes ten minutes is broken, and giving it this headroom would turn a
+   dead backend into a hung chat. */
+const MODEL_HEADERS_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_HEADERS_TIMEOUT_MS || 600_000);
+const MODEL_BODY_TIMEOUT_MS = Number(process.env.AICHAT_MODEL_BODY_TIMEOUT_MS || 900_000);
+
+/** A fetch for the provider only, with the transport ceiling raised. Falls back to plain `fetch`
+ *  if the dispatcher cannot be built — a missing or mismatched undici must degrade to today's
+ *  behaviour, never break every chat turn. */
+const modelFetch: typeof fetch = (() => {
+  let dispatcher: unknown;
+  try {
+    dispatcher = new Agent({
+      headersTimeout: MODEL_HEADERS_TIMEOUT_MS,
+      bodyTimeout: MODEL_BODY_TIMEOUT_MS,
+      // The CONNECT stays short: a host that will not accept a socket is down, not busy, and the
+      // fallback chain should move to the next provider quickly rather than sit for ten minutes.
+      connect: { timeout: 15_000 },
+    });
+  } catch (e) {
+    console.error("[aichat] undici Agent unavailable, using default fetch timeouts:", e);
+    return fetch;
+  }
+  return (input, init) =>
+    fetch(input, { ...(init ?? {}), dispatcher } as RequestInit & { dispatcher: unknown });
+})();
+
 function buildModel(key: string, effortWanted: string): ChatModel | null {
   const spec = CHAT_MODELS[key];
   if (!spec) return null;
@@ -127,6 +173,8 @@ function buildModel(key: string, effortWanted: string): ChatModel | null {
     baseURL: info.baseURL,
     apiKey,
     includeUsage: true,
+    // raises the 300s undici ceiling for the model call only — see MODEL_HEADERS_TIMEOUT_MS
+    fetch: modelFetch,
     // Inject the top-level `reasoning_effort` string both providers accept (§0aw).
     ...(effort
       ? {
@@ -465,16 +513,29 @@ function explainError(error: unknown): string {
   // Stop / navigation. Not a failure — never log it as one.
   if (!msg || /abort/i.test(msg)) return "That request was cancelled.";
 
+  /* ⚠️ MOST SPECIFIC FIRST. A transport timeout reaches us as `TypeError: fetch failed` with the
+     real reason on `cause` — MEASURED: `fetch failed / UND_ERR_HEADERS_TIMEOUT`. `errText` now
+     appends the cause, so the string contains BOTH "fetch failed" and "Headers Timeout Error", and
+     with the generic transport test first the specific one could never be reached. Order the
+     branches by specificity, not by how they happen to be written. */
+  if (/timeout|timed out|ETIMEDOUT|UND_ERR_(HEADERS|BODY)_TIMEOUT/i.test(msg)) {
+    console.error("[aichat] timed out:", errDump(error));
+    /* ⚠️ SAY WHICH LIMIT. The first wording was "…If you attached a large file or asked for a big
+       page, ask for it in smaller pieces", which reads as "your file was too big" — and the user
+       who hit it answered, correctly, "it's a 1M context and it's only 190,000 chars, what is going
+       on". They were right: this branch is a CLOCK on the connection, and it has nothing to do with
+       the context window or the attachment. Blaming the input for a transport timeout sends people
+       to shrink something that was never the problem. */
+    return (
+      "The connection to the model timed out while it was still writing. That is a time limit on " +
+      "the response — not a limit on your file or the conversation, and nothing here was too big. " +
+      "Send it again; if a very detailed page keeps hitting it, asking for it in two parts will get " +
+      "through."
+    );
+  }
   if (/network|fetch failed|ECONNRESET|ECONNREFUSED|terminated|socket|premature close/i.test(msg)) {
     console.error("[aichat] transport failed:", errDump(error));
     return "The model connection dropped mid-response — please send that again.";
-  }
-  if (/timeout|timed out|ETIMEDOUT|headers timeout|body timeout/i.test(msg)) {
-    console.error("[aichat] timed out:", errDump(error));
-    return (
-      "That took too long and was cut off. If you attached a large file or asked for a big " +
-      "page, ask for it in smaller pieces — or send it again."
-    );
   }
   // A tool call the provider cut off mid-argument: the JSON never closes, so the SDK cannot
   // parse it. Say what it means rather than showing the parse error.

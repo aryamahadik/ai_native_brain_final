@@ -1,0 +1,119 @@
+[
+  {
+    "url": "https://fr.wikinews.org/wiki/Accueil",
+    "index": 1,
+    "parent_url": null,
+    "data": {
+      "page_type": "structured_data",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.85,
+      "items": [
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=5 août 2026 suppresserrors=true stablepages=only category=article publié googlehack=true showcurid=true </DynamicPageList>",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=4 août 2026 suppresserrors=true stablepages=only category=article publié googlehack=true showcurid=true </DynamicPageList>",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=3 août 2026 suppresserrors=true stablepages=only category=article publié googlehack=true showcurid=true </DynamicPageList>",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=2 août 2026 suppresserrors=true stablepages=only category=article publié googlehack=true showcurid=true </DynamicPageList>",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=1er août 2026 suppresserrors=true stablepages=only category=article publié googlehack=true showcurid=true </DynamicPageList>",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=31 juillet",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null,
+          "_boilerplate_stripped": true
+        },
+        {
+          "type": "comment",
+          "title": null,
+          "text": "<DynamicPageList> category=30 juillet → Voir plus",
+          "rating": null,
+          "scale": null,
+          "sentiment": "neutral",
+          "confidence": 0.4,
+          "date": null,
+          "time": null,
+          "fields": null,
+          "_boilerplate_stripped": true
+        }
+      ],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      },
+      "_extraction": "induced",
+      "_reader": "induction",
+      "_reader_declines": [
+        {
+          "reader": "microdata",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (itemscope/itemtype)"
+        },
+        {
+          "reader": "rdfa",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (typeof)"
+        }
+      ]
+    }
+  }
+]

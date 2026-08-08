@@ -548,13 +548,33 @@ function useSettledDelay(active: boolean, ms: number): boolean {
    generating document read as a foreign element wedged into a coherent sequence.
    `streaming` is the right state of the twenty: the model is emitting the document token by token,
    which is exactly what that pattern depicts. */
-const GeneratingIndicator: FC<{ verb: string; detail: string }> = ({ verb, detail }) => (
+/** How much of the document has arrived. Rendered from the part's own `argsText`, which the AI-SDK
+ *  converter grows on every `tool-input-delta`, so this is the real payload — not a simulated bar. */
+function sizeLabel(chars: number): string {
+  return chars < 1024 ? `${chars} characters` : `${(chars / 1024).toFixed(1)} KB`;
+}
+
+/* ⚠️ A STATIC LABEL CANNOT PROVE IT IS ALIVE. The first version read "Building the page — writing
+   the document…" and never changed for the whole wait. A sentence that has not moved in two minutes
+   is indistinguishable from a sentence belonging to a hung request — which is exactly the report:
+   "its dot matrix is looking like it has been freeze". A dot animation is not enough either, because
+   a CSS animation keeps running on a dead tab.
+   So the row shows a NUMBER that comes from the payload itself and ticks with every delta. If it is
+   moving, the model is writing; if it stops, something really is wrong — and for the first time the
+   two look different. */
+const GeneratingIndicator: FC<{ verb: string; detail: string; chars: number }> = ({
+  verb,
+  detail,
+  chars,
+}) => (
   <div className="aui-gen" role="status" aria-live="polite">
     <DotMatrix state="streaming" aria-hidden className="aui-gen-dm size-4 shrink-0" />
     {/* The label carries a slow shimmer of its own, so the row still reads as alive if the dots are
         ever suppressed; `prefers-reduced-motion` stops both and leaves the words, which are a
         complete answer on their own. */}
-    <span className="aui-gen-label">{verb} — {detail}…</span>
+    <span className="aui-gen-label">
+      {verb} — {chars > 0 ? `${sizeLabel(chars)} written` : detail}…
+    </span>
   </div>
 );
 
@@ -598,13 +618,24 @@ export const PageDraftFooter: FC = () => {
       const p = list[i];
       if (p?.type !== "tool-call") continue;
       const g = GENERATING[p.toolName as string];
-      if (g && !p.result) return g;
+      // `argsText` is the raw tool-call argument as it streams in — the converter appends to it on
+      // every `tool-input-delta`, so its length IS the document written so far.
+      if (g && !p.result) return { ...g, chars: String(p.argsText ?? "").length };
     }
     return null;
   }, [parts]);
   // Hooks must run on every render, so this sits above the early return rather than inside the
   // `running` branch below.
   const showGen = useSettledDelay(!!running && !!generating, GEN_DELAY_MS);
+
+  /* ⚠️ THE "IS IT STILL WORKING" ANSWER MUST COME FIRST, ABOVE the `!last` return.
+     It used to sit below it, so the indicator could only ever appear once `last` had resolved — and
+     `last` requires a tool-call part carrying a `toolCallId`. Every window where the model is
+     demonstrably busy but that part has not materialised yet resolved to `return null`: dead air,
+     which is the reported symptom. The two questions are independent — "what card do I eventually
+     show" and "is something happening right now" — and only the second one is urgent, so it is
+     answered first and does not depend on the first having an answer. */
+  if (running && showGen && generating) return <GeneratingIndicator {...generating} />;
 
   if (!last) return null;
   /* WHILE RUNNING, SHOW THAT IT IS RUNNING. The finished card still waits for the turn to end (see
@@ -615,8 +646,10 @@ export const PageDraftFooter: FC = () => {
      entire result appears at once. It looks like generation froze; it never did.
      EVERY document tool gets the indicator now, from the `GENERATING` registry above — the stall is
      a property of streaming a document into a tool argument, not of one particular tool, so scoping
-     it to `render_html` left the same freeze in place for a long page draft. */
-  if (running) return showGen && generating ? <GeneratingIndicator {...generating} /> : null;
+     it to `render_html` left the same freeze in place for a long page draft.
+     (The indicator itself is emitted by the branch ABOVE, which does not wait for `last`; this one
+     only has to make sure the FINISHED card never appears mid-turn.) */
+  if (running) return null;
   const { part, html } = last;
   return html ? (
     <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status} />

@@ -162,8 +162,46 @@ def _classes(el) -> tuple:
     return tuple(sorted(str(x) for x in c))
 
 
+# ⚠️ A COMMENT IS NOT TEXT, AND `name is None` DOES NOT SAY SO. `bs4.Comment` is a subclass of
+# `NavigableString`, so the "this is a text node" test every reader here relies on admits it — and
+# with it the DOCTYPE and any processing instruction, all of which `html.parser` also hands back as
+# `name is None` strings. MEASURED: Vue 3 SSR marks every fragment boundary with `<!--[-->` /
+# `<!--]-->`, so all 49 items on nuxt.com/blog and all 11 on nuxt.com/docs read
+# `"[ Nuxt 4.5 is our biggest release… ]"`, and that string is `normalized_text` — the KG's semantic
+# input, embedded and NER'd. Every reader in this module goes through `_text`, so the defect was one
+# line wide and as broad as the module.
+#
+# The rule is bs4's own class hierarchy rather than a scan for `<!--`: `PreformattedString` is
+# exactly the set of "markup artifact, not content" strings (Comment, Doctype, Declaration,
+# ProcessingInstruction and its XML subclass), so a future addition to that family is skipped by
+# default — the safe direction.
+#
+# ⚠️ `CData` IS THE ONE EXEMPTION, AND IT IS CONTENT. It shares the same base, but
+# `<description><![CDATA[<a href=…>Comments</a>]]></description>` is how RSS carries a body — every
+# one of hn_rss's 30 entries is exactly that shape, and skipping it would empty their descriptions.
+# A rule derived from the base class alone would have silently traded one defect for another.
+_ARTIFACT_STRING_NAMES = frozenset({"Comment", "Doctype", "Declaration", "ProcessingInstruction",
+                                    "XMLProcessingInstruction"})
+try:                                                    # bs4 is the caller's parser, not an import
+    from bs4.element import CData as _CData, PreformattedString as _PreformattedString
+except Exception:                                                                # noqa: BLE001
+    _CData = _PreformattedString = None
+
+
+def _is_markup_artifact(node) -> bool:
+    """A `name is None` node that is MARKUP rather than text: a comment, doctype or PI.
+
+    The name-based fallback exists so this module keeps the import profile its docstring promises
+    (stdlib only, duck-typed on the soup) — and so the fix cannot silently evaporate into "reads
+    comments again" if that import ever fails, which is the failure mode it was written for.
+    """
+    if _PreformattedString is not None:
+        return isinstance(node, _PreformattedString) and not isinstance(node, _CData)
+    return any(c.__name__ in _ARTIFACT_STRING_NAMES for c in type(node).__mro__)
+
+
 def _text(el) -> str:
-    """Visible text of an element with script/style removed, whitespace collapsed.
+    """Visible text of an element with script/style/comments removed, whitespace collapsed.
 
     ⚠️ `.decompose()` is NOT used — this runs on the caller's live soup, and destroying nodes here
     would silently change what every later reader (and `informative_page_text`) sees.
@@ -175,6 +213,8 @@ def _text(el) -> str:
         if getattr(node, "name", None) in ("script", "style", "noscript", "template"):
             continue
         if getattr(node, "name", None) is None:
+            if _is_markup_artifact(node):
+                continue
             parent = getattr(node, "parent", None)
             skip = False
             while parent is not None and getattr(parent, "name", None):
@@ -372,6 +412,47 @@ def _local_name(v: str) -> str:
     return s.strip().lower()
 
 
+def _prop_field_name(raw: str) -> str | None:
+    """A declared schema.org property name → the field key it becomes. None when unusable.
+
+    ⚠️ THE RAW NAME IS REQUIRED, NOT `_local_name`'s OUTPUT. `_local_name` lowercases, which destroys
+    the camelCase boundary schema.org writes its property names on — `ratingCount` would become
+    `ratingcount` rather than `rating_count`. `_field_name` already refuses that trap for the
+    induction reader and says so in a comment; this is the same rule, applied to the reader that
+    holds the STRONGEST evidence of all, so the two produce the same key for the same property.
+    """
+    segs = _token_segments(re.split(r"[/#]", str(raw or "").strip())[-1].split(":")[-1])
+    if not segs or not all(re.fullmatch(r"[a-z0-9]+", s) for s in segs):
+        return None
+    return "_".join(segs)[:80]
+
+
+# `%` and `&` are transliterated rather than dropped. MEASURED across the corpus's 33 distinct
+# column names, exactly two fail a stricter rule, and both fail on punctuation the name needs:
+# `% of world` and `Source (official or from the United Nations )`. Slugging the first to `of_world`
+# would silently change what the column means, which is worse than either keeping or dropping it.
+_LABEL_SYMBOLS = (("%", " pct "), ("#", " num "), ("&", " and "))
+
+
+def _label_field_name(label: str) -> str | None:
+    """A `<th>` / `<dt>` label → a field key. Deliberately looser than `_prop_field_name`.
+
+    The two are different KINDS of name and so get different rules. A schema.org property is drawn
+    from a published vocabulary, so it is normalised INTO that vocabulary and refused when it does
+    not fit. A column heading is the publisher's own prose — `Email Address`, `% of world` — and
+    there is no vocabulary to check it against, so it is transliterated faithfully instead. Both
+    land on the same key for the same word (`Email Address` → `email_address`), which is what keeps
+    a consumer from having to learn a per-reader spelling.
+    """
+    t = str(label or "").strip()
+    if not t:
+        return None
+    for sym, word in _LABEL_SYMBOLS:
+        t = t.replace(sym, word)
+    t = _CAMEL_RX.sub(r"_\1", t)
+    return re.sub(r"[^0-9a-zA-Z]+", "_", t).strip("_").lower()[:80] or None
+
+
 def _prop_value(el, subject_attr: str):
     """One property's value, by the HTML-microdata / RDFa rule for the element's own tag."""
     tag = el.name
@@ -395,7 +476,8 @@ def _prop_value(el, subject_attr: str):
     return _text(el)
 
 
-def _subject_props(root, scope_attr: str, prop_attr: str, depth: int = 0) -> dict:
+def _subject_props(root, scope_attr: str, prop_attr: str, depth: int = 0,
+                   raw_names: dict | None = None) -> dict:
     """The properties belonging to ONE subject, honouring nesting.
 
     A descendant that opens its OWN scope (`itemscope` / `typeof`) is a DIFFERENT subject: its
@@ -423,7 +505,43 @@ def _subject_props(root, scope_attr: str, prop_attr: str, depth: int = 0) -> dic
             val = (_subject_props(el, scope_attr, prop_attr, depth + 1)
                    if el.has_attr(scope_attr) and depth < 3 else _prop_value(el, scope_attr))
             props.setdefault(key, val)                  # first wins, like the JSON-LD reader
+            if raw_names is not None:
+                raw_names.setdefault(key, name)         # the UN-lowercased name, for `fields`
     return props
+
+
+def _declared_fields(props: dict, raw_names: dict, consumed: set) -> dict:
+    """The subject's declared properties that are NOT already first-class, as a field payload.
+
+    ⚠️ A DECLARED FORMAT MUST NOT PRODUCE LESS THAN AN INFERENCE, AND IT WAS PRODUCING NOTHING.
+    `fields` came from exactly one reader — induction — so quotes.toscrape.com, which states
+    `itemprop="author"` and `itemprop="keywords"` on every one of its ten records, had both
+    DISCARDED here, while the same content read by guessing at class names yielded
+    `{author, tag}`. That inverts this module's whole ordering: `itemprop` is the publisher naming
+    a property in a standard vocabulary, which the induction reader's own comment calls "the
+    strongest statement about a slot's meaning this module ever gets".
+
+    Only the properties the item did not already surface are returned. `text`, `title`, `date` and
+    `rating` are first-class columns, and repeating them here would ship the body twice — the caller
+    clamps a field value at 4,000 characters, so a duplicated `reviewBody` is pure payload.
+    A nested subject is skipped rather than flattened: its properties belong to a DIFFERENT subject
+    (that is what `_subject_props` spends its recursion establishing), and hoisting them into this
+    item's fields would undo it.
+    """
+    out: dict = {}
+    for key, val in props.items():
+        if key in consumed or isinstance(val, dict):
+            continue
+        name = _prop_field_name(raw_names.get(key) or key)
+        if not name or name in out:
+            continue
+        v = re.sub(r"\s+", " ", str(val)).strip()
+        if not v:
+            continue
+        out[name] = v
+        if len(out) >= SCRAPER_INDUCTION_MAX_FIELDS:
+            break
+    return out
 
 
 def _semantic_items(soup, scope_attr: str, type_attr: str, prop_attr: str) -> list[dict]:
@@ -439,12 +557,15 @@ def _semantic_items(soup, scope_attr: str, type_attr: str, prop_attr: str) -> li
         declared = _local_name(root.get(type_attr))
         if not declared:
             continue
-        props = _subject_props(root, scope_attr, prop_attr)
+        raw_names: dict = {}
+        props = _subject_props(root, scope_attr, prop_attr, raw_names=raw_names)
+        consumed = set()
         body = ""
         for k in _MD_BODY_PROPS:
             v = props.get(k)
             if isinstance(v, str) and len(v.strip()) >= 20:
                 body = v.strip()
+                consumed.add(k)
                 break
         if not body:
             continue                            # nothing renderable — never emit a ghost item
@@ -458,6 +579,7 @@ def _semantic_items(soup, scope_attr: str, type_attr: str, prop_attr: str) -> li
             v = props.get(k)
             if isinstance(v, str) and v.strip():
                 title = v.strip()
+                consumed.add(k)
                 break
         rating = best = None
         for k in _MD_RATING_PROPS:
@@ -468,18 +590,23 @@ def _semantic_items(soup, scope_attr: str, type_attr: str, prop_attr: str) -> li
             elif v is not None:
                 rating = _num(v)
             if rating is not None:
+                consumed.add(k)
                 break
         if rating is None:                       # a flat `ratingValue` with no wrapper
             rating = _num(props.get("ratingvalue"))
             best = best if best is not None else _num(props.get("bestrating"))
+            if rating is not None:
+                consumed.update(("ratingvalue", "bestrating"))
         date = ""
         for k in _MD_DATE_PROPS:
             v = props.get(k)
             if isinstance(v, str) and v.strip():
                 date = v.strip()
+                consumed.add(k)
                 break
         out.append({"declared_type": declared, "title": title or None, "text": body,
-                    "rating": rating, "best": best, "date": (date or "")[:10] or None})
+                    "rating": rating, "best": best, "date": (date or "")[:10] or None,
+                    "fields": _declared_fields(props, raw_names, consumed) or None})
     return out
 
 
@@ -612,6 +739,101 @@ def _cell_kind(cell, text: str) -> str:
     if len(links) == 1 and _text(links[0]) == text:
         return "link"
     return "text"
+
+
+# A date's SHAPE, deliberately weaker than `_iso_date`'s reading: a month name beside a day, or a
+# `YYYY-MM-DD`, with or without a year. `_iso_date` refuses `Aug. 4` and that refusal is RIGHT — the
+# year is genuinely absent, and inventing one lands a wrong date in `structured_fields.date` where
+# nothing downstream can tell a guess from a reading. But "is this cell shaped like a date" and "what
+# date is it" are different questions, and only the first is needed to know that a COLUMN is a date
+# column. Anchored, so a sentence that merely mentions a month is not a date.
+_DATEISH_RX = re.compile(
+    rf"^\W*(?:\d{{4}}-\d{{2}}-\d{{2}}|"
+    rf"(?:{_MONTH_ALT})\.?\s+\d{{1,2}}(?:\s*(?:st|nd|rd|th))?|"
+    rf"\d{{1,2}}(?:\s*(?:st|nd|rd|th))?\.?\s+(?:{_MONTH_ALT}))"
+    rf"(?:,?\s+\d{{4}})?\W*$", re.I)
+
+
+def _is_dateish(text: str) -> bool:
+    """The cell is SHAPED like a date, whether or not a full date can be read out of it."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    return bool(t) and len(t) <= 32 and bool(_DATEISH_RX.match(t))
+
+
+# A `/YYYY/MM/DD/` or `/YYYY/MM/` path segment — the near-universal blog permalink convention.
+_URL_DATE_RX = re.compile(r"/((?:19|20)\d{2})/(\d{1,2})(?:/(\d{1,2}))?(?=[/?#]|$)")
+_PARTIAL_DATE_RX = re.compile(
+    rf"^\W*(?:(?P<mon>{_MONTH_ALT})\.?\s+(?P<d>\d{{1,2}})|"
+    rf"(?P<d2>\d{{1,2}})(?:\s*(?:st|nd|rd|th))?\.?\s+(?P<mon2>{_MONTH_ALT}))\W*$", re.I)
+
+
+def _date_from_row_url(text: str, cells) -> str | None:
+    """A year-less cell date, completed from the row's OWN link when the two AGREE. Else None.
+
+    ⚠️ THIS IS A READING OF TWO STATEMENTS, NOT A GUESS AT ONE, and that distinction is the only
+    reason it is allowed to exist beside `_iso_date`'s refusal. `_iso_date` is handed `Aug. 4` and
+    nothing else, so the year would have to be invented and it correctly declines. Here the row also
+    contains `href="…/2026/07/16/Rust-1.97.1/"` — the publisher stating the full date in a second
+    place — and the year is adopted ONLY when the month, and the day where the path gives one, match
+    what the cell already says. So the page supplies every component; this function supplies none.
+
+    MEASURED on blog.rust-lang.org's 384 archive rows: the URL date agrees with the cell on month
+    AND day **384 times and disagrees 0 times**, which is what makes the corroboration a real check
+    rather than a formality. A mismatch — a post written on New Year's Eve and published on the 1st
+    — returns None and the date stays absent, which is the same answer as before this existed.
+    """
+    m = _PARTIAL_DATE_RX.match(re.sub(r"\s+", " ", str(text or "")).strip())
+    if not m:
+        return None
+    mon = m.group("mon") or m.group("mon2")
+    mi = _MONTHS.get(str(mon)[:3].lower())
+    day = int(m.group("d") or m.group("d2"))
+    if not mi or not 1 <= day <= 31:
+        return None
+    for _l, _v, c in cells:
+        if c is None:
+            continue
+        for a in c.find_all("a", href=True):
+            u = _URL_DATE_RX.search(str(a.get("href") or ""))
+            if not u:
+                continue
+            url_month = int(u.group(2))
+            url_day = int(u.group(3)) if u.group(3) else None
+            if url_month == mi and (url_day is None or url_day == day):
+                return f"{int(u.group(1)):04d}-{mi:02d}-{day:02d}"
+    return None
+
+
+def _date_columns(rows, width: int) -> set:
+    """Which columns of an UNNAMED table are a date column, by agreement down the column.
+
+    ⚠️ THIS IS A COLUMN-LEVEL JUDGEMENT AND THAT IS THE WHOLE POINT. One cell reading `Aug. 4` is
+    weak evidence — it could be prose. Three hundred and eighty of them in the same column, and
+    nothing else in that column, is the table describing itself, which is the same evidence
+    `_headerless_is_data` already requires before it will read an unnamed table at all. So the
+    agreement bar is the same `_KIND_AGREE`.
+
+    MEASURED on blog.rust-lang.org: its archive is a bare 2-column `<table class="post-list">` whose
+    first column is the post date. With no header row there is no label, so every one of the 384
+    records read `"Aug. 4 · Enabling the next iteration of the borrow checker on nightly"` — a date
+    fragment glued onto the title with no year and no name, `date` set on ONE record of 384, and 302
+    of them carrying no year anywhere at all. A 2014 post read `"Jan. 9 · Announcing Rust 1.0
+    Alpha"`.
+    """
+    out = set()
+    for c in range(width):
+        vals = [row[c][1] for row in rows if c < len(row) and row[c][2] is not None
+                and row[c][1].strip()]
+        if len(vals) < SCRAPER_INDUCTION_MIN_ITEMS:
+            continue
+        if sum(1 for v in vals if _is_dateish(v)) >= _KIND_AGREE * len(vals):
+            out.add(c)
+    # ⚠️ NEVER EVERY COLUMN. Moving a column out of the body is only sound while a body REMAINS;
+    # a table whose every column is dateish (a schedule, a release calendar) would otherwise have
+    # its text emptied, and `table_items` reads an empty body as "the shape is not understood" and
+    # refuses the whole page. Declining is a safe outcome but a needless one, and it would be
+    # caused by this function rather than by the page.
+    return set() if len(out) >= width else out
 
 
 def _headerless_is_data(table, grid, n_rows, width) -> tuple[bool, str]:
@@ -824,10 +1046,17 @@ def table_items(soup, report: list | None = None) -> list[dict]:
         return []
 
     labels, rows = qualifying[0]
+    width = max((len(r) for r in rows), default=0)
+    named = any(l.strip() for l in labels)
+    # ⚠️ THE DATE COLUMN IS ONLY HUNTED WHEN THE TABLE NAMES NOTHING. A named table's label is
+    # already doing this job — it puts `Date: 2024-01-09` in the text AND, below, in `fields` —
+    # so re-deriving it there would be guessing where the page has spoken.
+    date_cols = set() if named else _date_columns(rows, width)
     out = []
     for row in rows:
         parts = [f"{l.strip()}: {v.strip()}" if l.strip() else v.strip()
-                 for l, v, c in row if c is not None and v.strip()]
+                 for i, (l, v, c) in enumerate(row)
+                 if c is not None and v.strip() and i not in date_cols]
         text = " · ".join(parts)
         if not text:
             # Same rule induction applies: an unreadable member means the shape is not understood,
@@ -843,15 +1072,45 @@ def table_items(soup, report: list | None = None) -> list[dict]:
             if c is not None and c.name == "th" and v.strip():
                 title = v.strip()
                 break
+        # ⚠️ WHERE A DATE COLUMN EXISTS IT IS THE ONLY PLACE THE RECORD'S DATE MAY COME FROM.
+        # Scanning every cell reads a date out of PROSE: blog.rust-lang.org's row `Oct. 19 |
+        # "Update on the October 15, 2018 incident on crates.io"` was dated **2018-10-15** — the
+        # date of the incident the post discusses, taken from its title, while the column beside it
+        # said the 19th. That was the single record of 384 that carried a date at all, so the one
+        # date this reader produced for the page was the wrong one. Recognising the column is what
+        # makes the fix available: the publisher put the record's date in a column, and a mention
+        # inside another cell is a subject, not a timestamp.
         date = None
-        for l, v, c in row:
-            if c is None:
-                continue
+        scan = [(i, l, v, c) for i, (l, v, c) in enumerate(row) if c is not None
+                and (not date_cols or i in date_cols)]
+        for _i, l, v, c in scan:
             date = _iso_date(c.get("datetime") or "") or _iso_date(v)
             if date:
                 break
+        # `_iso_date`'s REFUSAL IS PRESERVED EXACTLY — the step below only reads a year the page
+        # states somewhere else. `Aug. 4` alone stays unresolved; `Aug. 4` in a row whose own link
+        # says `/2026/08/04/` is the publisher stating the same date twice, and it is adopted only
+        # when the two AGREE. Where nothing corroborates it, absent remains the correct answer and
+        # the value is still reported under its own key rather than glued onto the title.
+        if date is None:
+            for _i, l, v, c in scan:
+                if v.strip():
+                    date = _date_from_row_url(v, row)
+                    if date:
+                        break
+        fields: dict = {}
+        for i, (l, v, c) in enumerate(row):
+            if c is None or not v.strip():
+                continue
+            key = "date" if i in date_cols else _label_field_name(l)
+            if not key or key in fields:
+                continue
+            fields[key] = v.strip()
+            if len(fields) >= SCRAPER_INDUCTION_MAX_FIELDS:
+                break
         out.append({"declared_type": None, "title": title, "text": text,
-                    "rating": None, "best": None, "date": date, "scale_declared": False})
+                   "rating": None, "best": None, "date": date, "scale_declared": False,
+                    "fields": fields or None})
     return out
 
 
@@ -924,11 +1183,17 @@ def dl_items(soup, report: list | None = None) -> list[dict]:
         body = _join_slots(_text(d) for d in defs)
         if not body:
             return []
+        # ⚠️ THE FIELD KEYS ARE `term`/`definition`, NOT THE TERM ITSELF. Keying on the term would
+        # give a 174-entry glossary 174 DIFFERENT field names, one per record — a payload no
+        # consumer can index, and not what the format declares anyway. `<dt>` and `<dd>` name two
+        # ROLES, the same two on every entry, and those are the names the page states.
         out.append({"declared_type": None, "title": term or None,
                     "text": (f"{term} — {body}" if term else body),
                     "rating": None, "best": None,
                     "date": _iso_date(body) if _DATE_RX.search(body) else None,
-                    "scale_declared": False})
+                    "scale_declared": False,
+                    "fields": {k: v for k, v in (("term", term), ("definition", body)) if v}
+                              or None})
     return out
 
 
@@ -974,6 +1239,35 @@ def _feed_child(entry, names, reparse=None):
     return ""
 
 
+# The RSS/Atom elements that name a property of the ENTRY rather than carrying its body. A published
+# vocabulary, so this is a fixed map like `_MD_*` above and not the loose slug a `<th>` gets — and it
+# is deliberately short: `title`, the body and the date are already first-class columns, and `guid`,
+# `id` and `comments` are plumbing rather than anything a reader of the entry wants.
+_FEED_FIELDS = (("author", ("author", "dc:creator", "creator")),
+                ("category", ("category",)))
+
+
+def _feed_fields(entry) -> dict:
+    """A syndication entry's declared per-entry properties.
+
+    ⚠️ SEVERAL `<category>` ELEMENTS ARE ONE FIELD, JOINED — that is how RSS spells a tag list, and
+    numbering them `category_2` would be a positional invention (the same rule `_assign_fields`
+    applies to a repeated slot). Direct children only, for the reason `_feed_child` gives: a nested
+    `<source>` carries ANOTHER feed's author, and reading it would attribute this entry to them.
+    """
+    out: dict = {}
+    for name, tags in _FEED_FIELDS:
+        vals = []
+        for t in tags:
+            for ch in entry.find_all(t, recursive=False):
+                v = re.sub(r"\s+", " ", _text(ch)).strip()
+                if v and v not in vals:
+                    vals.append(v)
+        if vals:
+            out[name] = " · ".join(vals)
+    return out
+
+
 def feed_items(soup, report: list | None = None) -> list[dict]:
     """RSS `<item>` / Atom `<entry>` records. [] when the document is not a feed.
 
@@ -1014,7 +1308,8 @@ def feed_items(soup, report: list | None = None) -> list[dict]:
             continue
         out.append({"declared_type": None, "title": title or None, "text": text,
                     "rating": None, "best": None,
-                    "date": _iso_date(_feed_child(e, _FEED_DATE)), "scale_declared": False})
+                    "date": _iso_date(_feed_child(e, _FEED_DATE)), "scale_declared": False,
+                    "fields": _feed_fields(e) or None})
     return out
 
 

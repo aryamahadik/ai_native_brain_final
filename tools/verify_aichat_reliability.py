@@ -312,6 +312,93 @@ def g9_render_html_size(src: str) -> None:
     ok("large datasets are aggregated", "aggregate" in t)
 
 
+def g14_transport_ceiling(src: str) -> None:
+    """undici caps headers/body at 300s each. This route runs turns of 900s.
+
+    That is the nested-budget defect one layer below the app: a transport limit smaller than the
+    work it carries. MEASURED — a healthy 12+ minute stream is NOT cut (bodyTimeout measures the
+    gap BETWEEN chunks), but `headersTimeout` covers the wait before the first byte, which is
+    exactly where a provider queues a large request.
+    """
+    print("\nG14 — the transport can carry a turn as long as the turn is allowed to be")
+    ok("an undici Agent is imported", re.search(r'import \{ Agent \} from "undici"', src) is not None)
+    ok("a model-scoped fetch exists", "const modelFetch" in src)
+    ok("the provider is given it", re.search(r"fetch:\s*modelFetch", src) is not None)
+    ok("headers timeout is raised", "headersTimeout: MODEL_HEADERS_TIMEOUT_MS" in src)
+    ok("body timeout is raised", "bodyTimeout: MODEL_BODY_TIMEOUT_MS" in src)
+
+    caps: dict[str, int] = {}
+    for name in ("MODEL_HEADERS_TIMEOUT_MS", "MODEL_BODY_TIMEOUT_MS"):
+        m = re.search(rf"{name}\s*=\s*Number\([^)]*\|\|\s*([0-9_]+)\)", src)
+        ok(f"{name} has a default", m is not None)
+        if m:
+            caps[name] = int(m.group(1).replace("_", ""))
+    # THE NESTING, asserted rather than hoped for — both must clear undici's own 300s default.
+    for name, v in caps.items():
+        ok(f"{name} exceeds undici's 300s default", v > 300_000, f"{v}ms")
+
+    # It must NOT become a global change: a workspace lookup that takes ten minutes is broken, and
+    # this headroom would turn a dead backend into a hung chat.
+    ok(
+        "the headroom is scoped to the model, not global",
+        "setGlobalDispatcher" not in src,
+        "a global dispatcher would also relax backendJson's 25s guard",
+    )
+    ok("backendJson keeps its own short timeout", "BACKEND_TIMEOUT_MS" in src)
+    # A missing/mismatched undici must degrade, never break every turn.
+    ok("it falls back to plain fetch", re.search(r"catch[\s\S]{0,200}?return fetch;", src) is not None)
+
+    # And the package has to actually be there.
+    pkg = os.path.join(ROOT, "frontend", "package.json")
+    if os.path.exists(pkg):
+        deps = json.loads(read(pkg)).get("dependencies", {})
+        ok("undici is a declared dependency", "undici" in deps, "it is imported but not in package.json")
+
+
+def g13_generating_indicator() -> None:
+    """The 'it is still writing' row during a long render_html / draft_page.
+
+    The model writes a document into a TOOL ARGUMENT, which emits no reasoning and no text — so
+    every surface the user watches goes still for minutes and the turn reads as frozen. Two things
+    have to hold: the indicator must be REACHABLE, and it must be able to prove it is alive.
+    """
+    print("\nG13 — a document being written never reads as frozen")
+    p = os.path.join(ROOT, "frontend", "components", "assistant-ui", "page-draft-card.tsx")
+    if not os.path.exists(p):
+        return skip("generating indicator", "page-draft-card.tsx not found")
+    src = strip_comments(read(p))
+
+    ok("the document-tool registry exists", re.search(r"GENERATING[^=]*=\s*\{", src) is not None)
+    for tool in ("render_html", "draft_page"):
+        ok(f"{tool} is registered as a document tool", re.search(rf"\b{tool}:\s*\{{\s*verb", src) is not None)
+
+    # ORDERING. `last` needs a tool part carrying a toolCallId; the "is it working" answer must not
+    # depend on that having arrived, or every window before it resolves is dead air.
+    i_gen = src.find("if (running && showGen && generating)")
+    i_last = src.find("if (!last) return null;")
+    ok("the running indicator has its own branch", i_gen >= 0)
+    ok(
+        "it is answered BEFORE the `!last` early return",
+        i_gen >= 0 and i_last >= 0 and i_gen < i_last,
+        "the indicator sits below the early return and can be swallowed by it",
+    )
+    # …and the finished card must still be held back mid-turn (that is a separate, real constraint).
+    ok(
+        "the finished card is still withheld while running",
+        re.search(r"if \(running\) return null;", src) is not None,
+    )
+
+    # LIVENESS. A label that never changes cannot be told from a hang.
+    ok("the indicator takes a live size", re.search(r"chars:\s*number", src) is not None)
+    ok(
+        "the size comes from the streaming argument, not a timer",
+        re.search(r"chars:\s*String\(p\.argsText[^)]*\)\.length", src) is not None,
+        "argsText is what grows on every tool-input-delta",
+    )
+    ok("the size is rendered", re.search(r"sizeLabel\(chars\)", src) is not None)
+    ok("it degrades to words before the first byte", re.search(r"chars\s*>\s*0\s*\?", src) is not None)
+
+
 def g12_explainer_behaviour() -> None:
     print("\nG12 — the explainer produces a real reason for every shape a provider sends")
     driver = os.path.join(ROOT, "tools", "_verify_aichat_explain.mjs")
@@ -403,6 +490,8 @@ def main() -> int:
     g9_render_html_size(raw_src)
     g11_thread_priming()
     g12_explainer_behaviour()
+    g13_generating_indicator()
+    g14_transport_ceiling(src)
     g10_audit()
     print(f"\n{_p} passed, {_f} failed, {_s} skipped")
     if _fails:

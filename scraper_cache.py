@@ -35,6 +35,29 @@ the enveloping / reassembly / sanitisation that runs AFTER the call runs fresh o
 change to `envelope_item` needs no cache invalidation and can never be served stale.
 
 ──────────────────────────────────────────────────────────────────────────────────────────────
+⚠️ D2 — THE ONE ASSUMPTION THIS CACHE MAKES THAT IS FALSE, AND THE `checked` COLUMN THAT BOUNDS IT
+──────────────────────────────────────────────────────────────────────────────────────────────
+Every argument above assumes a hit is worth as much as the call it replaces. That holds for a pure
+function (`brain/embed_cache`) and it DOES NOT HOLD HERE: the extractor is a hosted model, and on
+byte-identical input it does not return a byte-identical answer. MEASURED on the validation corpus,
+same page, same prompt, same model, two samples:
+
+    w3c/TR   396 items  vs  0      nextjs  3  vs 17
+    iana     270        vs  161    peps   19  vs 29
+
+So the first sample taken becomes the answer FOREVER, at $0.00, whether it was the good one or the
+bad one — a lottery whose result is frozen by the thing that was supposed to make the run cheaper.
+`_is_truncated_json` (the caller's guard) only catches an entry that does not PARSE; an impoverished
+answer parses perfectly, which is exactly why it survived.
+
+The fix cannot be "distrust the cache" — the hit rate is a measured 48x-per-record cost win and the
+only source of run-to-run determinism this stage has. It has to be a test the CALLER can apply with
+evidence it already holds: the page's own readers counted the records on it, so an answer far below
+that count is suspect ON EVIDENCE rather than on suspicion. `checked` is what stops that test from
+becoming a permanent full-price path — an entry is re-verified AT MOST ONCE, ever, and whichever
+sample carried more grounded records is what gets stored and marked. See `ai_web_scraper.process_html`.
+
+──────────────────────────────────────────────────────────────────────────────────────────────
 THE DEDUP INDEX IS BANDED, AND AT THE SHIPPED DISTANCE IT IS EXACT — NOT APPROXIMATE
 ──────────────────────────────────────────────────────────────────────────────────────────────
 Naive all-pairs comparison is O(n²) and this codebase has removed several of those (§0az). The
@@ -100,7 +123,13 @@ SIMHASH_MIN_TOKENS = int(os.environ.get("SCRAPER_SIMHASH_MIN_TOKENS", "12"))
 _conn = None
 _lock = threading.Lock()
 _stats = {"hits": 0, "misses": 0, "writes": 0, "expired": 0, "errors": 0,
-          "tokens_saved_in": 0, "tokens_saved_out": 0, "usd_saved": 0.0}
+          "tokens_saved_in": 0, "tokens_saved_out": 0, "usd_saved": 0.0,
+          # D2. `suspect` counts hits the caller's evidence test rejected; `rechecked` counts the
+          # re-extractions that followed; `replaced` counts the ones where the fresh sample WON.
+          # All three are needed separately: `suspect - rechecked` is entries already verified once
+          # (correctly served free), and `rechecked - replaced` is the model reproducing its own
+          # poor answer, which is a fact about the page rather than about the cache.
+          "suspect": 0, "rechecked": 0, "replaced": 0}
 
 _MASK64 = (1 << 64) - 1
 
@@ -185,7 +214,15 @@ def _db():
             c.execute("CREATE TABLE IF NOT EXISTS extract ("
                       "k TEXT PRIMARY KEY, v TEXT NOT NULL, ts REAL NOT NULL, "
                       "in_tok INTEGER NOT NULL DEFAULT 0, out_tok INTEGER NOT NULL DEFAULT 0, "
-                      "usd REAL NOT NULL DEFAULT 0.0)")
+                      "usd REAL NOT NULL DEFAULT 0.0, "
+                      "checked INTEGER NOT NULL DEFAULT 0)")
+            # ⚠️ MIGRATED, NOT RE-KEYED. `CACHE_FORMAT` exists to invalidate everything at once and
+            # using it here would throw away every entry on a box that upgrades — the opposite of
+            # what this change is for, since a healthy hit is the thing being protected. An existing
+            # file predates `checked`, so it is added in place; every old row reads `checked = 0`,
+            # which is the correct answer for it (nobody has verified it against its page yet).
+            if "checked" not in {r[1] for r in c.execute("PRAGMA table_info(extract)")}:
+                c.execute("ALTER TABLE extract ADD COLUMN checked INTEGER NOT NULL DEFAULT 0")
             c.commit()
             _conn = c
     return _conn
@@ -194,9 +231,14 @@ def _db():
 def get(text: str, variant: str):
     """The cached RAW model response for this (normalized text, variant), or None.
 
-    Returns a dict — `{"value", "in_tok", "out_tok", "usd", "age_sec"}` — never a bare string, so
-    a caller can put a REAL number on what the hit saved instead of reporting a hit as $0.00 of
-    unknown value. Never raises: a cache fault must degrade to a live call, never to a failed run.
+    Returns a dict — `{"value", "in_tok", "out_tok", "usd", "age_sec", "checked"}` — never a bare
+    string, so a caller can put a REAL number on what the hit saved instead of reporting a hit as
+    $0.00 of unknown value. Never raises: a cache fault must degrade to a live call, never to a
+    failed run.
+
+    `checked` is the D2 receipt: has this stored answer ever been re-verified against the page's own
+    record count? `False` does NOT mean "bad" — it means nobody has looked, which is a different
+    fact and must not render as the same one.
     """
     if not _ENABLED or not text:
         return None
@@ -204,13 +246,13 @@ def get(text: str, variant: str):
         k = key(text, variant)
         db = _db()
         with _lock:
-            row = db.execute("SELECT v, ts, in_tok, out_tok, usd FROM extract WHERE k = ?",
-                             (k,)).fetchone()
+            row = db.execute("SELECT v, ts, in_tok, out_tok, usd, checked FROM extract "
+                             "WHERE k = ?", (k,)).fetchone()
         if row is None:
             with _lock:
                 _stats["misses"] += 1
             return None
-        v, ts, in_tok, out_tok, usd = row
+        v, ts, in_tok, out_tok, usd, checked = row
         age = time.time() - float(ts or 0.0)
         if _TTL_DAYS > 0 and age > _TTL_DAYS * 86400.0:
             # EXPIRY IS A MISS, AND IT IS COUNTED SEPARATELY. Folding it into `misses` would hide
@@ -227,7 +269,7 @@ def get(text: str, variant: str):
             _stats["tokens_saved_out"] += int(out_tok or 0)
             _stats["usd_saved"] += float(usd or 0.0)
         return {"value": v, "in_tok": int(in_tok or 0), "out_tok": int(out_tok or 0),
-                "usd": float(usd or 0.0), "age_sec": age}
+                "usd": float(usd or 0.0), "age_sec": age, "checked": bool(checked)}
     except Exception:                                                    # noqa: BLE001
         with _lock:
             _stats["errors"] += 1
@@ -235,21 +277,61 @@ def get(text: str, variant: str):
 
 
 def put(text: str, variant: str, value: str,
-        in_tok: int = 0, out_tok: int = 0, usd: float = 0.0) -> bool:
-    """Store a raw model response. Best-effort — a cache write must never break a scrape."""
+        in_tok: int = 0, out_tok: int = 0, usd: float = 0.0,
+        checked: bool = False) -> bool:
+    """Store a raw model response. Best-effort — a cache write must never break a scrape.
+
+    `checked=True` marks the entry as already re-verified against its page (D2), so the caller's
+    suspect-answer re-extraction fires AT MOST ONCE per stored answer and a page the model is simply
+    bad at cannot become a permanent full-price re-run.
+    """
     if not _ENABLED or not text or not value:
         return False
     try:
         db = _db()
         with _lock:
-            db.execute("INSERT OR REPLACE INTO extract (k, v, ts, in_tok, out_tok, usd) "
-                       "VALUES (?, ?, ?, ?, ?, ?)",
+            db.execute("INSERT OR REPLACE INTO extract "
+                       "(k, v, ts, in_tok, out_tok, usd, checked) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)",
                        (key(text, variant), str(value), time.time(),
-                        int(in_tok or 0), int(out_tok or 0), float(usd or 0.0)))
+                        int(in_tok or 0), int(out_tok or 0), float(usd or 0.0),
+                        1 if checked else 0))
             db.commit()
             _stats["writes"] += 1
         _maybe_trim()
         return True
+    except Exception:                                                    # noqa: BLE001
+        with _lock:
+            _stats["errors"] += 1
+        return False
+
+
+def record_recheck(suspect: int = 0, rechecked: int = 0, replaced: int = 0) -> None:
+    """Book one D2 re-verification outcome. Never raises — a counter must not cost a page."""
+    try:
+        with _lock:
+            _stats["suspect"] += int(suspect or 0)
+            _stats["rechecked"] += int(rechecked or 0)
+            _stats["replaced"] += int(replaced or 0)
+    except Exception:                                                    # noqa: BLE001
+        pass
+
+
+def mark_checked(text: str, variant: str) -> bool:
+    """Record that this stored answer has been re-verified against its page. Never raises.
+
+    ⚠️ THIS DOES NOT TOUCH `ts`. A re-verification is not a refresh: the entry still describes the
+    page as it was when it was extracted, and sliding the timestamp would let a re-check silently
+    extend the TTL and keep a stale reading of a living page alive indefinitely.
+    """
+    if not _ENABLED or not text:
+        return False
+    try:
+        db = _db()
+        with _lock:
+            cur = db.execute("UPDATE extract SET checked = 1 WHERE k = ?", (key(text, variant),))
+            db.commit()
+            return bool(cur.rowcount)
     except Exception:                                                    # noqa: BLE001
         with _lock:
             _stats["errors"] += 1

@@ -88,6 +88,12 @@ CONSENT_FRAME_DEPTH = int(os.getenv("SCRAPER_CONSENT_FRAME_DEPTH", "3"))
 # Cross-origin frames via per-iframe CDP targets. Off-by-driver, not off-by-default: it simply does
 # not exist on Patchright, and `_oopif_dismiss` reports that rather than failing.
 CONSENT_OOPIF = os.getenv("SCRAPER_CONSENT_OOPIF", "1") not in ("0", "", "false", "False")
+# D9 — remove an UNDISMISSED wall's own text from the DOM so it cannot be extracted as page
+# content. ON by default: shipping a cookie banner as a scraped record is worse than shipping
+# nothing, because downstream nothing can tell it apart from real content. Set 0 to restore the
+# old behaviour (the wall's text reaches the extractor) — the receipt still says a wall was
+# blocked either way, so turning this off does not make the run less honest, only less useful.
+CONSENT_STRIP = os.getenv("SCRAPER_CONSENT_STRIP", "1") not in ("0", "", "false", "False")
 
 _MIN_ATTEMPT_SEC = (CONSENT_SETTLE_MS + CONSENT_CONTENT_WAIT_MS) / 1000.0
 if CONSENT_MAX_ATTEMPTS * _MIN_ATTEMPT_SEC > CONSENT_MAX_SEC:
@@ -131,10 +137,43 @@ _LEDGER_LOCK = threading.Lock()
 
 def _blank_consent_ledger() -> dict:
     return {"pages": 0, "walls": 0, "attempted": 0, "confirmed": 0, "unconfirmed": 0,
-            "failed": 0, "blocked": 0, "cross_origin": 0, "words_gained": 0, "hows": {}}
+            "failed": 0, "blocked": 0, "cross_origin": 0, "words_gained": 0,
+            # ── D9 ── pages on which an undismissed wall's text was REMOVED from the DOM rather
+            # than shipped as content, and how many words that removed in total. A removal nobody
+            # can count is a silent removal, and this pipeline's whole doctrine is that those do
+            # not exist. `stripped <= walls <= pages` by construction: it is incremented at most
+            # once per page, inside the branch that has just incremented `walls`.
+            #
+            # ⚠️ `stripped` DOES NOT IMPLY `blocked`, and the ECB run is why. A page can have a
+            # wall removed and STILL end up confirmed-dismissed: `detect()` returns the SMALLEST
+            # matching container, so an 11-word consent paragraph offering only reject/manage
+            # MASKED the real `#cookieConsent` behind it, whose "I understand and I accept" button
+            # was reachable all along. Removing the decoy let the next pass find and dismiss the
+            # real wall. Both facts are true of that page and both are recorded.
+            "stripped": 0, "stripped_words": 0, "hows": {}}
 
 
 _LEDGER: dict = _blank_consent_ledger()
+
+
+def _wall_state(info: dict) -> tuple:
+    """(a wall was IN PLAY, we DISMISSED it) — the ONE predicate, read by the ledger and the strip.
+
+    ⚠️ ONE FUNCTION BECAUSE TWO COPIES DRIFT. The ledger uses this to decide whether a page carried
+    a wall; `dismiss()` uses it to decide whether an undismissed wall's text must be removed from
+    the DOM. Those two must never be able to disagree about what "blocked" means — a page counted
+    as `blocked` in the receipt while its banner is shipped as a record is exactly the defect D9
+    closes, and re-deriving the same rule in two places is how that comes back.
+
+    A wall is IN PLAY when we clicked something, or when the page reported one it could not
+    dismiss. `no_wall` and the probe failures are neither. DISMISSED is `verified` — the OUTCOME we
+    observed, never `clicked`, the act we performed (D13).
+    """
+    how = str((info or {}).get("how") or "")
+    blocked_how = how.startswith(("cross_origin:", "no_affirmative_control", "still_walled",
+                                  "wall_clock"))
+    in_play = bool((info or {}).get("clicked")) or blocked_how
+    return in_play, bool((info or {}).get("verified"))
 
 
 def record_page(info: dict) -> None:
@@ -154,12 +193,15 @@ def record_page(info: dict) -> None:
             if info.get("cross_origin"):
                 _LEDGER["cross_origin"] += 1
             # A WALL WAS IN PLAY when something was clicked, or when the page reported a wall it
-            # could not dismiss. `no_wall` and the probe failures are neither.
-            blocked_how = how.startswith(("cross_origin:", "no_affirmative_control", "still_walled",
-                                          "wall_clock"))
-            if not (info.get("clicked") or blocked_how):
+            # could not dismiss. `no_wall` and the probe failures are neither. Read from the ONE
+            # predicate `dismiss()` also strips on — see `_wall_state`.
+            in_play, _dismissed = _wall_state(info)
+            if not in_play:
                 return
             _LEDGER["walls"] += 1
+            if info.get("stripped"):
+                _LEDGER["stripped"] += 1
+                _LEDGER["stripped_words"] += max(0, int(info.get("stripped_words") or 0))
             if info.get("clicked"):
                 _LEDGER["attempted"] += 1
                 # Ordered worst-evidence-first so the three outcomes PARTITION `attempted` even if
@@ -718,6 +760,55 @@ _CONSENT_JS = r"""
             stillCmp: still ? still.cmp : '', crossOrigin: crossOrigin};
   }
 
+  if (op === 'strip') {
+    // ── D9 ── AN UNDISMISSED WALL'S OWN TEXT IS NOT PAGE CONTENT. Remove it, so the extractor
+    // downstream cannot read the interstitial as the page.
+    //
+    // MEASURED, ecb.europa.eu/press: the receipt correctly said walls:1 blocked:1
+    // no_affirmative_control — and the page still yielded exactly ONE record, "We use functional
+    // cookies to store user preferences…". Downstream nothing can tell that apart from real
+    // content: it has a title, a body, a sentiment and a source url like any other record.
+    //
+    // ⚠️ RE-DETECTED, NEVER TRUSTED FROM THE PROBE. The marked box can be stale — a CMP that
+    // re-mounts, or a click that removed the banner and put a preference centre in its place — so
+    // this removes only a wall that `detect()` can STILL SEE at this moment. That makes the op
+    // self-guarding: called on a page with no wall it is a no-op, and it can never remove
+    // something whose wall-ness has stopped being true.
+    //
+    // ⚠️ NOT display:none. `page_source` serialises the DOM, and BeautifulSoup computes no styles —
+    // a hidden banner is still in the bytes the extractor parses, so hiding it would change
+    // nothing at all while looking like a fix.
+    let box = findMarked(cfg.boxAttr);
+    let via = 'marked';
+    if (!box || !box.isConnected || !visible(box)) {
+      const h = detect();
+      box = h ? h.box : null; via = 'redetect';
+    }
+    if (!box) return {ok: false, why: 'no_wall'};
+    // The generic branch of `detect()` already refuses BODY/HTML and takes the SMALLEST matching
+    // container. This repeats the structural half of that here because the NAMED-CMP branch does
+    // not: a vendor selector is a published container id, and removing the document because one
+    // matched is not a defensible failure mode.
+    if (box === document.body || box === document.documentElement ||
+        box.tagName === 'BODY' || box.tagName === 'HTML' || box.tagName === 'HEAD') {
+      return {ok: false, why: 'box_is_document'};
+    }
+    const wc = (el) => {
+      let t = '';
+      try { t = norm(el.innerText || el.textContent || ''); } catch (e) { t = ''; }
+      return t ? t.split(' ').length : 0;
+    };
+    const removed = wc(box);
+    const tag = box.tagName, id = (box.id || '').slice(0, 60);
+    const cls = (typeof box.className === 'string' ? box.className : '').slice(0, 60);
+    try { box.remove(); } catch (e) { return {ok: false, why: 'remove_threw:' + e.name}; }
+    // `contentWords()` skips the marked box; the box is gone, so this is the whole page that
+    // remains. Reported so a reader can see BOTH halves — what left and what is left — and judge
+    // whether the page is now empty rather than being told it is fine.
+    return {ok: true, removed_words: removed, remaining_words: contentWords(),
+            tag: tag, id: id, cls: cls, via: via};
+  }
+
   if (op === 'cleanup') { clearMarks(); return {ok: true}; }
 
   return {error: 'unknown_op'};
@@ -865,6 +956,40 @@ async def _oopif_dismiss(driver, hosts=None, log=None) -> tuple:
     return False, ""
 
 
+async def _strip_wall(driver, info: dict, log=None) -> int:
+    """Remove ONE undismissed wall from the DOM. Returns the words removed (0 = nothing removed).
+
+    The single place a wall is ever removed, called from inside the attempt loop and once more
+    after it, so the receipt is accumulated by one rule rather than two. Never raises: a page that
+    resists must still be scraped.
+    """
+    if not CONSENT_STRIP:
+        return 0
+    try:
+        st = await _js(driver, "strip")
+    except Exception:                                                  # noqa: BLE001
+        return 0
+    if not st.get("ok"):
+        if st.get("why") and st.get("why") != "no_wall" and log:
+            # `no_wall` is the ordinary outcome of a self-guarding re-detect. Anything else is a
+            # wall we found, refused, and could NOT remove — the one case where the banner still
+            # reaches the extractor, so it is said out loud rather than swallowed.
+            log.info(f"   ⚠️  An undismissed consent wall could not be removed ({st.get('why')}) "
+                     f"— its text may be extracted as page content.")
+        return 0
+    removed = max(0, int(st.get("removed_words") or 0))
+    info["stripped"] = True
+    info["stripped_words"] = int(info.get("stripped_words") or 0) + removed
+    info["words_remaining"] = int(st.get("remaining_words") or 0)
+    if log:
+        log.info(f"   🧹 An UNDISMISSED consent wall ({st.get('id') or st.get('tag') or '?'}) was "
+                 f"removed from the DOM — {removed} words of interstitial that would otherwise be "
+                 f"extracted as page content; {info['words_remaining']} words remain"
+                 + (" (the page carried NOTHING ELSE — it yields no records, which is the honest "
+                    "answer)" if not info["words_remaining"] else ""))
+    return removed
+
+
 async def dismiss(driver, log=None) -> dict:
     """Dismiss a cookie/consent interstitial in place. Returns a receipt; NEVER raises.
 
@@ -899,7 +1024,9 @@ async def dismiss(driver, log=None) -> dict:
     always has — the same contract `scraper_exhaust.exhaust` keeps.
     """
     info = {"clicked": False, "verified": False, "how": "disabled", "attempts": 0, "cmp": "",
-            "label": "", "words_before": 0, "words_after": 0, "cross_origin": [], "capped": False}
+            "label": "", "words_before": 0, "words_after": 0, "cross_origin": [], "capped": False,
+            # D9 — set below only when an UNDISMISSED wall was removed from the DOM.
+            "stripped": False, "stripped_words": 0, "words_remaining": None}
     if not CONSENT_ENABLED:
         return info
 
@@ -1032,6 +1159,27 @@ async def dismiss(driver, log=None) -> dict:
                     info["how"] = "no_affirmative_control"
                 _log(f"   ⚠️  Consent wall ({info['cmp'] or 'generic'}) found and NOT dismissed "
                      f"— {info['how']}. The page below it may not have loaded.")
+                # ── D9 · REMOVE IT, THEN LOOK AGAIN ──────────────────────────
+                # ⚠️ THIS BRANCH USED TO `break`, AND THAT IS WHY THE FIRST VERSION OF THIS FIX
+                # REMOVED THE WRONG NODE. MEASURED on ecb.europa.eu/press: at this moment the page
+                # held 162 visible words and the wall `detect()` could see was an 11-word fragment;
+                # the real 193-word `#cookieConsent` had not rendered yet, and the page went on to
+                # grow to 6455 words during the exhaust that follows. Stripping once and leaving
+                # removed 11 words of nothing and shipped the banner anyway — the receipt said
+                # `stripped: 1` and the record was still the cookie notice.
+                #
+                # So: strip what is standing, settle, and PROBE AGAIN. Re-detecting is also the
+                # only thing that handles the shape the loop already documents — a second layer, an
+                # age gate, a CMP that re-mounts — because `detect()` returns the SMALLEST matching
+                # container, so with two walls in play one pass can only ever remove the smaller.
+                # Bounded by the SAME attempt and wall-clock budget as everything else here, and
+                # only continued when a strip actually removed something, so a wall that cannot be
+                # removed costs one pass rather than the whole budget.
+                if await _strip_wall(driver, info, log) > 0 \
+                        and attempt + 1 < CONSENT_MAX_ATTEMPTS \
+                        and time.time() - t0 <= CONSENT_MAX_SEC:
+                    await asyncio.sleep(CONSENT_SETTLE_MS / 1000.0)
+                    continue
                 break
 
             # ── verify ─────────────────────────────────────────────────────────
@@ -1084,6 +1232,28 @@ async def dismiss(driver, log=None) -> dict:
         # A page that resists must still be scraped. This can never cost a page.
         info["how"] = f"error:{type(e).__name__}"
         _log(f"   ⚠️  consent dismissal stopped early ({type(e).__name__}: {str(e)[:80]})")
+
+    # ── D9 · A WALL WE DID NOT DISMISS MUST NOT BE SHIPPED AS CONTENT ─────────────────────────────
+    # The structural fact this module has ALREADY established — a wall was in play and we did not
+    # verify a dismissal — is enough on its own. Deliberately NOT a keyword test on cookie
+    # phrasing: this corpus already spans German, French, Japanese and Spanish, the phrasing set is
+    # unbounded, and a page that merely DISCUSSES cookies would be caught by one. The wall is
+    # identified by the same multilingual detector that decided to refuse it, and only that exact
+    # container is removed.
+    #
+    # Runs on `blocked` and on `failed` (clicked, wall still standing) and on nothing else: a wall
+    # we CONFIRMED gone leaves the page alone, which is what keeps the dismissed case — go.dev,
+    # verified by content arriving — yielding its real content untouched.
+    # THE BACKSTOP, for every blocked shape that does NOT pass through the in-loop strip above:
+    # attempts exhausted with a wall still standing, the wall clock, and a wall that re-mounted
+    # after the last probe. Re-detects, so on a page already cleaned it is a no-op.
+    try:
+        _in_play, _dismissed = _wall_state(info)
+        if _in_play and not _dismissed:
+            await _strip_wall(driver, info, log)
+    except Exception:                                                  # noqa: BLE001
+        # Same contract as everything else here: a page that resists must still be scraped.
+        pass
 
     # Leave no markers on the DOM the extractor is about to read.
     try:

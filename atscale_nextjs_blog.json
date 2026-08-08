@@ -1,0 +1,192 @@
+[
+  {
+    "url": "https://nextjs.org/blog",
+    "index": 1,
+    "parent_url": null,
+    "data": {
+      "page_type": "blog_posts",
+      "overall_sentiment": "neutral",
+      "overall_confidence": 0.8,
+      "items": [
+        {
+          "type": "article",
+          "title": "Next.js Security Release and Our Next Patch Release",
+          "text": "Next.js Security Release and Our Next Patch Release have been announced.",
+          "sentiment": "neutral",
+          "confidence": 0.75,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 1.0,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Turbopack: What's New in Next.js 16.3",
+          "text": "Turbopack: What's New in Next.js 16.3 has been published.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 0.833,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Next.js 16.3: AI Improvements",
+          "text": "Next.js 16.3: AI Improvements has been released.",
+          "sentiment": "positive",
+          "confidence": 0.85,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 1.0,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Next.js 16.3: Instant Navigations",
+          "text": "Next.js 16.3: Instant Navigations has been released.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 1.0,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Next.js Across Platforms: Adapters, OpenNext, and Our Commitments",
+          "text": "Next.js Across Platforms: Adapters, OpenNext, and Our Commitments has been published.",
+          "sentiment": "neutral",
+          "confidence": 0.75,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 0.875,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Next.js 16.2: AI Improvements",
+          "text": "Next.js 16.2: AI Improvements has been released.",
+          "sentiment": "positive",
+          "confidence": 0.85,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 1.0,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Turbopack: What's New in Next.js 16.2",
+          "text": "Turbopack: What's New in Next.js 16.2 has been published.",
+          "sentiment": "positive",
+          "confidence": 0.8,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 0.833,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Building Next.js for an agentic future",
+          "text": "Building Next.js for an agentic future has been published.",
+          "sentiment": "neutral",
+          "confidence": 0.75,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 0.833,
+          "_grounding_phrase": true,
+          "fields": null
+        },
+        {
+          "type": "article",
+          "title": "Next.js Security Update: December 11, 2025",
+          "text": "Next.js Security Update: December 11, 2025 has been published.",
+          "sentiment": "neutral",
+          "confidence": 0.75,
+          "date": null,
+          "_date_grounded": false,
+          "_grounding": 0.875,
+          "_grounding_phrase": true,
+          "fields": null
+        }
+      ],
+      "pagination": {
+        "type": "none",
+        "href": null,
+        "has_link": false
+      },
+      "_grounded": true,
+      "_reader": "model",
+      "_extraction": "model",
+      "_reader_declines": [
+        {
+          "reader": "microdata",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (itemscope/itemtype)"
+        },
+        {
+          "reader": "rdfa",
+          "n": 0,
+          "why": "no schema.org subjects are declared in this vocabulary (typeof)"
+        },
+        {
+          "reader": "feed",
+          "n": 0,
+          "why": "no <rss> or <feed> root — this document is not a syndication feed"
+        },
+        {
+          "reader": "induction",
+          "n": 4,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 6,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 5,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 5,
+          "why": "the group sits inside a region the page declares is chrome (<footer>)"
+        },
+        {
+          "reader": "induction",
+          "n": 71,
+          "why": "item shapes disagree (only 14% of paths are common) — a tag+class coincidence, not a list"
+        },
+        {
+          "reader": "induction",
+          "n": 318,
+          "why": "no shared class or data-attribute — a run of bare prose or links"
+        },
+        {
+          "reader": "induction",
+          "n": 330,
+          "why": "no shared class or data-attribute — a run of bare prose or links"
+        },
+        {
+          "reader": "induction",
+          "n": 3,
+          "why": "only 3 item(s) — a content list has at least 4"
+        },
+        {
+          "reader": "induction",
+          "n": 1,
+          "why": "only 1 item(s) — a content list has at least 4"
+        }
+      ]
+    }
+  }
+]

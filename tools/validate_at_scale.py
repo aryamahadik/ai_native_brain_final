@@ -324,7 +324,46 @@ def flags_of(seg: list[str]) -> dict:
         "dedup_dropped_log": "🧬" in blob,
         "blocked": "BLOCKED" in blob,
         "duplicate_page": "🔁 Duplicate page content" in blob,
+        # ⚠️ PER-PAGE, not per-run. The ledger's `cache_hits` is a SITE total, so a mixed site
+        # (one fresh model page + one replayed) reports one number and neither page can be named.
+        # A replayed page still counts as a MODEL page and its $0.00 is not a deterministic read
+        # (C10) — run #2 had 3 of these and could not say which.
+        "cache_hit": "⚡ Content cache HIT" in blob,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+# reader-side field payload — the hop that died silently once already
+#
+# `_p7c_item` dropped the readers' per-item `fields`, and `build_signals` did not carry what
+# survived into `structured_fields.item_fields`. Both are fixed but neither has ever run against a
+# live site. The ONLY check that matters is the WHOLE hop: a payload present in the run file and
+# absent from the signal is the same defect wearing a success message.
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+_FIELD_KEYS_OF_INTEREST = ("author", "price", "availability", "rating", "summary", "date")
+
+
+def field_stats_for_items(items: list) -> dict:
+    """What the run file's items carry under `fields`, and whether any of them is the wrong shape."""
+    n = with_fields = 0
+    bad_shape = []
+    keys = Counter()
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        n += 1
+        f = it.get("fields")
+        if isinstance(f, dict):
+            if f:
+                with_fields += 1
+                for k in f:
+                    keys[str(k)[:40]] += 1
+        elif f is not None:
+            # item 3 of the brief: a non-dict must normalise to None, never survive as a list/str/
+            # int/bool. An item whose SHAPE varies by which reader produced it is a latent bug.
+            bad_shape.append({"type": type(f).__name__, "value": str(f)[:80]})
+    return {"items": n, "with_fields": with_fields, "bad_shape": bad_shape,
+            "keys": dict(keys.most_common(12))}
 
 
 # ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -393,9 +432,31 @@ async def run_site(S, EX, POL, BS, obs, label, url, query, pages, shape, *, wrap
         {"text": s["normalized_text"][:400], "stream": s["stream"],
          "title": s["structured_fields"].get("source_item_title"),
          "date": s["structured_fields"].get("date"),
-         "rating": s["structured_fields"].get("rating")}
+         "rating": s["structured_fields"].get("rating"),
+         "item_fields": s["structured_fields"].get("item_fields")}
         for s in sigs[:4]
     ]
+    # ── the field hop, measured on the WHOLE signal list, not a sample ───────────────────────────
+    sig_keys = Counter()
+    n_sig_fields = 0
+    for s in sigs:
+        f = (s.get("structured_fields") or {}).get("item_fields")
+        if isinstance(f, dict) and f:
+            n_sig_fields += 1
+            for k in f:
+                sig_keys[str(k)[:40]] += 1
+    rec["signals_with_item_fields"] = n_sig_fields
+    rec["signal_field_keys"] = dict(sig_keys.most_common(12))
+    rec["signal_field_sample"] = next(
+        ({"title": s["structured_fields"].get("source_item_title"),
+          "item_fields": s["structured_fields"]["item_fields"]}
+         for s in sigs
+         if isinstance((s.get("structured_fields") or {}).get("item_fields"), dict)
+         and s["structured_fields"]["item_fields"]), None)
+    # thin items: a bare title is a weak KG signal, and `normalized_text` IS the semantic input
+    _tl = [len(s["normalized_text"]) for s in sigs]
+    rec["signal_text_len"] = {"n": len(_tl), "thin40": sum(1 for x in _tl if x <= 40),
+                              "median": sorted(_tl)[len(_tl) // 2] if _tl else None}
 
     # ── per-page chain ───────────────────────────────────────────────────────────────────────────
     segs = dict(segment_log(tap.lines))
@@ -427,6 +488,12 @@ async def run_site(S, EX, POL, BS, obs, label, url, query, pages, shape, *, wrap
             "signals": n_sig,
             "html_chars": len(html),
             "pagination": (data.get("pagination") or {}).get("type"),
+            # N4's two separate facts. `_reader_declines` on its own is the ladder working;
+            # `_reader_over_cap` is a knowable LOSS and must make the page `capped`.
+            "reader_declines": data.get("_reader_declines") or [],
+            "reader_over_cap": data.get("_reader_over_cap"),
+            "reader_partial": data.get("_reader_partial"),
+            "fields": field_stats_for_items(items),
             "item_samples": [
                 {"title": (it.get("title") or "")[:120] if isinstance(it, dict) else None,
                  "text": (it.get("text") or "")[:500] if isinstance(it, dict) else str(it)[:200],
@@ -445,6 +512,23 @@ async def run_site(S, EX, POL, BS, obs, label, url, query, pages, shape, *, wrap
     # ── truncation honesty: what the DOM held vs what came out ───────────────────────────────────
     rec["exhaust_pages"] = obs.exhaust_pages[:]
     rec["log_tail"] = tap.lines[-40:]
+
+    # ⚠️ PERSIST THE PIPELINE'S OWN DOM. The ground-truth instrument counted a page's records with
+    # a plain httpx GET, and on a JS-rendered page (quotes.toscrape.com/js) that returns the SHELL —
+    # `dom_truth 0` against 10 real extracted items, i.e. the instrument reporting a WIN as a loss.
+    # Five URLs read 0 that way in run #2. Counting the truth on the bytes the pipeline actually
+    # parsed removes the whole class, and costs no extra request.
+    dom_dir = OUT_DIR / "dom"
+    dom_dir.mkdir(parents=True, exist_ok=True)
+    saved = {}
+    for i, (u, h) in enumerate(obs.html_by_url.items()):
+        f = dom_dir / f"{label}_{i}.html"
+        try:
+            f.write_text(h, encoding="utf-8")
+            saved[u] = str(f)
+        except Exception:                                               # noqa: BLE001
+            pass
+    rec["dom_files"] = saved
     return rec, pages_json
 
 
@@ -572,6 +656,14 @@ def render(records: list[dict]) -> str:
     add(f"\n**Spend actually billed: ${sum(((r.get('run') or {}).get('llm') or {}).get('usd', 0.0) for r in records):.4f}** "
         f"— plus {int(cache_hits)} extraction-cache hit(s) worth ${cache_saved:.4f} that a cold "
         f"run would have paid. A cached model page still counts as a MODEL page below.")
+    served = [(r["label"], p["url"]) for r in records for p in (r.get("pages") or [])
+              if p.get("cache_hit")]
+    add(f"\n**Cache-served pages ({len(served)})** — a replayed model answer, NOT a deterministic "
+        f"read; its $0.00 must not be counted as a free shape (C10):")
+    for lbl, u in served:
+        add(f"- `{lbl}` {u}")
+    if not served:
+        add("- none: every model page in this run was a fresh call.")
 
     # ── the deterministic ratio, per reader ──────────────────────────────────────────────────────
     add("\n## Deterministic ratio, per reader\n")
@@ -611,6 +703,73 @@ def render(records: list[dict]) -> str:
                 f"verbatim={e['verbatim']}"
                 + (f", matched `{ng[:80]}`" if ng else " (run length not recorded — pre-fix row)")
                 + f"\n  > {e['text'][:220]}")
+
+    # ── the field hop, END TO END ────────────────────────────────────────────────────────────────
+    # ⚠️ THE RUN FILE IS NOT THE FINISH LINE. `fields` reaching `atscale_<site>.json` and
+    # `structured_fields.item_fields` reaching the graph are two facts, and the second is where the
+    # payload died last time. A site with items carrying fields and ZERO signals carrying them is
+    # the defect reproducing, not a smaller number.
+    add("\n## Field payload — reader `fields` → run file → `structured_fields.item_fields`\n")
+    add("| site | reader(s) | items | items w/ fields | signals | signals w/ item_fields | hop | keys |")
+    add("|---|---|---|---|---|---|---|---|")
+    hop_dead = []
+    tot_items = tot_if = tot_sf = 0
+    for r in records:
+        pgs = r.get("pages") or []
+        if not pgs:
+            continue
+        it_n = sum((p.get("fields") or {}).get("items", 0) for p in pgs)
+        it_f = sum((p.get("fields") or {}).get("with_fields", 0) for p in pgs)
+        sf = r.get("signals_with_item_fields", 0)
+        tot_items += it_n
+        tot_if += it_f
+        tot_sf += sf
+        if not it_f and not sf:
+            continue                       # nothing to carry — not a hop failure, just no payload
+        hop = "ok" if sf else "**DEAD**"
+        if not sf:
+            hop_dead.append(r["label"])
+        readers = "+".join(sorted({str(p.get("reader")) for p in pgs}))
+        keys = ", ".join(list((r.get("signal_field_keys") or {}))[:5]) or "-"
+        add(f"| {r['label']} | {readers} | {it_n} | {it_f} | {r.get('signals', 0)} | {sf} | {hop} | {keys} |")
+    add(f"\n**{tot_if}/{tot_items} extracted items carry a `fields` payload; "
+        f"{tot_sf} signal(s) carry `item_fields`.**")
+    if hop_dead:
+        add(f"\n⚠️ **THE HOP IS DEAD ON: {', '.join(hop_dead)}** — the payload reached the run file "
+            f"and NOT the graph, which is exactly where it died before.")
+
+    # a non-dict `fields` must normalise to None, never survive
+    bad = [(r["label"], p["url"], b) for r in records for p in (r.get("pages") or [])
+           for b in ((p.get("fields") or {}).get("bad_shape") or [])]
+    add(f"\n**Items carrying a non-dict `fields` (list/str/int/bool): {len(bad)}** — "
+        + ("none, so an item's shape no longer varies by reader." if not bad else "SHAPE VARIES:"))
+    for lbl, u, b in bad[:10]:
+        add(f"- `{lbl}` {u} → `{b['type']}` {b['value']}")
+
+    # ── thin items ───────────────────────────────────────────────────────────────────────────────
+    thin = sum(r.get("signal_text_len", {}).get("thin40", 0) or 0 for r in records)
+    ntxt = sum(r.get("signal_text_len", {}).get("n", 0) or 0 for r in records)
+    add(f"\n## Thin items — `normalized_text` <= 40 chars (the KG's semantic input)\n")
+    add(f"**{thin}/{ntxt} ({thin / ntxt:.1%} )** of signals carry 40 characters or fewer."
+        if ntxt else "no signals")
+
+    # ── partial reads ────────────────────────────────────────────────────────────────────────────
+    add("\n## Reader declines and partial reads\n")
+    add("| site | page | declines | informative? | over_cap | partial | items |")
+    add("|---|---|---|---|---|---|---|")
+    _dec_rows = 0
+    _low = re.compile(r"^only \d+ item")
+    for r in records:
+        for p in r.get("pages") or []:
+            d = p.get("reader_declines") or []
+            if not d and p.get("reader_over_cap") is None:
+                continue
+            _dec_rows += 1
+            info = [x for x in d if not _low.match(str(x.get("why") or ""))]
+            add(f"| {r['label']} | ...{p['url'][-30:]} | {len(d)} | **{len(info)}** | "
+                f"{p.get('reader_over_cap')} | {p.get('reader_partial')} | {p['items']} |")
+    if not _dec_rows:
+        add("| - | - | - | - | - | - | - |")
 
     # ── truncation honesty ───────────────────────────────────────────────────────────────────────
     # THE SIGNATURE OF A SILENT STOP: the crawl was asked for N pages, the LAST page it fetched

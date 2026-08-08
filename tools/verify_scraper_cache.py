@@ -694,25 +694,76 @@ if _ph is None:
 else:
     _php = parent_map(_ph)
     _gen_calls = calls_to(_ph, _gen)
-    check("P8 process_html still makes exactly ONE extract call", len(_gen_calls) == 1)
+    # ── D2: THERE ARE TWO EXTRACT CALLS NOW, AND THE SECOND ONE IS THE POINT ────────────────────
+    # This check used to read "exactly ONE", which encoded the assumption that a cache hit is always
+    # worth as much as the call it replaces. MEASURED, that is false: the extractor is a hosted
+    # model, and on byte-identical input it returned 396 items once and 0 the next time (nextjs: 3
+    # vs 17; peps: 19 vs 29). The first sample became the answer forever, at $0.00.
+    #
+    # So the contract is no longer "the hit branch never calls the model" — it is "the hit branch
+    # calls the model ONLY when the page's own readers contradict the stored answer, and never more
+    # than once per stored answer". That is a STRICTER statement than the old one and every clause
+    # of it is asserted below, because a re-extraction that could fire on a healthy hit would turn a
+    # measured 48x-per-record win into a full-price path.
+    check("P8 process_html makes exactly TWO extract calls (the miss, and the D2 re-check)",
+          len(_gen_calls) == 2, f"found {len(_gen_calls)}")
     # The hook must sit AROUND the call, not before it in a way that still calls it. Structurally:
     # the model call is now inside an `else` (or an `if` body) whose sibling branch does not call it.
-    _guards = []
-    _n = _gen_calls[0] if _gen_calls else None
-    while _n is not None and _n is not _ph:
-        _p = _php.get(_n)
-        if isinstance(_p, ast.If):
-            _guards.append((_p, "orelse" if _n in _p.orelse else "body"))
-        _n = _p
-    check("P8 the extract call is now inside a conditional branch — i.e. it is SKIPPABLE",
-          bool(_guards), f"guards={len(_guards)}")
-    _if = _guards[0][0] if _guards else None
-    if _if is not None:
-        _hit_branch = _if.body if _guards[0][1] == "orelse" else _if.orelse
-        check("P8 …and the OTHER branch (the cache hit) never calls the model",
-              not any(calls_to(s, _gen) for s in _hit_branch))
-        check("P8 …the hit branch records the hit in the ledger, so a saving is never invisible",
-              any(calls_to(s, "record_cache_hit") for s in _hit_branch))
+    def _guard_chain(node):
+        """Every `if` between `node` and the function body, outermost last."""
+        out, n = [], node
+        while n is not None and n is not _ph:
+            p = _php.get(n)
+            if isinstance(p, ast.If):
+                out.append((p, "orelse" if any(n is s or n in ast.walk(s) for s in p.orelse)
+                            else "body"))
+            n = p
+        return out
+
+    _chains = [_guard_chain(c) for c in _gen_calls]
+    check("P8 every extract call sits inside a conditional branch — i.e. it is SKIPPABLE",
+          all(bool(ch) for ch in _chains), f"chains={[len(c) for c in _chains]}")
+
+    # The MISS call is the one whose outermost guard reaches it through `orelse` — the `else` of
+    # `if _hit is not None`. The other one lives in the hit branch and is the D2 re-check.
+    _miss = [c for c, ch in zip(_gen_calls, _chains) if ch and ch[-1][1] == "orelse"]
+    _recheck = [c for c, ch in zip(_gen_calls, _chains) if ch and ch[-1][1] == "body"]
+    check("P8 …one of them is the ordinary MISS path (the `else` of the hit test)", len(_miss) == 1,
+          f"{len(_miss)}")
+    check("P8 …and exactly one is the D2 re-check, inside the HIT branch", len(_recheck) == 1,
+          f"{len(_recheck)}")
+
+    if _recheck:
+        # ⚠️ THE THREE GUARDS THAT KEEP A HEALTHY HIT FREE. Each is load-bearing on its own:
+        #   the knob        — the whole mechanism must be switchable off in one place
+        #   the EVIDENCE    — a re-check fires on the page's own measured record count, never on a
+        #                     hunch; with no evidence the hit is served free, which is most hits
+        #   `checked`       — an entry is re-verified AT MOST ONCE, so a page the model is simply
+        #                     bad at can never become a permanent full-price re-run
+        _txt = " ".join(ast.dump(g) for g, _ in _guard_chain(_recheck[0]))
+        for _need, _label in ((("SCRAPER_CACHE_RECHECK",), "the knob can switch it off"),
+                              (("_expect", "_measured_candidates"),
+                               "it fires on the page's own MEASURED record count"),
+                              (("checked",), "an entry is re-verified at most ONCE")):
+            check(f"P8 the re-check is guarded so a healthy hit stays free — {_label}",
+                  any(n in _txt for n in _need), _label)
+        check("P8 …and the suspect test compares against the yield floor, not a bare count",
+              "SCRAPER_CACHE_MIN_YIELD" in _txt or "SCRAPER_CACHE_MIN_YIELD" in
+              (ast.get_source_segment(SCRAPER_SRC, _ph) or ""))
+
+    _src_ph = ast.get_source_segment(SCRAPER_SRC, _ph) or ""
+    check("P8 the hit branch records the hit in the ledger, so a saving is never invisible",
+          bool(calls_to(_ph, "record_cache_hit")))
+    # ⚠️ AND IT MUST NOT RECORD ONE IT DID NOT GET. A hit credited with the spend it "avoided" on a
+    # page we then paid for anyway is a receipt overstating its own savings — the single thing this
+    # ledger exists to make impossible (§0ca C10). So the booking is conditional on not having
+    # re-extracted, and that condition is asserted rather than trusted.
+    _rc = calls_to(_ph, "record_cache_hit")
+    check("P8 …and NOT when it re-extracted, or the receipt overstates what it saved",
+          bool(_rc) and any(isinstance(p, ast.If) for p, _ in _guard_chain(_rc[0]))
+          and "_rechecked" in " ".join(ast.dump(g) for g, _ in _guard_chain(_rc[0])))
+    check("P8 …the better of the two samples is what gets stored",
+          "record_recheck" in _src_ph and "mark_checked" in _src_ph)
     check("P8 a MISS is recorded too, so hits can be read as a RATE and not just a count",
           bool(calls_to(_ph, "record_cache_miss")))
     check("P8 the cache is written after a live call", bool(attr_calls(_ph, "put")))

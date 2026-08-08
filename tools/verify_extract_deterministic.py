@@ -1574,6 +1574,170 @@ check("D19 a page that IS read reports its pairing decision too, so a run can te
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D20 A COMMENT IS NOT TEXT — `name is None` admits one, and every reader goes through _text")
+# `bs4.Comment` subclasses `NavigableString`, so the "this is a text node" test the whole module
+# rests on admitted comments — and with them the DOCTYPE and processing instructions, which
+# `html.parser` also returns as `name is None` strings. Vue 3 SSR marks every fragment boundary with
+# `<!--[-->` / `<!--]-->`, so this was one line wide and as broad as the module.
+check("D20 the exact reproduction — a Vue SSR fragment anchor is no longer read as text",
+      SX._text(soup_of("<h2><!--[-->Nuxt Security Patch Releases<!--]--></h2>").h2)
+      == "Nuxt Security Patch Releases",
+      f"({SX._text(soup_of('<h2><!--[-->x<!--]--></h2>').h2)!r})")
+check("D20 …and it agrees with bs4's own get_text(), which never had the defect",
+      SX._text(soup_of("<h2><!--[-->Nuxt Security Patch Releases<!--]--></h2>").h2)
+      == soup_of("<h2><!--[-->Nuxt Security Patch Releases<!--]--></h2>").h2.get_text())
+_doc = soup_of("<!DOCTYPE html><html><body><div><?php echo 1 ?>Real</div></body></html>")
+check("D20 the DOCTYPE and a processing instruction are markup too — html.parser hands BOTH back "
+      "as name-is-None strings, so a rule written only for `<!--` would have left them",
+      SX._text(_doc.body) == "Real", f"({SX._text(_doc.body)!r})")
+# ⚠️ The one exemption, and it is the reason the rule is not simply "skip PreformattedString".
+_cd = soup_of('<description><![CDATA[<a href="x">Comments</a>]]></description>')
+check("D20 CDATA is CONTENT and survives — `<description><![CDATA[…]]></description>` is how RSS "
+      "carries a body, and hn_rss's 30 entries are exactly that shape",
+      "Comments" in SX._text(_cd.description), f"({SX._text(_cd.description)!r})")
+_hn = SX.feed_items(soup_of(real_fixture("hn_rss")))
+check("D20 (real) …measured on the feed itself, not only on the fragment",
+      len(_hn) == 30 and all("Comments" in (i.get("text") or "") for i in _hn),
+      f"({len(_hn)} entries, {sum(1 for i in _hn if 'Comments' in (i.get('text') or ''))} with a body)")
+for _stem, _n in (("nuxt_blog", 49), ("nuxt_docs", 11)):
+    _it = SX.induce_items(soup_of(real_fixture(_stem)))
+    _bad = [i for i in _it if (i.get("text") or "").lstrip().startswith("[")
+            or " [ " in (i.get("text") or "")]
+    check(f"D20 (real) {_stem} — none of its {_n} items carries a fragment anchor",
+          len(_it) == _n and not _bad,
+          f"({len(_it)} items, {len(_bad)} contaminated; first {(_it[0]['text'][:56] if _it else '')!r})")
+check("D20 the fallback path is equivalent — the fix must not evaporate into 'reads comments "
+      "again' if bs4's class names ever move",
+      SX._is_markup_artifact(next(n for n in soup_of("<p><!--c-->t</p>").p.descendants
+                                  if getattr(n, "name", None) is None)))
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D21 A DECLARED FORMAT MUST NOT PRODUCE LESS THAN AN INFERENCE")
+# `fields` came from exactly ONE reader — induction, the weakest — so a page that STATES its field
+# names lost to a page whose class attributes were guessed at. That inverts the module's ordering.
+_qt = SX.microdata_items(soup_of(real_fixture("quotes_toscrape")))
+check("D21 quotes.toscrape declares itemprop=author and itemprop=keywords on all ten records, and "
+      "both were discarded",
+      len(_qt) == 10 and all((i.get("fields") or {}).get("author") for i in _qt)
+      and all((i.get("fields") or {}).get("keywords") for i in _qt),
+      f"({sum(1 for i in _qt if i.get('fields'))}/10 with fields; first {(_qt[0].get('fields') or {})})")
+check("D21 …and the body is NOT repeated into them — `text` is already first-class, and the caller "
+      "clamps a field value at 4,000 characters",
+      all("text" not in (i.get("fields") or {}) for i in _qt))
+check("D21 a declared property keeps schema.org's camelCase boundary — `_local_name` lowercases, "
+      "which would give `ratingcount` rather than `rating_count`",
+      SX._prop_field_name("ratingCount") == "rating_count"
+      and SX._prop_field_name("https://schema.org/datePublished") == "date_published",
+      f"({SX._prop_field_name('ratingCount')!r})")
+for _stem, _rdr, _fn in (("iana_http_status", "table", SX.table_items),
+                         ("wikipedia_countries", "table", SX.table_items),
+                         ("python_glossary", "dl", SX.dl_items),
+                         ("lobsters_rss", "feed", SX.feed_items)):
+    _it = _fn(soup_of(real_fixture(_stem)))
+    _wf = sum(1 for i in _it if i.get("fields"))
+    check(f"D21 {_rdr} — {_stem} named its own parts and reported none of them",
+          bool(_it) and _wf == len(_it),
+          f"({_wf}/{len(_it)}; keys {sorted((_it[0].get('fields') or {}))[:4]})")
+check("D21 a <th> is the publisher's PROSE, not a vocabulary, so it is transliterated faithfully "
+      "rather than refused — `% of world` slugged to `of_world` would change what it means",
+      SX._label_field_name("% of world") == "pct_of_world"
+      and SX._label_field_name("Email Address") == "email_address"
+      and SX._label_field_name("Source (official or from the United Nations )")
+      == "source_official_or_from_the_united_nations",
+      f"({SX._label_field_name('% of world')!r})")
+check("D21 …and both naming rules agree on the same word, so a consumer never learns a per-reader "
+      "spelling", SX._label_field_name("Email Address") == SX._prop_field_name("emailAddress"))
+_gl = SX.dl_items(soup_of(real_fixture("python_glossary")))
+check("D21 a glossary's keys are `term`/`definition` — the two ROLES <dt>/<dd> declare — and NOT "
+      "the term itself, which would give 174 records 174 different field names",
+      {k for i in _gl for k in (i.get("fields") or {})} == {"term", "definition"},
+      f"({sorted({k for i in _gl for k in (i.get('fields') or {})})})")
+_lb = SX.feed_items(soup_of(real_fixture("lobsters_rss")))
+check("D21 several <category> elements are ONE joined field — numbering them `category_2` would be "
+      "the positional invention `_assign_fields` already refuses",
+      not any(k.endswith("_2") for i in _lb for k in (i.get("fields") or {})))
+_ti = SX.microdata_items(soup_of(real_fixture("tiobe_index")))
+check("D21 (restraint) a subject that declares nothing beyond its body gets NO fields — tiobe's "
+      "FAQPage answers state only `text`, and inventing a key there is the defect inverted",
+      len(_ti) == 4 and all(i.get("fields") is None for i in _ti),
+      f"({sum(1 for i in _ti if i.get('fields'))}/4 with fields)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
+section("D22 AN UNNAMED DATE COLUMN IS A DATE, NOT THE FIRST WORDS OF THE TITLE")
+# rust-lang's archive is a bare 2-column table, date beside link. With no header row there is no
+# label, so all 384 records read `Aug. 4 · Enabling the next iteration…` — a date fragment glued to
+# the title, in `normalized_text`, which is what gets embedded.
+_rb = SX.table_items(soup_of(real_fixture("rust_blog")))
+check("D22 the date has left the body — all 384 titles now begin with the title",
+      len(_rb) == 384 and not any(SX._is_dateish((i.get("text") or "").split(" · ")[0])
+                                  for i in _rb),
+      f"({len(_rb)} items; first {_rb[0]['text'][:56]!r})")
+check("D22 …and it is REPORTED, not dropped — a fix that lost the date would be a worse defect "
+      "than the one it replaced",
+      all((i.get("fields") or {}).get("date") for i in _rb),
+      f"(first fields {(_rb[0].get('fields') or {})})")
+# ⚠️ THE RESTRAINT IS THE POINT: recognising the COLUMN must not start INVENTING the year — it may
+#    only READ one the page states elsewhere, and only where the two agree.
+check("D22 `_iso_date` still refuses a bare `Aug. 4` — the restraint this builds on is untouched",
+      SX._iso_date("Aug. 4") is None and SX._iso_date("Jan. 9") is None)
+check("D22 …but the year IS on the page — rust-lang's own permalink says /2026/07/16/, so the date "
+      "is READ from two agreeing statements rather than invented from one",
+      SX._date_from_row_url("July 16", [("", "", soup_of(
+          "<td><a href='https://blog.rust-lang.org/2026/07/16/Rust-1.97.1/'>x</a></td>").td)])
+      == "2026-07-16")
+def _corroborate(cell, href):
+    """`_date_from_row_url` against a one-cell row holding a single link."""
+    return SX._date_from_row_url(cell, [("", "", soup_of(f"<td><a href='{href}'>x</a></td>").td)])
+
+
+for _lbl, _cell, _href in (("the month disagrees", "Jan. 1", "/2024/12/31/post/"),
+                           ("the day disagrees", "July 16", "/2026/07/19/post/"),
+                           ("the link states no date", "July 16", "/blog/rust-1-97-1/"),
+                           ("a version number is not a date", "July 16", "/downloads/1.97.1/")):
+    check(f"D22 (restraint) …and it is REFUSED when {_lbl} — a corroboration that always passes is "
+          f"not a check", _corroborate(_cell, _href) is None,
+          f"({_cell!r} + {_href!r} → {_corroborate(_cell, _href)})")
+check("D22 measured: across all 384 rows the permalink agrees with the cell 384 times and "
+      "disagrees 0 times, which is what makes the corroboration real rather than a formality",
+      sum(1 for i in _rb if i.get("date")) == 384,
+      f"({sum(1 for i in _rb if i.get('date'))} of 384 now resolve)")
+# ⚠️ A PRE-EXISTING DEFECT THAT ONLY BECAME FIXABLE ONCE THE COLUMN WAS RECOGNISED.
+_inc = [i for i in _rb if "October 15, 2018 incident" in (i.get("text") or "")]
+check("D22 a date mentioned in ANOTHER cell's prose is a subject, not a timestamp — this row's "
+      "column says Oct 19 while its title discusses the October 15 incident, and the old all-cell "
+      "scan dated it 2018-10-15. That was the ONLY dated record of 384, so the one date this page "
+      "produced was the wrong one",
+      len(_inc) == 1 and _inc[0].get("date") == "2018-10-19",
+      f"({_inc[0].get('date') if _inc else 'row not found'})")
+check("D22 a column is judged by AGREEMENT down the column, never by one cell — one `Aug. 4` could "
+      "be prose, 384 of them and nothing else is the table describing itself",
+      SX._is_dateish("Aug. 4") and SX._is_dateish("2026-01-09") and SX._is_dateish("9 January 2026")
+      and not SX._is_dateish("Announcing Rust 1.97.1")
+      and not SX._is_dateish("We shipped this in August and it was late"))
+_MIXED = "<table>" + "".join(
+    f"<tr><td>{'Aug. ' + str(k) if k % 3 else 'not a date at all here'}</td>"
+    f"<td><a href='/a{k}'>Row {k}</a></td></tr>" for k in range(1, 13)) + "</table>"
+_MIXED_ROWS = SX._table_rows(soup_of(f"<html><body>{_MIXED}</body></html>").table)[1]
+check("D22 (restraint) a column that is dateish only two-thirds of the time is NOT a date column",
+      not SX._date_columns(_MIXED_ROWS, 2), f"({SX._date_columns(_MIXED_ROWS, 2)})")
+_ALLD = "<table>" + "".join(f"<tr><td>Aug. {k}</td><td><time datetime='2026-01-0{k % 9}'>"
+                            f"Sep. {k}</time></td></tr>" for k in range(1, 9)) + "</table>"
+_allt = soup_of(f"<html><body>{_ALLD}</body></html>").table
+_allr = SX._table_rows(_allt)
+check("D22 (restraint) NEVER every column — emptying the body would make `table_items` refuse the "
+      "page, and that refusal would come from this rule rather than from the page",
+      _allr[0] is None or SX._date_columns(_allr[1], 2) == set(),
+      f"({SX._date_columns(_allr[1], 2) if _allr[0] is not None else 'table already refused'})")
+check("D22 a NAMED table is left alone — its label already does this job, and re-deriving it there "
+      "would be guessing where the page has spoken",
+      all("Date:" in (i.get("text") or "") for i in
+          SX.table_items(soup_of(real_fixture("wikipedia_countries")))[:8]),
+      f"({SX.table_items(soup_of(real_fixture('wikipedia_countries')))[0]['text'][:60]!r})")
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════════
 section("D9 MUTATION TABLE — every check above must be able to go RED")
 
 # ⚠️ EVERY MUTATION IS ASSERTED TO HAVE APPLIED BEFORE ITS VERDICT IS BELIEVED. A replacement that
@@ -2225,6 +2389,119 @@ mutate_src("a companion column may hold more than one kind of element",
            "_companion_runs", _pair_any_companion_kind, _probe_mixedcol)
 mutate_src("a leftover sibling no longer breaks the partition", "_companion_runs",
            _pair_ignoring_leftovers, _probe_orphan)
+
+# ── D20/D21/D22 ──────────────────────────────────────────────────────────────────────────────────
+# The probes return the OBSERVABLE each section grades, not an item count: every one of these
+# defects left the item count untouched, which is exactly why they survived a corpus that only
+# counted. A probe on `len()` would report "not caught" for all seven.
+def _ret_const(value):
+    """Replace a function's whole body with `return <value>` — the 'this rule is gone' mutation."""
+    def _t(node):
+        node.body = [ast.Return(value=ast.parse(value, mode="eval").body)]
+        return node
+    return _t
+
+
+_probe_comment = lambda: SX._text(soup_of("<h2><!--[-->Nuxt<!--]--></h2>").h2)          # noqa: E731
+_probe_nuxt_txt = lambda: SX.induce_items(soup_of(real_fixture("nuxt_blog")))[0]["text"][:24]  # noqa: E731
+_probe_md_fields = lambda: sorted(                                                      # noqa: E731
+    (SX.microdata_items(soup_of(real_fixture("quotes_toscrape")))[0].get("fields") or {}))
+_probe_tbl_fields = lambda: sorted(                                                     # noqa: E731
+    (SX.table_items(soup_of(real_fixture("iana_http_status")))[0].get("fields") or {}))
+_probe_dl_fields = lambda: sorted(                                                      # noqa: E731
+    (SX.dl_items(soup_of(real_fixture("python_glossary")))[0].get("fields") or {}))
+_probe_feed_fields = lambda: sorted(                                                    # noqa: E731
+    (SX.feed_items(soup_of(real_fixture("lobsters_rss")))[0].get("fields") or {}))
+_probe_wiki_key = lambda: sorted(                                                       # noqa: E731
+    (SX.table_items(soup_of(real_fixture("wikipedia_countries")))[0].get("fields") or {}))
+_probe_rust_txt = lambda: SX.table_items(soup_of(real_fixture("rust_blog")))[0]["text"][:22]  # noqa: E731
+_probe_rust_date = lambda: (SX.table_items(soup_of(real_fixture("rust_blog")))[0]        # noqa: E731
+                            .get("fields") or {}).get("date")
+
+mutate_src("a bs4 Comment is a text node again (D4 — the Vue anchors come back)",
+           "_is_markup_artifact", _ret_const("False"), _probe_comment)
+mutate_src("…and the same defect measured on the real page it was found on",
+           "_is_markup_artifact", _ret_const("False"), _probe_nuxt_txt)
+# ⚠️ The probe is the BODY marker, not the first N characters: `text` is `title · body`, so a
+#    truncated prefix is all title and reports a false "not caught" for a defect that empties the
+#    body. Diagnosed exactly that way on the first run of this mutation.
+mutate_src("CDATA is treated as markup too (the exemption is dropped, emptying every RSS body)",
+           "_is_markup_artifact",
+           _ret_const("type(node).__name__ in ('Comment', 'Doctype', 'CData')"),
+           lambda: sum(1 for i in SX.feed_items(soup_of(real_fixture("hn_rss")))
+                       if "Comments" in (i.get("text") or "")))
+mutate_src("a declared schema.org property reports nothing (D6 — microdata's fields)",
+           "_declared_fields", _ret_const("{}"), _probe_md_fields)
+mutate_src("a schema.org property name is lowercased, losing its camelCase boundary",
+           "_prop_field_name", _ret_const("str(raw or '').lower() or None"),
+           lambda: SX._prop_field_name("ratingCount"))
+mutate_src("a <th> label is held to the schema.org vocabulary rule (it drops '% of world')",
+           "_label_field_name", _ret_const("_prop_field_name(label)"), _probe_wiki_key)
+mutate_src("a syndication entry's declared author and category report nothing",
+           "_feed_fields", _ret_const("{}"), _probe_feed_fields)
+mutate_src("an unnamed date column is glued back onto the title (D7)",
+           "_date_columns", _ret_const("set()"), _probe_rust_txt)
+mutate_src("…and the date it moved out is lost rather than reported",
+           "_date_columns", _ret_const("set()"), _probe_rust_date)
+# ⚠️ Probed on an UNNAMED table, because a NAMED one never calls `_date_columns` at all — mutating
+#    it and probing iana_http_status reported a false "not caught" for exactly that reason.
+def _swap_scan(node):
+    """Restore the all-cell date scan — drop the `not date_cols or i in date_cols` restriction.
+
+    ⚠️ `ifs` lives on the `comprehension` GENERATOR, not on the ListComp — walking for a ListComp
+    and reading `.ifs` raises AttributeError, which crashes the gate rather than reporting a
+    failure. Found exactly that way.
+    """
+    for n in ast.walk(node):
+        if isinstance(n, ast.comprehension):
+            n.ifs = [g for g in n.ifs if "date_cols" not in ast.unparse(g)]
+    return node
+
+
+def _weaken_agreement(node):
+    """Drop the column-AGREEMENT bar to a single cell, keeping the rest of the rule intact."""
+    for n in ast.walk(node):
+        if (isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.GtE)
+                and isinstance(n.comparators[0], ast.BinOp)):     # `>= _KIND_AGREE * len(vals)`
+            n.comparators = [ast.Constant(value=1)]
+    return node
+
+
+mutate_src("a cell is judged a date on its own, with no agreement down the column",
+           "_date_columns", _weaken_agreement, lambda: sorted(SX._date_columns(_MIXED_ROWS, 2)))
+mutate_src("the 'never every column' guard is removed, so an all-dateish table empties its body",
+           "_date_columns",
+           _ret_const("{c for c in range(width)}"),
+           lambda: len(SX.table_items(soup_of(real_fixture("rust_blog")))))
+mutate_src("the year is INVENTED rather than read off the row's own permalink",
+           "_date_from_row_url", _ret_const("None"),
+           lambda: sum(1 for i in SX.table_items(soup_of(real_fixture("rust_blog")))
+                       if i.get("date")))
+mutate_src("the permalink is believed WITHOUT agreeing with the cell (the corroboration is dropped)",
+           "_date_from_row_url",
+           _ret_const("'1999-01-01'"),
+           lambda: SX.table_items(soup_of(real_fixture("rust_blog")))[0].get("date"))
+mutate_src("a date is scanned out of ANY cell again, so a title's prose outranks the date column",
+           "table_items",
+           lambda node: _swap_scan(node), lambda: [
+               i.get("date") for i in SX.table_items(soup_of(real_fixture("rust_blog")))
+               if "October 15, 2018 incident" in (i.get("text") or "")])
+# ⚠️ `dl_items` builds its fields inline, so there is no helper to blank — the mutation strips the
+#    key from the emitted dict instead, which is the same defect written the way it shipped.
+def _dl_nofields(node):
+    for n in ast.walk(node):
+        if isinstance(n, ast.Dict):
+            keep = [(k, v) for k, v in zip(n.keys, n.values)
+                    if not (isinstance(k, ast.Constant) and k.value == "fields")]
+            if len(keep) != len(n.keys):
+                n.keys, n.values = [k for k, _ in keep], [v for _, v in keep]
+    return node
+
+
+mutate_src("a <dl>'s declared term/definition roles report nothing", "dl_items", _dl_nofields,
+           _probe_dl_fields)
+mutate_src("a <th>-named column reports nothing", "table_items", _dl_nofields, _probe_tbl_fields)
+
 
 print()
 print(f"      {'mutation':56s} {'applied':>8s} {'caught':>7s}  effect")
