@@ -140,12 +140,81 @@ _STAR_GLYPHS = "★☆⭐✩✪✫✬✭✮✯✰⭑⯪⯫"
 _DATE_RX = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _MONTHS = {m: i for i, m in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
-_MONTH_ALT = ("january|february|march|april|may|june|july|august|september|october|november|"
-              "december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec")
+
+# ⚠️ ONE TABLE DRIVES BOTH THE MATCHER AND THE READER, AND THAT IS THE WHOLE POINT.
+# `_is_dateish` ("is this cell shaped like a date") and `_iso_date` ("what date is it") used to be
+# built from two DIFFERENT vocabularies of month name, and the gap between them was not a missing
+# feature — it was strictly worse than recognising nothing. MEASURED on a German ECB press list:
+# `_is_dateish` passed 4 of 12 months (April, August, September, November — the four Germans spell
+# as English does) while `_iso_date` read 0 of 12. So the `<dt>` run cleared the "this is a dated
+# list" bar, the reader stopped calling it a glossary, and then no entry could be placed in time:
+# every record came back `title=None, date=None`. Recognising a month name well enough to change a
+# decision but not well enough to act on it is the one outcome worse than not recognising it.
+# 4 of 12 is what caused that; 0 of 12 would merely have left it a glossary.
+#
+# So `_MONTH_ALT` below is GENERATED from `_MONTH_NAMES`, and every reader looks the month up in
+# that same dict. A name the regex can match is therefore a name the lookup can resolve, by
+# construction — the asymmetry cannot be reintroduced by adding a name to one and not the other.
+#
+# ⚠️ EXACT FULL-NAME LOOKUP, NEVER `name[:3]`. The old readers did `_MONTHS.get(mon[:3].lower())`,
+# which is correct for English and silently WRONG the moment a second language is admitted:
+# MEASURED across all 82 names below, exactly one 3-char prefix is ambiguous — French `juin` (June)
+# and `juillet` (July) both truncate to `jui`, so a prefix lookup would read every French July as a
+# June. One collision is enough; the whole-name key costs nothing.
+#
+# SCOPE, stated rather than implied: English, German (incl. Austrian `Jänner`), French, Spanish,
+# Italian, Portuguese and Dutch — the languages this corpus's publishers actually use, ECB being
+# the page that forced the issue. It is not all 24 EU languages. A name absent here is simply not
+# recognised, which leaves that list a glossary — the honest failure, not the harmful one.
+# MEASURED: across these 82 names there is NO cross-language conflict — no spelling means one month
+# in one language and a different month in another — so the table needs no language context to be
+# read, which is what lets a page in an unknown language still be read correctly.
+_MONTH_NAMES: dict[str, int] = dict(_MONTHS)
+_MONTH_NAMES["sept"] = 9
+for _lang_months in (
+        "january february march april may june july august september october november december",
+        "januar februar märz april mai juni juli august september oktober november dezember",
+        "jänner februar märz april mai juni juli august september oktober november dezember",
+        "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+        "janvier février mars avril mai juin juillet aout septembre octobre novembre décembre",
+        "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+        "enero febrero marzo abril mayo junio julio agosto setiembre octubre noviembre diciembre",
+        "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre "
+        "dicembre",
+        "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro",
+        "januari februari maart april mei juni juli augustus september oktober november december"):
+    for _i, _name in enumerate(_lang_months.split(), 1):
+        _MONTH_NAMES[_name] = _i
+
+# ⚠️ LONGEST FIRST. Regex alternation is first-match-wins, so with `sep` ahead of `september` the
+# engine matches the abbreviation and leaves `tember` for the next token to fail on. Backtracking
+# rescues most cases here by accident; sorting makes it a property instead of an accident.
+_MONTH_ALT = "|".join(re.escape(m) for m in sorted(_MONTH_NAMES, key=lambda m: (-len(m), m)))
+
+# The three pieces of date SYNTAX that differ by language. Widening the vocabulary alone does not
+# read a German date: `7. August 2026` carries an ORDINAL DOT the English pattern has no room for,
+# which is the second half of the 4-of-12 defect above — `_DATEISH_RX` already allowed the dot and
+# `_WORD_DATE_RX` did not, so even the four months both vocabularies shared parsed to None.
+# Spanish and Portuguese write the connector out (`7 de agosto de 2026`); French ordinals are
+# `1er`. Every one of these is shared by both patterns below, for the same reason the table is.
+_DAY_ORD = r"(?:st|nd|rd|th|er|ère|ème|re|º|ª|°)?\.?"
+_DAY_MON_SEP = r"\s+(?:de\s+|d['’]\s*|di\s+)?"
+_MON_YEAR_SEP = r",?\s+(?:de\s+|del\s+)?"
 _WORD_DATE_RX = re.compile(
-    rf"\b(?:(?P<d1>\d{{1,2}})\s*(?:st|nd|rd|th)?\s+(?P<mon>{_MONTH_ALT})|"
-    rf"(?P<mon2>{_MONTH_ALT})\s+(?P<d2>\d{{1,2}})\s*(?:st|nd|rd|th)?)"
-    rf",?\s+(?P<y>\d{{4}})\b", re.I)
+    rf"\b(?:(?P<d1>\d{{1,2}}){_DAY_ORD}{_DAY_MON_SEP}(?P<mon>{_MONTH_ALT})|"
+    rf"(?P<mon2>{_MONTH_ALT})\.?\s+(?P<d2>\d{{1,2}}){_DAY_ORD})"
+    rf"{_MON_YEAR_SEP}(?P<y>\d{{4}})\b", re.I)
+
+
+def _month_index(name) -> int | None:
+    """A month name in any supported language → 1-12. None when it is not a month.
+
+    NFC first so a decomposed `aoûat`-style sequence (`u` + combining circumflex, which some CMSs
+    emit) agrees with the composed spelling in the table. A trailing `.` is an abbreviation mark,
+    not part of the name.
+    """
+    t = unicodedata.normalize("NFC", str(name or "")).strip().rstrip(".").lower()
+    return _MONTH_NAMES.get(t)
 _RATINGISH = re.compile(r"(?:^|[-_ ])(star|stars|rating|rated|score)(?:$|[-_ ])", re.I)
 _NUMERAL_WORDS = {w: i for i, w in enumerate(
     ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"))}
@@ -351,18 +420,23 @@ def _iso_date(s: str) -> str | None:
     ⚠️ A PURELY NUMERIC `03/04/2026` IS DELIBERATELY REFUSED. It is 3 April in most of the world and
     4 March in the United States, the page does not say which, and a date that is wrong by a month
     is worse than a date that is absent — it lands in `structured_fields.date`, where nothing
-    downstream can tell a guess from a reading. Only the two forms that name their month are read.
+    downstream can tell a guess from a reading. Only the forms that NAME their month are read.
+
+    ⚠️ THE REFUSAL IS THE POINT, AND WIDENING THE VOCABULARY DOES NOT WIDEN IT. A month name is an
+    unambiguous statement of which month is meant, in every language in `_MONTH_NAMES`; `05/08/2026`
+    is not, in any of them. Adding languages adds names to read, never a numeric form to guess at,
+    so `05/08/2026` and a year-less `Aug. 4` both still return None.
     """
-    s = str(s or "")
+    s = unicodedata.normalize("NFC", str(s or ""))
     m = _DATE_RX.search(s)
     if m:
         return m.group(0)
     m = _WORD_DATE_RX.search(s)
     if m:
         d = m.group("d1") or m.group("d2")
-        mon, y = (m.group("mon") or m.group("mon2")), m.group("y")
-        mi = _MONTHS.get(mon[:3].lower())
-        if d and mi:
+        mi = _month_index(m.group("mon") or m.group("mon2"))
+        y = m.group("y")
+        if d and mi and 1 <= int(d) <= 31:
             return f"{int(y):04d}-{mi:02d}-{int(d):02d}"
     return None
 
@@ -479,7 +553,20 @@ def _prop_field_name(raw: str) -> str | None:
 # column names, exactly two fail a stricter rule, and both fail on punctuation the name needs:
 # `% of world` and `Source (official or from the United Nations )`. Slugging the first to `of_world`
 # would silently change what the column means, which is worse than either keeping or dropping it.
-_LABEL_SYMBOLS = (("%", " pct "), ("#", " num "), ("&", " and "))
+#
+# ⚠️ `+` IS HERE BECAUSE ITS ABSENCE COLLIDED TWO COLUMNS ONTO ONE KEY. `\W+` → `_` then `.strip("_")`
+# deletes a trailing symbol outright, so `C++` and `C` BOTH normalised to `c` — and the caller is
+# `if not key or key in fields: continue`, so the second column was dropped with no record anywhere.
+# `C#` survived only because `#` was already transliterated. A language-comparison table is the
+# ordinary way to hit this; it is not observed on this corpus (see the collision sweep in the gate).
+#
+# ⚠️ `-` IS DELIBERATELY NOT ADDED, even though `C--` collides with `C` by the same mechanism.
+# A hyphen is an ordinary word separator in a heading — `Objective-C`, `Add-on`, `Year-over-year` —
+# so transliterating it would rewrite `objective_c` to `objective_minus_c` across the whole corpus
+# to rescue a language essentially no page tabulates. `+` and `#` carry meaning IN the name and
+# appear nowhere else; `-` carries meaning BETWEEN names. The rule is transliterate what the symbol
+# says, and a hyphen says "new word", which `_` already records.
+_LABEL_SYMBOLS = (("%", " pct "), ("#", " num "), ("&", " and "), ("+", " plus "))
 
 # A trailing WIKI CITATION MARKER on a column heading — `Fläche in km² [ 6 ]`, `Ärzte [note 2]`.
 # ⚠️ DELIBERATELY NARROW: only a bracket group whose entire content is a reference NUMBER (or the
@@ -835,24 +922,40 @@ def _cell_kind(cell, text: str) -> str:
 # nothing downstream can tell a guess from a reading. But "is this cell shaped like a date" and "what
 # date is it" are different questions, and only the first is needed to know that a COLUMN is a date
 # column. Anchored, so a sentence that merely mentions a month is not a date.
+#
+# A LENGTH CEILING, so a sentence that merely opens with a date is not itself called one. 32 was
+# chosen for English and still holds: MEASURED over every month name × every supported syntax, the
+# longest readable date is `31 de septiembre de 2026` at 24 characters, so the ceiling has 8
+# characters of headroom and admits no new prose.
+_DATEISH_MAX_CHARS = 32
+#
+# ⚠️ BUILT FROM THE SAME `_MONTH_ALT` AND THE SAME SYNTAX PIECES AS `_WORD_DATE_RX`, so the ONE
+# asymmetry between the two is the deliberate one above: the year is optional here and required
+# there. Any other divergence is the 4-of-12 defect — a cell this function calls a date and
+# `_iso_date` cannot read, which flips a list out of glossary mode and then leaves every entry
+# undated. The invariant the gate pins: dateish AND a 4-digit year ⟹ `_iso_date` reads it.
 _DATEISH_RX = re.compile(
     rf"^\W*(?:\d{{4}}-\d{{2}}-\d{{2}}|"
-    rf"(?:{_MONTH_ALT})\.?\s+\d{{1,2}}(?:\s*(?:st|nd|rd|th))?|"
-    rf"\d{{1,2}}(?:\s*(?:st|nd|rd|th))?\.?\s+(?:{_MONTH_ALT}))"
-    rf"(?:,?\s+\d{{4}})?\W*$", re.I)
+    rf"(?:{_MONTH_ALT})\.?\s+\d{{1,2}}{_DAY_ORD}|"
+    rf"\d{{1,2}}{_DAY_ORD}{_DAY_MON_SEP}(?:{_MONTH_ALT}))"
+    rf"(?:{_MON_YEAR_SEP}\d{{4}})?\W*$", re.I)
 
 
 def _is_dateish(text: str) -> bool:
-    """The cell is SHAPED like a date, whether or not a full date can be read out of it."""
-    t = re.sub(r"\s+", " ", str(text or "")).strip()
-    return bool(t) and len(t) <= 32 and bool(_DATEISH_RX.match(t))
+    """The cell is SHAPED like a date, whether or not a full date can be read out of it.
+
+    NFC for the same reason `_iso_date` normalises: the two must agree on what a month name is, and
+    a decomposed accent would make one of them disagree.
+    """
+    t = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(text or ""))).strip()
+    return bool(t) and len(t) <= _DATEISH_MAX_CHARS and bool(_DATEISH_RX.match(t))
 
 
 # A `/YYYY/MM/DD/` or `/YYYY/MM/` path segment — the near-universal blog permalink convention.
 _URL_DATE_RX = re.compile(r"/((?:19|20)\d{2})/(\d{1,2})(?:/(\d{1,2}))?(?=[/?#]|$)")
 _PARTIAL_DATE_RX = re.compile(
-    rf"^\W*(?:(?P<mon>{_MONTH_ALT})\.?\s+(?P<d>\d{{1,2}})|"
-    rf"(?P<d2>\d{{1,2}})(?:\s*(?:st|nd|rd|th))?\.?\s+(?P<mon2>{_MONTH_ALT}))\W*$", re.I)
+    rf"^\W*(?:(?P<mon>{_MONTH_ALT})\.?\s+(?P<d>\d{{1,2}}){_DAY_ORD}|"
+    rf"(?P<d2>\d{{1,2}}){_DAY_ORD}{_DAY_MON_SEP}(?P<mon2>{_MONTH_ALT}))\W*$", re.I)
 
 
 def _date_from_row_url(text: str, cells) -> str | None:
@@ -873,8 +976,9 @@ def _date_from_row_url(text: str, cells) -> str | None:
     m = _PARTIAL_DATE_RX.match(re.sub(r"\s+", " ", str(text or "")).strip())
     if not m:
         return None
-    mon = m.group("mon") or m.group("mon2")
-    mi = _MONTHS.get(str(mon)[:3].lower())
+    # Exact whole-name lookup, not `[:3]` — see `_MONTH_NAMES`: French `juin`/`juillet` both
+    # truncate to `jui`, so a prefix lookup here would corroborate a July cell against a June URL.
+    mi = _month_index(m.group("mon") or m.group("mon2"))
     day = int(m.group("d") or m.group("d2"))
     if not mi or not 1 <= day <= 31:
         return None

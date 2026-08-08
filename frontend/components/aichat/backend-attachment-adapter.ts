@@ -231,7 +231,14 @@ function modelText(a: ChatArtifact, text: string): string {
       `break off mid-sentence, and if it is JSON/CSV/XML the structure will be unclosed — that is the ` +
       `cut, not a fault in the file. Work from what IS above, and when your answer depends on the ` +
       `document being complete (a total, a count of all records, "every X"), say plainly that you only ` +
-      `received the first part. Do NOT infer or invent the missing content.]`
+      `received the first part. Do NOT infer or invent the missing content.\n` +
+      // ⚠️ RESOLVE THE CONFLICT RIGHT HERE. Without this line the model reads "you only got part of
+      // it" immediately before deciding how to build a page, and concludes it must work from — and
+      // therefore retype — the fragment it can see. The truncation is a limit on what the MODEL was
+      // shown, not on what the PAGE can contain, and saying so is what makes the token usable.
+      `BUILDING A PAGE FROM THIS FILE IS NOT AFFECTED: this cut applies only to what YOU can read. ` +
+      `If you render_html, write \`const DATA = __ATTACHMENT_JSON__;\` and the page receives the ` +
+      `WHOLE file, every record, not this shortened copy.]`
     : "";
   const body = a.hasText
     ? fenceSafe(text) + cut

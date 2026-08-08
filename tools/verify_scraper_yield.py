@@ -1101,11 +1101,231 @@ def g10_absent_title() -> None:
 
 
 # ═════════════════════════════════════════════════════════════════════════════════════════════════
+# G11  N7 · a decline that describes the PAGE reaches the model path; every other one does not
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+_DIRECTIVE = ("&lt;DynamicPageList&gt; category={i} suppresserrors=true stablepages=only "
+              "category=article googlehack=true showcurid=true &lt;/DynamicPageList&gt;")
+
+
+def _unrendered_page(n=7):
+    """The fr.wikinews.org shape, reduced: a repeating day list whose bodies are DIRECTIVES.
+
+    ⚠️ THE ENTITIES ARE THE FIXTURE. Written as literal `<DynamicPageList>` the parser builds an
+    ELEMENT and the reader accepts the group (measured: 7 items returned, verdict False) — the whole
+    phenomenon is that a wiki HTML-ESCAPES a tag it cannot expand, so the directive arrives as a
+    visible TEXT NODE. A fixture that skips the escaping tests nothing.
+    """
+    rows = "".join(f'<div class="journee"><h3>Jour {i}</h3><p>{_DIRECTIVE.format(i=i)}</p></div>'
+                   for i in range(1, n + 1))
+    return f"<html><body><main>{rows}</main></body></html>"
+
+
+def _rendered_page(n=7):
+    """The SAME markup that did render — the control that keeps every check below non-vacuous."""
+    rows = "".join(
+        f'<div class="journee"><h3>Jour {i}</h3>'
+        f'<p>Un article publie le jour {i} avec un corps de texte reel et suffisamment long pour '
+        f'etre un vrai enregistrement de contenu.</p></div>' for i in range(1, n + 1))
+    return f"<html><body><main>{rows}</main></body></html>"
+
+
+def _label_answer(n=11):
+    """A model answer of the shape fr.wikinews produced: country labels off a ticker, text == title."""
+    names = ["Etats-Unis", "Royaume-Uni", "Japon", "Allemagne", "Australie", "Canada",
+             "Suisse", "Suede", "Norvege", "Danemark", "Islande"]
+    return json.dumps({"page_type": "articles", "overall_sentiment": "neutral",
+                       "overall_confidence": 0.8,
+                       "items": [{"type": "article", "title": names[i % len(names)],
+                                  "text": names[i % len(names)], "sentiment": "neutral",
+                                  "confidence": 0.5} for i in range(n)],
+                       "pagination": {"type": "none", "href": None, "has_link": False}})
+
+
+def g11_render_failure() -> None:
+    """N7 · the readers refused fr.wikinews for a reason, and the model was never told it.
+
+    THE DEFECT. `scraper_extract` now correctly refuses the whole `div.journee` group as unrendered
+    template markup, so the 7 records of raw MediaWiki source are gone. The page then falls to the
+    model, which returns ELEVEN country names lifted off the page's stock ticker — `Etats-Unis`,
+    `Royaume-Uni`, `Japon` — typed `article`, median 6 chars, every one identical to its own title,
+    from a site whose own banner says it is no longer updated. Expected 0, got 11.
+
+    ⚠️ GROUNDING CANNOT CATCH THIS AND NEVER WILL — those words genuinely are on the page — which is
+    why the run's false-positive and false-negative counts both stay 0 through the whole failure.
+
+    THE RULE, and it is ONE reason out of every reason the corpus produces. "only 3 item(s)", "no
+    shared class or data-attribute", "item shapes disagree", "an item has no readable body slot",
+    "median item text 33 chars < 40", "the table contains another table" are all a READER describing
+    its own limits, and none of them binds a model reading the same DOM — 36% of this corpus works
+    only because they do not. `the page's list did not render` is a statement about the DOCUMENT.
+
+    ⚠️ AND IT DOES NOT SUPPRESS. The model still runs, on every page, always; a render-failed page
+    that returns real records keeps them. The only thing the verdict unlocks is a filter for items
+    carrying NO BODY OF THEIR OWN — a shape that is perfectly legitimate elsewhere (this corpus
+    contains a list of country NAMES), which is exactly why it may never run ungated. Both
+    directions are asserted below, and the ungated direction is the one that matters more.
+    """
+    section("G11  N7 · a PAGE-level refusal reaches the model path; a READER-level one does not")
+
+    # ── 1. the pinned dependency, on the same terms `_SIZE_REFUSAL_MARKERS` documents ────────────
+    sx = (ROOT / "scraper_extract.py").read_text(encoding="utf-8")
+    check("G11 there is exactly ONE render-failure marker (a rule, not a list of pages)",
+          len(S._RENDER_FAILURE_MARKERS) == 1, str(S._RENDER_FAILURE_MARKERS))
+    for m in S._RENDER_FAILURE_MARKERS:
+        check(f"G11 the pinned marker {m!r} still appears VERBATIM in scraper_extract.py", m in sx)
+    check("G11 …and the producing rule is still anchored, so it cannot match prose that quotes a tag",
+          "_ESCAPED_ELEMENT_RX" in sx and "_MIN_DIRECTIVES" in sx)
+
+    # ── 2. the predicate, driven on REAL declines from the REAL reader ───────────────────────────
+    from bs4 import BeautifulSoup
+    d_bad, d_ok = [], []
+    S.deterministic_extract(BeautifulSoup(_unrendered_page(), "html.parser"), declines=d_bad)
+    S.deterministic_extract(BeautifulSoup(_rendered_page(), "html.parser"), declines=d_ok)
+    check("G11 the real reader really does refuse the unrendered page with the pinned reason",
+          any(S._RENDER_FAILURE_MARKERS[0] in d["why"] for d in d_bad),
+          f"{len(d_bad)} declines")
+    check("G11 `_page_did_not_render` reads that verdict off the real declines",
+          S._page_did_not_render(d_bad) is True)
+    check("G11 …and the SAME markup that rendered carries no verdict (non-vacuous control)",
+          S._page_did_not_render(d_ok) is False, f"{len(d_ok)} declines")
+
+    # ⚠️ THE CHECK THIS GATE EXISTS FOR. Every OTHER refusal in the corpus is a reader's own limit
+    # and must leave the model completely alone; a rule that fired on any of these would zero the
+    # pages the model is the only reader for — a far worse defect than the eleven junk records.
+    for why in ("only 3 item(s) — a content list has at least 4",
+                "no shared class or data-attribute — a run of bare prose or links",
+                "item shapes disagree (only 14% of paths are common)",
+                "an item has no readable body slot — the group's shape is not understood",
+                "median item text 33 chars < 40",
+                "items are leaf text (median 0 descendant elements < 2)",
+                "the table contains another table — a nesting this reader will not guess at",
+                "the group sits inside a region the page declares is chrome (<nav>)",
+                "the table is larger than this reader may claim completely",
+                "552 items exceeds the 500 cap"):
+        check(f"G11 a READER-level refusal is NOT a page verdict: {why[:52]!r}",
+              S._page_did_not_render([{"reader": "x", "n": 9, "why": why, "measured": True}])
+              is False)
+    check("G11 …and rubbish never raises",
+          S._page_did_not_render(None) is False and S._page_did_not_render([None, 3, {}]) is False)
+
+    # ── 3. `_is_bodyless_record`, both directions ────────────────────────────────────────────────
+    for lbl, it, want in (
+            ("text identical to title (the measured shape)", {"title": "Japon", "text": "Japon"}, True),
+            ("…modulo case and whitespace", {"title": "Japon", "text": "  japon "}, True),
+            ("no text at all", {"title": "Japon", "text": ""}, True),
+            ("a real body", {"title": "Japon", "text": "Le Japon a annonce mardi une reforme."}, False),
+            ("a body that merely STARTS with the title", {"title": "Japon", "text": "Japon: reforme"},
+             False),
+            ("no title to be identical to", {"title": "", "text": "Japon"}, False),
+            ("not a dict", "Japon", False)):
+        check(f"G11 bodyless: {lbl} → {want}", S._is_bodyless_record(it) is want, repr(it)[:70])
+
+    # ── 4. N4-D again: the verdict must ship with the record that justifies it ───────────────────
+    # MEASURED on the saved fr.wikinews DOM the render-failure decline is #125 of 126, behind 100+
+    # "only 1 item(s)" floor records — so the 12-record slice cut the one line that explains the
+    # page, and the receipt's top reason was the TICKER. That cost this investigation a wrong first
+    # conclusion, which is precisely what N4-D says a receipt must not do.
+    noise = [{"reader": "induction", "n": 1, "why": "only 1 item(s) — a content list has at least 4",
+              "measured": False} for _ in range(40)]
+    rf = {"reader": "induction", "n": 7, "measured": True,
+          "why": "an item's text is an unrendered template directive, not content — the page's "
+                 "list did not render"}
+    marks = S._partial_read_marks(noise + [rf], n_items=0)
+    check("G11 the render-failure record SURVIVES the slice, from position 41 of 41",
+          any(S._RENDER_FAILURE_MARKERS[0] in d["why"] for d in marks["_reader_declines"]),
+          f"{len(marks['_reader_declines'])} kept")
+    check("G11 …and it is FIRST, ahead of the floor chatter it was buried behind",
+          S._RENDER_FAILURE_MARKERS[0] in marks["_reader_declines"][0]["why"])
+    check("G11 …and the page is marked", marks.get("_reader_render_failed") is True, str(marks)[:90])
+    check("G11 …and a page whose list did not render is a PARTIAL read, so `🟢 OPEN` cannot claim it",
+          marks.get("_reader_partial") is True)
+    check("G11 …and NOTHING is marked when no reader said it (the mark is the verdict, not a default)",
+          "_reader_render_failed" not in S._partial_read_marks(noise, n_items=0))
+
+    # ── 5. end to end through the REAL `process_html`, both directions ───────────────────────────
+    calls = {"n": 0}
+    real = S.generate_content_with_intelligent_fallback
+    S.generate_content_with_intelligent_fallback = lambda **kw: (
+        calls.__setitem__("n", calls["n"] + 1) or _label_answer(11))
+    _cache_was = os.environ.get("SCRAPER_CONTENT_CACHE")
+    os.environ["SCRAPER_CONTENT_CACHE"] = "0"          # this section is about the filter, not the cache
+    try:
+        C._reset_for_tests(path=os.path.join(tempfile.mkdtemp(prefix="n7-"), "c.sqlite3"),
+                           ttl_days=7, max_mb=64, enabled_=False)
+
+        calls["n"] = 0
+        bad = json.loads(S.process_html(_unrendered_page(), "https://x.test/news", "news articles"))
+        check("G11 e2e: the model is STILL CALLED on a render-failed page — nothing is suppressed",
+              calls["n"] == 1, f"calls={calls['n']}")
+        check("G11 e2e: the page is marked as a render failure", bad.get("_render_failed") is True)
+        check("G11 e2e: all 11 label items are dropped — no country is written as a news article",
+              bad.get("items") == [], f"items={len(bad.get('items') or [])}")
+        check("G11 e2e: …and the drop is COUNTED, not silent",
+              bad.get("_render_failed_dropped") == 11, str(bad.get("_render_failed_dropped")))
+        check("G11 e2e: …and the empty page names the RIGHT cause, not `grounded_out`",
+              bad.get("_zero_reason") == "render_failed", str(bad.get("_zero_reason")))
+        check("G11 e2e: …and still reports what the model returned",
+              bad.get("_zero_dropped") == 11, str(bad.get("_zero_dropped")))
+
+        # ⚠️ THE DIRECTION THAT MATTERS MORE. Identical model answer, a page with NO verdict: every
+        # item must survive. A list of country NAMES is a real records page — this corpus contains
+        # one — and a rule that ate it would be the worse defect by the margin this whole design is
+        # built around. MUTATION-CAUGHT: dropping the `_page_did_not_render` gate from the filter
+        # leaves every check above green and turns this one red.
+        calls["n"] = 0
+        good = json.loads(S.process_html(_rendered_page(), "https://x.test/list", "countries"))
+        check("G11 e2e: WITHOUT the verdict the same 11 label items are ALL KEPT",
+              len(good.get("items") or []) == 11, f"items={len(good.get('items') or [])}")
+        check("G11 e2e: …and the page is not marked, filtered or re-labelled in any way",
+              "_render_failed" not in good and "_render_failed_dropped" not in good
+              and good.get("_zero_reason") is None, str(sorted(good))[:110])
+
+        # A render-failed page whose model answer holds REAL records keeps them. The verdict is not
+        # a licence to empty a page; it only ever removes items with no body of their own.
+        S.generate_content_with_intelligent_fallback = lambda **kw: (
+            calls.__setitem__("n", calls["n"] + 1) or _answer(6, page_n=6))
+        mixed = json.loads(S.process_html(_unrendered_page(), "https://x.test/news", "news"))
+        check("G11 e2e: a render-failed page KEEPS model items that carry a body of their own",
+              len(mixed.get("items") or []) == 6 and mixed.get("_render_failed") is True,
+              f"items={len(mixed.get('items') or [])}")
+        check("G11 e2e: …and books no drop it did not make",
+              "_render_failed_dropped" not in mixed and mixed.get("_zero_reason") is None)
+    finally:
+        S.generate_content_with_intelligent_fallback = real
+        if _cache_was is None:
+            os.environ.pop("SCRAPER_CONTENT_CACHE", None)
+        else:
+            os.environ["SCRAPER_CONTENT_CACHE"] = _cache_was
+
+    # ── 6. the prompt note: present only with the verdict, and OUTSIDE the untrusted fence ───────
+    src = SRC
+    fn = ast.get_source_segment(SRC, next(
+        n for n in ast.walk(TREE) if isinstance(n, ast.FunctionDef) and n.name == "process_html"))
+    i_note = fn.find("UNRENDERED TEMPLATE MARKUP")
+    i_end = fn.find("<<<END_PAGE_CONTENT>>>")
+    check("G11 the model is TOLD the list did not render", i_note > 0)
+    check("G11 …and the note is appended AFTER the untrusted fence, never inside it — a rule placed "
+          "inside is a rule the security preamble tells the model to ignore",
+          i_end > 0 and i_note > i_end)
+    check("G11 …and it is gated on the verdict, so no other page's prompt (or cache key) moves",
+          "if _page_did_not_render(_declines):" in fn)
+
+    # ── 7. the run says so out loud ──────────────────────────────────────────────────────────────
+    check("G11 the crawl loop has a `render_failed` reason of its own",
+          '"render_failed": (' in src)
+    check("G11 …and leads the PARTIAL READ line with the render verdict, not with the ticker count",
+          'if result_json.get("_reader_render_failed"):' in src)
+    check("G11 …and the filter runs on the POST-grounding items, so the two receipts stay separate",
+          src.find("_g[\"_render_failed\"] = True") > src.find('_g["_grounded"] = True'))
+
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
 def main() -> int:
-    print("D1/D2/D3/D5 + N4-C/N4-D — what the page holds vs what the run carried\n")
+    print("D1/D2/D3/D5 + N4-C/N4-D/N7 — what the page holds vs what the run carried\n")
     for fn in (g1_measured_declines, g2_shortfall, g3_zero_pages, g4_column_labels,
                g5_cache_staleness, g6_end_to_end, g7_size_refusal_channel,
-               g8_justifying_record, g9_size_refusal_e2e, g10_absent_title):
+               g8_justifying_record, g9_size_refusal_e2e, g10_absent_title,
+               g11_render_failure):
         try:
             fn()
         except Exception as e:                                         # noqa: BLE001

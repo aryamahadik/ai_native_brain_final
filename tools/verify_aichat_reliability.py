@@ -208,6 +208,9 @@ def g8_truncation_disclosed(adapter: str) -> None:
         ok("the BODY states it at the point of the cut", "TRUNCATED" in fn)
         ok("the marker is appended to the text", re.search(r"fenceSafe\(text\)\s*\+\s*cut", fn) is not None)
         ok("the model is told not to invent the rest", "Do NOT infer or invent" in fn)
+        # …but the cut applies to what the MODEL sees, never to what the PAGE can contain.
+        ok("and told the cut does not limit a rendered page",
+           "BUILDING A PAGE FROM THIS FILE IS NOT AFFECTED" in fn and "__ATTACHMENT_JSON__" in fn)
 
     # The backend half — real code, real file, under whatever interpreter is running this.
     sample = "/Users/aryamahadik/Downloads/Web scrape · jiffy shirts.json"
@@ -349,6 +352,15 @@ def g15_data_injection(src: str) -> None:
     if m:
         ok("the schema teaches the token", "__ATTACHMENT_JSON__" in m.group(0))
         ok("and forbids pasting records", "Do NOT paste the records" in m.group(0))
+
+    # ⚠️ NOTHING MAY ARGUE THE MODEL OUT OF IT. The schema is outranked by the system prompt, and
+    #   CLAUDE.md 0ba records that a CONFLICT is obeyed worse than either alone. Observed live: the
+    #   model reasoned "I'll use the attached JSON data directly ... as a JavaScript variable" and
+    #   never wrote the token — ROUTER_GUIDE said "fully OFFLINE, everything inline".
+    ok("the SYSTEM prompt teaches the token too",
+       "A PAGE THAT VISUALISES AN ATTACHED FILE" in src and "__ATTACHMENT_JSON__" in src)
+    ok("and says it is not an exception to the offline rule",
+       "does not break the offline rule" in src)
 
     driver = os.path.join(ROOT, "tools", "_verify_aichat_inject.mjs")
     if not os.path.exists(driver):

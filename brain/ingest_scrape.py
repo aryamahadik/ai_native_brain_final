@@ -52,6 +52,14 @@ from . import arcade, schema
 # exactly the same rule as every other signal. Re-declaring the constant here would let the two
 # drift apart silently, which is the whole failure this import prevents.
 from .stage1_semantic import _SIGNAL_NS
+# THE record-identity rule, for the same reason and at a higher stake. The scraper's near-duplicate
+# filter and this module's `external_id` are two identity functions over ONE object, one process
+# apart; if they disagree about what makes a record a record, one of them deletes what the other
+# keeps — which is N5-A. `scraper_cache` is stdlib-only and has no import-time I/O, and `brain` is
+# a top-level package, so anything that can import this module can import that one: a hard import
+# rather than a try/except fallback, because a fallback here would silently restore the defect it
+# exists to prevent.
+from scraper_cache import record_identity
 
 # Namespace for deriving a scraped row's raw_id from its content key. A fixed constant: changing it
 # re-mints every scraped id, which is precisely the drift this exists to prevent.
@@ -126,11 +134,29 @@ def _canonical_source_url(url):
         return str(url or "").strip()
 
 
-def _content_hash(url, text):
-    # Title is intentionally absent: it is provenance, not item semantics.  This
-    # makes the same extracted text on a crawler pagination page idempotent.
-    h = hashlib.sha1(f"{url}\x1e{(text or '')[:4000]}".encode("utf-8", "ignore"))
-    return "ws_" + h.hexdigest()[:24]
+def _content_hash(url, text, identity=""):
+    """The scraped record's IDENTITY: its page, its body, and its own asserted descriptors.
+
+    ⚠️ `identity` IS NOT OPTIONAL DECORATION — WITHOUT IT THIS FUNCTION DELETES DISTINCT RECORDS.
+    It used to read `(url, text)` alone, on the stated ground that "title is provenance, not item
+    semantics". That is true of a *publisher* heading and false of a *record* heading, and the
+    difference is measurable: on iana.org/domains/root/db the body is the sponsoring organisation
+    and the title is the TLD, so 1,595 distinct TLDs share 751 bodies and 844 of them (53%) hashed
+    to an id another record already held — silently, and counted as `already_present`, which reads
+    as "we already had this page" rather than "we deleted a record". The same shape deleted 6
+    Windows import-lib crates that share one description and the annual repeats of "Happy Birthday,
+    Go!". A body is what a record SAYS; a record is what the page rendered.
+
+    `identity` comes from `scraper_cache.record_identity` — ONE rule, imported rather than restated,
+    because a second copy is how the dedup layer and this one start disagreeing about what a record
+    is, which is the bug above at a different altitude.
+
+    BACK-COMPATIBLE BY CONSTRUCTION: an empty `identity` reproduces the previous digest byte for
+    byte, so a record with no title/date/time keeps the id it already has in the graph.
+    """
+    body = (text or "")[:4000]
+    blob = f"{url}\x1e{body}" if not identity else f"{url}\x1e{body}\x1e{identity}"
+    return "ws_" + hashlib.sha1(blob.encode("utf-8", "ignore")).hexdigest()[:24]
 
 
 def _query_subject(query):
@@ -200,13 +226,18 @@ def build_signals(pages, scrape_id=None, query=None):
             # for the target domain, and the canonical form has already dropped the tracking
             # parameters — so `?utm_source=jiffy.com` cannot forge a `source_target_url` receipt.
             anchor = _subject_anchor(key, subject_host)
+            # The record's OWN asserted descriptors — heading, date, time. Without this the id is
+            # the page plus the body, and two cards that merely share a body become one record
+            # (N5-A; see `_content_hash`). ONE rule, imported from `scraper_cache`, so the filter
+            # that runs during the crawl and the key that lands in the graph cannot disagree.
+            ident = record_identity(it)
             out.append({
                 "integration": INTEGRATION,
                 "stream": stream,
                 # KEY, not `fetched`: this is what makes a re-scrape idempotent and collapses the
                 # same item served on page 1 and page 2. Changing this input re-mints every scraped
                 # id in the graph.
-                "external_id": _content_hash(key, body),
+                "external_id": _content_hash(key, body, ident),
                 "normalized_text": body[:8000],
                 "structured_fields": {
                     # PROVENANCE: the page that was actually requested and that carries this record.
@@ -217,6 +248,12 @@ def build_signals(pages, scrape_id=None, query=None):
                     # records came from the same page". `source_domain` is derived from it because
                     # the canonical form is lowercased and therefore stable.
                     "source_page_key": key,
+                    # …and the descriptor tuple it was keyed under, for the same reason
+                    # `source_page_key` is stored: an identity that decides what collapses has to
+                    # be readable back off the row, or a reader cannot tell a correct merge from a
+                    # deletion. It is also what lets `_existing_keys` recognise a re-scrape of a
+                    # row written under an older rule without a backfill.
+                    "record_identity": ident or None,
                     "source_domain": _domain(key), "source_item_title": title or None,
                     "item_type": it.get("type"), "page_type": page_type,
                     "rating": it.get("rating"), "scale": it.get("scale"),
@@ -261,8 +298,8 @@ _WS = re.compile(r"\s+")
 DEDUP_MIN_TOKENS = int(os.environ.get("SCRAPE_DEDUP_MIN_TOKENS", "8"))
 
 
-def _content_key(text):
-    """A URL-free identity for a scraped item, or "" when the text is too short to identify one.
+def _fold(text):
+    """The hard text normalisation both halves of the URL-free key are taken over.
 
     Dashes fold to a SPACE, not to "-": mapping them to a hyphen leaves "event-driven" different
     from "event driven", which is the specific pair this exists to collapse."""
@@ -270,28 +307,92 @@ def _content_key(text):
     t = t.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     t = _DASHES.sub(" ", t)
     t = _PUNCT.sub(" ", t)
-    t = _WS.sub(" ", t).strip().casefold()
+    return _WS.sub(" ", t).strip().casefold()
+
+
+def _content_key(text, identity=""):
+    """A URL-free identity for a scraped item, or "" when the text is too short to identify one.
+
+    \u26a0\ufe0f THE SECOND HALF OF THE SAME DEFECT `_content_hash` CARRIES. This key is URL-FREE, so it is
+    strictly more aggressive: where `external_id` at least separated two records served from
+    different pages, this collapses them wherever they appear. On the run-#5 corpus, with the
+    upstream near-duplicate filter switched OFF, this pair deleted the identical 867 records the
+    filter deletes \u2014 which is the proof that fixing one layer alone is cosmetic.
+
+    THE MINIMUM-LENGTH FLOOR STILL MEASURES THE BODY ONLY. It exists so a blurb like "Read more"
+    cannot swallow every other short blurb in the corpus; letting a long heading push a two-word
+    body over the line would quietly repurpose the guard into the opposite of what it says.
+
+    Byte-identical to the previous digest when `identity` is empty.
+    """
+    t = _fold(text)
     if len(t.split()) < DEDUP_MIN_TOKENS:
         return ""
-    return "wk_" + hashlib.sha1(t[:4000].encode("utf-8", "ignore")).hexdigest()[:24]
+    ident = _fold(identity)
+    # \x1e survives folding because it is applied to each part SEPARATELY \u2014 a separator inside a
+    # folded string would be stripped as punctuation and let "ab"+"c" collide with "a"+"bc".
+    blob = t[:4000] if not ident else f"{t[:4000]}\x1e{ident[:500]}"
+    return "wk_" + hashlib.sha1(blob.encode("utf-8", "ignore")).hexdigest()[:24]
+
+
+def _stored_identity(sf):
+    """The record identity a stored row would be keyed under TODAY.
+
+    Prefers the value the row carries, and reconstructs it through the SAME `record_identity` rule
+    when the row predates it — so one function decides what a record is, whether the answer is read
+    or recomputed.
+    """
+    if not isinstance(sf, dict):
+        return ""
+    stored = sf.get("record_identity")
+    if stored:
+        return str(stored)
+    return record_identity({"title": sf.get("source_item_title"),
+                            "date": sf.get("date"), "time": sf.get("time")})
 
 
 def _existing_keys():
     """(external_ids, content_keys) already in the graph for this integration.
 
-    `content_key` is computed from `normalized_text` when the stored column is absent, so existing
-    rows are covered with no backfill — the text they were written from is already there."""
+    ⚠️ EVERY ROW CONTRIBUTES THE KEYS IT HAS **AND** THE KEYS A RE-SCRAPE WOULD MINT FOR IT TODAY.
+    Widening the identity rule (N5-A) necessarily changes the id of every record that carries a
+    heading or a date, and a fresh id means an existing row stops recognising its own re-scrape:
+    the graph would gain a second copy of everything it already holds. The other obvious remedy —
+    matching the OLD id as well — is worse than the disease, because the old id is exactly the one
+    that 844 different iana records shared, so it would keep every record the defect deleted
+    permanently deleted.
+
+    Recomputing instead is EXACT rather than a compromise: a stored row carries its own page key,
+    body and descriptors, so the id a re-scrape of *that record* will produce can simply be derived
+    and matched. A record already in the graph is recognised; a record the old rule deleted is not,
+    and finally lands. No backfill, no migration, no re-mint.
+    """
     try:
         rows = arcade.query(
-            "SELECT external_id, content_key, normalized_text FROM signal_clean WHERE integration = :i",
-            {"i": INTEGRATION})
+            "SELECT external_id, content_key, normalized_text, structured_fields "
+            "FROM signal_clean WHERE integration = :i", {"i": INTEGRATION})
     except Exception:
         return set(), set()
     exts, keys = set(), set()
     for r in (rows or []):
         if r.get("external_id"):
             exts.add(r["external_id"])
-        k = r.get("content_key") or _content_key(r.get("normalized_text"))
+        if r.get("content_key"):
+            keys.add(r["content_key"])
+        text = r.get("normalized_text")
+        sf = r.get("structured_fields")
+        if isinstance(sf, str):
+            try:
+                sf = json.loads(sf)
+            except Exception:                                        # noqa: BLE001
+                sf = None
+        ident = _stored_identity(sf)
+        # The page key is the IDENTITY url (D8). `source_url` is the fetched one and may carry the
+        # pagination this key exists to strip, so it is canonicalised rather than used raw.
+        page = (sf or {}).get("source_page_key") or _canonical_source_url((sf or {}).get("source_url"))
+        if text and page:
+            exts.add(_content_hash(page, text, ident))
+        k = _content_key(text, ident)
         if k:
             keys.add(k)
     return exts, keys
@@ -310,7 +411,12 @@ def ingest_signals(signals, dry_run=False):
         ext = sig["external_id"]
         # The content key catches the SAME item arriving under a different URL, or re-typeset — the
         # two duplicate shapes external_id cannot see. Empty for a text too short to identify.
-        ckey = _content_key(sig.get("normalized_text"))
+        # It carries the SAME record identity `external_id` does: a URL-free key is strictly more
+        # aggressive than a per-URL one, so leaving the descriptors out of it here would re-open
+        # the whole defect one line below the fix (MEASURED: with the crawl-time filter off, this
+        # key alone deleted the identical 867 records).
+        ckey = _content_key(sig.get("normalized_text"),
+                            (sig.get("structured_fields") or {}).get("record_identity") or "")
         if ext in existing or ext in seen_batch or (ckey and (ckey in existing_keys or ckey in seen_keys)):
             stats["already_present"] += 1
             continue

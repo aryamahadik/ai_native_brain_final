@@ -120,6 +120,65 @@ SIMHASH_SHINGLE = int(os.environ.get("SCRAPER_SIMHASH_SHINGLE", "3"))
 # them — see SimhashIndex.add_if_new.
 SIMHASH_MIN_TOKENS = int(os.environ.get("SCRAPER_SIMHASH_MIN_TOKENS", "12"))
 
+# ── N5-A: WHAT MAKES A RECORD A RECORD ────────────────────────────────────────────────────────
+# A scraped record is not its body. It is the CARD the page rendered: a heading, a date, and a
+# body. Keying identity on the body alone therefore deletes distinct records whose bodies happen
+# to agree — and the better the readers get at extracting the heading and the date, the MORE it
+# deletes. A correctness bug that grows with capability is the worst shape a bug can have.
+#
+# MEASURED on run #5's own pages (full account in the N5-A report):
+#   iana/root/db     1,595 TLDs share only 751 sponsoring organisations. `text` is the sponsor;
+#                    `title` is the TLD and is unique for all 1,595 → 844 records (53%) deleted,
+#                    196 of them sponsored by "Binky Moon, LLC" collapsing onto one.
+#   crates.io        6 distinct Windows import-lib crates all described "Import lib for Windows".
+#   blog.rust-lang   the annual "crates.io: development update" — one kept, four deleted.
+#   go.dev/blog      "Happy Birthday, Go!" ×5, one per year — four deleted.
+# Across those four pages: 158 body-collision groups covering 1,025 records, and title/date/time
+# separates ALL 158 of them.
+#
+# ⚠️ `fields` IS DELIBERATELY EXCLUDED, AND THAT IS MEASURED RATHER THAN CAUTIOUS. An identity key
+# may hold only values the page ASSERTS about the record AND that do not move on their own; the
+# reader's named slots are not the second. In this very corpus stackoverflow emits
+# `{"date_modified": "2026-08-08 19:55:43Z", "comment_count": "6"}` — put those in an identity and
+# a re-scrape an hour later re-mints every record on the page and re-inserts the whole page as new.
+# That trades a silent DELETION for a silent DUPLICATION: the same defect wearing the other sign,
+# and precisely what `external_id` exists to prevent. It costs nothing here — of the 158 groups,
+# ZERO needed `fields` to separate them.
+#
+# ⚠️ SO ARE `rating`/`scale`/`sentiment`/`confidence` AND EVERY `_`-PREFIXED INTERNAL. Those are
+# JUDGEMENTS, not assertions, and on the model path they are measurably not reproducible (D2 above:
+# same page, same prompt, same model, two samples). An identity that moves when a judgement wobbles
+# re-mints on its own.
+IDENTITY_FIELDS = ("title", "date", "time")
+_IDENT_SEP = "\x1f"
+
+
+def record_identity(item) -> str:
+    """The record's own asserted descriptors, canonicalised — or "" when it has none.
+
+    "" IS THE LOAD-BEARING RETURN VALUE. An item carrying no title, date or time compares and
+    hashes EXACTLY as it did before this function existed, so behaviour on such an item is
+    byte-identical to the old text-only rule. That is also what makes the change provably
+    ONE-DIRECTIONAL: a discriminator can split two keys that were equal and can never merge two
+    that were not, so the set of records dropped as duplicates can only SHRINK.
+
+    Whitespace is collapsed per part for the same reason `build_signals` collapses it in the body:
+    a re-typeset heading is the same heading, and an identity that moved with the page's line
+    wrapping would re-mint for no reason.
+    """
+    if not isinstance(item, dict):
+        return ""
+    parts = []
+    for f in IDENTITY_FIELDS:
+        v = item.get(f)
+        parts.append("" if v is None else re.sub(r"\s+", " ", str(v)).strip())
+    return "" if not any(parts) else _IDENT_SEP.join(parts)
+
+
+# How much of a dropped/kept record's descriptors ride along in a drop receipt. Bounded because a
+# receipt lands in the run file and `fields` may legitimately carry two dozen slots.
+RECEIPT_FIELD_CHARS = int(os.environ.get("SCRAPER_DEDUP_RECEIPT_CHARS", "400"))
+
 _conn = None
 _lock = threading.Lock()
 _stats = {"hits": 0, "misses": 0, "writes": 0, "expired": 0, "errors": 0,
@@ -498,6 +557,20 @@ class SimhashIndex:
     `add_if_new` is the whole API a crawl needs: it answers "is this new?" and, when it is,
     remembers it — so a caller cannot accidentally record a duplicate as an original by forgetting
     the second call.
+
+    ── N5-A: TWO QUESTIONS, ASKED SEPARATELY ─────────────────────────────────────────────────────
+    The fingerprint answers *is this the same prose?*; the `discriminator` answers *is this the
+    same record?* A duplicate has to be BOTH, and the two are kept apart on purpose:
+
+      * the discriminator is NOT folded into the fingerprinted text. Prefixing every body with its
+        heading would make two DIFFERENT records that happen to share a long heading measurably
+        MORE similar, so a pair 4 bits apart could cross the ≤3-bit line and be dropped. Adding a
+        discriminator must never create a duplicate that did not exist.
+      * the discriminator IS part of the exact key, which is where the short-item path lives and
+        where every collision measured in run #5 actually happened.
+
+    An empty discriminator reproduces the previous behaviour exactly, so the change is
+    one-directional by construction: it can only ever keep MORE.
     """
 
     def __init__(self, max_dist: int | None = None, shingle: int | None = None,
@@ -509,23 +582,41 @@ class SimhashIndex:
         self.band_bits = 64 // self.bands
         self._buckets: dict = {}          # (band_index, band_value) -> [ids]
         self._fp: dict = {}               # id -> fingerprint
-        self._exact: dict = {}            # sha256(normalized text) -> id
+        self._exact: dict = {}            # sha256(normalized text ⊕ discriminator) -> id
+        self._disc: dict = {}             # id -> discriminator (a near-match must agree on it)
+        self._meta: dict = {}             # id -> what a drop receipt needs about the KEPT record
         self.comparisons = 0              # instrumentation: how many pairs were ACTUALLY compared
+        # ⚠️ A MONOTONIC COUNTER, NOT `len(self)`. `dedup_items` used to mint ids as
+        # f"{source}#{len(index)}" and `__len__` counts only FINGERPRINTED entries — a sub-
+        # min_tokens item is exact-indexed and never counted — so every short item on a page shared
+        # one id and a receipt's `duplicate_of` named an ambiguous record. That is the one field
+        # that makes a drop auditable, so an ambiguous value voids the receipt.
+        self.seq = 0
 
     def __len__(self):
         return len(self._fp)
+
+    def next_id(self, source: str = "") -> str:
+        """A run-unique id for the next record. Unique across pages AND across the short/long paths."""
+        self.seq += 1
+        return f"{source}#{self.seq}"
 
     def _band_keys(self, fp: int):
         m = (1 << self.band_bits) - 1
         return [(i, (fp >> (i * self.band_bits)) & m) for i in range(self.bands)]
 
-    def find_duplicate(self, text: str):
-        """The id of an already-indexed near-duplicate, or None. Does not mutate the index."""
+    @staticmethod
+    def _exact_key(norm: str, discriminator: str) -> str:
+        # No discriminator → the pre-N5-A digest, byte for byte.
+        blob = norm if not discriminator else f"{norm}\x1e{discriminator}"
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def find_duplicate(self, text: str, discriminator: str = ""):
+        """The id of an already-indexed duplicate of this RECORD, or None. Does not mutate."""
         norm = normalize_text(text)
         if not norm:
             return None
-        ex = hashlib.sha256(norm.encode("utf-8")).hexdigest()
-        hit = self._exact.get(ex)
+        hit = self._exact.get(self._exact_key(norm, discriminator))
         if hit is not None:
             return hit
         toks = tokenize(norm)
@@ -542,16 +633,22 @@ class SimhashIndex:
                     continue
                 seen.add(other)
                 self.comparisons += 1
-                if hamming(fp, self._fp[other]) <= self.max_dist:
+                # SAME PROSE **AND** SAME RECORD. Two posts a year apart can carry a byte-identical
+                # body; they are not one post, and the date is the page's own evidence of that.
+                if (hamming(fp, self._fp[other]) <= self.max_dist
+                        and self._disc.get(other, "") == discriminator):
                     return other
         return None
 
-    def add(self, item_id, text: str) -> bool:
+    def add(self, item_id, text: str, discriminator: str = "", meta: dict | None = None) -> bool:
         """Index `text` under `item_id` unconditionally. False if there was nothing to index."""
         norm = normalize_text(text)
         if not norm:
             return False
-        self._exact.setdefault(hashlib.sha256(norm.encode("utf-8")).hexdigest(), item_id)
+        self._exact.setdefault(self._exact_key(norm, discriminator), item_id)
+        self._disc.setdefault(item_id, discriminator)
+        if meta is not None:
+            self._meta.setdefault(item_id, meta)
         toks = tokenize(norm)
         if len(toks) < self.min_tokens:
             return True                    # exact-only: deliberately kept out of the band buckets
@@ -561,13 +658,27 @@ class SimhashIndex:
             self._buckets.setdefault(bk, []).append(item_id)
         return True
 
-    def add_if_new(self, item_id, text: str):
+    def add_if_new(self, item_id, text: str, discriminator: str = "", meta: dict | None = None):
         """(is_new, duplicate_of). Indexes the text only when it is new."""
-        dup = self.find_duplicate(text)
+        dup = self.find_duplicate(text, discriminator)
         if dup is not None:
             return False, dup
-        self.add(item_id, text)
+        self.add(item_id, text, discriminator, meta)
         return True, None
+
+    def meta(self, item_id) -> dict:
+        """What was recorded about an indexed record, for a receipt. `{}` when nothing was."""
+        return dict(self._meta.get(item_id) or {})
+
+    def exact_id(self, text: str, discriminator: str = ""):
+        """The id indexed under this record's EXACT normalised body, or None.
+
+        Read-only, so a receipt can say WHICH test fired without the caller reaching into the
+        index — and without comparing against the TRUNCATED body a receipt stores, which would
+        report every long exact duplicate as a near-match.
+        """
+        norm = normalize_text(text)
+        return self._exact.get(self._exact_key(norm, discriminator)) if norm else None
 
 
 def dedup_items(items, index: SimhashIndex, source: str = ""):
@@ -584,8 +695,16 @@ def dedup_items(items, index: SimhashIndex, source: str = ""):
         It is not a duplicate of anything; calling it one would book a downstream loss the dedup
         did not cause, which is the reverse of the visibility this exists to provide.
 
-    Each drop returns a receipt `{text_preview, duplicate_of, source}` so `duplicates_dropped` is
-    an auditable number rather than a bare count.
+    Identity is the RECORD, not the body — see `record_identity`. Two cards with the same prose
+    and different headings or dates are two records, and dropping one of them is data loss the run
+    reports as a successful de-duplication.
+
+    ⚠️ THE RECEIPT CARRIES BOTH SIDES, BECAUSE A RECEIPT MUST LET AN AUDITOR DISAGREE. It used to
+    carry `{text_preview, duplicate_of, source}` — i.e. only the body, which is the one value the
+    two records were known to share. Read alone it always concurred with the drop, and the fields
+    that could PROVE the two were distinct never appeared. Each drop now names what was kept, what
+    went, and `differs` — the descriptor keys on which the two disagree, which for a correct drop
+    is empty and for a wrong one is the whole argument.
     """
     kept, dropped = [], []
     for it in (items or []):
@@ -596,14 +715,37 @@ def dedup_items(items, index: SimhashIndex, source: str = ""):
         if not isinstance(body, str) or not body.strip():
             kept.append(it)
             continue
-        ident = f"{source}#{len(index)}"
-        is_new, dup_of = index.add_if_new(ident, body)
+        disc = record_identity(it)
+        desc = _descriptors(it, body)
+        is_new, dup_of = index.add_if_new(index.next_id(source), body, disc, desc)
         if is_new:
             kept.append(it)
         else:
-            dropped.append({"text_preview": body.strip()[:120],
-                            "duplicate_of": dup_of, "source": source})
+            was = index.meta(dup_of)
+            dropped.append({
+                "source": source, "duplicate_of": dup_of,
+                # `match` names WHICH test fired. `exact` is the whole-body path (and the only one
+                # a short item can take); `near` means the fingerprints agreed within the threshold.
+                "match": ("exact" if index.exact_id(body, disc) == dup_of
+                          else f"near<={index.max_dist}b"),
+                "text_preview": body.strip()[:120],
+                "dropped": desc, "kept": was,
+                # `fields` is not part of the identity (see IDENTITY_FIELDS), so it is the one
+                # descriptor that can differ across a drop. Surfacing it is what makes that
+                # deliberate exclusion reviewable instead of invisible.
+                "differs": sorted(k for k in ("title", "date", "time", "fields")
+                                  if desc.get(k) != was.get(k)),
+            })
     return kept, dropped
+
+
+def _descriptors(item: dict, body: str) -> dict:
+    """The record's descriptors as a drop receipt carries them. Bounded — this lands in a run file."""
+    f = item.get("fields")
+    return {"title": item.get("title"), "date": item.get("date"), "time": item.get("time"),
+            "fields": (json.dumps(f, sort_keys=True, ensure_ascii=False,
+                                  default=str)[:RECEIPT_FIELD_CHARS] if f else None),
+            "text": body.strip()[:120]}
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────────────────────
