@@ -565,18 +565,18 @@ export const PageDraftCard: ToolCallMessagePartComponent = () => null;
  * `export_page` is deliberately ABSENT. It renders its own card inline, which already shows
  * "Creating the page…" while it runs — listing it here would put two spinners on screen for one
  * action, which is the exact mistake the Export button's own history records. */
-const GENERATING: Record<string, { verb: string; detail: string }> = {
+const GENERATING: Record<string, { verb: string; detail: string; serverSide?: boolean }> = {
   render_html: { verb: "Building the page", detail: "writing the document" },
   // Narrative argument only — charts are filled server-side — but the model still streams a
   // large JSON blob into the tool call, so the turn goes quiet the same way as render_html.
   build_report: { verb: "Building the report", detail: "writing the narrative" },
   // Source stays server-side; this phase means the deterministic renderer is reading and
   // typesetting it, not that the model is streaming another long document argument.
-  build_document: { verb: "Preparing the document", detail: "reading and typesetting the source" },
+  build_document: { verb: "Preparing the document", detail: "reading and typesetting the source", serverSide: true },
   // A source-derived SVG map starts as a tool part before the renderer reads the attachment, so
   // this is the first thing a person sees for an architecture request — never a frozen reasoning
   // paragraph while a model is still deciding how to write SVG.
-  build_diagram: { verb: "Creating the architecture diagram", detail: "mapping source stages" },
+  build_diagram: { verb: "Creating the architecture diagram", detail: "mapping source stages", serverSide: true },
   draft_page: { verb: "Writing the page", detail: "drafting the content" },
 };
 
@@ -622,11 +622,13 @@ function sizeLabel(chars: number): string {
 const GeneratingIndicator: FC<{
   verb: string;
   detail: string;
+  serverSide?: boolean;
   chars: number;
   phase: "writing" | "saving";
 }> = ({
   verb,
   detail,
+  serverSide,
   chars,
   phase,
 }) => (
@@ -638,7 +640,7 @@ const GeneratingIndicator: FC<{
     <span className="aui-gen-label">
       {phase === "saving"
         ? `${verb} — saving and validating the artifact…`
-        : `${verb} — ${chars > 0 ? `${sizeLabel(chars)} written` : detail}…`}
+        : `${verb} — ${serverSide ? detail : chars > 0 ? `${sizeLabel(chars)} written` : detail}…`}
     </span>
   </div>
 );
