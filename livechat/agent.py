@@ -47,6 +47,30 @@ MAX_SEC = float(os.environ.get("LC_AGENT_MAX_SEC", "150"))
 MAX_TURNS = int(os.environ.get("LC_AGENT_MAX_TURNS", "8"))
 FINAL_WRITE_RESERVE = 15.0
 LOOP_MAX_SEC = max(30.0, MAX_SEC - FINAL_WRITE_RESERVE)
+# THE WATCHDOG FIRES ON SILENCE, NOT ON ELAPSED TIME — and that distinction is measured, not stylistic.
+# Healthy runs on this workspace: median 11.3s, but one legitimately took 191s and finished correctly.
+# A flat MAX_SEC deadline would have thrown that answer away, which is the "never discard an in-flight
+# answer" mistake this codebase already has a post-mortem about. What actually went wrong is different
+# and has a different signature: a run BLOCKED in a tool emits nothing at all — no step, no content, no
+# reasoning — for as long as it is stuck. So liveness is the test. A run that is still producing events
+# is working and is left alone; a run that has gone silent is not coming back.
+# ⚠ STALL_SEC IS DERIVED, NOT HAND-TUNED — and the first version of this fix got it wrong in exactly
+# the way this whole section is about. It was set to 75s "so it trips before the 90s worker boot",
+# which put it BELOW a single tool's own `_RPC_TIMEOUT` (120s): the watchdog would kill a tool that was
+# still inside the budget the tool layer had granted it. That is the same nested-budget defect the
+# codebase has documented seven times — an inner cap that cannot fit inside its outer one — committed
+# by the fix for it. Measured on a swapping machine: a perfectly healthy `kg_sample` blocked 76s and
+# was cut off.
+#
+# The floor is therefore computed from the budgets that actually bound a tool call
+# (`_resolve_budgets`): worker boot + RPC + margin. Below that we could kill live work; above it,
+# silence genuinely means nothing is coming. An operator may RAISE it; an attempt to lower it past the
+# floor is refused loudly rather than honoured silently.
+STALL_SEC = float(os.environ.get("LC_AGENT_STALL_SEC", "0") or 0) or 225.0
+# The absolute backstop, for the sawtooth case: a run whose tool calls each block for their full budget
+# emits one event per block, so it never looks stalled, yet it is going nowhere useful. Termination
+# must be guaranteed regardless.
+HARD_MAX_SEC = float(os.environ.get("LC_AGENT_HARD_MAX_SEC", "0") or 0) or 600.0
 STEP_COALESCE_SEC = float(os.environ.get("LC_AGENT_STEP_COALESCE_SEC", "0.6"))
 MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
 
@@ -67,6 +91,75 @@ def _check_budget_nesting():
 
 
 _check_budget_nesting()
+
+_tool_budget_checked = False
+
+
+def _resolve_budgets():
+    """Raise STALL_SEC to the floor the TOOL budgets imply, and say so if an override sat below it.
+
+    The watchdog must never fire while a tool is still inside the budget its own layer granted it, so
+    the floor is `AGENT_KG_WORKER_BOOT_SEC + _RPC_TIMEOUT + margin` — the longest a single KG tool call
+    can legitimately block. Derived rather than hand-picked, because a hand-picked number is what put
+    a 75s watchdog over a 120s RPC. Lazy for the same reason as the check below (circular import).
+    """
+    global STALL_SEC, HARD_MAX_SEC
+    try:
+        import server
+        boot = float(getattr(server, "AGENT_KG_WORKER_BOOT_SEC", 90.0))
+    except Exception:                                         # noqa: BLE001
+        return
+    try:
+        from agentloop import tools_kg as _tkg
+        rpc = float(getattr(_tkg, "_RPC_TIMEOUT", 120))
+    except Exception:                                         # noqa: BLE001
+        rpc = 120.0
+    floor = boot + rpc + 15.0
+    if STALL_SEC < floor:
+        print(f"[lc-agent] ⚠ LC_AGENT_STALL_SEC ({STALL_SEC:.0f}s) is BELOW the floor the tool budgets "
+              f"imply ({floor:.0f}s = worker boot {boot:.0f} + RPC {rpc:.0f} + 15) — the watchdog would "
+              f"kill a tool that is still inside its own budget. Raising it to {floor:.0f}s.",
+              flush=True)
+        STALL_SEC = floor
+    if HARD_MAX_SEC <= STALL_SEC:
+        HARD_MAX_SEC = STALL_SEC * 2.0        # the backstop must sit OUTSIDE the stall window
+
+
+def _check_tool_budget_nesting():
+    """The TOOL side of the same nesting question — and the side that actually bit.
+
+    The original check only compared the MODEL timeout against the loop budget, which quietly implied
+    the model was the only thing that could take a long time. It is not: 16 of this belt's 19 tools are
+    KG tools, and a KG tool on a cold worker costs `AGENT_KG_WORKER_BOOT_SEC` (spawn + poll, server.py)
+    and then `_RPC_TIMEOUT` (agentloop/tools_kg) — 210s at the shipped defaults, against a 135s loop
+    budget inside a 150s run. `agentloop.run` checks its clock BETWEEN turns, so it cannot interrupt any
+    of that. The watchdog in `_run` now makes the overrun survivable; this makes it VISIBLE, because a
+    budget that silently cannot fit is exactly how this failed the first time.
+
+    Lazy, not at import: `server` imports livechat, so importing it at module scope is circular. Prints
+    at most once per process.
+    """
+    global _tool_budget_checked
+    if _tool_budget_checked:
+        return
+    _tool_budget_checked = True
+    try:
+        import server
+        boot = float(getattr(server, "AGENT_KG_WORKER_BOOT_SEC", 90.0))
+    except Exception:                                         # noqa: BLE001
+        return
+    try:
+        from agentloop import tools_kg as _tkg
+        rpc = float(getattr(_tkg, "_RPC_TIMEOUT", 120))
+    except Exception:                                         # noqa: BLE001
+        rpc = 120.0
+    worst = boot + rpc
+    if worst > LOOP_MAX_SEC:
+        print(f"[lc-agent] ⚠ TOOL BUDGET EXCEEDS THE RUN: one cold KG tool can block "
+              f"{worst:.0f}s (worker boot {boot:.0f}s + RPC {rpc:.0f}s) but the loop budget is "
+              f"{LOOP_MAX_SEC:.0f}s and the whole run is {MAX_SEC:.0f}s. The loop cannot interrupt a "
+              f"blocking tool, so the watchdog will resolve the message instead of the agent answering "
+              f"it. Warm the worker (see prewarm_kg_worker) or raise LC_AGENT_MAX_SEC.", flush=True)
 
 # The CURRENT turn's scope, for the two Wire tools. A ContextVar so concurrent runs on different
 # threads cannot read each other's scope (a plain module global is what made `_AGENT_TURN` leak).
@@ -250,14 +343,79 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
     steps, shown, last_push = [], [], 0.0
     stopped = False
 
+    # ── THE FINALISE SEAL + THE WATCHDOG ──────────────────────────────────────
+    # WHY THIS EXISTS: `agentloop.run` checks its wall clock BETWEEN turns only, so a tool call that
+    # blocks cannot be interrupted by `max_sec` — and the KG tools, which are 16 of this belt's 19, can
+    # block far longer than this whole run is allowed to take (a cold `_kg_worker_url` polls for
+    # AGENT_KG_WORKER_BOOT_SEC, then each RPC waits _RPC_TIMEOUT). When that happened NOTHING ever
+    # finished the message: the placeholder sat at "_Looking into that…_" with agent_status='thinking'
+    # and the run row stayed 'running', forever, with no error anywhere. Measured: >10 minutes on a cold
+    # worker, and unbounded in principle.
+    #
+    # So the deadline is enforced OUT HERE, where it cannot be swallowed by a blocking callee: a
+    # watchdog thread resolves the message honestly if the run overruns. It is a real thread and not a
+    # flag the loop polls, precisely because the loop is the thing that is stuck.
+    #
+    # The SEAL is the other half and is not optional. The overrunning run is NOT killable (a daemon
+    # thread cannot be interrupted, and abandoning a generator does not stop the thread behind it —
+    # the same fact that produced the double "Investigation complete" card), so it will eventually
+    # finish and try to post its own answer AFTER the watchdog already spoke. Exactly one writer may
+    # deliver this run's verdict; the loser writes nothing.
+    _seal = threading.Lock()
+    _sealed = []
+    _settled = threading.Event()
+    _alive = [time.time()]        # last sign of life from the loop — ANY event counts
+
+    def _claim():
+        """True for exactly ONE caller, ever. Everyone else must stay silent."""
+        with _seal:
+            if _sealed:
+                return False
+            _sealed.append(True)
+            return True
+
+    def _watchdog(mid):
+        """Resolve the message when the run goes SILENT (or blows the absolute backstop).
+
+        Never touches contextvars — every write it makes takes an explicit `target=db`, because a fresh
+        thread inherits nothing (the same reason `_run` itself is handed db/kg_db/workspace_id).
+        """
+        while not _settled.wait(5.0):
+            now = time.time()
+            silent, total = now - _alive[0], now - t0
+            if silent < STALL_SEC and total < HARD_MAX_SEC:
+                continue                                      # still working — leave it alone
+            if not _claim():
+                return
+            why = (f"silent for {silent:.0f}s" if silent >= STALL_SEC
+                   else f"ran {total:.0f}s (hard cap {HARD_MAX_SEC:.0f}s)")
+            try:
+                print(f"[lc-agent] run {run['id'][:12]} {why} — resolving the message; the loop is "
+                      f"blocked in a tool and cannot be interrupted", flush=True)
+                _finish(mid,
+                        "_That's taking longer than I can wait for, so I've stopped. If this is the "
+                        "first question since a restart my data workspace may still be warming up — "
+                        "try again in a minute._",
+                        recips, scope, parent_id, db=db, status="error", steps=list(steps))
+                store.set_agent_run(run["id"], target=db, status="timeout",
+                                    tools=[s.get("title") for s in list(steps)], error=why)
+            except Exception as e:                            # noqa: BLE001
+                print(f"[lc-agent] watchdog could not resolve: {type(e).__name__}: {e}", flush=True)
+            return
+
+    # BEFORE the watchdog is armed, so it reads budgets that are known to nest.
+    _resolve_budgets()
+    _check_tool_budget_nesting()
+
     try:
         # ── permission gate FIRST (before the ack, before any model call) ─────
         ok, why = _asker_can_use((asker or {}).get("id"), workspace_id)
         if not ok:
-            placeholder = _post(scope, parent_id, thread_id, why, author, recips,
-                                status="error", db=db)
-            store.set_agent_run(run["id"], target=db, status="refused",
-                                agent_message_id=(placeholder or {}).get("id"), error="authz")
+            if _claim():
+                placeholder = _post(scope, parent_id, thread_id, why, author, recips,
+                                    status="error", db=db)
+                store.set_agent_run(run["id"], target=db, status="refused",
+                                    agent_message_id=(placeholder or {}).get("id"), error="authz")
             return
 
         # ── ack, immediately: a persisted row, not just an event ──────────────
@@ -269,11 +427,15 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         mid = placeholder["id"]
         store.set_agent_run(run["id"], target=db, agent_message_id=mid)
         _typing(recips, scope, parent_id, author)
+        # ARMED ONLY NOW — there is a message to resolve, so from here on every exit path is covered.
+        threading.Thread(target=_watchdog, args=(mid,), daemon=True,
+                         name=f"lc-agent-wd-{run['id'][:8]}").start()
 
         if os.environ.get("LC_AGENT_LOOP", "1") != "1":
-            _finish(mid, "_The agent loop is disabled on this deployment._", recips, scope, parent_id,
-                    db=db, status="done", steps=[])
-            store.set_agent_run(run["id"], target=db, status="done")
+            if _claim():
+                _finish(mid, "_The agent loop is disabled on this deployment._", recips, scope,
+                        parent_id, db=db, status="done", steps=[])
+                store.set_agent_run(run["id"], target=db, status="done")
             return
 
         # ── context ──────────────────────────────────────────────────────────
@@ -306,6 +468,11 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         answer_parts, errored, exhausted = [], False, False
         for ev in agentloop.run(spec, msgs, tool_names=_tool_names(), trace=[],
                                 cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC):
+            # LIVENESS, recorded before anything is filtered. EVERY event counts, including the
+            # `reasoning` deltas this lane otherwise drops — they are hundreds-per-turn noise for a
+            # channel but they are perfectly good PROOF the run is alive, and the watchdog's whole job
+            # is to tell "working" apart from "stuck".
+            _alive[0] = time.time()
             et = ev.get("type")
             if et == "step":
                 st = ev.get("step") or {}
@@ -339,24 +506,36 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
 
         answer = "".join(answer_parts).strip()
         if stopped:
-            body = (answer + "\n\n_Stopped._") if answer else "_Stopped._"
-            _finish(mid, body, recips, scope, parent_id, db=db, status="stopped", steps=steps)
-            store.set_agent_run(run["id"], target=db, status="stopped", tools=[s["title"] for s in steps])
+            if _claim():
+                body = (answer + "\n\n_Stopped._") if answer else "_Stopped._"
+                _finish(mid, body, recips, scope, parent_id, db=db, status="stopped", steps=steps)
+                store.set_agent_run(run["id"], target=db, status="stopped",
+                                    tools=[s["title"] for s in steps])
             return
         if not answer:
-            body = ("I couldn't get a clean answer to that one. Try asking it a slightly different way, "
-                    "or narrow it to a specific tool or time window."
-                    if exhausted or errored else
-                    "I don't have anything grounded to say about that here.")
-            _finish(mid, body, recips, scope, parent_id, db=db, status="error", steps=steps)
-            store.set_agent_run(run["id"], target=db, status="empty",
-                                tools=[s["title"] for s in steps], model=model_key)
+            if _claim():
+                body = ("I couldn't get a clean answer to that one. Try asking it a slightly different "
+                        "way, or narrow it to a specific tool or time window."
+                        if exhausted or errored else
+                        "I don't have anything grounded to say about that here.")
+                _finish(mid, body, recips, scope, parent_id, db=db, status="error", steps=steps)
+                store.set_agent_run(run["id"], target=db, status="empty",
+                                    tools=[s["title"] for s in steps], model=model_key)
             return
 
         # A tool may have stashed an interactive card on the turn scope (propose_initiatives). It
         # rides out on the SAME final message update, so the card and the prose land together and a
         # client that missed the websocket frame still gets both from the row.
         _card = turn.get("_card")
+        if not _claim():
+            # The watchdog already told the channel this run stopped, and other people have read that.
+            # Silently rewriting it into an answer minutes later rewrites history in a shared room, so
+            # the sealed verdict stands. Logged rather than vanished, because a dropped answer that
+            # leaves no trace is how you end up unable to tell a slow run from a broken one.
+            print(f"[lc-agent] run {run['id'][:12]} produced {len(answer)} chars AFTER the watchdog "
+                  f"already resolved the message — dropped (the verdict is already on screen)",
+                  flush=True)
+            return
         _finish(mid, _neutralize_links(answer), recips, scope, parent_id, db=db, status="done",
                 steps=steps, card=_card)
         store.set_agent_run(run["id"], target=db, status="done", model=model_key,
@@ -377,13 +556,19 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         import traceback
         traceback.print_exc()
         try:
-            if placeholder:
-                _finish(placeholder["id"], f"_Something went wrong on my side ({type(e).__name__})._",
-                        recips, scope, parent_id, db=db, status="error", steps=steps)
-            store.set_agent_run(run["id"], target=db, status="error", error=f"{type(e).__name__}: {e}")
+            if _claim():
+                if placeholder:
+                    _finish(placeholder["id"],
+                            f"_Something went wrong on my side ({type(e).__name__})._",
+                            recips, scope, parent_id, db=db, status="error", steps=steps)
+                store.set_agent_run(run["id"], target=db, status="error",
+                                    error=f"{type(e).__name__}: {e}")
         except Exception:                                     # noqa: BLE001
             pass
     finally:
+        # Disarm FIRST and unconditionally: if this is missed, every run leaves a thread parked on a
+        # 150s wait, and a busy channel accumulates them.
+        _settled.set()
         if token is not None and _TURN:
             try:
                 _TURN.reset(token)
@@ -397,6 +582,56 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+def prewarm_kg_worker():
+    """Boot this workspace's KG worker when the WIRE UI OPENS, not when someone tags the agent.
+
+    THE GAP THIS CLOSES. The AI-chat lane already does exactly this from `/api/chat/threads` — the
+    worker loads the KG + EmbeddingGemma in a separate process and that costs real time, so it is
+    started while the user is still reading and typing. Wire never did, even though its belt is mostly
+    KG tools. So the FIRST tag after a server restart was the thing that paid the cold boot, and it
+    cannot outlast it: `_kg_worker_url` gives up at AGENT_KG_WORKER_BOOT_SEC (90s) while a cold boot on
+    a real graph was MEASURED at 367s here. Every kg_* call in that window returns [TOOL ERROR], so the
+    agent answers ungrounded or not at all — while the spawned worker carries on loading and the NEXT
+    tag, minutes later, works perfectly. That is what made this look intermittent rather than broken.
+
+    Giving up the poll does NOT cancel the spawn, and that is the whole point: the head start survives.
+
+    Best-effort by construction — a failure here must never affect opening a channel.
+    """
+    if not ident.enabled():
+        return
+    try:
+        import server
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] pre-warm unavailable: {type(e).__name__}: {e}")
+        return
+    # Reuse the chat lane's throttled pre-warm when that lane is on — same worker, same throttle, no
+    # second implementation to drift.
+    if getattr(server, "CHAT_AGENT_LANE", False):
+        try:
+            server._kg_prewarm_async()
+        except Exception as e:                                # noqa: BLE001
+            print(f"[lc-agent] pre-warm failed: {type(e).__name__}: {e}")
+        return
+    # ...otherwise do it ourselves. Wire's agent is gated by LC_AGENT_ENABLED and NOT by
+    # CHAT_AGENT_LANE, so simply deferring to a helper that early-returns on that flag would make this
+    # a no-op precisely when someone has turned the OTHER lane off — a pre-warm that reports nothing
+    # and does nothing is worse than not having one.
+    try:
+        import contextvars
+        ctx = contextvars.copy_context()          # a fresh thread inherits NO contextvars → wrong KG
+
+        def _warm():
+            try:
+                ctx.run(server._kg_worker_url)
+            except Exception as e:                            # noqa: BLE001
+                print(f"[lc-agent] pre-warm failed: {type(e).__name__}: {e}")
+
+        threading.Thread(target=_warm, daemon=True, name="lc-kg-prewarm").start()
+    except Exception as e:                                    # noqa: BLE001
+        print(f"[lc-agent] pre-warm could not start: {type(e).__name__}: {e}")
+
+
 def _ensure_kg_tools_bound():
     """Reuse the server's own tool binding rather than duplicating it.
 

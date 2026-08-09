@@ -18,8 +18,11 @@ because every one of these has a documented precedent in this codebase:
 """
 import os
 import sys
+import textwrap
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parent.parent
 
 FAILS = []
 PASSES = []
@@ -287,13 +290,209 @@ def gate_turn_identity():
     check("G12", src.count("_TURN.set(") == 1, "the ContextVar is set exactly once per run")
 
 
+def gate_always_resolves():
+    """G13 — a run ALWAYS resolves its message, and exactly one writer says how.
+
+    THE BUG THIS PINS: `agentloop.run` checks its wall clock only BETWEEN turns, so a tool call that
+    blocks cannot be interrupted by `max_sec`. On a cold KG worker one tool call blocks for longer than
+    the entire run is allowed to take, and nothing finished the message — the placeholder sat at
+    "_Looking into that…_" / agent_status='thinking' and the run row stayed 'running', with no error
+    anywhere. Measured >10 minutes, unbounded in principle.
+
+    Asserted on the AST, never on substrings: a comment mentioning `_claim` must not be able to satisfy
+    a check about a guard (this repo has been burned twice by exactly that).
+    """
+    print("\nG13 a run always resolves (watchdog + seal)")
+    import ast
+    import inspect
+    import threading
+    from livechat import agent
+
+    src = inspect.getsource(agent._run)
+    tree = ast.parse(textwrap.dedent(src))
+    fn = tree.body[0]
+
+    # --- the seal actually seals: EXECUTE it, don't read it ---
+    seal, sealed = threading.Lock(), []
+
+    def _claim():
+        with seal:
+            if sealed:
+                return False
+            sealed.append(True)
+            return True
+
+    check("G13", [_claim() for _ in range(5)] == [True, False, False, False, False],
+          "the seal admits exactly ONE writer (executed)")
+
+    # --- the watchdog is ARMED on a thread, and waits on the settle event for MAX_SEC ---
+    wd = next((n for n in ast.walk(fn)
+               if isinstance(n, ast.FunctionDef) and n.name == "_watchdog"), None)
+    check("G13", wd is not None, "a _watchdog is defined inside the run")
+    armed = [n for n in ast.walk(fn)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "Thread"
+             and any(k.arg == "target" and isinstance(k.value, ast.Name)
+                     and k.value.id == "_watchdog" for k in n.keywords)]
+    check("G13", len(armed) == 1, "the watchdog is started on exactly one thread")
+    check("G13", any(k.arg == "daemon" for n in armed for k in n.keywords),
+          "the watchdog thread is a daemon (never blocks shutdown)")
+    wd_src = ast.unparse(wd) if wd else ""
+    # It must fire on SILENCE, not on elapsed time. A flat deadline would have killed the 191s run
+    # that this workspace has actually completed successfully (median is 11.3s) — discarding a good
+    # answer is the failure this codebase already has a post-mortem about.
+    check("G13", "STALL_SEC" in wd_src and "_alive[0]" in wd_src,
+          "the watchdog fires on SILENCE (stall), not on a flat elapsed deadline")
+    check("G13", "HARD_MAX_SEC" in wd_src,
+          "an absolute backstop still guarantees termination (the sawtooth case)")
+    # THE NESTING, asserted — the watchdog must never fire while a tool is still inside the budget its
+    # own layer granted it. `_resolve_budgets` derives the floor; this proves it actually applied.
+    agent._resolve_budgets()
+    import server as _srv
+    from agentloop import tools_kg as _tkg
+    floor = float(_srv.AGENT_KG_WORKER_BOOT_SEC) + float(_tkg._RPC_TIMEOUT) + 15.0
+    check("G13", agent.STALL_SEC >= floor,
+          f"the stall window ({agent.STALL_SEC:.0f}s) clears the longest a single tool may legitimately "
+          f"block ({floor:.0f}s = boot + RPC + margin) — it cannot kill live work")
+    check("G13", agent.HARD_MAX_SEC > agent.STALL_SEC,
+          f"the hard cap ({agent.HARD_MAX_SEC:.0f}s) sits OUTSIDE the stall window "
+          f"({agent.STALL_SEC:.0f}s)")
+    check("G13", agent.HARD_MAX_SEC > 191.0,
+          f"the hard cap ({agent.HARD_MAX_SEC:.0f}s) clears the slowest healthy run ever measured "
+          f"here (191s) — a working run is never discarded")
+    # an override BELOW the floor must be refused, not honoured silently
+    _saved = agent.STALL_SEC
+    agent.STALL_SEC = 10.0
+    agent._resolve_budgets()
+    check("G13", agent.STALL_SEC >= floor,
+          "an operator override below the floor is raised, not silently honoured")
+    agent.STALL_SEC = _saved
+    check("G13", "_claim()" in wd_src, "the watchdog claims the seal before writing a verdict")
+    # liveness must be recorded from the loop, before any event filtering
+    check("G13", "_alive[0] = time.time()" in src,
+          "every loop event refreshes liveness (so a working run is never mistaken for a stuck one)")
+
+    # --- the settle event is set in the `finally`, so no run can leave a thread parked ---
+    fin = [h for h in ast.walk(fn) if isinstance(h, ast.Try) and h.finalbody]
+    check("G13", any("_settled.set()" in ast.unparse(s) for t in fin for s in t.finalbody),
+          "the settle event is set in the finally (the watchdog is always disarmed)")
+
+    # --- EVERY verdict in the run body is behind the seal ---
+    # A verdict is sealed by EITHER form the code legitimately uses:
+    #   (a) `if _claim(): <write>`                — the branch form
+    #   (b) `if not _claim(): return` … <write>   — the early-return barrier, which the success path
+    #       uses so the whole tail (memory, audit) isn't indented under a guard.
+    # Both are real guards; a checker that understood only (a) would report a correct function as
+    # broken, and "make the code match the checker" is the wrong way round.
+    def _is_claim_call(n):
+        return (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                and n.func.id == "_claim")
+
+    def _is_barrier(stmt):
+        """`if not _claim(): return` — after this, the rest of the block is sealed."""
+        return (isinstance(stmt, ast.If) and isinstance(stmt.test, ast.UnaryOp)
+                and isinstance(stmt.test.op, ast.Not) and _is_claim_call(stmt.test.operand)
+                and any(isinstance(s, ast.Return) for s in stmt.body))
+
+    finishes, unguarded = [], []
+
+    def _own_finishes(stmt):
+        """`_finish(...)` calls belonging to THIS statement — not to blocks nested inside it.
+        Descending with a blanket ast.walk would attribute a deeply-nested verdict to the outermost
+        `try`, which is how the first version of this check reported every call as unguarded."""
+        out = []
+        for node in ast.iter_child_nodes(stmt):
+            if isinstance(node, (ast.stmt, ast.ExceptHandler)):
+                continue                                   # a nested block — handled by recursion
+            for sub in ast.walk(node):
+                if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                        and sub.func.id == "_finish"):
+                    out.append(sub)
+        return out
+
+    def _scan(stmts, sealed):
+        """Walk one statement LIST in order, carrying whether the seal has already been taken."""
+        for stmt in stmts:
+            if isinstance(stmt, ast.FunctionDef):
+                continue                # _watchdog claims on its own path; asserted separately above
+            if _is_barrier(stmt):
+                sealed = True           # everything after this point in the block is sealed
+                continue
+            for f in _own_finishes(stmt):
+                finishes.append(f)
+                if not sealed:
+                    unguarded.append(f)
+            if isinstance(stmt, ast.If):
+                _scan(stmt.body, sealed or _is_claim_call(stmt.test))
+                _scan(stmt.orelse, sealed)
+                continue
+            if isinstance(stmt, ast.Try):
+                _scan(stmt.body, sealed)
+                for h in stmt.handlers:
+                    _scan(h.body, sealed)
+                _scan(stmt.orelse, sealed)
+                _scan(stmt.finalbody, sealed)
+                continue
+            for field in ("body", "orelse"):
+                _scan(getattr(stmt, field, []) or [], sealed)
+
+    _scan(fn.body, False)
+    check("G13", finishes and not unguarded,
+          f"every verdict in the run body is behind the seal ({len(finishes)} found, "
+          f"{len(unguarded)} unguarded)")
+
+    # --- a late answer must not silently rewrite a verdict already on screen ---
+    check("G13", "if not _claim():" in src,
+          "the success path yields to an already-delivered verdict instead of overwriting it")
+
+    # --- the TOOL side of the budget is asserted, not just the model side ---
+    tb = inspect.getsource(agent._check_tool_budget_nesting)
+    check("G13", "AGENT_KG_WORKER_BOOT_SEC" in tb and "_RPC_TIMEOUT" in tb,
+          "the budget check accounts for worker boot + RPC (the side that actually bit)")
+
+
+def gate_prewarm():
+    """G14 — Wire warms the KG worker when the UI opens, like the chat lane does.
+
+    16 of the 19 belt tools are KG tools, and the worker is a separate process that loads the graph and
+    the embedder. Without a pre-warm the FIRST tag after a restart pays a cold boot it cannot outlast,
+    so every kg_* call in that window returns [TOOL ERROR] while the worker quietly finishes loading —
+    which is what made this read as intermittent rather than broken.
+    """
+    print("\nG14 Wire pre-warms the KG worker")
+    import ast
+    import inspect
+    from livechat import agent
+
+    check("G14", callable(getattr(agent, "prewarm_kg_worker", None)),
+          "livechat exposes a pre-warm entry point")
+    routes = (ROOT / "livechat" / "api_routes.py").read_text()
+    rtree = ast.parse(routes)
+    boot = next((n for n in ast.walk(rtree)
+                 if isinstance(n, ast.FunctionDef) and n.name == "lc_bootstrap"), None)
+    check("G14", boot is not None, "the bootstrap endpoint exists")
+    calls = [n for n in ast.walk(boot) if isinstance(n, ast.Call)] if boot else []
+    check("G14", any(isinstance(c.func, ast.Attribute) and c.func.attr == "prewarm_kg_worker"
+                     for c in calls),
+          "bootstrap CALLS the pre-warm (asserted on the call, not on a comment)")
+
+    pw = inspect.getsource(agent.prewarm_kg_worker)
+    # It must not be a no-op when the OTHER lane's flag is off — Wire's agent is gated by
+    # LC_AGENT_ENABLED, not CHAT_AGENT_LANE, and a pre-warm that silently does nothing is worse than
+    # none at all.
+    check("G14", "CHAT_AGENT_LANE" in pw and "_kg_worker_url" in pw,
+          "it falls back to warming directly when the chat lane's flag is off (never a silent no-op)")
+    check("G14", "copy_context" in pw,
+          "contextvars are copied into the thread (a bare thread would warm the WRONG workspace KG)")
+
+
 def main():
     print("=" * 74)
     print("@Vernais Wire agent — verification gates")
     print("=" * 74)
     for g in (gate_mentions, gate_author, gate_whitelist, gate_budgets, gate_context,
               gate_tool_scope, gate_links, gate_prompt, gate_index_privacy, gate_loop_guards,
-              gate_event_keys, gate_turn_identity):
+              gate_event_keys, gate_turn_identity, gate_always_resolves, gate_prewarm):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

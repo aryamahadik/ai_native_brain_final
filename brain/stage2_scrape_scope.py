@@ -141,8 +141,13 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
     )
     queries = sorted({str(_fields(r.get("structured_fields")).get("query") or "").strip()
                       for r in rows if str(_fields(r.get("structured_fields")).get("query") or "").strip()})
+    # ⚠️ A DRY RUN MUST SCORE, OR IT LIES. This was gated on `not dry_run`, so `--dry-run` left every
+    # score at 0.0 and reported the whole batch as off-topic — the one output an operator would read
+    # before deciding whether the threshold is wrong, and it said "nothing is relevant" no matter
+    # what the corpus held. The point of a dry run is to show what the real batch WOULD do, which is
+    # exactly the thing the score decides; skipping it saves one embed call and forfeits the answer.
     qvec = {}
-    if queries and not dry_run:
+    if queries:
         qvec = {q: v for q, v in zip(queries, embedder.embed(queries, batch_size=config.EMBED_BATCH))}
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
@@ -215,9 +220,13 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
                 _review(row["signal_id"], method, score)
     if not dry_run:
         bw.flush()
+        # ⚠️ `promoted` COUNTS A DIFFERENT POPULATION AND IS REPORTED SEPARATELY, NOT NETTED OFF.
+        # `quarantined` is what THIS batch held back; `_promote_page` repairs rows judged in an
+        # EARLIER batch or under the old rule. Subtracting one from the other conflates them, and
+        # since the repair set is usually the larger of the two it would drive this batch's count to
+        # zero and SILENCE the warning below — reintroducing, in the very code meant to end it, the
+        # under-report this stage exists to make audible.
         stats["promoted"] = _promote_page(page_best, threshold)
-        stats["admitted"] += stats["promoted"]
-        stats["quarantined"] = max(0, stats["quarantined"] - stats["promoted"])
 
     # ⚠️ A DROP MUST BE AUDIBLE. Every held-back row is a scraped item the user watched arrive in the
     # Sources tab and will never find in the Data section, and the only trace it used to leave was a
@@ -225,11 +234,11 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
     # unseen). Say it plainly, with the knob that changes it, so a wrong threshold is visible in the
     # log instead of being discovered as missing data weeks later.
     if not dry_run and stats["quarantined"]:
+        off_topic = max(0, stats["quarantined"] - stats["short_text"])
         print(f"[scrape-scope] HELD BACK {stats['quarantined']} of {stats['scanned']} scraped "
               f"row(s) — they will NOT appear in the Data section "
               f"({stats['short_text']} too short, "
-              f"{stats['quarantined'] - stats['short_text']} below cosine "
-              f"{threshold} on a page where nothing cleared; "
+              f"{off_topic} below cosine {threshold} on a page where nothing cleared; "
               f"{stats['pages_dropped']} page(s) dropped whole). "
               f"Knob: BRAIN_SCRAPE_KG_RELEVANCE_COSINE.", flush=True)
     return stats

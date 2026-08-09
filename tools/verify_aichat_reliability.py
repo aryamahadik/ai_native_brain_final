@@ -27,8 +27,12 @@ family shares one shape: a failure that renders as a success, or as four words w
          cannot catch `String(error)` rendering "[object Object]".
   G13    A document streaming into a tool argument emits no reasoning and no text, so the turn
          reads as frozen unless something says otherwise, with a number that moves.
-  G15    THE FIX FOR THE ORIGINAL REQUEST: the model must not retype an attached dataset into the
-         page.  MEASURED at 40m55s and never finishing; the server injects the data instead.
+  G15    THE FIX FOR THE ORIGINAL REQUEST, third design and the first one that holds.  A statistic
+         is COMPUTED by a script and rendered into a fixed template; the model supplies only
+         judgement.  Design 1 spliced raw JSON under model-written JS and rendered "No review items
+         found in data" on a real 98-record scrape — a blank dashboard delivered as a success.
+         Design 2 had the model compute and write the numbers itself: correct, but still 15 KB into
+         one tool argument, MEASURED at 390s / 659s / 906s.
   G10    The dependency audit, so a fixed tree stays fixed.
 
 INTERPRETER.  G8's backend half imports `chat_files`/`chat_artifacts`, which live in the SERVER's
@@ -353,62 +357,90 @@ def g18_transport_ceiling(src: str) -> None:
         ok("undici is a declared dependency", "undici" in json.loads(read(pkg)).get("dependencies", {}))
 
 
-def g15_page_carries_conclusions(src: str) -> None:
-    """The model ANALYSES the attached data and the page ships its conclusions.
+def g15_insight_pipeline(src: str) -> None:
+    """A statistic is COMPUTED by a script and rendered into a fixed template — never written by
+    the model into markup.
 
-    The previous design had the model write `__ATTACHMENT_JSON__` and the server splice the raw file
-    in underneath. It was wrong twice over, and both faults were silent:
+    Three designs were tried for "visualise this attached file" and the first two failed SILENTLY:
+      1. the server spliced the raw JSON under model-written JS. The model wrote a render loop
+         against a schema it had never looked at, so a real 98-record scrape rendered "No review
+         items found in data" — an empty dashboard delivered as a success.
+      2. the model computed the aggregates and wrote them into the HTML itself. Correct numbers,
+         but still 15 KB into ONE tool argument: 390s / 659s / 906s across three measured runs.
+      3. (this one) analyze_data COUNTS server-side over the ORIGINAL file, the model supplies only
+         judgement, build_report merges them into a fixed template.
 
-      · The model wrote a render loop against a schema it had never looked at. On a real 98-record
-        scrape the dashboard rendered "No review items found in data" — an empty page delivered as
-        a success, with every chart heading present and nothing under it.
-      · Writing a DEFENSIVE parser for an unknown shape is itself long. That is what ran the
-        generation to 390s / 659s / 906s across three measured runs, against maxDuration = 900.
-
-    Finished aggregates are correct AND small: the model has already read the file, so counting
-    costs nothing here and the page carries a few hundred bytes of numbers instead of the records.
-    `src` is comment-stripped, so every assertion below is about code or about a string the model
-    actually reads — never about a comment describing one.
+    `src` is comment-stripped, so every assertion is about code or about a string the model reads.
     """
-    print("\nG15 — the model analyses the data; the page carries conclusions, not input")
+    print("\nG15 — numbers are computed, not written")
 
-    # ⚠️ ANTI-RESURRECTION. This mechanism was rebuilt once already after being deleted (CLAUDE.md
-    #   0v shipped a structured spec, cfba6d7 removed it, and the hard version came back). Name each
-    #   symbol so a reintroduction fails here rather than in front of a user.
-    for gone in ("DATA_PLACEHOLDER", "injectAttachmentData", "fetchAttachment", "lastAttachmentUrl"):
-        ok(f"{gone} is gone", gone not in src,
-           "raw-JSON splicing is back; it renders blind code against a guessed schema")
-    ok("no placeholder token survives anywhere", "__ATTACHMENT_JSON__" not in src)
+    # ── the pipeline exists and is REACHED ───────────────────────────────────────────────────────
+    for t in ("analyze_data", "build_report"):
+        ok(f"{t} is a registered tool", re.search(rf"\n    {t}: tool\(\{{", src) is not None)
+    ok("analyze_data calls the analyze endpoint", '"/api/insights/analyze"' in src)
+    ok("build_report calls the report endpoint", '"/api/insights/report"' in src)
 
-    # The contract lives in the schema description — the text the model actually reads.
-    m = re.search(r"render_html:\s*tool\(\{[\s\S]*?\n    \}\),", src)
-    ok("render_html tool block found", m is not None)
+    # ⚠️ THE ATTACHMENT ID IS WHAT MAKES THE COUNT HONEST. Without it the pipeline has nothing to
+    #   read and would have to fall back to the model's 120k-capped copy, which is 19.3% short on
+    #   the reference file — a partial total presented as a whole one.
+    ok("the tools are given the attachment id",
+       re.search(r"lastAttachmentId\(messages\)", src) is not None
+       and re.search(r"function lastAttachmentId\(", src) is not None)
+    ok("and refuse rather than guess when there is none",
+       src.count('"no attached file') >= 2)
+
+    # ── the model cannot hand-type a statistic ───────────────────────────────────────────────────
+    m = re.search(r"build_report: tool\(\{[\s\S]*?\n    \}\),", src)
+    ok("build_report tool block found", m is not None)
     if m:
         blk = m.group(0)
-        ok("it tells the model to do the analysis itself", "analysis YOURSELF" in blk)
-        ok("it demands finished numbers in the page", "FINISHED NUMBERS" in blk)
-        ok("it forbids parsing the raw file", "must NOT parse the raw file" in blk)
-        # The exact fault that produced "No review items found in data".
-        ok("it forbids guessed field names",
-           "NEVER write code against field names" in blk,
-           "code written against an unchecked shape renders an empty dashboard")
-        ok("it requires honesty about a truncated read", "TRUNCATED" in blk and "partial count" in blk)
-        ok("it still caps the size", "15 KB" in blk)
+        ok("it takes a narrative, not markup", "narrative: z.object(" in blk and "html" not in blk)
+        ok("it forbids restating unmeasured counts", "have not seen in analyze_data" in blk)
+        ok("it ranks by damage per effort, not theme size", "damage per unit of effort" in blk.lower()
+           or "DAMAGE PER UNIT OF EFFORT" in blk)
 
-    # The system prompt outranks the schema, so a CONFLICT there is obeyed worse than either alone
-    # (CLAUDE.md 0ba). It must teach the SAME contract, not the old one.
-    ok("the system prompt teaches the same contract",
-       "A PAGE THAT VISUALISES AN ATTACHED FILE" in src and "analyse the file YOURSELF" in src)
-    ok("and the system prompt no longer promises a splice",
-       "the server replaces that one token" not in src)
+    # ── render_html must DECLINE data, or the model will quietly go back to writing dashboards ───
+    r = re.search(r"render_html: tool\(\{[\s\S]*?\n    \}\),", src)
+    ok("render_html tool block found", r is not None)
+    if r:
+        ok("render_html sends data files to the pipeline",
+           "NOT FOR A DATA FILE" in r.group(0) and "analyze_data" in r.group(0))
+    ok("the system prompt teaches the pipeline",
+       "ANALYSING AN ATTACHED DATA FILE" in src and "analyze_data" in src)
+    ok("and warns off the file's own sentiment field", "sentiment` field" in src)
 
-    # One uncaught error must not leave a blank page — now on EVERY page, not just a spliced one.
-    ok("every page gets the error reporter",
-       re.search(r"const html = withErrorReporter\(input\.html\)", src) is not None,
-       "the reporter used to run only on the injected path")
-    ok("and the wrapped document is what gets stored",
-       re.search(r"body:\s*\{\s*title:\s*input\.title,\s*html,", src) is not None,
-       "raw input.html must not be what is persisted")
+    # ── anti-resurrection: the two failed designs must not come back ─────────────────────────────
+    for gone in ("DATA_PLACEHOLDER", "injectAttachmentData", "__ATTACHMENT_JSON__"):
+        ok(f"{gone} is gone", gone not in src)
+
+    # ── the server half ──────────────────────────────────────────────────────────────────────────
+    ins = os.path.join(ROOT, "insights")
+    for f in ("analysis.py", "render.py", "api_routes.py"):
+        ok(f"insights/{f} exists", os.path.exists(os.path.join(ins, f)))
+    api = read(os.path.join(ins, "api_routes.py"))
+    ok("the endpoints read the ORIGINAL stored bytes", "get_content" in api and "content_b64" in api)
+    ok("access is checked, and fails closed",
+       "_forbidden_item" in api and "could not verify access" in api)
+    # ⚠️ RE-MEASURING is the anti-drift property. If the report trusted numbers handed in by the
+    #   model, a hallucinated figure would render as a chart and look authoritative.
+    ok("the report RE-MEASURES rather than trusting passed-in numbers",
+       re.search(r"def insights_report[\s\S]*?analysis\.measure\(", api) is not None)
+
+    rnd = read(os.path.join(ins, "render.py"))
+    ok("chart data is injected from findings", "DATA_JS" in rnd and "json.dumps(data" in rnd)
+    ok("an unfilled placeholder is a hard error", "unfilled placeholders" in rnd)
+    ok("</script> in the data cannot break out", '\\\\u003c' in rnd or "replace(\"<\"" in rnd)
+    ok("the pipeline's own flags reach the artifact", "AUTO_FLAGS" in rnd and "quality_flags" in rnd)
+    ok("script-shaped narrative html is neutralised", "<script" in rnd and "_esc(t)" in rnd)
+
+    ana = read(os.path.join(ins, "analysis.py"))
+    ok("counting runs on FULL text, never a slice", "NEVER sliced" in ana)
+    # The bug this caught in its own engine: hash(5)==hash(5.0) double-counted every rating.
+    ok("the rating distribution reconciles with n",
+       "int(round(v))" in ana and "distribution sums to" in ana)
+    ok("undated records are surfaced, not hidden", "n_dropped_unparseable_date" in ana)
+    ok("the theme audit ships with the counts", "theme_audit" in ana
+       and "detractors_matching_no_theme" in ana)
 
 def g13_generating_indicator() -> None:
     """The 'it is still writing' row during a long render_html / draft_page.
@@ -525,7 +557,7 @@ def main() -> int:
     g9_render_html_size(raw_src)
     g12_explainer_behaviour()
     g13_generating_indicator()
-    g15_page_carries_conclusions(src)
+    g15_insight_pipeline(src)
     g18_transport_ceiling(src)
     g16_stop_persists(src)
     g17_delete_sticks(src)

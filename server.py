@@ -1172,6 +1172,14 @@ except Exception as _e:
 # contextvar. register() does no eager work — it only declares routes — so the dev reloader re-running
 # it on every file save costs nothing (cf. the BI_WARM_ON_START note in bi/routes.py).
 try:
+    from insights import api_routes as _insights_routes
+    _insights_routes.register(app)
+    print("insight pipeline routes registered")
+except Exception as _e:
+    import traceback as _tb_ins
+    _tb_ins.print_exc()
+
+try:
     import chat_artifacts as _chat_artifacts
     _chat_artifacts.register(app)
     print("chat artifact routes registered")
@@ -13607,7 +13615,18 @@ def page_html_draft_ep(req: HtmlDraftReq):
         from pages import html_artifacts as _hart
         res = _hart.create(req.html or "", title=req.title or "", draft_id=req.draft_id or "")
         if not res or res.get("error"):
-            return {"ok": False, "error": (res or {}).get("error") or "could not store the document"}
+            err = (res or {}).get("error") or "could not store the document"
+            # ⚠️ THE REJECTION MUST BE OBSERVABLE. This path costs the user a FULL regeneration —
+            # 2-4 minutes of model output thrown away — and it used to return silently while only
+            # the `except` below logged, so a page rejected for a missing </html> was indistinguish-
+            # able from a page that was never built. Nobody could tell whether it ever fired.
+            body = req.html or ""
+            print(
+                f"[html-draft] REJECTED: {err} | {len(body)} chars, draft_id={req.draft_id or '-'!r}, "
+                f"ends {body.rstrip()[-60:]!r}",
+                flush=True,   # block-buffered when redirected to a log file
+            )
+            return {"ok": False, "error": err}
         # metadata only — the HTML itself must NOT ride back into the model's context (a 100 KB
         # document is ~30k tokens replayed on every subsequent turn of the conversation)
         return {"ok": True, "artifact": {k: res[k] for k in ("id", "title", "bytes", "rev") if k in res}}

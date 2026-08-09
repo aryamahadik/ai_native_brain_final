@@ -561,6 +561,29 @@ async function typeOut(writer: { write: (chunk: any) => void }, id: string, text
 const ATTACHMENT_BLOCK = /<attachment\b([^>]*)>[\s\S]*?<\/attachment>/gi;
 const ATTACHMENT_NAME = /name="([^"]*)"/i;
 
+/** The LAST attachment's stored id, recovered from the `file` part's URL.
+ *
+ *  This is what lets the INSIGHT PIPELINE read the ORIGINAL bytes. The `<attachment>` body the
+ *  model sees is capped at 120,000 chars — measured on a real 148,786-char scrape, 19.3% of the
+ *  document is missing from it — so anything counted from the model's copy would report a partial
+ *  total as a whole one. The analysis runs server-side against the stored file instead.
+ *  Same URL shape as `artifactIdFromUrl` in components/aichat/backend-attachment-adapter.ts. */
+const ATTACHMENT_ID_RE = /\/api\/storage\/item\/([^/]+)\//;
+
+function lastAttachmentId(messages: unknown[]): string {
+  const msgs = (messages as { parts?: { type?: string; data?: string }[] }[]) || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const parts = msgs[i]?.parts ?? [];
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j];
+      if (p?.type !== "file" || typeof p.data !== "string") continue;
+      const m = ATTACHMENT_ID_RE.exec(p.data);
+      if (m) return decodeURIComponent(m[1]);
+    }
+  }
+  return "";
+}
+
 /* ── ONE BAD LINE MUST NOT BLANK THE PAGE ─────────────────────────────────────
    MEASURED end to end in a real browser: a generated dashboard loaded, drew its headings, and then
    died on `pts.indexOf([x, y])` — a fresh array literal, so `indexOf` compares by reference, returns
@@ -593,11 +616,26 @@ function withErrorReporter(html: string): string {
     show("Unhandled promise rejection: " + (e.reason && e.reason.message || e.reason));
   });
 })();</script>`;
-  // Before the model's own script, so it is already listening when that script runs. `<head>` when
-  // there is one (an error can fire before <body> exists); otherwise prepend.
-  return html.includes("</head>")
-    ? html.replace("</head>", reporter + "</head>")
-    : reporter + html;
+  /* Before the model's own script, so it is already listening when that script runs.
+     ⚠️ NEVER PREPEND AHEAD OF THE DOCTYPE. A doctype that is not the first token puts the document
+     into QUIRKS MODE — wrong box model, broken percentage heights — which is precisely what a
+     dashboard's chart containers depend on. The old fallback did exactly that, and it only became
+     load-bearing when this helper was widened from spliced pages to EVERY page.
+     Same three-shape ladder as `buildArtifactSrcDoc` (components/common/HtmlArtifactFrame.js:122).
+     The last shape also RESCUES a fragment: the store hard-rejects a document with no closing
+     </html> (pages/html_artifacts.py:98) and that rejection costs a full 2-4 minute regeneration,
+     so wrapping a fragment is strictly better than making the model write it all again. */
+  const headOpen = html.match(/<head[^>]*>/i);
+  if (headOpen?.index !== undefined) {
+    const at = headOpen.index + headOpen[0].length;
+    return html.slice(0, at) + reporter + html.slice(at);
+  }
+  const htmlOpen = html.match(/<html[^>]*>/i);
+  if (htmlOpen?.index !== undefined) {
+    const at = htmlOpen.index + htmlOpen[0].length;
+    return html.slice(0, at) + `<head>${reporter}</head>` + html.slice(at);
+  }
+  return `<!doctype html><html><head>${reporter}</head><body>${html}</body></html>`;
 }
 
 /** Replace each `<attachment …>…</attachment>` block with a short `[attached: name]` marker.
@@ -770,7 +808,7 @@ function lastDraftPageId(messages: unknown[]): string {
   return lastToolCallId(messages, "draft_page");
 }
 
-function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "") {
+function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "", attachmentId = "") {
   return {
     lookup_integration_data: tool({
       description:
@@ -1162,6 +1200,100 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
       },
     }),
 
+    /* ── THE INSIGHT PIPELINE ────────────────────────────────────────────────────────────────
+       analyze_data (count) → you read the evidence → build_report (render).
+
+       The split is the whole design. Numbers are COMPUTED by a script and injected into a fixed
+       template; you supply only judgement. So a statistic can never be hand-typed into markup, the
+       report cannot drift from the data, and you are not writing 15 KB of HTML into a tool argument
+       — which is what used to take 390-906s and arrive truncated or not at all. */
+    analyze_data: tool({
+      description:
+        "Measure an attached data file — reviews, tickets, survey answers, NPS comments, any JSON " +
+        "list of records. Reads the ORIGINAL file server-side (not the shortened copy you were " +
+        "shown), and returns the schema, the real record count, rating distributions, cohort " +
+        "splits, theme counts with a per-match AUDIT, candidate quotes, and data-quality flags. " +
+        "Call this FIRST for any 'analyse / visualise / what are people saying' request about an " +
+        "attached file — before you form any conclusion, because the counts here are the evidence. " +
+        "Then read the audit: if a theme matched on a substring that does not really mean that " +
+        "theme, or a detractor matched nothing, pass a tuned `themes` lexicon and call it again.",
+      inputSchema: z.object({
+        themes: z.record(z.string(), z.string()).optional()
+          .describe("optional tuned lexicon {label: regex}, counted on the full text of each record"),
+        cohorts: z.record(z.string(), z.array(z.string())).optional()
+          .describe("optional {label: [years]} split, e.g. {'2022-2025':['2022','2023','2024','2025'],'2026':['2026']}"),
+      }),
+      execute: async (input) => {
+        if (!attachmentId) return { ok: false, error: "no attached file to analyse" };
+        try {
+          const d = await backendJson(cookie, "/api/insights/analyze", {
+            method: "POST",
+            body: { attachment_id: attachmentId, themes: input.themes, cohorts: input.cohorts },
+          });
+          return d?.ok ? d : { ok: false, error: d?.error || "analysis failed" };
+        } catch (e) {
+          return { ok: false, error: `could not analyse the file (${String((e as Error)?.message).slice(0, 160)})` };
+        }
+      },
+    }),
+
+    build_report: tool({
+      description:
+        "Render the finished insight report and show it beside the chat. Call this ONLY after " +
+        "analyze_data. You pass ONLY the argument — headline, stat tiles, chart titles, the quotes " +
+        "you chose, ranked recommendations, caveats. The numbers, charts and data table are " +
+        "generated from the measured findings, so do NOT write any HTML and do NOT restate counts " +
+        "you have not seen in analyze_data's output. Every figure you quote must exist there.",
+      inputSchema: z.object({
+        narrative: z.object({
+          title: z.string().describe("the report headline"),
+          subtitle: z.string().optional().describe("n, sources, scrape date"),
+          tiles: z.array(z.object({
+            value: z.string().describe("the number, big — e.g. '4.40 → 3.45'"),
+            label: z.string().describe("what it measures (light HTML like <b> allowed)"),
+            delta: z.string().optional().describe("the movement, e.g. '−0.95 stars'"),
+            status: z.enum(["critical", "serious", "good", "warning"]).optional(),
+          })).optional().describe("3-4 stat tiles"),
+          chart1: z.object({ title: z.string(), sub: z.string().optional(), note: z.string().optional() })
+            .optional().describe("the rating-distribution chart: title, subtitle, how to read it"),
+          chart2: z.object({ title: z.string(), sub: z.string().optional(), note: z.string().optional() })
+            .optional().describe("the complaint-themes chart"),
+          quotes_negative: z.array(z.object({
+            rating: z.number().optional(), text: z.string(), meta: z.string().optional(),
+          })).optional().describe("verbatim, chosen from analyze_data's negative_candidates"),
+          quotes_positive: z.array(z.object({
+            rating: z.number().optional(), text: z.string(), meta: z.string().optional(),
+          })).optional(),
+          recommendations: z.array(z.object({
+            title: z.string().describe("imperative — what to do"),
+            tag: z.string().optional(), severity: z.enum(["critical", "serious", "warning"]).optional(),
+            body: z.string().describe("evidence, the count, and the concrete change"),
+          })).optional().describe("ranked by DAMAGE PER UNIT OF EFFORT, not by theme size"),
+          caveats: z.string().optional().describe("sampling, confounds, lexicon sensitivity"),
+          footer: z.string().optional().describe("provenance"),
+        }),
+        themes: z.record(z.string(), z.string()).optional()
+          .describe("MUST match what you passed to analyze_data, or the charts will not match your text"),
+        cohorts: z.record(z.string(), z.array(z.string())).optional(),
+      }),
+      execute: async (input) => {
+        if (!attachmentId) return { ok: false, error: "no attached file to report on" };
+        try {
+          const d = await backendJson(cookie, "/api/insights/report", {
+            method: "POST",
+            body: {
+              attachment_id: attachmentId, narrative: input.narrative,
+              themes: input.themes, cohorts: input.cohorts,
+              title: input.narrative?.title || "", draft_id: draftId2 || "",
+            },
+          });
+          return d?.ok ? d : { ok: false, error: d?.error || "could not build the report" };
+        } catch (e) {
+          return { ok: false, error: `could not build the report (${String((e as Error)?.message).slice(0, 160)})` };
+        }
+      },
+    }),
+
     render_html: tool({
       description:
         "Build a web page / site / interactive thing and SHOW it running. Use whenever the user " +
@@ -1181,28 +1313,16 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               "cannot load anything over the network, so no CDN scripts, no external stylesheets, " +
               "no web fonts and no remote images. Draw with CSS/SVG/canvas and use system fonts. " +
               "Data URIs for images are fine.\n" +
-              // ⚠️ THE PAGE CARRIES CONCLUSIONS, NOT INPUT. The previous design had the model write
-              // `__ATTACHMENT_JSON__` and the server splice the raw file in underneath. It saved
-              // output tokens and was wrong twice over: the model wrote a render loop against a
-              // schema it had never looked at, so a real 98-record scrape rendered "No review items
-              // found in data" — a blank dashboard reported as a success — and writing a DEFENSIVE
-              // generic parser for an unknown shape is itself long, which is what ran the generation
-              // to 390s / 659s / 906s across three measured runs (maxDuration is 900).
-              // Finished aggregates are both correct and small: the model already read the file, so
-              // the counting costs nothing here and the page ships a few hundred bytes of numbers.
-              "BUILDING A PAGE FROM DATA YOU WERE GIVEN: you have already READ the file, so do the " +
-              "analysis YOURSELF, now, before you write any markup. Work out the counts, averages, " +
-              "distributions, date range, recurring themes and the quotes worth showing. Then write " +
-              "those FINISHED NUMBERS into the page as small literals — e.g. " +
-              "`const SENTIMENT=[['Positive',12],['Negative',31]]` — and draw the charts from those. " +
-              "The page must NOT contain the source records and must NOT parse the raw file: it " +
-              "carries your conclusions, not your input.\n" +
-              "NEVER write code against field names you have not actually seen. Look at a real " +
-              "record and use the keys it really has. Code written against a guessed shape renders " +
-              "an empty page that claims it found nothing — which is worse than no page at all.\n" +
-              "If what you were shown was TRUNCATED, compute from what you did receive and say so " +
-              "ON THE PAGE ('based on the first N records') — never present a partial count as a " +
-              "total.\n" +
+              // ⚠️ DATA DOES NOT COME THROUGH HERE. Two earlier designs tried it and both failed
+              // silently: splicing the raw file under model-written JS produced a render loop
+              // against a schema it had never looked at ("No review items found in data" on a real
+              // 98-record scrape — a blank dashboard delivered as success), and having the model
+              // write the finished numbers itself still means writing 15 KB into one tool argument,
+              // which measured 390s / 659s / 906s across three runs. analyze_data + build_report
+              // computes the numbers in a script and renders them into a fixed template instead.
+              "NOT FOR A DATA FILE: if the user attached data and wants it analysed or visualised, " +
+              "use analyze_data then build_report — never build that page here. This tool is for a " +
+              "page whose CONTENT you are inventing (a landing page, a mockup, a game, a drawing).\n" +
               "SIZE: this document is a single tool argument, so every character is an output token " +
               "and nothing renders until the last one arrives. Keep it under ~15 KB. That is not a " +
               "limit on how rich the page is — depth comes from the CODE: one chart function called " +
@@ -1218,10 +1338,32 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
         // The page is stored EXACTLY as written, plus one safety net: an uncaught error must not
         // leave a blank document with no clue why (see withErrorReporter). Nothing is spliced in.
         const html = withErrorReporter(input.html);
-        const d = await backendJson(cookie, "/api/pages/html-draft", {
-          method: "POST",
-          body: { title: input.title, html, draft_id: draftId2 || "" },
-        });
+        const body = { title: input.title, html, draft_id: draftId2 || "" };
+        /* ⚠️ RETRY THE TRANSPORT, NEVER THE VERDICT. This one call carries the turn's most expensive
+           output — 2-4 minutes of generated document — and it had no retry at all, so a single
+           blip (measured 20.3s against a booting backend, 81% of BACKEND_TIMEOUT_MS) discarded all
+           of it irrecoverably and the user saw no page.
+           The split is exact and comes from backendJson itself: it THROWS on a timeout/5xx, and
+           RETURNS `{ok:false}` when the store REJECTS the document (a missing </html>). So only the
+           throw is retried. Re-sending a document the validator already refused would fail
+           identically three times and buy nothing. */
+        let d: Awaited<ReturnType<typeof backendJson>> | undefined;
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            d = await backendJson(cookie, "/api/pages/html-draft", { method: "POST", body });
+            lastErr = undefined;
+            break;
+          } catch (e) {
+            lastErr = e;
+            if (attempt < 2) await sleep(1_000 * 2 ** attempt);
+          }
+        }
+        if (!d) {
+          const why = String((lastErr as Error)?.message ?? lastErr ?? "unknown").slice(0, 200);
+          console.error(`[aichat] render_html: page store unreachable after 3 attempts — ${why}`);
+          return { ok: false, error: `could not reach the page store (${why})` };
+        }
         // METADATA ONLY. The document must not ride back into the model's context: a 100 KB page
         // is ~30k tokens that would be replayed on every later turn of the conversation.
         return d.ok
@@ -1584,7 +1726,7 @@ const ROUTER_GUIDE = [
      reasoned "I'll use the attached JSON data directly in the HTML by embedding it as a JavaScript
      variable" and never wrote the token. So state it here too, and state that it is not an
      exception to OFFLINE — the substitution happens on the server before the page ever runs. */
-  "· A PAGE THAT VISUALISES AN ATTACHED FILE: analyse the file YOURSELF first, then build the page out of what you concluded. Read the records, work out the counts, averages, distributions, date span and recurring themes, and write those finished numbers into the document as small literals that the charts read. Do NOT copy the records into the page and do NOT write JavaScript that parses the raw file — the page carries your conclusions, not your input, which is what keeps it small enough to arrive. Use the field names you can actually see in the data, never guessed ones: code written against a shape you never checked renders an empty dashboard that says it found nothing. If you were only shown part of the file, compute from that part and say so on the page.",
+  "· ANALYSING AN ATTACHED DATA FILE (reviews, tickets, survey answers, any list of records): use the pipeline — **analyze_data**, then read its output, then **build_report**. Never write that page with render_html and never hand-type a statistic into markup. analyze_data reads the WHOLE stored file, not the shortened copy in this conversation, and returns the real counts plus data-quality flags; build_report renders those numbers into a fixed template so the charts cannot disagree with your text. Your job in between is the part a script cannot do: read the records and the per-match AUDIT, decide what the pattern actually is, choose the quotes, and rank the recommendations by damage per unit of effort rather than by theme size. Do not trust the file's own `sentiment` field — it is frequently wrong, and the text is the ground truth. If a theme matched on a substring that does not really mean that theme, or a detractor matched nothing at all, tune the lexicon and call analyze_data again before any number reaches the report.",
   "· REVISING A PAGE: call render_html again with the COMPLETE revised document — never a fragment, never a diff, never \'here is the changed part\'. The preview replaces itself. The document is fully OFFLINE: no CDN <script src>, no external stylesheet, no Google Fonts, no remote images — any of those silently fail to load. Everything inline, system fonts, CSS/SVG/canvas for graphics, data: URIs for images.",
   "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. The draft card carries its own **Export to Pages** button, so tell them they can click it — that is the normal way to create the page, and you do NOT need to do anything for it. Call export_page ONLY if they ask you in words ('export it', 'create the page', 'save it'), passing the same title/icon/markdown as the draft they approved.",
   "· WHAT A PAGE CAN CONTAIN: headings, paragraphs, bullets (nestable), numbered lists, task checkboxes, quotes, callouts, collapsible toggles, code blocks, dividers and tables — expressed as markdown (see the draft_page schema). You CANNOT create images, file attachments, links to other pages, embedded databases, spreadsheets or slide decks: those all point at something that must already exist, and inventing one produces a broken block. If the user asks for one, say plainly which part you can't build and offer the closest thing you can (e.g. a table instead of a spreadsheet).",
@@ -2321,6 +2463,9 @@ async function runTurn(req: Request): Promise<Response> {
         sourceSink,
         lastDraftPageId(messages),
         lastToolCallId(messages, "render_html"),
+        // lets the insight pipeline read the ORIGINAL stored file rather than the 120k-capped copy
+        // the model was shown (see lastAttachmentId)
+        lastAttachmentId(messages),
       ),
     ),
     stopWhen: stepCountIs(MAX_STEPS),

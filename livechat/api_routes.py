@@ -327,6 +327,18 @@ def register(app):
             _sweep_runs_once()
         except Exception as _e:                              # noqa: BLE001
             print("livechat agent provisioning skipped:", _e)
+        # ── warm the KG worker NOW, while the user is still reading the channel ──────────────────
+        # The agent's belt is mostly KG tools, and the worker is a separate process that loads the
+        # graph + the embedder. Started here (the one call every client makes before it can render),
+        # it gets the whole read-and-type window instead of making the first @Vernais tag pay for it —
+        # a cold boot outlasts the poll `_kg_worker_url` is willing to do, so that first tag saw every
+        # kg_* tool fail while the worker quietly finished loading behind it. Throttled and
+        # best-effort; the in-run path still polls exactly as before, so this is a pure head start.
+        try:
+            from . import agent as _lc_agent
+            _lc_agent.prewarm_kg_worker()
+        except Exception as _e:                              # noqa: BLE001
+            print("livechat kg pre-warm skipped:", _e)
         return {
             "me": {"id": me.get("id"), "name": me.get("name"),
                    "email": me.get("email"), "avatar": me.get("avatar")},
