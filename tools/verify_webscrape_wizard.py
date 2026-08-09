@@ -40,6 +40,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "server.py"
 ROUTE = ROOT / "frontend" / "app" / "api" / "aichat" / "route.ts"
 CARD = ROOT / "frontend" / "components" / "assistant-ui" / "scrape-config-card.tsx"
+INV_GATE = (
+    ROOT / "frontend" / "components" / "assistant-ui" / "investigation-gate-card.tsx"
+)
 PANEL = ROOT / "frontend" / "components" / "assistant-ui" / "side-panel.tsx"
 RUNTIME = ROOT / "frontend" / "components" / "runtime" / "demo-runtime-provider.tsx"
 PARKED_TOOL_DRIVER = ROOT / "tools" / "_verify_parked_tool_finalizer.mjs"
@@ -492,6 +495,38 @@ def test_direct_wizard_thread_scope() -> None:
     )
 
 
+def test_investigation_pending_marker_docks() -> None:
+    """The durable open marker must dock the external/connected prompt.
+
+    A truthy ``{pending:true, kind:investigation_scrape_config}`` used to make
+    ``pending = !result`` false, so the card rendered “Investigating … on your
+    connected data” and never opened the gate — the freeze the user hit.
+    """
+    print("\n── investigation config-first pending marker ────────────────────────────")
+    src = INV_GATE.read_text(encoding="utf-8")
+    check("investigation gate card is present", INV_GATE.is_file())
+    check(
+        "investigation card recognises the durable pending marker",
+        "isPendingWizardMarker(result, \"investigation_scrape_config\")" in src
+        or "isPendingWizardMarker(result, 'investigation_scrape_config')" in src,
+    )
+    check(
+        "investigation card opens the dock only on the latest assistant turn",
+        "isLatestAssistantTurn(s)" in src
+        and "const pending = isLatestTurn && (marker || legacyPending)" in src,
+    )
+    check(
+        "investigation card never treats the open marker as a connected-data commit",
+        "if (result && !marker)" in src
+        and "Investigating <b>{query}</b> on your connected data" in src,
+    )
+    check(
+        "investigation card commits through the durable wizard helper",
+        'persistWizardToolResult({' in src
+        and 'toolName: "investigation_scrape_config"' in src,
+    )
+
+
 def test_panel_refuses_global_fallback() -> None:
     print("\n── live panel exact-scope contract ──────────────────────────────────────")
     src = PANEL.read_text(encoding="utf-8")
@@ -536,6 +571,7 @@ def main() -> int:
     test_model_history_excludes_browser_owned_wizards()
     test_parked_wizard_survives_client_finalizer()
     test_direct_wizard_thread_scope()
+    test_investigation_pending_marker_docks()
     test_panel_refuses_global_fallback()
 
     print("\n" + "=" * 74)

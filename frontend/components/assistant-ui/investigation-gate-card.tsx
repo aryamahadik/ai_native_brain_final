@@ -704,13 +704,11 @@ export function InvestigationGateForm({
       setSeeds(seeds);
       openScrape(q, startedId, seeds);
       /* COMMIT NOW, WATCH FROM THE PERSISTED CARD.
-         The gate's tool call had no result until the whole flow finished, and `pending = !result`
-         is what re-docks the form. So leaving the thread mid-scrape and coming back re-asked "also
-         pull in external web data?" — a question already answered, for a scrape already running.
-         Committing here ends that: the tool call has a result from the moment the scrape starts,
-         the dock closes, and the COMMITTED card owns the watch. That card re-mounts every time the
-         thread is opened, so the watch RESUMES instead of dying with the form — which is also why
-         switching away no longer strands the run. */
+         The route parks a durable `{pending:true, kind:"investigation_scrape_config"}` marker so
+         the dock can reopen after a reload. Committing a real choice (here: external + watching)
+         replaces that marker; without it, leaving mid-scrape and returning would re-ask "also pull
+         in external web data?" for a scrape already running. The COMMITTED card owns the watch and
+         remounts whenever the thread is opened, so the watch RESUMES instead of dying with the form. */
       const committed = await addResult({
         choice: "external", external: true, watching: true,
         scrape_query: q, scrape_id: startedId, seeds,
@@ -1044,26 +1042,59 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   toolCallId, args, result, status, isError, addResult,
 }) => {
   const query = (args?.query || "").trim();
+  const threadId = useThreadId();
+  const isLatestTurn = useAuiState((s: unknown) => isLatestAssistantTurn(s));
   const openAsk = useDockQuestion((s) => s.open);
   const closeAsk = useDockQuestion((s) => s.close);
+  const marker = isPendingWizardMarker(result, "investigation_scrape_config");
+  const looksPending = !!result && typeof result === "object" && result.pending === true;
+  // Keep the legacy no-result form usable during a rolling deploy, but apply the same latest-turn
+  // boundary. A historical card must never take over the current composer's dock.
+  const legacyPending = !result && status?.type !== "incomplete";
+  const pending = isLatestTurn && (marker || legacyPending);
 
   // `addResult` is a fresh closure every render — keep it in a ref and hand the dock a STABLE
-  // wrapper so the form isn't re-registered on every unrelated render. The form awaits a
-  // Promise<boolean> (same contract as scrape-config-card); the SDK's addResult is void.
+  // wrapper so the form isn't re-registered on every unrelated render. Persist a durable-marker
+  // choice BEFORE changing the local UI part (same contract as scrape-config-card); the SDK's
+  // addResult is void, and the form awaits Promise<boolean>.
   const addResultRef = useRef(addResult);
   addResultRef.current = addResult;
+  const durableRef = useRef(marker);
+  if (marker) durableRef.current = true;
+  const commitContextRef = useRef({
+    threadId,
+    isLatestTurn,
+    durable: durableRef.current,
+  });
+  commitContextRef.current = { threadId, isLatestTurn, durable: durableRef.current };
   const commit = useCallback(async (r: GateResult): Promise<boolean> => {
+    let ctx = commitContextRef.current;
+    if (!ctx.isLatestTurn) return false;
+    if (ctx.durable) {
+      try {
+        await persistWizardToolResult({
+          threadId: ctx.threadId,
+          toolName: "investigation_scrape_config",
+          toolCallId,
+          result: r as Record<string, unknown>,
+        });
+      } catch {
+        return false;
+      }
+    }
+    // The network await above gives the user time to switch threads or send another turn.
+    // In that case the durable record is already correct, but touching local state would be wrong.
+    ctx = commitContextRef.current;
+    if (!ctx.isLatestTurn) return false;
     addResultRef.current(r);
     return true;
-  }, []);
+  }, [toolCallId]);
 
-  const pending = !result && status?.type !== "incomplete";
   /* COMPOSE THE CARD, THEN OPEN IT. The attachment list is fetched HERE rather than inside the form
      so that the dock opens exactly once, with every question already on it. Opening first and
      filling in afterwards is what made the file list shove the web question down the screen a couple
      of seconds after the user had started reading it. `ready` is guaranteed to arrive (see
      `useThreadFiles`), so this can delay the card but never withhold it. */
-  const threadId = useThreadId();
   const { files, picked, ready } = useThreadFiles(pending ? threadId : "", query);
   /* ...plus the documents the AI WROTE in this thread. Merged here rather than inside the fetch
      because they come from the transcript, not the server — and de-duplicated against the stored
@@ -1091,8 +1122,33 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
     return () => closeAsk(toolCallId);
   }, [pending, ready, allFiles, picked, toolCallId, query, commit, openAsk, closeAsk]);
 
+  // A marker only has authority while it is the active turn. It remains in historic transcript
+  // storage deliberately, so show an honest inert receipt rather than reopening a stale wizard.
+  if (looksPending && !marker) {
+    return (
+      <div className="aui-scrape-card aui-scrape-card--muted">
+        <SparklesIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          This investigation setup is no longer active. Start a new investigation to configure it.
+        </span>
+      </div>
+    );
+  }
+  if (marker && !pending) {
+    return (
+      <div className="aui-scrape-card aui-scrape-card--muted">
+        <SparklesIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          This investigation setup is no longer active. Start a new investigation to configure it.
+        </span>
+      </div>
+    );
+  }
+
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
-  if (result) {
+  // The durable open marker is truthy but NOT a user choice — never render it as
+  // "Investigating on your connected data" or the dock never opens.
+  if (result && !marker) {
     /* Like the standalone scrape wizard, SDK `output-error` becomes a truthy result object.
        It cannot be rendered as “Investigating on your connected data”: that promises work which
        never started and hides the actual interruption. */
