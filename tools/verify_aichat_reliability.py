@@ -440,12 +440,9 @@ def g15_insight_pipeline(src: str) -> None:
     # artifacts: the model was handed a filename and asked to visualise it. Documents now get their
     # text (G19). Also whitespace-tolerant: the literal one-line form this used to match meant a
     # cosmetic reformat turned a correct tree red, and a gate nobody believes is a gate nobody reads.
-    ok("a DATA file's source body is kept out of model context",
-       "compactAttachmentBodiesForArtifact" in src
-       and re.search(
-           r"dataReportTurn\s*\?\s*compactAttachmentBodiesForArtifact\(",
-           src) is not None
-       and "withoutAttachments(p.text)" in src)
+    ok("a DATA file's window is deliberately too small to transcribe or tally",
+       "DATA_CONTEXT_MAX_CHARS" in src
+       and re.search(r'mode === "records" \? DATA_CONTEXT_MAX_CHARS', src) is not None)
     ok("attachment artifact revisions use a stable thread+file key",
        "function attachmentArtifactDraftId(" in src
        and re.search(r"attachmentArtifactDraftId\(messages, attachmentId, ", src) is not None)
@@ -474,12 +471,13 @@ def g15_insight_pipeline(src: str) -> None:
     if r:
         ok("render_html sends data files to the pipeline",
            "NOT FOR A DATA FILE" in r.group(0) and "analyze_data" in r.group(0))
-        # Soft description alone is not enough: the timeout hits WHILE streaming the html
-        # argument, before execute — so the turn must also refuse in execute AND strip the tool.
-        ok("render_html hard-refuses while a bounded attachment renderer is active",
-           "attachmentArtifactMode" in r.group(0)
-           and "Do NOT write HTML by hand" in r.group(0)
-           and "Call build_document" in r.group(0))
+        # ⚠️ INVERTED. This used to REQUIRE a hard refusal whenever a file was attached, which is
+        # what made "generate an HTML visualisation of this" unanswerable — the pre-turn route
+        # returned a template, and anything reaching the model was refused here. The guards that
+        # replaced it are structural (a bounded window the model cannot transcribe, plus a forced
+        # analyze_data on a data turn), and unlike a refusal they do not also block the request.
+        ok("render_html no longer refuses a turn merely because a file is attached",
+           "Do NOT write HTML by hand" not in r.group(0))
     ok("the system prompt teaches the pipeline",
        "ANALYSING AN ATTACHED DATA FILE" in src and "analyze_data" in src)
     ok("and warns off the file's own sentiment field", "sentiment` field" in src)
@@ -491,17 +489,21 @@ def g15_insight_pipeline(src: str) -> None:
        and '"/api/insights/attachment-profile"' in src
        and "attachmentArtifactMode" in src
        and "attachmentLooksLikeRecords" not in src)
-    ok("an absolute directive is injected for that turn",
-       "DATA_ATTACHMENT_DIRECTIVE" in src
-       and "NEVER call render_html this turn" in src)
+    ok("one directive is injected for every attached file, data included",
+       "ATTACHMENT_ARTIFACT_DIRECTIVE" in src
+       and "DATA_ATTACHMENT_DIRECTIVE" not in src
+       and "NEVER call render_html this turn" not in src)
     ok("step 0 forces analyze_data",
        re.search(
            r"toolChoice:\s*\{\s*type:\s*[\"']tool[\"'][\s\S]{0,80}?toolName:\s*[\"']analyze_data[\"']",
            src,
        ) is not None)
-    ok("data-report later steps use explicit bounded artifact-tool allow-lists",
+    # ⚠️ INVERTED. Locking step 1 to build_report meant a data file could only ever become the one
+    # template, and compelled the model to emit that tool's large narrative argument in a single
+    # shot — the shape this provider truncates mid-JSON. Measurement stays forced; rendering does not.
+    ok("only the MEASUREMENT step is forced; rendering is the model's choice",
        'activeTools: ["analyze_data"]' in src
-       and 'activeTools: ["build_report"]' in src)
+       and 'activeTools: ["build_report"]' not in src)
     # (The old "documents cannot re-enter the model tool loop" check lived here. It encoded the
     #  defect: documents SHOULD reach the model — that is the only way the artifact can reflect
     #  what was asked for. G19 pins the replacement, including the guard that keeps it safe.)
@@ -759,12 +761,20 @@ def g19_document_reasoning(src: str) -> None:
        re.search(r"if \(documentArtifactTurn[^)]*\) \{\s*return ", src) is None)
 
     # ── the inversion: the model can actually READ the document ──────────────────────────────────
-    ok("a DOCUMENT's text reaches the model, bounded",
+    ok("an attachment's text reaches the model, bounded",
        "function boundAttachmentBodies(" in src
-       and re.search(r"documentArtifactTurn\s*\?\s*boundAttachmentBodies\(messages, DOCUMENT_CONTEXT_MAX_CHARS\)",
-                     src) is not None)
-    ok("a DATA file's body is still stripped (its numbers come from analyze_data)",
-       re.search(r"dataReportTurn\s*\?\s*compactAttachmentBodiesForArtifact\(messages\)", src) is not None)
+       and "function attachmentContextCap(" in src)
+    ok("EVERY attachment kind takes the same bounded lane",
+       re.search(r"attachmentArtifactMode\s*\?\s*boundAttachmentBodies\(messages, attachmentContextCap\(",
+                 src) is not None)
+    ok("a data file is still forced to MEASURE before it may quote a figure",
+       re.search(r'dataReportTurn && stepNumber === 0', src) is not None
+       and re.search(r'toolName: "analyze_data"', src) is not None)
+    ok("but nothing after that step is locked — build_report is no longer compelled",
+       re.search(r'toolName: "build_report" as const', src) is None
+       and re.search(r'activeTools: \["build_report"\]', src) is None)
+    ok("render_html no longer refuses an attachment turn",
+       re.search(r"if \(attachmentArtifactMode\) \{\s*return \{\s*ok: false", src) is None)
     # ⚠️ The anti-timeout guard is a CAP, not a prompt.
     ok("the bound is a real cap with a declared overflow",
        "DOCUMENT_CONTEXT_MAX_CHARS" in src
@@ -774,12 +784,10 @@ def g19_document_reasoning(src: str) -> None:
     # ── all three artifact tools are CHOSEN, never imposed ───────────────────────────────────────
     for t in ("render_html", "build_document", "build_diagram"):
         ok(f"{t} is registered as a model tool", re.search(rf"{t}: tool\(\{{", src) is not None)
-    ok("render_html is open on a document turn, closed on a data turn",
-       re.search(r'dataReportTurn \? "records" : null', src) is not None
-       and re.search(r'attachmentArtifactMode === "records"', src) is not None)
-    ok("the directive teaches synthesis over transcription",
-       "DOCUMENT_ARTIFACT_DIRECTIVE" in src
-       and re.search(r"documentArtifactTurn \? DOCUMENT_ARTIFACT_DIRECTIVE", src) is not None)
+    ok("ONE directive covers every attached file",
+       "ATTACHMENT_ARTIFACT_DIRECTIVE" in src
+       and re.search(r"attachmentArtifactMode \? ATTACHMENT_ARTIFACT_DIRECTIVE", src) is not None
+       and "DATA_ATTACHMENT_DIRECTIVE" not in src)
 
     raw = read(ROUTE)  # the directive is prose the model reads — assert on the raw text
     ok("it tells the model to read the document first",
@@ -788,8 +796,8 @@ def g19_document_reasoning(src: str) -> None:
        "SYNTHESISE, NEVER TRANSCRIBE" in raw and "390-906s" in raw)
     ok("it points the full-text ask at build_document rather than hand-copying",
        "build_document. It reads the original file server-side" in raw)
-    ok("it forbids putting facts on the page that are not in the document",
-       "If a fact is not in the document, do not put it on the page." in raw)
+    ok("it forbids putting facts on the page that are not in the file",
+       "If a fact is not in the file, do not put it on the page." in raw)
 
     # ── the typo tolerance survived as a HINT, not a route ───────────────────────────────────────
     ok("diagram intent is still recognised (typos included) and stated to the model",
