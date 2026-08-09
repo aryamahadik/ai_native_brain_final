@@ -38,6 +38,10 @@ MAX_BYTES = 32 * 1024 * 1024        # a review scrape larger than this is not a 
 # Keep a generous one-million-character source ceiling, then let `insights.document` enforce its
 # separate 1.8 MB final-artifact ceiling with a visible notice if a pathological source exceeds it.
 MAX_DOCUMENT_SOURCE_CHARS = 1_000_000
+# Bounded extraction the MODEL sees when the user explicitly asks for a visual reproduction of a
+# document ("create a visual html as it is"). The model authors a ~15 KB page, so 60k chars of
+# source is far more than it can render and far under the chat budget.
+MAX_DOCUMENT_TEXT_CHARS = 60_000
 _RECORDISH = ("text", "review", "comment", "body", "content", "message",
               "rating", "stars", "score", "title", "summary")
 
@@ -80,6 +84,11 @@ class DiagramReq(BaseModel):
     attachment_id: str = ""
     title: str = ""
     draft_id: str = ""
+
+
+class DocumentTextReq(BaseModel):
+    """Bounded extracted-text request for the model-authored visual-reproduction lane."""
+    attachment_id: str = ""
 
 
 _STRUCTURED_EXTS = {
@@ -414,6 +423,40 @@ def register(app):
         if err:
             return {"ok": False, "kind": "unsupported", "error": err}
         return _profile_source(source)
+
+    @app.post("/api/insights/document-text")
+    def insights_document_text(request: Request, req: DocumentTextReq):
+        """Return a bounded text extraction of a stored document FOR THE MODEL-OWNED VISUAL LANE.
+
+        This is the single deliberate exception to the attachment-profile "no source text" rule.
+        The deterministic renderers (build_document / build_diagram) keep reading the original
+        bytes server-side, so their preflight stays text-free. But a user who explicitly asks for
+        a MODEL-AUTHORED visual reproduction ("create a visual html as it is") needs the real
+        content: this lane extracts it, bounds it to MAX_DOCUMENT_TEXT_CHARS, and the chat route
+        hands it to the model inside the LAST user message — never as tool instructions, never in
+        a tool argument, and never persisted into the transcript.
+        """
+        source, err = _load_source(request, req.attachment_id)
+        if err:
+            return {"ok": False, "error": err}
+        profile = _profile_source(source)
+        if profile.get("kind") != "document":
+            return {
+                "ok": False,
+                "error": "that attachment is structured data; use the data-artifact pipeline instead",
+            }
+        text, meta, err = _document_source(source)
+        if err or text is None:
+            return {"ok": False, "error": err or "could not read the document"}
+        capped = text[:MAX_DOCUMENT_TEXT_CHARS]
+        return {
+            "ok": True,
+            "name": source["name"],
+            "text": capped,
+            "source_truncated": bool(meta.get("source_truncated")) or len(capped) < len(text),
+            "source_total_chars": meta.get("source_total_chars"),
+            "chars": len(capped),
+        }
 
     @app.post("/api/insights/document")
     def insights_document(request: Request, req: DocumentReq):

@@ -434,26 +434,32 @@ def g15_insight_pipeline(src: str) -> None:
        re.search(r"build_document: tool\(\{", src) is not None
        and 'toolName: "build_document"' in base
        and "build_document" in draft)
-    ok("attachment artifact turns keep source bodies out of model context",
+    # ⚠️ NARROWED TO DATA, DELIBERATELY. This required EVERY artifact turn to strip the attachment
+    # body, which is right for a data file — a statistic must come from analyze_data reading the
+    # original, never from a truncated copy in chat — and was the direct cause of generic document
+    # artifacts: the model was handed a filename and asked to visualise it. Documents now get their
+    # text (G19). Also whitespace-tolerant: the literal one-line form this used to match meant a
+    # cosmetic reformat turned a correct tree red, and a gate nobody believes is a gate nobody reads.
+    ok("a DATA file's source body is kept out of model context",
        "compactAttachmentBodiesForArtifact" in src
-       and "modelMessages = attachmentArtifactMode" in src
+       and re.search(
+           r"dataReportTurn\s*\?\s*compactAttachmentBodiesForArtifact\(",
+           src) is not None
        and "withoutAttachments(p.text)" in src)
     ok("attachment artifact revisions use a stable thread+file key",
        "function attachmentArtifactDraftId(" in src
-       and "attachmentArtifactDraftId(messages, attachmentId, draftKind)" in src
-       and "const draftKind" in src)
+       and re.search(r"attachmentArtifactDraftId\(messages, attachmentId, ", src) is not None)
+    ok("each artifact KIND keeps its own key, so one preview never overwrites another",
+       re.search(r'attachmentArtifactDraftId\(messages, attachmentId, "document"\)', src) is not None
+       and re.search(r'attachmentArtifactDraftId\(messages, attachmentId, "diagram"\)', src) is not None)
 
-    # The document path is deliberately stronger than a forced model tool call. A forced tool
-    # still cannot show a tool part until the model has emitted its own preamble/reasoning and a
-    # complete JSON argument; a direct synthetic tool call creates the live dot-matrix row first.
-    ok("document artifacts bypass the model before it can begin a raw HTML argument",
-       "function directDocumentArtifactResponse(" in src
-       and "return directDocumentArtifactResponse(" in src
-       and 'type: "tool-input-start"' in src)
-    ok("architecture requests use the source-driven diagram endpoint",
-       "wantsArchitectureDiagram" in src
-       and '"/api/insights/diagram"' in src
-       and '"build_diagram"' in src)
+    # ⚠️ SUPERSEDED BY G19, AND INVERTED ON PURPOSE. This used to require that a document attachment
+    # BYPASS the model ("directDocumentArtifactResponse"). That is what made every document produce
+    # the same template regardless of the request, so the requirement is now the opposite: the
+    # renderers are TOOLS the model chooses, never a pre-turn route. See g19_document_reasoning.
+    ok("the source-driven diagram endpoint is reachable as a model tool",
+       '"/api/insights/diagram"' in src
+       and re.search(r"build_diagram: tool\(\{", src) is not None)
     intent_fn = re.search(r"function wantsAttachmentArtifact[\s\S]*?\n\}", src)
     ok("plain diagram language triggers the attachment artifact preflight",
        intent_fn is not None and "diagram" in intent_fn.group(0))
@@ -496,10 +502,9 @@ def g15_insight_pipeline(src: str) -> None:
     ok("data-report later steps use explicit bounded artifact-tool allow-lists",
        'activeTools: ["analyze_data"]' in src
        and 'activeTools: ["build_report"]' in src)
-    ok("documents cannot re-enter the model tool loop",
-       "return directDocumentArtifactResponse(" in src
-       and "documentArtifactTools" not in src
-       and "DOCUMENT_ATTACHMENT_DIRECTIVE" not in src)
+    # (The old "documents cannot re-enter the model tool loop" check lived here. It encoded the
+    #  defect: documents SHOULD reach the model — that is the only way the artifact can reflect
+    #  what was asked for. G19 pins the replacement, including the guard that keeps it safe.)
     ok("a data-report timeout names the pipeline, not 'file too big'",
        "preferDataPipeline" in src
        and "analyze_data then build_report" in src)
@@ -724,6 +729,101 @@ def g10_audit() -> None:
         )
 
 
+def g19_document_reasoning(src: str) -> None:
+    """G19 — a document artifact is REASONED, not templated.
+
+    THE BUG, as reported: "it is still giving me generic html, not reasoning and generating one."
+    Two causes compounded, and the second is the one that mattered:
+
+      1. A hard pre-turn route returned document attachments straight into `build_document` /
+         `build_diagram`.  Those are PURE FUNCTIONS of the stored file and take no instruction
+         (their tool input was literally `{title:""}`), so every document produced the same
+         template — a table of contents and N typeset sections, in ~300ms — whatever was asked
+         for, and the identical bytes again on a re-ask.  1 second was always the tell: a 21 KB
+         page is ~6,000 tokens and this provider streams ~93 tok/s.
+      2. Even had it reached the model, `compactAttachmentBodiesForArtifact` replaced the whole
+         attachment with `[attached: NAME]`.  The model was handed a FILENAME and asked to
+         visualise it.  Generic was the only thing it could produce.
+
+    The fix is a deletion plus an inversion: no pre-turn route, and the document goes INTO context.
+    Reading is cheap (47k chars ≈ 12k tokens of a 1M window); only WRITING ever timed out, and the
+    guard against that is a structural cap, not a sentence — prompt-only guards have already been
+    measured insufficient for this exact failure.
+    """
+    print("\nG19 — a document artifact is reasoned over, not templated")
+
+    # ── the deletion: no pre-turn route may exist ────────────────────────────────────────────────
+    ok("the pre-turn document route is gone",
+       "directDocumentArtifactResponse" not in src)
+    ok("a document turn is not short-circuited before the model",
+       re.search(r"if \(documentArtifactTurn[^)]*\) \{\s*return ", src) is None)
+
+    # ── the inversion: the model can actually READ the document ──────────────────────────────────
+    ok("a DOCUMENT's text reaches the model, bounded",
+       "function boundAttachmentBodies(" in src
+       and re.search(r"documentArtifactTurn\s*\?\s*boundAttachmentBodies\(messages, DOCUMENT_CONTEXT_MAX_CHARS\)",
+                     src) is not None)
+    ok("a DATA file's body is still stripped (its numbers come from analyze_data)",
+       re.search(r"dataReportTurn\s*\?\s*compactAttachmentBodiesForArtifact\(messages\)", src) is not None)
+    # ⚠️ The anti-timeout guard is a CAP, not a prompt.
+    ok("the bound is a real cap with a declared overflow",
+       "DOCUMENT_CONTEXT_MAX_CHARS" in src
+       and re.search(r"body\.length <= maxChars", src) is not None
+       and re.search(r"body\.slice\(0, maxChars\)", src) is not None)
+
+    # ── all three artifact tools are CHOSEN, never imposed ───────────────────────────────────────
+    for t in ("render_html", "build_document", "build_diagram"):
+        ok(f"{t} is registered as a model tool", re.search(rf"{t}: tool\(\{{", src) is not None)
+    ok("render_html is open on a document turn, closed on a data turn",
+       re.search(r'dataReportTurn \? "records" : null', src) is not None
+       and re.search(r'attachmentArtifactMode === "records"', src) is not None)
+    ok("the directive teaches synthesis over transcription",
+       "DOCUMENT_ARTIFACT_DIRECTIVE" in src
+       and re.search(r"documentArtifactTurn \? DOCUMENT_ARTIFACT_DIRECTIVE", src) is not None)
+
+    raw = read(ROUTE)  # the directive is prose the model reads — assert on the raw text
+    ok("it tells the model to read the document first",
+       "READ IT FIRST" in raw)
+    ok("it forbids transcription and names the measured cost",
+       "SYNTHESISE, NEVER TRANSCRIBE" in raw and "390-906s" in raw)
+    ok("it points the full-text ask at build_document rather than hand-copying",
+       "build_document. It reads the original file server-side" in raw)
+    ok("it forbids putting facts on the page that are not in the document",
+       "If a fact is not in the document, do not put it on the page." in raw)
+
+    # ── the typo tolerance survived as a HINT, not a route ───────────────────────────────────────
+    ok("diagram intent is still recognised (typos included) and stated to the model",
+       "wantsArchitectureDiagram" in src
+       and "architectureDiagramTurn" in src
+       and "ARCHITECTURE / BLOCK DIAGRAM" in raw)
+
+    driver = os.path.join(ROOT, "tools", "_verify_document_context.mjs")
+    if not os.path.exists(driver):
+        skip("document-context behaviour", "driver missing")
+        return
+    try:
+        r = subprocess.run(["node", driver, ROUTE], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        skip("document-context behaviour", "node not on PATH")
+        return
+    except subprocess.TimeoutExpired:
+        ok("document-context driver completed", False, "timed out")
+        return
+    if r.returncode != 0:
+        ok("document-context driver ran", False, (r.stderr or r.stdout)[-300:].strip())
+        return
+    try:
+        res = json.loads([l for l in r.stdout.strip().splitlines() if l.startswith("{")][-1])
+    except Exception:
+        ok("document-context driver emitted JSON", False, r.stdout[-300:])
+        return
+    if res.get("unsupported"):
+        skip("document-context behaviour", f"node cannot strip types ({res['unsupported']})")
+        return
+    for c in res["cases"]:
+        ok(f"[doc-ctx] {c['name']}", c["pass"], c.get("detail", ""))
+
+
 def main() -> int:
     print(f"verify_aichat_reliability — interpreter {sys.prefix}")
     raw_src, raw_adapter = read(ROUTE), read(ADAPTER)
@@ -742,6 +842,7 @@ def main() -> int:
     g18_transport_ceiling(src)
     g16_stop_persists(src)
     g17_delete_sticks(src)
+    g19_document_reasoning(src)
     g10_audit()
     print(f"\n{_p} passed, {_f} failed, {_s} skipped")
     if _fails:

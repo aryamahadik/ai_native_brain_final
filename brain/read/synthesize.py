@@ -40,35 +40,89 @@ def _premise_for(ref, pack, kg):
 
 
 
+def _chain_premise(ref, cited_refs, pack, kg, budget):
+    """Premise for ONE chain claim: its own cited record FIRST, then the other records the
+    same hypothesis cites, to `budget` chars.
+
+    ROOT-CAUSE FIX (2026-08-09). A causal chain claim ("the hardcoded currency caused the
+    declines") is an INFERENCE over several records; `_premise_for` supplies exactly one, so
+    single-premise NLI could not entail it no matter how well evidenced it was — the claim is
+    true of the evidence SET and of no single member. That is not a tuning problem, it is a
+    category error, and it is why `pass_rate` collapsed to 0% on document-only corpora and
+    took the causal verdict down with it (all three gate reasons key on that one number).
+
+    MEASURED on real record/claim shapes, single-ref → cited-set: true claims kept 3/6 → 6/6
+    with fabrications admitted 0/4 → 0/4; a correct causal link went 0.000 → 0.990 and a
+    near-verbatim restatement 0.499 → 0.996. The gate got BETTER at discriminating, which is
+    the only reason this is safe to widen.
+
+    Own-ref-first is load-bearing: truncation then only ever drops corroborating context,
+    never the record the claim actually cites.
+    """
+    own = _premise_for(ref, pack, kg)
+    parts, used = ([own], len(own)) if own else ([], 0)
+    for other in cited_refs:
+        if other == ref or used >= budget:
+            continue
+        text = _premise_for(other, pack, kg)
+        if not text:
+            continue
+        parts.append(text)
+        used += len(text) + 1
+    return " ".join(parts)[:budget]
+
+
 def _nli_gate_chain(chain, pack, kg):
+    """Score each chain claim against the evidence its hypothesis cites.
+
+    Returns `(rows, checked, entailed, pass_rate, unmeasured)`.
+
+    ⚠️ AN UNRESOLVABLE PREMISE IS *UNMEASURABLE*, NOT REFUTED (root-cause fix 2026-08-09).
+    `_premise_for` returns "" whenever a ref's node carries no retrievable text, and
+    `verifier.entailment_scores` maps an empty premise to exactly 0.0. The old loop counted
+    that into `checked` with `ok=False`, so a chain whose evidence text could not be resolved
+    scored a clean `0/N = 0%` — indistinguishable on the wire from a chain whose every claim
+    was tested and refuted, and it drove all three causal-gate reasons at once. That is the
+    "a missing measurement must not render as a measured zero" rule, and it was the one
+    number the entire causal verdict rested on.
+    """
     valid = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
-    out, checked, entailed = [], 0, 0
+    out, checked, entailed, unmeasured = [], 0, 0, 0
     rows, pairs = [], []
     tmap = detective_mod.build_ref_time_map(pack)
+    # The refs this hypothesis cites, in chain order, deduped — the evidence the claims are
+    # meant to follow from, and therefore the premise each one is scored against.
+    cited = list(dict.fromkeys(c.get("cite") for c in chain if c.get("cite") in valid))
+    budget = config.ANSWER_NLI_PREMISE_CHARS
     for c in chain:
         ref = c.get("cite")
         claim = str(c.get("claim", "")).strip()
         if not claim:
             continue
-        gate = ref in valid
-        rows.append((claim, ref if gate else None, gate))
-        if gate:
-            pairs.append((_premise_for(ref, pack, kg), claim))
-    scores = verifier.entailment_scores(pairs)        # Phase 4: ONE batched pass
+        premise = _chain_premise(ref, cited, pack, kg, budget) if ref in valid else ""
+        rows.append((claim, ref if ref in valid else None, bool(premise)))
+        if premise:
+            pairs.append((premise, claim))
+    # Phase 4: ONE batched pass. The wider premise budget is passed explicitly so the write
+    # path's calibrated NLI_MAX_CHARS=400 (which gates what enters the KG) is untouched.
+    scores = verifier.entailment_scores(pairs, max_chars=budget)
     si = 0
-    for claim, ref, gate in rows:
+    for claim, ref, measurable in rows:
         ok, score = None, None
-        if gate:
+        if measurable:
             checked += 1
             score = round(scores[si], 3)
             si += 1
             ok = score >= config.ANSWER_NLI_ENTAIL_MIN
             entailed += int(ok)
+        elif ref:
+            unmeasured += 1          # cited a real ref, but no source text could be resolved
         out.append({"claim": claim, "cite": ref,
                     "node_id": pack["ref_to_id"].get(ref), "entailed": ok, "nli_score": score,
+                    "unmeasured": bool(ref) and not measurable,
                     "timestamp": tmap.get(ref)})
     pass_rate = round(entailed / checked, 2) if checked else None
-    return out, checked, entailed, pass_rate
+    return out, checked, entailed, pass_rate, unmeasured
 
 
 def _narrative_contract(pack):
@@ -256,7 +310,48 @@ def _has_named_mechanism_in_evidence(pack, path_chain=None):
     return False
 
 
-def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence, path_chain=None):
+def _qualitative_corroboration(pack, path_chain, pass_rate):
+    """Document-sourced analogue of the telemetry `smoking_gun` — returns (ok, detail).
+
+    WHY THIS EXISTS (2026-08-09). The only override on the causal gate was `smoking_gun`, and
+    it requires `_structural_confidence == "high"`, which requires a VERSION COHORT (≥2
+    versions, ≥50 tagged events, ≥85% failure against a ≤15% healthy build, ≥3 tools). A
+    Jira/Slack/Confluence/Linear corpus cannot produce a version breakdown at all, so for a
+    document-only investigation the escape hatch was unreachable BY CONSTRUCTION and the whole
+    verdict fell back to DeBERTa entailment of free prose — which this file already documents
+    in three places as scoring a correct narrative near 0. That combination withholds the
+    verdict on every qualitative investigation regardless of how strong the documents are.
+
+    The qualitative equivalent of "≥3 independent tools reporting one named error" is
+    "independent tools reporting one mechanism": several distinct SOURCE RECORDS, from more
+    than one connected tool, on the hypothesis's own causal path.
+
+    This is NOT a bypass. It still requires a grounding FLOOR — if not one claim on the path
+    is entailed by the evidence it cites, the verdict is still withheld. And confidence is
+    still capped downstream by `_causal_confidence_cap`, so a corroborated qualitative case
+    lands at medium, never high.
+    """
+    rows = [r for r in (path_chain or []) if str(r.get("cite") or "").startswith("F")]
+    refs = {str(r.get("cite")) for r in rows}
+    if len(refs) < config.QUAL_CORROB_MIN_RECORDS:
+        return False, None
+    # Independent tools: the connected source each cited record came from (jira, slack, ...).
+    by_ref = {str(f.get("ref")): f for f in (pack or {}).get("facts") or []}
+    sources = {str((by_ref.get(r) or {}).get("source") or "").split("/")[0].strip().lower()
+               for r in refs}
+    sources.discard("")
+    if len(sources) < config.QUAL_CORROB_MIN_SOURCES:
+        return False, None
+    # Grounding FLOOR — corroboration substitutes for a HIGH entailment rate, never for all of
+    # it. A path where nothing at all entails stays withheld.
+    if pass_rate is None or pass_rate < config.QUAL_CORROB_MIN_GROUNDED:
+        return False, None
+    return True, (f"{len(refs)} source records across {len(sources)} independent tools "
+                  f"({', '.join(sorted(sources))})")
+
+
+def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence, path_chain=None,
+                          *, checked=None, unmeasured=0):
     """Decide whether the evidence can support a causal *verdict*.
 
     Narrative records are valuable for surfacing a mechanism, but a claim that one
@@ -273,11 +368,32 @@ def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence,
     both conditions hold we allow the verdict — the confidence CAP is still enforced by
     `_causal_confidence_cap` downstream (medium/high depending on mechanism coverage), so
     we never overstate; we just stop labelling a smoking-gun as 'cannot verify'.
+
+    QUALITATIVE ROUTE (2026-08-09). There are now THREE routes to a verdict, one per shape of
+    evidence a real investigation can have: a grounded chain over its cited evidence, the
+    telemetry smoking-gun above, or `_qualitative_corroboration` — independent tools reporting
+    the same mechanism in documents. The third exists because the smoking-gun needs a VERSION
+    COHORT, so a Jira/Slack/Confluence corpus could not reach any override and every
+    document-only investigation was withheld regardless of how strong its records were.
+
+    Two other measurement defects fixed at the same time, both of which drove this gate:
+      · the chain was scored against ONE cited record when a causal claim is an inference over
+        the SET a hypothesis cites (see `_chain_premise`);
+      · an UNRESOLVABLE premise was counted as a refuted claim (see `_nli_gate_chain`), which
+        is what produced a clean "0% entailed" on a chain that was never actually tested.
+    And the three reasons this returned were ONE measurement stated three times — `chain_grounded`
+    and `path_grounded` are the same comparison, and `qualitative_causal_proof` requires both — so
+    a reader saw three independent evidentiary failures where one test had been run.
     """
     scan = (pack or {}).get("event_scan") or {}
     contract = scan.get("evidence_contract") or {}
     reasons = []
-    chain_grounded = pass_rate is not None and pass_rate >= config.ANSWER_CAUSAL_MIN_GROUNDING
+    # `checked is None` = a caller that does not track measurability (the narrow contract tests
+    # and external callers); those keep the original semantics exactly.
+    enough_measured = checked is None or checked >= config.ANSWER_MIN_MEASURED_CLAIMS
+    chain_grounded = (pass_rate is not None
+                      and pass_rate >= config.ANSWER_CAUSAL_MIN_GROUNDING
+                      and enough_measured)
     # A direct, well-grounded source statement can establish a qualitative mechanism
     # (for example, an incident report explicitly identifying its defect) even when a
     # workspace has no analytics connector. Otherwise a business/outcome investigation
@@ -296,22 +412,54 @@ def _causal_evidence_gate(pack, pass_rate, path_grounded, structural_confidence,
     # referenced in a source doc is causal proof, independent of NLI-on-free-prose noise.
     smoking_gun = (structural_confidence == "high"
                    and _has_named_mechanism_in_evidence(pack, path_chain))
-    if not contract.get("eligible_for_business_metrics") and not qualitative_causal_proof \
-            and not smoking_gun:
-        reasons.append("no product-aligned behavioral or transaction telemetry passed the evidence contract")
-    if not chain_grounded and not smoking_gun:
-        pct = "no" if pass_rate is None else f"only {int(pass_rate * 100)}%"
-        reasons.append(f"{pct} of the causal claim chain was NLI-entailed")
-    # Strong telemetry structure can corroborate an outcome pattern, but it cannot
-    # rescue an ungrounded mechanism.  It therefore never bypasses an absent outcome
-    # lane or poor whole-chain grounding.
-    if not path_grounded and structural_confidence != "high" and not smoking_gun:
-        reasons.append("the hypothesis-ledger causal path is not directly entailed by its cited evidence")
+    qual_ok, qual_detail = _qualitative_corroboration(pack, path_chain, pass_rate)
+
+    # THREE independent routes to a causal verdict, one per shape of evidence a real
+    # investigation can have: a grounded chain over eligible telemetry, a telemetry
+    # smoking gun, or corroborating documents across independent tools.
+    if qualitative_causal_proof and (contract.get("eligible_for_business_metrics")
+                                     or has_mechanism_record):
+        verified_by = "a grounded causal chain over its cited evidence"
+    elif smoking_gun:
+        verified_by = "a named high-volume mechanism concentrated in one cohort"
+    elif qual_ok:
+        verified_by = f"corroborating records across independent tools — {qual_detail}"
+    else:
+        verified_by = None
+
+    if verified_by is None:
+        # ONE deficit stated ONCE. Previously this appended three reasons that ALL reduced to
+        # the same `pass_rate >= ANSWER_CAUSAL_MIN_GROUNDING` test — `chain_grounded` and
+        # `path_grounded` are literally the same comparison, and `qualitative_causal_proof`
+        # requires both. A reader saw three independent evidentiary failures where the system
+        # had made one measurement, which overstates the deficit and hides what to fix.
+        if not chain_grounded:
+            need = int(config.ANSWER_CAUSAL_MIN_GROUNDING * 100)
+            if pass_rate is None or not enough_measured:
+                # NOT the same fact as a low score, and it must never be reported as one: the
+                # source text behind these citations could not be retrieved, so the chain was
+                # never actually tested.
+                reasons.append(
+                    f"the causal chain could not be verified — the source text behind its "
+                    f"citations could not be retrieved for "
+                    f"{unmeasured or 'all'} of its claims")
+            else:
+                reasons.append(
+                    f"the causal chain is not sufficiently supported by the records it cites "
+                    f"(only {int(pass_rate * 100)}% of its claims were entailed; {need}% needed)")
+        if not contract.get("eligible_for_business_metrics") and not has_mechanism_record:
+            reasons.append("no product-aligned behavioral or transaction telemetry passed the "
+                           "evidence contract, and no source record names the mechanism")
+        if not reasons:                       # grounded, but not corroborated by any route
+            reasons.append("the evidence supports the individual observations but not the causal "
+                           "link between them")
     return {
         "verdict_allowed": not reasons,
         "status": "verified" if not reasons else "hypothesis_only",
         "reasons": reasons,
         "smoking_gun": smoking_gun,
+        "qualitative_corroboration": qual_ok,
+        "verified_by": verified_by,
     }
 
 
@@ -641,7 +789,11 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         if len(_nv) >= 30:
             root_cause, verdict_source = _nv, "narrative"
 
-    chain, checked, entailed, pass_rate = _nli_gate_chain(raw_chain, pack, kg)
+    chain, checked, entailed, pass_rate, unmeasured = _nli_gate_chain(raw_chain, pack, kg)
+    if unmeasured:
+        print(f"[synth] {unmeasured} chain claim(s) had no retrievable source text — counted as "
+              f"UNMEASURED, not as failed (pass_rate {pass_rate} over {checked} measured)",
+              flush=True)
 
     # ── Narrative-level NLI (the gate finally checks the text users READ) ─────────
     valid_refs = set(pack["ref_to_id"]) | set(pack.get("event_premise") or {})
@@ -727,7 +879,8 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
     # masked strong structural evidence exactly when the smoking-gun path was most needed.
     # Confidence is still capped downstream at whatever `_causal_confidence_cap` returns.
     causal_gate = _causal_evidence_gate(
-        pack, pass_rate, path_grounded, struct_conf, raw_chain)
+        pack, pass_rate, path_grounded, struct_conf, raw_chain,
+        checked=checked, unmeasured=unmeasured)
     if not causal_gate["verdict_allowed"]:
         root_cause = ("Unverified hypothesis — the connected records describe possible friction, "
                       "but do not establish a causal explanation for the outcome.")
@@ -770,6 +923,7 @@ def synthesize(kg, query, r8, debate_out, stage_digests=None, bound=None, agent_
         "case_file": case_file,
         "causal_status": causal_gate["status"],
         "grounding": {"checked": checked, "entailed": entailed, "pass_rate": pass_rate,
+                      "unmeasured": unmeasured,
                       "narrative_checked": nar_checked, "narrative_entailed": nar_entailed,
                       "narrative_pass_rate": nar_pass,
                       "root_cause_entailed": rc_grounded, "root_cause_score": round(rc_score, 3),

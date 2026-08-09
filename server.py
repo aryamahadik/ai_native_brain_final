@@ -16012,6 +16012,13 @@ FIREWORKS_API_KEY = _llm_provider.api_key()
 # registry moves them together (llm_core is imported lazily inside functions here, so it cannot be
 # referenced at module scope, but brain.provider can).
 FIREWORKS_DEEPSEEK_MODEL = _llm_provider.MODEL
+# R5 Node-Jury stays on the ministral-3b pool — the ONE deliberate small-model exception (user
+# decision 2026-08-09b, mirrors brain/config.MINISTRAL_JURY_MODEL). Slash-less slug → the legacy
+# Mistral path in read/llm.py (token buckets, ~12 RPS/key): a 25-candidate jury that burns minutes
+# of the investigation budget on the primary mid-DeepInfra-outage completes in seconds here, and
+# is fully independent of the primary provider. Everything else in the read path stays pinned to
+# the primary (READ_*_MODEL pins + READ_SMALL_MODEL below).
+MINISTRAL_JURY_MODEL = os.environ.get("READ_MINISTRAL_JURY_MODEL", "ministral-3b-2512")
 # Prompt-cache affinity for the chat lane. Fireworks serverless caches per account but round-robins
 # replicas, so with NO affinity hint our ~14k-token prefix (system prompt + tool schemas) is re-prefilled
 # on EVERY turn: MEASURED cached_tokens 0/13,974 every time. With this key: 13,973/13,974 (99.99%) and
@@ -18568,10 +18575,11 @@ def _deep_investigate_handler(args, trace):
         # brain/provider.py), so pinning the primary here is enough; the chain is the one brain.
         # Must keep a slash — read/llm.py treats a slash-less slug as the legacy Mistral tier.
         env[_k] = FIREWORKS_DEEPSEEK_MODEL
-    # R5 Node-Jury runs on the SAME single model (2026-08-09 — the ministral-3b swarm was
-    # removed per the single-model decision; judge_batch now fans votes out over the chain
-    # with per-vote seeds instead of the Mistral key pool).
-    env["READ_JURY_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
+    # R5 Node-Jury — the ONE small-call exception: the ministral-3b key pool (slash-less → the
+    # legacy Mistral path with token buckets). Keeps the investigation's biggest small-call burst
+    # off the primary and immune to a DeepInfra outage; judge_batch fans votes over the pool with
+    # per-vote seeds. THE single model stays everywhere else (READ_*_MODEL pins + READ_SMALL_MODEL).
+    env["READ_JURY_MODEL"] = MINISTRAL_JURY_MODEL
     env["READ_SMALL_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
@@ -22692,9 +22700,10 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
                 # `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model, see
                 # brain/provider.py); pinning the primary here is enough, the chain is the one brain.
                 _inv_env[_k] = FIREWORKS_DEEPSEEK_MODEL
-            # R5 Node-Jury runs on the SAME single model (2026-08-09 — the ministral-3b swarm was
-            # removed per the single-model decision; judge_batch fans votes out over the chain).
-            _inv_env["READ_JURY_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
+            # R5 Node-Jury — the ONE small-call exception: the ministral-3b key pool (slash-less
+            # → the legacy Mistral path with token buckets). The investigation's biggest small-
+            # call burst stays off the primary and immune to a DeepInfra outage.
+            _inv_env["READ_JURY_MODEL"] = MINISTRAL_JURY_MODEL
             _inv_env["READ_SMALL_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
             # R12 report composer ON → result['report'] = the composed ReportSpec, which the
             # initiative carries as the FROZEN investigation half of its premium report.

@@ -574,11 +574,16 @@ MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
 # Every stage runs on the single chain primary (DeepSeek V4 Flash / DeepInfra).
 # Explicit env overrides still win.
 READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", GPTOSS_MODEL)          # R0 router + R1 decompose
-# R5 Node-Jury — now runs ON THE SAME single model (it must carry a slash so read/llm.py routes
-# it through the chain; a slash-less pin re-activates the legacy Mistral key pool, kept only for
-# explicit rollback). The 3-vote consensus + verbatim-span grounding lock is unchanged — only the
-# model behind it is the one brain (2026-08-09: ministral-3b swarm removed by user decision).
-JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   GPTOSS_MODEL)          # R5 node jury — the single model
+# R5 Node-Jury — the ONE deliberate small-model exception, per the user (2026-08-09b). The rest of
+# the brain is the single DeepSeek primary, but the jury's categorical 3@temp0 picks are
+# thousands of short calls: they run on the ministral-3b key pool (slash-less slug → the legacy
+# Mistral path in read/llm.py with token buckets, ~12 RPS/key). This isolates the jury from a
+# DeepInfra outage entirely — a 25-candidate jury that takes minutes on the primary mid-outage
+# completes in seconds on the pool. A slash-ful READ_JURY_MODEL pin (or READ_JURY_MODEL=0-style
+# override) still forces the whole brain onto the one model; a slash-less pin re-activates the
+# pool. The 3-vote consensus + verbatim-span grounding lock is unchanged.
+MINISTRAL_JURY_MODEL = os.environ.get("READ_MINISTRAL_JURY_MODEL", "ministral-3b-2512")
+JURY_MODEL           = os.environ.get("READ_JURY_MODEL", MINISTRAL_JURY_MODEL)   # R5 node jury — ministral-3b pool
 SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9 + chat (depth); R10 narrative now uses FINAL_MODEL below
 # R10 FINAL cited answer — the SAME single model via `brain.llm_core.call_llm_with_fallback`.
 # The legacy Kimi pin label is retained in the name only; actual dispatch in `read/llm.py`
@@ -812,6 +817,27 @@ STRUCT_CONF_HEALTHY_PCT       = float(os.environ.get("READ_STRUCT_CONF_HEALTHY_P
 # coverage as well as no unresolved temporal conflict in the selected evidence.
 CAUSAL_HIGH_MIN_MECHANISM_COVERAGE = float(
     os.environ.get("READ_CAUSAL_HIGH_MIN_MECHANISM_COVERAGE", "0.80"))
+# ── R11 premise construction (2026-08-09) ────────────────────────────────────────────
+# A causal claim is an INFERENCE over the set of records its hypothesis cites; scoring it
+# against ONE arbitrary member is a category error, and it is why the chain pass-rate
+# collapsed to 0% on qualitative corpora. MEASURED on real record/claim shapes, premise =
+# single ref vs premise = the cited SET: true claims kept 3/6 → 6/6, fabrications admitted
+# 0/4 → 0/4 (a correct causal link went 0.000 → 0.990). NLI_MAX_CHARS stays 400 — it is the
+# WRITE path's calibrated truncation and gates what enters the KG.
+ANSWER_NLI_PREMISE_CHARS = int(os.environ.get("READ_ANSWER_NLI_PREMISE_CHARS", "1200"))
+# QUALITATIVE corroboration override. The telemetry `smoking_gun` needs a version cohort, so a
+# Jira/Slack/Confluence corpus can never reach it and every such investigation was withheld no
+# matter how strong the documents were. This is its document-sourced analogue: independent tools
+# reporting the same NAMED mechanism. Confidence is still capped downstream by
+# `_causal_confidence_cap`, so a qualitative case lands at medium, never high.
+# A pass-RATE over one or two measurable claims is not a rate. Once an unresolvable premise is
+# correctly excluded from the denominator (rather than counted as a failure), a chain with nine
+# unmeasurable claims and one entailed one would read 100%. This is the floor that stops the
+# false-negative fix from becoming a false positive.
+ANSWER_MIN_MEASURED_CLAIMS  = int(os.environ.get("READ_ANSWER_MIN_MEASURED_CLAIMS", "2"))
+QUAL_CORROB_MIN_RECORDS     = int(os.environ.get("READ_QUAL_CORROB_MIN_RECORDS", "3"))
+QUAL_CORROB_MIN_SOURCES     = int(os.environ.get("READ_QUAL_CORROB_MIN_SOURCES", "2"))
+QUAL_CORROB_MIN_GROUNDED    = float(os.environ.get("READ_QUAL_CORROB_MIN_GROUNDED", "0.34"))
 
 # ── R5.5 EVENT SCAN — telemetry quantification (the "how many users / success vs ──
 # failure" evidence). Structured behavioral/payment telemetry (Amplitude/Mixpanel/

@@ -114,17 +114,26 @@ def entailment_score(premise, hypothesis):
     return 0.0
 
 
-def entailment_scores(pairs, batch_size=None):
+def entailment_scores(pairs, batch_size=None, max_chars=None):
     """Batched P(entailment) for [(premise, hypothesis)] — ONE padded forward pass per
     batch instead of N sequential pipeline calls (Phase 4: the answer gate ran ~40-60
-    serial DeBERTa calls). Returns floats aligned with `pairs`; empty premise/hyp → 0.0."""
+    serial DeBERTa calls). Returns floats aligned with `pairs`; empty premise/hyp → 0.0.
+
+    `max_chars` overrides the premise truncation for THIS call only. It exists because the
+    two consumers score different shapes: §2.V scores one short triple against one short
+    `normalized_text` (400 chars is right, and NLI_ENTAIL_KEEP/NLI_REVIEW_LOW were calibrated
+    at exactly that truncation — do NOT raise the global), while the R11 answer gate scores a
+    causal claim against the SET of records its hypothesis cites, which does not fit in 400
+    chars. Defaulting to `config.NLI_MAX_CHARS` keeps every existing caller byte-identical.
+    """
     if not pairs:
         return []
     bs = max(1, int(batch_size or config.NLI_BATCH))
+    mc = max(1, int(max_chars or config.NLI_MAX_CHARS))
     out = [0.0] * len(pairs)
     inputs, idx = [], []
     for i, (p, h) in enumerate(pairs):
-        p = (p or "").strip()[:config.NLI_MAX_CHARS]
+        p = (p or "").strip()[:mc]
         h = (h or "").strip()
         if p and h:
             inputs.append(_pair_input(p, h))   # proper pair encoding — see _pair_input
@@ -141,7 +150,7 @@ def entailment_scores(pairs, batch_size=None):
     ckey = {}
     if model_cache.enabled():
         for j, d in enumerate(inputs):
-            ckey[j] = model_cache.key("nli", config.NLI_MODEL, str(config.NLI_MAX_CHARS),
+            ckey[j] = model_cache.key("nli", config.NLI_MODEL, str(mc),
                                       d["text"], d["text_pair"])
         hits = model_cache.get_many(list(ckey.values()))
         keep_in, keep_idx, keep_key = [], [], []

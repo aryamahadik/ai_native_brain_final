@@ -915,7 +915,6 @@ function lastUserText(messages: unknown[]): string {
 }
 
 type AttachmentArtifactMode = "records" | "document";
-type DocumentArtifactKind = "document" | "diagram";
 
 /** Whether the user is asking us to turn their attachment into something visual.
  *
@@ -964,8 +963,12 @@ function wantsArchitectureDiagram(q: string): boolean {
   if (/\b(?:architecture|architectural|block\s*(?:diagram|map)|system\s*(?:diagram|map)|flow\s*(?:diagram|map)|flowchart|diagram)\b/i.test(query)) {
     return true;
   }
-  const architecture = hasNearIntentWord(query, "architecture", 2);
-  const diagram = hasNearIntentWord(query, "diagram", 1);
+  // Tolerances measured against the user's real typos: "archotectural" is 3 Levenshtein edits from
+  // "architecture" and "digaram" is 2 from "diagram" — both must resolve to the diagram renderer.
+  // The corroborating second term (diagram/block/flow) keeps a single fuzzy word harmless, and the
+  // length guard in hasNearIntentWord already blocks unrelated words ("diamond" vs "diagram" = 4).
+  const architecture = hasNearIntentWord(query, "architecture", 3);
+  const diagram = hasNearIntentWord(query, "diagram", 2);
   const blockOrFlow = /\b(?:block|system|flow|map)\b/i.test(query);
   return (architecture && (diagram || blockOrFlow)) || (diagram && blockOrFlow);
 }
@@ -1175,6 +1178,75 @@ function attachmentArtifactDraftId(
   return `${kind}:${attachmentId}:${rootId}`.slice(0, 64);
 }
 
+/* THE DOCUMENT'S TEXT, BOUNDED — the model must READ the file to reason about it.
+ *
+ * `compactAttachmentBodiesForArtifact` replaces every envelope with `[attached: NAME]`.  That is
+ * right for a DATA file (its numbers must come from analyze_data, never from a truncated copy in
+ * chat) and it was catastrophic for a document: the model was handed a filename and nothing else,
+ * so a request to "generate the html visualisation of this" had literally no content to reason
+ * about.  Whatever it produced could only be generic — it had never seen the document.
+ *
+ * Reading is CHEAP and writing is EXPENSIVE, and only the second one ever caused a timeout:
+ * BLUEPRINT.md is 47k characters ≈ 12k input tokens against a 1M context, while the measured
+ * 390-906s failures were all OUTPUT — a model retyping a file into one tool argument.  So the
+ * document goes IN, and the cap below is a STRUCTURAL guard on the other direction: past it the
+ * model cannot transcribe what it cannot see, and build_document (server-side, original bytes)
+ * remains the path to the complete text.  Prompt-only guards have already been measured
+ * insufficient for exactly this failure, which is why this is a cap and not a sentence.
+ */
+const DOCUMENT_CONTEXT_MAX_CHARS = Number(
+  process.env.AICHAT_DOCUMENT_CONTEXT_MAX_CHARS || 60_000,
+);
+
+function boundAttachmentBodies(messages: unknown[], maxChars: number): unknown[] {
+  return (sanitizeForModel(messages) as {
+    parts?: { type?: string; text?: string }[];
+  }[]).map((m) => ({
+    ...m,
+    parts: (m.parts ?? []).map((p) => {
+      if (p?.type !== "text" || typeof p.text !== "string") return p;
+      ATTACHMENT_BLOCK.lastIndex = 0;
+      const text = p.text.replace(ATTACHMENT_BLOCK, (whole: string, attrs: string) => {
+        const open = `<attachment${attrs ?? ""}>`;
+        const body = whole.slice(open.length, whole.length - "</attachment>".length);
+        if (body.length <= maxChars) return whole;
+        // Truncation is DECLARED, never silent, and it names the tool that can still see the rest.
+        return (
+          `${open}${body.slice(0, maxChars)}\n[... truncated for reasoning: ` +
+          `${body.length.toLocaleString("en-US")} characters in the original. Call build_document ` +
+          `for the complete text — it reads the stored file server-side.]</attachment>`
+        );
+      });
+      return { ...p, text };
+    }),
+  }));
+}
+
+/** Injected on a document-artifact turn. The model owns the turn and picks the tool; this teaches
+ *  what each one is FOR, and the one thing that must not happen (transcription into render_html). */
+const DOCUMENT_ARTIFACT_DIRECTIVE = [
+  "A DOCUMENT IS ATTACHED AND THEY WANT AN HTML ARTIFACT FROM IT. Its text is in this conversation.",
+  "READ IT FIRST and reason about what it actually says — the whole value here is your judgement",
+  "about the content, not a mechanical re-render of it.",
+  "",
+  "Choose the tool that matches what they asked for:",
+  "· A VISUALISATION, diagram, map, dashboard, poster, 'make it beautiful', or anything DESIGNED →",
+  "  render_html. Work out what the document's real structure is — its stages, lanes, layers,",
+  "  phases, the relationships between them, the handful of numbers that matter — and build ONE",
+  "  self-contained page that SHOWS that. Decide what to leave out. A wall of every heading is not",
+  "  a visualisation.",
+  "· The COMPLETE text typeset as a readable page ('convert this to html', 'reader page', 'the",
+  "  whole document') → build_document. It reads the original file server-side and preserves",
+  "  everything, which you cannot do by hand.",
+  "· The source's own architecture map, derived mechanically from its headings → build_diagram.",
+  "",
+  "⚠️ SYNTHESISE, NEVER TRANSCRIBE. render_html is ONE tool argument: every character is an output",
+  "token and nothing renders until the last one arrives, so copying the document into it is the",
+  "measured 390-906s timeout. Keep the page under ~15 KB and get depth from CODE — one chart",
+  "function called six times, one card template looped — not from repeated markup.",
+  "If a fact is not in the document, do not put it on the page.",
+].join("\n");
+
 function makeTools(
   cookie: string,
   sink: SourceHit[],
@@ -1183,7 +1255,12 @@ function makeTools(
   attachmentId = "",
   reportDraftId = "",
   documentDraftId = "",
-  /** A derived-file renderer is active, so raw model-authored HTML must never be opened. */
+  /** Stable artifact key for build_diagram, so a map and a reader page from the same file are two
+   *  previews rather than one overwriting the other. */
+  diagramDraftId = "",
+  /** The lane that FORBIDS raw model-authored HTML this turn, or null when it is allowed.
+   *  "records" = a data file, whose figures must come from analyze_data rather than hand-typed
+   *  markup. A document turn passes null once its deterministic renderer has declined a repeat. */
   attachmentArtifactMode: AttachmentArtifactMode | null = null,
   /** Turn attachments `{id, name}` — so a model-passed filename still resolves to `fil_…`. */
   attachmentCatalog: { id: string; name: string }[] = [],
@@ -1753,6 +1830,52 @@ function makeTools(
           };
         } catch (e) {
           return { ok: false, error: `could not build the document (${String((e as Error)?.message).slice(0, 160)})` };
+        }
+      },
+    }),
+
+    /* The mechanical counterpart to render_html for architecture asks. It derives lanes and labels
+       from the ORIGINAL file server-side, so it is faithful to the source's own structure but takes
+       no direction — it cannot emphasise, omit, or lay anything out to the user's taste. That is
+       exactly the trade the model should be making deliberately: this for "the structure as the
+       file defines it", render_html when they want something designed. It was previously reachable
+       only from a hard pre-turn route, which is why every document turn produced a template. */
+    build_diagram: tool({
+      description:
+        "Render an architecture/block diagram MECHANICALLY from an attached document: the server " +
+        "reads the original file and derives the stages and lanes from its own structure. Use this " +
+        "when they want the source's real structure faithfully, or the document is too large to " +
+        "reason over. If they want a DESIGNED visualisation — your own layout, emphasis, or " +
+        "selection — use render_html instead. Pass only an optional title, never HTML or source text.",
+      inputSchema: z.object({
+        attachment_id: z.string().optional()
+          .describe("optional fil_… storage id; omit to use the selected attachment, never pass a filename"),
+        title: z.string().max(180).optional()
+          .describe("optional concise diagram title; omit to derive it from the source"),
+      }),
+      execute: async (input) => {
+        const id = resolveAttachment(input.attachment_id);
+        if (!id) return { ok: false, error: "no attached document to map" };
+        try {
+          const d = await backendJson(cookie, "/api/insights/diagram", {
+            method: "POST",
+            body: {
+              attachment_id: id,
+              title: input.title || "",
+              // Its own artifact key, so a diagram never overwrites a reader page or an invented
+              // render_html document from the same conversation.
+              draft_id: diagramDraftId || "",
+            },
+          });
+          if (!d?.ok) return { ok: false, error: d?.error || "could not build the diagram" };
+          return {
+            ok: true,
+            artifact_id: d.artifact_id || d.artifact?.id,
+            title: d.title || d.artifact?.title || input.title || "Architecture map",
+            bytes: d.bytes ?? d.artifact?.bytes,
+          };
+        } catch (e) {
+          return { ok: false, error: `could not build the diagram (${String((e as Error)?.message).slice(0, 160)})` };
         }
       },
     }),
@@ -2893,84 +3016,6 @@ function missingKeyResponse(messages: unknown[], keyEnv: string) {
 
 /* The turn itself. `POST` below is a thin wrapper that guarantees every throw in here still
    reaches the user as readable chat text — see the wrapper for why that is not optional. */
-/**
- * Direct artifact stream for a document attachment.
- *
- * There is intentionally no model call in this path.  A Markdown plan already contains the
- * structure needed for a reader page or architecture map, and waiting for a model to decide to
- * invoke a tiny tool is still a pre-tool silent gap.  More importantly, a fallback to
- * `render_html` asks the model to serialise an entire page before any tool can execute — the exact
- * timeout in the user's screenshot.  Emit the real tool call first, then let the authenticated
- * backend read/render/store the original bytes.  The dot-matrix indicator therefore appears
- * immediately and its “saving and validating” phase describes actual work, not simulated progress.
- */
-function directDocumentArtifactResponse(
-  messages: unknown[],
-  cookie: string,
-  attachmentId: string,
-  draftId: string,
-  kind: DocumentArtifactKind,
-) {
-  const isDiagram = kind === "diagram";
-  const toolName: "build_diagram" | "build_document" = isDiagram
-    ? "build_diagram"
-    : "build_document";
-  const endpoint = isDiagram ? "/api/insights/diagram" : "/api/insights/document";
-  const label = isDiagram ? "architecture diagram" : "HTML document";
-  const stream = createUIMessageStream({
-    originalMessages: messages as never,
-    onError: explainError,
-    execute: async ({ writer }) => {
-      const messageId = `msg-${crypto.randomUUID()}`;
-      const toolCallId = `artifact-${crypto.randomUUID().slice(0, 8)}`;
-      const input = { title: "" };
-      writer.write({ type: "start", messageId });
-      writer.write({ type: "start-step" });
-      // This pair is deliberately before the backend request.  It creates the visible live tool
-      // state immediately, whereas native model tool calls cannot exist until their whole JSON
-      // argument has arrived from the provider.
-      writer.write({ type: "tool-input-start", toolCallId, toolName });
-      writer.write({ type: "tool-input-delta", toolCallId, inputTextDelta: JSON.stringify(input) });
-      writer.write({ type: "tool-input-available", toolCallId, toolName, input });
-
-      let output: { ok: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string };
-      try {
-        const d = await backendJson(cookie, endpoint, {
-          method: "POST",
-          body: { attachment_id: attachmentId, title: "", draft_id: draftId },
-        }) as {
-          ok?: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string;
-          artifact?: { id?: string; title?: string; bytes?: number };
-        };
-        output = d?.ok
-          ? {
-              ok: true,
-              artifact_id: d.artifact_id || d.artifact?.id,
-              title: d.title || d.artifact?.title || (isDiagram ? "Architecture map" : "Document"),
-              bytes: d.bytes ?? d.artifact?.bytes,
-            }
-          : { ok: false, error: d?.error || `could not build the ${label}` };
-      } catch (e) {
-        output = { ok: false, error: `could not build the ${label} (${errText(e).slice(0, 180)})` };
-      }
-      writer.write({ type: "tool-output-available", toolCallId, output });
-
-      const textId = `artifact-text-${crypto.randomUUID().slice(0, 8)}`;
-      writer.write({ type: "text-start", id: textId });
-      writer.write({
-        type: "text-delta",
-        id: textId,
-        delta: output.ok
-          ? `Created the ${label} from the complete attached source. Open the preview beside this chat.`
-          : `I couldn’t create the ${label}: ${output.error || "the renderer did not return an artifact"}.`,
-      });
-      writer.write({ type: "text-end", id: textId });
-      writer.write({ type: "finish-step" });
-      writer.write({ type: "finish" });
-    },
-  });
-  return createUIMessageStreamResponse({ stream });
-}
 
 async function runTurn(req: Request): Promise<Response> {
   // `config` (the old picker's modelName/reasoningEffort) is deliberately NOT read — the model is
@@ -3040,12 +3085,21 @@ async function runTurn(req: Request): Promise<Response> {
   );
   const dataReportTurn = attachmentArtifactMode === "records";
   const documentArtifactTurn = attachmentArtifactMode === "document";
+  /* Typo-tolerant diagram intent, now a HINT rather than a route. It no longer decides which
+     renderer runs — the model does, having read the document — but a mangled "archotectural block
+     digaram" still deserves to be recognised, so it is stated plainly in the directive instead of
+     being left for the model to spot. */
   const architectureDiagramTurn = documentArtifactTurn && wantsArchitectureDiagram(text);
-  const draftKind: AttachmentArtifactMode | "diagram" | null = architectureDiagramTurn
-    ? "diagram"
-    : attachmentArtifactMode;
-  const attachmentDraftId = draftKind
-    ? attachmentArtifactDraftId(messages, attachmentId, draftKind)
+  const attachmentDraftId = attachmentArtifactMode
+    ? attachmentArtifactDraftId(messages, attachmentId, attachmentArtifactMode)
+    : "";
+  /* Each artifact KIND keeps its own stable key, so asking for a map and then a reader page from
+     one file leaves two previews rather than one silently overwriting the other. */
+  const documentDraftId = documentArtifactTurn
+    ? attachmentArtifactDraftId(messages, attachmentId, "document")
+    : lastToolCallId(messages, "build_document");
+  const diagramDraftId = documentArtifactTurn
+    ? attachmentArtifactDraftId(messages, attachmentId, "diagram")
     : "";
 
   // An attachment artifact must never fall back to raw `render_html`. A clear, immediate reply is
@@ -3057,15 +3111,24 @@ async function runTurn(req: Request): Promise<Response> {
         "The file was not sent to the raw HTML generator, so it has not been truncated or timed out. Try a Markdown, text, PDF, Word, JSON, CSV, or spreadsheet file.",
     );
   }
-  if (documentArtifactTurn) {
-    return directDocumentArtifactResponse(
-      messages,
-      cookie,
-      attachmentId,
-      attachmentDraftId,
-      architectureDiagramTurn ? "diagram" : "document",
-    );
-  }
+  /* NO PRE-TURN DOCUMENT ROUTE. This is the root fix, and it is a DELETION.
+   *
+   * A document attachment used to return here without ever reaching the model, into a renderer that
+   * is a PURE FUNCTION of the file and accepts no instruction (its tool input was literally
+   * `{title:""}`).  So every document produced the same template: a table of contents and 81
+   * typeset sections, in ~300ms, no matter what was asked for — and on a re-ask, the identical
+   * bytes again.  1 second was always the tell; a 21 KB page is ~6,000 tokens and this provider
+   * streams ~93 tok/s, so that response never touched a model.
+   *
+   * The turn now goes to the loop with the document READABLE (see boundAttachmentBodies) and all
+   * three artifact tools registered: render_html to design something, build_document for the
+   * faithful full text, build_diagram for the source-derived map.  Nothing is lost — the two
+   * deterministic renderers are the same endpoints, now CHOSEN rather than imposed — and it matches
+   * how the rest of this route already works: one model, native tool calling, no pre-turn router.
+   *
+   * DATA files keep their hard rule below (analyze_data → build_report). That is not a routing
+   * preference: a statistic must be computed by a script, never typed by a model.
+   */
 
   // THE MODEL IS PINNED. There is no picker, so the client's `config` is ignored entirely: every
   // turn runs DEFAULT_MODEL at DEFAULT_REASONING_EFFORT, with FALLBACK_MODEL_IDS behind it.
@@ -3088,10 +3151,6 @@ async function runTurn(req: Request): Promise<Response> {
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
 
-  // Structured attachments reach the measured data pipeline below. Document attachments already
-  // returned through `directDocumentArtifactResponse`, so neither source bytes nor a giant HTML
-  // argument ever enter the model loop.
-
   const tools = makeTools(
     cookie,
     sourceSink,
@@ -3101,15 +3160,28 @@ async function runTurn(req: Request): Promise<Response> {
     // the model was shown (see lastAttachmentId)
     attachmentId,
     dataReportTurn ? attachmentDraftId : lastToolCallId(messages, "build_report"),
-    lastToolCallId(messages, "build_document"),
-    attachmentArtifactMode,
+    documentDraftId,
+    diagramDraftId,
+    /* Which lane still FORBIDS raw model-authored HTML — and it is now ONLY the data lane, whose
+       figures must come from analyze_data rather than hand-typed markup. Passing "document" here
+       is what left the model with no way to answer a document request at all: the pre-turn route
+       returned a template before the loop ran, and if anything ever did reach the loop, render_html
+       refused it. Between them there was no path on which a document artifact could reflect what
+       was actually asked for. */
+    dataReportTurn ? "records" : null,
     attachmentCatalog,
   );
   type ToolName = keyof typeof tools;
   // Data uses a per-step allow-list below: count first, then render from that measured receipt.
-  const modelMessages = attachmentArtifactMode
+  /* A DATA file's body is still stripped — its figures must come from analyze_data reading the
+     ORIGINAL file, and a truncated copy in chat is exactly what a model hand-types a wrong number
+     from. A DOCUMENT is the opposite case: reasoning about it IS the task, so its text goes in,
+     bounded (see boundAttachmentBodies). */
+  const modelMessages = dataReportTurn
     ? compactAttachmentBodiesForArtifact(messages)
-    : sanitizeForModel(messages);
+    : documentArtifactTurn
+      ? boundAttachmentBodies(messages, DOCUMENT_CONTEXT_MAX_CHARS)
+      : sanitizeForModel(messages);
 
   const result = streamText({
     model: chatModel,
@@ -3121,6 +3193,14 @@ async function runTurn(req: Request): Promise<Response> {
       ROUTER_GUIDE,
       forcedWeb ? WEB_COMMAND_DIRECTIVE : "",
       dataReportTurn ? DATA_ATTACHMENT_DIRECTIVE : "",
+      documentArtifactTurn ? DOCUMENT_ARTIFACT_DIRECTIVE : "",
+      architectureDiagramTurn
+        ? "THIS ASK READS AS AN ARCHITECTURE / BLOCK DIAGRAM (allowing for typos). Decide between " +
+          "designing one yourself with render_html — reading the document and laying out its real " +
+          "stages, lanes and the flow between them — and build_diagram, which derives that map " +
+          "mechanically from the source. Prefer render_html when they asked for something visual, " +
+          "beautiful, or 'perfect'; that wording is a request for judgement, not a transcription."
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n"),

@@ -189,7 +189,8 @@ class InvestigationQualityTests(unittest.TestCase):
 
         with patch.object(synthesize.llm, "have_keys", return_value=True), \
              patch.object(synthesize.llm, "complete_stream", side_effect=fake_complete), \
-             patch.object(synthesize.verifier, "entailment_scores", side_effect=lambda pairs: [1.0] * len(pairs)), \
+             patch.object(synthesize.verifier, "entailment_scores",
+                          side_effect=lambda pairs, **kw: [1.0] * len(pairs)), \
              patch.object(synthesize.viz_mod, "chart_menu", return_value=[]):
             result = synthesize.synthesize(
                 KG(), "Why did activation fall?", r8,

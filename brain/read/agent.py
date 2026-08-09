@@ -400,6 +400,7 @@ def explore(kg, query, primary_hypothesis="", survivors=None, event_scan=None,
 
     # ── Phase 2: LLM ReAct (optional extra depth) ──
     llm_budget = max(0, config.AGENT_MAX_STEPS - len(steps))
+    call_cache = {}
     for step_i in range(llm_budget + 1):
         force_finish = step_i == llm_budget
         prompt = "\n\n".join(transcript)
@@ -440,7 +441,19 @@ def explore(kg, query, primary_hypothesis="", survivors=None, event_scan=None,
                 "get_node, neighbors, find_path, compare, aggregate_events, finish.")
             continue
 
+        sig = json.dumps([tool, inp], sort_keys=True, default=str)
+        key = (tool, sig)
+        if key in call_cache and not force_finish:
+            obs, seen = call_cache[key]
+            _append_step(steps, valid_ids, tool, inp, thought, obs, seen, transcript, on_step)
+            transcript.append(
+                f"SYSTEM: '{tool}' with this exact input already ran earlier — its result is a "
+                "pure read of the same evidence and is REUSED above (nothing new). Do NOT call "
+                "it again with the same input; explore elsewhere or finish.")
+            result["steps"] = steps
+            continue
         obs, seen = _run_tool(kg, tool, inp, query_emb_cache, scan_ctx)
+        call_cache[key] = (obs, seen)
         _append_step(steps, valid_ids, tool, inp, thought, obs, seen, transcript, on_step)
         result["steps"] = steps
 

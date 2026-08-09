@@ -5968,6 +5968,87 @@ with select options resolved, checkbox state, nesting, tables, code fence → de
 `tsc` clean + production build clean · changelog tests 8/8 · all 7 repo gates green. Knobs:
 `PAGES_ATTACH_MAX_CHARS`, `PAGES_ATTACH_SUBPAGE_DEPTH`, `PAGES_ATTACH_SUBPAGE_MAX`.
 
+## 0cb. INVESTIGATION — "I cannot verify a root cause": ONE measurement, taken wrong, stated three times (2026-08-09)
+
+User: an investigation over a membership-churn corpus returned the `_hypothesis_only_narrative`
+template ("Verdict / What is grounded / What would verify it", Confidence: low) with three stated
+reasons, where the same system had previously shipped a full cited causal answer at medium
+confidence. Verify: **`PYTHONPATH=. python3 tools/verify_causal_gate.py [--nli]`** — 8 gate groups,
+28 checks, mutation-tested 6/6. `--nli` adds the real DeBERTa checks.
+
+**THE THREE REASONS WERE ONE MEASUREMENT.** `_causal_evidence_gate` appended
+"no product-aligned telemetry passed the evidence contract", "only 0% of the causal claim chain was
+NLI-entailed" and "the hypothesis-ledger causal path is not directly entailed by its cited
+evidence". Read the predicates: `chain_grounded` and `path_grounded` are the SAME comparison
+(`pass_rate >= ANSWER_CAUSAL_MIN_GROUNDING`), and `qualitative_causal_proof` — the only thing that
+can suppress reason 1 without telemetry — requires both. So all three collapse to one number, and a
+reader saw three independent evidentiary failures where the system had run one test. That number was
+then produced two different wrong ways:
+
+**① THE PREMISE WAS THE WRONG SHAPE — a causal claim was scored against ONE record.** `_premise_for`
+returns the text of a single cited ref, but a causal chain claim ("the hardcoded currency caused the
+declines") is an INFERENCE over the SET of records the hypothesis cites: it is true of the set and of
+no single member. Single-premise NLI therefore cannot entail it however well evidenced it is. That is
+a category error, not a threshold to tune. MEASURED on real record/claim shapes, single-ref →
+cited-set: true claims kept **3/6 → 6/6**, fabrications admitted **0/4 → 0/4**; a correct causal link
+went **0.000 → 0.990**, and a near-verbatim restatement of its own premise went **0.499 → 0.996**.
+The gate got BETTER at discriminating, which is the only reason widening it is safe. NEW
+`_chain_premise` builds premise = own record FIRST (so truncation only ever drops corroboration,
+never the cited record) then the siblings, to `ANSWER_NLI_PREMISE_CHARS` (1200).
+⚠️ **`NLI_MAX_CHARS` stays 400** — that is the WRITE path's calibrated truncation, `NLI_ENTAIL_KEEP`/
+`NLI_REVIEW_LOW` were derived at exactly it, and it gates what enters the KG. `entailment_scores`
+took an optional `max_chars` instead, defaulting to the old constant so every existing caller is
+byte-identical, with the actual value folded into the model-cache key so scores computed at one
+truncation are never reused at another.
+
+**② AN UNRESOLVABLE PREMISE WAS COUNTED AS A REFUTED CLAIM — this is what produced the literal 0%.**
+`_premise_for` returns `""` whenever a ref's node carries no retrievable text, and
+`verifier.entailment_scores` maps an empty premise to **exactly 0.0**. The old loop still did
+`checked += 1; ok = False`, so a chain whose evidence text could not be resolved scored a clean
+`0/N = 0%` — on the wire indistinguishable from a chain whose every claim was tested and refuted, and
+it drove all three gate reasons at once. **A missing measurement must not render as a measured zero**
+(the same rule this file already carries for `capped`, for `tracking_metric`, and for the scraper's
+`llm` ledger). `_nli_gate_chain` now returns a 5-tuple with `unmeasured`, excludes those rows from the
+denominator, flags each row, logs once, and the withheld reason SAYS "could not be retrieved" rather
+than quoting a percentage. ⚠️ The obvious risk of that fix is the opposite error — nine unmeasurable
+claims and one entailed reads 100% — so `ANSWER_MIN_MEASURED_CLAIMS` (2) is the floor that stops a
+false negative becoming a false positive; `checked=None` preserves the old semantics for callers that
+do not track measurability.
+
+**③ THERE WAS NO REACHABLE QUALITATIVE ROUTE.** The only override, `smoking_gun`, requires
+`_structural_confidence == "high"`, which requires a VERSION COHORT (≥2 versions, ≥50 tagged events,
+≥85% failure against a ≤15% healthy build, ≥3 tools). A Jira/Slack/Confluence/Linear corpus cannot
+produce a version breakdown **at all**, so for a document-only investigation the escape hatch was
+unreachable BY CONSTRUCTION and the verdict fell back entirely to DeBERTa entailment of free prose —
+which `synthesize.py` already documents in three separate places as scoring a correct narrative near
+0. That combination withholds the verdict on every qualitative investigation regardless of how strong
+the documents are, and it is why the user's PRAISED answer (checkout: Slack + Sentry + Datadog +
+Intercom + Jira, with a version cohort) passed while the churn one did not — **same code, different
+corpus shape**. NEW `_qualitative_corroboration` is the document-sourced analogue of "≥3 independent
+tools reporting one named error": ≥`QUAL_CORROB_MIN_RECORDS` (3) distinct F-records on the
+hypothesis's own path, spanning ≥`QUAL_CORROB_MIN_SOURCES` (2) independent connected tools. **It is
+not a bypass** — it still requires a grounding FLOOR (`QUAL_CORROB_MIN_GROUNDED`, 0.34), so a path
+where nothing entails stays withheld, and `_causal_confidence_cap` still runs, so a corroborated
+qualitative case lands at medium and can never inherit "high" by this route. The gate now returns
+`verified_by` naming WHICH of the three routes allowed the verdict.
+
+**MEASURED end-to-end on a realistic qualitative pack: chain pass_rate 0.50 → 0.75** (crosses the 0.60
+verdict threshold via the PRIMARY route, without needing the corroboration override), **0/4 recombined
+fabrications admitted.**
+⚠️ **HONEST LIMITS.** DeBERTa stays noisy in BOTH directions even with the correct premise — on an
+adversarial suite it still rejected a true temporal-ordering claim (0.004) and admitted one recombined
+fabrication that conflated 62 EVENTS with 62 MEMBERS (0.631). That is exactly why NLI is now one input
+among three routes rather than the sole arbiter, and why the corroboration route keeps a grounding
+floor. And the reproduction of the user's *specific* 0% is INFERRED from the mechanism, not captured:
+a faithful reconstruction of their six listed records scores 0.8 even BEFORE the fix, so their run
+must have hit the empty-premise path (②) rather than merely a low score — the fix closes both, but
+only ② explains an exact 0.
+⚠️ **A MUTATION THAT CRASHES READS AS "NOT CAUGHT".** The first M5 mutation desynced `rows` from
+`pairs`, raised IndexError, and the harness's `grep -c '^FAIL'` counted the traceback as zero
+failures — a false negative I nearly accepted. Mutation harnesses must assert the mutation APPLIED
+and detect a crash separately (§0ca, second instance). Knobs: `READ_ANSWER_NLI_PREMISE_CHARS`,
+`READ_ANSWER_MIN_MEASURED_CLAIMS`, `READ_QUAL_CORROB_MIN_RECORDS`/`_MIN_SOURCES`/`_MIN_GROUNDED`.
+
 ## 0ca. WEB SCRAPER REBUILD — P0-P12 + Track G: instrumentation, bypass, deterministic extraction, the wizard, the driver licence, the clearance economy, dynamic pagination, contexts, concurrency, and good-faith crawling (2026-08-08)
 
 Verify: **`python3 tools/run_all_gates.py`** — the whole suite, **1790 passed, 0 failed across 15

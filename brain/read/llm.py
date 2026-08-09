@@ -346,8 +346,11 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
              small=False, repair=None, seed=None):
     """One blocking chat completion. EVERY model funnels through the product chain
     (`brain.llm_core.call_llm_with_fallback` — the ONE model: deepseek-v4-flash on DeepInfra).
-    Only an explicit slash-less slug (legacy Mistral jury pin) keeps the old Mistral-key-pool
-    path (specialized 3B swarm, kept strictly for rollback).
+    The single deliberate exception is the R5 Node-Jury: its slash-less slug
+    (`config.JURY_MODEL`, default ministral-3b-2512) keeps the Mistral-key-pool path
+    (specialized 3B swarm, independent keys/rate — so jury votes survive a primary-provider
+    outage and stay cheap); an explicit slash-ful `READ_JURY_MODEL` pin folds the jury back
+    into the chain.
 
     `small=True` (opt-in, default False) routes this ONE call to `SMALL_MODEL` (the same
     single model) regardless of `model=` — for genuinely small/structured calls
@@ -772,11 +775,13 @@ def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
                 max_tokens=None, on_progress=None):
     """Run the jury over `prompts`, `votes` times each.
 
-    SINGLE-MODEL brain (the daily path): `model` carries a slash (JURY_MODEL defaults to the
-    chain primary — DeepSeek V4 Flash on DeepInfra) → a threaded fan-out where EVERY vote goes
-    through `complete()` → the ONE model, with per-vote seeds. No extra keys, no extra models.
-    The Mistral multi-key AIMD fan-out survives only for an explicit slash-less READ_JURY_MODEL
-    pin (legacy rollback).
+    JURY tiers are the ONE deliberate small-call exception to the single-model brain: the
+    slash-less default `config.JURY_MODEL` (ministral-3b-2512) takes the Mistral multi-key
+    AIMD fan-out — independent keys/rates, immune to a primary-provider outage, ~1.5s for
+    3 votes. Every OTHER read-path model (routing / decompose / hypothesize / agent / synth /
+    metric — slash-ful) funnels through `complete()` → `brain.llm_core` → the ONE chain
+    primary (DeepSeek V4 Flash on DeepInfra), with per-vote seeds. An explicit slash-ful
+    READ_JURY_MODEL pin folds the jury back into the chain (rollback lane).
 
     Returns a list aligned with `prompts`; each entry is a list of `votes` results
     (parsed dict when json_mode, else text; None for any vote that failed). Never

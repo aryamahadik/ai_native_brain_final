@@ -409,7 +409,13 @@ export const PageExportCard: ToolCallMessagePartComponent = ({ result, status })
   );
 };
 
-type HtmlResult = { ok?: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string };
+type HtmlResult = {
+  ok?: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string;
+  receipt?: {
+    source_chars?: number; source_total_chars?: number | null; source_truncated?: boolean;
+    nodes?: number; lanes?: number; headings?: number;
+  };
+};
 
 /** A model-authored HTML document: preview it, or turn it into a real page.
  *  Same shape as the page card — export runs IN PLACE and its durable memory is server-side. */
@@ -513,6 +519,14 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
   };
 
   const kb = r.bytes ? `${Math.max(1, Math.round(r.bytes / 1024))} KB` : "";
+  /* The reading proof: the renderer stores the attached source's own numbers in the receipt, so
+     the card can say "it read YOUR document" instead of reading like a canned page. No invented
+     figures — only fields the backend actually reported. */
+  const rc = r.receipt ?? {};
+  const rcChars = rc.source_chars ?? rc.source_total_chars ?? 0;
+  const rcLine = rcChars > 0
+    ? `Read ${rcChars.toLocaleString("en-US")} chars${rc.nodes ? ` · ${rc.nodes} stages` : ""}${rc.lanes ? ` · ${rc.lanes} lanes` : ""}${rc.headings && !rc.nodes ? ` · ${rc.headings} sections` : ""}${rc.source_truncated ? " · truncated for render" : ""}`
+    : "";
   return (
     <div className={cn("aui-pgcard", page && "aui-pgcard--done")}>
       {page ? <CheckIcon className="size-3.5 aui-pgcard-ico" /> : <CodeIcon className="size-3.5 aui-pgcard-ico" />}
@@ -522,7 +536,7 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
           {err ? <span className="aui-pgcard-errtext">{err}</span>
             : previewErr ? <span className="aui-pgcard-errtext">{previewErr}</span>
             : page ? "Created in Pages"
-            : `Web page${kb ? ` · ${kb}` : ""} · runs isolated`}
+            : `Web page${kb ? ` · ${kb}` : ""} · runs isolated${rcLine ? ` · ${rcLine}` : ""}`}
         </div>
       </div>
       <button type="button" className="aui-pgcard-btn" onClick={() => void show()}>
