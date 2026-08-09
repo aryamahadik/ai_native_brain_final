@@ -2750,6 +2750,24 @@ solution cluster cannot regain a false nearest-hypothesis link through a legacy 
 backfill stamps `post_evidence_v` and routes legacy statements through the same typed policy once; it never
 reruns the investigation or discards a raw capture.
 
+## 0s. WIRE @Vernais — normal conversation context + resilient replies (2026-08-08)
+
+Wire mentions are conversation-first normal chat by default. `livechat/agent.py` calls the same
+`server._chat_stream_with_fallback` chain used by the main AI chat, so a temporary failure of the selected
+provider transparently tries the configured fallbacks before Wire posts an error. This replaces the former
+single-attempt `agentloop` path for ordinary `@Vernais` messages—the source of the visible `RuntimeError` /
+"couldn't reach the model" failures on greetings and summaries. The multi-tool loop remains explicit opt-in
+only (`LC_AGENT_TOOLS=1`); default Wire sends no tool schemas and does not cold-start the KG worker.
+
+The prompt window is an enforced **50-message maximum**. With no explicit date, it contains the newest 50
+messages in the current conversation; if a date is named (`YYYY-MM-DD`, month-name dates, today, yesterday),
+it contains that calendar day's messages, also capped at 50. `livechat.store.list_messages_for_date` performs
+the date predicate in ArcadeDB (rather than filtering a fixed oldest history scan), returns an exact count for
+the truncation receipt, and includes a thread root with its replies. A character-budget override preserves the
+newest messages, never the oldest part of the 50-message window. `python3 -m tools.verify_lc_agent` proves the
+direct date query, last-50 boundary, fallback adapter, and an acknowledgement-to-persisted-reply normal-path
+run with no database/network dependency.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

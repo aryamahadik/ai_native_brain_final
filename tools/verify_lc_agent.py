@@ -37,31 +37,38 @@ def check(gate, cond, msg):
 def gate_mentions():
     print("\nG1 mention detection")
     from livechat import agent_identity as ident
-    cases = [
-        ("@vernais how many stripe charges", None, True, "hand-typed handle, no ids"),
-        ("hey @vern can you look", None, True, "short handle"),
-        ("@ai summarize this thread", None, True, "alias"),
-        ("@VERNAIS shouting", None, True, "case-insensitive"),
-        ("ask me@vernais.ai about it", None, False, "email must not fire"),
-        ("@vernaisbot is a different thing", None, False, "prefix must not fire"),
-        ("nothing to see here", None, False, "no mention"),
-        ("plain text", ["some-other-id"], False, "unrelated mention id"),
-    ]
-    for text, ids, want, why in cases:
-        check("G1", ident.mentions_agent(text, ids) is want, f"{why} → {want}")
-    # the id path
-    uid = ident.agent_user_id()
-    check("G1", bool(uid), "agent identity resolves")
-    if uid:
-        check("G1", ident.mentions_agent("no handle in this text", [uid]) is True,
-              "id path fires with no handle in the text")
-    # stripping leaves the actual request
-    check("G1", ident.strip_mention("@vernais  how many charges?") == "how many charges?",
-          "strip_mention leaves the request only")
-    # handles must be ordered longest-first or the alternation eats a prefix
-    hs = list(ident.AGENT_HANDLES)
-    check("G1", hs == sorted(hs, key=len, reverse=True),
-          "handles sorted longest-first (alternation is first-match-wins)")
+    # This is a pure parsing gate. Seed the cached id so it never reaches ArcadeDB just to prove a
+    # hand-typed @handle works; provisioning itself is exercised by the authenticated bootstrap flow.
+    old_uid = ident._agent_uid
+    ident._agent_uid = "agent_test_id"
+    try:
+        cases = [
+            ("@vernais how many stripe charges", None, True, "hand-typed handle, no ids"),
+            ("hey @vern can you look", None, True, "short handle"),
+            ("@ai summarize this thread", None, True, "alias"),
+            ("@VERNAIS shouting", None, True, "case-insensitive"),
+            ("ask me@vernais.ai about it", None, False, "email must not fire"),
+            ("@vernaisbot is a different thing", None, False, "prefix must not fire"),
+            ("nothing to see here", None, False, "no mention"),
+            ("plain text", ["some-other-id"], False, "unrelated mention id"),
+        ]
+        for text, ids, want, why in cases:
+            check("G1", ident.mentions_agent(text, ids) is want, f"{why} → {want}")
+        # the id path
+        uid = ident.agent_user_id()
+        check("G1", bool(uid), "agent identity resolves")
+        if uid:
+            check("G1", ident.mentions_agent("no handle in this text", [uid]) is True,
+                  "id path fires with no handle in the text")
+        # stripping leaves the actual request
+        check("G1", ident.strip_mention("@vernais  how many charges?") == "how many charges?",
+              "strip_mention leaves the request only")
+        # handles must be ordered longest-first or the alternation eats a prefix
+        hs = list(ident.AGENT_HANDLES)
+        check("G1", hs == sorted(hs, key=len, reverse=True),
+              "handles sorted longest-first (alternation is first-match-wins)")
+    finally:
+        ident._agent_uid = old_uid
 
 
 # ── G2 author attribution ─────────────────────────────────────────────────────
@@ -143,6 +150,10 @@ def gate_context():
     check("G5", out["stats"]["thread_elided"] > 0, "a 400-message thread elides")
     check("G5", out["stats"].get("window", {}).get("shown", 0) <= ac.MSG_CAP,
           f"shown ≤ MSG_CAP ({out['stats'].get('window')})")
+    check("G5", "message number 350" in out["text"] and "message number 399" in out["text"],
+          "the most recent 50 messages are supplied to the model")
+    check("G5", "message number 349" not in out["text"],
+          "the 50-message limit excludes older conversation history")
     check("G5", "messages in this thread omitted" in out["text"],
           "the elision is EXPLICIT (count + date range), never a silent gap")
     order = out["stats"]["order"]
@@ -163,16 +174,16 @@ def gate_context():
         {"id": "other", "author_name": "A", "content": "not that day",
          "created_at": "2026-07-11T10:00:00Z", "seq": 999}
     ]
-    real_all = getattr(ac.store, "all_messages_for_context", None)
-    ac.store.all_messages_for_context = lambda *a, **k: (day_msgs, {"capped": False})
+    real_day = getattr(ac.store, "list_messages_for_date", None)
+    ac.store.list_messages_for_date = lambda *a, **k: (day_msgs[:-1], 60)
     try:
         kept, meta = ac.load_conversation_window(
             {"scope": "channel", "parent_id": "c1", "thread_id": "",
              "asker_id": "u1", "db": None, "source_message_id": ""},
             "summarise July 12", today=date(2026, 7, 13))
     finally:
-        if real_all is not None:
-            ac.store.all_messages_for_context = real_all
+        if real_day is not None:
+            ac.store.list_messages_for_date = real_day
     check("G5", meta.get("mode") == "date" and meta.get("date") == "2026-07-12",
           f"date scope → mode=date on 2026-07-12 (got {meta})")
     check("G5", len(kept) == ac.MSG_CAP and meta.get("elided", 0) > 0,
@@ -182,6 +193,12 @@ def gate_context():
           "date window contains only that day's messages")
     check("G5", ac.parse_date_scope("yesterday", today=date(2026, 7, 13)) == "2026-07-12",
           "yesterday resolves relative to today")
+    import inspect
+    date_read = inspect.getsource(ac.store.list_messages_for_date)
+    check("G5", "created_at>=:start" in date_read and "created_at<:end" in date_read,
+          "a named date is filtered in the database, not inside a fixed history scan")
+    check("G5", "SELECT count(*) AS c" in date_read and "LIMIT :lim" in date_read,
+          "date context gets an exact receipt and only the newest bounded rows")
 
 
 # ── G6 tool scope ─────────────────────────────────────────────────────────────
@@ -540,13 +557,106 @@ def gate_prewarm():
               "contextvars are copied into the thread when the KG path runs")
 
 
+def gate_normal_chat_fallback():
+    """G15 — normal @Vernais replies use AI Chat's provider fallback, not an agent/tool loop."""
+    print("\nG15 normal Wire reply + provider fallback")
+    import inspect
+    import types
+    from livechat import agent
+
+    check("G15", not agent._tool_mode_enabled(),
+          "normal chat is the default; tools require LC_AGENT_TOOLS=1")
+    run_src = inspect.getsource(agent._run)
+    check("G15", "tools = _tool_names() if tool_mode else []" in run_src,
+          "a normal mention exposes no tool schemas")
+    check("G15", "_normal_chat_events(model_key, spec, msgs)" in run_src,
+          "a normal mention uses the direct chat response path")
+
+    # Stub the shared AI Chat dispatcher — the exact component that retries the configured fallback
+    # models. This verifies the Wire adapter faithfully returns its answer and records its final model,
+    # without a database, credentials, or network connection.
+    old_server = sys.modules.get("server")
+    fake_server = types.ModuleType("server")
+    calls = []
+
+    def fake_stream(key, spec, msgs):
+        calls.append((key, spec, msgs))
+        yield ("reasoning", "brief plan")
+        yield ("model_used", "nemotron-3-super")
+        yield ("content", "Hi — what can I help with?")
+
+    fake_server._chat_stream_with_fallback = fake_stream
+    sys.modules["server"] = fake_server
+    try:
+        events = list(agent._normal_chat_events(
+            "deepseek-v4-flash", {"id": "primary"}, [{"role": "user", "content": "hi"}]))
+    finally:
+        if old_server is None:
+            sys.modules.pop("server", None)
+        else:
+            sys.modules["server"] = old_server
+    check("G15", len(calls) == 1 and calls[0][0] == "deepseek-v4-flash",
+          "Wire invokes the shared fallback chain with its selected model")
+    check("G15", events == [
+        {"type": "reasoning", "delta": "brief plan"},
+        {"type": "model_used", "delta": "nemotron-3-super"},
+        {"type": "content", "delta": "Hi — what can I help with?"},
+    ], "Wire forwards the fallback chain's completed answer unchanged")
+
+    # Finish the normal path as the real dispatcher does: acknowledgement → shared fallback answer
+    # → one persisted message update. Every external side effect is replaced, so this is an end-to-end
+    # control-flow test rather than a network or database test.
+    from unittest.mock import patch
+    import memory
+    finished, updates = [], []
+
+    def fake_finish(mid, body, *_a, **kw):
+        finished.append((mid, body, kw.get("status")))
+
+    def fake_run_update(_rid, **kw):
+        updates.append(kw)
+
+    with (
+        patch.dict(os.environ, {"LC_AGENT_LOOP": "0"}, clear=False),
+        patch.object(agent, "actx", None),
+        patch.object(agent, "_asker_can_use", return_value=(True, "")),
+        patch.object(agent.ident, "agent_author", return_value={"id": "vernais", "name": "Vernais"}),
+        patch.object(agent, "_post", return_value={"id": "agent_reply"}),
+        patch.object(agent, "_typing"),
+        patch.object(agent, "_cancel_for", return_value=lambda: False),
+        patch.object(agent.agent_context, "assemble", return_value={
+            "text": "[THIS CONVERSATION — last 1 messages (cap 50)]\n[A] Arya: hello",
+            "tokens": 20, "parts": [], "stats": {"order": ["channel"], "window": {"mode": "recent"}},
+        }),
+        patch.object(agent, "_spec", return_value=({"id": "primary", "provider": "test"}, "deepseek-v4-flash")),
+        patch.object(agent, "_normal_chat_events", return_value=iter([
+            {"type": "model_used", "delta": "nemotron-3-super"},
+            {"type": "content", "delta": "Hello, Arya!"},
+        ])),
+        patch.object(agent, "_finish", side_effect=fake_finish),
+        patch.object(agent.store, "set_agent_run", side_effect=fake_run_update),
+        patch.object(agent, "_audit"),
+        patch.object(memory, "remember_turn"),
+    ):
+        agent._run(
+            run={"id": "run_normal"}, request="hi", scope="channel", parent_id="channel_1",
+            thread_id="", source_message_id="source_1", recips=None, db=None, kg_db=None,
+            workspace_id="workspace_1", asker={"id": "arya", "name": "Arya"}, channel_name="general",
+        )
+    check("G15", finished == [("agent_reply", "Hello, Arya!", "done")],
+          "the normal mention persists exactly one completed answer even when the legacy tool-loop flag is off")
+    check("G15", any(u.get("status") == "done" and u.get("model") == "nemotron-3-super" for u in updates),
+          "the run receipt records the fallback model that actually answered")
+
+
 def main():
     print("=" * 74)
     print("@Vernais Wire agent — verification gates")
     print("=" * 74)
     for g in (gate_mentions, gate_author, gate_whitelist, gate_budgets, gate_context,
               gate_tool_scope, gate_links, gate_prompt, gate_index_privacy, gate_loop_guards,
-              gate_event_keys, gate_turn_identity, gate_always_resolves, gate_prewarm):
+              gate_event_keys, gate_turn_identity, gate_always_resolves, gate_prewarm,
+              gate_normal_chat_fallback):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

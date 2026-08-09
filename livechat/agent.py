@@ -21,7 +21,8 @@ message (`agent_status`, `agent_steps`, content) and broadcast as a `message_upd
 reloads, reconnects, or joins from a second device sees the true state because it re-reads the row.
 
 Flags: LC_AGENT_ENABLED (master, default 1) · LC_AGENT_LOOP (run the model at all, default 1) ·
-LC_AGENT_MAX_SEC / _MAX_TURNS · LC_AGENT_AUTHZ (asker-permission enforcement, default 1).
+LC_AGENT_TOOLS (opt-in agent/tool mode; normal chat is the default) · LC_AGENT_MAX_SEC / _MAX_TURNS ·
+LC_AGENT_AUTHZ (asker-permission enforcement, default 1).
 """
 from __future__ import annotations
 
@@ -73,6 +74,18 @@ STALL_SEC = float(os.environ.get("LC_AGENT_STALL_SEC", "0") or 0) or 225.0
 HARD_MAX_SEC = float(os.environ.get("LC_AGENT_HARD_MAX_SEC", "0") or 0) or 600.0
 STEP_COALESCE_SEC = float(os.environ.get("LC_AGENT_STEP_COALESCE_SEC", "0.6"))
 MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
+
+
+def _tool_mode_enabled() -> bool:
+    """Whether a Wire mention may enter the multi-tool agent loop.
+
+    The default is deliberately plain chat: @Vernais in a team conversation should answer a greeting,
+    summary, or date-scoped question from the supplied message window.  That path shares AI Chat's
+    proven provider fallback chain and never exposes tool schemas, eliminating an entire class of
+    tool-loop/provider failures for an ordinary mention.  Tools remain an explicit deployment opt-in
+    while their interaction model in shared channels is developed further.
+    """
+    return os.environ.get("LC_AGENT_TOOLS", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _check_budget_nesting():
@@ -443,9 +456,11 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         threading.Thread(target=_watchdog, args=(mid,), daemon=True,
                          name=f"lc-agent-wd-{run['id'][:8]}").start()
 
-        if os.environ.get("LC_AGENT_LOOP", "1") != "1":
+        # This legacy switch governs only the opt-in tool loop. Plain Wire chat must remain usable
+        # when an operator has intentionally disabled agentic tools.
+        if _tool_mode_enabled() and os.environ.get("LC_AGENT_LOOP", "1") != "1":
             if _claim():
-                _finish(mid, "_The agent loop is disabled on this deployment._", recips, scope,
+                _finish(mid, "_The optional agent tools are disabled on this deployment._", recips, scope,
                         parent_id, db=db, status="done", steps=[])
                 store.set_agent_run(run["id"], target=db, status="done")
             return
@@ -454,13 +469,14 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         ctx = turn
         built = agent_context.assemble(ctx, request)
         spec, model_key = _spec()
-        import agentloop
         from agentloop import prompts
-        # BIND THE KG TOOLS only when the belt includes them. Default Wire is conversation-only —
-        # cold-booting the kg_worker here was the measured cause of `@Vernais hi` hanging past the
-        # run budget and surfacing as RuntimeError / watchdog text.
-        tools = _tool_names()
-        if _kg_tools_enabled() and any(n.startswith("kg_") or n == "graph_search" for n in tools):
+        tool_mode = _tool_mode_enabled()
+        # Tool mode remains available as an explicit deployment opt-in. The normal Wire path is
+        # deliberately tool-free: it answers from the capped conversation context through the shared
+        # AI Chat fallback chain, so a plain @Vernais mention cannot cold-start a worker or die on a
+        # one-model provider error.
+        tools = _tool_names() if tool_mode else []
+        if tool_mode and _kg_tools_enabled() and any(n.startswith("kg_") or n == "graph_search" for n in tools):
             _ensure_kg_tools_bound()
 
         system = prompts.assemble(lane="livechat")
@@ -472,26 +488,19 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         msgs.append({"role": "system", "content": who})
         msgs.append({"role": "user", "content": request})
         print(f"[lc-agent] run {run['id'][:12]} model={model_key} ctx={built['tokens']}tok "
-              f"layers={built['stats'].get('order')} tools={len(tools)} "
+              f"layers={built['stats'].get('order')} mode={'tools' if tool_mode else 'normal'} "
+              f"tools={len(tools)} "
               f"window={built['stats'].get('window', {}).get('mode')}", flush=True)
 
-        # ── the loop ─────────────────────────────────────────────────────────
+        # ── ordinary chat (default) or the opt-in tool loop ───────────────────
         cancel = _cancel_for(mid, workspace_id)
         answer_parts, errored, exhausted = [], False, False
-        try:
+        if tool_mode:
+            import agentloop
             loop_iter = agentloop.run(spec, msgs, tool_names=tools, trace=[],
                                       cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC)
-        except RuntimeError as e:
-            # Provider connect / HTTP / upstream failures raise RuntimeError (webtool/providers).
-            # Surfacing the class name alone ("RuntimeError") is useless in a shared channel.
-            print(f"[lc-agent] provider failed before stream: {e}", flush=True)
-            if _claim():
-                _finish(mid,
-                        "_I couldn't reach the model just now — try again in a moment._",
-                        recips, scope, parent_id, db=db, status="error", steps=steps)
-                store.set_agent_run(run["id"], target=db, status="error",
-                                    error=f"RuntimeError: {e}", model=model_key)
-            return
+        else:
+            loop_iter = _normal_chat_events(model_key, spec, msgs)
         for ev in loop_iter:
             # LIVENESS, recorded before anything is filtered. EVERY event counts, including the
             # `reasoning` deltas this lane otherwise drops — they are hundreds-per-turn noise for a
@@ -518,6 +527,10 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
                 # which looks exactly like a model failure. `data` is accepted as a defensive
                 # alternative, and G11 pins the key against the loop's real emit sites.
                 answer_parts.append(ev.get("delta") or ev.get("data") or "")
+            elif et == "model_used":
+                # The shared chat fallback chain selected a healthy model. Keep the run receipt
+                # truthful without exposing provider/model internals in the team conversation.
+                model_key = str(ev.get("delta") or model_key)
             elif et == "exhausted":
                 # NOT content. The loop gave up; that must not read like an answer.
                 exhausted = True
@@ -682,6 +695,25 @@ def _spec():
     from brain import provider as _provider          # the ONE provider registry
     return {"provider": _provider.PRIMARY, "id": _provider.MODEL,
             "max_tokens": _provider.cap_output(8192)}, "fallback"
+
+
+def _normal_chat_events(model_key, spec, msgs):
+    """Yield ordinary chat events using AI Chat's tested provider-fallback chain.
+
+    This is intentionally not ``agentloop.run(..., tool_names=[])``.  A bare generator only begins
+    streaming when iterated, so a provider ``RuntimeError`` previously escaped the narrow construction
+    try/except in this module.  More importantly, Wire had only one model attempt while AI Chat already
+    retries the two healthy fallback models before declaring a failure.  Reusing that path makes a
+    normal mention behave like normal chat: no tools, no cold worker, and no one-off provider failure
+    rendered to the channel as ``RuntimeError``.
+    """
+    import server
+    stream = getattr(server, "_chat_stream_with_fallback", None)
+    if not callable(stream):
+        raise RuntimeError("the shared chat fallback stream is unavailable")
+    for kind, delta in stream(model_key, spec, msgs):
+        if kind in ("reasoning", "content", "model_used"):
+            yield {"type": kind, "delta": delta}
 
 
 def _cancel_for(mid, workspace_id):

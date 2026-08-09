@@ -27,7 +27,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date as _date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -804,6 +804,60 @@ def list_messages(scope, parent_id, thread_id="", before=None, since=None,
     except Exception as _e:                                           # noqa: BLE001
         print("[livechat] identity refresh skipped:", _e)
     return msgs
+
+
+def list_messages_for_date(scope, parent_id, day, thread_id="", limit=50, target=None, *, user_id=None):
+    """Return one conversation's messages for an exact UTC calendar day, oldest→newest.
+
+    This is intentionally a database-side date filter rather than ``all_messages_for_context(...)
+    then filter``.  The latter reads the *oldest* scan window, so a named recent date silently
+    disappeared once a busy channel grew beyond that window.  The caller receives the exact count
+    as well as the newest ``limit`` messages, which lets it both honor the 50-message AI contract
+    and disclose an in-day truncation honestly.
+
+    A thread includes its root message (whose ``thread_id`` is empty and whose id is the thread id),
+    matching how people read a conversation in Wire.
+    """
+    target = ensure_schema(target)
+    try:
+        start_day = _date.fromisoformat(str(day or ""))
+    except (TypeError, ValueError):
+        return [], 0
+    start = start_day.isoformat() + "T"
+    end = (start_day + timedelta(days=1)).isoformat() + "T"
+    limit = max(1, min(int(limit or 50), 200))
+    params = {"s": scope, "p": parent_id, "start": start, "end": end, "lim": limit}
+    where = ("scope=:s AND parent_id=:p AND (deleted IS NULL OR deleted=false) "
+             "AND created_at>=:start AND created_at<:end")
+    tid = str(thread_id or "").strip()
+    if tid:
+        where += " AND (thread_id=:t OR id=:t)"
+        params["t"] = tid
+    else:
+        # A channel/DM mention outside a thread should only read that parent conversation, not
+        # every nested side-thread hanging off it.
+        where += " AND (thread_id IS NULL OR thread_id='')"
+    cs = cleared_seq_for(scope, parent_id, user_id, target) if user_id else 0
+    if cs > 0:
+        where += " AND seq>:cs"
+        params["cs"] = cs
+    try:
+        counted = _arcade(f"SELECT count(*) AS c FROM lc_messages WHERE {where}", params, target) or []
+        found = int((counted[0].get("c") if counted else 0) or 0)
+        rows = _arcade(f"SELECT FROM lc_messages WHERE {where} ORDER BY seq DESC LIMIT :lim",
+                       params, target) or []
+    except Exception as e:                                   # noqa: BLE001
+        print("[livechat] date-scoped message read failed:", e)
+        return [], 0
+    rows = list(reversed(rows))
+    reactions = _reactions_for([r.get("id") for r in rows], target)
+    msgs = [_shape_message(r, reactions) for r in rows]
+    try:
+        from auth import avatars as _av
+        _av.refresh_flat(msgs, "author_id", "author_avatar", name_key="author_name")
+    except Exception as _e:                                  # noqa: BLE001
+        print("[livechat] identity refresh skipped:", _e)
+    return msgs, found
 
 
 def get_message(mid, target=None):

@@ -35,7 +35,10 @@ DATE_SCAN = int(os.environ.get("LC_AGENT_DATE_SCAN", "2000"))
 BRIEF_TOKENS = int(os.environ.get("LC_AGENT_BRIEF_TOKENS", "800"))
 MEMORY_TOKENS = int(os.environ.get("LC_AGENT_MEMORY_TOKENS", "600"))
 # Soft budget for the assembled transcript (chars ≈ tokens×4). The MSG_CAP is the hard message count.
-HISTORY_CHARS = int(os.environ.get("LC_AGENT_HISTORY_CHARS", str(MSG_CAP * 400)))
+# Every rendered message is capped at 600 content chars plus its label, so this default fits all 50
+# messages. A deployment may lower it, but we then retain the NEWEST messages rather than silently
+# replacing the end of the conversation with older context.
+HISTORY_CHARS = int(os.environ.get("LC_AGENT_HISTORY_CHARS", str(MSG_CAP * 800)))
 # Opt-in: hybrid retrieve over older channel history. Default OFF — chat-summary uses the window above.
 RETRIEVE = os.environ.get("LC_AGENT_RETRIEVE", "0").strip().lower() in ("1", "true", "yes", "on")
 RETRIEVED_TOKENS = int(os.environ.get("LC_AGENT_RETRIEVED", "3000"))
@@ -124,7 +127,7 @@ def _clip(s: str, budget_tok: int) -> str:
 
 def _line(m: Dict[str, Any]) -> str:
     """One message → one labelled line. Author is the human name when we have it."""
-    who = (m.get("author_name") or m.get("author_id") or "?").strip()
+    who = (m.get("author_name") or m.get("author_id") or "?").strip()[:120]
     if m.get("is_agent"):
         who = "Vernais"
     ts = (m.get("created_at") or "")[:16].replace("T", " ")
@@ -158,31 +161,24 @@ def load_conversation_window(
     day = parse_date_scope(request_text or "", today=today)
 
     if day:
-        # Channel/DM history scanned far enough to cover the day; thread-only if we are deep in one.
-        if tid:
-            pool, _ = store.all_messages_for_context(
-                scope, pid, limit=DATE_SCAN, target=db, user_id=asker)
-            pool = [m for m in pool if (m.get("thread_id") or "") == tid
-                    or m.get("id") == tid]
-            if not pool:
-                # Fall back to the parent conversation for that day — a thread with no history yet.
-                pool, _ = store.all_messages_for_context(
-                    scope, pid, limit=DATE_SCAN, target=db, user_id=asker)
-        else:
-            pool, _ = store.all_messages_for_context(
-                scope, pid, limit=DATE_SCAN, target=db, user_id=asker)
-        day_msgs = [m for m in pool if (m.get("created_at") or "")[:10] == day]
+        # Query the named day directly. Scanning a fixed oldest slice then filtering meant a recent
+        # requested date vanished in a long-running channel — precisely the context contract this
+        # path exists to uphold. Fetch one extra row so dropping the just-sent mention still leaves
+        # room for 50 earlier messages.
+        day_msgs, found = store.list_messages_for_date(
+            scope, pid, day, thread_id=tid, limit=MSG_CAP + 1, target=db, user_id=asker)
+        source_seen = sum(1 for m in day_msgs if m.get("id") == sid)
         day_msgs = _drop_source(day_msgs, sid)
-        truncated = len(day_msgs) > MSG_CAP
+        found = max(0, int(found or 0) - source_seen)
         kept = day_msgs[-MSG_CAP:]
         return kept, {
             "mode": "date",
             "date": day,
-            "found": len(day_msgs),
+            "found": found,
             "shown": len(kept),
             "cap": MSG_CAP,
-            "truncated": truncated,
-            "elided": max(0, len(day_msgs) - len(kept)),
+            "truncated": found > len(kept),
+            "elided": max(0, found - len(kept)),
         }
 
     # No date → last MSG_CAP of the conversation (thread if present, else channel/DM).
@@ -305,18 +301,31 @@ def assemble(
     stats["thread_elided"] = int(window_meta.get("elided") or 0)
 
     if history:
-        lines, spent = [], 0
-        for m in history:
+        # Work backwards so an operator-imposed character budget keeps the most recent part of the
+        # 50-message window — the part most likely to resolve the current mention. The usual default
+        # fits all 50; this is only the safe degradation path for an explicit lower env override.
+        reverse_lines, spent = [], 0
+        for m in reversed(history):
             line = _line(m)
             if not line:
                 continue
-            if spent + len(line) + 1 > HISTORY_CHARS and lines:
+            if spent + len(line) + 1 > HISTORY_CHARS and reverse_lines:
                 window_meta = dict(window_meta)
                 window_meta["char_truncated"] = True
                 stats["window"] = window_meta
                 break
-            lines.append(line)
+            reverse_lines.append(line)
             spent += len(line) + 1
+        lines = list(reversed(reverse_lines))
+        if len(lines) < int(window_meta.get("shown") or 0):
+            window_meta = dict(window_meta)
+            window_meta["shown"] = len(lines)
+            window_meta["elided"] = max(
+                int(window_meta.get("elided") or 0),
+                max(0, int(window_meta.get("found") or len(history)) - len(lines)),
+            )
+            window_meta["truncated"] = True
+            stats["window"] = window_meta
         mode = window_meta.get("mode") or "recent"
         elided = int(window_meta.get("elided") or 0)
         if mode == "date":
