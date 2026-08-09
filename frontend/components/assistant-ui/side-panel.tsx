@@ -166,6 +166,10 @@ type ScrapeStatus = {
   status?: string;
   query?: string;
   scrape_id?: string;
+  thread_id?: string;
+  /** Server-accepted run settings. These take precedence over the initial form selection. */
+  intensity?: string;
+  max_pages?: number | string;
   error?: string | null;
   logs?: string[];
   kg_ingest?: {
@@ -194,10 +198,16 @@ type ScrapeStatus = {
 type ScrapeResult = {
   ok?: boolean;
   status?: string;
+  /** Exact identity returned by the API. The panel refuses a response for any other run. */
+  scrape_id?: string;
+  thread_id?: string;
   source?: string;
   page_count?: number;
   item_count?: number;
   query?: string;
+  /** The actual server-accepted configuration, not an optimistic client-side label. */
+  intensity?: string;
+  max_pages?: number | string;
   /** every page fetched so far — server.py `/api/webscrape/result` already returns this */
   pages?: ScrapePage[];
   /** the flattened item list `/api/webscrape/result` already returns alongside `pages`. On a
@@ -235,6 +245,19 @@ function StatusPill({ status }: { status?: string }) {
       {s}
     </span>
   );
+}
+
+function scrapeConfigLabel(status: ScrapeStatus | null, result: ScrapeResult | null): string {
+  const pages = status?.max_pages ?? result?.max_pages;
+  const intensity = String(status?.intensity ?? result?.intensity ?? "").toLowerCase();
+  const depth = intensity === "low" ? "Quick" : intensity === "med" || intensity === "medium"
+    ? "Standard" : intensity === "high" ? "Deep" : "";
+  const parts: string[] = [];
+  if (pages !== undefined && pages !== null && pages !== "") {
+    parts.push(`${String(pages)} page${String(pages) === "1" ? "" : "s"}/site`);
+  }
+  if (depth) parts.push(depth);
+  return parts.join(" · ");
 }
 
 /* ── THE COST RECEIPT ─────────────────────────────────────────────────────────────────────────────
@@ -835,11 +858,26 @@ function ScrapeBody() {
   // panel for one conversation's scrape could show another's progress, and its Stop would have
   // stopped the wrong job.
   const { query, seeds, scrapeId } = usePanel();
-  // '' when the panel was opened without an id (a reload, or the Sources page) — the server
-  // then falls back to the newest run, which is the behaviour that surface has always had.
-  const idQS = scrapeId ? `?scrape_id=${encodeURIComponent(scrapeId)}` : "";
+  const threadId = useAuiState((s: any) => {
+    const item = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
+    const id = String(item?.remoteId || item?.id || "");
+    return id.startsWith("__LOCALID_") ? "" : id;
+  });
+  // A bare /status or /result request is intentionally forbidden here. Those legacy endpoints
+  // fall back to a workspace's newest job, which made one chat's "Jiffy shirts" panel show an
+  // unrelated completed run. Every live panel request carries BOTH immutable identities.
+  const scopeQS = useMemo(() => {
+    if (!scrapeId || !threadId) return "";
+    const qs = new URLSearchParams({ scrape_id: scrapeId, thread_id: threadId });
+    return `?${qs.toString()}`;
+  }, [scrapeId, threadId]);
+  const scopeKey = `${threadId}:${scrapeId || ""}`;
+  const canPoll = !!scopeQS;
   const [status, setStatus] = useState<ScrapeStatus | null>(null);
   const [result, setResult] = useState<ScrapeResult | null>(null);
+  // A response is only rendered while it belongs to the panel's CURRENT scope. This prevents one
+  // paint of the previous scrape's stats when a user opens a fresh run before its first poll lands.
+  const [loadedScope, setLoadedScope] = useState("");
   const [stopping, setStopping] = useState(false);
   // THE LEDGER IS HELD SEPARATELY FROM `status`, and STICKILY. Its source file is rewritten
   // non-atomically on every URL outcome, so a poll landing mid-write reads truncated JSON and the
@@ -875,6 +913,9 @@ function ScrapeBody() {
     let timer: ReturnType<typeof setTimeout>;
     let idles = 0;                       // consecutive polls that showed nothing running
     const IDLE_RETRIES = 12;             // ≈1 min of slow retries before giving up
+    setStatus(null);
+    setResult(null);
+    setLoadedScope("");
     // The sticky ledger belongs to ONE run: re-opening the panel for a different scrape must not
     // keep showing the previous run's cost until the new one has made its first model call.
     setLlm(null);
@@ -883,6 +924,9 @@ function ScrapeBody() {
     setDedup(null);
     // Not reset: the allowance belongs to the WORKSPACE, not to the run being watched, so it is
     // still true across a switch from one scrape's panel to another's.
+    // Do not "helpfully" omit an unavailable id. The backend's backwards-compatible bare
+    // endpoint means omission is a request for unrelated global history, not a harmless no-op.
+    if (!scopeQS || !scrapeId) return;
     const tick = async () => {
       if (!alive) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
@@ -891,12 +935,33 @@ function ScrapeBody() {
       }
       try {
         const [st, rs] = await Promise.all([
-          fetch(`${API_BASE}/api/webscrape/status${idQS}`).then((r) => r.json()),
-          fetch(`${API_BASE}/api/webscrape/result${idQS}`).then((r) => r.json()),
+          fetch(`${API_BASE}/api/webscrape/status${scopeQS}`, { credentials: "include" }).then((r) => r.json()),
+          fetch(`${API_BASE}/api/webscrape/result${scopeQS}`, { credentials: "include" }).then((r) => r.json()),
         ]);
         if (!alive) return;
+        // Fail closed if a backend/proxy ever returns a different run. Rendering it would turn a
+        // wrong but plausible result into apparent evidence for this user's request.
+        if (String(st?.scrape_id || "") !== scrapeId) {
+          setStatus({
+            status: "error",
+            error: "The server did not return this scrape's run ID, so its progress was not shown.",
+          });
+          setResult(null);
+          setLoadedScope(scopeKey);
+          return;
+        }
+        if (rs?.scrape_id && String(rs.scrape_id) !== scrapeId) {
+          setStatus({
+            status: "error",
+            error: "The server returned a different scrape, so its progress was not shown.",
+          });
+          setResult(null);
+          setLoadedScope(scopeKey);
+          return;
+        }
         setStatus(st);
         setResult(rs);
+        setLoadedScope(scopeKey);
         // Advance the ledger only on a real reading. `calls > 0` is the gate that keeps a
         // freshly-started run (ledger present, nothing called yet) from flashing an empty receipt.
         if (st?.llm && num(st.llm.calls) > 0) setLlm(st.llm as ScrapeLlm);
@@ -945,15 +1010,18 @@ function ScrapeBody() {
     // Keyed on the scrape being watched: re-opening the panel for a DIFFERENT run has to re-arm the
     // poll, or it keeps asking about the first one forever (the deps were [] when there could only
     // ever be one scrape). The idle-retry reasoning above is unchanged.
-  }, [idQS]);
+  }, [scopeQS, scrapeId, scopeKey]);
 
-  const logs = status?.logs ?? [];
+  const scopedStatus = loadedScope === scopeKey ? status : null;
+  const scopedResult = loadedScope === scopeKey ? result : null;
+
+  const logs = scopedStatus?.logs ?? [];
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [logs.length]);
 
-  const running = status?.status === "running";
+  const running = scopedStatus?.status === "running";
   const here = currentSource(logs);
 
   /* The sites being scraped, keyed by DOMAIN so one site paginated 6 deep is one row with its
@@ -966,28 +1034,32 @@ function ScrapeBody() {
       const h = hostOf(u);
       if (h) m.set(h, m.get(h) ?? 0);
     }
-    for (const p of result?.pages ?? []) {
+    for (const p of scopedResult?.pages ?? []) {
       const h = hostOf(p?.url);
       if (h) m.set(h, (m.get(h) ?? 0) + 1);
     }
     return [...m.entries()];
-  }, [seeds, result?.pages]);
+  }, [seeds, scopedResult?.pages]);
 
   /* The pinned extraction schema, read from wherever the server happens to record it. Purely
      cosmetic — it orders and names the columns; the table renders from the items alone if it is
      absent, which is what keeps this working against a server that records nothing. */
   const extractSchema = useMemo(
     () =>
-      normalizeSchema(status?.extract_schema) ??
-      normalizeSchema(status?.schema) ??
-      normalizeSchema(result?.extract_schema),
-    [status?.extract_schema, status?.schema, result?.extract_schema],
+      normalizeSchema(scopedStatus?.extract_schema) ??
+      normalizeSchema(scopedStatus?.schema) ??
+      normalizeSchema(scopedResult?.extract_schema),
+    [scopedStatus?.extract_schema, scopedStatus?.schema, scopedResult?.extract_schema],
   );
 
   const stop = async () => {
+    if (!scopeQS) return;
     setStopping(true);
     try {
-      const r = await fetch(`${API_BASE}/api/webscrape/stop${idQS}`, { method: "POST" }).then((x) =>
+      const r = await fetch(`${API_BASE}/api/webscrape/stop${scopeQS}`, {
+        method: "POST",
+        credentials: "include",
+      }).then((x) =>
         x.json(),
       );
       // The backend sets status:"stopped" BEFORE returning, so the next poll is
@@ -1003,10 +1075,13 @@ function ScrapeBody() {
       <div className="aui-panel-head">
         <div className="min-w-0 flex-1">
           <div className="aui-panel-title" id="aui-panel-title">
-            {query || status?.query || "Web scrape"}
+            {query || scopedStatus?.query || "Web scrape"}
           </div>
           <div className="aui-panel-sub">
-            <StatusPill status={status?.status} />
+            <StatusPill status={scopedStatus?.status} />
+            {scrapeConfigLabel(scopedStatus, scopedResult) && (
+              <span>· {scrapeConfigLabel(scopedStatus, scopedResult)}</span>
+            )}
             {here && <span className="truncate">· {here}</span>}
           </div>
         </div>
@@ -1035,11 +1110,11 @@ function ScrapeBody() {
       <div className="aui-side-panel-body">
         <div className="aui-panel-stats">
           <div>
-            <b>{result?.page_count ?? 0}</b>
+            <b>{scopedResult?.page_count ?? 0}</b>
             <span>pages scraped</span>
           </div>
           <div>
-            <b>{result?.item_count ?? 0}</b>
+            <b>{scopedResult?.item_count ?? 0}</b>
             <span>items extracted</span>
           </div>
           <div>
@@ -1053,13 +1128,13 @@ function ScrapeBody() {
             three above are measured COUNTS and this is a list-price ESTIMATE, and giving an
             estimate the same 17px headline rank as three ground-truth facts would misrepresent it.
             It sits with them, one step down, marked ≈, and opens into the per-job split. */}
-        <ScrapeCost llm={llm} items={num(result?.item_count)} />
+        <ScrapeCost llm={llm} items={num(scopedResult?.item_count)} />
 
         {/* …and what it avoided spending. Deliberately a SIBLING of the cost card, not a row inside
             it: `ScrapeCost` returns null when the run made zero model calls, and a run where EVERY
             page was read from markup is exactly the run where "no model call" matters most. Nesting
             it would have hidden the best result the feature can produce. */}
-        <ExtractionSplit pages={result?.pages} />
+        <ExtractionSplit pages={scopedResult?.pages} />
 
         {/* …and how it fetched them. A THIRD sibling rather than a row inside either card above:
             it is a fact about the FETCH, not about the model bill, and the run where it matters
@@ -1083,11 +1158,11 @@ function ScrapeBody() {
         <DedupSplit dedup={dedup} />
 
         {/* the not-owner /status branch omits kg_ingest entirely → always optional-chain */}
-        {status?.kg_ingest?.status && (
+        {scopedStatus?.kg_ingest?.status && (
           <div className="aui-panel-kg">
-            Knowledge graph: {status.kg_ingest.phase || status.kg_ingest.status}
-            {typeof status.kg_ingest.received_items === "number"
-              ? ` · ${status.kg_ingest.received_items} items`
+            Knowledge graph: {scopedStatus.kg_ingest.phase || scopedStatus.kg_ingest.status}
+            {typeof scopedStatus.kg_ingest.received_items === "number"
+              ? ` · ${scopedStatus.kg_ingest.received_items} items`
               : ""}
             {/* ⚠️ THE ONE NUMBER THAT EXPLAINS A GAP THE USER WOULD OTHERWISE FIND ALONE. The line
                 above counts what the scrape COLLECTED; the admission gate can keep some of it out
@@ -1095,9 +1170,9 @@ function ScrapeBody() {
                 section held 124, and the difference was recorded only in a `review_queue` table no
                 endpoint reads. Silent when nothing was held back, and absent (not "0") when the
                 stage has not run, so an unmeasured value never reads as a measured one. */}
-            {typeof status.kg_ingest.held_back?.count === "number"
-              && status.kg_ingest.held_back.count > 0
-              ? ` · ${status.kg_ingest.held_back.count} held back (not in Data)`
+            {typeof scopedStatus.kg_ingest.held_back?.count === "number"
+              && scopedStatus.kg_ingest.held_back.count > 0
+              ? ` · ${scopedStatus.kg_ingest.held_back.count} held back (not in Data)`
               : ""}
           </div>
         )}
@@ -1105,16 +1180,21 @@ function ScrapeBody() {
             is about whether there can be another one. Silent unless it has something to say. */}
         <QuotaLine quota={quota} />
 
-        {status?.error && <div className="aui-panel-err">{status.error}</div>}
-        {status?.status === "stopped" && (
+        {!canPoll && (
+          <div className="aui-panel-err">
+            Live progress needs this chat's run ID. Start a new scrape from the setup card.
+          </div>
+        )}
+        {scopedStatus?.error && <div className="aui-panel-err">{scopedStatus.error}</div>}
+        {scopedStatus?.status === "stopped" && (
           <div className="aui-panel-note">
-            Stopped — the {result?.page_count ?? 0} pages already scraped are kept.
+            Stopped — the {scopedResult?.page_count ?? 0} pages already scraped are kept.
           </div>
         )}
 
         {/* ABOVE the activity log deliberately: on a prompt-driven run this IS the result, and the
             log is the receipt for how it was obtained. Renders nothing on an ordinary scrape. */}
-        <ExtractedFields items={result?.items} schema={extractSchema} />
+        <ExtractedFields items={scopedResult?.items} schema={extractSchema} />
 
         <div className="aui-panel-sec">Activity</div>
         <div className="aui-scrape-log" ref={logRef}>

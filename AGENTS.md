@@ -2180,6 +2180,18 @@ and the `web_scrape` source facet agree after a restart or after another workspa
 has run a scrape. `webscrape_lookup` has the same workspace-scoped durable
 fallback, so chat can search completed scrape data after transient state is gone.
 
+**Exact chat-run contract (2026-08-09):** the chat config wizard and its live
+panel are not the aggregate Scrapes screen. A literal `/ai-webscraping <query>`
+parks the configuration card first; its search and start requests carry the
+persisted chat `thread_id`, and start must return a concrete `scrape_id`. Every
+live status/result/stop/ingest/trace request carries both identities. On the
+backend an explicit id or thread is an assertion, never a hint: it cannot fall
+through to `_WEBSCRAPE` or the workspace aggregate. A completed exact run reads
+its own JSON output or KG receipts filtered by `scrape_id`; a missing/mismatched
+run returns an honest not-found response. Only callers that name no run at all
+may use the historical aggregate. The regression gate is
+`python3 -m tools.verify_webscrape_wizard`.
+
 `brain.purge_scrape` is the inverse write path for one `scrape_id`. It removes
 only that receipt's raw/clean records, triples, facts, graph edges, signal nodes,
 and scrape-only orphan entities; shared canonical entities/topics remain. Its CLI

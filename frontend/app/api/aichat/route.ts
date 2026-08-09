@@ -958,7 +958,16 @@ function parseCommand(
   attachmentIds?: string[];
 } | null {
   const m = text.match(/^:command\[([^\]\n]{1,120})\](?:\{name=([^}\n]{1,120})\})?\s*/u);
-  if (!m) return null;
+  if (!m) {
+    /* The slash picker emits the directive above, but people also paste/type the literal command
+       (often copied from help with bold formatting around the slash command). Treat that spelling as the
+       same deterministic lane. Otherwise it falls through to a model turn and can replay a stale
+       scrape card instead of opening the config wizard. This intentionally recognizes ONLY this
+       high-impact command; all other plain slash text stays ordinary chat input. */
+    const rawScrape = text.match(/^\s*(?:\*\*)?\/ai-webscraping(?:\*\*)?(?:\s+([\s\S]*))?$/iu);
+    if (!rawScrape) return null;
+    return { mode: "webscrape", query: (rawScrape[1] || "").trim() };
+  }
   const id = (m[2] || m[1] || "").toLowerCase().replace(/\s+/g, "-");
   let query = text.slice(m[0].length).trim();
   let attachmentIds: string[] | undefined;

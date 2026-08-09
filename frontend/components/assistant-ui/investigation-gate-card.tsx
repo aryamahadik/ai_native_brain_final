@@ -129,14 +129,14 @@ function markDispatched(id: string): void {
        same-origin /api/favicon relay the rest of the chat uses), not a placeholder tile;
      · item 2 — closing the side panel used to be one-way. Clicking anywhere on the card
        re-opens it, so the live scrape is always one click away from the transcript.
-   `openScrape("", null, [])` is enough on its own — ScrapeBody polls the process-global
-   status endpoints and does not read the id — so this still works after a reload when the
-   seeds/id are gone. */
+   A missing run id is deliberately NOT reopenable. Passing `null` used to make the panel poll a
+   process-wide "latest scrape" endpoint, which can show an unrelated run after reload. */
 function ScrapeSourcesRow({
   seeds, query, scrapeId, label = "Show live progress",
 }: {
   seeds: string[]; query: string; scrapeId: string | null; label?: string;
 }) {
+  const canOpen = typeof scrapeId === "string" && scrapeId.trim().length > 0;
   const hosts: string[] = [];
   for (const u of seeds) {
     const h = hostOf(u);
@@ -146,8 +146,11 @@ function ScrapeSourcesRow({
     <button
       type="button"
       className="aui-inv-gate-sources"
-      onClick={() => usePanel.getState().openScrape(query, scrapeId, seeds)}
-      title="Open the live scrape panel"
+      disabled={!canOpen}
+      onClick={() => {
+        if (canOpen) usePanel.getState().openScrape(query, scrapeId, seeds);
+      }}
+      title={canOpen ? "Open the live scrape panel" : "This older scrape has no secure run ID"}
     >
       {hosts.length > 0 && (
         <span className="aui-sources-stack">
@@ -164,7 +167,7 @@ function ScrapeSourcesRow({
         </span>
       )}
       <span className="aui-inv-gate-sources-open">
-        <PanelRightOpenIcon className="size-3.5" /> {label}
+        <PanelRightOpenIcon className="size-3.5" /> {canOpen ? label : "Archived setup"}
       </span>
     </button>
   );
@@ -356,7 +359,8 @@ async function materializeGenerated(f: ThreadFile, threadId: string): Promise<st
 function useThreadId(): string {
   return useAuiState((s: any) => {
     const it = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
-    return (it?.remoteId as string) || (it?.id as string) || "";
+    const id = String((it?.remoteId as string) || (it?.id as string) || "");
+    return id.startsWith("__LOCALID_") ? "" : id;
   });
 }
 
@@ -517,7 +521,9 @@ export function InvestigationGateForm({
         const qs = new URLSearchParams();
         if (sid) qs.set("scrape_id", sid);
         if (threadId) qs.set("thread_id", threadId);
-        st = await fetch(`${API_BASE}/api/webscrape/status?${qs.toString()}`).then((r) => r.json());
+        st = await fetch(`${API_BASE}/api/webscrape/status?${qs.toString()}`, {
+          credentials: "include",
+        }).then((r) => r.json());
       } catch {
         continue; // ride over a blip
       }
@@ -556,7 +562,19 @@ export function InvestigationGateForm({
       if (scrapeTerminal && !forcedIngest) {
         forcedIngest = true;
         setPhase("ingesting");
-        try { await fetch(`${API_BASE}/api/webscrape/ingest`, { method: "POST" }); } catch { /* best-effort */ }
+        try {
+          const ingestQs = new URLSearchParams();
+          if (sid) ingestQs.set("scrape_id", sid);
+          if (threadId) ingestQs.set("thread_id", threadId);
+          // Never omit the scope: a bare ingest endpoint is allowed to target the workspace's
+          // newest run, which is not necessarily the scrape this gate just watched.
+          if (ingestQs.has("scrape_id") && ingestQs.has("thread_id")) {
+            await fetch(`${API_BASE}/api/webscrape/ingest?${ingestQs.toString()}`, {
+              method: "POST",
+              credentials: "include",
+            });
+          }
+        } catch { /* best-effort */ }
       }
       if (scrapeTerminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
     }
@@ -582,11 +600,19 @@ export function InvestigationGateForm({
     try {
       const st = await fetch(
         `${API_BASE}/api/webscrape/status?thread_id=${encodeURIComponent(threadId)}`,
+        { credentials: "include" },
       ).then((r) => r.json());
       if (String(st?.status || "") !== "running") return false;
-      const id = (st?.scrape_id as string) || null;
+      const id = typeof st?.scrape_id === "string" && st.scrape_id.trim()
+        ? st.scrape_id.trim()
+        : null;
+      // The panel never receives `null`: that used to be interpreted as "latest scrape", which
+      // can surface an unrelated completed run. A same-thread scrape is only adoptable once its
+      // exact server id is present.
+      if (!id) return false;
       setSid(id);
       if (st?.query) setScrapeQuery(String(st.query));
+      openScrape(String(st?.query || scrapeQuery || query), id, []);
       await watchThenInvestigate(id, []);
       return true;
     } catch {
@@ -598,12 +624,17 @@ export function InvestigationGateForm({
     if (fired.current) return;
     const q = (scrapeQuery || query).trim();
     if (!q) { setErr("Enter what to search the web for."); return; }
+    if (!threadId) {
+      setErr("This chat is still being saved. Please wait a moment, then start the web scrape.");
+      return;
+    }
     fired.current = true;
     setErr(null);
     setPhase("searching");
     try {
       const s = await fetch(`${API_BASE}/api/webscrape/search`, {
         method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ query: q, intensity: depth, keywords: [], max_pages: pages, thread_id: threadId }),
       }).then((r) => r.json());
       const seeds: string[] = s?.public_urls ?? [];
@@ -617,6 +648,7 @@ export function InvestigationGateForm({
       }
       const started = await fetch(`${API_BASE}/api/webscrape/start`, {
         method: "POST", headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ query: q, max_pages: pages, intensity: depth, match_keywords: [], public_urls: seeds, thread_id: threadId }),
       }).then((r) => r.json());
       if (!started?.ok) {
@@ -633,7 +665,6 @@ export function InvestigationGateForm({
         }
         // A scrape is ALREADY RUNNING (the common case after a reload) → wait for that one rather
         // than throwing away the external data the user just asked for.
-        openScrape(q, null, seeds);
         setSeeds(seeds);
         if (await adoptRunning()) return;
         // Genuinely couldn't start — and nothing is running to adopt. Do NOT fall through to an
@@ -641,9 +672,16 @@ export function InvestigationGateForm({
         stopHere(started?.error || "The web scrape couldn't be started, so nothing was scraped.", seeds);
         return;
       }
-      setSid(started.scrape_id ?? null);
+      const startedId = typeof started?.scrape_id === "string" && started.scrape_id.trim()
+        ? started.scrape_id.trim()
+        : "";
+      if (!startedId) {
+        stopHere("The scrape server did not return a run ID, so live progress was not opened.", seeds);
+        return;
+      }
+      setSid(startedId);
       setSeeds(seeds);
-      openScrape(q, started.scrape_id ?? null, seeds);
+      openScrape(q, startedId, seeds);
       /* COMMIT NOW, WATCH FROM THE PERSISTED CARD.
          The gate's tool call had no result until the whole flow finished, and `pending = !result`
          is what re-docks the form. So leaving the thread mid-scrape and coming back re-asked "also
@@ -654,7 +692,7 @@ export function InvestigationGateForm({
          switching away no longer strands the run. */
       addResult({
         choice: "external", external: true, watching: true,
-        scrape_query: q, scrape_id: started.scrape_id ?? null, seeds,
+        scrape_query: q, scrape_id: startedId, seeds,
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Scrape setup failed";
@@ -805,6 +843,7 @@ function ExternalWatch({
   onSettled?: () => void;
 }) {
   const aui = useAui();
+  const threadId = useThreadId();
   const [phase, setPhase] =
     useState<"scraping" | "ingesting" | "launching" | "gaveup">("scraping");
   const alive = useRef(true);
@@ -814,6 +853,11 @@ function ExternalWatch({
     // Already dispatched in this session (a remount, or the other tab) → show the done state and
     // do not fire a second investigation for the same scrape.
     if (alreadyDispatched(scrapeId)) { setPhase("launching"); return () => { alive.current = false; }; }
+    // A persisted card must not revive into an unscoped watcher. A missing real thread id means
+    // this browser has not restored the chat identity yet; waiting is safer than inspecting the
+    // process-wide latest scrape and possibly launching an investigation from it.
+    if (!threadId) { setPhase("gaveup"); return () => { alive.current = false; }; }
+    setPhase("scraping");
 
     (async () => {
       const t0 = Date.now();
@@ -832,9 +876,10 @@ function ExternalWatch({
         if (!alive.current) return;                 // left the thread — the run continues, we stop watching
         let st: Record<string, unknown> = {};
         try {
-          st = await fetch(
-            `${API_BASE}/api/webscrape/status?scrape_id=${encodeURIComponent(scrapeId)}`,
-          ).then((r) => r.json());
+          const qs = new URLSearchParams({ scrape_id: scrapeId, thread_id: threadId });
+          st = await fetch(`${API_BASE}/api/webscrape/status?${qs.toString()}`, {
+            credentials: "include",
+          }).then((r) => r.json());
         } catch { continue; }
         if (!alive.current) return;
         const status = String(st.status || "");
@@ -855,8 +900,11 @@ function ExternalWatch({
           forcedIngest = true;
           setPhase("ingesting");
           try {
-            await fetch(`${API_BASE}/api/webscrape/ingest?scrape_id=${encodeURIComponent(scrapeId)}`,
-                        { method: "POST" });
+            const qs = new URLSearchParams({ scrape_id: scrapeId, thread_id: threadId });
+            await fetch(`${API_BASE}/api/webscrape/ingest?${qs.toString()}`, {
+              method: "POST",
+              credentials: "include",
+            });
           } catch { /* best-effort */ }
         }
         if (terminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) {
@@ -888,7 +936,7 @@ function ExternalWatch({
     })();
 
     return () => { alive.current = false; };
-  }, [scrapeId, query, aui]);
+  }, [scrapeId, query, threadId, aui]);
 
   /* A silent give-up used to leave "I'll investigate the moment it lands…" spinning forever, which
      is worse than the old behaviour: it promises something that is no longer going to happen. Say

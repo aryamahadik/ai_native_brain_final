@@ -8706,11 +8706,24 @@ async def ai_web_scraper(
             )
             dup = ingest_tot["skipped_prehash"] + ingest_tot["skipped_conflict"]
             pct = round(100.0 * dup / max(1, ingest_tot["candidates_with_text"]), 1)
-            _add_log(
-                f"Post-process: {len(scraped_pages)} page(s), {raw_item_count} extracted item(s), "
-                f"{kept} after exclusion filter → {ingest_tot['candidates_with_text']} pushed as candidates, "
-                f"{ingest_tot['inserted']} new in DB, {dup} duplicate skipped ({pct}% dup)"
-            )
+            # The chat/web-scrape service deliberately runs this worker file-first: it passes no
+            # Supabase product/run ids, then its own scrape→KG bridge ingests the saved JSON.  The
+            # old generic line consequently said "0 pushed as candidates, 0 new in DB" after a
+            # perfectly successful browser scrape, which reads exactly like a failed run in the
+            # live activity panel.  Keep the legacy receipt for callers that *do* request a direct
+            # Supabase write; otherwise name the real hand-off rather than showing a truthful but
+            # misleading zero from a deliberately disabled path.
+            if product_id and scrape_id:
+                _add_log(
+                    f"Post-process: {len(scraped_pages)} page(s), {raw_item_count} extracted item(s), "
+                    f"{kept} after exclusion filter → {ingest_tot['candidates_with_text']} pushed as candidates, "
+                    f"{ingest_tot['inserted']} new in DB, {dup} duplicate skipped ({pct}% dup)"
+                )
+            else:
+                _add_log(
+                    f"Post-process: {len(scraped_pages)} page(s), {raw_item_count} extracted item(s), "
+                    f"{kept} after exclusion filter → saved to this scrape run for knowledge-graph ingestion"
+                )
         except Exception as e:
             _add_log(f"⚠️  Post-processing failed: {e}")
 

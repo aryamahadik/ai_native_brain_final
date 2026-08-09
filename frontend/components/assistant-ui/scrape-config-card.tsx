@@ -26,7 +26,7 @@
    Nothing here skips it, and a server refusal is rendered per URL rather than as one dead end. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
@@ -92,6 +92,9 @@ type CfgResult = {
   ok?: boolean;
   error?: string | null;
   scrape_id?: string | null;
+  /** The chat that owns this run. Kept with the card so its summary is an auditable, scoped
+   *  record rather than a pointer to whichever workspace scrape happened most recently. */
+  thread_id?: string | null;
   intensity?: string;
   max_pages?: number | string;
   sources?: number;
@@ -112,6 +115,17 @@ type CfgResult = {
   /** the allowance line that went with it — a fact, so it survives the form */
   quota_detail?: string;
 };
+
+/** The backend creates the durable thread on the user turn that opened this wizard. A local
+ * placeholder is deliberately NOT a scrape scope: sending it would make the API fall back to its
+ * legacy process-wide job and reopen somebody else's result. */
+function useRemoteThreadId(): string {
+  return useAuiState((s: any) => {
+    const item = s.threads?.threadItems?.find((t: any) => t.id === s.threads?.mainThreadId);
+    const id = String(item?.remoteId || item?.id || "");
+    return id.startsWith("__LOCALID_") ? "" : id;
+  });
+}
 
 /* ── A QUOTA REFUSAL IS NOT AN ERROR ───────────────────────────────────────────────────────────────
    Everything else that can stop a start here is a fault or a fixable mistake: no sources, a bad
@@ -238,6 +252,7 @@ export function ScrapeConfigForm({
   addResult: (result: CfgResult) => void;
   className?: string;
 }) {
+  const threadId = useRemoteThreadId();
   const [mode, setMode] = useState<Mode>("search");
   const [depth, setDepth] = useState<Depth>("med");
   const [pages, setPages] = useState<Pages>(5);
@@ -299,7 +314,8 @@ export function ScrapeConfigForm({
       const r = await fetch(`${API_BASE}/api/webscrape/schema`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: ask, query }),
+        credentials: "include",
+        body: JSON.stringify({ prompt: ask, query, thread_id: threadId }),
       });
       if (r.status === 404 || r.status === 405) {
         setSchema(null);
@@ -347,6 +363,13 @@ export function ScrapeConfigForm({
 
   const start = async () => {
     if (fired.current) return;
+    // A web scrape must be tied to the conversation that requested it. Waiting a beat for a
+    // brand-new chat to receive its real remote id is safer than silently starting a process-wide
+    // scrape whose panel can resolve to an unrelated historical result.
+    if (!threadId) {
+      setErr("This chat is still being saved. Please wait a moment, then start the scrape.");
+      return;
+    }
     fired.current = true;
     setBusy(true);
     setErr(null);
@@ -370,7 +393,14 @@ export function ScrapeConfigForm({
         const s = await fetch(`${API_BASE}/api/webscrape/search`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query, intensity: depth, keywords: [], max_pages: pages }),
+          credentials: "include",
+          body: JSON.stringify({
+            query,
+            intensity: depth,
+            keywords: [],
+            max_pages: pages,
+            thread_id: threadId,
+          }),
         }).then((r) => r.json());
 
         seeds = s?.public_urls ?? [];
@@ -387,12 +417,14 @@ export function ScrapeConfigForm({
       const started = await fetch(`${API_BASE}/api/webscrape/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           query,
           max_pages: pages,
           intensity: depth,
           match_keywords: [],
           public_urls: seeds,
+          thread_id: threadId,
           // Additive, and ignored by a backend that doesn't know them (pydantic drops unknown
           // fields). `manual_urls` lets the server tell a user-pasted list apart from a searched
           // one — which is what lets it report a per-URL refusal instead of just starting short.
@@ -446,13 +478,41 @@ export function ScrapeConfigForm({
         return;
       }
 
+      // Never open the panel with `null`: the old panel implementation interpreted that as
+      // "show the latest scrape", which is how a new Jiffy request displayed an old low/2-page
+      // run. A successful /start is only actionable when it gives this client a concrete run id.
+      const scrapeId =
+        typeof started?.scrape_id === "string" && started.scrape_id.trim()
+          ? started.scrape_id.trim()
+          : "";
+      if (!scrapeId) {
+        const msg = "The scrape server did not return a run ID, so live progress was not opened. Please start it again.";
+        setErr(msg);
+        fired.current = false;
+        setBusy(false);
+        addResult({ ok: false, error: msg, thread_id: threadId });
+        return;
+      }
+
+      // The server is the authority for aliases and caps (`all` becomes the configured maximum,
+      // and only `med` is a valid Standard depth). Preserve its echoed values in the completed
+      // card so the summary can never claim 5/Standard while the worker received 2/Quick.
+      const acceptedPages =
+        typeof started?.max_pages === "number" || typeof started?.max_pages === "string"
+          ? started.max_pages
+          : pages;
+      const acceptedIntensity =
+        typeof started?.intensity === "string" && started.intensity.trim()
+          ? started.intensity.trim()
+          : depth;
       const used = Math.max(0, seeds.length - rejected.length);
       addResult({
         ok: true,
         error: null,
-        scrape_id: started.scrape_id ?? null,
-        intensity: depth,
-        max_pages: pages,
+        scrape_id: scrapeId,
+        thread_id: threadId,
+        intensity: acceptedIntensity,
+        max_pages: acceptedPages,
         sources: mode === "urls" ? used : seeds.length,
         seeds: seeds.slice(0, 60),
         mode,
@@ -460,7 +520,7 @@ export function ScrapeConfigForm({
         ...(schema ? { schema } : {}),
         ...(rejected.length > 0 ? { rejected } : {}),
       });
-      openPanel(query, started.scrape_id ?? null, seeds);
+      openPanel(query, scrapeId, seeds);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "The scrape could not start.";
       setErr(msg);
@@ -611,7 +671,9 @@ export function ScrapeConfigForm({
 
       <div className="aui-scrape-foot">
         <span className="aui-scrape-note">
-          {mode === "urls"
+          {!threadId
+            ? "Saving this chat before a thread-scoped scrape can start…"
+            : mode === "urls"
             ? "Only public pages are fetched — every URL is checked server-side first."
             : "Public sources only — API-gated platforms are skipped automatically."}
         </span>
@@ -619,7 +681,7 @@ export function ScrapeConfigForm({
           type="button"
           className="aui-scrape-start"
           onClick={ask ? derive : start}
-          disabled={working || (mode === "urls" && urls.length === 0)}
+          disabled={working || !threadId || (mode === "urls" && urls.length === 0)}
         >
           {deriving ? (
             <>
@@ -702,16 +764,13 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
           <span className="min-w-0 flex-1">
             {result.error || "The scrape could not start."}
           </span>
-          <button
-            type="button"
-            className="aui-scrape-open"
-            onClick={() => openPanel(query, null)}
-          >
-            <PanelRightOpenIcon className="size-3.5" /> Open panel
-          </button>
         </div>
       );
     }
+    const scrapeId = typeof result.scrape_id === "string" && result.scrape_id.trim()
+      ? result.scrape_id.trim()
+      : "";
+    const canOpenProgress = !!scrapeId;
     const fromUrls = result.mode === "urls";
     const rejected = result.rejected ?? [];
     // A record written before these fields existed has none of them, so every extra line below is
@@ -731,13 +790,19 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
             ? ` · ${result.sources} ${fromUrls ? "URL" : "source"}${result.sources === 1 ? "" : "s"}`
             : ""}
         </span>
-        <button
-          type="button"
-          className="aui-scrape-open"
-          onClick={() => openPanel(query, result.scrape_id ?? null, result.seeds ?? [])}
-        >
-          <PanelRightOpenIcon className="size-3.5" /> Show live progress
-        </button>
+        {canOpenProgress ? (
+          <button
+            type="button"
+            className="aui-scrape-open"
+            onClick={() => openPanel(query, scrapeId, result.seeds ?? [])}
+          >
+            <PanelRightOpenIcon className="size-3.5" /> Show live progress
+          </button>
+        ) : (
+          <span className="aui-scrape-open" title="Older scrape records without a run ID cannot be reopened safely.">
+            Archived setup
+          </span>
+        )}
       </>
     );
 
