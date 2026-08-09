@@ -452,6 +452,9 @@ def g15_insight_pipeline(src: str) -> None:
        "wantsArchitectureDiagram" in src
        and '"/api/insights/diagram"' in src
        and '"build_diagram"' in src)
+    intent_fn = re.search(r"function wantsAttachmentArtifact[\s\S]*?\n\}", src)
+    ok("plain diagram language triggers the attachment artifact preflight",
+       intent_fn is not None and "diagram" in intent_fn.group(0))
     ok("a failed preflight cannot silently fall back to render_html",
        "filenameArtifactMode" in src
        and "if (wantsArtifact && !attachmentArtifactMode)" in src
@@ -488,11 +491,13 @@ def g15_insight_pipeline(src: str) -> None:
            r"toolChoice:\s*\{\s*type:\s*[\"']tool[\"'][\s\S]{0,80}?toolName:\s*[\"']analyze_data[\"']",
            src,
        ) is not None)
-    ok("later steps use explicit bounded artifact-tool allow-lists",
+    ok("data-report later steps use explicit bounded artifact-tool allow-lists",
        'activeTools: ["analyze_data"]' in src
-       and 'activeTools: ["build_report"]' in src
-       and re.search(r'const documentArtifactTools\s*=\s*\["build_document"\]', src) is not None
-       and "activeTools: documentArtifactTools" in src)
+       and 'activeTools: ["build_report"]' in src)
+    ok("documents cannot re-enter the model tool loop",
+       "return directDocumentArtifactResponse(" in src
+       and "documentArtifactTools" not in src
+       and "DOCUMENT_ATTACHMENT_DIRECTIVE" not in src)
     ok("a data-report timeout names the pipeline, not 'file too big'",
        "preferDataPipeline" in src
        and "analyze_data then build_report" in src)

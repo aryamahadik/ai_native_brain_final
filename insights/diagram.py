@@ -28,6 +28,7 @@ MAX_LABEL_CHARS = 72
 _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _BULLET = re.compile(r"^\s*(?:[-*+] |\d+[.)] )(.+?)\s*$")
 _ID = re.compile(r"^(?:§\s*)?(?:[A-Z]\d+(?:\.\d+)?|R\d+(?:\.\d+)?|PHASE\s+\d+|STAGE\s+\d+)\b", re.I)
+_STAGE_ID = re.compile(r"\b([AB])\s*([1-9]\d?)(?:\.\d+)?\b", re.I)
 _WS = re.compile(r"\s+")
 
 
@@ -55,7 +56,7 @@ _LANES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Write path", ("write", "dedup", "embed", "route", "extract", "verify", "resolve", "topic", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8")),
     ("Knowledge graph & trust", ("graph", "kg", "entity", "relation", "receipt", "semiring", "evidence", "store", "arcadedb", "database")),
     ("Read & investigation", ("read", "query", "retriev", "recall", "rank", "jury", "hypoth", "debate", "synth", "nli", "b1", "b2", "b3", "b4", "b5", "b6", "b7")),
-    ("Answers & actions", ("answer", "output", "report", "action", "decision", "result", "chat", "visual", "artifact")),
+    ("Answers & actions", ("answer", "output", "report", "action", "decision", "result", "chat", "visual", "artifact", "renderer", "render")),
 )
 
 _LANE_COLORS = {
@@ -106,10 +107,16 @@ def extract_title(text: Any, *, filename: str = "", title: str = "") -> str:
 def _lane_for(label: str) -> str:
     low = label.lower()
     # The phase identifiers in technical plans have a useful meaning even when their prose is
-    # terse: A* is normally the write path and B* normally the read path.
-    if re.match(r"^(?:§\s*)?a\d", low):
+    # terse. `3.1 A1` is deliberately recognised too: technical plans commonly put a chapter
+    # number before the component identifier.
+    stage = _STAGE_ID.search(label)
+    if stage and stage.group(1).upper() == "A" and stage.group(2) == "9":
+        return "Sources & ingestion"
+    if stage and stage.group(1).upper() == "A":
         return "Write path"
-    if re.match(r"^(?:§\s*)?b\d", low) or re.match(r"^(?:§\s*)?r\d", low):
+    if stage and stage.group(1).upper() == "B":
+        return "Read & investigation"
+    if re.search(r"\b(?:r\d+|b\d+)\b", low):
         return "Read & investigation"
     for lane, words in _LANES:
         if any(word in low for word in words):
@@ -141,21 +148,70 @@ def _extract_nodes(source: str) -> list[_Node]:
             if label:
                 headings.append((index, len(m.group(1)), label))
 
-    nodes: list[_Node] = []
-    for n, (index, level, label) in enumerate(headings):
+    def make_node(n: int) -> _Node:
+        index, level, label = headings[n]
         # The next heading at the same/higher level ends this stage's local synopsis.
         stop = len(lines)
         for later_index, later_level, _later_label in headings[n + 1:]:
             if later_level <= level:
                 stop = later_index
                 break
-        # Deep sub-headings can be low-value prose.  Keep phase-labelled headings, and retain
-        # ordinary headings until the diagram has enough structure for a meaningful map.
-        if level > 3 and not _ID.match(label) and len(nodes) >= 10:
+        return _Node(label=label, detail=_first_detail(lines, index + 1, stop), lane=_lane_for(label))
+
+    # An architecture plan with explicit A*/B* stages should be diagrammed around those stages,
+    # not around the first thirty editorial/review headings. The previous first-N strategy made a
+    # real master plan look like its repair ledger and hid its Write/Read architecture entirely.
+    stage_indices: list[int] = []
+    seen_stage_ids: set[str] = set()
+    for n, (_index, _level, label) in enumerate(headings):
+        stage = _STAGE_ID.search(label)
+        if not stage:
             continue
-        nodes.append(_Node(label=label, detail=_first_detail(lines, index + 1, stop), lane=_lane_for(label)))
-        if len(nodes) >= MAX_NODES:
-            break
+        # A plan often refers back to a stage later (“Phase 1.5 (A9)”, “D11 + D12 · B1”).
+        # The first heading is the component definition; later occurrences are discussion of it,
+        # not a second box in the architecture.
+        stage_id = f"{stage.group(1).upper()}{stage.group(2)}"
+        if stage_id in seen_stage_ids:
+            continue
+        seen_stage_ids.add(stage_id)
+        stage_indices.append(n)
+    nodes: list[_Node] = []
+    if stage_indices:
+        picked: set[int] = set(stage_indices[:MAX_NODES])
+        # Add a small number of central and output anchors when the document names them. These are
+        # intentionally derived from actual headings; the renderer never invents a component just
+        # to make a diagram look balanced.
+        support_terms = (
+            ("Knowledge graph & trust", ("receipt rule", "semiring", "absorption", "knowledge graph", "constraint"), 2),
+            ("Answers & actions", ("renderer", "action and arbitration", "cited answer", "answer"), 2),
+        )
+        for wanted_lane, terms, max_additions in support_terms:
+            added = 0
+            for n, (_index, _level, label) in enumerate(headings):
+                if n in picked:
+                    continue
+                low = label.lower()
+                # A long technical master plan commonly starts with an editorial pass/repair log.
+                # Its headings mention “receipt” and “answer” but are not components; prefer the
+                # numbered architecture chapters that follow rather than drawing the review history.
+                if re.match(r"^0\.", label) or "pass " in low:
+                    continue
+                if _lane_for(label) != wanted_lane or not any(term in low for term in terms):
+                    continue
+                picked.add(n)
+                added += 1
+                if added >= max_additions or len(picked) >= MAX_NODES:
+                    break
+        nodes = [make_node(n) for n in sorted(picked)[:MAX_NODES]]
+    else:
+        for n, (_index, level, label) in enumerate(headings):
+            # Deep sub-headings can be low-value prose. Keep phase-labelled headings, and retain
+            # ordinary headings until the diagram has enough structure for a meaningful map.
+            if level > 3 and not _ID.match(label) and len(nodes) >= 10:
+                continue
+            nodes.append(make_node(n))
+            if len(nodes) >= MAX_NODES:
+                break
 
     # Flat plans often describe the architecture as a numbered/bulleted sequence rather than H2s.
     # Add those stages only when headings did not supply enough source-derived blocks.
