@@ -130,12 +130,19 @@ def strip_comments(ts: str) -> str:
 def g1_g2_error_surfacing(src: str, raw: str) -> None:
     print("\nG1/G2 — every stream can say WHY it failed")
     n_create = len(re.findall(r"\bcreateUIMessageStream\(", src))
-    n_on = len(re.findall(r"onError:\s*explainError\b", src))
+    # onTurnError is explainError bound with preferDataPipeline for data-report turns —
+    # same surface, same contract; counting only the bare name would force a regression
+    # back to a context-blind timeout message on the exact failure that prompted G15.
+    n_on = len(re.findall(r"onError:\s*(?:explainError|onTurnError)\b", src))
     ok("explainError is defined", "function explainError(" in src)
     ok(
         "every createUIMessageStream has onError: explainError",
         n_on >= n_create,
         f"{n_create} streams but only {n_on} handlers",
+    )
+    ok(
+        "the agentic turn can name the data pipeline on timeout",
+        "onTurnError" in src and "preferDataPipeline" in src,
     )
     # THE ROOT CAUSE. The inner stream is the one the model run errors on.
     inner = re.search(r"result\.toUIMessageStream\(\s*\{([^}]*)\}", src, re.S)
@@ -152,7 +159,9 @@ def g1_g2_error_surfacing(src: str, raw: str) -> None:
     # explainError must never itself throw on a non-Error value.
     ok(
         "explainError accepts unknown, not Error",
-        re.search(r"function explainError\(error:\s*unknown\)", src) is not None,
+        # Optional second ctx arg (preferDataPipeline) is fine — the invariant is
+        # the first parameter stays unknown so a non-Error value cannot throw here.
+        re.search(r"function explainError\(error:\s*unknown\b", src) is not None,
     )
 def g3_prologue_guard(src: str) -> None:
     print("\nG3 — no throw can escape the handler as an unparseable 500")
@@ -423,9 +432,42 @@ def g15_insight_pipeline(src: str) -> None:
     if r:
         ok("render_html sends data files to the pipeline",
            "NOT FOR A DATA FILE" in r.group(0) and "analyze_data" in r.group(0))
+        # Soft description alone is not enough: the timeout hits WHILE streaming the html
+        # argument, before execute — so the turn must also refuse in execute AND strip the tool.
+        ok("render_html hard-refuses on a data-report turn",
+           "blockHtmlForData" in r.group(0)
+           and "Do NOT write HTML by hand" in r.group(0))
     ok("the system prompt teaches the pipeline",
        "ANALYSING AN ATTACHED DATA FILE" in src and "analyze_data" in src)
     ok("and warns off the file's own sentiment field", "sentiment` field" in src)
+
+    # ── HARD STEER: prompt + force first tool + strip render_html from later steps ───────────────
+    ok("a data-report turn is detected from the attachment shape",
+       "attachmentLooksLikeRecords" in src and "wantsAttachedDataReport" in src
+       and "dataReportTurn" in src)
+    ok("an absolute directive is injected for that turn",
+       "DATA_ATTACHMENT_DIRECTIVE" in src
+       and "NEVER call render_html this turn" in src)
+    ok("step 0 forces analyze_data",
+       re.search(
+           r"toolChoice:\s*\{\s*type:\s*[\"']tool[\"'][\s\S]{0,80}?toolName:\s*[\"']analyze_data[\"']",
+           src,
+       ) is not None)
+    # Typed form: `filter((n): n is Exclude<ToolName, "render_html"> => n !== "render_html")`
+    # — the type predicate is required for prepareStep's activeTools union; match the
+    # exclusion itself, not a hand-kept untyped lambda that tsc would reject.
+    ok("later steps strip render_html from activeTools",
+       re.search(
+           r"filter\(\s*\(n\)(?::[^=]*)?=>\s*n\s*!==\s*[\"']render_html[\"']",
+           src,
+       ) is not None
+       and "dataReportTools" in src)
+    ok("a data-report timeout names the pipeline, not 'file too big'",
+       "preferDataPipeline" in src
+       and "analyze_data then build_report" in src)
+    ok("attached scrape+graphs is NOT routed to search_scraped_data",
+       "do NOT route it to search_scraped_data" in src
+       or "NOT route it to search_scraped_data" in src)
 
     # ── anti-resurrection: the two failed designs must not come back ─────────────────────────────
     for gone in ("DATA_PLACEHOLDER", "injectAttachmentData", "__ATTACHMENT_JSON__"):

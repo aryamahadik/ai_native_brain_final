@@ -460,7 +460,7 @@ function errDump(e: unknown): string {
   }
 }
 
-function explainError(error: unknown): string {
+function explainError(error: unknown, ctx?: { preferDataPipeline?: boolean }): string {
   const msg = errText(error);
 
   // Stop / navigation. Not a failure — never log it as one.
@@ -478,7 +478,19 @@ function explainError(error: unknown): string {
        who hit it answered, correctly, "it's a 1M context and it's only 190,000 chars, what is going
        on". They were right: this branch is a CLOCK on the connection, and it has nothing to do with
        the context window or the attachment. Blaming the input for a transport timeout sends people
-       to shrink something that was never the problem. */
+       to shrink something that was never the problem.
+
+       And when the turn WAS an attached data dump + "make me graphs", the timeout almost always
+       means the model was mid-stream writing a giant render_html argument (measured 390–906s) —
+       which is exactly the path analyze_data → build_report exists to replace. Name that path. */
+    if (ctx?.preferDataPipeline) {
+      return (
+        "The connection timed out while the model was still writing a hand-built page. For an " +
+        "attached data file with graphs, send the same ask again — the reliable path is " +
+        "analyze_data then build_report (not inventing HTML by hand), and that keeps the " +
+        "response small enough to finish."
+      );
+    }
     return (
       "The connection to the model timed out while it was still writing. That is a time limit on " +
       "the response — not a limit on your file or the conversation, and nothing here was too big. " +
@@ -698,6 +710,52 @@ function lastUserText(messages: unknown[]): string {
   );
 }
 
+/** Raw text of the latest user turn INCLUDING `<attachment>` bodies (lastUserText strips those). */
+function lastUserRawText(messages: unknown[]): string {
+  const last = [...(messages as { role?: string; parts?: { type?: string; text?: string }[] }[])]
+    .reverse()
+    .find((m) => m?.role === "user");
+  return (last?.parts ?? [])
+    .filter((p) => p?.type === "text")
+    .map((p) => p.text ?? "")
+    .join(" ");
+}
+
+/** True when the attached file looks like a list of records (scrape JSON, reviews, CSV-ish).
+ *
+ *  Used to decide the DATA REPORT turn — inventing a landing page beside a logo PNG must still
+ *  use render_html; analysing a 98-item scrape must NEVER. */
+function attachmentLooksLikeRecords(messages: unknown[]): boolean {
+  const raw = lastUserRawText(messages);
+  const bodies = [...raw.matchAll(/<attachment\b[^>]*>([\s\S]*?)<\/attachment>/gi)]
+    .map((m) => m[1] || "")
+    .join("\n");
+  const t = bodies || raw;
+  if (t.length < 80) return false;
+  if (/"items"\s*:\s*\[/.test(t) || /"reviews"\s*:\s*\[/.test(t) || /"results"\s*:\s*\[/.test(t)) {
+    return true;
+  }
+  return /"rating"\s*:/.test(t) && /"(text|body|content|review_text|comment)"\s*:/.test(t);
+}
+
+/** User is asking for analysis / graphs / "what are people saying" about attached data. */
+function wantsAttachedDataReport(q: string): boolean {
+  return /\b(analys[e]?|analyz|visuali[sz]e?|graphs?|charts?|dashboard|report|breakdown|comprehensive|what (are|is) people (saying|talking)|talking about|sentiment|themes?)\b/i.test(
+    q || "",
+  );
+}
+
+/** Injected when this turn must use the insight pipeline. Soft prompts alone do not hold —
+ *  measured: the model still opened render_html and timed out mid-argument before execute ran. */
+const DATA_ATTACHMENT_DIRECTIVE = [
+  "THIS TURN ATTACHED A DATA FILE TO ANALYSE. Absolute rules for THIS turn only:",
+  "1. Call analyze_data FIRST (omit attachment_id unless several files are attached — it defaults to the latest).",
+  "2. Read the returned counts and the theme AUDIT. If a theme matched on a bad substring, pass a tuned `themes` lexicon and call analyze_data again BEFORE any report.",
+  "3. Call build_report with ONLY a narrative (title, tiles, chart titles, quotes, recommendations, caveats) — never HTML, never hand-typed counts that are not in analyze_data's output.",
+  "4. NEVER call render_html this turn. NEVER call search_scraped_data for this file — the file is already attached; searching the KG scrape corpus is a different ask.",
+  "5. After the tools finish, write ONE to THREE short sentences pointing at the report beside the chat. Do not paste the report into the reply.",
+].join("\n");
+
 /* The prior conversation, formatted for the investigator's `context` (#5 chat-context-as-evidence): the
    read path folds this into router/decompose/hypothesis reasoning, so if the user discussed the topic in
    chat (e.g. DTF printing) the investigation SEES that context and can weigh it as evidence. We strip the
@@ -815,6 +873,8 @@ function makeTools(
   htmlDraftId = "",
   attachmentId = "",
   reportDraftId = "",
+  /** When true, render_html refuses so a data-file turn cannot invent a dashboard by hand. */
+  blockHtmlForData = false,
 ) {
   /** Prefer an explicit id the model named; fall back to the turn's ambient last attachment. */
   const resolveAttachment = (explicit?: string) =>
@@ -1327,13 +1387,13 @@ function makeTools(
 
     render_html: tool({
       description:
-        "Build a web page / site / interactive thing and SHOW it running. Use whenever the user " +
-        "asks for something that IS a web page — a landing page, a site, a mockup, a form, a " +
-        "chart, a game, an animation, a drawing, 'make me a X in HTML'. Pass ONE complete " +
-        "self-contained HTML document. It renders live in a sandboxed preview beside the chat. " +
-        "Call it AGAIN with the whole revised document for any change they ask for. " +
-        "NEVER put the markup in your reply as well — the preview is how they see it; your reply " +
-        "should be a sentence or two about what you built.",
+        "Build a web page YOU ARE INVENTING and SHOW it running — a landing page, site, mockup, " +
+        "form, game, animation, or drawing. Pass ONE complete self-contained HTML document. " +
+        "It renders live in a sandboxed preview beside the chat. Call it AGAIN with the whole " +
+        "revised document for any change they ask for. NEVER put the markup in your reply as well. " +
+        "NOT FOR AN ATTACHED DATA FILE: if they attached reviews/JSON/CSV and want graphs or " +
+        "analysis of THAT file, use analyze_data then build_report instead — hand-writing a " +
+        "dashboard into this tool times out on the wire (measured 390–906s).",
       inputSchema: z.object({
         title: z.string().describe("a short name for the page, e.g. 'Landing page' or 'Smiley face'"),
         html: z
@@ -1366,6 +1426,18 @@ function makeTools(
           ),
       }),
       execute: async (input) => {
+        /* Soft schema text is not enough — measured: the model still opened this tool and the
+           timeout hit WHILE streaming the html argument, before execute ran. On a data-report turn
+           we also strip this tool from activeTools; this refuse is belt-and-braces if it slips. */
+        if (blockHtmlForData) {
+          return {
+            ok: false,
+            error:
+              "This turn attached a data file for analysis. Do NOT write HTML by hand. " +
+              "Call analyze_data on the attachment, then build_report with your narrative. " +
+              "render_html is only for inventing a page (landing page, mockup, game).",
+          };
+        }
         // The page is stored EXACTLY as written, plus one safety net: an uncaught error must not
         // leave a blank document with no clue why (see withErrorReporter). Nothing is spliced in.
         const html = withErrorReporter(input.html);
@@ -1741,14 +1813,14 @@ const ROUTER_GUIDE = [
   "· Chit-chat, timeless general knowledge, writing help → answer directly, NO tools.",
   "· Questions about the user's CONNECTED-TOOL data (Jira/Stripe/Sentry/… records, counts, 'our data') → lookup_integration_data (overview for totals, search for records).",
   "· Questions about initiatives, products, team members, recent activity → lookup_platform_data.",
-  "· Questions about scraped web data / reviews / 'what are people saying' → search_scraped_data.",
+  "· Questions about scraped web data ALREADY IN THE KG / 'what are people saying' with NO file attached this turn → search_scraped_data. If they ATTACHED a scrape/reviews JSON this turn and want graphs or analysis of THAT file, that is analyze_data → build_report — do NOT route it to search_scraped_data.",
   "· CURRENT/EXTERNAL facts — news, prices, releases, external product/AI-model specs, weather, sports, 'is X down now' → web_search (add time_range for recency), then read_web_page if the snippets aren't enough. Cite web sources inline as markdown links, e.g. ([techcrunch.com](https://…)).",
   "· SEARCH IN PARALLEL, AND YOU DECIDE THE BREADTH: web_search takes an ARRAY of queries, runs them CONCURRENTLY, then fuses + reranks the results by relevance. JUDGE how many queries the question actually needs — 1 for a simple factual lookup, 2-3 for a multi-part or comparative question, up to 6 for a broad/ambiguous one — and put them ALL in ONE call (e.g. queries: ['openai news this week','anthropic news this week']). Never fire web_search two or three times in a row for related angles. Same for read_web_page: pass ALL the URLs you want in ONE call (up to 3, fetched in parallel). After the results come back, judge whether they ANSWER the question — only search again if a genuine gap remains, otherwise write the answer.",
   "· WEB DISCIPLINE: normally ONE parallel web_search (plus at most ONE parallel read_web_page) is enough for a turn. If a page is blocked or empty, DON'T retry it — use the search snippets. Once you have enough, STOP calling tools and WRITE the final answer. Every web turn MUST end with a written answer, never just the search cards.",
   "· NO NARRATION BETWEEN TOOLS: never write message text like 'Let me search…', 'Now let me read…', 'I'll check a source' between or before tool calls — that fragments the activity timeline. Call the tools silently (your private reasoning is fine), and put ALL prose into the SINGLE final answer at the very end.",
   "· The ONLY web exception is the USER'S OWN identity/account and their private workspace data: never web-search to answer \"who am I\", their role/employer, or anything that lives in their connected tools (a page someone published about themselves is not verification — use the account details and the data tools). This does NOT extend to anyone else: a question about ANY other named person, company or entity is an ordinary external question → web_search it. And if the user says don't search the web, honor that and answer from your own knowledge.",
   "· ATTACH-TO-INITIATIVE: when the user's message presents a real observation, fact, decision or piece of evidence that clearly RELATES to one of their existing initiatives (a follow-up on an investigation, 'we found X', 'the fix is Y', a customer quote), OFFER to attach it — reply in chat like 'This looks related to your initiative \"<name>\" — want me to attach it as a signal?'. Do NOT attach unprompted. Only AFTER the user confirms (yes), find the initiative id with lookup_platform_data and call attach_to_initiative with that id + the exact text. If they say no, just continue. Never attach vague chit-chat.",
-  "· NEVER PUT HTML IN YOUR REPLY. Markdown here does not render HTML — it prints the tags as literal text — so a reply containing markup shows the user a wall of <div> and </style> instead of a result. If they want a web page, a site, a mockup, a form, a chart, a game, a drawing or anything visual, call render_html and it appears running beside the chat; then write ONE or TWO sentences about what you made. The ONLY time markup belongs in your reply is when the user explicitly asks to SEE or LEARN the code (\'show me the html\', \'how would I write that\', \'explain this tag\') — then put it in a ```html fenced code block, which displays as code on purpose. The same applies to <svg>: render it, do not paste it.",
+  "· NEVER PUT HTML IN YOUR REPLY. Markdown here does not render HTML — it prints the tags as literal text — so a reply containing markup shows the user a wall of <div> and </style> instead of a result. If they want a web page YOU ARE INVENTING (landing page, site, mockup, form, game, drawing), call render_html and it appears running beside the chat; then write ONE or TWO sentences about what you made. If they attached a DATA FILE and want graphs / charts / a dashboard / 'what are people talking about' FROM THAT FILE, that is NOT render_html — it is analyze_data then build_report (hand-writing the dashboard times out on the wire). The ONLY time markup belongs in your reply is when the user explicitly asks to SEE or LEARN the code (\'show me the html\', \'how would I write that\', \'explain this tag\') — then put it in a ```html fenced code block, which displays as code on purpose. The same applies to <svg>: render it, do not paste it.",
   /* ⚠️ THE SYSTEM PROMPT MUST AGREE WITH THE TOOL SCHEMA. The rule below says the document is
      "fully OFFLINE … everything inline", and a model reading only that concludes, reasonably, that
      it has to type the dataset in itself — which is the 190,000-character generation the provider
@@ -2473,6 +2545,37 @@ async function runTurn(req: Request): Promise<Response> {
   // Everything the web tools actually retrieved this turn, filled in as the run proceeds
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
+
+  /* DATA-REPORT TURN. Soft prompts alone do not hold — measured: the model still opened
+     render_html and the provider timed out WHILE streaming a huge html argument (before
+     execute ran). When the latest user turn attached a records-shaped file AND asked for
+     analysis/graphs, we (1) inject an absolute directive, (2) hard-refuse render_html in
+     execute, (3) force analyze_data on step 0, and (4) strip render_html from activeTools
+     on every later step. Inventing a landing page beside a logo PNG is unaffected. */
+  const attachmentId = lastAttachmentId(messages);
+  const dataReportTurn =
+    !!attachmentId &&
+    attachmentLooksLikeRecords(messages) &&
+    wantsAttachedDataReport(text);
+
+  const tools = makeTools(
+    cookie,
+    sourceSink,
+    lastDraftPageId(messages),
+    lastToolCallId(messages, "render_html"),
+    // lets the insight pipeline read the ORIGINAL stored file rather than the 120k-capped copy
+    // the model was shown (see lastAttachmentId)
+    attachmentId,
+    lastToolCallId(messages, "build_report"),
+    dataReportTurn,
+  );
+  // Derived from the live registry so a new tool cannot silently stay available for inventing HTML
+  // while analyze_data is forced — and so we never hand-maintain a stale name list.
+  type ToolName = keyof typeof tools;
+  const dataReportTools = (Object.keys(tools) as ToolName[]).filter(
+    (n): n is Exclude<ToolName, "render_html"> => n !== "render_html",
+  );
+
   const result = streamText({
     model: chatModel,
     system: [
@@ -2482,24 +2585,14 @@ async function runTurn(req: Request): Promise<Response> {
       typeof system === "string" && system.trim() ? system : "",
       ROUTER_GUIDE,
       forcedWeb ? WEB_COMMAND_DIRECTIVE : "",
+      dataReportTurn ? DATA_ATTACHMENT_DIRECTIVE : "",
     ]
       .filter(Boolean)
       .join("\n\n"),
     // sanitizeForModel: text parts only. An attachment's extracted text is already among them; its
     // `file`/`image` part would be rejected by the provider (see the function's own comment).
     messages: await convertToModelMessages(sanitizeForModel(messages) as typeof messages),
-    tools: guardToolErrors(
-      makeTools(
-        cookie,
-        sourceSink,
-        lastDraftPageId(messages),
-        lastToolCallId(messages, "render_html"),
-        // lets the insight pipeline read the ORIGINAL stored file rather than the 120k-capped copy
-        // the model was shown (see lastAttachmentId)
-        lastAttachmentId(messages),
-        lastToolCallId(messages, "build_report"),
-      ),
-    ),
+    tools: guardToolErrors(tools),
     stopWhen: stepCountIs(MAX_STEPS),
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps
@@ -2512,9 +2605,25 @@ async function runTurn(req: Request): Promise<Response> {
     // "network error" answer was a mid-turn Fireworks hiccup on a multi-tool turn).
     maxRetries: 3,
     // Force the final step to be a text synthesis, never another tool call.
-    prepareStep: ({ stepNumber }) =>
-      stepNumber >= MAX_STEPS - 1 ? { activeTools: [] } : {},
+    // On a data-report turn: step 0 MUST call analyze_data (only tool available); later
+    // steps may use the rest of the belt EXCEPT render_html.
+    prepareStep: ({ stepNumber }) => {
+      if (stepNumber >= MAX_STEPS - 1) return { activeTools: [] as ToolName[] };
+      if (dataReportTurn) {
+        if (stepNumber === 0) {
+          return {
+            toolChoice: { type: "tool" as const, toolName: "analyze_data" as const },
+            activeTools: ["analyze_data"] as ToolName[],
+          };
+        }
+        return { activeTools: dataReportTools };
+      }
+      return {};
+    },
   });
+
+  const onTurnError = (error: unknown) =>
+    explainError(error, { preferDataPipeline: dataReportTurn });
 
   // Wrap the run so we can append `source-url` parts AFTER it completes. These drive the
   // Sources strip under the answer, the source detail panel, and the inline citation pills.
@@ -2533,7 +2642,7 @@ async function runTurn(req: Request): Promise<Response> {
     // the real answer, "This model does not support image inputs", existed only in the server
     // console. Keep the friendly line for a transport hiccup and SAY the reason otherwise, so the
     // next failure of this class is diagnosable from the UI instead of from a log.
-    onError: explainError,
+    onError: onTurnError,
     execute: async ({ writer }) => {
       // ⚠️ `onError` HERE IS LOAD-BEARING, and its absence is what produced the bare
       // "An error occurred." the user saw — not assistant-ui's fallback (that one has NO
@@ -2549,7 +2658,7 @@ async function runTurn(req: Request): Promise<Response> {
       // it to that fixed string. So the route had a perfectly good error explainer that the
       // real failures could never reach.
       writer.merge(
-        result.toUIMessageStream({ sendReasoning: true, sendFinish: false, onError: explainError }),
+        result.toUIMessageStream({ sendReasoning: true, sendFinish: false, onError: onTurnError }),
       );
       await result.finishReason;          // the run is over → sourceSink is complete
 

@@ -78,14 +78,17 @@ const CASES = [
   ["circular object", circular, "cancelled"],
   ["null", null, "cancelled"],
   ["array", [{ message: "weird" }], "weird"],
+  /* Data-report turns: name the pipeline, never "file too big". Second arg is explainError ctx. */
+  ["data-report headers timeout", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" }) }), "analyze_data then build_report", { preferDataPipeline: true }],
 ];
 
 const cases = [];
-for (const [name, err, expect] of CASES) {
+for (const row of CASES) {
+  const [name, err, expect, ctx] = row;
   let out;
   let threw = null;
   try {
-    out = explainError(err);
+    out = ctx ? explainError(err, ctx) : explainError(err);
   } catch (e) {
     threw = String(e && e.message);
   }
